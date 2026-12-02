@@ -27,8 +27,8 @@ enum CaptionTranslation {
         return false
     }
 
-    /// 翻成什么语言：界面现在用的语言（系统设置里给这个 App 单独指定的语言、-AppleLanguages 都算）
-    static var targetLanguage: String { Bundle.main.preferredLocalizations.first ?? "en" }
+    /// 翻成什么语言：当前的界面语言
+    static var targetLanguage: String { AppLanguage.identifier ?? "en" }
 
     // MARK: - 语言判断
 

@@ -233,7 +233,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             "app": Self.appVersion,
             "build": Self.appBuild,
             "os": Self.osVersion,
-            "lang": Bundle.main.preferredLocalizations.first ?? "",
+            "lang": AppLanguage.identifier ?? "",
             "variant": Self.variant,
         ]
         var request = URLRequest(url: endpoint)

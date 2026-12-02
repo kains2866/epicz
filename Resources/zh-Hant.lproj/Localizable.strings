@@ -498,6 +498,9 @@ Return  重新命名目前圖片
 "pro.pairs" = "同名檔案：";
 "pro.trashGo" = "移到垃圾桶";
 "set.appearance" = "外觀：";
+"set.language" = "語言：";
+"set.language.system" = "跟隨系統";
+"set.language.restart" = "更改語言後，結束並重新開啟應用程式即可生效。";
 "set.theme.dark" = "深色";
 "set.theme.light" = "淺色";
 "set.theme.system" = "跟隨系統";

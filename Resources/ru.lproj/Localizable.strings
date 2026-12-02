@@ -498,6 +498,9 @@ Return  Переименовать текущее изображение
 "pro.pairs" = "Файлы с одним именем:";
 "pro.trashGo" = "В корзину";
 "set.appearance" = "Оформление:";
+"set.language" = "Язык:";
+"set.language.system" = "Как в системе";
+"set.language.restart" = "Чтобы сменить язык, завершите работу приложения и откройте его снова.";
 "set.theme.dark" = "Тёмное";
 "set.theme.light" = "Светлое";
 "set.theme.system" = "Как в системе";
