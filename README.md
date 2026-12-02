@@ -2,20 +2,21 @@
   <img src="docs/icon-256.png" width="128" height="128" alt="Flipic Lens icon">
 </p>
 
-<h1 align="center">Flipic Lens</h1>
+<h1 align="center">epicz</h1>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  A Mac photo viewer for culling a shoot. Offload the card, double-click one photo, cull with the arrow keys.
+  A Mac photo viewer based on <a href="https://github.com/xmasdong/flipic">Flipic Lens by xmasdong</a>.
+  <a href="#building-from-source">Build epicz from source</a>.
 </p>
 
 <p align="center">
-  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>Download Flipic.dmg</b></a>
+  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>Upstream Flipic Lens download</b></a>
   ·
-  <a href="https://flipic.app/en/">Website</a>
+  <a href="https://flipic.app/en/">Upstream website</a>
   ·
-  <a href="https://github.com/xmasdong/flipic/releases">Release notes</a>
+  <a href="https://github.com/xmasdong/flipic/releases">Upstream release notes</a>
 </p>
 
 <p align="center">
@@ -55,7 +56,7 @@ After a shoot I wanted to go through the photos first, but Preview isn't built f
 
 **Cleanup runs on your Mac.** It uses macOS's own Vision framework to measure sharpness, find faces and closed eyes, and compare similarity on your machine; nothing is uploaded. It only groups and suggests; you decide what goes.
 
-## Install
+## Install upstream Flipic Lens
 
 1. Download [Flipic.dmg](https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg)
 2. Open the disk image and drag Flipic Lens into Applications
@@ -194,6 +195,8 @@ Other Pro features: press `E` to zoom straight to the subject's eyes (paging kee
 
 ## Privacy
 
+epicz stores caches under `io.github.kains2866.epicz`. Update checks, feedback submissions, and crash reports have no server configured by default. The existing `Flipic` Finder tag still identifies picked photos. The following describes upstream Flipic Lens.
+
 Flipic Lens has no account and only reads the images you open. By default it checks for updates automatically once a day (you can turn this off in Settings), and you can also choose Check for Updates… yourself. Each check fetches a version file (version.json) from the website; the request carries the app’s version number, how long ago the app was installed as one of three ranges (under 7 days, 7–29 days, 30 days or more) and whether Pro is activated, plus a flag when you started the check yourself. It carries no identifier and no exact install date or day count. The server only adds to counters by date, country, app version, install-age range and Pro flag; it keeps no IP addresses and there is no account or device identifier (Pro also reads the list of keys revoked after refunds from that file); only Update Now downloads the new version from GitHub Releases, checks its signature and Apple notarization, and replaces the app. Cleanup Mode keeps its analysis in `~/Library/Caches/Flipic` and never writes anything into your photo folders. Only when you rate a photo does Flipic Lens write the rating into its metadata or a same-name .xmp file. Five other things connect, and only when you trigger them: clicking Show Map in the info panel (or turning on showing it automatically in Settings) requests the map of the area where the photo was taken from Apple Maps, the same as looking up a place in the Maps app; sending feedback from About Flipic Lens sends only what you wrote, your email and the app and macOS versions; after an unexpected quit the app asks on the next launch whether to send a crash report, and sends it only if you click Send (it says where the app crashed, the app and macOS versions and the Mac model, with user names, file names and paths removed; you can read it first and turn the question off in Settings); activating Pro registers once with pay.flipic.app (only hashes of the key's order number and of this Mac's device ID, no email or computer name, and activation still works if it fails); downloading the more accurate recognition model in Settings fetches it from GitHub Releases. Recognition and search run on your Mac and photos are never uploaded. All the code is in this repository, so you can check for yourself.
 
 ## Building from source
@@ -201,13 +204,15 @@ Flipic Lens has no account and only reads the images you open. By default it che
 Flipic Lens is written in Swift and AppKit with no third-party dependencies. You need macOS 13 or later and Xcode 15 or the Swift 5.9 command line tools.
 
 ```bash
-git clone https://github.com/xmasdong/flipic.git
+git clone https://github.com/kains2866/flipic.git
 cd flipic
-./build.sh                 # builds build/Flipic.app with an ad-hoc signature
-open build/Flipic.app
+./build.sh
+open build/epicz.app
 ```
 
 To work in Xcode, install [XcodeGen](https://github.com/yonaskolb/XcodeGen) and run `xcodegen generate` to create the project.
+
+epicz uses `io.github.kains2866.epicz` for its app identity. Automatic updates require an epicz feed configured with `EpiczUpdateFeedURL` in the bundle metadata.
 
 Signed and notarized release builds come from `scripts/build_devid.sh`. Put your signing credentials in `scripts/devid.env`, following `scripts/devid.env.example`; that file is ignored by git.
 
@@ -250,11 +255,11 @@ $Flipic Lens --cleanup-report <folder>   # per-photo Cleanup Mode metrics and gr
 
 ## Contributing
 
-Found a bug, something that feels off, or a feature you want? Open an [issue](https://github.com/xmasdong/flipic/issues). Pull requests are welcome, translations especially: every language other than Simplified Chinese can be improved by a native speaker.
+Report epicz issues in [this repository](https://github.com/kains2866/flipic/issues).
 
 ## License
 
-[MIT](LICENSE). Use, modify and redistribute it freely, in personal or commercial projects, as long as the copyright notice is kept.
+epicz is based on Flipic Lens by xmasdong. The original [MIT license and copyright notice](LICENSE) are included in the repository and in the built app.
 
 ---
 

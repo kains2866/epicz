@@ -1,14 +1,15 @@
 import AppKit
 
-/// 检查新版本：向官网请求一个 version.json（版本号、下载地址、作废的激活码名单）。
+/// 检查新版本：向配置的更新源请求 version.json（版本号、下载地址、作废的激活码名单）。
 /// 默认每天自动检查一次（设置里可关），也可以点「检查更新…」。请求只带三样东西：
 /// 软件版本号（User-Agent）、安装时长所在的三个区间之一（a=0-6 / 7-29 / 30+ 天）、是否已用激活码激活 Pro（p=1 或 0）；
 /// 手动检查还会多带 m=1。没有任何标识，不带确切日期和天数，服务器只按区间累加次数、不存 IP。
 enum UpdateChecker {
     /// 测试时可以用环境变量 FLIPIC_UPDATE_FEED 指向本地文件
-    static let feedURL = ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"].flatMap(URL.init(string:))
-        ?? URL(string: "https://flipic.app/version.json")!
-    static let fallbackDownload = URL(string: "https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg")!
+    static let feedURL: URL? = (
+        ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"]
+            ?? Bundle.main.object(forInfoDictionaryKey: "EpiczUpdateFeedURL") as? String
+    ).flatMap { URL(string: $0) }.flatMap { $0.scheme == nil ? nil : $0 }
 
     /// 每次读到 version.json 都交一份给这里，需要里面别的字段的地方自己取
     static var onFeed: (([String: Any]) -> Void)?
@@ -32,7 +33,7 @@ enum UpdateChecker {
     }
 
     static var autoCheck: Bool {
-        get { autoCheckEnabled() }
+        get { feedURL != nil && autoCheckEnabled() }
         set { UserDefaults.standard.set(newValue, forKey: autoCheckKey) }
     }
 
@@ -97,12 +98,16 @@ enum UpdateChecker {
 
     /// manual：用户自己点「检查更新…」发起的；每天自动查的传 false
     static func check(manual: Bool = true, _ done: @escaping (Result) -> Void) {
+        guard let feedURL else {
+            done(.failed("-"))
+            return
+        }
         let config = URLSessionConfiguration.ephemeral   // 不存 cookie、不留缓存
         config.timeoutIntervalForRequest = 15
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let bucket = ageBucket(installed: ensureInstallDate(), now: Date())
         var request = URLRequest(url: requestURL(base: feedURL, bucket: bucket, pro: proActivated, manual: manual))
-        request.setValue("Flipic/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(AppInfo.name)/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         URLSession(configuration: config).dataTask(with: request) { data, response, error in
             let result: Result
             if let error {
@@ -112,9 +117,14 @@ enum UpdateChecker {
                       let version = json["version"] as? String {
                 lastCheck = Date()
                 DispatchQueue.main.async { onFeed?(json) }
-                let download = (json["download"] as? String).flatMap(URL.init(string:)) ?? fallbackDownload
-                result = isNewer(version, than: currentVersion)
-                    ? .newer(Release(version: version, download: download)) : .upToDate(currentVersion)
+                if !isNewer(version, than: currentVersion) {
+                    result = .upToDate(currentVersion)
+                } else if let rawDownload = json["download"] as? String,
+                          let download = URL(string: rawDownload), download.scheme != nil {
+                    result = .newer(Release(version: version, download: download))
+                } else {
+                    result = .failed("-")
+                }
             } else {
                 result = .failed((response as? HTTPURLResponse).map { "HTTP \($0.statusCode)" } ?? "-")
             }
@@ -124,7 +134,6 @@ enum UpdateChecker {
 
     /// 启动时调用：打开了自动检查且距上次超过一天才去查；有新版本、且用户没跳过这个版本时才回调
     static func checkIfDue(_ found: @escaping (Release) -> Void) {
-        ensureInstallDate()
         guard autoCheck else { return }
         if let last = lastCheck, Date().timeIntervalSince(last) < 24 * 3600 { return }
         check(manual: false) { result in

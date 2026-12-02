@@ -5396,13 +5396,15 @@ final class ViewerViewController: NSViewController {
         textView.textStorage?.setAttributedString(aboutContent())
         scroll.documentView = textView
         // 右上角「反馈建议…」，和标题同一行，跟着内容一起滚动
-        let feedback = NSButton(title: L10n.t("menu.feedback", "反馈建议…"), target: NSApp.delegate,
-                                action: #selector(AppDelegate.showFeedback(_:)))
-        feedback.bezelStyle = .rounded
-        feedback.sizeToFit()
-        feedback.frame.origin = NSPoint(x: textView.frame.width - feedback.frame.width - 22, y: 24)
-        feedback.autoresizingMask = [.minXMargin, .maxYMargin]
-        textView.addSubview(feedback)
+        if FeedbackWindowController.configuredEndpoint != nil {
+            let feedback = NSButton(title: L10n.t("menu.feedback", "反馈建议…"), target: NSApp.delegate,
+                                    action: #selector(AppDelegate.showFeedback(_:)))
+            feedback.bezelStyle = .rounded
+            feedback.sizeToFit()
+            feedback.frame.origin = NSPoint(x: textView.frame.width - feedback.frame.width - 22, y: 24)
+            feedback.autoresizingMask = [.minXMargin, .maxYMargin]
+            textView.addSubview(feedback)
+        }
         window.contentView = scroll
         window.center()
 
@@ -5415,9 +5417,7 @@ final class ViewerViewController: NSViewController {
     private func aboutContent() -> NSAttributedString {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         var body = L10n.t("about.body", "")
-        // 中文界面在说明后面写上微信号
-        body += "\n\n" + L10n.f("about.email", "邮件：%@", FeedbackWindowController.supportEmail)
-        if let wechat = L10n.optional("about.wechat") { body += "\n" + wechat }
+        body += "\n\nFlipic Lens © 2026 xmasdong · MIT"
         let shortcuts = L10n.t("sc.body", "")
         let full = body + "\n\n■ " + L10n.t("about.shortcutsTitle", "快捷键") + "\n" + shortcuts
 

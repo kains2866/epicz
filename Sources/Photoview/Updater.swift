@@ -64,7 +64,8 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
     private func startDownload(_ url: URL) {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Flipic/Update", isDirectory: true)
+            .appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
+            .appendingPathComponent("Update", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         workDir = dir
@@ -86,7 +87,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
             fail(.download("HTTP \(http.statusCode)"))
             return
         }
-        let dmg = dir.appendingPathComponent("Flipic.dmg")
+        let dmg = dir.appendingPathComponent("Update.dmg")
         do {
             try FileManager.default.moveItem(at: location, to: dmg)
         } catch {
@@ -112,10 +113,8 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
     // MARK: - 校验与安装（后台线程）
 
-    /// 新版本的 bundle id 和现在一样，或者换成了 app.flipic. 开头的新名字（App 的身份名要从旧的换成新主体的命名）。
-    /// 后面照样要求同一个开发团队签名、通过公证，所以别人的包换个名字也装不进来
     static func acceptsIdentity(_ newID: String, current: String) -> Bool {
-        newID == current || newID.hasPrefix("app.flipic.")
+        !current.isEmpty && newID == current
     }
 
     private func verifyAndInstall(dmg: URL, in dir: URL) -> Result<URL, Failure> {
@@ -129,7 +128,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         guard let found = (try? FileManager.default.contentsOfDirectory(at: mount, includingPropertiesForKeys: nil))?
                 .first(where: { $0.pathExtension == "app" }) else { return .failure(.mount) }
         // 先拷到本机，校验的是将要装上去的那一份
-        let staged = dir.appendingPathComponent("Flipic.app")
+        let staged = dir.appendingPathComponent("Update.app")
         try? FileManager.default.removeItem(at: staged)
         guard Self.run("/usr/bin/ditto", [found.path, staged.path]) == 0 else { return .failure(.install("ditto")) }
 
@@ -142,21 +141,14 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
               Self.run("/usr/sbin/spctl", ["--assess", "--type", "execute", staged.path]) == 0 else { return .failure(.signature) }
 
         DispatchQueue.main.async { [weak self] in self?.window?.status(L10n.t("update.installing", "正在安装…")) }
-        // 替换：旧版本挪到缓存目录，新版本放到原来的位置。原来叫 Flipic.app 或 Flipic Lens.app 就保持原名，
-        // 不顺手改名：改了名 Dock 里固定的图标会跟着旧文件走，点开的还是旧版本；别的名字（Flipic 2.app 之类）统一成 Flipic Lens.app
+        // 保留当前 App 路径，以便 Dock 和 Finder 的引用继续使用同一个位置。
         let current = Bundle.main.bundleURL
-        let parent = current.deletingLastPathComponent()
-        let keepName = ["Flipic.app", "Flipic Lens.app"].contains(current.lastPathComponent)
-        let target = parent.appendingPathComponent(keepName ? current.lastPathComponent : "Flipic Lens.app")
         let backup = dir.appendingPathComponent("Previous.app")
         do {
             try? FileManager.default.removeItem(at: backup)
             try FileManager.default.moveItem(at: current, to: backup)
-            if target != current, FileManager.default.fileExists(atPath: target.path) {
-                try FileManager.default.trashItem(at: target, resultingItemURL: nil)
-            }
             do {
-                try FileManager.default.moveItem(at: staged, to: target)
+                try FileManager.default.moveItem(at: staged, to: current)
             } catch {
                 try? FileManager.default.moveItem(at: backup, to: current)   // 放回旧版本
                 throw error
@@ -164,7 +156,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         } catch {
             return .failure(.install(error.localizedDescription))
         }
-        return .success(target)
+        return .success(current)
     }
 
     private func finish(_ result: Result<URL, Failure>) {
@@ -202,7 +194,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         alert.informativeText = f.message
         alert.addButton(withTitle: L10n.t("update.useBrowser", "用浏览器下载"))
         alert.addButton(withTitle: L10n.t("update.later", "以后再说"))
-        if alert.runModal() == .alertFirstButtonReturn, let url = rel?.download ?? Optional(UpdateChecker.fallbackDownload) {
+        if alert.runModal() == .alertFirstButtonReturn, let url = rel?.download {
             NSWorkspace.shared.open(url)
         }
     }

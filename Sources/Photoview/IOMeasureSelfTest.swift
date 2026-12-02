@@ -153,7 +153,8 @@ enum IOMeasure {
             WorkbenchStore.fileOverride = file
             // 清理检查的缓存按文件夹路径存在 Caches/Flipic/Cleanup：删掉这个文件夹的，量的是第一次打开
             if let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
-                let cdir = base.appendingPathComponent("Flipic/Cleanup")
+                let cdir = base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
+                    .appendingPathComponent("Cleanup", isDirectory: true)
                 // 和 CleanupScanner.cacheFile 同一个算法
                 let name = SHA256.hash(data: Data(dir.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".plist"
                 if (try? fm.removeItem(at: cdir.appendingPathComponent(name))) != nil { log("removed cleanup cache \(name)") }

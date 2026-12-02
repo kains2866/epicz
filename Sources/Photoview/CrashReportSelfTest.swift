@@ -125,7 +125,7 @@ enum CrashReportSelfTest {
         check(CrashReporter.disabledByEnvironment(env: ["FLIPIC_QUIET_TEST": "1"], args: ["Flipic"]), "disabled under FLIPIC_QUIET_TEST")
         check(CrashReporter.disabledByEnvironment(env: [:], args: ["Flipic", "--cardmarktest", "x"]), "disabled with a --...test argument")
         check(!CrashReporter.disabledByEnvironment(env: [:], args: ["Flipic", "/tmp/a.jpg"]), "enabled for a normal launch with a file argument")
-        check(CrashReporter.endpoint(env: [:]) == "https://pay.flipic.app/crash", "default endpoint")
+        check(CrashReporter.endpoint(env: [:]) == nil, "no default crash-report endpoint")
         check(CrashReporter.endpoint(env: ["FLIPIC_CRASH_URL": "http://127.0.0.1:9/crash"]) == "http://127.0.0.1:9/crash", "endpoint override")
 
         // 脱敏

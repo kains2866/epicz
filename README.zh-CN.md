@@ -2,20 +2,21 @@
   <img src="docs/icon-256.png" width="128" height="128" alt="Flipic Lens 图标">
 </p>
 
-<h1 align="center">Flipic Lens</h1>
+<h1 align="center">epicz</h1>
 
 <p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 
 <p align="center">
-  给摄影师挑片用的 Mac 看图软件。导完卡，双击一张，用方向键挑一遍。
+  基于 <a href="https://github.com/xmasdong/flipic">xmasdong 的 Flipic Lens</a> 开发的 macOS 看图软件。
+  <a href="#从源码构建">从源码构建 epicz</a>。
 </p>
 
 <p align="center">
-  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>下载 Flipic.dmg</b></a>
+  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>下载上游 Flipic Lens</b></a>
   ·
-  <a href="https://flipic.app/">官网</a>
+  <a href="https://flipic.app/">上游官网</a>
   ·
-  <a href="https://github.com/xmasdong/flipic/releases">更新记录</a>
+  <a href="https://github.com/xmasdong/flipic/releases">上游更新记录</a>
 </p>
 
 <p align="center">
@@ -51,7 +52,7 @@
 
 **清理模式在本机跑。** 用的是 macOS 自带的 Vision 框架，在你自己的 Mac 上算清晰度、找人脸和闭眼、比相似度，照片不会上传。它只负责分组和推荐，删哪些你说了算。
 
-## 下载安装
+## 安装上游 Flipic Lens
 
 1. 下载 [Flipic.dmg](https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg)，国内下载慢可以从[官网](https://flipic.app/)下
 2. 打开 dmg，把 Flipic Lens 拖进「应用程序」
@@ -190,6 +191,8 @@ Flipic Lens Pro 是给大量挑片、交付的摄影师准备的，一次买断�
 
 ## 隐私
 
+epicz 将缓存保存在 `io.github.kains2866.epicz` 命名空间下。更新检查、意见反馈和崩溃报告默认均未配置服务器。挑片继续识别原有的 `Flipic` 访达标签。下文描述上游 Flipic Lens 的行为。
+
 Flipic Lens 没有账号，只读取你打开的图片。默认每天自动检查一次更新（可以在设置里关掉），也可以点「检查更新…」手动检查：向官网请求一个版本号文件（version.json），请求里带软件版本号、安装了多久（不到 7 天、7 到 29 天、30 天或以上，三档之一）和 Pro 是否已激活，手动检查时多带一个「手动」标记。请求里没有任何标识，也没有确切的安装日期或天数。服务器只按日期、国家、软件版本、时长档位和 Pro 标记累加次数，不保存 IP 地址，也没有账号和设备标识（Pro 版顺带从这个文件读取退款后作废的激活码名单）；点「立即更新」才会从 GitHub Releases 下载新版本，校验签名和 Apple 公证后替换自己。清理模式的检测结果存在 `~/Library/Caches/Flipic`，不会往你的照片文件夹里写文件。只有你打星时，才会把评分写进照片的元数据或同名 .xmp 文件。另外五种情况会联网，都由你主动触发：在信息面板里点「显示地图」（或在设置里打开自动显示）时，像在系统「地图」App 里查看一个地点那样，向 Apple 地图请求照片所在区域的地图；在「关于 Flipic Lens」里发送反馈时，只发送你写的内容、邮箱和 App、系统版本；软件意外退出后，下次打开时会问你要不要发送崩溃报告，点「发送」才会发出（内容是崩在哪里、软件和系统版本、Mac 型号，去掉了用户名、文件名和路径，发之前可以先看，设置里可以关掉这个询问）；Pro 版激活时向 pay.flipic.app 登记一次（只发激活码订单号和这台 Mac 设备号的哈希，不含邮箱和电脑名，失败了也不影响激活）；在设置里下载更准的识别模型时，从 GitHub Releases 下载。识别和搜索都在本机完成，照片不会上传。代码都在这个仓库里，可以自己查。
 
 ## 从源码构建
@@ -197,13 +200,15 @@ Flipic Lens 没有账号，只读取你打开的图片。默认每天自动检�
 用 Swift 和 AppKit 写成，没有第三方依赖。需要 macOS 13 或更新版本，以及 Xcode 15 或 Swift 5.9 命令行工具。
 
 ```bash
-git clone https://github.com/xmasdong/flipic.git
+git clone https://github.com/kains2866/flipic.git
 cd flipic
-./build.sh                 # 产出 build/Flipic.app，本机临时签名
-open build/Flipic.app
+./build.sh
+open build/epicz.app
 ```
 
 想用 Xcode 打开，先装 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，再运行 `xcodegen generate` 生成工程。
+
+epicz 使用独立的应用标识 `io.github.kains2866.epicz`。在应用元数据中通过 `EpiczUpdateFeedURL` 配置自有更新源后，才会启用自动更新。
 
 要出带签名和公证的安装包，用 `scripts/build_devid.sh`。签名凭据照 `scripts/devid.env.example` 填进 `scripts/devid.env`，这个文件不进版本库。
 
@@ -250,7 +255,7 @@ $Flipic Lens --cleanup-report <文件夹>   # 清理模式逐张指标与分类�
 
 ## 协议
 
-[MIT](LICENSE)。个人和商业项目都可以自由使用、修改和再发布，保留原作者的版权声明即可。
+epicz 基于 xmasdong 的 Flipic Lens。仓库与构建出的应用均包含原始 [MIT 许可证和版权声明](LICENSE)。
 
 ---
 

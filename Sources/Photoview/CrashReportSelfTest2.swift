@@ -43,26 +43,32 @@ enum CrashReportLaunchTest {
         }
         let yes: (CrashReporter.Pending) -> CrashReporter.Answer = { _ in .init(send: true, note: "联调测试，请忽略", dontAskAgain: false) }
 
-        // 一、假发送器：地址是默认的线上地址，请求格式对
+        let configured = [CrashReporter.urlEnvKey: "http://127.0.0.1:9/crash"]
         var captured: URLRequest?
         let c1 = fixture("launch-fake")
-        let p1 = CrashReporter.launchCheck(env: [:], args: ["Flipic"], context: c1, ask: yes, sender: { req, done in captured = req; done(true) })
-        T.check(p1 != nil && captured?.url?.absoluteString == CrashReporter.defaultEndpoint && captured?.httpMethod == "POST"
+        let p1 = CrashReporter.launchCheck(env: configured, args: ["Flipic"], context: c1, ask: yes, sender: { req, done in captured = req; done(true) })
+        T.check(p1 != nil && captured?.url?.absoluteString == configured[CrashReporter.urlEnvKey] && captured?.httpMethod == "POST"
                 && captured?.value(forHTTPHeaderField: "Content-Type") == "application/json" && (captured?.httpBody?.count ?? 0) > 100,
-                "launch path: finds the report and builds a POST to the default endpoint")
+                "launch path: finds the report and builds a POST to the configured endpoint")
         T.check(CrashReporter.findPending(c1) == nil, "launch path: report marked handled, no second prompt")
         var asked = false
         let c2 = fixture("launch-quiet")
-        let p2 = CrashReporter.launchCheck(env: ["FLIPIC_QUIET_TEST": "1"], args: ["Flipic"], context: c2, ask: { _ in asked = true; return .init(send: false, note: "", dontAskAgain: false) }, sender: { _, done in done(false) })
+        let quiet = configured.merging(["FLIPIC_QUIET_TEST": "1"]) { _, newest in newest }
+        let p2 = CrashReporter.launchCheck(env: quiet, args: ["Flipic"], context: c2, ask: { _ in asked = true; return .init(send: false, note: "", dontAskAgain: false) }, sender: { _, done in done(false) })
         T.check(p2 == nil && !asked, "launch path: nothing happens under FLIPIC_QUIET_TEST")
+        let skipped = CrashReporter.launchCheck(env: [:], args: ["Flipic"], context: fixture("launch-unconfigured"),
+                                                ask: { _ in asked = true; return .init(send: false, note: "", dontAskAgain: false) },
+                                                sender: { _, done in done(false) })
+        T.check(skipped == nil && !asked, "launch path: no prompt without a configured endpoint")
         // 真实的目录和设置只读一遍，不写：确认正式用的 Context 能建出来、能查
         _ = CrashReporter.findPending(.live)
         T.check(true, "launch path: live context listing did not crash")
 
         // 二、真的发一次
-        guard ProcessInfo.processInfo.environment["CRASHTEST_SEND"] == "1" else { return }
+        let env = ProcessInfo.processInfo.environment
+        guard env["CRASHTEST_SEND"] == "1", CrashReporter.endpoint(env: env) != nil else { return }
         var result: Bool?
-        CrashReporter.launchCheck(env: [:], args: ["Flipic"], context: fixture("launch-live"), ask: yes, sender: CrashReporter.liveSender) { result = $0 }
+        CrashReporter.launchCheck(env: env, args: ["Flipic"], context: fixture("launch-live"), ask: yes, sender: CrashReporter.liveSender) { result = $0 }
         let until = Date().addingTimeInterval(25)
         while result == nil && Date() < until { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1)) }
         T.check(result == true, "launch path: live send accepted by the server")

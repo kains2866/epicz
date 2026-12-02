@@ -760,7 +760,9 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         peekKeep.state = ViewerViewController.peekKeepsPosition ? .on : .off
         newWindow.state = AppDelegate.openInNewWindow ? .on : .off
         autoUpdate.state = UpdateChecker.autoCheck ? .on : .off
+        autoUpdate.isEnabled = UpdateChecker.feedURL != nil
         crashAsk.state = CrashReporter.askEnabled ? .on : .off
+        crashAsk.isEnabled = CrashReporter.endpoint() != nil
         let status = DefaultViewer.status
         switch status {
         case .allDefault:

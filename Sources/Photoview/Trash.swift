@@ -295,7 +295,7 @@ enum TrashLedger {
     private static var folderURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("Flipic", isDirectory: true)
+        return base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
     }
 
     static var fileURL: URL { folderURL.appendingPathComponent("last-trash.json") }

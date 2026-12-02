@@ -1,14 +1,17 @@
 import AppKit
 
-/// 「反馈建议」窗口：用户写一段话（可选留邮箱），发到 pay.flipic.app/feedback 存起来。
+/// 「反馈建议」窗口：将用户填写的反馈发送到配置的服务。
 /// 只发送用户写的内容、邮箱、App 版本和系统版本，不带照片、文件路径或任何机器标识。
 /// 服务器回 ok 才算发出去；没发出去时内容留着，草稿边写边存，关掉窗口也不丢
 final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NSTextFieldDelegate {
     static let shared = FeedbackWindowController()
 
     /// 测试时用环境变量 FLIPIC_FEEDBACK_URL 指向本地服务器
-    var endpoint = ProcessInfo.processInfo.environment["FLIPIC_FEEDBACK_URL"].flatMap(URL.init(string:))
-        ?? URL(string: "https://pay.flipic.app/feedback")!
+    static let configuredEndpoint = ProcessInfo.processInfo.environment["FLIPIC_FEEDBACK_URL"].flatMap { address -> URL? in
+        guard let url = URL(string: address), url.scheme == "http" || url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+    var endpoint = FeedbackWindowController.configuredEndpoint
 
     /// 版本来源：官网下载版 / App Store 版 / 自己从开源代码编译的
     static var variant: String {
@@ -61,12 +64,6 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         let title = NSTextField(labelWithString: L10n.t("feedback.title", "反馈建议"))
         title.font = .systemFont(ofSize: 18, weight: .semibold)
 
-        let leadText = L10n.t("feedback.lead", "有什么不好用、想要的功能，直接写给我们。建议一旦被采纳，送 Flipic Pro 激活码，永久有效。")
-        let noteText = L10n.t("feedback.contactNote", "想领 Pro 或需要回复，留个邮箱")
-        let lead = NSTextField(wrappingLabelWithString: leadText)
-        lead.font = .systemFont(ofSize: 13)
-        lead.textColor = .secondaryLabelColor
-
         // 多行输入框：NSTextView 没有占位文字，叠一个标签，有内容时藏起来
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -95,43 +92,9 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         contactField.placeholderString = L10n.t("feedback.contactPlaceholder", "邮箱（选填）")
         contactField.font = .systemFont(ofSize: 13)
         contactField.delegate = self
-        let contactNote = NSTextField(wrappingLabelWithString: noteText)
-        contactNote.font = .systemFont(ofSize: 12)
-        contactNote.textColor = .secondaryLabelColor
-
         let privacy = NSTextField(wrappingLabelWithString: L10n.t("feedback.privacy", "只发送你写的内容、邮箱和 App 版本、系统版本，不含照片和文件"))
         privacy.font = .systemFont(ofSize: 11.5)
         privacy.textColor = .tertiaryLabelColor
-
-        // 中文界面另给微信号，想直接聊的可以加；其他语言没有这一行
-        let wechatText = L10n.optional("feedback.wechat") ?? ""
-        let wechatRow = NSStackView()
-        wechatRow.spacing = 6
-        wechatRow.alignment = .centerY
-        if !wechatText.isEmpty {
-            let label = NSTextField(labelWithString: wechatText)
-            label.font = .systemFont(ofSize: 12.5)
-            label.textColor = .secondaryLabelColor
-            label.isSelectable = true
-            let copy = NSButton(title: L10n.t("feedback.wechatCopy", "复制微信号"), target: self, action: #selector(copyWeChat(_:)))
-            copy.bezelStyle = .inline
-            copy.controlSize = .small
-            wechatRow.addArrangedSubview(label)
-            wechatRow.addArrangedSubview(copy)
-        }
-        wechatRow.isHidden = wechatText.isEmpty
-
-        // 邮箱所有语言都给，点了用邮件 App 写信
-        let emailLabel = NSTextField(labelWithString: L10n.t("feedback.emailUs", "也可以发邮件到"))
-        emailLabel.font = .systemFont(ofSize: 12.5)
-        emailLabel.textColor = .secondaryLabelColor
-        let emailLink = NSButton(title: Self.supportEmail, target: self, action: #selector(writeEmail(_:)))
-        emailLink.isBordered = false
-        emailLink.contentTintColor = .linkColor
-        emailLink.font = .systemFont(ofSize: 12.5)
-        let emailRow = NSStackView(views: [emailLabel, emailLink])
-        emailRow.spacing = 4
-        emailRow.alignment = .firstBaseline
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -165,15 +128,13 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         let buttons = NSStackView(views: [copyButton, spacer, cancelButton, sendButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [title, lead, scroll, contactField, contactNote, privacy, wechatRow, emailRow, statusRow, buttons])
+        let stack = NSStackView(views: [title, scroll, contactField, privacy, statusRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.setCustomSpacing(4, after: title)
-        stack.setCustomSpacing(14, after: lead)
         stack.setCustomSpacing(12, after: scroll)
         stack.setCustomSpacing(4, after: contactField)
-        stack.setCustomSpacing(14, after: contactNote)
         stack.edgeInsets = NSEdgeInsets(top: 22, left: 24, bottom: 20, right: 24)
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
@@ -183,24 +144,10 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             stack.topAnchor.constraint(equalTo: content.topAnchor),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor),
         ])
-        for v in [lead, scroll, contactField, contactNote, privacy, statusRow, buttons] as [NSView] {
+        for v in [scroll, contactField, privacy, statusRow, buttons] as [NSView] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48).isActive = true
         }
         updateState()
-    }
-
-    static let weChatID = "xmasdong"
-    static let supportEmail = "support@flipic.app"
-
-    @objc private func writeEmail(_ sender: Any?) {
-        if let url = URL(string: "mailto:\(Self.supportEmail)") { NSWorkspace.shared.open(url) }
-    }
-
-    @objc private func copyWeChat(_ sender: NSButton) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Self.weChatID, forType: .string)
-        sender.title = L10n.t("feedback.copied", "已复制")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sender.title = L10n.t("feedback.wechatCopy", "复制微信号") }
     }
 
     // MARK: - 草稿与校验
@@ -274,7 +221,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
     static var versionLine: String { "\(AppInfo.name) \(appVersion) (\(appBuild)) · macOS \(osVersion)" }
 
     @objc private func send(_ sender: Any?) {
-        guard !sending, sendButton.isEnabled else { return }
+        guard !sending, sendButton.isEnabled, let endpoint else { return }
         if !contact.isEmpty, !Self.isValidEmail(contact) {
             setStatus(L10n.t("feedback.badEmail", "邮箱格式不对，检查一下，或者留空"), error: true)
             window?.makeFirstResponder(contactField)
@@ -358,7 +305,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
     /// 再向连不上的地址发一条看失败提示。草稿用单独的 key，不动用户自己的
     func runTest(outDir: String, then done: @escaping () -> Void) {
         // 没指定测试服务器就不跑，免得测试消息发进正式后台
-        guard ProcessInfo.processInfo.environment["FLIPIC_FEEDBACK_URL"] != nil else {
+        guard let good = endpoint else {
             NSLog("FEEDBACK refused: set FLIPIC_FEEDBACK_URL to a test server")
             done()
             return
@@ -384,7 +331,6 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             contactField.stringValue = "tester@example.com"
             textDidChange(Notification(name: NSText.didChangeNotification))
         }
-        let good = endpoint
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
             NSLog("FEEDBACK empty sendEnabled=%d variant=%@ endpoint=%@", sendButton.isEnabled ? 1 : 0, Self.variant, good.absoluteString)
             shot("1-empty")

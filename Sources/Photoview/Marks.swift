@@ -1,10 +1,9 @@
 import Foundation
 
-/// 挑片标记：「这张我要」。存成访达标签「Flipic」（跟随软件名，绿色），不改照片文件本身，
+/// 挑片标记：「这张我要」。存成访达标签「Flipic」（绿色），不改照片文件本身，
 /// RAW、PSD 等任何格式都能标；在访达侧边栏点这个标签就能看到所有标记过的照片，换软件也不丢
 enum Marks {
-    /// 改名为 Flipic Lens 后标签名仍是「Flipic」，老用户打过的标记照样认得；App Store 版用自己的名字
-    static let tagName = AppInfo.name.hasPrefix(AppInfo.defaultName) ? AppInfo.defaultName : AppInfo.name
+    static let tagName = "Flipic"
     private static let alsoMarkedNames: [String] = []
     /// 认作标记的所有标签名（写的那个排第一）
     static var markNames: [String] { [tagName] + alsoMarkedNames }

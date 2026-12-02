@@ -75,6 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var launched = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--watermarktest"),
+           Bundle.main.bundleIdentifier != WatermarkSelfTest.bundleIdentifier {
+            WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
+        }
         Theme.apply()
         // 删除落点自测：--trashtest <文件夹>，跑完自己退出
         if let i = CommandLine.arguments.firstIndex(of: "--trashtest"), i + 1 < CommandLine.arguments.count {
@@ -275,6 +279,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if CommandLine.arguments.contains("--selfupdatetest") || CommandLine.arguments.contains("--selfupdatenow") {
+            guard ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"] != nil, UpdateChecker.feedURL != nil else {
+                NSLog("SELFUPDATE requires an explicit FLIPIC_UPDATE_FEED")
+                exit(1)
+            }
             // 用 FLIPIC_UPDATE_FEED 指向的版本信息走一遍自动更新。
             // --selfupdatetest：只到替换完成，打印结果后退出；--selfupdatenow：完整流程，包括显示进度窗口和重新打开
             let realRun = CommandLine.arguments.contains("--selfupdatenow")
@@ -287,18 +295,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         case .success(let app):
                             let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
                             let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+                            let assessment = Updater.run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path])
                             NSLog("SELFUPDATE result=success installed=%@ version=%@ spctl=%d", app.path, v,
-                                  Updater.run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path]))
+                                  assessment)
+                            guard assessment == 0 else { exit(1) }
+                            NSApp.terminate(nil)
                         case .failure(let f):
                             NSLog("SELFUPDATE result=failure %@", "\(f)")
+                            exit(1)
                         }
-                        NSApp.terminate(nil)
                     }
                 }
                 UpdateChecker.check { result in
                     switch result {
                     case .newer(let r): Updater.shared.install(r)
-                    default: NSLog("SELFUPDATE feed says no newer version"); NSApp.terminate(nil)
+                    case .upToDate: NSLog("SELFUPDATE feed says no newer version"); exit(1)
+                    case .failed(let reason): NSLog("SELFUPDATE feed failed: %@", reason); exit(1)
                     }
                 }
             }
@@ -1467,9 +1479,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 从访达打开：空窗口直接用；已经在看照片时开新窗口（选中几张一起打开就是几个窗口，太多只开第一张）
     func application(_ application: NSApplication, open urls: [URL]) {
         #if FLIPIC_PRO
-        for l in urls where l.scheme == "flipic" { _ = License.handle(url: l) }
+        for l in urls where l.scheme == "epicz" { _ = License.handle(url: l) }
         #endif
-        // flipic:// 链接（付款后激活）不是文件
+        // 激活链接不是文件
         let urls = urls.filter { $0.isFileURL }
         guard let first = urls.first else { return }
         guard launched || windowController != nil else {
@@ -1681,6 +1693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 「关于」菜单和关于窗口里的「反馈建议…」，没有看图窗口时也能打开
     @objc func showFeedback(_ sender: Any?) {
+        guard FeedbackWindowController.configuredEndpoint != nil else { return }
         FeedbackWindowController.shared.show()
     }
 
@@ -1788,8 +1801,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         addMenu(L10n.t("menu.about", "关于 Flipic")) { m in
             item(m, L10n.t("menu.about", "关于 Flipic"), #selector(ViewerViewController.showAbout(_:)))
-            item(m, L10n.t("menu.checkUpdates", "检查更新…"), #selector(AppDelegate.checkForUpdates(_:))).target = self
-            item(m, L10n.t("menu.feedback", "反馈建议…"), #selector(AppDelegate.showFeedback(_:))).target = self
+            if UpdateChecker.feedURL != nil {
+                item(m, L10n.t("menu.checkUpdates", "检查更新…"), #selector(AppDelegate.checkForUpdates(_:))).target = self
+            }
+            if FeedbackWindowController.configuredEndpoint != nil {
+                item(m, L10n.t("menu.feedback", "反馈建议…"), #selector(AppDelegate.showFeedback(_:))).target = self
+            }
             m.addItem(.separator())
             item(m, L10n.t("menu.settings", "设置…"), #selector(ViewerViewController.showSettings(_:)), ",")
             item(m, L10n.t("set.makeDefault", "设为默认看图软件"), #selector(AppDelegate.makeDefaultViewer(_:))).target = self
