@@ -191,8 +191,8 @@ Return  重新命名目前圖片
 "menu.wheel" = "滑鼠滾輪";
 "wheel.zoom" = "縮放圖片";
 "wheel.navigate" = "切換上一張 / 下一張";
-"wheel.navigate.on" = "滾輪：切換圖片（⌘+滾輪縮放）";
-"wheel.zoom.on" = "滾輪：縮放圖片（⌘+滾輪平移）";
+"wheel.navigate.on" = "按住 ⌘ 並用雙指上下滑動即可縮放。";
+"wheel.zoom.on" = "按住 ⌘ 並用雙指滑動即可平移。";
 "wheel.invert" = "反轉縮放方向";
 "wheel.inverted.on" = "滾輪縮放方向已反轉";
 "wheel.inverted.off" = "滾輪縮放方向已恢復預設";
@@ -240,7 +240,9 @@ Return  重新命名目前圖片
 "set.editorNone" = "未設定";
 "set.choose" = "選擇…";
 "set.clear" = "清除";
-"set.wheel" = "滾輪 / 雙指上下：";
+"set.wheel" = "觸控式軌跡板雙指上下：";
+"set.mouseWheel" = "滑鼠滾輪：";
+"set.commandMouseWheel" = "⌘ + 滑鼠滾輪：";
 "set.zoomDirection" = "縮放方向：";
 "set.invertNote" = "使用 Mos 等工具改過滾輪方向導致縮放相反時勾選（不影響雙指縮放）。";
 "set.trackpad" = "觸控式軌跡板與側鍵：";

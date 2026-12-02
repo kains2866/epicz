@@ -2043,8 +2043,8 @@ final class ViewerViewController: NSViewController {
 
     @objc func setWheelAction(_ sender: NSMenuItem) {
         ZoomableImageView.wheelNavigates = sender.tag == 1
-        flash(sender.tag == 1 ? L10n.t("wheel.navigate.on", "滚轮：切换图片（⌘+滚轮缩放）")
-                              : L10n.t("wheel.zoom.on", "滚轮：缩放图片（⌘+滚轮平移）"))
+        flash(sender.tag == 1 ? L10n.t("wheel.navigate", "切换上一张 / 下一张")
+                              : L10n.t("wheel.zoom", "缩放图片"))
     }
 
     @objc func toggleWheelZoomInverted(_ sender: Any?) {
@@ -5565,7 +5565,7 @@ final class ViewerViewController: NSViewController {
         var t = 0.0
         func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
         at(0.5) { ZoomableImageView.wheelNavigates = false; state("0-start zoom-mode") }
-        at(0.3) { wheel(-1); wheel(-1); state("1-zoom-mode wheel down x2 (expect same index, zoomed)") }
+        at(0.3) { wheel(-1); wheel(-1); state("1-trackpad zoom mode, mouse wheel down x2 (expect +1)") }
         at(0.3) { self.imageView.fit(); ZoomableImageView.wheelNavigates = true; state("2-nav-mode fitted") }
         at(0.3) { wheel(-1); state("3-wheel down (expect +1)") }
         at(0.3) { wheel(-1); wheel(-1); wheel(-1); state("4-three ticks same instant (expect +1 only)") }
@@ -5579,7 +5579,11 @@ final class ViewerViewController: NSViewController {
             state("6-trackpad swipe (expect +1)")
         }
         at(0.3) { wheel(-1, cmd: true); wheel(-1, cmd: true); state("7-cmd+wheel (expect zoomed, same index)") }
-        at(0.3) { wheel(-1); state("8-wheel while zoomed (expect pan, same index)") }
+        at(0.3) {
+            wheel(-1)
+            state("8-wheel while zoomed (expect +1)")
+        }
+        at(0.3) { wheel(-2, cmd: true) }
         at(0.3) {
             // 放大后双指往上推（自然滚动下 deltaY 为负）：照片跟着往上走，centerOffset.y 变小；往右推 deltaX 为正，照片往右
             NSLog("WHEEL 8a-before %@", self.imageView.fitDiagnostics)
@@ -5589,8 +5593,8 @@ final class ViewerViewController: NSViewController {
         }
         at(0.3) { self.imageView.fit(); wheel(-1); state("9-fit again, wheel down (expect +1)") }
         let savedInv = ZoomableImageView.wheelZoomInverted
-        at(0.3) { ZoomableImageView.wheelNavigates = false; ZoomableImageView.wheelZoomInverted = false; self.imageView.fit(); wheel(1); wheel(1); state("10-normal wheel up x2") }
-        at(0.3) { ZoomableImageView.wheelZoomInverted = true; self.imageView.fit(); wheel(1); wheel(1); state("11-inverted wheel up x2 (expect opposite of 10)") }
+        at(0.3) { ZoomableImageView.wheelNavigates = false; ZoomableImageView.wheelZoomInverted = false; self.imageView.fit(); wheel(-1, cmd: true); state("10-normal Command-wheel down") }
+        at(0.3) { ZoomableImageView.wheelZoomInverted = true; self.imageView.fit(); wheel(-1, cmd: true); state("11-inverted Command-wheel down") }
         let savedNavInv = ZoomableImageView.wheelNavInverted
         at(0.3) { ZoomableImageView.wheelNavigates = true; ZoomableImageView.wheelNavInverted = false; self.imageView.fit(); state("12-nav normal before") }
         at(0.3) { wheel(-1); state("13-nav normal wheel down (expect +1)") }

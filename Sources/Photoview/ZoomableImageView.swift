@@ -1142,7 +1142,7 @@ final class ZoomableImageView: NSView {
         toggleFitActual(at: convert(event.locationInWindow, from: nil))
     }
 
-    /// 滚轮翻页（显示菜单里可切换，默认滚轮缩放）
+    /// 触控板双指上下滚动是否翻页（默认缩放）
     static var wheelNavigates: Bool {
         get { UserDefaults.standard.bool(forKey: "wheelNavigates") }
         set { UserDefaults.standard.set(newValue, forKey: "wheelNavigates") }
@@ -1174,6 +1174,10 @@ final class ZoomableImageView: NSView {
         if isPinching { return }
         if !event.momentumPhase.isEmpty, Date().timeIntervalSince(pinchEndTime) < 0.35 { return }
         let cmd = event.modifierFlags.contains(.command)
+        if !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            if cmd { zoomByWheel(event) } else { flipByWheel(event) }
+            return
+        }
         if !cmd, handleHorizontalSwipe(event) { return }
         // 鼠标横向滚轮（非触控板）：翻页或平移，不走下面按纵向滚动处理的逻辑
         if !cmd, !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
@@ -1194,7 +1198,7 @@ final class ZoomableImageView: NSView {
             }
             return
         }
-        // 对齐 Windows 看图器习惯：滚动即缩放（以光标为锚点）；⌘+滚动 = 平移
+        // 双指上下滚动默认缩放，按住 ⌘ 则平移
         if cmd { panByWheel(event) } else { zoomByWheel(event) }
     }
 

@@ -191,8 +191,8 @@ Return  表示中の画像を名称変更
 "menu.wheel" = "スクロールホイール";
 "wheel.zoom" = "拡大縮小";
 "wheel.navigate" = "前 / 次の写真";
-"wheel.navigate.on" = "ホイール：写真を切り替え（⌘+ホイールで拡大縮小）";
-"wheel.zoom.on" = "ホイール：拡大縮小（⌘+ホイールでパン）";
+"wheel.navigate.on" = "⌘を押しながら2本指で上下にスクロールすると拡大縮小します。";
+"wheel.zoom.on" = "⌘を押しながら2本指でスクロールすると写真を移動します。";
 "wheel.invert" = "ズーム方向を反転";
 "wheel.inverted.on" = "ホイールのズーム方向を反転しました";
 "wheel.inverted.off" = "ホイールのズーム方向を標準に戻しました";
@@ -240,7 +240,9 @@ Return  表示中の画像を名称変更
 "set.editorNone" = "未設定";
 "set.choose" = "選択…";
 "set.clear" = "クリア";
-"set.wheel" = "ホイール / 2本指スクロール：";
+"set.wheel" = "2本指で上下スクロール：";
+"set.mouseWheel" = "マウスホイール：";
+"set.commandMouseWheel" = "⌘ + マウスホイール：";
 "set.zoomDirection" = "ズームの方向：";
 "set.invertNote" = "Mos 等でスクロール方向を変更し拡大縮小が逆になった場合にオン（ピンチ操作は対象外）。";
 "set.trackpad" = "トラックパッドとサイドボタン：";

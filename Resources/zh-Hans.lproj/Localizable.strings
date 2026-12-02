@@ -203,8 +203,8 @@ Esc  先关掉右上角的照片信息
 "menu.wheel" = "鼠标滚轮";
 "wheel.zoom" = "缩放图片";
 "wheel.navigate" = "切换上一张 / 下一张";
-"wheel.navigate.on" = "滚轮：切换图片（⌘+滚轮缩放）";
-"wheel.zoom.on" = "滚轮：缩放图片（⌘+滚轮平移）";
+"wheel.navigate.on" = "按住 ⌘ 并用双指上下滑动即可缩放。";
+"wheel.zoom.on" = "按住 ⌘ 并用双指滑动即可平移。";
 "wheel.invert" = "反转缩放方向";
 "wheel.inverted.on" = "滚轮缩放方向已反转";
 "wheel.inverted.off" = "滚轮缩放方向已恢复默认";
@@ -252,7 +252,9 @@ Esc  先关掉右上角的照片信息
 "set.editorNone" = "未设置";
 "set.choose" = "选择…";
 "set.clear" = "清除";
-"set.wheel" = "滚轮 / 双指上下：";
+"set.wheel" = "触控板双指上下：";
+"set.mouseWheel" = "鼠标滚轮：";
+"set.commandMouseWheel" = "⌘ + 鼠标滚轮：";
 "set.zoomDirection" = "缩放方向：";
 "set.invertNote" = "用 Mos 等工具改过滚轮方向导致缩放相反时勾选（不影响双指捏合）。";
 "set.trackpad" = "触控板与侧键：";
