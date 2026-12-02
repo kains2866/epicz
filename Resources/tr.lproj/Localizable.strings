@@ -991,6 +991,7 @@ Açmak için klasör veya resim sürükleyin";
 "exp.longEdge" = "Uzun kenar en fazla";
 "exp.pixels" = "piksel";
 "exp.maxSize" = "Dosya boyutu en fazla";
+"exp.invalidMaxSize" = "Geçerli bir dosya boyutu sınırı girin veya sınırı kapatın.";
 "exp.srgb" = "sRGB’ye dönüştür";
 "exp.sizePngNote" = "PNG kayıpsızdır, boyut sınırı konamaz; JPEG ve HEIC için konabilir";
 "exp.estimateOver" = "Tahmini boyut: %1$@, %2$@ sınırının üzerinde";
@@ -1004,6 +1005,7 @@ Açmak için klasör veya resim sürükleyin";
 "bc.cardNote" = "Fotoğraflar bir hafıza kartında veya salt okunur bir diskte; varsayılan konum Resimler klasörü. O diske hiçbir şey yazılmaz.";
 "bc.defaultNote" = "Varsayılan olarak orijinallerin yanındaki Converted-%@ klasörüne kaydedilir; mevcut dosyaların üzerine yazılmaz.";
 "bc.sameNote" = "Bu biçimdeki fotoğraflar, sınır konmadıkça atlanır.";
+"bc.reencodeNote" = "Aynı biçimdeki durağan görüntüler de yeniden kodlanır.";
 "bc.progress" = "Dönüştürülüyor %1$d / %2$d";
 "bc.doneTitle" = "Dönüştürme tamamlandı";
 "bc.cancelledTitle" = "Dönüştürme iptal edildi";
@@ -1482,24 +1484,7 @@ Açmak için klasör veya resim sürükleyin";
 "beforeAfter.sameImage" = "İki farklı fotoğraf seçin.";
 "beforeAfter.chooseImages" = "Fotoğraf seç…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "Fotoğraflar aranıyor…";
-"photoSearch.progress" = "Eşleşme: %1$@ · İncelenen: %2$@/%3$@";
-"photoSearch.noResults" = "Eşleşen fotoğraf bulunamadı";
-"photoSearch.results" = "Eşleşen fotoğraf sayısı: %1$@";
-"photoSearch.cancelled" = "Arama iptal edildi";
-"photoSearch.error" = "Fotoğraf araması yapılamadı";
-"photoSearch.field" = "Fotoğraf ara";
-"photoSearch.mode.all" = "Tümü";
-"photoSearch.mode.content" = "İçerik";
-"photoSearch.mode.text" = "Metin";
-"photoSearch.mode" = "Arama kapsamı";
-
-/* RAW file safety */
-"rawFiles.linked" = "İşlem engellendi. Aynı adlı RAW, fotoğraf veya XMP dosyaları birbirinden ayrılabilir.";
-"rawFiles.unverified" = "Dosyalar veya eşlikçi dosyalar doğrulanamadı. Klasörü yenileyip tekrar deneyin.";
-"rawFiles.restoreCollision" = "Özgün konumda bir dosya var. Çakışan dosyayı taşıyıp tekrar deneyin.";
-
+/* LUT 滤镜 */
 "lut.panel.import" = ".cube içe aktar…";
 "lut.panel.save" = "Ön ayarı kaydet";
 "lut.panel.rename" = "Yeniden Adlandır";
@@ -1525,5 +1510,45 @@ Açmak için klasör veya resim sürükleyin";
 "lut.panel.error.line" = "“%1$@” dosyasındaki %2$ld numaralı satır geçersiz. Satırı düzeltin veya 3B LUT’u yeniden dışa aktarın.";
 "lut.panel.error.format" = "“%@” ayrıştırılamadı. Geçerli bir 3B LUT’u UTF-8 kodlamalı .cube dosyası olarak yeniden dışa aktarın.";
 "lut.panel.error.import" = "“%@” içe aktarılamadı. Okunabilir bir yerel .cube dosyası seçin, boş disk alanını kontrol edin ve yeniden deneyin.";
+
+/* 导出预设 */
+"exp.preset.menu" = "Dışa aktarma ön ayarları";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT: %@";
+"exp.preset.save" = "Geçerli ayarları kaydet…";
+"exp.preset.empty" = "Kayıtlı dışa aktarma ön ayarı yok";
+"exp.preset.apply" = "Uygula";
+"exp.preset.rename" = "Yeniden Adlandır…";
+"exp.preset.delete" = "Sil…";
+"exp.preset.readError" = "Dışa aktarma ön ayarları okunamadı";
+"exp.preset.lutEmpty" = "Kayıtlı LUT ön ayarı yok";
+"exp.preset.lutReadError" = "LUT ön ayarları okunamadı";
+"exp.preset.name" = "Ön ayar adı";
+"exp.preset.saveName" = "Kaydet";
 "exp.preset.lutUnavailable" = "LUT kullanılamıyor";
+"exp.preset.lutValidating" = "LUT doğrulanıyor…";
+"exp.preset.lutRecovery" = "“%1$@” menüsünü açın. Varsa “%2$@” seçeneğini belirleyin, yeniden bir LUT seçin veya “%3$@” seçeneğini belirleyin. Başka bir dışa aktarma ön ayarı da uygulayabilirsiniz.";
+"exp.preset.lutUnavailableInfo" = "“%@” yüklenemedi. Geçerli dışa aktarma ayarları değişmedi.";
+"exp.preset.error" = "Dışa aktarma ön ayarı işlemi tamamlanamadı";
+"exp.preset.invalidName" = "Geçerli bir ön ayar adı girin.";
+"exp.preset.duplicateName" = "“%@” adında bir ön ayar zaten var.";
+"exp.preset.missingName" = "“%@” adında bir ön ayar bulunamadı.";
+"exp.preset.errorInfo" = "Ön ayarın ayarlarını ve depolama izinlerini kontrol edip yeniden deneyin.";
+
+/* 照片搜索 */
+"photoSearch.searching" = "Fotoğraflar aranıyor…";
+"photoSearch.progress" = "Eşleşme: %1$@ · İncelenen: %2$@/%3$@";
+"photoSearch.noResults" = "Eşleşen fotoğraf bulunamadı";
+"photoSearch.results" = "Eşleşen fotoğraf sayısı: %1$@";
+"photoSearch.cancelled" = "Arama iptal edildi";
+"photoSearch.error" = "Fotoğraf araması yapılamadı";
+"photoSearch.field" = "Fotoğraf ara";
+"photoSearch.mode.all" = "Tümü";
+"photoSearch.mode.content" = "İçerik";
+"photoSearch.mode.text" = "Metin";
+"photoSearch.mode" = "Arama kapsamı";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "İşlem engellendi. Aynı adlı RAW, fotoğraf veya XMP dosyaları birbirinden ayrılabilir.";
+"rawFiles.unverified" = "Dosyalar veya eşlikçi dosyalar doğrulanamadı. Klasörü yenileyip tekrar deneyin.";
+"rawFiles.restoreCollision" = "Özgün konumda bir dosya var. Çakışan dosyayı taşıyıp tekrar deneyin.";

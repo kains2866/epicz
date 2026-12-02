@@ -991,6 +991,7 @@ Trascina una cartella o un'immagine per aprire";
 "exp.longEdge" = "Lato lungo massimo";
 "exp.pixels" = "px";
 "exp.maxSize" = "Dimensione massima";
+"exp.invalidMaxSize" = "Inserisci un limite valido per le dimensioni del file o disattiva il limite.";
 "exp.srgb" = "Converti in sRGB";
 "exp.sizePngNote" = "Il PNG è senza perdita e non può avere un limite di dimensione; JPEG e HEIC sì";
 "exp.estimateOver" = "Dimensione stimata: %1$@, ancora sopra il limite di %2$@";
@@ -1004,6 +1005,7 @@ Trascina una cartella o un'immagine per aprire";
 "bc.cardNote" = "Le foto sono su una scheda di memoria o un disco di sola lettura: di default si salva in Immagini. Nulla viene scritto su quel disco.";
 "bc.defaultNote" = "Per impostazione predefinita nella cartella Converted-%@ accanto agli originali; i file esistenti non vengono mai sovrascritti.";
 "bc.sameNote" = "Le foto già in questo formato vengono saltate se non è impostato un limite.";
+"bc.reencodeNote" = "Anche le immagini statiche nello stesso formato verranno ricodificate.";
 "bc.progress" = "Conversione %1$d / %2$d";
 "bc.doneTitle" = "Conversione completata";
 "bc.cancelledTitle" = "Conversione annullata";
@@ -1482,24 +1484,7 @@ Trascina una cartella o un'immagine per aprire";
 "beforeAfter.sameImage" = "Scegli due foto diverse.";
 "beforeAfter.chooseImages" = "Scegli foto…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "Ricerca foto in corso…";
-"photoSearch.progress" = "Corrispondenze: %1$@ · Foto esaminate: %2$@/%3$@";
-"photoSearch.noResults" = "Nessuna foto corrispondente trovata";
-"photoSearch.results" = "Foto corrispondenti: %1$@";
-"photoSearch.cancelled" = "Ricerca annullata";
-"photoSearch.error" = "Impossibile cercare le foto";
-"photoSearch.field" = "Cerca foto";
-"photoSearch.mode.all" = "Tutto";
-"photoSearch.mode.content" = "Contenuto";
-"photoSearch.mode.text" = "Testo";
-"photoSearch.mode" = "Ambito della ricerca";
-
-/* RAW file safety */
-"rawFiles.linked" = "Operazione bloccata. I file RAW, le foto o i file XMP con lo stesso nome potrebbero essere separati.";
-"rawFiles.unverified" = "Impossibile verificare i file o i relativi file associati. Aggiorna la cartella e riprova.";
-"rawFiles.restoreCollision" = "La posizione originale è occupata. Sposta il file in conflitto e riprova.";
-
+/* LUT 滤镜 */
 "lut.panel.import" = "Importa .cube…";
 "lut.panel.save" = "Salva preset";
 "lut.panel.rename" = "Rinomina";
@@ -1525,5 +1510,45 @@ Trascina una cartella o un'immagine per aprire";
 "lut.panel.error.line" = "La riga %2$ld di “%1$@” non è valida. Correggi la riga oppure esporta di nuovo la LUT 3D.";
 "lut.panel.error.format" = "Impossibile interpretare “%@”. Esporta di nuovo una LUT 3D valida come file .cube con codifica UTF-8.";
 "lut.panel.error.import" = "Impossibile importare “%@”. Scegli un file .cube locale leggibile, controlla lo spazio disponibile su disco e riprova.";
+
+/* 导出预设 */
+"exp.preset.menu" = "Preset di esportazione";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT: %@";
+"exp.preset.save" = "Salva impostazioni attuali…";
+"exp.preset.empty" = "Nessun preset di esportazione salvato";
+"exp.preset.apply" = "Applica";
+"exp.preset.rename" = "Rinomina…";
+"exp.preset.delete" = "Elimina…";
+"exp.preset.readError" = "Impossibile leggere i preset di esportazione";
+"exp.preset.lutEmpty" = "Nessun preset LUT salvato";
+"exp.preset.lutReadError" = "Impossibile leggere i preset LUT";
+"exp.preset.name" = "Nome del preset";
+"exp.preset.saveName" = "Salva";
 "exp.preset.lutUnavailable" = "LUT non disponibile";
+"exp.preset.lutValidating" = "Verifica della LUT…";
+"exp.preset.lutRecovery" = "Apri il menu «%1$@». Scegli «%2$@» se disponibile, seleziona di nuovo una LUT oppure scegli «%3$@». Puoi anche applicare un’altra preimpostazione di esportazione.";
+"exp.preset.lutUnavailableInfo" = "Impossibile caricare “%@”. Le impostazioni di esportazione attuali sono rimaste invariate.";
+"exp.preset.error" = "Impossibile completare l’operazione sul preset di esportazione";
+"exp.preset.invalidName" = "Inserisci un nome valido per il preset.";
+"exp.preset.duplicateName" = "Esiste già un preset chiamato “%@”.";
+"exp.preset.missingName" = "Impossibile trovare un preset chiamato “%@”.";
+"exp.preset.errorInfo" = "Controlla le impostazioni del preset e i permessi di archiviazione, poi riprova.";
+
+/* 照片搜索 */
+"photoSearch.searching" = "Ricerca foto in corso…";
+"photoSearch.progress" = "Corrispondenze: %1$@ · Foto esaminate: %2$@/%3$@";
+"photoSearch.noResults" = "Nessuna foto corrispondente trovata";
+"photoSearch.results" = "Foto corrispondenti: %1$@";
+"photoSearch.cancelled" = "Ricerca annullata";
+"photoSearch.error" = "Impossibile cercare le foto";
+"photoSearch.field" = "Cerca foto";
+"photoSearch.mode.all" = "Tutto";
+"photoSearch.mode.content" = "Contenuto";
+"photoSearch.mode.text" = "Testo";
+"photoSearch.mode" = "Ambito della ricerca";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "Operazione bloccata. I file RAW, le foto o i file XMP con lo stesso nome potrebbero essere separati.";
+"rawFiles.unverified" = "Impossibile verificare i file o i relativi file associati. Aggiorna la cartella e riprova.";
+"rawFiles.restoreCollision" = "La posizione originale è occupata. Sposta il file in conflitto e riprova.";

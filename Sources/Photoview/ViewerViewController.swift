@@ -5423,6 +5423,12 @@ final class ViewerViewController: NSViewController {
                 self.exportSavePanel = nil
             }
             guard resp == .OK, let url = panel.url else { return }
+            do {
+                try acc.validateConfirmation()
+            } catch {
+                self.flash(error.localizedDescription, seconds: 4)
+                return
+            }
             let f = Self.exportFormats[acc.popup.indexOfSelectedItem]
             let options = acc.options.options
             ExportOptions.saved = options

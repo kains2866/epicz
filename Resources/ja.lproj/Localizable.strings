@@ -991,6 +991,7 @@ Return  表示中の画像を名称変更
 "exp.longEdge" = "長辺を次以下に";
 "exp.pixels" = "px";
 "exp.maxSize" = "ファイルサイズを次以下に";
+"exp.invalidMaxSize" = "有効なファイルサイズの上限を入力するか、制限をオフにしてください。";
 "exp.srgb" = "sRGB に変換";
 "exp.sizePngNote" = "PNG は可逆形式のため容量で制限できません。JPEG と HEIC は可能です";
 "exp.estimateOver" = "推定サイズ： %1$@（上限 %2$@ を超えています）";
@@ -1004,6 +1005,7 @@ Return  表示中の画像を名称変更
 "bc.cardNote" = "元の写真はメモリーカードまたは読み取り専用のディスクにあるため、初期の保存先は「ピクチャ」フォルダです。そのディスクには書き込みません。";
 "bc.defaultNote" = "初期設定では元の写真の隣の Converted-%@ フォルダに保存します。同名ファイルは上書きしません。";
 "bc.sameNote" = "すでにこの形式の写真は、制限を設定しない限りスキップします。";
+"bc.reencodeNote" = "同じ形式の静止画も再エンコードします。";
 "bc.progress" = "変換中 %1$d / %2$d";
 "bc.doneTitle" = "変換が完了しました";
 "bc.cancelledTitle" = "変換を取り消しました";
@@ -1482,24 +1484,7 @@ Return  表示中の画像を名称変更
 "beforeAfter.sameImage" = "異なる写真を2枚選択してください。";
 "beforeAfter.chooseImages" = "写真を選択…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "写真を検索中…";
-"photoSearch.progress" = "一致：%1$@ 枚 · 確認済み：%2$@/%3$@";
-"photoSearch.noResults" = "一致する写真が見つかりません";
-"photoSearch.results" = "一致する写真：%1$@ 枚";
-"photoSearch.cancelled" = "検索がキャンセルされました";
-"photoSearch.error" = "写真を検索できません";
-"photoSearch.field" = "写真を検索";
-"photoSearch.mode.all" = "すべて";
-"photoSearch.mode.content" = "内容";
-"photoSearch.mode.text" = "テキスト";
-"photoSearch.mode" = "検索範囲";
-
-/* RAW file safety */
-"rawFiles.linked" = "処理を中止しました。同名の RAW、写真、XMP ファイルが分かれるおそれがあります。";
-"rawFiles.unverified" = "ファイルやサイドカーを確認できませんでした。フォルダを更新してからやり直してください。";
-"rawFiles.restoreCollision" = "復元先にファイルがあります。該当するファイルを移動してからやり直してください。";
-
+/* LUT 滤镜 */
 "lut.panel.import" = ".cube を読み込む…";
 "lut.panel.save" = "プリセットを保存";
 "lut.panel.rename" = "名称変更";
@@ -1525,5 +1510,45 @@ Return  表示中の画像を名称変更
 "lut.panel.error.line" = "「%1$@」の %2$ld 行目に問題があります。その行を修正するか、3D LUT を書き出し直してください。";
 "lut.panel.error.format" = "「%@」を解析できません。有効な UTF-8 の 3D LUT を .cube ファイルとして書き出し直してください。";
 "lut.panel.error.import" = "「%@」を読み込めません。読み取り可能なローカルの .cube ファイルを選択し、空き容量を確認してからもう一度お試しください。";
+
+/* 导出预设 */
+"exp.preset.menu" = "書き出しプリセット";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT：%@";
+"exp.preset.save" = "現在の設定を保存…";
+"exp.preset.empty" = "保存済みの書き出しプリセットはありません";
+"exp.preset.apply" = "適用";
+"exp.preset.rename" = "名称変更…";
+"exp.preset.delete" = "削除…";
+"exp.preset.readError" = "書き出しプリセットを読み込めません";
+"exp.preset.lutEmpty" = "保存済みの LUT プリセットはありません";
+"exp.preset.lutReadError" = "LUT プリセットを読み込めません";
+"exp.preset.name" = "プリセット名";
+"exp.preset.saveName" = "保存";
 "exp.preset.lutUnavailable" = "LUT を使用できません";
+"exp.preset.lutValidating" = "LUT を検証中…";
+"exp.preset.lutRecovery" = "「%1$@」メニューを開き、「%2$@」があれば選択するか、LUT を選び直すか、「%3$@」を選択してください。別の書き出しプリセットを適用することもできます。";
+"exp.preset.lutUnavailableInfo" = "「%@」を読み込めません。現在の書き出し設定は変更されていません。";
+"exp.preset.error" = "書き出しプリセットの操作を完了できません";
+"exp.preset.invalidName" = "有効なプリセット名を入力してください。";
+"exp.preset.duplicateName" = "「%@」という名前のプリセットがすでにあります。";
+"exp.preset.missingName" = "「%@」という名前のプリセットが見つかりません。";
+"exp.preset.errorInfo" = "プリセットの設定と保存先のアクセス権を確認して、もう一度お試しください。";
+
+/* 照片搜索 */
+"photoSearch.searching" = "写真を検索中…";
+"photoSearch.progress" = "一致：%1$@ 枚 · 確認済み：%2$@/%3$@";
+"photoSearch.noResults" = "一致する写真が見つかりません";
+"photoSearch.results" = "一致する写真：%1$@ 枚";
+"photoSearch.cancelled" = "検索がキャンセルされました";
+"photoSearch.error" = "写真を検索できません";
+"photoSearch.field" = "写真を検索";
+"photoSearch.mode.all" = "すべて";
+"photoSearch.mode.content" = "内容";
+"photoSearch.mode.text" = "テキスト";
+"photoSearch.mode" = "検索範囲";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "処理を中止しました。同名の RAW、写真、XMP ファイルが分かれるおそれがあります。";
+"rawFiles.unverified" = "ファイルやサイドカーを確認できませんでした。フォルダを更新してからやり直してください。";
+"rawFiles.restoreCollision" = "復元先にファイルがあります。該当するファイルを移動してからやり直してください。";

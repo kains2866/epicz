@@ -1003,6 +1003,7 @@ Drop a folder or image to open";
 "exp.longEdge" = "Long edge at most";
 "exp.pixels" = "px";
 "exp.maxSize" = "File size at most";
+"exp.invalidMaxSize" = "Enter a valid file size limit or turn off the limit.";
 "exp.srgb" = "Convert to sRGB";
 "exp.sizePngNote" = "PNG is lossless, so it can’t be limited by size; JPEG and HEIC can";
 "exp.estimateOver" = "Estimated size: %1$@, still over the %2$@ limit";
@@ -1016,6 +1017,7 @@ Drop a folder or image to open";
 "bc.cardNote" = "The photos are on a memory card or read-only disk, so the default is your Pictures folder; nothing is written to that disk.";
 "bc.defaultNote" = "By default saved in a Converted-%@ folder next to the originals; existing files are never overwritten.";
 "bc.sameNote" = "Photos already in this format are skipped unless a limit is set.";
+"bc.reencodeNote" = "Still photos in the same format will also be re-encoded.";
 "bc.progress" = "Converting %1$d / %2$d";
 "bc.doneTitle" = "Conversion finished";
 "bc.cancelledTitle" = "Conversion cancelled";
@@ -1494,24 +1496,7 @@ Drop a folder or image to open";
 "beforeAfter.sameImage" = "Choose two different photos.";
 "beforeAfter.chooseImages" = "Choose Photos…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "Searching photos…";
-"photoSearch.progress" = "Matches: %1$@ · Checked: %2$@/%3$@";
-"photoSearch.noResults" = "No matching photos found";
-"photoSearch.results" = "Matching photos: %1$@";
-"photoSearch.cancelled" = "Search canceled";
-"photoSearch.error" = "Can’t search photos";
-"photoSearch.field" = "Search Photos";
-"photoSearch.mode.all" = "All";
-"photoSearch.mode.content" = "Content";
-"photoSearch.mode.text" = "Text";
-"photoSearch.mode" = "Search Scope";
-
-/* RAW file safety */
-"rawFiles.linked" = "Operation blocked. The RAW, photo, or XMP files share a name and could be separated.";
-"rawFiles.unverified" = "Operation blocked. The files or sidecars could not be verified. Refresh the folder and try again.";
-"rawFiles.restoreCollision" = "Couldn’t put the files back. An original location is occupied. Move the conflicting file and try again.";
-
+/* LUT 滤镜 */
 "lut.panel.import" = "Import .cube…";
 "lut.panel.save" = "Save Preset";
 "lut.panel.rename" = "Rename";
@@ -1537,5 +1522,45 @@ Drop a folder or image to open";
 "lut.panel.error.line" = "In “%1$@”, line %2$ld is invalid. Correct that line or export the 3D LUT again.";
 "lut.panel.error.format" = "Can’t parse “%@”. Export a valid UTF-8 3D .cube file and try again.";
 "lut.panel.error.import" = "Can’t import “%@”. Choose a readable local .cube file, check the available disk space, and try again.";
+
+/* 导出预设 */
+"exp.preset.menu" = "Export Presets";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT: %@";
+"exp.preset.save" = "Save Current Settings…";
+"exp.preset.empty" = "No saved export presets";
+"exp.preset.apply" = "Apply";
+"exp.preset.rename" = "Rename…";
+"exp.preset.delete" = "Delete…";
+"exp.preset.readError" = "Can’t read export presets";
+"exp.preset.lutEmpty" = "No saved LUT presets";
+"exp.preset.lutReadError" = "Can’t read LUT presets";
+"exp.preset.name" = "Preset Name";
+"exp.preset.saveName" = "Save";
 "exp.preset.lutUnavailable" = "LUT unavailable";
+"exp.preset.lutValidating" = "Validating LUT…";
+"exp.preset.lutRecovery" = "Open the “%1$@” menu. Choose “%2$@” if available, reselect a LUT, or choose “%3$@”. You can also apply a different export preset.";
+"exp.preset.lutUnavailableInfo" = "Can’t load “%@”. Your export settings haven’t changed.";
+"exp.preset.error" = "Can’t complete the export preset operation";
+"exp.preset.invalidName" = "Enter a valid preset name.";
+"exp.preset.duplicateName" = "A preset named “%@” already exists.";
+"exp.preset.missingName" = "Can’t find a preset named “%@”.";
+"exp.preset.errorInfo" = "Check the preset settings and storage permissions, then try again.";
+
+/* 照片搜索 */
+"photoSearch.searching" = "Searching photos…";
+"photoSearch.progress" = "Matches: %1$@ · Checked: %2$@/%3$@";
+"photoSearch.noResults" = "No matching photos found";
+"photoSearch.results" = "Matching photos: %1$@";
+"photoSearch.cancelled" = "Search canceled";
+"photoSearch.error" = "Can’t search photos";
+"photoSearch.field" = "Search Photos";
+"photoSearch.mode.all" = "All";
+"photoSearch.mode.content" = "Content";
+"photoSearch.mode.text" = "Text";
+"photoSearch.mode" = "Search Scope";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "Operation blocked. The RAW, photo, or XMP files share a name and could be separated.";
+"rawFiles.unverified" = "Operation blocked. The files or sidecars could not be verified. Refresh the folder and try again.";
+"rawFiles.restoreCollision" = "Couldn’t put the files back. An original location is occupied. Move the conflicting file and try again.";

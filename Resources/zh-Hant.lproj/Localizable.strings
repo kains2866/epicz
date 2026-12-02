@@ -996,6 +996,7 @@ Return  重新命名目前圖片
 "exp.longEdge" = "長邊不超過";
 "exp.pixels" = "像素";
 "exp.maxSize" = "檔案不超過";
+"exp.invalidMaxSize" = "請輸入有效的檔案大小上限，或取消勾選限制。";
 "exp.srgb" = "轉換為 sRGB";
 "exp.sizePngNote" = "PNG 是無損格式，不能按大小限制；JPEG 和 HEIC 可以";
 "exp.estimateOver" = "預計大小： %1$@，仍超過 %2$@ 的限制";
@@ -1009,6 +1010,7 @@ Return  重新命名目前圖片
 "bc.cardNote" = "原照片在記憶卡或唯讀的磁碟上，預設存到「圖片」檔案夾，不往那個磁碟寫入。";
 "bc.defaultNote" = "預設放在原照片旁邊的 Converted-%@ 檔案夾，同名檔案不會被覆蓋。";
 "bc.sameNote" = "已經是這個格式的照片，沒設限制時會跳過。";
+"bc.reencodeNote" = "同格式的靜態照片也會重新編碼。";
 "bc.progress" = "正在轉換 %1$d / %2$d";
 "bc.doneTitle" = "轉換完成";
 "bc.cancelledTitle" = "轉換已取消";
@@ -1487,24 +1489,7 @@ Return  重新命名目前圖片
 "beforeAfter.sameImage" = "請選擇兩張不同的照片。";
 "beforeAfter.chooseImages" = "選擇照片…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "正在搜尋照片…";
-"photoSearch.progress" = "%1$@ 張相符 · 已檢查 %2$@/%3$@";
-"photoSearch.noResults" = "找不到相符的照片";
-"photoSearch.results" = "相符的照片：%1$@ 張";
-"photoSearch.cancelled" = "已取消搜尋";
-"photoSearch.error" = "無法搜尋照片";
-"photoSearch.field" = "搜尋照片";
-"photoSearch.mode.all" = "全部";
-"photoSearch.mode.content" = "內容";
-"photoSearch.mode.text" = "文字";
-"photoSearch.mode" = "搜尋範圍";
-
-/* RAW file safety */
-"rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 檔案可能被拆散。";
-"rawFiles.unverified" = "已阻止操作。無法確認檔案或附屬檔的狀態。請重新整理資料夾後再試。";
-"rawFiles.restoreCollision" = "無法放回。原位置已有檔案。請移走衝突的檔案後再試。";
-
+/* LUT 滤镜 */
 "lut.panel.import" = "匯入 .cube…";
 "lut.panel.save" = "儲存預設";
 "lut.panel.rename" = "重新命名";
@@ -1530,5 +1515,45 @@ Return  重新命名目前圖片
 "lut.panel.error.line" = "「%1$@」的第 %2$ld 行無效。請修正該行或重新匯出 3D LUT。";
 "lut.panel.error.format" = "無法剖析「%@」。請重新匯出有效的 UTF-8 3D .cube 檔案。";
 "lut.panel.error.import" = "無法匯入「%@」。請選擇可讀取的本機 .cube 檔案，並檢查可用磁碟空間後再試一次。";
+
+/* 导出预设 */
+"exp.preset.menu" = "匯出預設";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT：%@";
+"exp.preset.save" = "儲存目前設定…";
+"exp.preset.empty" = "沒有已儲存的匯出預設";
+"exp.preset.apply" = "套用";
+"exp.preset.rename" = "重新命名…";
+"exp.preset.delete" = "刪除…";
+"exp.preset.readError" = "無法讀取匯出預設";
+"exp.preset.lutEmpty" = "沒有已儲存的 LUT 預設";
+"exp.preset.lutReadError" = "無法讀取 LUT 預設";
+"exp.preset.name" = "預設名稱";
+"exp.preset.saveName" = "儲存";
 "exp.preset.lutUnavailable" = "無法使用 LUT";
+"exp.preset.lutValidating" = "正在驗證 LUT…";
+"exp.preset.lutRecovery" = "開啟「%1$@」選單，選擇「%2$@」（如有）、重新選擇 LUT，或選擇「%3$@」。也可以套用其他匯出預設。";
+"exp.preset.lutUnavailableInfo" = "無法載入「%@」。目前的匯出設定未變更。";
+"exp.preset.error" = "無法完成匯出預設操作";
+"exp.preset.invalidName" = "請輸入有效的預設名稱。";
+"exp.preset.duplicateName" = "已經有名為「%@」的預設。";
+"exp.preset.missingName" = "找不到名為「%@」的預設。";
+"exp.preset.errorInfo" = "請檢查預設的設定與儲存位置的權限，然後再試一次。";
+
+/* 照片搜索 */
+"photoSearch.searching" = "正在搜尋照片…";
+"photoSearch.progress" = "%1$@ 張相符 · 已檢查 %2$@/%3$@";
+"photoSearch.noResults" = "找不到相符的照片";
+"photoSearch.results" = "相符的照片：%1$@ 張";
+"photoSearch.cancelled" = "已取消搜尋";
+"photoSearch.error" = "無法搜尋照片";
+"photoSearch.field" = "搜尋照片";
+"photoSearch.mode.all" = "全部";
+"photoSearch.mode.content" = "內容";
+"photoSearch.mode.text" = "文字";
+"photoSearch.mode" = "搜尋範圍";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 檔案可能被拆散。";
+"rawFiles.unverified" = "已阻止操作。無法確認檔案或附屬檔的狀態。請重新整理資料夾後再試。";
+"rawFiles.restoreCollision" = "無法放回。原位置已有檔案。請移走衝突的檔案後再試。";

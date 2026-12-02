@@ -78,7 +78,7 @@ enum BatchConvert {
         if !o.keepMetadata { return true }
         guard let src = source(),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return true }
-        if o.stripGPS, props[kCGImagePropertyGPSDictionary as String] != nil { return true }
+        if o.stripGPS, ImageExporter.containsLocation(in: src, properties: props) { return true }
         if o.stripSerial { return true }
         if let edge = o.maxLongEdge {
             let w = props[kCGImagePropertyPixelWidth as String] as? Int ?? 0, h = props[kCGImagePropertyPixelHeight as String] as? Int ?? 0
@@ -239,7 +239,7 @@ enum BatchConvert {
                 }
                 let source = input.imageSource()
                 let work = needsWork(url, settings: s, source: source, fileSize: input.identity.st_size)
-                if work, isMultiImageHEIC(source) {
+                if work || (s.alwaysWrite && s.options.stripGPS), isMultiImageHEIC(source) {
                     sum.skippedMultiImageHEIC += 1
                     return
                 }

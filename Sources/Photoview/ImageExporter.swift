@@ -8,7 +8,7 @@ import ImageIO
 struct ExportOptions: Equatable {
     /// 带上拍摄信息（EXIF、GPS）、说明和版权（IPTC）、XMP
     var keepMetadata = true
-    /// 只去掉 GPS 位置，其余照留
+    /// 去掉 GPS 和 IPTC/XMP 地点字段，其余照留
     var stripGPS = false
     /// 长边不超过多少像素（不放大）；nil = 不限
     var maxLongEdge: Int?
@@ -35,7 +35,14 @@ struct ExportOptions: Equatable {
             o.stripGPS = d.bool(forKey: "export.stripGPS")
             o.stripSerial = d.bool(forKey: "export.stripSerial")
             if d.bool(forKey: "export.longEdgeOn") { o.maxLongEdge = max(64, d.integer(forKey: "export.longEdge")) }
-            if d.bool(forKey: "export.sizeOn") { o.maxBytes = Int64(max(0.05, d.double(forKey: "export.sizeMB")) * 1_048_576) }
+            if d.bool(forKey: "export.sizeOn") {
+                if let bytes = d.object(forKey: "export.sizeBytes") as? Int64, bytes > 0 {
+                    o.maxBytes = bytes
+                } else {
+                    let legacyBytes = max(0.05, d.double(forKey: "export.sizeMB")) * 1_048_576
+                    o.maxBytes = Int64(exactly: legacyBytes.rounded(.towardZero)) ?? Int64.max
+                }
+            }
             o.toSRGB = d.bool(forKey: "export.srgb")
             return o
         }
@@ -47,6 +54,7 @@ struct ExportOptions: Equatable {
             d.set(newValue.maxLongEdge != nil, forKey: "export.longEdgeOn")
             if let e = newValue.maxLongEdge { d.set(e, forKey: "export.longEdge") }
             d.set(newValue.maxBytes != nil, forKey: "export.sizeOn")
+            d.set(newValue.maxBytes, forKey: "export.sizeBytes")
             if let b = newValue.maxBytes { d.set(Double(b) / 1_048_576, forKey: "export.sizeMB") }
             d.set(newValue.toSRGB, forKey: "export.srgb")
         }
@@ -325,12 +333,19 @@ enum ImageExporter {
             }
         }
         guard let base = styled(plain), !cancelled() else { return nil }
-        let meta = options.keepMetadata ? source.flatMap { carriedMetadata(for: $0, width: base.width, height: base.height, options: options) } : nil
+        func metadata(for img: CGImage) throws -> CGImageMetadata? {
+            guard options.keepMetadata, let source else { return nil }
+            return try carriedMetadata(for: source, width: img.width, height: img.height, options: options)
+        }
+        let meta: CGImageMetadata?
+        do { meta = try metadata(for: base) } catch { return nil }
         // 元数据在缩小后要重写像素尺寸，所以每个尺寸各取一次
         func data(_ img: CGImage, _ q: Int) -> Data? {
             guard !cancelled() else { return nil }
-            let m = (img.width == base.width && img.height == base.height) ? meta
-                : options.keepMetadata ? source.flatMap { carriedMetadata(for: $0, width: img.width, height: img.height, options: options) } : nil
+            let m: CGImageMetadata?
+            do {
+                m = (img.width == base.width && img.height == base.height) ? meta : try metadata(for: img)
+            } catch { return nil }
             guard !cancelled() else { return nil }
             let encoded = encodeData(img, metadata: m, source: options.keepMetadata ? source : nil, uti: uti, quality: q, options: options)
             return cancelled() ? nil : encoded
@@ -485,7 +500,7 @@ enum ImageExporter {
     /// 原文件的元数据（EXIF、TIFF、GPS、IPTC、XMP 都在里面），改成适合 width × height 这张已经转正的图：
     /// 方向恢复正常（像素已经转过了，不能再转一次）、像素尺寸写新的、原来的 XMP 日期写法规整。
     /// RAW 的星级在旁车 .xmp 里，顺手写进去。读不出元数据返回 nil
-    static func carriedMetadata(for url: URL, width: Int, height: Int, options: ExportOptions) -> CGImageMetadata? {
+    static func carriedMetadata(for url: URL, width: Int, height: Int, options: ExportOptions) throws -> CGImageMetadata? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let fixed = fixedMetadata(from: src, width: width, height: height) else { return nil }
         if CleanupUnit.isRaw(url) {
@@ -499,7 +514,7 @@ enum ImageExporter {
                 CGImageMetadataSetValueWithPath(fixed, nil, "xmp:Label" as CFString, label.xmpLabel as CFString)
             }
         }
-        if options.stripGPS { removeGPS(from: fixed) }
+        if options.stripGPS { try removeLocation(from: fixed) }
         if options.stripSerial { removeSerial(from: fixed) }
         return fixed
     }
@@ -507,6 +522,28 @@ enum ImageExporter {
     private static let serialTagNames: Set<String> = [
         "BodySerialNumber", "LensSerialNumber", "CameraOwnerName", "SerialNumber", "InternalSerialNumber", "OwnerName",
     ]
+
+    private static let iptcLocationKeys = [
+        kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCProvinceState,
+        kCGImagePropertyIPTCCountryPrimaryLocationCode, kCGImagePropertyIPTCCountryPrimaryLocationName,
+        kCGImagePropertyIPTCContentLocationCode, kCGImagePropertyIPTCContentLocationName,
+        kCGImagePropertyIPTCExtLocationCreated, kCGImagePropertyIPTCExtLocationShown,
+    ]
+
+    private static let xmpLocationFields: [String: Set<String>] = [
+        kCGImageMetadataNamespacePhotoshop as String: ["City", "State", "Country"],
+        kCGImageMetadataNamespaceIPTCCore as String: ["Location", "CountryCode", "IIM2-026", "IIM2-027"],
+        kCGImageMetadataNamespaceIPTCExtension as String: ["LocationCreated", "LocationShown"],
+        "http://www.dji.com/drone-dji/1.0/": ["GpsLatitude", "GpsLongitude", "GpsLongtitude"],
+    ]
+
+    static func containsLocation(in source: CGImageSource, properties: [String: Any]) -> Bool {
+        if properties[kCGImagePropertyGPSDictionary as String] != nil { return true }
+        if let iptc = properties[kCGImagePropertyIPTCDictionary as String] as? [String: Any],
+           iptcLocationKeys.contains(where: { iptc[$0 as String] != nil }) { return true }
+        guard let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else { return false }
+        return containsLocationTags(in: metadata)
+    }
 
     private static func carriedProperties(for url: URL, width: Int, height: Int, options: ExportOptions) -> [String: Any]? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -535,7 +572,14 @@ enum ImageExporter {
                   kCGImagePropertyFileContentsDictionary] {
             props.removeValue(forKey: k as String)
         }
-        if options.stripGPS { props.removeValue(forKey: kCGImagePropertyGPSDictionary as String) }
+        if options.stripGPS {
+            props.removeValue(forKey: kCGImagePropertyGPSDictionary as String)
+            let iptcKey = kCGImagePropertyIPTCDictionary as String
+            if var iptc = props[iptcKey] as? [String: Any] {
+                for key in iptcLocationKeys { iptc.removeValue(forKey: key as String) }
+                props[iptcKey] = iptc
+            }
+        }
         return props
     }
 
@@ -554,15 +598,66 @@ enum ImageExporter {
         return fixed
     }
 
-    /// 去掉全部 GPS 项（exif:GPSLatitude 之类）
-    private static func removeGPS(from meta: CGMutableImageMetadata) {
-        var paths: [String] = []
-        CGImageMetadataEnumerateTagsUsingBlock(meta, nil, nil) { _, tag in
-            if let name = CGImageMetadataTagCopyName(tag) as String?, name.hasPrefix("GPS"),
-               let prefix = CGImageMetadataTagCopyPrefix(tag) as String? { paths.append("\(prefix):\(name)") }
+    private static func isLocationTag(_ tag: CGImageMetadataTag) -> Bool {
+        guard let name = CGImageMetadataTagCopyName(tag) as String?,
+              let namespace = CGImageMetadataTagCopyNamespace(tag) as String? else { return false }
+        let isExifGPS = name.hasPrefix("GPS") && (namespace == kCGImageMetadataNamespaceExif as String
+            || namespace == kCGImageMetadataNamespaceExifEX as String)
+        return isExifGPS || xmpLocationFields[namespace]?.contains(name) == true
+    }
+
+    private static func containsLocationTags(in meta: CGImageMetadata) -> Bool {
+        var found = false
+        let options = [kCGImageMetadataEnumerateRecursively: true] as CFDictionary
+        CGImageMetadataEnumerateTagsUsingBlock(meta, nil, options) { _, tag in
+            found = found || isLocationTag(tag)
+            return !found
+        }
+        return found
+    }
+
+    private static func tagWithoutLocation(_ tag: CGImageMetadataTag) throws -> CGImageMetadataTag? {
+        if isLocationTag(tag) { return nil }
+        let type = CGImageMetadataTagGetType(tag)
+        let filtered: CFTypeRef
+        switch type {
+        case .structure:
+            guard let fields = CGImageMetadataTagCopyValue(tag) as? [String: CGImageMetadataTag] else { return tag }
+            let kept = try fields.compactMapValues(tagWithoutLocation)
+            guard kept.count != fields.count || kept.contains(where: { fields[$0.key] !== $0.value }) else { return tag }
+            filtered = kept as CFDictionary
+        case .arrayUnordered, .arrayOrdered, .alternateArray:
+            guard let elements = CGImageMetadataTagCopyValue(tag) as? [CGImageMetadataTag] else { return tag }
+            let kept = try elements.compactMap(tagWithoutLocation)
+            guard kept.count != elements.count || zip(kept, elements).contains(where: { $0.0 !== $0.1 }) else { return tag }
+            filtered = kept as CFArray
+        default:
+            return tag
+        }
+        guard let namespace = CGImageMetadataTagCopyNamespace(tag), let name = CGImageMetadataTagCopyName(tag),
+              let rebuilt = CGImageMetadataTagCreate(namespace, CGImageMetadataTagCopyPrefix(tag), name, type, filtered) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return rebuilt
+    }
+
+    private static func removeLocation(from meta: CGMutableImageMetadata) throws {
+        var roots: [(CFString, CGImageMetadataTag)] = []
+        CGImageMetadataEnumerateTagsUsingBlock(meta, nil, nil) { path, tag in
+            roots.append((path, tag))
             return true
         }
-        for p in paths { CGImageMetadataRemoveTagWithPath(meta, nil, p as CFString) }
+        for (path, tag) in roots {
+            let cleaned = try tagWithoutLocation(tag)
+            guard cleaned !== tag else { continue }
+            let updated = if let cleaned {
+                CGImageMetadataSetTagWithPath(meta, nil, path, cleaned)
+            } else {
+                CGImageMetadataRemoveTagWithPath(meta, nil, path)
+            }
+            guard updated else { throw CocoaError(.fileWriteUnknown) }
+        }
+        guard !containsLocationTags(in: meta) else { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// 去掉机身、镜头序列号和机主名（BodySerialNumber / LensSerialNumber / aux:SerialNumber / CameraOwnerName 等）

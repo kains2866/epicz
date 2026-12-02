@@ -1,6 +1,29 @@
 import AppKit
 import UniformTypeIdentifiers
 
+enum ExportConfirmationError: LocalizedError {
+    case pendingLUT
+    case interruptedLUT
+    case invalidByteLimit
+
+    var errorDescription: String? {
+        switch self {
+        case .pendingLUT:
+            return EpiczExportPresetUI.validatingLUTTitle
+        case .interruptedLUT:
+            let lutMenu = L10n.t("exp.preset.lut", "LUT")
+            let retry = L10n.t("pro.clip.retry", "重试")
+            let none = L10n.t("wm.none", "无")
+            let recovery = L10n.f("exp.preset.lutRecovery",
+                                  "打开“%1$@”菜单，选择“%2$@”（如有）、重选 LUT，或选择“%3$@”。也可以应用其他导出预设。",
+                                  lutMenu, retry, none)
+            return "\(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用"))\n\(recovery)"
+        case .invalidByteLimit:
+            return L10n.t("exp.invalidMaxSize", "请输入有效的文件大小上限，或取消勾选限制。")
+        }
+    }
+}
+
 /// 导出选项那一组控件：「导出为…」面板和「批量转换格式」对话框共用
 final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
     var onChange: (() -> Void)?
@@ -17,17 +40,19 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
     /// 加边框：用「照片 › 加边框…」上次的设置（预设里存的是自己的那份）
     private let borderCheck = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private var borderSpec = BorderSpec.saved
-    private var selectedLUT: EpiczLUTReference?
-    private let includeLUT = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private var appliedLongEdge: Int?
+    private var sizeLimit: (bytes: Int64, display: String)?
+    private var effectToken: String?
+    private(set) var selectedLUT: EpiczExportPreset.LUT?
     #if FLIPIC_PRO
     /// 胶片：无 + 十款（Pro）。effectToken 是现在选的那段文字，换款以外的参数（强度等）沿用传进来的
     private let filmPopup = NSPopUpButton(frame: .zero)
-    private var effectToken: String?
     private var filmIndex = 0
     #endif
 
     /// 「水印」一行（免费功能，开源版也有）
     let watermarkRow: WatermarkRowView
+    var onLUTChange: (() -> Void)?
 
     /// watermarkKey：这个窗口记住上次水印选择用的键（nil = 不记，预设编辑用）；forPreset：是预设编辑里的；preselectWatermark：「加水印导出…」进来的
     init(options o: ExportOptions, watermarkKey: String? = nil, forPreset: Bool = false, preselectWatermark: Bool = false) {
@@ -38,24 +63,12 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         #if FLIPIC_PRO
         labelWidth = max(labelWidth, w(FilmExportUI.label))
         #endif
-        watermarkRow = WatermarkRowView(job: o.watermark, memoryKey: watermarkKey, forPreset: forPreset, labelWidth: labelWidth, preselect: preselectWatermark)
+        watermarkRow = WatermarkRowView(job: o.watermark, memoryKey: watermarkKey, forPreset: forPreset,
+                                       labelWidth: labelWidth, preselect: preselectWatermark)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 6
-        keepMeta.state = o.keepMetadata ? .on : .off
-        stripGPS.state = o.stripGPS ? .on : .off
-        stripSerial.state = o.stripSerial ? .on : .off
-        longCheck.state = o.maxLongEdge != nil ? .on : .off
-        longField.stringValue = String(o.maxLongEdge ?? ExportOptions.savedLongEdge)
-        sizeCheck.state = o.maxBytes != nil ? .on : .off
-        let mb = o.maxBytes.map { Double($0) / 1_048_576 } ?? ExportOptions.savedSizeMB
-        sizeField.stringValue = mb == mb.rounded() ? String(Int(mb)) : String(format: "%.2f", mb).replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-        srgb.state = o.toSRGB ? .on : .off
-        if let b = o.border { borderSpec = b }
-        borderCheck.state = o.border != nil ? .on : .off
-        borderCheck.title = L10n.f("border.export", "加边框（%@）", borderSpec.summary)
-        borderCheck.toolTip = L10n.t("border.export.tip", "用「照片 › 加边框…」上次的设置")
         for b in [keepMeta, stripGPS, stripSerial, longCheck, sizeCheck, srgb, borderCheck] { b.target = self; b.action = #selector(changed(_:)) }
         for f in [longField, sizeField] {
             f.alignment = .right
@@ -86,9 +99,6 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         setCustomSpacing(10, after: serialRow)
         #if FLIPIC_PRO
         filmPopup.addItems(withTitles: FilmExportUI.titles)
-        effectToken = o.effect
-        filmIndex = FilmExportUI.index(for: o.effect)
-        filmPopup.selectItem(at: filmIndex)
         filmPopup.target = self
         filmPopup.action = #selector(filmChanged(_:))
         let filmLabel = unit(FilmExportUI.label)
@@ -100,20 +110,61 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         addArrangedSubview(filmRow)
         setCustomSpacing(10, after: borderCheck)
         #endif
-        includeLUT.isHidden = true
-        includeLUT.target = self
-        includeLUT.action = #selector(changed(_:))
-        addArrangedSubview(includeLUT)
         addArrangedSubview(watermarkRow)
         #if !FLIPIC_PRO
         setCustomSpacing(10, after: borderCheck)
         #endif
+        updateControls(o)
+        updateEffect(o.effect, lut: nil)
         watermarkRow.onChange = { [weak self] in self?.onChange?() }
         watermarkRow.onLayout = { [weak self] in self?.onLayout?() }
-        // 证件用途：副本多半要发给别人，默认把拍摄地点去掉（可以再取消勾选）
-        watermarkRow.onPick = { [weak self] id in self?.stripLocationForID(id) }
+        watermarkRow.onPick = { [weak self] in self?.stripLocationForID($0) }
         if !forPreset { stripLocationForID(watermarkRow.activeID) }
         sync()
+    }
+
+    func apply(_ options: ExportOptions, lut: EpiczExportPreset.LUT? = nil) {
+        autoStripped = false
+        updateControls(options)
+        updateEffect(options.effect, lut: lut)
+        watermarkRow.applyFrozen(options.watermark)
+        sync()
+        onChange?()
+    }
+
+    func selectLUT(_ lut: EpiczExportPreset.LUT?) {
+        updateEffect(nil, lut: lut)
+        onChange?()
+    }
+
+    private func updateControls(_ options: ExportOptions) {
+        keepMeta.state = options.keepMetadata ? .on : .off
+        stripGPS.state = options.stripGPS ? .on : .off
+        stripSerial.state = options.stripSerial ? .on : .off
+        longCheck.state = options.maxLongEdge != nil ? .on : .off
+        longField.stringValue = String(options.maxLongEdge ?? ExportOptions.savedLongEdge)
+        appliedLongEdge = options.maxLongEdge
+        sizeCheck.state = options.maxBytes != nil ? .on : .off
+        let mb = options.maxBytes.map { Double($0) / 1_048_576 } ?? ExportOptions.savedSizeMB
+        let display = mb.formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+            .grouping(.never).precision(.fractionLength(0...2)))
+        sizeField.stringValue = display
+        sizeLimit = options.maxBytes.map { ($0, display) }
+        srgb.state = options.toSRGB ? .on : .off
+        borderSpec = options.border ?? BorderSpec.saved
+        borderCheck.state = options.border != nil ? .on : .off
+        borderCheck.title = L10n.f("border.export", "加边框（%@）", borderSpec.summary)
+        borderCheck.toolTip = options.border == nil ? L10n.t("border.export.tip", "用「照片 › 加边框…」上次的设置") : nil
+    }
+
+    private func updateEffect(_ token: String?, lut: EpiczExportPreset.LUT?) {
+        effectToken = lut == nil && !EpiczExportLUTToken.isLUTEffect(token) ? token : nil
+        selectedLUT = lut
+        #if FLIPIC_PRO
+        filmIndex = FilmExportUI.index(for: effectToken)
+        filmPopup.selectItem(at: filmIndex)
+        #endif
+        onLUTChange?()
     }
 
     /// 是我们替用户勾上的（换成别的水印时再取消；用户自己点过就不再管）
@@ -144,13 +195,17 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         sizeField.isEnabled = sizeCheck.state == .on && !isPNG
     }
 
-    func selectLUT(_ lut: EpiczLUTReference?) {
-        selectedLUT = lut
-        includeLUT.state = lut == nil ? .off : .on
-        includeLUT.isHidden = lut == nil
-        if let lut { includeLUT.title = L10n.f("exp.preset.lutValue", "LUT：%@", lut.assetName) }
-        onChange?()
-        onLayout?()
+    private var byteLimit: Int64? {
+        if let sizeLimit, sizeField.stringValue == sizeLimit.display { return sizeLimit.bytes }
+        let text = sizeField.stringValue.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let megabytes = Double(text), megabytes >= 0.05 else { return nil }
+        return Int64(exactly: (megabytes * 1_048_576).rounded(.towardZero))
+    }
+
+    func validateByteLimit() throws {
+        if sizeCheck.state == .on, !isPNG, byteLimit == nil {
+            throw ExportConfirmationError.invalidByteLimit
+        }
     }
 
     var options: ExportOptions {
@@ -158,17 +213,20 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         o.keepMetadata = keepMeta.state == .on
         o.stripGPS = o.keepMetadata && stripGPS.state == .on
         o.stripSerial = o.keepMetadata && stripSerial.state == .on
-        if longCheck.state == .on, let v = Int(longField.stringValue.trimmingCharacters(in: .whitespaces)), v >= 64 { o.maxLongEdge = v }
-        if sizeCheck.state == .on, !isPNG,
-           let mb = Double(sizeField.stringValue.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")), mb >= 0.05 {
-            o.maxBytes = Int64(mb * 1_048_576)
+        if longCheck.state == .on, let edge = Int(longField.stringValue.trimmingCharacters(in: .whitespaces)),
+           edge > 0, edge >= 64 || edge == appliedLongEdge {
+            o.maxLongEdge = edge
         }
+        if sizeCheck.state == .on, !isPNG { o.maxBytes = byteLimit }
         o.toSRGB = srgb.state == .on
-        #if FLIPIC_PRO
-        o.effect = FilmExportUI.token(forIndex: filmPopup.indexOfSelectedItem, initial: effectToken)
-        #endif
-        if includeLUT.state == .on, let selectedLUT {
+        if let selectedLUT {
             o.effect = EpiczExportLUTToken.encode(selectedLUT)
+        } else {
+            #if FLIPIC_PRO
+            o.effect = FilmExportUI.token(forIndex: filmIndex, initial: effectToken)
+            #else
+            o.effect = effectToken
+            #endif
         }
         o.watermark = watermarkRow.job
         o.border = borderCheck.state == .on ? borderSpec : nil
@@ -180,6 +238,11 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         let i = sender.indexOfSelectedItem
         if FilmExportUI.allowed(index: i, in: window) {
             filmIndex = i
+            if selectedLUT != nil {
+                effectToken = nil
+                selectedLUT = nil
+                onLUTChange?()
+            }
         } else {
             sender.selectItem(at: filmIndex)
         }
@@ -200,7 +263,11 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         onChange?()
     }
 
-    func controlTextDidChange(_ obj: Notification) { onChange?() }
+    func controlTextDidChange(_ obj: Notification) {
+        if (obj.object as? NSTextField) === sizeField { sizeLimit = nil }
+        if (obj.object as? NSTextField) === longField { appliedLongEdge = nil }
+        onChange?()
+    }
 
     /// 「调整尺寸…」进来：勾上长边限制，光标放在像素数上，直接改数字
     func focusLongEdge() {
@@ -217,6 +284,8 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
     func debugSet(long: Int, megabytes: Double, srgb on: Bool, strip: Bool) {
         longCheck.state = .on; longField.stringValue = String(long)
         sizeCheck.state = .on; sizeField.stringValue = String(megabytes)
+        appliedLongEdge = nil
+        sizeLimit = nil
         srgb.state = on ? .on : .off
         stripGPS.state = strip ? .on : .off
         sync()
@@ -231,23 +300,30 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     let qualityLabel: NSTextField
     let estimateLabel: NSTextField
     let options: ExportOptionsView
+    private let presetControls: EpiczExportPresetUI
     private var sourceURL: URL?
     /// 右边的预览：照片按现在的选项导出后的样子
-    let preview = ExportPreviewPane(width: ExportAccessory.previewWidth)
+    let preview: ExportPreviewPane
     /// 控件那一列的宽度、预览的宽度、两列之间的空隙、左右的边距
     static let controlsWidth: CGFloat = 320
     static let previewWidth: CGFloat = 360
     static let columnGap: CGFloat = 24
     static let sideInset: CGFloat = 20
 
-    init(formats: [String], formatIndex: Int, quality: Double, initialLUT: EpiczLUTReference? = nil,
+    init(formats: [String], formatIndex: Int, quality: Double, initialLUT: EpiczExportPreset.LUT? = nil,
+         presetStore: EpiczExportPresetStore = .shared,
+         lutStore: @escaping EpiczExportPresetUI.LUTStoreProvider = { try EpiczLUTStore.applicationSupport() },
          onChange: @escaping () -> Void) {
+        let quality = EpiczExportPresetUI.initialQuality(quality)
+        let qualityRange = EpiczExportPreset.qualityRange
+        let lutStore = EpiczExportPresetUI.debugLUTStore ?? lutStore
+        preview = ExportPreviewPane(width: Self.previewWidth, lutStoreProvider: lutStore)
         popup = NSPopUpButton(frame: .zero)
         popup.addItems(withTitles: formats)
         popup.selectItem(at: formats.indices.contains(formatIndex) ? formatIndex : 0)
         qualityLabel = NSTextField(labelWithString: L10n.f("exp.quality", "质量 %d", Int(quality)))
         qualityLabel.font = .systemFont(ofSize: 12)
-        slider = NSSlider(value: quality, minValue: 40, maxValue: 100, target: nil, action: nil)
+        slider = NSSlider(value: quality, minValue: qualityRange.lowerBound, maxValue: qualityRange.upperBound, target: nil, action: nil)
         slider.isContinuous = true
         estimateLabel = NSTextField(wrappingLabelWithString: L10n.t("exp.estimating", "预计大小：计算中…"))
         estimateLabel.font = .systemFont(ofSize: 12)
@@ -258,15 +334,18 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         initial.effect = FilmEffect.defaultToken   // 现在开着哪一款，默认就导出带哪一款；没开就是无
         #endif
         options = ExportOptionsView(options: initial, watermarkKey: WatermarkMemory.exportKey, preselectWatermark: WatermarkMemory.forceNextExport)
-        if let initialLUT { options.selectLUT(initialLUT) }
         WatermarkMemory.forceNextExport = false
+        presetControls = EpiczExportPresetUI(store: presetStore, lutStore: lutStore, popup: popup, slider: slider,
+                                           options: options, formats: formats.map { title in
+            BatchConvert.formats.first { $0.name == title }.flatMap { EpiczExportPreset.Format(rawValue: $0.uti) }
+        })
         let q = NSStackView(views: [qualityLabel, slider])
         q.spacing = 8
         qualityLabel.translatesAutoresizingMaskIntoConstraints = false
         qualityLabel.widthAnchor.constraint(equalToConstant: 78).isActive = true
         let sep = NSBox()
         sep.boxType = .separator
-        let stack = NSStackView(views: [popup, q, sep, options, estimateLabel])
+        let stack = NSStackView(views: [presetControls.view, popup, q, sep, options, estimateLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -277,7 +356,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         stack.addArrangedSubview(presetButton)
         #endif
         let width = Self.controlsWidth
-        for v in [popup, q, sep, estimateLabel] { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        for v in [presetControls.view, popup, q, sep, estimateLabel] { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalToConstant: width).isActive = true }
         estimateLabel.preferredMaxLayoutWidth = width
         estimateLabel.heightAnchor.constraint(equalToConstant: 32).isActive = true
         // 左边控件，右边预览（和控件那一列一样高）；新系统上附件区贴着保存面板的左右边，自己留出和面板上半部分一样的边距
@@ -300,8 +379,16 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         presetButton.action = #selector(saveAsPreset(_:))
         #endif
         self.onChange = onChange
+        self.presetControls.onApply = { [weak self] formatIndex, quality in
+            guard let self else { return }
+            self.popup.selectItem(at: formatIndex)
+            self.slider.doubleValue = quality
+            self.qualityLabel.stringValue = L10n.f("exp.quality", "质量 %d", Int(quality))
+            self.slider.isEnabled = !self.options.isPNG
+        }
         options.onChange = { [weak self] in
             self?.preview.scheduleUpdate()
+            self?.presetControls.interruptValidationForEdit()
             self?.onChange?()
         }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
@@ -318,10 +405,17 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
             stack.setFrameSize(stack.fittingSize)
         }
         preview.scheduleUpdate()
+        if let initialLUT { presetControls.validateInheritedLUT(initialLUT) }
+    }
+
+    func validateConfirmation() throws {
+        if let error = presetControls.confirmationError { throw error }
+        try options.validateByteLimit()
     }
 
     func panel(_ sender: Any, validate url: URL) throws {
         try ImageExporter.validateDestination(url, source: sourceURL)
+        try validateConfirmation()
     }
 
     /// 预览用哪张照片：和导出时一样带上旋转、拉直、裁剪
@@ -332,12 +426,14 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
 
     private var onChange: (() -> Void)?
     @objc private func sliderMoved(_ s: NSSlider) {
-        qualityLabel.stringValue = L10n.f("exp.quality", "质量 %d", Int(s.doubleValue))
         preview.scheduleUpdate()
+        presetControls.interruptValidationForEdit()
+        qualityLabel.stringValue = L10n.f("exp.quality", "质量 %d", Int(s.doubleValue))
         onChange?()
     }
     @objc private func popupMoved(_ s: NSPopUpButton) {
         preview.scheduleUpdate()
+        presetControls.interruptValidationForEdit()
         onChange?()
     }
 
@@ -360,8 +456,9 @@ final class BatchAccessory: NSObject {
     let slider: NSSlider
     let qualityLabel: NSTextField
     let options: ExportOptionsView
+    private let presetControls: EpiczExportPresetUI
     /// 右边的预览：用这一批的第一张照片。对话框里控件那一列很高，预览不跟着拉长，固定高度、贴在上面
-    let preview = ExportPreviewPane(width: BatchAccessory.previewWidth, height: 240)
+    let preview: ExportPreviewPane
     static let previewWidth: CGFloat = 300
     private let pathLabel = NSTextField(labelWithString: "")
     private let noteLabel = NSTextField(wrappingLabelWithString: "")
@@ -370,19 +467,26 @@ final class BatchAccessory: NSObject {
     private(set) var redirected: Bool
     private(set) var userChose = false
     private let source: URL
+    private var appliedPresetFormatIndex: Int?
     /// 装着这个附件的对话框（水印那一行高度变了要让它重新排）
     weak var alert: NSAlert?
 
     private var folderPrefix: String { mode == .convert ? "Converted" : "Exported" }
 
-    init(source: URL, formatIndex: Int, quality: Double, mode: Mode = .convert) {
+    init(source: URL, formatIndex: Int, quality: Double, mode: Mode = .convert,
+         presetStore: EpiczExportPresetStore = .shared,
+         lutStore: @escaping EpiczExportPresetUI.LUTStoreProvider = { try EpiczLUTStore.applicationSupport() }) {
+        let quality = EpiczExportPresetUI.initialQuality(quality)
+        let qualityRange = EpiczExportPreset.qualityRange
+        let lutStore = EpiczExportPresetUI.debugLUTStore ?? lutStore
+        preview = ExportPreviewPane(width: Self.previewWidth, height: 240, lutStoreProvider: lutStore)
         self.mode = mode
         self.source = source
         popup.addItems(withTitles: BatchConvert.formats.map(\.name))
         popup.selectItem(at: BatchConvert.formats.indices.contains(formatIndex) ? formatIndex : 0)
         qualityLabel = NSTextField(labelWithString: L10n.f("bc.quality", "质量 %d", Int(quality)))
         qualityLabel.font = .systemFont(ofSize: 12)
-        slider = NSSlider(value: quality, minValue: 40, maxValue: 100, target: nil, action: nil)
+        slider = NSSlider(value: quality, minValue: qualityRange.lowerBound, maxValue: qualityRange.upperBound, target: nil, action: nil)
         var initial = ExportOptions.saved
         #if FLIPIC_PRO
         initial.effect = FilmEffect.defaultToken
@@ -390,6 +494,10 @@ final class BatchAccessory: NSObject {
         let wmKey = mode == .convert ? WatermarkMemory.batchKey : WatermarkMemory.exportKey
         options = ExportOptionsView(options: initial, watermarkKey: wmKey, preselectWatermark: WatermarkMemory.forceNextExport)
         WatermarkMemory.forceNextExport = false
+        presetControls = EpiczExportPresetUI(store: presetStore, lutStore: lutStore, popup: popup, slider: slider,
+                                           options: options, formats: BatchConvert.formats.map {
+            EpiczExportPreset.Format(rawValue: $0.uti)
+        })
         let prefix = mode == .convert ? "Converted" : "Exported"
         let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(formatIndex, 2))].ext, prefix: prefix)
         outDir = d.url
@@ -419,7 +527,7 @@ final class BatchAccessory: NSObject {
         noteLabel.textColor = .secondaryLabelColor
         noteLabel.maximumNumberOfLines = 3
 
-        let stack = NSStackView(views: [popup, q, sep1, options, sep2, pathRow, noteLabel])
+        let stack = NSStackView(views: [presetControls.view, popup, q, sep1, options, sep2, pathRow, noteLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -430,7 +538,7 @@ final class BatchAccessory: NSObject {
         stack.addArrangedSubview(presetButton)
         #endif
         let width: CGFloat = 340
-        for v in [popup, q, sep1, sep2, pathRow, noteLabel] { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        for v in [presetControls.view, popup, q, sep1, sep2, pathRow, noteLabel] { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalToConstant: width).isActive = true }
         noteLabel.preferredMaxLayoutWidth = width
         noteLabel.heightAnchor.constraint(equalToConstant: 44).isActive = true
         refresh()
@@ -443,12 +551,27 @@ final class BatchAccessory: NSObject {
         outer.frame = NSRect(origin: .zero, size: outer.fittingSize)
         view = outer
         formatMoved(popup)
+        presetControls.onApply = { [weak self] formatIndex, quality in
+            guard let self else { return }
+            self.appliedPresetFormatIndex = formatIndex
+            self.popup.selectItem(at: formatIndex)
+            self.slider.doubleValue = quality
+            self.sliderMoved(self.slider)
+            self.formatMoved(self.popup)
+        }
+        presetControls.onValidationChange = { [weak self] blocksConfirmation in
+            self?.alert?.buttons.first?.isEnabled = !blocksConfirmation
+        }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
         preview.encodingProvider = { [weak self] in
             guard let self, BatchConvert.formats.indices.contains(self.formatIndex) else { return nil }
             return .init(uti: BatchConvert.formats[self.formatIndex].uti, quality: self.slider.doubleValue, batchIndex: 1)
         }
-        options.onChange = { [weak self] in self?.preview.scheduleUpdate() }
+        options.onChange = { [weak self] in
+            self?.preview.scheduleUpdate()
+            self?.presetControls.interruptValidationForEdit()
+            self?.refresh()
+        }
         preview.setSource(url: source)
         // 「本次文字」那一行出现或消失：附件和对话框的大小跟着变
         options.onLayout = { [weak self] in
@@ -460,10 +583,24 @@ final class BatchAccessory: NSObject {
     }
 
     var formatIndex: Int { popup.indexOfSelectedItem }
+    private var shouldReencode: Bool {
+        mode != .convert || (appliedPresetFormatIndex == formatIndex && ImageExporter.isLossy(BatchConvert.formats[formatIndex].uti))
+    }
+
     var settings: BatchConvert.Settings {
         let f = BatchConvert.formats[formatIndex]
         return BatchConvert.Settings(uti: f.uti, ext: f.ext, quality: slider.doubleValue, options: options.options, outDir: outDir,
-                                     forceReencode: mode != .convert)
+                                     forceReencode: shouldReencode)
+    }
+
+    func confirmedSettings() throws -> BatchConvert.Settings {
+        if let error = presetControls.confirmationError { throw error }
+        try options.validateByteLimit()
+        return settings
+    }
+
+    fileprivate func validateInheritedLUT(_ lut: EpiczExportPreset.LUT) {
+        presetControls.validateInheritedLUT(lut)
     }
 
     private func refresh() {
@@ -474,7 +611,12 @@ final class BatchAccessory: NSObject {
             var note = redirected && !userChose
                 ? L10n.t("bc.cardNote", "原照片在存储卡或只读的盘上，默认存到「图片」文件夹，不往那个盘里写。")
                 : L10n.f("bc.defaultNote", "默认放在原照片旁边的 Converted-%@ 文件夹，同名文件不会被覆盖。", ext)
-            note += " " + L10n.t("bc.sameNote", "已经是这个格式的照片，没设限制时会跳过。")
+            let current = options.options
+            let reencodesSameFormat = shouldReencode || current.effect != nil || current.watermark != nil
+                || current.border != nil || !current.keepMetadata || current.stripSerial
+            note += " " + (reencodesSameFormat
+                ? L10n.t("bc.reencodeNote", "同格式的静态照片也会重新编码。")
+                : L10n.t("bc.sameNote", "已经是这个格式的照片，没设限制时会跳过。"))
             noteLabel.stringValue = note
         } else {
             noteLabel.stringValue = redirected && !userChose
@@ -501,17 +643,21 @@ final class BatchAccessory: NSObject {
     func debugChoose(_ url: URL) { outDir = url; userChose = true; refresh() }
 
     @objc private func sliderMoved(_ s: NSSlider) {
-        qualityLabel.stringValue = L10n.f("bc.quality", "质量 %d", Int(s.doubleValue))
         preview.scheduleUpdate()
+        presetControls.interruptValidationForEdit()
+        qualityLabel.stringValue = L10n.f("bc.quality", "质量 %d", Int(s.doubleValue))
     }
 
     @objc private func formatMoved(_ s: NSPopUpButton) {
         preview.scheduleUpdate()
-        let png = s.indexOfSelectedItem == 1
+        presetControls.interruptValidationForEdit()
+        let selectedIndex = s.indexOfSelectedItem
+        if appliedPresetFormatIndex != selectedIndex { appliedPresetFormatIndex = nil }
+        let png = selectedIndex == 1
         slider.isEnabled = !png
         options.isPNG = png
         if !userChose {
-            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(s.indexOfSelectedItem, 2))].ext, prefix: folderPrefix)
+            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(selectedIndex, 2))].ext, prefix: folderPrefix)
             outDir = d.url
             redirected = d.redirected
         }
@@ -547,7 +693,7 @@ enum BatchExportUI {
     static var debugSkipDoneAlert = false
 
     static func buildAlert(source: URL, count: Int, picked: Bool, mode: BatchAccessory.Mode = .convert,
-                           initialLUT: EpiczLUTReference? = nil) -> (NSAlert, BatchAccessory) {
+                           initialLUT: EpiczExportPreset.LUT? = nil) -> (NSAlert, BatchAccessory) {
         let alert = NSAlert()
         let d = UserDefaults.standard
         let fmtKey = mode == .convert ? "batch.format" : "export.format"
@@ -566,17 +712,17 @@ enum BatchExportUI {
         }
         let acc = BatchAccessory(source: source, formatIndex: d.integer(forKey: fmtKey),
                                  quality: d.object(forKey: qualKey) as? Double ?? 85, mode: mode)
-        if let initialLUT { acc.options.selectLUT(initialLUT) }
         alert.accessoryView = acc.view
         acc.alert = alert
         if mode == .resize { acc.options.focusLongEdge() }
         alert.addButton(withTitle: mode == .convert ? L10n.t("bc.start", "开始转换") : L10n.t("exp.batch.start", "开始导出"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        if let initialLUT { acc.validateInheritedLUT(initialLUT) }
         return (alert, acc)
     }
 
     static func promptAndRun(urls: [URL], picked: Bool, mode: BatchAccessory.Mode, in window: NSWindow,
-                             initialLUT: EpiczLUTReference? = nil,
+                             initialLUT: EpiczExportPreset.LUT? = nil,
                              setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
         guard let first = urls.first else { return }
         let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode, initialLUT: initialLUT)
@@ -587,10 +733,18 @@ enum BatchExportUI {
             guard let s = selection else { return }
             settings = s
         } else {
-            let response = alert.runModal()
-            acc.preview.cancel()
-            guard response == .alertFirstButtonReturn else { return }
-            settings = acc.settings
+            while true {
+                let response = alert.runModal()
+                acc.preview.cancel()
+                guard response == .alertFirstButtonReturn else { return }
+                do {
+                    settings = try acc.confirmedSettings()
+                    break
+                } catch {
+                    NSAlert(error: error).runModal()
+                    acc.preview.resume()
+                }
+            }
             ExportOptions.saved = settings.options
             acc.options.watermarkRow.rememberChoice()
             let fmtKey = mode == .convert ? "batch.format" : "export.format"

@@ -96,7 +96,7 @@ final class ExportPreviewPane: NSView {
     private let caption = NSTextField(labelWithString: "")
     private let queue = DispatchQueue(label: "app.flipic.export.preview", qos: .userInitiated)
     private let generation = Counter()
-    private let lutStore: EpiczLUTStore?
+    private let lutStoreProvider: @Sendable () throws -> EpiczLUTStore?
     private var debounce: DispatchWorkItem?
 
     /// 现在要用的选项（每次渲染前取）
@@ -129,8 +129,12 @@ final class ExportPreviewPane: NSView {
     var debugIsIdle: Bool { sourceLoad == nil && !debounceScheduled && inflight == 0 }
 
     /// height：预览区固定高度（nil = 随所在那一列的高度伸缩）
-    init(width: CGFloat, height: CGFloat? = nil, lutStore: EpiczLUTStore? = nil) {
-        self.lutStore = lutStore
+    convenience init(width: CGFloat, height: CGFloat? = nil, lutStore: EpiczLUTStore? = nil) {
+        self.init(width: width, height: height, lutStoreProvider: { lutStore })
+    }
+
+    init(width: CGFloat, height: CGFloat? = nil, lutStoreProvider: @escaping @Sendable () throws -> EpiczLUTStore?) {
+        self.lutStoreProvider = lutStoreProvider
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         canvas.translatesAutoresizingMaskIntoConstraints = false
@@ -246,7 +250,7 @@ final class ExportPreviewPane: NSView {
         let scale = hasSource ? fullScale : 1
         let counter = generation
         let cancelled = { counter.current != gen }
-        let lutStore = lutStore
+        let lutStoreProvider = lutStoreProvider
         let renderHook = renderHook
         inflight += 1
         queue.async { [weak self] in
@@ -274,6 +278,7 @@ final class ExportPreviewPane: NSView {
                     inputURL = url
                     captionScale = scale
                 }
+                let lutStore = usesLUT ? try lutStoreProvider() : nil
                 if let encoding, let inputURL {
                     var failure: Error?
                     guard let outcome = ImageExporter.encode(input, source: inputURL, uti: encoding.uti,

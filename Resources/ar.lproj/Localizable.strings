@@ -991,6 +991,7 @@ Return  إعادة تسمية الصورة الحالية
 "exp.longEdge" = "الضلع الأطول لا يزيد عن";
 "exp.pixels" = "بكسل";
 "exp.maxSize" = "حجم الملف لا يزيد عن";
+"exp.invalidMaxSize" = "أدخل حدًا صالحًا لحجم الملف أو أوقف تشغيل الحد.";
 "exp.srgb" = "تحويل إلى sRGB";
 "exp.sizePngNote" = "PNG بلا فقدان لذا لا يمكن تحديد حجمه؛ JPEG وHEIC يمكن";
 "exp.estimateOver" = "الحجم المتوقع: %1$@، لا يزال أكبر من حد %2$@";
@@ -1004,6 +1005,7 @@ Return  إعادة تسمية الصورة الحالية
 "bc.cardNote" = "الصور على بطاقة ذاكرة أو قرص للقراءة فقط، لذا يكون الحفظ الافتراضي في مجلد الصور ولا يُكتب شيء على ذلك القرص.";
 "bc.defaultNote" = "افتراضيًا في مجلد Converted-%@ بجوار الأصول، ولا تُستبدل الملفات الموجودة أبدًا.";
 "bc.sameNote" = "تُتخطى الصور التي بهذا التنسيق إن لم يُحدَّد حد.";
+"bc.reencodeNote" = "يُعاد ترميز الصور الثابتة بهذا التنسيق أيضًا.";
 "bc.progress" = "جارٍ التحويل %1$d / %2$d";
 "bc.doneTitle" = "اكتمل التحويل";
 "bc.cancelledTitle" = "تم إلغاء التحويل";
@@ -1482,24 +1484,7 @@ Return  إعادة تسمية الصورة الحالية
 "beforeAfter.sameImage" = "اختر صورتين مختلفتين.";
 "beforeAfter.chooseImages" = "اختيار صور…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "جارٍ البحث عن صور…";
-"photoSearch.progress" = "المطابقات: %1$@ · الصور المفحوصة: %2$@/%3$@";
-"photoSearch.noResults" = "لم يتم العثور على صور مطابقة";
-"photoSearch.results" = "الصور المطابقة: %1$@";
-"photoSearch.cancelled" = "أُلغي البحث";
-"photoSearch.error" = "تعذّر البحث عن الصور";
-"photoSearch.field" = "البحث عن صور";
-"photoSearch.mode.all" = "الكل";
-"photoSearch.mode.content" = "المحتوى";
-"photoSearch.mode.text" = "النص";
-"photoSearch.mode" = "نطاق البحث";
-
-/* RAW file safety */
-"rawFiles.linked" = "أُوقفت العملية لأن ملفات RAW أو الصور أو ملفات XMP المتطابقة في الاسم قد تنفصل.";
-"rawFiles.unverified" = "تعذّر التحقق من الملفات أو الملفات المرافقة. حدّث المجلد وأعد المحاولة.";
-"rawFiles.restoreCollision" = "الموقع الأصلي مشغول. انقل الملف المتعارض وأعد المحاولة.";
-
+/* LUT 滤镜 */
 "lut.panel.import" = "استيراد ملف ‎.cube…";
 "lut.panel.save" = "حفظ الإعداد المسبق";
 "lut.panel.rename" = "إعادة تسمية";
@@ -1525,5 +1510,45 @@ Return  إعادة تسمية الصورة الحالية
 "lut.panel.error.line" = "السطر %2$ld في «%1$@» غير صالح. صحّح هذا السطر أو أعد تصدير جدول LUT ثلاثي الأبعاد.";
 "lut.panel.error.format" = "تعذّر تحليل «%@». أعد تصدير جدول LUT ثلاثي الأبعاد صالح في ملف ‎.cube بترميز UTF-8.";
 "lut.panel.error.import" = "تعذّر استيراد «%@». اختر ملف ‎.cube محليًا قابلاً للقراءة، وتحقّق من المساحة المتاحة على القرص، ثم أعد المحاولة.";
+
+/* 导出预设 */
+"exp.preset.menu" = "إعدادات التصدير المسبقة";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT: %@";
+"exp.preset.save" = "حفظ الإعدادات الحالية…";
+"exp.preset.empty" = "لا توجد إعدادات تصدير مسبقة محفوظة";
+"exp.preset.apply" = "تطبيق";
+"exp.preset.rename" = "إعادة تسمية…";
+"exp.preset.delete" = "حذف…";
+"exp.preset.readError" = "تعذّرت قراءة إعدادات التصدير المسبقة";
+"exp.preset.lutEmpty" = "لا توجد إعدادات LUT مسبقة محفوظة";
+"exp.preset.lutReadError" = "تعذّرت قراءة إعدادات LUT المسبقة";
+"exp.preset.name" = "اسم الإعداد المسبق";
+"exp.preset.saveName" = "حفظ";
 "exp.preset.lutUnavailable" = "جدول LUT غير متاح";
+"exp.preset.lutValidating" = "جارٍ التحقّق من جدول LUT…";
+"exp.preset.lutRecovery" = "افتح قائمة «%1$@» واختر «%2$@» إن وُجد، أو أعد تحديد جدول LUT، أو اختر «%3$@». يمكنك أيضًا تطبيق إعداد تصدير مسبق آخر.";
+"exp.preset.lutUnavailableInfo" = "تعذّر تحميل «%@». لم تتغيّر إعدادات التصدير الحالية.";
+"exp.preset.error" = "تعذّر إكمال العملية على إعداد التصدير المسبق";
+"exp.preset.invalidName" = "أدخل اسمًا صالحًا للإعداد المسبق.";
+"exp.preset.duplicateName" = "يوجد بالفعل إعداد مسبق باسم «%@».";
+"exp.preset.missingName" = "تعذّر العثور على إعداد مسبق باسم «%@».";
+"exp.preset.errorInfo" = "تحقّق من خيارات الإعداد المسبق وأذونات التخزين، ثم أعد المحاولة.";
+
+/* 照片搜索 */
+"photoSearch.searching" = "جارٍ البحث عن صور…";
+"photoSearch.progress" = "المطابقات: %1$@ · الصور المفحوصة: %2$@/%3$@";
+"photoSearch.noResults" = "لم يتم العثور على صور مطابقة";
+"photoSearch.results" = "الصور المطابقة: %1$@";
+"photoSearch.cancelled" = "أُلغي البحث";
+"photoSearch.error" = "تعذّر البحث عن الصور";
+"photoSearch.field" = "البحث عن صور";
+"photoSearch.mode.all" = "الكل";
+"photoSearch.mode.content" = "المحتوى";
+"photoSearch.mode.text" = "النص";
+"photoSearch.mode" = "نطاق البحث";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "أُوقفت العملية لأن ملفات RAW أو الصور أو ملفات XMP المتطابقة في الاسم قد تنفصل.";
+"rawFiles.unverified" = "تعذّر التحقق من الملفات أو الملفات المرافقة. حدّث المجلد وأعد المحاولة.";
+"rawFiles.restoreCollision" = "الموقع الأصلي مشغول. انقل الملف المتعارض وأعد المحاولة.";

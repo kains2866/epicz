@@ -89,6 +89,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: false) { _ in
+                let model = EpiczExportPresetsSelfTest.run(in: fixtures)
+                let ui = EpiczExportPresetUISelfTest.run(in: fixtures)
+                exit(model == 0 && ui == 0 ? 0 : 1)
+            }
+            return
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-native-test") {
+            Theme.apply()
+            buildMenu()
+            let window = newViewerWindow()
+            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
+            viewer.runNativePresetConfirmationTest(outDir: fixtures.path)
+            return
+        }
         if let directory = photoWorkflowFixtures(for: "--epicz-lut-viewer-test") {
             Theme.apply()
             buildMenu()

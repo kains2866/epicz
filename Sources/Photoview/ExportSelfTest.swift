@@ -95,7 +95,8 @@ enum ExportSelfTest {
 
     /// 1800×1200 的 Display P3 图，四个角是 P3 里才有的鲜艳色（存着的样子：左上红、右上绿、右下蓝、左下黄），
     /// 方向标记 6（顺时针转 90° 显示）：显示出来应该是 1200×1800，左上黄、右上红、右下绿、左下蓝 —— 不对，见 expectedDisplay
-    static func makeSource(_ url: URL, p3: Bool = true, metadata: Bool = true) {
+    static func makeSource(_ url: URL, p3: Bool = true, metadata: Bool = true,
+                           locationMetadata: CGMutableImageMetadata? = nil) {
         let w = 1800, h = 1200
         let space = CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB)!
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -134,20 +135,34 @@ enum ExportSelfTest {
                                                           kCGImagePropertyExifPixelXDimension as String: w, kCGImagePropertyExifPixelYDimension as String: h]
             p[kCGImagePropertyGPSDictionary as String] = [kCGImagePropertyGPSLatitude as String: 31.2304, kCGImagePropertyGPSLatitudeRef as String: "N",
                                                          kCGImagePropertyGPSLongitude as String: 121.4737, kCGImagePropertyGPSLongitudeRef as String: "E"]
-            p[kCGImagePropertyIPTCDictionary as String] = [kCGImagePropertyIPTCCaptionAbstract as String: "Crowd at the harbour gate",
+            var iptc: [String: Any] = [kCGImagePropertyIPTCCaptionAbstract as String: "Crowd at the harbour gate",
                                                           kCGImagePropertyIPTCByline as String: ["Zhang San"],
                                                           kCGImagePropertyIPTCCopyrightNotice as String: "(c) 2024 Zhang San",
                                                           kCGImagePropertyIPTCKeywords as String: ["harbour", "crowd"],
                                                           kCGImagePropertyIPTCHeadline as String: "Harbour gate", kCGImagePropertyIPTCCredit as String: "Daily News"]
+            if locationMetadata != nil {
+                iptc[kCGImagePropertyIPTCCity as String] = "FixtureCity"
+                iptc[kCGImagePropertyIPTCProvinceState as String] = "FixtureState"
+                iptc[kCGImagePropertyIPTCCountryPrimaryLocationName as String] = "FixtureCountry"
+                iptc[kCGImagePropertyIPTCCountryPrimaryLocationCode as String] = "ZZZ"
+                iptc[kCGImagePropertyIPTCSubLocation as String] = "FixtureSublocation"
+                iptc[kCGImagePropertyIPTCContentLocationCode as String] = ["ZZZ"]
+                iptc[kCGImagePropertyIPTCContentLocationName as String] = ["FixtureContentLocation"]
+            }
+            p[kCGImagePropertyIPTCDictionary as String] = iptc
         }
         let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(dest, img, p as CFDictionary)
         CGImageDestinationFinalize(dest)
         guard metadata else { return }
         // 自定义 XMP 属性（图库软件常写的那种）：不重新编码，只合并元数据
-        let m = CGImageMetadataCreateMutable()
+        let m = locationMetadata ?? CGImageMetadataCreateMutable()
         CGImageMetadataRegisterNamespaceForPrefix(m, "http://flipic.test/ns/1.0/" as CFString, "ftest" as CFString, nil)
         CGImageMetadataSetValueWithPath(m, nil, "ftest:Custom" as CFString, "kept-through-export" as CFString)
+        if locationMetadata != nil {
+            CGImageMetadataSetValueWithPath(m, nil, "ftest:City" as CFString, "UnrelatedCustomValue" as CFString)
+            CGImageMetadataSetValueWithPath(m, nil, "ftest:GPSWorkflow" as CFString, "reviewed" as CFString)
+        }
         let tmp = url.deletingLastPathComponent().appendingPathComponent("src-tmp.jpg")
         let s = CGImageSourceCreateWithURL(url as CFURL, nil)!
         let d2 = CGImageDestinationCreateWithURL(tmp as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
@@ -165,6 +180,163 @@ enum ExportSelfTest {
     }
 
     static func profile(_ e: [String: Any]) -> String { val(e, "ProfileDescription") ?? "-" }
+
+    static func runLocationTests(work: URL) throws {
+        let fixtures = work.appendingPathComponent("locations-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixtures, withIntermediateDirectories: true)
+        let packet = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about=""
+              xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+              xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+              xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/">
+            <drone-dji:GpsLatitude>31.2304</drone-dji:GpsLatitude>
+            <drone-dji:GpsLongitude>121.4737</drone-dji:GpsLongitude>
+            <drone-dji:GpsLongtitude>121.4737</drone-dji:GpsLongtitude>
+            <drone-dji:GimbalYawDegree>30.0</drone-dji:GimbalYawDegree>
+            <Iptc4xmpExt:LocationCreated><rdf:Bag><rdf:li rdf:parseType="Resource">
+              <Iptc4xmpExt:City>FixtureCreatedCity</Iptc4xmpExt:City>
+            </rdf:li></rdf:Bag></Iptc4xmpExt:LocationCreated>
+            <Iptc4xmpExt:LocationShown><rdf:Bag><rdf:li rdf:parseType="Resource">
+              <Iptc4xmpExt:City>FixtureShownCity</Iptc4xmpExt:City>
+            </rdf:li></rdf:Bag></Iptc4xmpExt:LocationShown>
+            <Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource">
+              <Iptc4xmpCore:CiAdrCity>FixtureContactCity</Iptc4xmpCore:CiAdrCity>
+            </Iptc4xmpCore:CreatorContactInfo>
+          </rdf:Description>
+        </rdf:RDF>
+        </x:xmpmeta>
+        """
+        guard let parsed = CGImageMetadataCreateFromXMPData(Data(packet.utf8) as CFData),
+              let metadata = CGImageMetadataCreateMutableCopy(parsed) else { throw CocoaError(.fileReadCorruptFile) }
+        let source = fixtures.appendingPathComponent("location.jpg")
+        makeSource(source, locationMetadata: metadata)
+        let original = try Data(contentsOf: source)
+        let iptcKeys = [kCGImagePropertyIPTCCity, kCGImagePropertyIPTCProvinceState,
+                        kCGImagePropertyIPTCCountryPrimaryLocationName, kCGImagePropertyIPTCCountryPrimaryLocationCode,
+                        kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCContentLocationCode,
+                        kCGImagePropertyIPTCContentLocationName]
+        let legacyPaths = ["photoshop:City", "photoshop:State", "photoshop:Country",
+                           "Iptc4xmpCore:CountryCode", "Iptc4xmpCore:Location", "Iptc4xmpCore:IIM2-026", "Iptc4xmpCore:IIM2-027"]
+        let extensionPaths = ["Iptc4xmpExt:LocationCreated", "Iptc4xmpExt:LocationShown"]
+        let sourceIPTC = sub(props(source), kCGImagePropertyIPTCDictionary)
+        check(iptcKeys.allSatisfy { sourceIPTC[$0 as String] != nil }, "location fixture contains IPTC IIM location fields")
+        check(extensionPaths.allSatisfy { xmpString(source, $0) != nil }, "location fixture contains both XMP location structures")
+        let kept = fixtures.appendingPathComponent("kept.jpg")
+        let stripped = fixtures.appendingPathComponent("stripped.jpg")
+        check(uiExport(source, kept, ExportOptions(maxLongEdge: 64)) != nil, "location control export writes")
+        check(uiExport(source, stripped, ExportOptions(stripGPS: true, maxLongEdge: 64)) != nil, "location-stripped export writes")
+        let keptIPTC = sub(props(kept), kCGImagePropertyIPTCDictionary)
+        let strippedProps = props(stripped)
+        let strippedIPTC = sub(strippedProps, kCGImagePropertyIPTCDictionary)
+        check(iptcKeys.allSatisfy { keptIPTC[$0 as String] != nil && strippedIPTC[$0 as String] == nil },
+              "Remove location strips IPTC city, state, country, sublocation and content location")
+        check(legacyPaths.allSatisfy { xmpString(kept, $0) != nil && xmpString(stripped, $0) == nil },
+              "Remove location strips legacy XMP location fields")
+        check(extensionPaths.allSatisfy { xmpString(kept, $0) != nil && xmpString(stripped, $0) == nil },
+              "Remove location strips both XMP location structures")
+        let contact = "Iptc4xmpCore:CreatorContactInfo.Iptc4xmpCore:CiAdrCity"
+        check(sub(strippedProps, kCGImagePropertyGPSDictionary).isEmpty
+              && !sub(props(kept), kCGImagePropertyGPSDictionary).isEmpty
+              && xmpString(stripped, "exif:GPSLatitude") == nil, "Remove location still strips GPS")
+        let workflow = "ftest:GPSWorkflow"
+        check(xmpString(source, workflow) == "reviewed" && xmpString(kept, workflow) == "reviewed",
+              "location fixture and control contain the custom GPSWorkflow field")
+        check(xmpString(stripped, workflow) == "reviewed",
+              "Remove location preserves the custom GPSWorkflow field")
+        let djiGPSPaths = ["drone-dji:GpsLatitude", "drone-dji:GpsLongitude", "drone-dji:GpsLongtitude"]
+        check(djiGPSPaths.allSatisfy { xmpString(source, $0) != nil && xmpString(kept, $0) != nil },
+              "location fixture and control contain DJI GPS coordinates")
+        check(djiGPSPaths.allSatisfy { xmpString(stripped, $0) == nil },
+              "Remove location strips DJI GPS coordinates")
+        check(xmpString(stripped, "drone-dji:GimbalYawDegree") == "30.0",
+              "Remove location preserves DJI gimbal orientation")
+        check(sub(strippedProps, kCGImagePropertyTIFFDictionary)["Make"] as? String == "TESTCAM"
+              && sub(strippedProps, kCGImagePropertyExifDictionary)["DateTimeOriginal"] as? String == "2024:05:01 10:20:30"
+              && strippedIPTC[kCGImagePropertyIPTCCaptionAbstract as String] as? String == "Crowd at the harbour gate"
+              && strippedIPTC[kCGImagePropertyIPTCCopyrightNotice as String] as? String == "(c) 2024 Zhang San"
+              && xmpString(stripped, "ftest:Custom") == "kept-through-export"
+              && xmpString(stripped, "ftest:City") == "UnrelatedCustomValue"
+              && xmpString(stripped, contact) == "FixtureContactCity"
+              && (try? Data(contentsOf: source)) == original, "Remove location preserves unrelated metadata and the source")
+        try runRegionLocationTests(work: fixtures, sample: kept)
+    }
+
+    private static func runRegionLocationTests(work: URL, sample: URL) throws {
+        let packet = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+              xmlns:ftest="http://flipic.test/ns/1.0/">
+            <Iptc4xmpExt:ImageRegion><rdf:Bag><rdf:li rdf:parseType="Resource">
+              <Iptc4xmpExt:RegionBoundary rdf:parseType="Resource">
+                <Iptc4xmpExt:rbShape>rectangle</Iptc4xmpExt:rbShape>
+                <Iptc4xmpExt:rbUnit>relative</Iptc4xmpExt:rbUnit>
+                <Iptc4xmpExt:rbX>0.1</Iptc4xmpExt:rbX>
+                <Iptc4xmpExt:rbY>0.2</Iptc4xmpExt:rbY>
+                <Iptc4xmpExt:rbW>0.3</Iptc4xmpExt:rbW>
+                <Iptc4xmpExt:rbH>0.4</Iptc4xmpExt:rbH>
+              </Iptc4xmpExt:RegionBoundary>
+              <Iptc4xmpExt:rId>subject</Iptc4xmpExt:rId>
+              <ftest:City>Unrelated label</ftest:City>
+              <Iptc4xmpExt:LocationShown><rdf:Bag><rdf:li rdf:parseType="Resource">
+                <Iptc4xmpExt:City>FixtureRegionCity</Iptc4xmpExt:City>
+              </rdf:li></rdf:Bag></Iptc4xmpExt:LocationShown>
+            </rdf:li></rdf:Bag></Iptc4xmpExt:ImageRegion>
+            <ftest:Custom>Unrelated metadata</ftest:Custom>
+          </rdf:Description>
+        </rdf:RDF>
+        </x:xmpmeta>
+        """
+        let source = work.appendingPathComponent("region.jpg")
+        guard let image = ImageLoader.decodedFull(url: sample),
+              let metadata = CGImageMetadataCreateFromXMPData(Data(packet.utf8) as CFData),
+              let writer = CGImageDestinationCreateWithURL(source as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImageAndMetadata(writer, image, metadata, nil)
+        guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
+        let original = try Data(contentsOf: source)
+        let region = "Iptc4xmpExt:ImageRegion[0]"
+        let location = "\(region).Iptc4xmpExt:LocationShown"
+        let city = "\(location)[0].Iptc4xmpExt:City"
+        let boundary = "\(region).Iptc4xmpExt:RegionBoundary"
+        let preserved = [
+            ("\(boundary).Iptc4xmpExt:rbShape", "rectangle"), ("\(boundary).Iptc4xmpExt:rbUnit", "relative"),
+            ("\(boundary).Iptc4xmpExt:rbX", "0.1"), ("\(boundary).Iptc4xmpExt:rbY", "0.2"),
+            ("\(boundary).Iptc4xmpExt:rbW", "0.3"), ("\(boundary).Iptc4xmpExt:rbH", "0.4"),
+            ("\(region).Iptc4xmpExt:rId", "subject"), ("\(region).ftest:City", "Unrelated label"),
+            ("ftest:Custom", "Unrelated metadata"),
+        ]
+        func retainsRegion(_ url: URL) -> Bool {
+            preserved.allSatisfy { xmpString(url, $0.0) == $0.1 }
+        }
+        let sourceProps = props(source)
+        let iptc = sub(sourceProps, kCGImagePropertyIPTCDictionary)
+        check(sourceProps[kCGImagePropertyGPSDictionary as String] == nil
+              && iptc[kCGImagePropertyIPTCCity as String] == nil && iptc[kCGImagePropertyIPTCExtLocationShown as String] == nil
+              && xmpString(source, "Iptc4xmpExt:LocationShown") == nil && xmpString(source, city) == "FixtureRegionCity"
+              && retainsRegion(source), "region fixture contains only nested location and retains its full boundary")
+
+        let options = ExportOptions(stripGPS: true)
+        let exported = work.appendingPathComponent("region-stripped.jpg")
+        check(uiExport(source, exported, options) != nil && xmpString(exported, location) == nil
+              && xmpString(exported, city) == nil && retainsRegion(exported),
+              "single export strips nested region location and preserves its boundary and unrelated metadata")
+
+        for alwaysWrite in [false, true] {
+            let folder = work.appendingPathComponent("region-batch-\(alwaysWrite)", isDirectory: true)
+            let settings = BatchConvert.Settings(uti: "public.jpeg", ext: "jpg", quality: 85, options: options,
+                                                 outDir: folder, alwaysWrite: alwaysWrite)
+            let result = BatchConvert.run([source], settings: settings)
+            let output = folder.appendingPathComponent(source.lastPathComponent)
+            check(result.converted == 1 && result.skipped == 0 && result.failed == 0 && result.outputs == [output]
+                  && xmpString(output, location) == nil && xmpString(output, city) == nil && retainsRegion(output)
+                  && (try? Data(contentsOf: source)) == original,
+                  "same-format batch (alwaysWrite=\(alwaysWrite)) strips nested region location and preserves remaining metadata")
+        }
+    }
 
     static func runDestinationTests(work: URL) -> URL? {
         let fm = FileManager.default
@@ -358,6 +530,8 @@ enum ExportSelfTest {
         let fm = FileManager.default
         try? fm.removeItem(at: work)
         try? fm.createDirectory(at: work, withIntermediateDirectories: true)
+        do { try runLocationTests(work: work) }
+        catch { check(false, "location fixtures: \(error)") }
         guard exiftoolPath != nil else { check(false, "exiftool missing"); return }
         let src = work.appendingPathComponent("p3.jpg")
         makeSource(src)
@@ -583,12 +757,147 @@ enum ExportSelfTest {
     }
 }
 
+private final class NSSavePanelValidationTest {
+    var phase = 0
+    var cleanup: (() -> Void)?
+
+    func popup(in view: NSView) -> NSPopUpButton? {
+        if let popup = view as? NSPopUpButton,
+           popup.accessibilityLabel() == L10n.t("exp.preset.menu", "导出预设") { return popup }
+        return view.subviews.lazy.compactMap { self.popup(in: $0) }.first
+    }
+
+    func hasRedOutput(_ image: CGImage) -> Bool {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        return pixel.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: colorSpace,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return bytes[0] > 245 && bytes[1] < 5 && bytes[2] < 5
+        }
+    }
+}
+
 extension ViewerViewController {
+    func runNativePresetConfirmationTest(outDir: String) {
+        typealias T = ExportSelfTest
+        let work = URL(fileURLWithPath: outDir, isDirectory: true)
+            .appendingPathComponent("native-\(UUID().uuidString)", isDirectory: true)
+        let source = work.appendingPathComponent("input.jpg")
+        let earlyDestination = work.appendingPathComponent("before-validation.jpg")
+        let destination = work.appendingPathComponent("validated.png")
+        let cube = work.appendingPathComponent("Confirmation.cube")
+        let defaults = UserDefaults.standard
+        let keys = ["export.format", "export.quality", "export.keepMeta", "export.stripGPS", "export.stripSerial",
+                    "export.sizeOn", "export.sizeMB", "export.sizeBytes", "export.longEdgeOn", "export.longEdge",
+                    "export.srgb", WatermarkMemory.exportKey]
+        let originalDefaults = keys.map { ($0, defaults.object(forKey: $0)) }
+        let name = "Confirmation \(UUID().uuidString)"
+        let release = DispatchSemaphore(value: 0)
+        let inspector = NSSavePanelValidationTest()
+        let originalLUTStore = EpiczExportPresetUI.debugLUTStore
+        do {
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            T.makeSource(source, metadata: false)
+            try ("LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17))
+                .write(to: cube, atomically: true, encoding: .utf8)
+            let store = try EpiczLUTStore.applicationSupport()
+            let asset = try store.importCube(from: cube).asset
+            let managed = store.rootDirectory.appendingPathComponent("Cubes/\(asset.id.uuidString).cube")
+            let lut = EpiczExportPreset.LUT(assetID: asset.id, assetName: asset.name, intensity: 1)
+            do {
+                try EpiczExportPresetStore.shared.save(
+                    EpiczExportPreset(name: name, format: .png, quality: 80,
+                                      options: ExportOptions(keepMetadata: false, maxLongEdge: 64), lut: lut)
+                )
+            } catch {
+                try? FileManager.default.removeItem(at: managed)
+                throw error
+            }
+            inspector.cleanup = {
+                release.signal()
+                EpiczExportPresetUI.debugLUTStore = originalLUTStore
+                try? EpiczExportPresetStore.shared.delete(named: name)
+                try? FileManager.default.removeItem(at: managed)
+                for (key, value) in originalDefaults { defaults.set(value, forKey: key) }
+            }
+            EpiczExportPresetUI.debugLUTStore = {
+                _ = release.wait(timeout: .now() + 15)
+                return store
+            }
+            defaults.set(0, forKey: "export.format")
+            open(url: source)
+            let deadline = Date().addingTimeInterval(20)
+            let driver = Timer(timeInterval: 0.15, repeats: true) { [weak self] timer in
+                guard let self else { return }
+                func finish(_ success: Bool, _ reason: String) {
+                    timer.invalidate()
+                    inspector.cleanup?()
+                    T.check(success, reason)
+                    exit(success ? 0 : 1)
+                }
+                if Date() >= deadline { finish(false, "native Save confirmation stopped at phase \(inspector.phase)"); return }
+                if inspector.phase == 0 {
+                    inspector.phase = 1
+                    self.exportAs(nil)
+                    return
+                }
+                guard !FileManager.default.fileExists(atPath: earlyDestination.path) else {
+                    finish(false, "Save started an export before LUT validation"); return
+                }
+                if inspector.phase == 4 {
+                    guard let image = CGImageSourceCreateWithURL(destination as CFURL, nil)
+                        .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) else { return }
+                    finish(max(image.width, image.height) == 64 && inspector.hasRedOutput(image),
+                           "Save exported the validated preset at 64 pixels with its LUT")
+                    return
+                }
+                guard let panel = self.exportSavePanel, let accessory = self.exportAccessory else { return }
+                if inspector.phase == 1 {
+                    panel.nameFieldStringValue = earlyDestination.lastPathComponent
+                    guard let menu = inspector.popup(in: accessory.view)?.menu else { return }
+                    menu.delegate?.menuNeedsUpdate?(menu)
+                    guard let actions = menu.item(withTitle: name)?.submenu else {
+                        finish(false, "preset missing from the native Save panel"); return
+                    }
+                    actions.performActionForItem(at: 0)
+                    inspector.phase = 2
+                    panel.ok(nil)
+                } else if inspector.phase == 2 {
+                    guard panel.sheetParent != nil else { finish(false, "Save dismissed while the LUT was pending"); return }
+                    if let errorSheet = panel.attachedSheet {
+                        panel.endSheet(errorSheet, returnCode: .OK)
+                    }
+                    inspector.phase = 3
+                    release.signal()
+                } else if accessory.options.selectedLUT == lut, panel.attachedSheet == nil {
+                    inspector.phase = 4
+                    panel.nameFieldStringValue = destination.lastPathComponent
+                    panel.ok(nil)
+                }
+            }
+            RunLoop.main.add(driver, forMode: .common)
+            RunLoop.main.add(driver, forMode: .modalPanel)
+        } catch {
+            inspector.cleanup?()
+            T.check(false, "native Save fixtures: \(error)")
+            exit(1)
+        }
+    }
+
     /// 文件部分 + 看图界面部分（真的弹出 ⌘S 面板，改选项看预计大小变；把两个面板渲染成图）
     func runExportOptionsTest(outDir: String, raw: String?) {
         typealias T = ExportSelfTest
         let work = URL(fileURLWithPath: outDir)
         let lang = Bundle.main.preferredLocalizations.first ?? "?"
+        if CommandLine.arguments.contains("--location-only") {
+            do { try T.runLocationTests(work: work) }
+            catch { T.check(false, "location fixtures: \(error)") }
+            finishExportTest()
+            return
+        }
         if CommandLine.arguments.contains("--destination-only") {
             guard let source = T.runDestinationTests(work: work) else { finishExportTest(); return }
             let tag = "Export Test"
@@ -621,7 +930,9 @@ extension ViewerViewController {
         try? fm.createDirectory(at: shots, withIntermediateDirectories: true)
         let defaults = UserDefaults.standard
         // 自测会改这些记住的选项：先存下原来的值，结束时还原，不留下痕迹
-        let keys = ["export.keepMeta", "export.stripGPS", "export.longEdgeOn", "export.longEdge", "export.sizeOn", "export.sizeMB", "export.srgb", "export.format", "export.quality", "batch.format", "batch.quality"]
+        let keys = ["export.keepMeta", "export.stripGPS", "export.longEdgeOn", "export.longEdge",
+                    "export.sizeOn", "export.sizeMB", "export.sizeBytes", "export.srgb",
+                    "export.format", "export.quality", "batch.format", "batch.quality"]
         Self.savedExportDefaults = keys.map { ($0, defaults.object(forKey: $0)) }
         for k in keys { defaults.removeObject(forKey: k) }
         /// 抓一个窗口（保存面板 sheet 或对话框）本身的样子；系统允许应用抓自己的窗口

@@ -298,12 +298,31 @@ enum EpiczLUTRenderingSelfTest {
         let task = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.625)))
         await task.value
         defer { viewer.setViewerLUT(nil) }
+        let oldStore = EpiczExportPresetUI.debugLUTStore
+        EpiczExportPresetUI.debugLUTStore = { fixture.store }
+        defer { EpiczExportPresetUI.debugLUTStore = oldStore }
 
         viewer.exportAs(nil)
         let accessory = try unwrap(viewer.exportAccessory, "single export accessory did not open")
         try await waitForPreview("save panel did not attach") { window.attachedSheet is NSSavePanel }
         let panel = try unwrap(window.attachedSheet as? NSSavePanel, "save panel vanished")
+        defer {
+            if panel.sheetParent != nil { panel.cancel(nil) }
+        }
+        try await waitForPreview("single export did not validate the inherited LUT") {
+            accessory.options.selectedLUT?.assetID == fixture.asset.id
+        }
+        try accessory.validateConfirmation()
         let options = accessory.options.options
+        var limited = options
+        limited.maxLongEdge = nil
+        limited.maxBytes = 52_428
+        accessory.popup.selectItem(withTitle: "JPEG")
+        accessory.options.isPNG = false
+        accessory.options.apply(limited, lut: accessory.options.selectedLUT)
+        try await waitForPreview("single export did not preview the inherited LUT with a byte limit") {
+            accessory.preview.debugOutputSize?.w == 64
+        }
         accessory.options.selectLUT(nil)
         try expect(accessory.options.options.effect == nil && viewer.imageView.lutPreviewImage != nil,
                    "changing the export LUT also changed the viewer")
@@ -320,14 +339,26 @@ enum EpiczLUTRenderingSelfTest {
 
         let oldHandler = BatchExportUI.debugBatchHandler
         defer { BatchExportUI.debugBatchHandler = oldHandler }
-        var batchEffect: String?
+        var batchAccessory: BatchAccessory?
         BatchExportUI.debugBatchHandler = { _, _, accessory in
-            batchEffect = accessory.settings.options.effect
+            batchAccessory = accessory
             return nil
         }
         viewer.selectAll(nil)
         viewer.exportAs(nil)
-        try expect(batchEffect == options.effect, "batch export did not inherit the same LUT")
+        let batch = try unwrap(batchAccessory, "batch export accessory did not open")
+        batch.preview.resume()
+        try await waitForPreview("batch export did not validate the inherited LUT") {
+            batch.options.selectedLUT?.assetID == fixture.asset.id
+        }
+        try expect(try batch.confirmedSettings().options.effect == options.effect,
+                   "batch export did not inherit the same LUT")
+        batch.popup.selectItem(withTitle: "JPEG")
+        batch.options.isPNG = false
+        batch.options.apply(limited, lut: batch.options.selectedLUT)
+        try await waitForPreview("batch export did not preview the inherited LUT with a byte limit") {
+            batch.preview.debugOutputSize?.w == 64
+        }
     }
 
     @MainActor
@@ -400,7 +431,6 @@ enum EpiczLUTRenderingSelfTest {
     @MainActor
     private static func closeExportSheet(_ viewer: ViewerViewController) async throws {
         let window = try unwrap(viewer.view.window)
-        try expect(viewer.folder.current != nil, "no photo available for the save sheet")
         viewer.open(url: try unwrap(viewer.folder.current?.url))
         viewer.exportAs(nil)
         let pane = try unwrap(viewer.exportAccessory?.preview)

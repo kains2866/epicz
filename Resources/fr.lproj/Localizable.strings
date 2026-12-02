@@ -991,6 +991,7 @@ Déposez un dossier ou une image pour ouvrir";
 "exp.longEdge" = "Grand côté max.";
 "exp.pixels" = "px";
 "exp.maxSize" = "Taille max.";
+"exp.invalidMaxSize" = "Saisissez une taille maximale de fichier valide ou désactivez la limite.";
 "exp.srgb" = "Convertir en sRGB";
 "exp.sizePngNote" = "Le PNG est sans perte : pas de limite de taille possible. JPEG et HEIC le permettent";
 "exp.estimateOver" = "Taille estimée : %1$@, au-dessus de la limite de %2$@";
@@ -1004,6 +1005,7 @@ Déposez un dossier ou une image pour ouvrir";
 "bc.cardNote" = "Les photos sont sur une carte mémoire ou un disque en lecture seule : par défaut, dossier Images. Rien n’est écrit sur ce disque.";
 "bc.defaultNote" = "Par défaut dans un dossier Converted-%@ à côté des originaux ; aucun fichier existant n’est écrasé.";
 "bc.sameNote" = "Les photos déjà dans ce format sont ignorées si aucune limite n’est définie.";
+"bc.reencodeNote" = "Les images fixes au même format sont aussi réencodées.";
 "bc.progress" = "Conversion %1$d / %2$d";
 "bc.doneTitle" = "Conversion terminée";
 "bc.cancelledTitle" = "Conversion annulée";
@@ -1482,24 +1484,7 @@ Déposez un dossier ou une image pour ouvrir";
 "beforeAfter.sameImage" = "Choisissez deux photos différentes.";
 "beforeAfter.chooseImages" = "Choisir des photos…";
 
-/* 照片搜索 */
-"photoSearch.searching" = "Recherche de photos…";
-"photoSearch.progress" = "Résultats : %1$@ · Photos vérifiées : %2$@/%3$@";
-"photoSearch.noResults" = "Aucune photo correspondante";
-"photoSearch.results" = "Photos correspondantes : %1$@";
-"photoSearch.cancelled" = "Recherche annulée";
-"photoSearch.error" = "Impossible de rechercher des photos";
-"photoSearch.field" = "Rechercher des photos";
-"photoSearch.mode.all" = "Tout";
-"photoSearch.mode.content" = "Contenu";
-"photoSearch.mode.text" = "Texte";
-"photoSearch.mode" = "Portée de la recherche";
-
-/* RAW file safety */
-"rawFiles.linked" = "Opération bloquée. Des fichiers RAW, photo ou XMP de même nom pourraient être séparés.";
-"rawFiles.unverified" = "Impossible de vérifier les fichiers ou leurs fichiers annexes. Actualisez le dossier et réessayez.";
-"rawFiles.restoreCollision" = "L’emplacement d’origine est occupé. Déplacez le fichier en conflit et réessayez.";
-
+/* LUT 滤镜 */
 "lut.panel.import" = "Importer un fichier .cube…";
 "lut.panel.save" = "Enregistrer le préréglage";
 "lut.panel.rename" = "Renommer";
@@ -1525,5 +1510,45 @@ Déposez un dossier ou une image pour ouvrir";
 "lut.panel.error.line" = "La ligne %2$ld de « %1$@ » est invalide. Corrigez cette ligne ou exportez de nouveau la LUT 3D.";
 "lut.panel.error.format" = "Impossible d’analyser « %@ ». Exportez de nouveau une LUT 3D valide au format .cube avec l’encodage UTF-8.";
 "lut.panel.error.import" = "Impossible d’importer « %@ ». Choisissez un fichier .cube local et lisible, vérifiez l’espace disque disponible, puis réessayez.";
+
+/* 导出预设 */
+"exp.preset.menu" = "Préréglages d’export";
+"exp.preset.lut" = "LUT";
 "exp.preset.lutValue" = "LUT : %@";
+"exp.preset.save" = "Enregistrer les réglages actuels…";
+"exp.preset.empty" = "Aucun préréglage d’export enregistré";
+"exp.preset.apply" = "Appliquer";
+"exp.preset.rename" = "Renommer…";
+"exp.preset.delete" = "Supprimer…";
+"exp.preset.readError" = "Impossible de lire les préréglages d’export";
+"exp.preset.lutEmpty" = "Aucun préréglage de LUT enregistré";
+"exp.preset.lutReadError" = "Impossible de lire les préréglages de LUT";
+"exp.preset.name" = "Nom du préréglage";
+"exp.preset.saveName" = "Enregistrer";
 "exp.preset.lutUnavailable" = "LUT indisponible";
+"exp.preset.lutValidating" = "Vérification de la LUT…";
+"exp.preset.lutRecovery" = "Ouvrez le menu « %1$@ ». Choisissez « %2$@ » si cette option est disponible, sélectionnez à nouveau une LUT ou choisissez « %3$@ ». Vous pouvez aussi appliquer un autre préréglage d’export.";
+"exp.preset.lutUnavailableInfo" = "Impossible de charger « %@ ». Les réglages d’export actuels ont été conservés.";
+"exp.preset.error" = "Impossible de terminer l’opération sur le préréglage d’export";
+"exp.preset.invalidName" = "Saisissez un nom de préréglage valide.";
+"exp.preset.duplicateName" = "Un préréglage nommé « %@ » existe déjà.";
+"exp.preset.missingName" = "Aucun préréglage nommé « %@ » n’a été trouvé.";
+"exp.preset.errorInfo" = "Vérifiez les paramètres du préréglage et les autorisations de stockage, puis réessayez.";
+
+/* 照片搜索 */
+"photoSearch.searching" = "Recherche de photos…";
+"photoSearch.progress" = "Résultats : %1$@ · Photos vérifiées : %2$@/%3$@";
+"photoSearch.noResults" = "Aucune photo correspondante";
+"photoSearch.results" = "Photos correspondantes : %1$@";
+"photoSearch.cancelled" = "Recherche annulée";
+"photoSearch.error" = "Impossible de rechercher des photos";
+"photoSearch.field" = "Rechercher des photos";
+"photoSearch.mode.all" = "Tout";
+"photoSearch.mode.content" = "Contenu";
+"photoSearch.mode.text" = "Texte";
+"photoSearch.mode" = "Portée de la recherche";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "Opération bloquée. Des fichiers RAW, photo ou XMP de même nom pourraient être séparés.";
+"rawFiles.unverified" = "Impossible de vérifier les fichiers ou leurs fichiers annexes. Actualisez le dossier et réessayez.";
+"rawFiles.restoreCollision" = "L’emplacement d’origine est occupé. Déplacez le fichier en conflit et réessayez.";
