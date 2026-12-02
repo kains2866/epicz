@@ -758,8 +758,45 @@ enum ExportSelfTest {
 }
 
 private final class NSSavePanelValidationTest {
-    var phase = 0
+    enum Phase {
+        case open, selectPreset, waitForLookup, pressPendingSave, dismissWarning, pressValidatedSave, readOutput
+        case openCancel, cancel, verifyCancel
+    }
+
+    var phase = Phase.open
     var cleanup: (() -> Void)?
+    let buttonDriver: URL
+    private var pressingButton = false
+    private(set) var lastButtonStatus: Int32?
+
+    init(buttonDriver: URL) {
+        self.buttonDriver = buttonDriver
+    }
+
+    func press(_ title: String, alertMessage: String? = nil, then completion: @escaping () -> Void) {
+        guard !pressingButton else { return }
+        pressingButton = true
+        let pid = getpid()
+        let executable = buttonDriver
+        DispatchQueue.global(qos: .userInitiated).async {
+            let helper = Process()
+            helper.executableURL = executable
+            helper.arguments = [String(pid), title] + (alertMessage.map { [$0] } ?? [])
+            let result: Int32
+            do {
+                try helper.run()
+                helper.waitUntilExit()
+                result = helper.terminationStatus
+            } catch {
+                result = 2
+            }
+            DispatchQueue.main.async {
+                self.pressingButton = false
+                self.lastButtonStatus = result
+                if result == 0 { completion() }
+            }
+        }
+    }
 
     func popup(in view: NSView) -> NSPopUpButton? {
         if let popup = view as? NSPopUpButton,
@@ -786,8 +823,10 @@ extension ViewerViewController {
         let work = URL(fileURLWithPath: outDir, isDirectory: true)
             .appendingPathComponent("native-\(UUID().uuidString)", isDirectory: true)
         let source = work.appendingPathComponent("input.jpg")
-        let earlyDestination = work.appendingPathComponent("before-validation.jpg")
-        let destination = work.appendingPathComponent("validated.png")
+        let destination = work.appendingPathComponent("input-compressed.png")
+        let jpegDestination = work.appendingPathComponent("input-compressed.jpg")
+        let cancelFolder = work.appendingPathComponent("cancel", isDirectory: true)
+        let cancelSource = cancelFolder.appendingPathComponent("input.jpg")
         let cube = work.appendingPathComponent("Confirmation.cube")
         let defaults = UserDefaults.standard
         let keys = ["export.format", "export.quality", "export.keepMeta", "export.stripGPS", "export.stripSerial",
@@ -796,11 +835,19 @@ extension ViewerViewController {
         let originalDefaults = keys.map { ($0, defaults.object(forKey: $0)) }
         let name = "Confirmation \(UUID().uuidString)"
         let release = DispatchSemaphore(value: 0)
-        let inspector = NSSavePanelValidationTest()
+        let started = DispatchSemaphore(value: 0)
+        guard let helper = Bundle.main.url(forAuxiliaryExecutable: "NativeSavePanelAX") else {
+            T.check(false, "native Save test bundle is missing NativeSavePanelAX")
+            exit(2)
+        }
+        let inspector = NSSavePanelValidationTest(buttonDriver: helper)
         let originalLUTStore = EpiczExportPresetUI.debugLUTStore
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             T.makeSource(source, metadata: false)
+            let original = try Data(contentsOf: source)
+            try FileManager.default.createDirectory(at: cancelFolder, withIntermediateDirectories: false)
+            try original.write(to: cancelSource)
             try ("LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17))
                 .write(to: cube, atomically: true, encoding: .utf8)
             let store = try EpiczLUTStore.applicationSupport()
@@ -824,7 +871,8 @@ extension ViewerViewController {
                 for (key, value) in originalDefaults { defaults.set(value, forKey: key) }
             }
             EpiczExportPresetUI.debugLUTStore = {
-                _ = release.wait(timeout: .now() + 15)
+                started.signal()
+                _ = release.wait(timeout: .now() + 25)
                 return store
             }
             defaults.set(0, forKey: "export.format")
@@ -836,46 +884,69 @@ extension ViewerViewController {
                     timer.invalidate()
                     inspector.cleanup?()
                     T.check(success, reason)
-                    exit(success ? 0 : 1)
+                    exit(T.failures == 0 ? 0 : 1)
                 }
-                if Date() >= deadline { finish(false, "native Save confirmation stopped at phase \(inspector.phase)"); return }
-                if inspector.phase == 0 {
-                    inspector.phase = 1
+                if Date() >= deadline {
+                    finish(false, "native Save timed out at \(inspector.phase) (button driver status \(inspector.lastButtonStatus ?? 0))")
+                    return
+                }
+                if inspector.lastButtonStatus == 2 {
+                    finish(false, "native Save button driver unavailable or lacks Accessibility access")
+                    return
+                }
+                switch inspector.phase {
+                case .open:
+                    inspector.phase = .selectPreset
                     self.exportAs(nil)
-                    return
-                }
-                guard !FileManager.default.fileExists(atPath: earlyDestination.path) else {
-                    finish(false, "Save started an export before LUT validation"); return
-                }
-                if inspector.phase == 4 {
-                    guard let image = CGImageSourceCreateWithURL(destination as CFURL, nil)
-                        .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) else { return }
-                    finish(max(image.width, image.height) == 64 && inspector.hasRedOutput(image),
-                           "Save exported the validated preset at 64 pixels with its LUT")
-                    return
-                }
-                guard let panel = self.exportSavePanel, let accessory = self.exportAccessory else { return }
-                if inspector.phase == 1 {
-                    panel.nameFieldStringValue = earlyDestination.lastPathComponent
-                    guard let menu = inspector.popup(in: accessory.view)?.menu else { return }
+                case .selectPreset:
+                    guard let panel = self.exportSavePanel, panel.sheetParent != nil,
+                          let accessory = self.exportAccessory,
+                          let menu = inspector.popup(in: accessory.view)?.menu else { return }
                     menu.delegate?.menuNeedsUpdate?(menu)
                     guard let actions = menu.item(withTitle: name)?.submenu else {
                         finish(false, "preset missing from the native Save panel"); return
                     }
                     actions.performActionForItem(at: 0)
-                    inspector.phase = 2
-                    panel.ok(nil)
-                } else if inspector.phase == 2 {
-                    guard panel.sheetParent != nil else { finish(false, "Save dismissed while the LUT was pending"); return }
-                    if let errorSheet = panel.attachedSheet {
-                        panel.endSheet(errorSheet, returnCode: .OK)
+                    inspector.phase = .waitForLookup
+                case .waitForLookup:
+                    guard started.wait(timeout: .now()) == .success else { return }
+                    inspector.phase = .pressPendingSave
+                case .pressPendingSave:
+                    inspector.press("Save") { inspector.phase = .dismissWarning }
+                case .dismissWarning:
+                    guard self.exportSavePanel != nil else {
+                        finish(false, "Save dismissed while the LUT was pending"); return
                     }
-                    inspector.phase = 3
-                    release.signal()
-                } else if accessory.options.selectedLUT == lut, panel.attachedSheet == nil {
-                    inspector.phase = 4
-                    panel.nameFieldStringValue = destination.lastPathComponent
-                    panel.ok(nil)
+                    inspector.press("OK", alertMessage: ExportConfirmationError.pendingLUT.localizedDescription) {
+                        T.check([destination, jpegDestination].allSatisfy { !FileManager.default.fileExists(atPath: $0.path) },
+                                "native Save rejected a pending LUT and displayed its validation warning")
+                        inspector.phase = .pressValidatedSave
+                        release.signal()
+                    }
+                case .pressValidatedSave:
+                    guard self.exportSavePanel != nil, self.exportAccessory?.options.selectedLUT == lut else { return }
+                    inspector.press("Save") { inspector.phase = .readOutput }
+                case .readOutput:
+                    guard let source = CGImageSourceCreateWithURL(destination as CFURL, nil),
+                          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+                    T.check(CGImageSourceGetType(source) as String? == UTType.png.identifier
+                            && max(image.width, image.height) == 64 && inspector.hasRedOutput(image),
+                            "native Save exported the validated PNG preset at 64 pixels with its LUT")
+                    inspector.phase = .openCancel
+                case .openCancel:
+                    guard self.exportSavePanel == nil, !self.isProcessing else { return }
+                    self.open(url: cancelSource)
+                    inspector.phase = .cancel
+                    self.exportAs(nil)
+                case .cancel:
+                    guard let panel = self.exportSavePanel, panel.sheetParent != nil else { return }
+                    inspector.press("Cancel") { inspector.phase = .verifyCancel }
+                case .verifyCancel:
+                    guard self.exportSavePanel == nil, !self.isProcessing else { return }
+                    let remaining = try? FileManager.default.contentsOfDirectory(atPath: cancelFolder.path)
+                    finish(remaining == [cancelSource.lastPathComponent] && (try? Data(contentsOf: source)) == original
+                            && (try? Data(contentsOf: cancelSource)) == original,
+                           "native Cancel closed the sheet without writing a file or changing the original")
                 }
             }
             RunLoop.main.add(driver, forMode: .common)
