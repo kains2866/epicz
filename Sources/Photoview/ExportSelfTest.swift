@@ -760,10 +760,11 @@ enum ExportSelfTest {
 private final class NSSavePanelValidationTest {
     enum Phase {
         case open, selectPreset, waitForLookup, pressPendingSave, dismissWarning, pressValidatedSave, readOutput
-        case openCancel, cancel, verifyCancel
+        case openCancel, checkOrdinaryFocus, cancel, verifyCancel, cancelBatch, verifyBatchCancel
     }
 
     var phase = Phase.open
+    var batchFocusDeadline: Date?
     var cleanup: (() -> Void)?
     let buttonDriver: URL
     private var pressingButton = false
@@ -804,6 +805,11 @@ private final class NSSavePanelValidationTest {
         return view.subviews.lazy.compactMap { self.popup(in: $0) }.first
     }
 
+    func cancelButton(in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
+        return view.subviews.lazy.compactMap { self.cancelButton(in: $0) }.first
+    }
+
     func hasRedOutput(_ image: CGImage) -> Bool {
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
         var pixel = [UInt8](repeating: 0, count: 4)
@@ -827,6 +833,7 @@ extension ViewerViewController {
         let jpegDestination = work.appendingPathComponent("input-compressed.jpg")
         let cancelFolder = work.appendingPathComponent("cancel", isDirectory: true)
         let cancelSource = cancelFolder.appendingPathComponent("input.jpg")
+        let batchSource = cancelFolder.appendingPathComponent("another.jpg")
         let cube = work.appendingPathComponent("Confirmation.cube")
         let defaults = UserDefaults.standard
         let keys = ["export.format", "export.quality", "export.keepMeta", "export.stripGPS", "export.stripSerial",
@@ -896,12 +903,18 @@ extension ViewerViewController {
                 }
                 switch inspector.phase {
                 case .open:
+                    let action = NSSelectorFromString("showExportPresets:")
+                    guard self.responds(to: action), NSApp.sendAction(action, to: self, from: nil) else {
+                        finish(false, "explicit Export Presets action is missing"); return
+                    }
                     inspector.phase = .selectPreset
-                    self.exportAs(nil)
                 case .selectPreset:
                     guard let panel = self.exportSavePanel, panel.sheetParent != nil,
                           let accessory = self.exportAccessory,
-                          let menu = inspector.popup(in: accessory.view)?.menu else { return }
+                          let presetButton = inspector.popup(in: accessory.view),
+                          let menu = presetButton.menu else { return }
+                    T.check(presetButton.isEnabled && presetButton.window?.firstResponder === presetButton,
+                            "explicit single export focuses the named presets menu")
                     menu.delegate?.menuNeedsUpdate?(menu)
                     guard let actions = menu.item(withTitle: name)?.submenu else {
                         finish(false, "preset missing from the native Save panel"); return
@@ -936,17 +949,49 @@ extension ViewerViewController {
                 case .openCancel:
                     guard self.exportSavePanel == nil, !self.isProcessing else { return }
                     self.open(url: cancelSource)
-                    inspector.phase = .cancel
+                    inspector.phase = .checkOrdinaryFocus
                     self.exportAs(nil)
+                case .checkOrdinaryFocus:
+                    guard let panel = self.exportSavePanel, panel.sheetParent != nil, let accessory = self.exportAccessory,
+                          let presetButton = inspector.popup(in: accessory.view) else { return }
+                    T.check(presetButton.window?.firstResponder !== presetButton,
+                            "ordinary export leaves the presets menu unfocused")
+                    inspector.phase = .cancel
                 case .cancel:
-                    guard let panel = self.exportSavePanel, panel.sheetParent != nil else { return }
                     inspector.press("Cancel") { inspector.phase = .verifyCancel }
                 case .verifyCancel:
                     guard self.exportSavePanel == nil, !self.isProcessing else { return }
                     let remaining = try? FileManager.default.contentsOfDirectory(atPath: cancelFolder.path)
-                    finish(remaining == [cancelSource.lastPathComponent] && (try? Data(contentsOf: source)) == original
+                    T.check(remaining == [cancelSource.lastPathComponent] && (try? Data(contentsOf: source)) == original
                             && (try? Data(contentsOf: cancelSource)) == original,
-                           "native Cancel closed the sheet without writing a file or changing the original")
+                            "native Cancel closed the sheet without writing a file or changing the original")
+                    do { try original.write(to: batchSource) }
+                    catch { finish(false, "cannot create batch fixture: \(error)"); return }
+                    self.open(urls: [cancelSource, batchSource])
+                    guard self.exportableTargets().count == 2 else { finish(false, "batch fixtures were not selected"); return }
+                    inspector.phase = .cancelBatch
+                    DispatchQueue.main.async {
+                        NSApp.sendAction(NSSelectorFromString("showExportPresets:"), to: self, from: nil)
+                    }
+                case .cancelBatch:
+                    guard let window = NSApp.modalWindow, let content = window.contentView,
+                          let presetButton = inspector.popup(in: content), let cancel = inspector.cancelButton(in: content) else { return }
+                    let focusDeadline = inspector.batchFocusDeadline ?? Date().addingTimeInterval(1)
+                    inspector.batchFocusDeadline = focusDeadline
+                    guard window.firstResponder === presetButton || Date() >= focusDeadline else { return }
+                    let menu = presetButton.menu
+                    if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
+                    T.check(presetButton.isEnabled && window.firstResponder === presetButton,
+                            "explicit batch export focuses the named presets menu")
+                    T.check(menu?.item(withTitle: name)?.submenu?.item(at: 0)?.isEnabled == true,
+                            "the focused batch menu offers the named preset")
+                    inspector.phase = .verifyBatchCancel
+                    cancel.performClick(nil)
+                case .verifyBatchCancel:
+                    guard NSApp.modalWindow == nil, !self.isProcessing else { return }
+                    let remaining = try? FileManager.default.contentsOfDirectory(atPath: cancelFolder.path)
+                    finish(remaining.map(Set.init) == Set([cancelSource.lastPathComponent, batchSource.lastPathComponent]),
+                           "batch Cancel closes the existing export panel without writing output")
                 }
             }
             RunLoop.main.add(driver, forMode: .common)

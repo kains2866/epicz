@@ -93,6 +93,43 @@ extension ViewerViewController {
         check(folder.index == curBefore, "current changed by right click inside: \(curBefore) -> \(folder.index)")
         check(imageView.fitDiagnostics == fitBefore, "zoom changed by right click")
         check(names(actionURLs) == ["a2.jpg", "a3.jpg", "a4.jpg"], "actionURLs \(names(actionURLs))")
+        func workflowItems(in menu: NSMenu?, action: Selector) -> [NSMenuItem] {
+            (menu?.items ?? []).flatMap { item in
+                (item.action == action ? [item] : []) + workflowItems(in: item.submenu, action: action)
+            }
+        }
+        let presets = #selector(showExportPresets(_:))
+        let singlePhoto = [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))]
+        let workflows = singlePhoto + [#selector(showPhotoSearch(_:)), #selector(toggleRawJPEGMerge(_:)), presets]
+        for action in workflows {
+            let matches = workflowItems(in: menu, action: action)
+            check(matches.count == 1 && matches.first?.target === self, "context item for \(action)")
+            check(workflowItems(in: NSApp.mainMenu, action: action).count == 1, "main menu item for \(action)")
+            if let item = matches.first {
+                check(validateMenuItem(item) == !singlePhoto.contains(action), "multi-selection availability for \(action)")
+            }
+        }
+        let selectAllCombo = KeyCombo(keyCode: 0, mods: .command, chars: "a")
+        check(Shortcuts.isReserved(selectAllCombo), "Command-A remains reserved for Select All")
+        check(!Shortcuts.isReserved(KeyCombo(keyCode: 0, chars: "a")), "unmodified A remains available")
+        check(!Shortcuts.isReserved(KeyCombo(keyCode: 0, mods: [.command, .shift], chars: "a")), "Command-Shift-A remains available")
+        let selectAllItems = workflowItems(in: NSApp.mainMenu, action: #selector(NSText.selectAll(_:)))
+        check(selectAllItems.count == 1 && selectAllItems[0].keyEquivalent == "a" &&
+              selectAllItems[0].keyEquivalentModifierMask == .command, "Select All menu retains Command-A")
+        check(NSApp.sendAction(#selector(NSText.selectAll(_:)), to: self, from: nil) &&
+              cv.selectionIndexPaths.count == folder.count, "Select All still selects all photos")
+        select("a2.jpg", "a4.jpg")
+        let bindings: [(ShortcutAction, Selector)] = [(.mergePairs, #selector(toggleRawJPEGMerge(_:))), (.exportPresets, presets)]
+        for (action, selector) in bindings {
+            let original = Shortcuts.combo(for: action)
+            defer { Shortcuts.set(original, for: action) }
+            check(action.group.actions.contains(action) && action.defaultCombo == nil, "customizable, unassigned action \(action)")
+            let combo = KeyCombo(keyCode: 32, mods: [.option, .control], chars: "u")
+            Shortcuts.set(combo, for: action)
+            let item = workflowItems(in: NSApp.mainMenu, action: selector).first
+            check(item?.keyEquivalent == combo.menuKey && item?.keyEquivalentModifierMask == combo.modifiers,
+                  "custom shortcut updates the menu for \(action)")
+        }
         let t3 = menu.map(title) ?? ""
         NSLog("THUMBMENU [%@] edit title (3 selected, editor set): %@", lang, t3)
         check(t3.contains("3") && t3.contains("Lightroom"), "title 3: \(t3)")
@@ -139,6 +176,13 @@ extension ViewerViewController {
         check(selectedNames() == ["a6.jpg"], "selection after right click outside: \(selectedNames())")
         check(folder.current?.url.lastPathComponent == "a6.jpg", "current after right click outside: \(folder.current?.url.lastPathComponent ?? "-")")
         check(actionURLs.map(\.lastPathComponent) == ["a6.jpg"], "actionURLs outside")
+        for action in workflows {
+            guard let item = workflowItems(in: menu, action: action).first else { continue }
+            check(validateMenuItem(item) == (action != #selector(switchRawJPEGMember(_:))), "single unpaired photo availability for \(action)")
+            if action == #selector(toggleRawJPEGMerge(_:)) {
+                check(item.state == (FolderModel.mergeRawJPEG ? .on : .off), "pair grouping checkmark")
+            }
+        }
         let t1 = menu.map(title) ?? ""
         NSLog("THUMBMENU [%@] edit title (1 selected, editor set): %@", lang, t1)
         check(t1.contains("Lightroom") && !t1.contains("3"), "title 1: \(t1)")
@@ -220,6 +264,38 @@ extension ViewerViewController {
         check(asks == [21] && debugOpenCalls.isEmpty, "21 should ask: asks=\(asks) calls=\(debugOpenCalls.count)")
         debugConfirmMany = nil
 
+        let grouping = #selector(toggleRawJPEGMerge(_:))
+        if let item = workflowItems(in: imageView.menu, action: grouping).first {
+            let wasGrouped = FolderModel.mergeRawJPEG
+            defer { if FolderModel.mergeRawJPEG != wasGrouped { choose(item) } }
+            if wasGrouped { choose(item) }
+            filmstripClicked(idx("a2.dng"), [])
+            filmstripClicked(idx("a4.jpg"), .command)
+            let (groupingMenu, _) = rightClick("a4.jpg")
+            if let groupingItem = workflowItems(in: groupingMenu, action: grouping).first {
+                check(Set(selectedNames()) == ["a2.dng", "a4.jpg"], "selection before grouping: \(selectedNames())")
+                choose(groupingItem)
+                let expected = Set(["a2.jpg", "a4.jpg"])
+                check(FolderModel.mergeRawJPEG && Set(selectedNames()) == expected,
+                      "grouping maps the selected RAW to its visible JPG: \(selectedNames())")
+                choose(groupingItem)
+                check(!FolderModel.mergeRawJPEG && Set(selectedNames()) == expected,
+                      "ungrouping preserves the selected JPG and the unrelated photo: \(selectedNames())")
+                filmstripClicked(idx("a2.jpg"), [])
+                filmstripClicked(idx("a2.dng"), .command)
+                filmstripClicked(idx("a4.jpg"), .command)
+                check(Set(selectedNames()) == ["a2.jpg", "a2.dng", "a4.jpg"],
+                      "both pair members are selected before collapsing: \(selectedNames())")
+                choose(groupingItem)
+                check(FolderModel.mergeRawJPEG && Set(selectedNames()) == expected,
+                      "grouping deduplicates both selected pair members: \(selectedNames())")
+            } else {
+                check(false, "grouping item missing from a right-click inside the selection")
+            }
+        } else {
+            check(false, "grouping item missing from the context menu")
+        }
+
         // 6 截图：真的弹出菜单，1 张和 3 张各一张
         func popAndShoot(_ n: String, file: String) {
             let (m, p) = rightClick(n)
@@ -262,6 +338,7 @@ extension ViewerViewController {
 
         backdrop.close()
         NSLog("THUMBMENU checks=%d failures=%d", checks, failures)
+        if failures > 0 { exit(1) }
         NSApp.terminate(nil)
     }
 

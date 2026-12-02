@@ -408,6 +408,10 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         if let initialLUT { presetControls.validateInheritedLUT(initialLUT) }
     }
 
+    func focusPresetMenu() {
+        presetControls.focusPresetMenu()
+    }
+
     func validateConfirmation() throws {
         if let error = presetControls.confirmationError { throw error }
         try options.validateByteLimit()
@@ -603,6 +607,10 @@ final class BatchAccessory: NSObject {
         presetControls.validateInheritedLUT(lut)
     }
 
+    fileprivate func focusPresetMenu() {
+        presetControls.focusPresetMenu()
+    }
+
     private func refresh() {
         pathLabel.stringValue = (outDir.path as NSString).abbreviatingWithTildeInPath
         pathLabel.toolTip = outDir.path
@@ -722,7 +730,7 @@ enum BatchExportUI {
     }
 
     static func promptAndRun(urls: [URL], picked: Bool, mode: BatchAccessory.Mode, in window: NSWindow,
-                             initialLUT: EpiczExportPreset.LUT? = nil,
+                             initialLUT: EpiczExportPreset.LUT? = nil, focusPresets: Bool = false,
                              setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
         guard let first = urls.first else { return }
         let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode, initialLUT: initialLUT)
@@ -733,8 +741,13 @@ enum BatchExportUI {
             guard let s = selection else { return }
             settings = s
         } else {
+            let focusTimer = focusPresets ? Timer(timeInterval: 0, repeats: false) { [weak acc] _ in
+                acc?.focusPresetMenu()
+            } : nil
+            if let focusTimer { RunLoop.main.add(focusTimer, forMode: .modalPanel) }
             while true {
                 let response = alert.runModal()
+                focusTimer?.invalidate()
                 acc.preview.cancel()
                 guard response == .alertFirstButtonReturn else { return }
                 do {

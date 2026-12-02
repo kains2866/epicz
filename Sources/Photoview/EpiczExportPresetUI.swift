@@ -50,6 +50,10 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
 
     deinit { validation?.task.cancel() }
 
+    func focusPresetMenu() {
+        presetButton.window?.makeFirstResponder(presetButton)
+    }
+
     func validateInheritedLUT(_ lut: EpiczExportPreset.LUT) {
         requiresLUTSelection = true
         lutToRetry = lut

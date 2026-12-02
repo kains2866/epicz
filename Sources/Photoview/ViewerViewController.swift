@@ -2886,6 +2886,8 @@ final class ViewerViewController: NSViewController {
         case .edit: openInEditor(nil)
         case .reveal: revealInFinder(nil)
         case .exportAs: exportAs(nil)
+        case .exportPresets:
+            if cleanup == nil, !isProcessing, !exportableTargets().isEmpty { showExportPresets(nil) }
         case .exportWatermarked: exportWithWatermark(nil)
         case .saveRotation: saveRotation(nil)
         case .straighten: straighten(nil)
@@ -2913,6 +2915,7 @@ final class ViewerViewController: NSViewController {
         case .comparePane: compareCyclePane()
         case .compareSync: toggleCompareSync(nil)
         case .beforeAfter: toggleBeforeAfter(nil)
+        case .mergePairs: if cleanup == nil { toggleRawJPEGMerge(nil) }
         case .switchPair: switchRawJPEGMember(nil)
         case .exportFolder: exportToFolder(nil)
         case .pinWindow: togglePinned(nil)
@@ -3010,6 +3013,11 @@ final class ViewerViewController: NSViewController {
     private func refreshRawJPEGList() {
         guard folder.folderURL != nil, cleanup == nil else { return }
         if !mainViewerActive { exitCompare() }
+        let items = folder.items
+        let picked = Set(filmstrip.collectionView.selectionIndexPaths.compactMap { path in
+            items.indices.contains(path.item) ? items[path.item].url : nil
+        })
+        let anchor = stripAnchor.flatMap { items.indices.contains($0) ? items[$0].url : nil }
         let current = folder.current?.url
         let blockedBefore = Set(folder.allItems.map(\.url).filter { !folder.allowsSidecar(for: $0) })
         folder.refreshPairing()
@@ -3033,6 +3041,20 @@ final class ViewerViewController: NSViewController {
             imageView.set(image: nil, resetToFit: true, isNew: true)
             emptyState.isHidden = false
             updateControlsPresence()
+        }
+        if picked.count > 1 {
+            var selection = Set<IndexPath>()
+            var restoredAnchor: Int?
+            for (index, item) in folder.items.enumerated() {
+                let partner = folder.pairPartner(of: item.url)
+                guard picked.contains(item.url) || partner.map(picked.contains) == true else { continue }
+                selection.insert(IndexPath(item: index, section: 0))
+                if let anchor, anchor == item.url || anchor == partner { restoredAnchor = index }
+            }
+            if !selection.isEmpty {
+                filmstrip.collectionView.selectionIndexPaths = selection
+                stripAnchor = selection.count > 1 ? restoredAnchor : nil
+            }
         }
         updateMarkedOnlyPill()
         updateHUD()
@@ -3727,10 +3749,10 @@ final class ViewerViewController: NSViewController {
     /// 图片上的右键菜单：交给后期软件、打开方式，以及常用的几项
     private func buildContextMenu() -> NSMenu {
         let menu = NSMenu()
-        func add(_ title: String, _ action: Selector) {
+        func add(_ title: String, _ action: Selector, to parent: NSMenu = menu) {
             let it = NSMenuItem(title: title, action: action, keyEquivalent: "")
             it.target = self
-            menu.addItem(it)
+            parent.addItem(it)
         }
         add(L10n.t("menu.editChoose", "在后期软件中编辑…"), #selector(openInEditor(_:)))
         let openWith = NSMenuItem(title: L10n.t("menu.openWith", "打开方式"), action: nil, keyEquivalent: "")
@@ -3742,6 +3764,16 @@ final class ViewerViewController: NSViewController {
         // 标题跟着放映状态换，见 validateMenuItem
         add(L10n.t("menu.slideshow", "幻灯片放映"), #selector(toggleSlideshow(_:)))
         menu.addItem(.separator())
+        let photo = NSMenuItem(title: L10n.t("menu.photo", "照片"), action: nil, keyEquivalent: "")
+        let photoMenu = NSMenu(title: photo.title)
+        add(L10n.t("photoSearch.field", "搜索照片"), #selector(showPhotoSearch(_:)), to: photoMenu)
+        add(L10n.t("menu.beforeAfter", "修图前后对比"), #selector(toggleBeforeAfter(_:)), to: photoMenu)
+        add(L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)), to: photoMenu)
+        photoMenu.addItem(.separator())
+        add(L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(toggleRawJPEGMerge(_:)), to: photoMenu)
+        add(L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(switchRawJPEGMember(_:)), to: photoMenu)
+        photo.submenu = photoMenu
+        menu.addItem(photo)
         let rating = NSMenuItem(title: L10n.t("menu.rating", "评分"), action: nil, keyEquivalent: "")
         let ratingMenu = buildRatingMenu()
         for it in ratingMenu.items { it.target = self }
@@ -3758,6 +3790,7 @@ final class ViewerViewController: NSViewController {
         sortItem.submenu = buildSortMenu()
         menu.addItem(sortItem)
         add(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:)))
+        add(L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))
         add(L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(exportToFolder(_:)))
         add(L10n.t("menu.copyImage", "复制图片"), #selector(copyImage(_:)))
         add(L10n.t("menu.share", "分享…"), #selector(shareCurrent(_:)))
@@ -5351,10 +5384,8 @@ final class ViewerViewController: NSViewController {
     /// 文件 › 调整尺寸…：就是导出，只是一打开就勾好「长边不超过」，标题和文件名写明是改尺寸。
     /// 用户反馈找不到改分辨率的地方，原来藏在导出的选项里
     @objc func resizeAs(_ sender: Any?) {
-        exportForResize = true
-        exportAs(sender)
+        presentExport(forResize: true)
     }
-    private var exportForResize = false
 
     /// 「导出为…」的目标静态图：多选时是选中的照片，否则是当前这张（跳过视频）
     func exportableTargets() -> [URL] {
@@ -5365,8 +5396,14 @@ final class ViewerViewController: NSViewController {
 
     /// ⌘S：导出压缩副本（单张打开保存面板，多选时直接进入批量导出对话框）
     @objc func exportAs(_ sender: Any?) {
-        let forResize = exportForResize
-        exportForResize = false
+        presentExport(forResize: false)
+    }
+
+    @objc func showExportPresets(_ sender: Any?) {
+        presentExport(forResize: false, focusPresets: true)
+    }
+
+    private func presentExport(forResize: Bool, focusPresets: Bool = false) {
         guard !isProcessing, let window = view.window else { return }
         let targets = exportableTargets()
         guard let sourceURL = targets.first else { return }
@@ -5376,7 +5413,7 @@ final class ViewerViewController: NSViewController {
         }
         if targets.count > 1 {
             BatchExportUI.promptAndRun(urls: targets, picked: true, mode: forResize ? .resize : .export, in: window,
-                                       initialLUT: activeExportLUT,
+                                       initialLUT: activeExportLUT, focusPresets: focusPresets,
                                        setProcessing: { [weak self] in self?.isProcessing = $0 })
             return
         }
@@ -5443,6 +5480,12 @@ final class ViewerViewController: NSViewController {
                            uti: f.uti.identifier, quality: acc.slider.doubleValue, options: options,
                            currentBytes: currentBytes, tags: tags) { msg in
                 self.flash(msg, seconds: 4)
+            }
+        }
+        if focusPresets {
+            DispatchQueue.main.async { [weak self, weak acc] in
+                guard let acc, self?.exportAccessory === acc else { return }
+                acc.focusPresetMenu()
             }
         }
     }
@@ -9067,6 +9110,11 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // A right-click inside a multiple selection preserves it. Single-photo tools
+        // must not silently act on whichever member happens to be on the canvas.
+        if let parent = menuItem.menu?.supermenu, parent === imageView.menu,
+           [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))].contains(menuItem.action),
+           filmstrip.collectionView.selectionIndexPaths.count > 1 { return false }
         if menuItem.action == #selector(showPhotoSearch(_:)) { return canMountPhotoSearch }
         if cleanup != nil {
             // 清理模式里只留退出清理和打开别的文件夹，其余看图操作都停用
@@ -9099,6 +9147,9 @@ extension ViewerViewController: NSMenuItemValidation {
                 ? L10n.f("menu.exportAsCount", "批量导出 %d 张…", targets.count)
                 : L10n.t("menu.exportAs", "导出为…")
             return !targets.isEmpty && !isProcessing
+        }
+        if menuItem.action == #selector(showExportPresets(_:)) {
+            return !exportableTargets().isEmpty && !isProcessing
         }
         if menuItem.action == #selector(toggleLUTPanel(_:)) {
             return lutPanel?.window?.isVisible == true || canUseLUTPanel

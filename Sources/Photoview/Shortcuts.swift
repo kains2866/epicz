@@ -78,12 +78,12 @@ enum ShortcutAction: String, CaseIterable {
     case zoomIn, zoomOut, zoomAtPointer, actualSize, peek, fullscreen
     case info, infoLevel, filmstrip, slideshow, rotateCW, rotateCCW, straighten, border
     case histogram, clipping, focusPeaking, afPoint
-    case rename, trash, edit, reveal, exportAs, exportWatermarked, exportFolder, saveRotation
+    case rename, trash, edit, reveal, exportAs, exportWatermarked, exportFolder, exportPresets, saveRotation
     case cleanup, batchConvert, batchRename, wallpaper
     case rate1, rate2, rate3, rate4, rate5, rate0
     case tagRed, tagYellow, tagGreen, tagBlue
     case mark, markedOnly, compare, compare4, comparePane, compareSync
-    case beforeAfter, splitByRating, switchPair
+    case beforeAfter, splitByRating, mergePairs, switchPair
     case pinWindow, share, playLive, zoomEye, workbench
     case copyText
     case makeDefaultViewer
@@ -176,12 +176,12 @@ enum ShortcutAction: String, CaseIterable {
         case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .peek, .zoomEye: return .browse
         case .fullscreen, .info, .infoLevel, .filmstrip, .slideshow, .rotateCW, .rotateCCW, .straighten, .border,
              .histogram, .clipping, .focusPeaking, .afPoint: return .view
-        case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .saveRotation, .share: return .file
+        case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .exportPresets, .saveRotation, .share: return .file
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9: return .file
         case .pinWindow, .playLive, .lutPanel, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
         case .cleanup, .batchConvert, .batchRename, .wallpaper, .workbench, .copyText, .makeDefaultViewer: return .tools
         case .rate1, .rate2, .rate3, .rate4, .rate5, .rate0: return .rating
-        case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .photoSearch, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .switchPair: return .pick
+        case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .photoSearch, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .mergePairs, .switchPair: return .pick
         }
     }
 
@@ -220,6 +220,7 @@ enum ShortcutAction: String, CaseIterable {
         case .exportAs: return plain(L10n.t("menu.exportAs", "导出为…"))
         case .exportWatermarked: return plain(L10n.t("menu.exportWatermarked", "加水印导出…"))
         case .exportFolder: return plain(L10n.t("menu.exportFolder", "导出到文件夹…"))
+        case .exportPresets: return L10n.t("exp.preset.menu", "导出预设")
         case .saveRotation: return L10n.t("menu.saveRotation", "保存修改")
         case .cleanup: return L10n.t("menu.cleanup", "清理模式")
         case .batchConvert: return plain(L10n.t("menu.batchConvert", "批量转换格式…"))
@@ -236,6 +237,7 @@ enum ShortcutAction: String, CaseIterable {
         case .compareSync: return L10n.t("menu.compareSync", "对比时同步缩放和位置")
         case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + (isPro ? Self.proSuffix : "")
         case .splitByRating: return plain(L10n.t("menu.splitByRating", "按星级分到子文件夹…")) + ShortcutAction.proSuffix
+        case .mergePairs: return L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW")
         case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW")
         case .pinWindow: return L10n.t("menu.pin", "窗口置顶")
         case .share: return plain(L10n.t("menu.share", "分享…"))
@@ -297,6 +299,7 @@ enum ShortcutAction: String, CaseIterable {
         case .exportAs: return KeyCombo(keyCode: 1, mods: .command, chars: "s")
         case .exportWatermarked: return KeyCombo(keyCode: 1, mods: [.command, .shift], chars: "s")   // ⌘S 导出，加上 ⇧ 就是加水印导出；这个组合没有别的用处
         case .exportFolder: return KeyCombo(keyCode: 14, mods: [.command, .shift], chars: "e")
+        case .exportPresets: return nil
         case .saveRotation: return KeyCombo(keyCode: 1, mods: [.command, .option], chars: "s")
         case .cleanup: return KeyCombo(keyCode: 40, mods: [.command, .shift], chars: "k")
         case .batchConvert: return KeyCombo(keyCode: 8, mods: [.command, .shift], chars: "c")
@@ -320,6 +323,7 @@ enum ShortcutAction: String, CaseIterable {
         case .compareSync: return KeyCombo(keyCode: 37, mods: .shift, chars: "l")
         case .beforeAfter: return KeyCombo(keyCode: 11, chars: "b")
         case .splitByRating: return nil
+        case .mergePairs: return nil
         case .switchPair: return KeyCombo(keyCode: 9, chars: "v")
         case .pinWindow: return KeyCombo(keyCode: 17, mods: [.command, .option], chars: "t")
         case .share: return nil
@@ -442,8 +446,8 @@ enum Shortcuts {
         if c.keyCode == 53 { return true }   // Esc
         let m = c.modifiers
         if m == .command {
-            // ⌘Q ⌘W ⌘O ⌘N ⌘H ⌘M ⌘, ⌘/ ⌘= ⌘- ⌘0 ⌘1
-            return [12, 13, 31, 45, 4, 46, 43, 44, 24, 27, 29, 18].contains(c.keyCode)
+            // ⌘A ⌘Q ⌘W ⌘O ⌘N ⌘H ⌘M ⌘, ⌘/ ⌘= ⌘- ⌘0 ⌘1
+            return [0, 12, 13, 31, 45, 4, 46, 43, 44, 24, 27, 29, 18].contains(c.keyCode)
         }
         if m == [.command, .option] && c.keyCode == 4 { return true }   // ⌥⌘H
         if m == [.command, .control] && c.keyCode == 3 { return true }  // ⌃⌘F 全屏菜单

@@ -1700,6 +1700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.exportAs(_:)): .exportAs,
         #selector(ViewerViewController.exportWithWatermark(_:)): .exportWatermarked,
         #selector(ViewerViewController.exportToFolder(_:)): .exportFolder,
+        #selector(ViewerViewController.showExportPresets(_:)): .exportPresets,
         #selector(ViewerViewController.trashCurrent(_:)): .trash,
         #selector(ViewerViewController.batchConvert(_:)): .batchConvert,
         #selector(ViewerViewController.batchRename(_:)): .batchRename,
@@ -1708,6 +1709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.togglePinned(_:)): .pinWindow,
         #selector(ViewerViewController.shareCurrent(_:)): .share,
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
+        #selector(ViewerViewController.toggleRawJPEGMerge(_:)): .mergePairs,
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
@@ -1929,6 +1931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.resize", "调整尺寸…"), #selector(ViewerViewController.resizeAs(_:)))
             item(m, L10n.t("menu.exportWatermarked", "加水印导出…"), #selector(ViewerViewController.exportWithWatermark(_:)))
             item(m, L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(ViewerViewController.exportToFolder(_:)))
+            item(m, L10n.t("exp.preset.menu", "导出预设") + "…", #selector(ViewerViewController.showExportPresets(_:)))
             #if FLIPIC_PRO
             let sendItem = NSMenuItem(title: L10n.t("menu.sendTo", "发送到"), action: nil, keyEquivalent: "")
             let sendMenu = NSMenu(title: sendItem.title)
