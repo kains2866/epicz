@@ -50,7 +50,7 @@ extension ViewerViewController {
             event.setIntegerValueField(.scrollWheelEventIsContinuous, value: precise ? 1 : 0)
             event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
             event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-            if command { event.flags = .maskCommand }
+            event.flags = command ? .maskCommand : []
             if testingAnchor {
                 let bounds = imageView.bounds
                 let position = imageView.convert(NSPoint(x: bounds.width * 0.4, y: bounds.height * 0.6), to: nil)
@@ -80,8 +80,16 @@ extension ViewerViewController {
         }
         func name() -> String { folder.current?.url.lastPathComponent ?? "-" }
 
-        var t = 0.0
-        func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+        var steps: [(delay: Double, action: () -> Void)] = []
+        func at(_ delay: Double, _ action: @escaping () -> Void) { steps.append((delay, action)) }
+        func runStep(_ index: Int) {
+            guard index < steps.count else { return }
+            let step = steps[index]
+            DispatchQueue.main.asyncAfter(deadline: .now() + step.delay) {
+                step.action()
+                runStep(index + 1)
+            }
+        }
 
         ud.set(false, forKey: "wheelNavigates")
         ud.set(false, forKey: "wheelNavInverted")
@@ -143,7 +151,7 @@ extension ViewerViewController {
             check(name() == "b.jpg", "vertical mouse wheel honors reverse navigation")
             ZoomableImageView.wheelNavInverted = false
         }
-        at(0.3) { self.imageView.fit(); before = self.imageView.displayedScale; vwheel(-60, precise: true) }
+        at(0.3) { self.imageView.fit(); before = self.imageView.displayedScale; vwheel(-60, precise: true, phase: 1) }
         at(0.5) {
             check(self.imageView.displayedScale > before && name() == "b.jpg", "trackpad zoom preference still zooms without paging")
             self.imageView.fit()
@@ -165,6 +173,22 @@ extension ViewerViewController {
             vwheel(0, precise: true, phase: 4)
         }
         at(0.5) { check(name() == "b.jpg", "a new trackpad gesture can page again") }
+        at(0.3) { vwheel(-2, precise: true) }
+        at(0.3) {
+            check(name() == "c.jpg", "phase-less precise wheel advances after a completed trackpad gesture")
+            ZoomableImageView.wheelNavigates = false
+            vwheel(2, precise: true)
+        }
+        at(0.3) {
+            check(name() == "b.jpg", "phase-less precise wheel goes back with trackpad set to zoom")
+            self.imageView.fit()
+            before = self.imageView.displayedScale
+            vwheel(-60, command: true, precise: true)
+        }
+        at(0.3) {
+            check(self.imageView.displayedScale > before && name() == "b.jpg", "Command and precise wheel zoom without paging")
+        }
         at(0.3) { finish() }
+        runStep(0)
     }
 }

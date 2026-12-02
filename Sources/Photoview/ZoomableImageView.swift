@@ -1194,13 +1194,14 @@ final class ZoomableImageView: NSView {
         if isPinching { return }
         if !event.momentumPhase.isEmpty, Date().timeIntervalSince(pinchEndTime) < 0.35 { return }
         let cmd = event.modifierFlags.contains(.command)
-        if !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
-            if cmd { zoomByWheel(event) } else { flipByWheel(event) }
+        let gesture = event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty)
+        if !gesture, abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            if cmd { zoomByWheel(event) } else { flipByWheel(event, gesture: false) }
             return
         }
-        if !cmd, handleHorizontalSwipe(event) { return }
+        if gesture, !cmd, handleHorizontalSwipe(event) { return }
         // 鼠标横向滚轮（非触控板）：翻页或平移，不走下面按纵向滚动处理的逻辑
-        if !cmd, !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
+        if !cmd, !gesture, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
             if Self.hWheelNavigates {
                 flipByHorizontalWheel(event)
             } else if mode != .fit {
@@ -1212,7 +1213,7 @@ final class ZoomableImageView: NSView {
             if cmd {
                 zoomByWheel(event)
             } else if mode == .fit {
-                flipByWheel(event)
+                flipByWheel(event, gesture: gesture)
             } else {
                 panByWheel(event)   // 放大后滚动用来看图片别处，回到适应窗口再翻页
             }
@@ -1309,14 +1310,14 @@ final class ZoomableImageView: NSView {
     }
 
     /// 滚轮往下（手指方向，不受「自然滚动」设置影响）= 下一张；触控板一次滑动只翻一张
-    private func flipByWheel(_ event: NSEvent) {
+    private func flipByWheel(_ event: NSEvent, gesture: Bool) {
         if !event.momentumPhase.isEmpty { return }          // 惯性滚动不翻页
         if event.phase == .began { wheelAccum = 0; wheelFlippedInGesture = false }
         var dy = event.scrollingDeltaY
         if event.isDirectionInvertedFromDevice { dy = -dy }
         if Self.wheelNavInverted { dy = -dy }
         guard dy != 0 else { return }
-        if event.hasPreciseScrollingDeltas {
+        if gesture {
             // 触控板 / 妙控鼠标：同一次滑动累计够距离翻一张，手指抬起前不再翻
             guard !wheelFlippedInGesture else { return }
             wheelAccum += dy
