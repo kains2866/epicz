@@ -31,6 +31,7 @@ final class WatermarkRowView: NSStackView {
     private var lastIndex = 0
     private let memoryKey: String?
     private let forPreset: Bool
+    private var isFrozenSelection = false
 
     /// job：一开始用的水印（预设里存的）；nil 时按 memoryKey 记住的上次选择
     init(job: WatermarkJob?, memoryKey: String?, forPreset: Bool = false, store: WatermarkStore = .shared, labelWidth: CGFloat? = nil, preselect: Bool = false) {
@@ -82,6 +83,7 @@ final class WatermarkRowView: NSStackView {
         // 初始选择
         if let job {
             active = job.style
+            isFrozenSelection = true
             field.stringValue = job.effectiveText
         } else if preselect, let id = WatermarkMemory.preselectForMenu(store: store), let s = store.style(id: id) {
             active = s
@@ -103,6 +105,14 @@ final class WatermarkRowView: NSStackView {
         return WatermarkJob(style: a, text: field.stringValue)
     }
 
+    func applyFrozen(_ job: WatermarkJob?) {
+        active = job?.style
+        isFrozenSelection = job != nil
+        field.stringValue = job?.effectiveText ?? ""
+        rebuildMenu()
+        syncDetail(notify: false)
+    }
+
     /// 确定导出时调：记住这次选的样式（选「无」也记，下次默认还是无）
     func rememberChoice() {
         if let key = memoryKey { WatermarkMemory.remember(active?.id, key: key) }
@@ -118,7 +128,13 @@ final class WatermarkRowView: NSStackView {
 
     private func rebuildMenu() {
         itemStyles = store.styles
-        if let a = active, !itemStyles.contains(where: { $0.id == a.id }) { itemStyles.append(a) }
+        if let active {
+            if let index = itemStyles.firstIndex(where: { $0.id == active.id }) {
+                if isFrozenSelection { itemStyles[index] = active }
+            } else {
+                itemStyles.append(active)
+            }
+        }
         popup.removeAllItems()
         popup.addItem(withTitle: Self.noneTitle)
         for s in itemStyles { popup.addItem(withTitle: s.displayName) }
@@ -139,27 +155,29 @@ final class WatermarkRowView: NSStackView {
         }
         // 点的还是现在这一项：不动（预设里存的那份样式不会被列表里现在的样子换掉）
         if i == lastIndex { return }
-        lastIndex = i
+        guard i == 0 || itemStyles.indices.contains(i - 1) else { return }
+        isFrozenSelection = false
         if i == 0 {
             active = nil
-        } else if itemStyles.indices.contains(i - 1) {
+        } else {
             let s = itemStyles[i - 1]
             active = store.style(id: s.id) ?? s
             field.stringValue = active?.resolvedText ?? ""
         }
+        rebuildMenu()
         onPick?(active?.id)
         syncDetail(notify: true)
     }
 
     @objc private func storeChanged() {
-        guard let a = active else { rebuildMenu(); return }
+        guard let a = active, !isFrozenSelection, !forPreset else { rebuildMenu(); return }
         let typed = field.stringValue
         let wasDefault = typed == a.resolvedText
-        if !forPreset, let s = store.style(id: a.id) {
+        if let s = store.style(id: a.id) {
             // 在编辑窗口里改过样式：用最新的；手打的文字（和样式文字不同的）留着
             active = s
             if wasDefault { field.stringValue = s.resolvedText }
-        } else if !forPreset {
+        } else {
             active = nil
         }
         rebuildMenu()

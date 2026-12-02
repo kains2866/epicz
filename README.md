@@ -2,20 +2,21 @@
   <img src="docs/icon-256.png" width="128" height="128" alt="Flipic Lens icon">
 </p>
 
-<h1 align="center">Flipic Lens</h1>
+<h1 align="center">epicz</h1>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  A Mac photo viewer for culling a shoot. Offload the card, double-click one photo, cull with the arrow keys.
+  A Mac photo viewer based on <a href="https://github.com/xmasdong/flipic">Flipic Lens by xmasdong</a>.
+  <a href="#building-from-source">Build epicz from source</a>.
 </p>
 
 <p align="center">
-  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>Download Flipic.dmg</b></a>
+  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>Upstream Flipic Lens download</b></a>
   ·
-  <a href="https://flipic.app/en/">Website</a>
+  <a href="https://flipic.app/en/">Upstream website</a>
   ·
-  <a href="https://github.com/xmasdong/flipic/releases">Release notes</a>
+  <a href="https://github.com/xmasdong/flipic/releases">Upstream release notes</a>
 </p>
 
 <p align="center">
@@ -55,7 +56,7 @@ After a shoot I wanted to go through the photos first, but Preview isn't built f
 
 **Cleanup runs on your Mac.** It uses macOS's own Vision framework to measure sharpness, find faces and closed eyes, and compare similarity on your machine; nothing is uploaded. It only groups and suggests; you decide what goes.
 
-## Install
+## Install upstream Flipic Lens
 
 1. Download [Flipic.dmg](https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg)
 2. Open the disk image and drag Flipic Lens into Applications
@@ -97,7 +98,7 @@ Then use it like Quick Look: select a photo in Finder, press ⌘↓ to open it, 
 - Press Space for a Quick Look style preview: the window wraps itself to the photo's aspect ratio. Press Space again to go back. Turn on wrapping when opening a photo in Settings and photos opened from Finder start this way, with every photo you page to wrapped as well.
 - Rest the pointer on any detail and hold 0 to see it at 100% right there; release 0 to go back. Swipe left or right with two fingers on the trackpad to change photos (left for the next one). Pinch to zoom on the trackpad; double-click also toggles between fit-to-window and 100%. Photos are decoded at screen size first, and the full-resolution original loads only when you zoom in far enough to need it, which keeps memory use low.
 - Photos switch instantly when you page; if you like a crossfade, turn on Fade Between Photos in Settings.
-- The scroll wheel zooms around the pointer by default. If you would rather flip photos with it, change it in Settings; ⌘ + scroll then zooms. If you reversed your wheel with a tool like Mos, you can reverse the zoom direction too, and paging can be reversed so a downward swipe goes back, like on a phone.
+- Over the main photo, scroll the mouse wheel down to go to the next photo or up for the previous one. Hold ⌘ while scrolling the wheel to zoom around the pointer. Mouse & Trackpad settings lets you reverse either direction and choose what two-finger vertical scrolling does.
 - Panning a zoomed photo stops at its edges, so no empty space slides in. Thumbnails come in small, medium, large and extra large.
 - HDR photos (iPhone HEIC, JPEGs with a gain map and more) can be shown in HDR, with highlights brighter than regular white, as in Preview. Turn it on in Settings; it is off by default and needs macOS 14 and an HDR-capable display.
 - Nothing but the photo by default. Press I for camera, lens, shutter speed, aperture, ISO, date taken, size, color depth, color profile and, when the photo has GPS data, the location, which opens in Maps; Esc closes it.
@@ -147,7 +148,8 @@ JPEG, PNG, HEIC, WebP, animated GIF, TIFF, AVIF, JPEG XL (macOS 14 or later), PS
 | Key | Action |
 |---|---|
 | ← → | Previous / next photo |
-| ↑ ↓, scroll wheel | Zoom in / out (the wheel can be switched to paging) |
+| ↑ ↓, ⌘ + mouse wheel | Zoom in / out |
+| Mouse wheel | Previous / next photo |
 | Space | Preview fitted to the photo; press again to exit |
 | 0 (hold) | 100% at the pointer while held; release to fit |
 | Double-click | Fit to window / 100% |
@@ -194,6 +196,8 @@ Other Pro features: press `E` to zoom straight to the subject's eyes (paging kee
 
 ## Privacy
 
+epicz stores caches under `io.github.kains2866.epicz`. Update checks, feedback submissions, and crash reports have no server configured by default. The existing `Flipic` Finder tag still identifies picked photos. The following describes upstream Flipic Lens.
+
 Flipic Lens has no account and only reads the images you open. By default it checks for updates automatically once a day (you can turn this off in Settings), and you can also choose Check for Updates… yourself. Each check fetches a version file (version.json) from the website; the request carries the app’s version number, how long ago the app was installed as one of three ranges (under 7 days, 7–29 days, 30 days or more) and whether Pro is activated, plus a flag when you started the check yourself. It carries no identifier and no exact install date or day count. The server only adds to counters by date, country, app version, install-age range and Pro flag; it keeps no IP addresses and there is no account or device identifier (Pro also reads the list of keys revoked after refunds from that file); only Update Now downloads the new version from GitHub Releases, checks its signature and Apple notarization, and replaces the app. Cleanup Mode keeps its analysis in `~/Library/Caches/Flipic` and never writes anything into your photo folders. Only when you rate a photo does Flipic Lens write the rating into its metadata or a same-name .xmp file. Five other things connect, and only when you trigger them: clicking Show Map in the info panel (or turning on showing it automatically in Settings) requests the map of the area where the photo was taken from Apple Maps, the same as looking up a place in the Maps app; sending feedback from About Flipic Lens sends only what you wrote, your email and the app and macOS versions; after an unexpected quit the app asks on the next launch whether to send a crash report, and sends it only if you click Send (it says where the app crashed, the app and macOS versions and the Mac model, with user names, file names and paths removed; you can read it first and turn the question off in Settings); activating Pro registers once with pay.flipic.app (only hashes of the key's order number and of this Mac's device ID, no email or computer name, and activation still works if it fails); downloading the more accurate recognition model in Settings fetches it from GitHub Releases. Recognition and search run on your Mac and photos are never uploaded. All the code is in this repository, so you can check for yourself.
 
 ## Building from source
@@ -201,13 +205,15 @@ Flipic Lens has no account and only reads the images you open. By default it che
 Flipic Lens is written in Swift and AppKit with no third-party dependencies. You need macOS 13 or later and Xcode 15 or the Swift 5.9 command line tools.
 
 ```bash
-git clone https://github.com/xmasdong/flipic.git
+git clone https://github.com/kains2866/flipic.git
 cd flipic
-./build.sh                 # builds build/Flipic.app with an ad-hoc signature
-open build/Flipic.app
+./build.sh
+open build/epicz.app
 ```
 
 To work in Xcode, install [XcodeGen](https://github.com/yonaskolb/XcodeGen) and run `xcodegen generate` to create the project.
+
+epicz uses `io.github.kains2866.epicz` for its app identity. Automatic updates require an epicz feed configured with `EpiczUpdateFeedURL` in the bundle metadata.
 
 Signed and notarized release builds come from `scripts/build_devid.sh`. Put your signing credentials in `scripts/devid.env`, following `scripts/devid.env.example`; that file is ignored by git.
 
@@ -250,11 +256,11 @@ $Flipic Lens --cleanup-report <folder>   # per-photo Cleanup Mode metrics and gr
 
 ## Contributing
 
-Found a bug, something that feels off, or a feature you want? Open an [issue](https://github.com/xmasdong/flipic/issues). Pull requests are welcome, translations especially: every language other than Simplified Chinese can be improved by a native speaker.
+Report epicz issues in [this repository](https://github.com/kains2866/flipic/issues).
 
 ## License
 
-[MIT](LICENSE). Use, modify and redistribute it freely, in personal or commercial projects, as long as the copyright notice is kept.
+epicz is based on Flipic Lens by xmasdong. The original [MIT license and copyright notice](LICENSE) are included in the repository and in the built app.
 
 ---
 

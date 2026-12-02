@@ -664,11 +664,12 @@ func spacerRow(_ v: NSView) -> [NSView] { [NSGridCell.emptyContentView, v] }
 // MARK: - 通用
 
 private final class GeneralSettingsPane: NSViewController, SettingsPane {
+    private let languagePopup = NSPopUpButton()
     private let sortPopup = NSPopUpButton()
     private let descending = NSButton(checkboxWithTitle: L10n.t("sort.descending", "倒序"), target: nil, action: nil)
     private let newWindow = NSButton(checkboxWithTitle: L10n.t("set.newWindowCheck", "在新窗口里打开，可以同时开几个"), target: nil, action: nil)
     private let openPeek = NSButton(checkboxWithTitle: L10n.t("set.openPeekCheck", "窗口贴合照片比例（和按空格一样）"), target: nil, action: nil)
-    private let peekKeep = NSButton(checkboxWithTitle: L10n.t("set.peekKeep", "贴合预览翻上一张、下一张时，窗口留在原地"), target: nil, action: nil)
+    private let peekKeep = WrapCheckbox(title: L10n.t("set.peekKeep", "贴合预览翻上一张、下一张时，窗口留在原地"))
     private let autoUpdate = NSButton(checkboxWithTitle: L10n.t("set.autoUpdate", "自动检查更新（每天一次）"), target: nil, action: nil)
     /// App Store 版没有这个功能，行是隐藏的
     private let crashAsk = NSButton(checkboxWithTitle: L10n.t("set.crashAsk", "意外退出后，问我要不要发送崩溃报告"), target: nil, action: nil)
@@ -681,6 +682,20 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private lazy var makeDefault = pillButton(L10n.t("set.makeDefault", "设为默认看图软件"), self, #selector(makeDefaultViewer))
 
     override func loadView() {
+        let languageLabel = label(L10n.t("set.language", "语言："))
+        languagePopup.identifier = NSUserInterfaceItemIdentifier("app-language")
+        languagePopup.setAccessibilityLabel(languageLabel.stringValue)
+        languagePopup.addItem(withTitle: L10n.t("set.language.system", "跟随系统"))
+        let languages = AppLanguage.available.map { identifier in
+            (identifier: identifier, title: Locale(identifier: identifier).localizedString(forIdentifier: identifier) ?? identifier)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        for language in languages {
+            languagePopup.addItem(withTitle: language.title)
+            languagePopup.lastItem?.representedObject = language.identifier
+        }
+        languagePopup.target = self
+        languagePopup.action = #selector(languageChanged)
+
         sortPopup.addItem(withTitle: L10n.t("sort.finder", "跟随访达")); sortPopup.lastItem?.tag = -1
         let sep = NSMenuItem.separator(); sep.tag = -2   // 分隔线默认 tag 0，会和「文件名」撞
         sortPopup.menu?.addItem(sep)
@@ -739,6 +754,10 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         ])
         // 行号：0 默认看图 1 说明 2 打开照片 3 贴合 4 说明 5 排序 6 说明 7 后期软件 8 说明 9 外观 10 说明 11 后台 12 更新 13 说明 14 崩溃报告 15 说明
         for r in [1, 4, 6, 8, 10, 13, 15] { g.row(at: r).topPadding = -4 }
+        let restartNote = note(L10n.t("set.language.restart", "更改语言后，退出并重新打开应用即可生效。"))
+        restartNote.identifier = NSUserInterfaceItemIdentifier("app-language-restart")
+        g.insertRow(at: 0, with: [languageLabel, languagePopup])
+        g.insertRow(at: 1, with: spacerRow(restartNote)).topPadding = -4
         view = host(g)
         reload()
         NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerChanged),
@@ -749,7 +768,13 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         Theme.mode = Theme.Mode(rawValue: themePopup.selectedTag()) ?? .dark
     }
 
+    @objc private func languageChanged() {
+        AppLanguage.select(languagePopup.selectedItem?.representedObject as? String)
+    }
+
     func reload() {
+        let language = AppLanguage.selection
+        languagePopup.select(languagePopup.itemArray.first { $0.representedObject as? String == language })
         let follows = FolderModel.followsFinder
         sortPopup.selectItem(withTag: follows ? -1 : UserDefaults.standard.integer(forKey: "sortKey"))
         descending.state = UserDefaults.standard.bool(forKey: "sortReversed") ? .on : .off
@@ -760,7 +785,9 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         peekKeep.state = ViewerViewController.peekKeepsPosition ? .on : .off
         newWindow.state = AppDelegate.openInNewWindow ? .on : .off
         autoUpdate.state = UpdateChecker.autoCheck ? .on : .off
+        autoUpdate.isEnabled = UpdateChecker.feedURL != nil
         crashAsk.state = CrashReporter.askEnabled ? .on : .off
+        crashAsk.isEnabled = CrashReporter.endpoint() != nil
         let status = DefaultViewer.status
         switch status {
         case .allDefault:
@@ -874,6 +901,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     private lazy var clearExtCache = pillButton(L10n.t("set.extCacheClear", "清除缓存"), self, #selector(clearExtDiskCache))
     private let ratingBadge = NSButton(checkboxWithTitle: L10n.t("set.ratingBadge", "在照片底部显示星级"), target: nil, action: nil)
     private let videosCheck = NSButton(checkboxWithTitle: L10n.t("set.videosCheck", "在文件夹里显示视频"), target: nil, action: nil)
+    private let mergeRawJPEG = WrapCheckbox(title: L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"))
     private let toolbarPopup: NSPopUpButton = {
         let p = NSPopUpButton()
         for (mode, title) in [(ViewerViewController.ToolbarMode.edges, L10n.t("set.toolbar.edges", "鼠标移到边上时显示")),
@@ -927,6 +955,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         ratingBadge.target = self; ratingBadge.action = #selector(ratingBadgeChanged)
         toolbarPopup.target = self; toolbarPopup.action = #selector(toolbarChanged)
         videosCheck.target = self; videosCheck.action = #selector(videosChanged)
+        mergeRawJPEG.target = self; mergeRawJPEG.action = #selector(mergeRawJPEGChanged)
         fileNameCheck.target = self; fileNameCheck.action = #selector(fileNameChanged)
         hdr.target = self; hdr.action = #selector(hdrChanged)
         extCacheCheck.target = self; extCacheCheck.action = #selector(extCacheChanged)
@@ -955,7 +984,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         backdropRow.orientation = .vertical
         backdropRow.alignment = .leading
         backdropRow.spacing = 8
-        let pagingRow = NSStackView(views: [fade, wrap])
+        let pagingRow = NSStackView(views: [fade, wrap, mergeRawJPEG])
         pagingRow.orientation = .vertical
         pagingRow.alignment = .leading
         pagingRow.spacing = 6
@@ -1032,6 +1061,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     func reload() {
         fade.state = ZoomableImageView.fadeTransition ? .on : .off
         wrap.state = ViewerViewController.wrapAround ? .on : .off
+        mergeRawJPEG.state = FolderModel.mergeRawJPEG ? .on : .off
         let sec = UserDefaults.standard.integer(forKey: "slideshowInterval")
         intervalPopup.selectItem(withTag: ViewerViewController.slideshowIntervals.contains(sec) ? sec : 3)
         escCloses.state = ViewerViewController.escCloses ? .on : .off
@@ -1071,6 +1101,11 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     @objc private func infoDockChanged() {
         ViewerViewController.infoPanelDocked = infoDockCheck.state == .on
         SettingsWindowController.notify("infoDock")
+    }
+
+    @objc private func mergeRawJPEGChanged() {
+        FolderModel.mergeRawJPEG = mergeRawJPEG.state == .on
+        SettingsWindowController.notify("mergeRawJPEG")
     }
 
     @objc private func fitFillChanged() {
@@ -1196,39 +1231,29 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
     private let wheelNav = NSButton(radioButtonWithTitle: L10n.t("wheel.navigate", "切换上一张 / 下一张"), target: nil, action: nil)
     private let invert = NSButton(checkboxWithTitle: L10n.t("wheel.invert", "反转缩放方向"), target: nil, action: nil)
     private let invertNav = NSButton(checkboxWithTitle: L10n.t("wheel.invertNav", "反转翻页方向"), target: nil, action: nil)
-    private let hWheelNav = NSButton(radioButtonWithTitle: L10n.t("hwheel.navigate", "切换上一张 / 下一张"), target: nil, action: nil)
-    private let hWheelPan = NSButton(radioButtonWithTitle: L10n.t("hwheel.pan", "放大后左右平移"), target: nil, action: nil)
     private let wheelNote = note("")
 
     override func loadView() {
         for b in [wheelZoom, wheelNav] { b.target = self; b.action = #selector(wheelChanged(_:)) }
-        for b in [hWheelNav, hWheelPan] { b.target = self; b.action = #selector(hWheelChanged(_:)) }
         invert.target = self; invert.action = #selector(invertChanged)
         invertNav.target = self; invertNav.action = #selector(invertNavChanged)
         let radios = NSStackView(views: [wheelZoom, wheelNav])
         radios.orientation = .vertical
         radios.alignment = .leading
         radios.spacing = 6
-        let hRadios = NSStackView(views: [hWheelNav, hWheelPan])
-        hRadios.orientation = .vertical
-        hRadios.alignment = .leading
-        hRadios.spacing = 6
         let g = grid([
-            [label(L10n.t("set.wheel", "滚轮 / 双指上下：")), radios],
+            [label(L10n.t("set.mouseWheel", "鼠标滚轮：")), note(L10n.t("wheel.navigate", "切换上一张 / 下一张"))],
+            [label(L10n.t("set.commandMouseWheel", "⌘ + 鼠标滚轮：")), note(L10n.t("wheel.zoom", "缩放图片"))],
+            [label(L10n.t("set.wheel", "触控板双指上下：")), radios],
             spacerRow(wheelNote),
-            [label(L10n.t("set.hwheel", "鼠标横向滚轮：")), hRadios],
-            spacerRow(note(L10n.t("set.hwheelNote", "仅对带拇指滚轮或左右拨轮的鼠标生效（如 MX Master）。"))),
             [label(L10n.t("set.navDirection", "翻页方向：")), invertNav],
             spacerRow(note(L10n.t("set.invertNavNote", "默认向下滚是下一张；勾选后方向相反，更接近手机滑动。"))),
             [label(L10n.t("set.zoomDirection", "缩放方向：")), invert],
             spacerRow(note(L10n.t("set.invertNote", "用 Mos 等工具改过滚轮方向导致缩放相反时勾选（不影响双指捏合）。"))),
             [label(L10n.t("set.trackpad", "触控板与侧键：")), note(L10n.t("set.trackpadNote", "触控板双指左右滑翻页、捏合缩放、双指轻点切换 100%；鼠标前进 / 后退侧键固定用于翻页。"))],
         ])
-        g.row(at: 0).rowAlignment = .none
-        g.cell(atColumnIndex: 0, rowIndex: 0).yPlacement = .top
         g.cell(atColumnIndex: 0, rowIndex: 2).yPlacement = .top
         g.row(at: 2).rowAlignment = .none
-        g.row(at: 1).topPadding = -4
         g.row(at: 3).topPadding = -4
         g.row(at: 5).topPadding = -4
         g.row(at: 7).topPadding = -4
@@ -1242,22 +1267,12 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
         wheelNav.state = nav ? .on : .off
         invert.state = ZoomableImageView.wheelZoomInverted ? .on : .off
         invertNav.state = ZoomableImageView.wheelNavInverted ? .on : .off
-        let hnav = ZoomableImageView.hWheelNavigates
-        // 横向滚轮翻页也按这个方向，所以两种翻页有一种开着就能勾
-        invertNav.isEnabled = nav || hnav
-        hWheelNav.state = hnav ? .on : .off
-        hWheelPan.state = hnav ? .off : .on
-        wheelNote.stringValue = nav ? L10n.t("wheel.navigate.on", "滚轮：切换图片（⌘+滚轮缩放）")
-                                    : L10n.t("wheel.zoom.on", "滚轮：缩放图片（⌘+滚轮平移）")
+        wheelNote.stringValue = nav ? L10n.t("wheel.navigate.on", "按住 ⌘ 并用双指上下滑动即可缩放。")
+                                    : L10n.t("wheel.zoom.on", "按住 ⌘ 并用双指滑动即可平移。")
     }
 
     @objc private func wheelChanged(_ sender: NSButton) {
         ZoomableImageView.wheelNavigates = sender === wheelNav
-        reload()
-    }
-
-    @objc private func hWheelChanged(_ sender: NSButton) {
-        ZoomableImageView.hWheelNavigates = sender === hWheelNav
         reload()
     }
 

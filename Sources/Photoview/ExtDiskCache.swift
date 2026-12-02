@@ -44,7 +44,7 @@ final class ExtDiskCache {
     static var defaultDirectory: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches")
-        return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Flipic", isDirectory: true)
+        return base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
             .appendingPathComponent("ExtDiskCache", isDirectory: true)
     }
 

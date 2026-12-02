@@ -29,7 +29,7 @@ enum CardMarks {
         if let o = storeURLOverride { return o }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("Flipic", isDirectory: true).appendingPathComponent("card-marks.json")
+        return base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true).appendingPathComponent("card-marks.json")
     }
 
     /// 测试用：马上读一次记录（读的时候会清掉太久没见的卷）

@@ -354,19 +354,26 @@ final class ImageLoader {
     }
 
     /// 全分辨率解码（带 EXIF 方向校正），不写缓存；maxPixel 给出时最长边不超过它
-    static func decodedFull(url: URL, maxPixel: CGFloat? = nil, hdr: Bool = false) -> CGImage? {
+    static func decodedFull(url: URL, maxPixel: CGFloat? = nil, hdr: Bool = false,
+                            openingSource: (() -> CGImageSource?)? = nil) -> CGImage? {
         if Video.isVideo(url) { return Video.poster(url, maxPixel: maxPixel) }
-        if !(debugIgnoreSystemRAW && CleanupUnit.isRaw(url)), let img = systemDecodedFull(url: url, maxPixel: maxPixel, hdr: hdr) { return img }
-        return CleanupUnit.isRaw(url) ? EmbeddedPreview.image(url, maxPixel: maxPixel) : nil
+        let isRaw = CleanupUnit.isRaw(url)
+        if !(debugIgnoreSystemRAW && isRaw) {
+            let source: CGImageSource?
+            if let openingSource {
+                source = openingSource()
+            } else {
+                source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            }
+            if let source, let img = systemDecodedFull(source, maxPixel: maxPixel, hdr: hdr) { return img }
+        }
+        return isRaw ? EmbeddedPreview.image(url, maxPixel: maxPixel) : nil
     }
 
     /// 测试用：当作系统解不了 RAW（缩略图照常），在新系统上模拟老 macOS 打开新相机 RAW 的样子
     static let debugIgnoreSystemRAW = UserDefaults.standard.bool(forKey: "debugIgnoreSystemRAW")
 
-    private static func systemDecodedFull(url: URL, maxPixel: CGFloat?, hdr: Bool) -> CGImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
-        }
+    private static func systemDecodedFull(_ src: CGImageSource, maxPixel: CGFloat?, hdr: Bool) -> CGImage? {
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
         var maxSide = max(props?["PixelWidth"] as? Int ?? 0, props?["PixelHeight"] as? Int ?? 0)
         if let maxPixel { maxSide = min(maxSide, Int(maxPixel)) }

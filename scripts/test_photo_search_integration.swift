@@ -1,0 +1,258 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+@main
+@MainActor
+struct PhotoSearchIntegrationTests {
+    private static var checks = 0
+    private static var failures = 0
+
+    static func main() async {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(arguments.merging([
+            "mergeRawJPEG": true,
+            "sortKey": SortKey.name.rawValue,
+            "sortFollowsFinder": false,
+            "sortReversed": true,
+            "showVideos": true,
+            "showRecents": false,
+            "openInPeek": false,
+            "extDiskCacheEnabled": false,
+        ]) { _, value in value }, forName: UserDefaults.argumentDomain)
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("epicz-photo-search-\(UUID())", isDirectory: true).standardizedFileURL
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try checkProjection(in: makeFolder("projection", under: root))
+            try await checkViewerLifecycle(in: root)
+        } catch {
+            check(false, "integration fixtures: \(error)")
+        }
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        print("PHOTOSEARCH INTEGRATION summary checks=\(checks) failures=\(failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    private static func checkProjection(in folder: URL) throws {
+        let photo = try makePhoto("charlie.jpg", in: folder, type: .jpeg)
+        let other = try makePhoto("alpha.png", in: folder)
+        let rejected = try makePhoto("bravo.png", in: folder)
+        let raw = folder.appendingPathComponent("charlie.arw", isDirectory: false)
+        let video = folder.appendingPathComponent("standalone.mov", isDirectory: false)
+        try Data([0]).write(to: raw)
+        try Data([0]).write(to: video)
+
+        let model = FolderModel()
+        check(model.open(url: folder), "synthetic projection folder opens")
+        model.setMarked(true, url: raw)
+        model.setMarked(true, url: other)
+        model.setMarked(true, url: video)
+        let inventory = Set(model.allItems.map(\.url))
+        check(model.setFilter(.marked), "existing mark filter applies")
+        let baseline = model.items.map(\.url)
+        check(baseline.contains(video), "marked video remains in the base list")
+        check(model.photoSearchCandidates == [photo, other], "candidates preserve descending order and the visible RAW/JPEG representative")
+
+        model.setPhotoSearchMatches([other, rejected, photo, raw, video], keeping: other)
+        check(model.items.map(\.url) == [photo, other] && model.current?.url == other,
+              "projection intersects base candidates and retains preferred selection")
+        model.setPhotoSearchMatches([])
+        check(model.items.isEmpty && model.current == nil && model.index == 0,
+              "zero matches is a valid projection")
+        check(model.filter == .marked && Set(model.allItems.map(\.url)) == inventory && model.pairPartner(of: photo) == raw,
+              "empty projection preserves filter, inventory and RAW pairing")
+        check(model.photoSearchCandidates == [photo, other], "a partial or empty result cannot replace the base search candidates")
+
+        model.setPhotoSearchMatches(nil, keeping: other)
+        check(model.items.map(\.url) == baseline && model.current?.url == other,
+              "clearing restores complete base order, including videos")
+        model.setPhotoSearchMatches([photo, other], keeping: other)
+        model.remove(urls: [other])
+        model.setPhotoSearchMatches(nil, keeping: other)
+        check(model.items.map(\.url) == baseline.filter { $0 != other } && model.current?.url != other,
+              "restoring a search never resurrects a removed file")
+    }
+
+    private static func checkViewerLifecycle(in root: URL) async throws {
+        let firstFolder = try makeFolder("viewer-first", under: root)
+        let secondFolder = try makeFolder("viewer-second", under: root)
+        let thirdFolder = try makeFolder("viewer-third", under: root)
+        let first = try makePhoto("a.png", in: firstFolder)
+        let second = try makePhoto("b.png", in: firstFolder)
+        let next = try makePhoto("next.png", in: secondFolder)
+        let last = try makePhoto("last.png", in: thirdFolder)
+        let probe = SearchProbe()
+        let engine = EpiczPhotoSearch(labelsURL: nil, maxConcurrentImages: 2) { url, _ in
+            await probe.analyze(url)
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 750, height: 520),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let viewer = ViewerViewController()
+        window.contentViewController = viewer
+        viewer.open(url: second)
+        await eventually("viewer displays the original photo") { viewer.debugHasImage }
+        guard let controller = viewer.mountPhotoSearch(engine: engine) else {
+            check(false, "viewer mounts a search controller for an open folder")
+            return
+        }
+        let baseline = viewer.folder.items.map(\.url)
+        controller.submit(query: "bird", mode: .text)
+        await eventually("viewer submits both images") { await probe.hasStarted([first, second]) }
+        await probe.release(first, text: "bird")
+        await eventually("viewer applies the partial projection while another image is running") {
+            viewer.folder.items.map(\.url) == [first] && viewer.folder.current?.url == first
+        }
+        controller.reset()
+        check(viewer.folder.items.map(\.url) == baseline && viewer.folder.current?.url == second,
+              "viewer reset restores original order and selected URL")
+        await probe.release(second, text: "bird")
+
+        controller.submit(query: "zebrafish", mode: .text)
+        await probe.release(second, text: "unrelated")
+        await eventually("viewer displays a zero-match projection") {
+            controller.status == .finished(matches: 0) && viewer.folder.items.isEmpty
+        }
+        check(viewer.folder.folderURL == firstFolder && !viewer.isEmpty && !viewer.emptyState.isHidden && !viewer.debugHasImage,
+              "zero-match state keeps the folder open and replaces the previous image with the empty view")
+
+        viewer.open(url: next)
+        guard let nextController = viewer.mountPhotoSearch(engine: engine) else {
+            check(false, "viewer can mount search after changing folders")
+            await probe.drain()
+            return
+        }
+        nextController.submit(query: "bird", mode: .text)
+        await eventually("new folder replaces the candidate scope") { await probe.hasStarted([next]) }
+        let added = try makePhoto("new.png", in: secondFolder)
+        viewer.folderDidChange(removing: true)
+        check(nextController.status == .idle && Set(viewer.folder.photoSearchCandidates) == [next, added],
+              "same-folder rescan invalidates the old query and updates candidates")
+        await probe.release(next, text: "bird")
+
+        let startsBeforeSwitch = await probe.numberOfStarts(next)
+        nextController.submit(query: "bird", mode: .text)
+        await eventually("resubmission analyzes the updated scope") {
+            let nextStarts = await probe.numberOfStarts(next)
+            let addedStarts = await probe.numberOfStarts(added)
+            return nextStarts > startsBeforeSwitch && addedStarts > 0
+        }
+        viewer.open(url: last)
+        check(viewer.folder.items.map(\.url) == [last] && controller.status == .idle,
+              "a folder switch resets the search projection")
+        await probe.release(next, text: "bird")
+        await probe.release(added, text: "bird")
+
+        guard let lastController = viewer.mountPhotoSearch(engine: engine) else {
+            check(false, "viewer remounts search for the third folder")
+            await probe.drain()
+            return
+        }
+        lastController.submit(query: "bird", mode: .text)
+        await eventually("late old-folder analysis leaves the new folder unchanged") {
+            let started = await probe.hasStarted([last])
+            return started && viewer.folder.items.map(\.url) == [last]
+        }
+        viewer.showStartPage()
+        check(viewer.folder.folderURL == nil && !lastController.isMounted && lastController.status == .idle,
+              "returning to the start page closes search and drops the folder")
+        await probe.release(last, text: "bird")
+
+        viewer.open(url: next)
+        guard let closingController = viewer.mountPhotoSearch(engine: engine) else {
+            check(false, "viewer mounts search before window close")
+            await probe.drain()
+            return
+        }
+        let priorNextStarts = await probe.numberOfStarts(next)
+        closingController.submit(query: "bird", mode: .text)
+        await eventually("window close race starts a new analysis") { await probe.numberOfStarts(next) > priorNextStarts }
+        window.close()
+        check(!closingController.isMounted && closingController.status == .idle,
+              "closing the window invalidates and unmounts search")
+        await probe.release(next, text: "bird")
+        await probe.drain()
+    }
+
+    private static func makeFolder(_ name: String, under root: URL) throws -> URL {
+        let url = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        return url
+    }
+
+    private static func makePhoto(_ name: String, in folder: URL, type: UTType = .png) throws -> URL {
+        let url = folder.appendingPathComponent(name, isDirectory: false)
+        guard let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let image = context.makeImage(),
+              let writer = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(writer, image, nil)
+        guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
+        return url
+    }
+
+    private static func eventually(_ message: String, _ condition: () async -> Bool) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(4))
+        repeat {
+            if await condition() {
+                check(true, message)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        } while clock.now < deadline
+        check(false, message)
+    }
+
+    private static func check(_ passed: Bool, _ message: String) {
+        checks += 1
+        if !passed { failures += 1 }
+        print("PHOTOSEARCH INTEGRATION \(passed ? "ok" : "FAIL") \(message)")
+    }
+}
+
+private actor SearchProbe {
+    private var starts: [URL: Int] = [:]
+    private var blocked: [URL: CheckedContinuation<String, Never>] = [:]
+    private var released: [URL: String] = [:]
+    private var drained = false
+
+    func hasStarted(_ urls: Set<URL>) -> Bool { urls.allSatisfy { numberOfStarts($0) > 0 } }
+    func numberOfStarts(_ url: URL) -> Int { starts[url, default: 0] }
+
+    func analyze(_ url: URL) async -> EpiczPhotoSearch.Analysis {
+        starts[url, default: 0] += 1
+        let text = await withCheckedContinuation { continuation in
+            if let text = released.removeValue(forKey: url) {
+                continuation.resume(returning: text)
+            } else if drained {
+                continuation.resume(returning: "")
+            } else {
+                blocked[url] = continuation
+            }
+        }
+        return .init(text: text)
+    }
+
+    func release(_ url: URL, text: String) {
+        if let continuation = blocked.removeValue(forKey: url) {
+            continuation.resume(returning: text)
+        } else {
+            released[url] = text
+        }
+    }
+
+    func drain() {
+        drained = true
+        for continuation in blocked.values { continuation.resume(returning: "") }
+        blocked.removeAll()
+    }
+}

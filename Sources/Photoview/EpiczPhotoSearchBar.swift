@@ -1,0 +1,306 @@
+import AppKit
+
+@MainActor
+final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
+    enum Status: Equatable {
+        case idle
+        case searching(processed: Int, total: Int, matches: Int)
+        case finished(matches: Int)
+        case cancelled
+        case failed(message: String? = nil)
+
+        fileprivate var isSearching: Bool {
+            if case .searching = self { return true }
+            return false
+        }
+
+        fileprivate var text: String {
+            switch self {
+            case .idle:
+                return ""
+            case .searching(_, let total, _) where total <= 0:
+                return L10n.t("photoSearch.searching", "正在搜索照片…")
+            case .searching(let processed, let total, let matches):
+                return L10n.f("photoSearch.progress", "%1$@ 张匹配 · 已检查 %2$@/%3$@",
+                              matches.formatted(), processed.formatted(), total.formatted())
+            case .finished(let matches) where matches <= 0:
+                return L10n.t("photoSearch.noResults", "未找到匹配的照片")
+            case .finished(let matches):
+                return L10n.f("photoSearch.results", "匹配照片数：%1$@", matches.formatted())
+            case .cancelled:
+                return L10n.t("photoSearch.cancelled", "搜索已取消")
+            case .failed(let message):
+                return message ?? L10n.t("photoSearch.error", "无法搜索照片")
+            }
+        }
+    }
+
+    var onSubmit: ((String, EpiczPhotoSearch.Mode) -> Void)?
+    var onClear: (() -> Void)?
+    var onCancel: (() -> Void)?
+    private(set) var status: Status = .idle
+
+    private let searchField = NSSearchField()
+    private let modes: [EpiczPhotoSearch.Mode] = [.all, .content, .text]
+    private let modeControl = NSSegmentedControl()
+    private let spinner = NSProgressIndicator()
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let cancelButton = NSButton(title: L10n.t("alert.cancel", "取消"), target: nil, action: nil)
+    private let controlsRow = NSStackView()
+    private let statusRow = NSStackView()
+    private var hadQuery = false
+    private lazy var compactBottom = bottomAnchor.constraint(equalTo: controlsRow.bottomAnchor, constant: 6)
+    private lazy var expandedBottom = bottomAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 6)
+
+    override init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect)
+        configureControls()
+        configureLayout()
+        renderStatus(previous: .idle)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
+
+    override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
+        didSet {
+            for view in [controlsRow, statusRow, searchField, modeControl, statusLabel, cancelButton] as [NSView] {
+                view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
+            }
+        }
+    }
+
+    @discardableResult
+    func focusSearchField() -> Bool {
+        if let window, let fieldEditor, window.firstResponder === fieldEditor { return true }
+        return window?.makeFirstResponder(searchField) ?? false
+    }
+
+    func updateStatus(_ status: Status) {
+        let previous = self.status
+        guard status != previous else { return }
+        self.status = status
+        renderStatus(previous: previous)
+    }
+
+    func reset() {
+        hadQuery = false
+        if let fieldEditor {
+            fieldEditor.inputContext?.discardMarkedText()
+            fieldEditor.string = ""
+            fieldEditor.setSelectedRange(NSRange(location: 0, length: 0))
+        }
+        searchField.stringValue = ""
+        updateStatus(.idle)
+    }
+
+    @discardableResult
+    func handleEscape() -> Bool {
+        guard !isComposing, !isHiddenOrHasHiddenAncestor else { return false }
+        if status.isSearching {
+            cancelSearch()
+        } else if !query.isEmpty || status != .idle {
+            clearSearch()
+        } else {
+            return false
+        }
+        return true
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !handleEscape() { super.cancelOperation(sender) }
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if !query.isEmpty { hadQuery = true }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)):
+            if !isComposing { submitSearch() }
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            return isComposing || handleEscape()
+        default:
+            return false
+        }
+    }
+
+    private var fieldEditor: NSTextView? { searchField.currentEditor() as? NSTextView }
+    private var isComposing: Bool { (fieldEditor as? SearchFieldEditor)?.isComposing == true }
+    private var query: String { fieldEditor?.string ?? searchField.stringValue }
+
+    @objc private func searchFieldAction() {
+        guard !isComposing else { return }
+        if query.isEmpty {
+            if hadQuery { clearSearch() }
+        } else {
+            submitSearch()
+        }
+    }
+
+    private func submitSearch() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            clearSearch()
+        } else {
+            hadQuery = true
+            onSubmit?(trimmed, modes[modeControl.selectedSegment])
+        }
+    }
+
+    private func clearSearch() {
+        reset()
+        onClear?()
+    }
+
+    @objc private func cancelSearch() {
+        guard status.isSearching else { return }
+        updateStatus(.cancelled)
+        onCancel?()
+    }
+
+    private func configureControls() {
+        let searchTitle = L10n.t("photoSearch.field", "搜索照片")
+        searchField.cell = SearchFieldCell(textCell: "")
+        searchField.isEditable = true
+        searchField.isSelectable = true
+        searchField.isBezeled = true
+        searchField.placeholderString = searchTitle
+        searchField.setAccessibilityLabel(searchTitle)
+        searchField.sendsWholeSearchString = true
+        searchField.sendsSearchStringImmediately = false
+        searchField.cell?.sendsActionOnEndEditing = false
+        searchField.delegate = self
+        searchField.target = self
+        searchField.action = #selector(searchFieldAction)
+        searchField.controlSize = .small
+        searchField.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let modeTitles = [
+            L10n.t("photoSearch.mode.all", "全部"),
+            L10n.t("photoSearch.mode.content", "内容"),
+            L10n.t("photoSearch.mode.text", "文字"),
+        ]
+        modeControl.segmentCount = modeTitles.count
+        for (index, title) in modeTitles.enumerated() {
+            modeControl.setLabel(title, forSegment: index)
+        }
+        modeControl.trackingMode = .selectOne
+        modeControl.selectedSegment = 0
+        modeControl.controlSize = .small
+        modeControl.setAccessibilityLabel(L10n.t("photoSearch.mode", "搜索范围"))
+        modeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.isDisplayedWhenStopped = false
+        spinner.setAccessibilityElement(false)
+
+        statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusLabel.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+
+        cancelButton.bezelStyle = .rounded
+        cancelButton.controlSize = .small
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelSearch)
+    }
+
+    private func configureLayout() {
+        Theme.paint(self, background: .windowBackgroundColor, border: Theme.overlay(0.16))
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+
+        [searchField, modeControl].forEach(controlsRow.addArrangedSubview)
+        [spinner, statusLabel, cancelButton].forEach(statusRow.addArrangedSubview)
+        for row in [controlsRow, statusRow] {
+            row.distribution = .fill
+            row.alignment = .centerY
+            row.spacing = 8
+            row.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(row)
+            NSLayoutConstraint.activate([
+                row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+                row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            ])
+        }
+
+        let preferredFieldWidth = searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 96)
+        preferredFieldWidth.priority = .defaultLow + 1
+        NSLayoutConstraint.activate([
+            preferredFieldWidth,
+            controlsRow.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            statusRow.topAnchor.constraint(equalTo: controlsRow.bottomAnchor, constant: 4),
+            spinner.widthAnchor.constraint(equalToConstant: 16),
+            spinner.heightAnchor.constraint(equalToConstant: 16),
+        ])
+    }
+
+    private func renderStatus(previous: Status) {
+        let message = status.text
+        statusLabel.stringValue = message
+        statusLabel.toolTip = message.isEmpty ? nil : message
+        if case .failed = status {
+            statusLabel.textColor = .systemRed
+        } else {
+            statusLabel.textColor = .secondaryLabelColor
+        }
+
+        let isSearching = status.isSearching
+        if !isSearching, window?.firstResponder === cancelButton {
+            focusSearchField()
+        }
+        cancelButton.isHidden = !isSearching
+        spinner.isHidden = !isSearching
+        if isSearching && !previous.isSearching { spinner.startAnimation(nil) }
+        if !isSearching && previous.isSearching { spinner.stopAnimation(nil) }
+
+        let hasStatus = status != .idle
+        statusRow.isHidden = !hasStatus
+        if hasStatus && !expandedBottom.isActive {
+            compactBottom.isActive = false
+            expandedBottom.isActive = true
+        } else if !hasStatus && !compactBottom.isActive {
+            expandedBottom.isActive = false
+            compactBottom.isActive = true
+        }
+
+        if let window, window.isVisible, hasStatus, !isHiddenOrHasHiddenAncestor,
+           !isSearching || !previous.isSearching {
+            NSAccessibility.post(element: window, notification: .announcementRequested,
+                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+    }
+}
+
+private final class SearchFieldCell: NSSearchFieldCell {
+    private lazy var editor: SearchFieldEditor = {
+        let editor = SearchFieldEditor()
+        editor.isFieldEditor = true
+        return editor
+    }()
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        editor
+    }
+}
+
+private final class SearchFieldEditor: NSTextView {
+    private var startedKeyWithMarkedText = false
+    var isComposing: Bool { startedKeyWithMarkedText || hasMarkedText() }
+
+    override func keyDown(with event: NSEvent) {
+        startedKeyWithMarkedText = hasMarkedText()
+        defer { startedKeyWithMarkedText = false }
+        super.keyDown(with: event)
+    }
+}

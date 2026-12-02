@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// 视频和动图跳过）、样式存取、logo、三个导出窗口里的「水印」一行、编辑窗口和菜单，以及各处截图。
 /// 要在带自己 bundle id 的测试 .app 里跑。最后一行 WATERMARKTEST checks=N failures=M 是汇总
 enum WatermarkSelfTest {
+    static let bundleIdentifier = "io.github.kains2866.epicz.test"
     static var checks = 0
     static var failures = 0
     static func check(_ ok: Bool, _ what: String) {
@@ -295,7 +296,6 @@ extension ViewerViewController {
         let uiOnly = CommandLine.arguments.contains("--ui-only")
         T.ensureSmallData(data)
         T.info("language=\(lang) bundle=\(bundleID) exiftool=\(X.exiftoolPath ?? "none") uiOnly=\(uiOnly)")
-        T.check(bundleID != "com.xmasdong.photoview" && !bundleID.isEmpty, "isolated: test bundle id is \(bundleID), not the real prefs domain")
         let jpgs = ((try? fm.contentsOfDirectory(at: data, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension.lowercased() == "jpg" }.sorted { $0.path < $1.path }
         guard jpgs.count >= 2 else { T.finish("test data missing: \(data.path) needs at least two .jpg files (see the header of WatermarkSelfTest.swift)") }
         guard X.exiftoolPath != nil else { T.finish("exiftool missing (brew install exiftool)") }

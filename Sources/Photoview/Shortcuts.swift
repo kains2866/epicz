@@ -78,24 +78,31 @@ enum ShortcutAction: String, CaseIterable {
     case zoomIn, zoomOut, zoomAtPointer, actualSize, peek, fullscreen
     case info, infoLevel, filmstrip, slideshow, rotateCW, rotateCCW, straighten, border
     case histogram, clipping, focusPeaking, afPoint
-    case rename, trash, edit, reveal, exportAs, exportWatermarked, exportFolder, saveRotation
+    case rename, trash, edit, reveal, exportAs, exportWatermarked, exportFolder, exportPresets, saveRotation
     case cleanup, batchConvert, batchRename, wallpaper
     case rate1, rate2, rate3, rate4, rate5, rate0
     case tagRed, tagYellow, tagGreen, tagBlue
     case mark, markedOnly, compare, compare4, comparePane, compareSync
-    case beforeAfter, splitByRating, switchPair
+    case beforeAfter, splitByRating, mergePairs, switchPair
     case pinWindow, share, playLive, zoomEye, workbench
     case copyText
     case makeDefaultViewer
+    case photoSearch
     case searchContent
-    case filmPanel, filmToggle, filmPrev, filmNext, filmHold
+    case lutPanel, filmPanel, filmToggle, filmPrev, filmNext, filmHold
     case preset1, preset2, preset3, preset4, preset5, preset6, preset7, preset8, preset9
 
     /// Pro 功能；开源版里没有，不在快捷键设置里列出
     /// 快捷键页里 Pro 功能名后面的标
     static var proSuffix: String { " (Pro)" }
 
-    var isPro: Bool { [.beforeAfter, .splitByRating, .switchPair, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self) || presetNumber != nil }
+    var isPro: Bool {
+        #if FLIPIC_PRO
+        if self == .beforeAfter { return true }
+        #endif
+        return [.splitByRating, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self)
+            || presetNumber != nil
+    }
 
     var isAvailable: Bool {
         if self == .copyText { return TextRecognition.isAvailable }
@@ -169,12 +176,12 @@ enum ShortcutAction: String, CaseIterable {
         case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .peek, .zoomEye: return .browse
         case .fullscreen, .info, .infoLevel, .filmstrip, .slideshow, .rotateCW, .rotateCCW, .straighten, .border,
              .histogram, .clipping, .focusPeaking, .afPoint: return .view
-        case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .saveRotation, .share: return .file
+        case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .exportPresets, .saveRotation, .share: return .file
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9: return .file
-        case .pinWindow, .playLive, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
+        case .pinWindow, .playLive, .lutPanel, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
         case .cleanup, .batchConvert, .batchRename, .wallpaper, .workbench, .copyText, .makeDefaultViewer: return .tools
         case .rate1, .rate2, .rate3, .rate4, .rate5, .rate0: return .rating
-        case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .switchPair: return .pick
+        case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .photoSearch, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .mergePairs, .switchPair: return .pick
         }
     }
 
@@ -213,6 +220,7 @@ enum ShortcutAction: String, CaseIterable {
         case .exportAs: return plain(L10n.t("menu.exportAs", "导出为…"))
         case .exportWatermarked: return plain(L10n.t("menu.exportWatermarked", "加水印导出…"))
         case .exportFolder: return plain(L10n.t("menu.exportFolder", "导出到文件夹…"))
+        case .exportPresets: return L10n.t("exp.preset.menu", "导出预设")
         case .saveRotation: return L10n.t("menu.saveRotation", "保存修改")
         case .cleanup: return L10n.t("menu.cleanup", "清理模式")
         case .batchConvert: return plain(L10n.t("menu.batchConvert", "批量转换格式…"))
@@ -227,9 +235,10 @@ enum ShortcutAction: String, CaseIterable {
         case .compare4: return L10n.t("menu.compare4", "并排对比 4 张")
         case .comparePane: return L10n.t("sc.a.comparePane", "对比时切换当前格")
         case .compareSync: return L10n.t("menu.compareSync", "对比时同步缩放和位置")
-        case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + ShortcutAction.proSuffix
+        case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + (isPro ? Self.proSuffix : "")
         case .splitByRating: return plain(L10n.t("menu.splitByRating", "按星级分到子文件夹…")) + ShortcutAction.proSuffix
-        case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW") + ShortcutAction.proSuffix
+        case .mergePairs: return L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW")
+        case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW")
         case .pinWindow: return L10n.t("menu.pin", "窗口置顶")
         case .share: return plain(L10n.t("menu.share", "分享…"))
         case .playLive: return L10n.t("menu.playLive", "播放实况照片")
@@ -237,7 +246,9 @@ enum ShortcutAction: String, CaseIterable {
         case .workbench: return L10n.t("menu.workbench", "工作台") + ShortcutAction.proSuffix
         case .copyText: return L10n.t("menu.copyText", "复制图中全部文字")
         case .makeDefaultViewer: return L10n.t("set.makeDefault", "设为默认看图软件")
+        case .photoSearch: return L10n.t("photoSearch.field", "搜索照片")
         case .searchContent: return plain(L10n.t("menu.searchContent", "按内容查找…")) + ShortcutAction.proSuffix
+        case .lutPanel: return L10n.t("lut.panel.title", "LUT 滤镜")
         case .filmPanel: return L10n.t("sc.a.filmPanel", "胶片滤镜面板") + ShortcutAction.proSuffix
         case .filmToggle: return L10n.t("sc.a.filmToggle", "开 / 关胶片滤镜（用上次的那一款）") + ShortcutAction.proSuffix
         case .filmPrev: return L10n.t("sc.a.filmPrev", "上一款胶片滤镜") + ShortcutAction.proSuffix
@@ -276,7 +287,7 @@ enum ShortcutAction: String, CaseIterable {
         case .rotateCW: return KeyCombo(keyCode: 15, chars: "r")
         case .rotateCCW: return KeyCombo(keyCode: 37, chars: "l")
         case .straighten: return KeyCombo(keyCode: 15, mods: .shift, chars: "r")
-        case .border: return KeyCombo(keyCode: 11, mods: .shift, chars: "b")   // ⇧B：和裁剪的 ⇧R 一样带 ⇧；B 本身是修图前后对比（Pro）
+        case .border: return KeyCombo(keyCode: 11, mods: .shift, chars: "b")
         case .histogram: return KeyCombo(keyCode: 4, chars: "h")
         case .clipping: return KeyCombo(keyCode: 38, chars: "j")
         case .focusPeaking: return KeyCombo(keyCode: 40, chars: "k")
@@ -288,6 +299,7 @@ enum ShortcutAction: String, CaseIterable {
         case .exportAs: return KeyCombo(keyCode: 1, mods: .command, chars: "s")
         case .exportWatermarked: return KeyCombo(keyCode: 1, mods: [.command, .shift], chars: "s")   // ⌘S 导出，加上 ⇧ 就是加水印导出；这个组合没有别的用处
         case .exportFolder: return KeyCombo(keyCode: 14, mods: [.command, .shift], chars: "e")
+        case .exportPresets: return nil
         case .saveRotation: return KeyCombo(keyCode: 1, mods: [.command, .option], chars: "s")
         case .cleanup: return KeyCombo(keyCode: 40, mods: [.command, .shift], chars: "k")
         case .batchConvert: return KeyCombo(keyCode: 8, mods: [.command, .shift], chars: "c")
@@ -311,6 +323,7 @@ enum ShortcutAction: String, CaseIterable {
         case .compareSync: return KeyCombo(keyCode: 37, mods: .shift, chars: "l")
         case .beforeAfter: return KeyCombo(keyCode: 11, chars: "b")
         case .splitByRating: return nil
+        case .mergePairs: return nil
         case .switchPair: return KeyCombo(keyCode: 9, chars: "v")
         case .pinWindow: return KeyCombo(keyCode: 17, mods: [.command, .option], chars: "t")
         case .share: return nil
@@ -319,9 +332,15 @@ enum ShortcutAction: String, CaseIterable {
         case .zoomEye: return KeyCombo(keyCode: 14, chars: "e")
         case .workbench: return KeyCombo(keyCode: 11, mods: [.command, .option], chars: "b")   // ⇧⌘B 已是批量重命名
         case .copyText: return KeyCombo(keyCode: 8, mods: [.command, .option], chars: "c")   // ⇧⌘C 已是批量转换
+        case .photoSearch:
+            #if FLIPIC_PRO
+            return nil
+            #else
+            return KeyCombo(keyCode: 3, mods: .command, chars: "f")
+            #endif
         case .searchContent: return KeyCombo(keyCode: 3, mods: .command, chars: "f")
-        // F 已是全屏；⇧F 开面板，G 开关，逗号 / 句号换上一款 / 下一款（和 ← → 同一排），反斜杠按住看原图。这些键都没人占
-        case .filmPanel: return KeyCombo(keyCode: 3, mods: .shift, chars: "f")
+        case .lutPanel: return KeyCombo(keyCode: 3, mods: .shift, chars: "f")
+        case .filmPanel: return nil
         case .filmToggle: return KeyCombo(keyCode: 5, chars: "g")
         case .filmPrev: return KeyCombo(keyCode: 43, chars: ",")
         case .filmNext: return KeyCombo(keyCode: 47, chars: ".")
@@ -365,8 +384,21 @@ enum Shortcuts {
     }
 
     static func combo(for action: ShortcutAction) -> KeyCombo? {
-        guard let c = overrides[action.rawValue] else { return action.defaultCombo }
-        return c.keyCode == clearedCode ? nil : c
+        if let customized = overrides[action.rawValue] {
+            return customized.keyCode == clearedCode ? nil : customized
+        }
+        let defaultCombo = action.defaultCombo
+        let defersToCustomBinding: Bool
+        #if FLIPIC_PRO
+        defersToCustomBinding = action == .photoSearch || action == .lutPanel
+        #else
+        defersToCustomBinding = action == .beforeAfter || action == .photoSearch || action == .lutPanel
+        #endif
+        if defersToCustomBinding, let defaultCombo,
+           ShortcutAction.allCases.contains(where: {
+               $0 != action && $0.isAvailable && same(overrides[$0.rawValue], defaultCombo)
+           }) { return nil }
+        return defaultCombo
     }
 
     static func isCustomized(_ action: ShortcutAction) -> Bool { overrides[action.rawValue] != nil }
@@ -414,8 +446,8 @@ enum Shortcuts {
         if c.keyCode == 53 { return true }   // Esc
         let m = c.modifiers
         if m == .command {
-            // ⌘Q ⌘W ⌘O ⌘N ⌘H ⌘M ⌘, ⌘/ ⌘= ⌘- ⌘0 ⌘1
-            return [12, 13, 31, 45, 4, 46, 43, 44, 24, 27, 29, 18].contains(c.keyCode)
+            // ⌘A ⌘Q ⌘W ⌘O ⌘N ⌘H ⌘M ⌘, ⌘/ ⌘= ⌘- ⌘0 ⌘1
+            return [0, 12, 13, 31, 45, 4, 46, 43, 44, 24, 27, 29, 18].contains(c.keyCode)
         }
         if m == [.command, .option] && c.keyCode == 4 { return true }   // ⌥⌘H
         if m == [.command, .control] && c.keyCode == 3 { return true }  // ⌃⌘F 全屏菜单

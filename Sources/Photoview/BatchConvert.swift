@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -23,11 +24,14 @@ enum BatchConvert {
         var skipped = 0
         /// 加水印时跳过的视频和动图
         var skippedMotion = 0
+        var skippedMultiImageHEIC = 0
         var failed = 0
         /// 设了大小限制却压不进去的文件名（已经按最小的写出了）
         var overLimit: [String] = []
         var failedNames: [String] = []
+        var firstLUTError: Error?
         var cancelled = false
+        var outputDirectoryChanged = false
         var outputs: [URL] = []
     }
 
@@ -57,24 +61,31 @@ enum BatchConvert {
         }
     }
 
+    private static var sourceOptions: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
+
     /// 已经是目标格式的文件，按现在的选项转一遍会有变化吗：没设任何限制就原样不动（重新压缩只会掉画质）
     static func needsWork(_ url: URL, settings s: Settings) -> Bool {
+        needsWork(url, settings: s, source: CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
+                  fileSize: (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0)
+    }
+
+    private static func needsWork(_ url: URL, settings s: Settings, source: @autoclosure () -> CGImageSource?,
+                                  fileSize: @autoclosure () -> Int64) -> Bool {
         if s.forceReencode { return true }
         if s.options.effect != nil || s.options.watermark != nil || s.options.border != nil { return true }
         guard isSameFormat(url, ext: s.ext) else { return true }
         let o = s.options
         if !o.keepMetadata { return true }
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        guard let src = source(),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return true }
-        if o.stripGPS, props[kCGImagePropertyGPSDictionary as String] != nil { return true }
+        if o.stripGPS, ImageExporter.containsLocation(in: src, properties: props) { return true }
         if o.stripSerial { return true }
         if let edge = o.maxLongEdge {
             let w = props[kCGImagePropertyPixelWidth as String] as? Int ?? 0, h = props[kCGImagePropertyPixelHeight as String] as? Int ?? 0
             if max(w, h) > edge { return true }
         }
         if let limit = o.maxBytes, ImageExporter.isLossy(s.uti) {
-            let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int64) ?? 0
-            if size > limit { return true }
+            if fileSize() > limit { return true }
         }
         if o.toSRGB {
             // 没嵌描述文件的照片按惯例就是 sRGB（EXIF 色彩空间标 1 或没标）
@@ -85,18 +96,114 @@ enum BatchConvert {
         return false
     }
 
-    /// 不覆盖：dir 里已有同名文件就用「名字 2」「名字 3」…；用独占创建占住名字，两个同时跑也不会撞
-    static func claim(_ dir: URL, base: String, ext: String) -> URL? {
-        var n = 1
-        while n < 10_000 {
-            let name = n == 1 ? base : "\(base) \(n)"
-            let u = dir.appendingPathComponent(name).appendingPathExtension(ext)
-            let fd = open(u.path, O_CREAT | O_EXCL | O_WRONLY, 0o644)
-            if fd >= 0 { close(fd); return u }
-            if errno != EEXIST { return nil }
-            n += 1
+    private static func isMultiImageHEIC(_ source: CGImageSource?) -> Bool {
+        guard let source,
+              CGImageSourceGetCount(source) > 1,
+              let identifier = CGImageSourceGetType(source) as String?,
+              let type = UTType(identifier) else { return false }
+        return type.conforms(to: .heic) || type.conforms(to: .heif)
+    }
+
+    private final class OpenSource {
+        let descriptor: Int32
+        let identity: stat
+
+        init?(_ url: URL) {
+            let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            guard descriptor >= 0 else { return nil }
+            var identity = stat()
+            guard fstat(descriptor, &identity) == 0, identity.st_mode & S_IFMT == S_IFREG else {
+                close(descriptor)
+                return nil
+            }
+            self.descriptor = descriptor
+            self.identity = identity
         }
-        return nil
+
+        deinit { close(descriptor) }
+
+        func imageSource() -> CGImageSource? {
+            var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
+                getBytesAtPosition: { context, buffer, position, count in
+                    guard let context else { return 0 }
+                    let source = Unmanaged<OpenSource>.fromOpaque(context).takeUnretainedValue()
+                    var size: Int
+                    repeat {
+                        size = pread(source.descriptor, buffer, count, position)
+                    } while size < 0 && errno == EINTR
+                    return max(0, size)
+                }, releaseInfo: { context in
+                    if let context { Unmanaged<OpenSource>.fromOpaque(context).release() }
+                })
+            let context = Unmanaged.passRetained(self)
+            guard let provider = CGDataProvider(directInfo: context.toOpaque(), size: identity.st_size, callbacks: &callbacks) else {
+                context.release()
+                return nil
+            }
+            return CGImageSourceCreateWithDataProvider(provider, sourceOptions)
+        }
+
+        func verify(_ url: URL) throws {
+            var current = stat()
+            guard stat(url.path, &current) == 0, current.st_dev == identity.st_dev, current.st_ino == identity.st_ino,
+                  current.st_size == identity.st_size,
+                  current.st_mtimespec.tv_sec == identity.st_mtimespec.tv_sec,
+                  current.st_mtimespec.tv_nsec == identity.st_mtimespec.tv_nsec,
+                  current.st_ctimespec.tv_sec == identity.st_ctimespec.tv_sec,
+                  current.st_ctimespec.tv_nsec == identity.st_ctimespec.tv_nsec else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+    }
+
+    private struct DirectoryChanged: Error {}
+
+    private static func verifyDirectory(_ dir: URL, identity: stat) throws {
+        var current = stat()
+        guard stat(dir.path, &current) == 0, current.st_dev == identity.st_dev, current.st_ino == identity.st_ino else {
+            throw DirectoryChanged()
+        }
+    }
+
+    private static func publish(_ data: Data, to dir: URL, directory: Int32, identity: stat, base: String, ext: String,
+                                isCancelled: () -> Bool, verifySource: () throws -> Void) throws -> URL {
+        guard !base.contains("/"), !ext.contains("/") else { throw CocoaError(.fileWriteInvalidFileName) }
+        try verifyDirectory(dir, identity: identity)
+        func checkBeforePublish() throws {
+            guard !isCancelled() else { throw CancellationError() }
+            try verifySource()
+            try verifyDirectory(dir, identity: identity)
+        }
+        let temporary = ".epicz-batch-\(UUID().uuidString)"
+        guard mkdirat(directory, temporary, 0o700) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { unlinkat(directory, temporary, AT_REMOVEDIR) }
+        let staging = openat(directory, temporary, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard staging >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(staging) }
+        let stagedName = "image"
+        let descriptor = openat(staging, stagedName, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode_t(0o644))
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { unlinkat(staging, stagedName, 0) }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        try file.write(contentsOf: data)
+
+        for number in 1..<10_000 {
+            try checkBeforePublish()
+            let stem = number == 1 ? base : "\(base) \(number)"
+            let name = "\(stem).\(ext)"
+            var published = renameatx_np(staging, stagedName, directory, name, UInt32(RENAME_EXCL)) == 0
+            if !published && errno == ENOTSUP {
+                try checkBeforePublish()
+                published = linkat(staging, stagedName, directory, name, 0) == 0
+            }
+            if published {
+                try verifyDirectory(dir, identity: identity)
+                return dir.appendingPathComponent(name)
+            }
+            guard errno == EEXIST else { throw CocoaError(.fileWriteUnknown) }
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 
     /// 逐张转换。isCancelled 每张之间检查一次；progress 收到已处理的张数
@@ -108,63 +215,116 @@ enum BatchConvert {
             sum.failedNames = urls.map(\.lastPathComponent)
             return sum
         }
+        let directory = open(s.outDir.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        defer { if directory >= 0 { close(directory) } }
+        var directoryIdentity = stat()
+        guard directory >= 0, fstat(directory, &directoryIdentity) == 0 else {
+            sum.failed = urls.count
+            sum.failedNames = urls.map(\.lastPathComponent)
+            return sum
+        }
         for (i, url) in urls.enumerated() {
             if isCancelled() { sum.cancelled = true; break }
+            if sum.outputDirectoryChanged || (try? verifyDirectory(s.outDir, identity: directoryIdentity)) == nil {
+                sum.outputDirectoryChanged = true
+                sum.failed += urls.count - i
+                sum.failedNames.append(contentsOf: urls[i...].map(\.lastPathComponent))
+                break
+            }
             autoreleasepool {
+                guard let input = OpenSource(url) else {
+                    sum.failed += 1
+                    sum.failedNames.append(url.lastPathComponent)
+                    return
+                }
+                let source = input.imageSource()
+                let work = needsWork(url, settings: s, source: source, fileSize: input.identity.st_size)
+                if work || (s.alwaysWrite && s.options.stripGPS), isMultiImageHEIC(source) {
+                    sum.skippedMultiImageHEIC += 1
+                    return
+                }
                 // 加水印时视频和动图跳过：它们加不了水印，也不能悄悄出一份没水印的副本
                 if s.options.watermark != nil || s.options.border != nil, !WatermarkEligibility.isStill(url) { sum.skippedMotion += 1; return }
-                let work = needsWork(url, settings: s)
                 guard work || s.alwaysWrite else { sum.skipped += 1; return }
                 let base = s.outputName?(url, sum.converted + 1) ?? url.deletingPathExtension().lastPathComponent
-                if !work {
-                    // 没有什么要改的：原样存一份，不重新压缩
-                    guard let dest = claim(s.outDir, base: base, ext: s.ext) else {
-                        sum.failed += 1; sum.failedNames.append(url.lastPathComponent)
+                guard (try? input.verify(url)) != nil else {
+                    sum.failed += 1
+                    sum.failedNames.append(url.lastPathComponent)
+                    return
+                }
+                let data: Data
+                let overLimit: Bool
+                if work {
+                    var lutError: Error?
+                    guard let img = ImageLoader.decodedFull(url: url, openingSource: { source }),
+                          let out = ImageExporter.encode(img, source: url, uti: s.uti, quality: s.quality,
+                                                         options: s.options, batchIndex: sum.converted + 1,
+                                                         onLUTError: { lutError = $0 }, cancelled: isCancelled) else {
+                        if isCancelled() {
+                            sum.cancelled = true
+                        } else {
+                            sum.failed += 1
+                            sum.failedNames.append(url.lastPathComponent)
+                            sum.firstLUTError = sum.firstLUTError ?? lutError
+                        }
                         return
                     }
-                    do { try Data(contentsOf: url, options: .mappedIfSafe).write(to: dest, options: .atomic) } catch {
-                        try? FileManager.default.removeItem(at: dest)
-                        sum.failed += 1; sum.failedNames.append(url.lastPathComponent)
+                    data = out.data
+                    overLimit = !out.limitMet
+                } else {
+                    let file = FileHandle(fileDescriptor: input.descriptor, closeOnDealloc: false)
+                    guard let original = try? file.readToEnd(), original.count == input.identity.st_size else {
+                        sum.failed += 1
+                        sum.failedNames.append(url.lastPathComponent)
                         return
                     }
+                    data = original
+                    overLimit = false
+                }
+                guard !isCancelled() else { sum.cancelled = true; return }
+                do {
+                    let dest = try publish(data, to: s.outDir, directory: directory, identity: directoryIdentity,
+                                           base: base, ext: s.ext, isCancelled: isCancelled,
+                                           verifySource: { try input.verify(url) })
                     sum.converted += 1
                     sum.outputs.append(dest)
-                    return
-                }
-                guard let img = ImageLoader.decodedFull(url: url),
-                      let out = ImageExporter.encode(img, source: url, uti: s.uti, quality: s.quality, options: s.options, batchIndex: sum.converted + 1, cancelled: isCancelled) else {
-                    if isCancelled() { sum.cancelled = true } else { sum.failed += 1; sum.failedNames.append(url.lastPathComponent) }
-                    return
-                }
-                guard let dest = claim(s.outDir, base: base, ext: s.ext) else {
+                    if overLimit { sum.overLimit.append(dest.lastPathComponent) }
+                } catch is CancellationError {
+                    sum.cancelled = true
+                } catch {
+                    if error is DirectoryChanged { sum.outputDirectoryChanged = true }
                     sum.failed += 1; sum.failedNames.append(url.lastPathComponent)
-                    return
                 }
-                do { try out.data.write(to: dest, options: .atomic) } catch {
-                    try? FileManager.default.removeItem(at: dest)
-                    sum.failed += 1; sum.failedNames.append(url.lastPathComponent)
-                    return
-                }
-                sum.converted += 1
-                sum.outputs.append(dest)
-                if !out.limitMet { sum.overLimit.append(dest.lastPathComponent) }
             }
             if sum.cancelled { break }
             progress?(i + 1)
         }
+        if !sum.outputDirectoryChanged, (try? verifyDirectory(s.outDir, identity: directoryIdentity)) == nil {
+            sum.outputDirectoryChanged = true
+        }
+        if sum.outputDirectoryChanged { sum.outputs.removeAll() }
         return sum
     }
 
     /// 结果小结，一行一项（没有的项不写）
     static func message(_ sum: Summary, limit: Int64?, exported: Bool = false) -> String {
         var lines: [String] = []
+        if sum.outputDirectoryChanged {
+            lines.append(L10n.t("bc.sum.outputDirectoryChanged", "输出文件夹在批量处理期间发生变化，无法核实输出位置。"))
+        }
         lines.append(exported
             ? L10n.f("exp.batch.sum.exported", "已导出 %d 张", sum.converted)
             : L10n.f("bc.sum.converted", "已转换 %d 张", sum.converted))
         if sum.skipped > 0 { lines.append(L10n.f("bc.sum.skipped", "跳过 %d 张（已经是这个格式，没有需要改的）", sum.skipped)) }
         if sum.skippedMotion > 0 { lines.append(L10n.f("bc.sum.skippedMotion2", "跳过 %d 个视频或动图（加不了水印和边框）", sum.skippedMotion)) }
+        if sum.skippedMultiImageHEIC > 0 {
+            lines.append(L10n.f("bc.sum.skippedMultiImageHEIC", "跳过 %d 个多图 HEIC 文件（重新编码会丢失其他画面）", sum.skippedMultiImageHEIC))
+        }
         if sum.failed > 0 {
             lines.append(L10n.f("bc.sum.failed", "失败 %d 张：%@", sum.failed, sum.failedNames.prefix(5).joined(separator: "、") + (sum.failedNames.count > 5 ? "…" : "")))
+        }
+        if let error = sum.firstLUTError {
+            lines.append(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + error.localizedDescription)
         }
         if !sum.overLimit.isEmpty {
             let lim = limit.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""

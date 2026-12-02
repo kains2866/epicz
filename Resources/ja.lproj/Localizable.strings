@@ -88,6 +88,8 @@
 "br.button" = "リネーム";
 "exp.title" = "圧縮画像を書き出す";
 "exp.message" = "保存場所・ファイル名・形式を選択してください";
+"exp.destinationIsOriginal" = "書き出し先が元の写真を指しています。別のファイル名またはフォルダを選択してください。";
+"exp.destinationHasACL" = "ファイルを置き換えると、書き出し先のアクセス権を保持できません。別のファイル名またはフォルダを選択してください。";
 "exp.quality" = "品質 %d";
 "exp.format" = "フォーマット";
 "exp.estimate" = "推定サイズ： %@";
@@ -191,8 +193,8 @@ Return  表示中の画像を名称変更
 "menu.wheel" = "スクロールホイール";
 "wheel.zoom" = "拡大縮小";
 "wheel.navigate" = "前 / 次の写真";
-"wheel.navigate.on" = "ホイール：写真を切り替え（⌘+ホイールで拡大縮小）";
-"wheel.zoom.on" = "ホイール：拡大縮小（⌘+ホイールでパン）";
+"wheel.navigate.on" = "⌘を押しながら2本指で上下にスクロールすると拡大縮小します。";
+"wheel.zoom.on" = "⌘を押しながら2本指でスクロールすると写真を移動します。";
 "wheel.invert" = "ズーム方向を反転";
 "wheel.inverted.on" = "ホイールのズーム方向を反転しました";
 "wheel.inverted.off" = "ホイールのズーム方向を標準に戻しました";
@@ -240,7 +242,9 @@ Return  表示中の画像を名称変更
 "set.editorNone" = "未設定";
 "set.choose" = "選択…";
 "set.clear" = "クリア";
-"set.wheel" = "ホイール / 2本指スクロール：";
+"set.wheel" = "2本指で上下スクロール：";
+"set.mouseWheel" = "マウスホイール：";
+"set.commandMouseWheel" = "⌘ + マウスホイール：";
 "set.zoomDirection" = "ズームの方向：";
 "set.invertNote" = "Mos 等でスクロール方向を変更し拡大縮小が逆になった場合にオン（ピンチ操作は対象外）。";
 "set.trackpad" = "トラックパッドとサイドボタン：";
@@ -498,6 +502,9 @@ Return  表示中の画像を名称変更
 "pro.pairs" = "同名ファイル：";
 "pro.trashGo" = "ゴミ箱に入れる";
 "set.appearance" = "外観：";
+"set.language" = "言語：";
+"set.language.system" = "システム設定に従う";
+"set.language.restart" = "言語の変更は、アプリを終了して開き直すと反映されます。";
 "set.theme.dark" = "ダーク";
 "set.theme.light" = "ライト";
 "set.theme.system" = "システムに合わせる";
@@ -987,6 +994,7 @@ Return  表示中の画像を名称変更
 "exp.longEdge" = "長辺を次以下に";
 "exp.pixels" = "px";
 "exp.maxSize" = "ファイルサイズを次以下に";
+"exp.invalidMaxSize" = "有効なファイルサイズの上限を入力するか、制限をオフにしてください。";
 "exp.srgb" = "sRGB に変換";
 "exp.sizePngNote" = "PNG は可逆形式のため容量で制限できません。JPEG と HEIC は可能です";
 "exp.estimateOver" = "推定サイズ： %1$@（上限 %2$@ を超えています）";
@@ -1000,6 +1008,7 @@ Return  表示中の画像を名称変更
 "bc.cardNote" = "元の写真はメモリーカードまたは読み取り専用のディスクにあるため、初期の保存先は「ピクチャ」フォルダです。そのディスクには書き込みません。";
 "bc.defaultNote" = "初期設定では元の写真の隣の Converted-%@ フォルダに保存します。同名ファイルは上書きしません。";
 "bc.sameNote" = "すでにこの形式の写真は、制限を設定しない限りスキップします。";
+"bc.reencodeNote" = "同じ形式の静止画も再エンコードします。";
 "bc.progress" = "変換中 %1$d / %2$d";
 "bc.doneTitle" = "変換が完了しました";
 "bc.cancelledTitle" = "変換を取り消しました";
@@ -1304,6 +1313,9 @@ Return  表示中の画像を名称変更
 "border.export" = "枠を付ける（%@）";
 "border.export.tip" = "「写真 › 枠を付ける…」で最後に使った設定を使います";
 "bc.sum.skippedMotion2" = "%d 件の動画またはアニメーション画像をスキップしました（透かしや枠は付けられません）";
+"bc.sum.skippedMultiImageHEIC" = "複数の画像を含む HEIC ファイル %d 件をスキップしました（再エンコードすると他の画像が失われます）";
+"bc.outputDirectoryChangedTitle" = "出力フォルダが変更されました";
+"bc.sum.outputDirectoryChanged" = "一括処理中に出力フォルダが変更されたため、出力先を確認できませんでした。";
 "sort.added" = "追加日";
 "sort.finder" = "Finder と同じ";
 "set.sortFinderNote" = "Finder と同じ：フォルダを開くと、Finder での並び順どおりにめくります。";
@@ -1460,3 +1472,86 @@ Return  表示中の画像を名称変更
 "dp.never" = "今後表示しない";
 "dp.close" = "閉じる";
 "dp.done" = "今後は写真をダブルクリックすると Flipic で開きます";
+
+/* 修图前后对比 */
+"beforeAfter.opacity" = "編集後の写真の不透明度";
+"beforeAfter.before" = "編集前";
+"beforeAfter.after" = "編集後";
+"beforeAfter.split" = "比較の境界線";
+"beforeAfter.close" = "比較を閉じる";
+"beforeAfter.loading" = "比較する写真を読み込み中…";
+"beforeAfter.chooseBefore" = "編集前の写真を選択";
+"beforeAfter.chooseAfter" = "編集後の写真を選択";
+"beforeAfter.loadErrorTitle" = "写真を比較できません";
+"beforeAfter.unreadableImage" = "「%@」を開けません。ファイルにアクセスできるか確認するか、別の写真を選択してください。";
+"beforeAfter.sameImage" = "異なる写真を2枚選択してください。";
+"beforeAfter.chooseImages" = "写真を選択…";
+
+/* LUT 滤镜 */
+"lut.panel.import" = ".cube を読み込む…";
+"lut.panel.save" = "プリセットを保存";
+"lut.panel.rename" = "名称変更";
+"lut.panel.delete" = "プリセットを削除";
+"lut.panel.title" = "LUT フィルタ";
+"lut.panel.source" = "フィルタ";
+"lut.panel.intensity" = "強度";
+"lut.panel.presetName" = "プリセット名";
+"lut.panel.off" = "オフ";
+"lut.panel.imported" = "読み込み済みの LUT";
+"lut.panel.presets" = "プリセット";
+"lut.panel.working" = "LUT を処理中…";
+"lut.panel.error.library" = "LUT プリセットを読み込めません。Application Support フォルダ内のプリセットファイルを確認し、このパネルを開き直してください。";
+"lut.panel.error.storage" = "LUT の保存先にアクセスできません。Application Support フォルダのアクセス権を確認し、このパネルを開き直してください。";
+"lut.panel.error.missingPreset" = "このプリセットはすでにありません。パネルを開き直してリストを更新してください。";
+"lut.panel.error.load" = "「%@」を読み込めません。元の .cube ファイルを読み込み直し、それを使うプリセットを保存し直してください。";
+"lut.panel.error.name" = "プリセット名を入力してください。";
+"lut.panel.error.duplicate" = "この名前はすでに使われています。別の名前を入力してください。";
+"lut.panel.error.rename" = "名称変更が完了しませんでした。パネルを開き直して、変更前と変更後のプリセット名を確認してください。";
+"lut.panel.error.write" = "LUT プリセットを更新できません。Application Support フォルダのアクセス権とディスクの空き容量を確認して、もう一度お試しください。";
+"lut.panel.error.dimension" = "「%@」の LUT サイズには対応していません。17、33、64、65 ポイントのいずれかの 3D LUT を使用してください。";
+"lut.panel.error.size" = "「%@」はサイズの上限を超えています。より小さい .cube ファイルを書き出して、もう一度お試しください。";
+"lut.panel.error.line" = "「%1$@」の %2$ld 行目に問題があります。その行を修正するか、3D LUT を書き出し直してください。";
+"lut.panel.error.format" = "「%@」を解析できません。有効な UTF-8 の 3D LUT を .cube ファイルとして書き出し直してください。";
+"lut.panel.error.import" = "「%@」を読み込めません。読み取り可能なローカルの .cube ファイルを選択し、空き容量を確認してからもう一度お試しください。";
+
+/* 导出预设 */
+"exp.preset.menu" = "書き出しプリセット";
+"exp.preset.lut" = "LUT";
+"exp.preset.lutValue" = "LUT：%@";
+"exp.preset.save" = "現在の設定を保存…";
+"exp.preset.empty" = "保存済みの書き出しプリセットはありません";
+"exp.preset.apply" = "適用";
+"exp.preset.rename" = "名称変更…";
+"exp.preset.delete" = "削除…";
+"exp.preset.readError" = "書き出しプリセットを読み込めません";
+"exp.preset.lutEmpty" = "保存済みの LUT プリセットはありません";
+"exp.preset.lutReadError" = "LUT プリセットを読み込めません";
+"exp.preset.name" = "プリセット名";
+"exp.preset.saveName" = "保存";
+"exp.preset.lutUnavailable" = "LUT を使用できません";
+"exp.preset.lutValidating" = "LUT を検証中…";
+"exp.preset.lutRecovery" = "「%1$@」メニューを開き、「%2$@」があれば選択するか、LUT を選び直すか、「%3$@」を選択してください。別の書き出しプリセットを適用することもできます。";
+"exp.preset.lutUnavailableInfo" = "「%@」を読み込めません。現在の書き出し設定は変更されていません。";
+"exp.preset.error" = "書き出しプリセットの操作を完了できません";
+"exp.preset.invalidName" = "有効なプリセット名を入力してください。";
+"exp.preset.duplicateName" = "「%@」という名前のプリセットがすでにあります。";
+"exp.preset.missingName" = "「%@」という名前のプリセットが見つかりません。";
+"exp.preset.errorInfo" = "プリセットの設定と保存先のアクセス権を確認して、もう一度お試しください。";
+
+/* 照片搜索 */
+"photoSearch.searching" = "写真を検索中…";
+"photoSearch.progress" = "一致：%1$@ 枚 · 確認済み：%2$@/%3$@";
+"photoSearch.noResults" = "一致する写真が見つかりません";
+"photoSearch.results" = "一致する写真：%1$@ 枚";
+"photoSearch.cancelled" = "検索がキャンセルされました";
+"photoSearch.error" = "写真を検索できません";
+"photoSearch.field" = "写真を検索";
+"photoSearch.mode.all" = "すべて";
+"photoSearch.mode.content" = "内容";
+"photoSearch.mode.text" = "テキスト";
+"photoSearch.mode" = "検索範囲";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "処理を中止しました。同名の RAW、写真、XMP ファイルが分かれるおそれがあります。";
+"rawFiles.unverified" = "ファイルやサイドカーを確認できませんでした。フォルダを更新してからやり直してください。";
+"rawFiles.restoreCollision" = "復元先にファイルがあります。該当するファイルを移動してからやり直してください。";

@@ -74,8 +74,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingURLs: [URL] = []
     private var launched = false
 
+    #if DEBUG
+    private func photoWorkflowFixtures(for flag: String) -> URL? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: flag) else { return nil }
+        guard arguments.indices.contains(index + 1),
+              let fixtures = RawPairSelfTest.isolatedFixtures(at: arguments[index + 1]) else {
+            fputs("This self-test requires quiet mode, an isolated test bundle, and temporary fixtures.\n", stderr)
+            exit(2)
+        }
+        return fixtures
+    }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: false) { _ in
+                let model = EpiczExportPresetsSelfTest.run(in: fixtures)
+                let ui = EpiczExportPresetUISelfTest.run(in: fixtures)
+                exit(model == 0 && ui == 0 ? 0 : 1)
+            }
+            return
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-native-test") {
+            Theme.apply()
+            buildMenu()
+            let window = newViewerWindow()
+            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
+            viewer.runNativePresetConfirmationTest(outDir: fixtures.path)
+            return
+        }
+        if let directory = photoWorkflowFixtures(for: "--epicz-lut-viewer-test") {
+            Theme.apply()
+            buildMenu()
+            let controller = newViewerWindow()
+            guard let viewer = controller.contentViewController as? ViewerViewController else { exit(1) }
+            Task { @MainActor in
+                let viewerResult = await EpiczLUTRenderingSelfTest.runViewer(viewer, in: directory)
+                let renderingResult = await EpiczLUTRenderingSelfTest.run(in: directory)
+                let modelResult = EpiczLUTSelfTest.run(in: directory)
+                exit(max(viewerResult, renderingResult, modelResult))
+            }
+            return
+        }
+        #endif
+        if let root = RawPairSelfTest.requestedFixtures {
+            Theme.apply()
+            buildMenu()
+            let window = newViewerWindow()
+            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
+            Task { @MainActor in exit(await viewer.runRawPairTest(in: root, app: self)) }
+            return
+        }
+        if let test = CommandLine.arguments.firstIndex(of: "--languagetest") {
+            guard QuietTest.on, Bundle.main.bundleIdentifier?.hasPrefix("io.github.kains2866.epicz.language-test.") == true,
+                  test + 1 < CommandLine.arguments.count else { exit(2) }
+            Theme.apply()
+            buildMenu()
+            LanguageSelfTest.run(Array(CommandLine.arguments.dropFirst(test + 1)))
+        }
+        if CommandLine.arguments.contains("--watermarktest"),
+           Bundle.main.bundleIdentifier != WatermarkSelfTest.bundleIdentifier {
+            WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
+        }
         Theme.apply()
+        #if DEBUG
+        if CommandLine.arguments.contains("--epicz-photo-search-test") {
+            guard QuietTest.on else { exit(2) }
+            Task { @MainActor in exit(await EpiczPhotoSearchSelfTest.run(includeVision: true)) }
+            return
+        }
+        #endif
+        #if DEBUG && !FLIPIC_PRO
+        if CommandLine.arguments.contains("--beforeafterviewertest") {
+            guard QuietTest.on, Bundle.main.bundleIdentifier == EpiczBeforeAfterViewerSelfTest.bundleIdentifier else {
+                fputs("BEFOREAFTERVIEWER requires quiet mode and the dedicated test bundle identifier.\n", stderr)
+                exit(2)
+            }
+            buildMenu()
+            let window = newViewerWindow()
+            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
+            Task { @MainActor in
+                exit(await EpiczBeforeAfterViewerSelfTest.run(viewer: viewer, menu: NSApp.mainMenu))
+            }
+            return
+        }
+        #endif
         // 删除落点自测：--trashtest <文件夹>，跑完自己退出
         if let i = CommandLine.arguments.firstIndex(of: "--trashtest"), i + 1 < CommandLine.arguments.count {
             TrashSelfTest.run(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
@@ -90,7 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             TagSelfTest.listBench(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
         }
         // 上次删掉的照片（可能是退出或升级前删的）如果还在废纸篓里，读回来，菜单里的「放回」「显示」照样可用
-        ViewerViewController.lastTrash = TrashLedger.load()
+        do { try RawRestoreJournal.recoverPending() }
+        catch { NSLog("%@", error.localizedDescription) }
+        ViewerViewController.reloadTrashRecord()
         // 废纸篓浏览窗口截图：--trashbrowseshot <png>
         if let i = CommandLine.arguments.firstIndex(of: "--trashbrowseshot"), i + 1 < CommandLine.arguments.count {
             TrashBrowserWindowController.shared.debugShot(to: CommandLine.arguments[i + 1])
@@ -275,6 +362,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if CommandLine.arguments.contains("--selfupdatetest") || CommandLine.arguments.contains("--selfupdatenow") {
+            guard ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"] != nil, UpdateChecker.feedURL != nil else {
+                NSLog("SELFUPDATE requires an explicit FLIPIC_UPDATE_FEED")
+                exit(1)
+            }
             // 用 FLIPIC_UPDATE_FEED 指向的版本信息走一遍自动更新。
             // --selfupdatetest：只到替换完成，打印结果后退出；--selfupdatenow：完整流程，包括显示进度窗口和重新打开
             let realRun = CommandLine.arguments.contains("--selfupdatenow")
@@ -287,18 +378,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         case .success(let app):
                             let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
                             let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+                            let assessment = Updater.run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path])
                             NSLog("SELFUPDATE result=success installed=%@ version=%@ spctl=%d", app.path, v,
-                                  Updater.run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path]))
+                                  assessment)
+                            guard assessment == 0 else { exit(1) }
+                            NSApp.terminate(nil)
                         case .failure(let f):
                             NSLog("SELFUPDATE result=failure %@", "\(f)")
+                            exit(1)
                         }
-                        NSApp.terminate(nil)
                     }
                 }
                 UpdateChecker.check { result in
                     switch result {
                     case .newer(let r): Updater.shared.install(r)
-                    default: NSLog("SELFUPDATE feed says no newer version"); NSApp.terminate(nil)
+                    case .upToDate: NSLog("SELFUPDATE feed says no newer version"); exit(1)
+                    case .failed(let reason): NSLog("SELFUPDATE feed failed: %@", reason); exit(1)
                     }
                 }
             }
@@ -1467,9 +1562,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 从访达打开：空窗口直接用；已经在看照片时开新窗口（选中几张一起打开就是几个窗口，太多只开第一张）
     func application(_ application: NSApplication, open urls: [URL]) {
         #if FLIPIC_PRO
-        for l in urls where l.scheme == "flipic" { _ = License.handle(url: l) }
+        for l in urls where l.scheme == "epicz" { _ = License.handle(url: l) }
         #endif
-        // flipic:// 链接（付款后激活）不是文件
+        // 激活链接不是文件
         let urls = urls.filter { $0.isFileURL }
         guard let first = urls.first else { return }
         guard launched || windowController != nil else {
@@ -1596,6 +1691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.toggleInfoPanel(_:)): .info,
         #selector(ViewerViewController.toggleInfoLevel(_:)): .infoLevel,
         #selector(ViewerViewController.toggleFilmstrip(_:)): .filmstrip,
+        #selector(ViewerViewController.toggleLUTPanel(_:)): .lutPanel,
         #selector(ViewerViewController.toggleSlideshow(_:)): .slideshow,
         #selector(ViewerViewController.revealInFinder(_:)): .reveal,
         #selector(ViewerViewController.openInEditor(_:)): .edit,
@@ -1604,6 +1700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.exportAs(_:)): .exportAs,
         #selector(ViewerViewController.exportWithWatermark(_:)): .exportWatermarked,
         #selector(ViewerViewController.exportToFolder(_:)): .exportFolder,
+        #selector(ViewerViewController.showExportPresets(_:)): .exportPresets,
         #selector(ViewerViewController.trashCurrent(_:)): .trash,
         #selector(ViewerViewController.batchConvert(_:)): .batchConvert,
         #selector(ViewerViewController.batchRename(_:)): .batchRename,
@@ -1612,7 +1709,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.togglePinned(_:)): .pinWindow,
         #selector(ViewerViewController.shareCurrent(_:)): .share,
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
+        #selector(ViewerViewController.toggleRawJPEGMerge(_:)): .mergePairs,
+        #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
+        #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
+        #selector(ViewerViewController.showPhotoSearch(_:)): .photoSearch,
     ]
     /// App 菜单里的「设为默认看图软件」：App Store 版改不了默认打开方式，没有这一项
     private static let appMenuActions: [Selector: ShortcutAction] = [
@@ -1623,9 +1724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     #if FLIPIC_PRO
     private static let proMenuActions: [Selector: ShortcutAction] = [
-        #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.splitByRating(_:)): .splitByRating,
-        #selector(ViewerViewController.switchPairMember(_:)): .switchPair,
         #selector(ViewerViewController.zoomToEye(_:)): .zoomEye,
         #selector(AppDelegate.showWorkbench(_:)): .workbench,
         #selector(ViewerViewController.searchContent(_:)): .searchContent,
@@ -1681,6 +1780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 「关于」菜单和关于窗口里的「反馈建议…」，没有看图窗口时也能打开
     @objc func showFeedback(_ sender: Any?) {
+        guard FeedbackWindowController.configuredEndpoint != nil else { return }
         FeedbackWindowController.shared.show()
     }
 
@@ -1732,8 +1832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Pro 功能的菜单项右边挂一个「Pro」标，和设置里的标一致
     private func markProItems(in menu: NSMenu) {
         let actions: Set<Selector> = [
-            #selector(ViewerViewController.toggleBeforeAfter(_:)), #selector(ViewerViewController.toggleMergePairs(_:)),
-            #selector(ViewerViewController.switchPairMember(_:)), #selector(ViewerViewController.zoomToEye(_:)),
+            #selector(ViewerViewController.toggleBeforeAfter(_:)), #selector(ViewerViewController.zoomToEye(_:)),
             #selector(ViewerViewController.splitByRating(_:)), #selector(ViewerViewController.openAllInEditor(_:)),
             #selector(ViewerViewController.trashUnpicked(_:)), #selector(AppDelegate.showWorkbench(_:)),
             #selector(ViewerViewController.searchContent(_:)), #selector(ViewerViewController.matchNameList(_:)),
@@ -1768,7 +1867,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     private func buildMenu() {
+        #if FLIPIC_PRO
         let main = NSMenu()
+        #else
+        let main = ViewerMainMenu()
+        #endif
 
         func addMenu(_ title: String, _ build: (NSMenu) -> Void) {
             let item = NSMenuItem()
@@ -1788,8 +1891,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         addMenu(L10n.t("menu.about", "关于 Flipic")) { m in
             item(m, L10n.t("menu.about", "关于 Flipic"), #selector(ViewerViewController.showAbout(_:)))
-            item(m, L10n.t("menu.checkUpdates", "检查更新…"), #selector(AppDelegate.checkForUpdates(_:))).target = self
-            item(m, L10n.t("menu.feedback", "反馈建议…"), #selector(AppDelegate.showFeedback(_:))).target = self
+            if UpdateChecker.feedURL != nil {
+                item(m, L10n.t("menu.checkUpdates", "检查更新…"), #selector(AppDelegate.checkForUpdates(_:))).target = self
+            }
+            if FeedbackWindowController.configuredEndpoint != nil {
+                item(m, L10n.t("menu.feedback", "反馈建议…"), #selector(AppDelegate.showFeedback(_:))).target = self
+            }
             m.addItem(.separator())
             item(m, L10n.t("menu.settings", "设置…"), #selector(ViewerViewController.showSettings(_:)), ",")
             item(m, L10n.t("set.makeDefault", "设为默认看图软件"), #selector(AppDelegate.makeDefaultViewer(_:))).target = self
@@ -1824,6 +1931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.resize", "调整尺寸…"), #selector(ViewerViewController.resizeAs(_:)))
             item(m, L10n.t("menu.exportWatermarked", "加水印导出…"), #selector(ViewerViewController.exportWithWatermark(_:)))
             item(m, L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(ViewerViewController.exportToFolder(_:)))
+            item(m, L10n.t("exp.preset.menu", "导出预设") + "…", #selector(ViewerViewController.showExportPresets(_:)))
             #if FLIPIC_PRO
             let sendItem = NSMenuItem(title: L10n.t("menu.sendTo", "发送到"), action: nil, keyEquivalent: "")
             let sendMenu = NSMenu(title: sendItem.title)
@@ -1898,6 +2006,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sortItem.submenu = sortMenu
             m.addItem(sortItem)
             m.addItem(.separator())
+            item(m, L10n.t("lut.panel.title", "LUT 滤镜"), #selector(ViewerViewController.toggleLUTPanel(_:)))
             #if FLIPIC_PRO
             let filmItem = NSMenuItem(title: L10n.t("film.menu", "胶片滤镜"), action: nil, keyEquivalent: "")
             let filmMenu = NSMenu(title: filmItem.title)
@@ -1946,6 +2055,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tagFilterItem.submenu = ViewerViewController.buildTagFilterMenu()
             m.addItem(tagFilterItem)
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
+            item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))
@@ -1954,6 +2064,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.compare2", "并排对比 2 张"), #selector(ViewerViewController.toggleCompare(_:)))
             item(m, L10n.t("menu.compare4", "并排对比 4 张"), #selector(ViewerViewController.toggleCompare4(_:)))
             item(m, L10n.t("menu.compareSync", "对比时同步缩放和位置"), #selector(ViewerViewController.toggleCompareSync(_:)))
+            #if !FLIPIC_PRO
+            item(m, L10n.t("menu.beforeAfter", "修图前后对比"), #selector(ViewerViewController.toggleBeforeAfter(_:)))
+            #endif
+            item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleRawJPEGMerge(_:)))
+            item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchRawJPEGMember(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.border", "加边框…"), #selector(ViewerViewController.addBorder(_:)))
             if TextRecognition.isAvailable {
@@ -1963,8 +2078,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #if FLIPIC_PRO
             m.addItem(.separator())
             item(m, L10n.t("menu.beforeAfter", "修图前后对比"), #selector(ViewerViewController.toggleBeforeAfter(_:)))
-            item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleMergePairs(_:)))
-            item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchPairMember(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.zoomEye", "放大到眼睛"), #selector(ViewerViewController.zoomToEye(_:)))
             #endif
@@ -2034,6 +2147,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.helpMenu = helpMenu
     }
 }
+
+#if !FLIPIC_PRO
+private final class ViewerMainMenu: NSMenu {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true,
+           Shortcuts.action(for: event) == .beforeAfter {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+#endif
 
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

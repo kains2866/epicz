@@ -352,7 +352,8 @@ final class CleanupScanner {
 
     private static func cacheFile(for folder: URL) -> URL? {
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let dir = base.appendingPathComponent("Flipic/Cleanup", isDirectory: true)
+        let dir = base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
+            .appendingPathComponent("Cleanup", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let digest = SHA256.hash(data: Data(folder.standardizedFileURL.path.utf8))
         let name = digest.prefix(12).map { String(format: "%02x", $0) }.joined()

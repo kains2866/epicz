@@ -99,11 +99,17 @@ enum BatchRenameEngine {
     }
 
     /// 执行批量重命名（重名自动避让、同步改 .xmp / .MOV / 关联文件与 CardMarks）
-    static func execute(items: [ImageItem], template: String, startSeq: Int) -> (renamed: Int, newNameMap: [URL: String]) {
-        guard let folderURL = items.first?.url.deletingLastPathComponent() else { return (0, [:]) }
+    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = [])
+        -> (renamed: Int, newNameMap: [URL: String], blockedReason: String?, failed: Int) {
+        guard let folderURL = items.first?.url.deletingLastPathComponent() else { return (0, [:], nil, 0) }
         let fm = FileManager.default
+        let knownGroups = Dictionary(grouping: known + items.map(\.url), by: RawFileSafety.GroupKey.init)
+        var planned: [(source: URL, destination: URL)] = []
+        var reserved = Set<String>()
         var renamed = 0
         var map: [URL: String] = [:]
+        var blockedReason: String?
+        var failed = 0
         var seq = max(0, startSeq)
         for item in items {
             let ext = item.url.pathExtension
@@ -112,7 +118,7 @@ enum BatchRenameEngine {
             var candidate = ext.isEmpty ? base : "\(base).\(ext)"
             var suffix = 2
             while candidate != item.url.lastPathComponent,
-                  fm.fileExists(atPath: folderURL.appendingPathComponent(candidate).path) {
+                  fm.fileExists(atPath: folderURL.appendingPathComponent(candidate).path) || reserved.contains(candidate.lowercased()) {
                 if template.lowercased().contains("{seq") || !template.contains("{") {
                     seq += 1
                     base = expand(template: template, url: item.url, seq: seq, meta: meta)
@@ -124,16 +130,27 @@ enum BatchRenameEngine {
             }
             if candidate != item.url.lastPathComponent {
                 let dest = folderURL.appendingPathComponent(candidate)
-                if (try? fm.moveItem(at: item.url, to: dest)) != nil {
-                    ViewerViewController.renameCompanions(of: item.url, to: dest)
-                    CardMarks.rename(from: item.url, to: dest)
-                    renamed += 1
-                    map[item.url] = candidate
-                }
+                reserved.insert(candidate.lowercased())
+                planned.append((item.url, dest))
             }
             seq += 1
         }
-        return (renamed, map)
+        for (source, destination) in planned {
+            let related = knownGroups[RawFileSafety.GroupKey(source)] ?? []
+            do {
+                _ = try ViewerViewController.renamePhoto(from: source, to: destination, known: related)
+                renamed += 1
+                map[source] = destination.lastPathComponent
+            } catch {
+                failed += 1
+                if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty {
+                    blockedReason = failure.localizedDescription
+                } else {
+                    blockedReason = blockedReason ?? error.localizedDescription
+                }
+            }
+        }
+        return (renamed, map, blockedReason, failed)
     }
 }
 

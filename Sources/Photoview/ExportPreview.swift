@@ -2,8 +2,8 @@ import AppKit
 import ImageIO
 
 /// 导出窗口（⌘S 面板、批量转换）里的预览：照片按现在的选项（长边、胶片、水印、sRGB）导出后的样子。
-/// 共用代码，免费功能；胶片只通过 ExportOptions.effect 和 ExportEffect 的钩子带进来，这里不认识任何胶片类型。
-/// 从缩小的底图渲染（长边不超过 maxBase），水印的字号按长边的比例算，所以预览和真正导出的看上去一样大
+/// LUT 和胶片都通过 ExportOptions.effect 交给导出渲染流程。
+/// 普通预览使用缩小的底图。LUT 按导出尺寸处理，再缩小显示。
 
 /// 小小的加锁计数：后台渲染线程用它看自己是不是已经过期
 private final class Counter {
@@ -27,8 +27,22 @@ enum ExportPreviewRender {
         return k
     }
 
-    /// 和 ImageExporter.encode 同一个顺序：缩小/加边框 → 胶片 → 水印 → 转 sRGB。base 已经是缩小过的底图
     static func image(base: CGImage, options: ExportOptions, fileName: String?, source: URL?) -> CGImage {
+        (try? render(base: base, options: options, fileName: fileName, source: source)) ?? placeholder
+    }
+
+    static func render(base: CGImage, options: ExportOptions, fileName: String?, source: URL?,
+                       lutStore: EpiczLUTStore? = nil, cancelled: () -> Bool = { false }) throws -> CGImage {
+        guard !cancelled() else { throw CancellationError() }
+        if let effect = options.effect, EpiczLUTRendering.handlesExportToken(effect) {
+            let prepared = ImageExporter.prepareImage(base, options: options, source: source)
+            let rendered = try ImageExporter.applyStages(prepared, options: options, source: source,
+                                                         fileName: fileName, lutStore: lutStore, preview: true, cancelled: cancelled)
+            guard let display = ImageExporter.scaled(rendered.image, longEdge: maxBase) else {
+                throw EpiczLUTError.renderingFailed
+            }
+            return display
+        }
         let hasStage = options.effect != nil || options.watermark != nil
         var img = base
         if !hasStage, options.toSRGB, let s = ImageExporter.converted(img) { img = s }
@@ -38,7 +52,8 @@ enum ExportPreviewRender {
             if let r = b.render(img, choice: .preset(previewEdge), exif: exif) { img = r }
         } else if let edge = options.maxLongEdge, edge < max(img.width, img.height), let s = ImageExporter.scaled(img, longEdge: edge) { img = s }
         guard hasStage else { return img }
-        return ImageExporter.applyStages(img, options: options, source: source, fileName: fileName).image
+        return try ImageExporter.applyStages(img, options: options, source: source, fileName: fileName,
+                                            lutStore: lutStore, preview: true, cancelled: cancelled).image
     }
 
     /// 真正导出的像素尺寸（按底图的比例换算到原图，再套长边限制）
@@ -56,24 +71,47 @@ enum ExportPreviewRender {
 }
 
 final class ExportPreviewPane: NSView {
+    struct Encoding: Equatable {
+        let uti: String
+        let quality: Double
+        let batchIndex: Int?
+    }
+
+    private struct PhotoSource {
+        let url: URL
+        let turns: Int
+        let degrees: Double
+        let crop: Straighten.CropSpec?
+
+        func decode(maxPixel: CGFloat? = nil) -> (image: CGImage, decodedLongEdge: Int)? {
+            guard let decoded = ImageLoader.decodedFull(url: url, maxPixel: maxPixel),
+                  let image = Straighten.applied(to: decoded, turns: turns, degrees: degrees, crop: crop) else {
+                return nil
+            }
+            return (image, max(decoded.width, decoded.height))
+        }
+    }
+
     private let canvas = WatermarkPreviewView()
     private let caption = NSTextField(labelWithString: "")
     private let queue = DispatchQueue(label: "app.flipic.export.preview", qos: .userInitiated)
     private let generation = Counter()
+    private let lutStoreProvider: @Sendable () throws -> EpiczLUTStore?
     private var debounce: DispatchWorkItem?
 
     /// 现在要用的选项（每次渲染前取）
     var optionsProvider: () -> ExportOptions = { ExportOptions() }
+    var encodingProvider: () -> Encoding? = { nil }
     /// 防抖
     var delay: TimeInterval = 0.1
     /// 照片的底图（缩小过、转好、裁好）；nil = 还在读，或者没有照片（用示意图）
     private var base: CGImage?
     private var fullScale = 1.0
-    private var sourceURL: URL?
+    private var photo: PhotoSource?
     private var hasSource = false
-    private var lastKey: ExportOptions?
-    private var pending = false
-    private var sourceToken = 0
+    private var lastKey: (options: ExportOptions, encoding: Encoding?)?
+    private var sourceLoad: AtomicFlag?
+    private var closed = false
     private var inflight = 0
     private var debounceScheduled = false
 
@@ -88,9 +126,15 @@ final class ExportPreviewPane: NSView {
     var debugCanvas: NSView { canvas }
     var debugBaseReady: Bool { base != nil }
     var debugOutputSize: (w: Int, h: Int)?
+    var debugIsIdle: Bool { sourceLoad == nil && !debounceScheduled && inflight == 0 }
 
     /// height：预览区固定高度（nil = 随所在那一列的高度伸缩）
-    init(width: CGFloat, height: CGFloat? = nil) {
+    convenience init(width: CGFloat, height: CGFloat? = nil, lutStore: EpiczLUTStore? = nil) {
+        self.init(width: width, height: height, lutStoreProvider: { lutStore })
+    }
+
+    init(width: CGFloat, height: CGFloat? = nil, lutStoreProvider: @escaping @Sendable () throws -> EpiczLUTStore?) {
+        self.lutStoreProvider = lutStoreProvider
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         canvas.translatesAutoresizingMaskIntoConstraints = false
@@ -124,30 +168,52 @@ final class ExportPreviewPane: NSView {
 
     /// 设预览用的照片：旋转、拉直、裁剪按「导出为…」会用的那一份。在后台读，读完自动画一次
     func setSource(url: URL, turns: Int = 0, degrees: Double = 0, crop: Straighten.CropSpec? = nil) {
+        guard !closed else { return }
+        let photo = PhotoSource(url: url, turns: turns, degrees: degrees, crop: crop)
         hasSource = true
-        sourceURL = url
+        self.photo = photo
         base = nil
-        pending = true
-        sourceToken += 1
-        let token = sourceToken
+        sourceLoad?.set()
+        let load = AtomicFlag()
+        sourceLoad = load
         _ = generation.next()
         queue.async { [weak self] in
+            guard !load.isSet else { return }
             let props = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
                 .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [String: Any] }
             let fullLong = max(props?["PixelWidth"] as? Int ?? 0, props?["PixelHeight"] as? Int ?? 0)
-            let decoded = ImageLoader.decodedFull(url: url, maxPixel: CGFloat(ExportPreviewRender.maxBase))
-            let img = decoded.flatMap { Straighten.applied(to: $0, turns: turns, degrees: degrees, crop: crop) }
-            let decodedLong = decoded.map { max($0.width, $0.height) } ?? 1
-            let scale = fullLong > 0 ? Double(fullLong) / Double(decodedLong) : 1
+            guard !load.isSet else { return }
+            let decoded = photo.decode(maxPixel: CGFloat(ExportPreviewRender.maxBase))
+            let scale = fullLong > 0 ? Double(fullLong) / Double(decoded?.decodedLongEdge ?? 1) : 1
             DispatchQueue.main.async {
-                guard let self, self.sourceToken == token else { return }
-                self.base = img
+                guard let self, self.sourceLoad === load else { return }
+                self.base = decoded?.image
                 self.fullScale = max(1, scale)
-                if img == nil { self.hasSource = false }
-                self.pending = false
+                if decoded == nil { self.hasSource = false }
+                self.sourceLoad = nil
                 self.lastKey = nil
                 self.render()
             }
+        }
+    }
+
+    func cancel() {
+        closed = true
+        _ = generation.next()
+        debounce?.cancel()
+        debounce = nil
+        debounceScheduled = false
+        sourceLoad?.set()
+        sourceLoad = nil
+    }
+
+    func resume() {
+        guard closed else { return }
+        closed = false
+        if let photo, hasSource, base == nil {
+            setSource(url: photo.url, turns: photo.turns, degrees: photo.degrees, crop: photo.crop)
+        } else {
+            scheduleUpdate()
         }
     }
 
@@ -155,6 +221,8 @@ final class ExportPreviewPane: NSView {
 
     /// 选项变了：防抖之后重画
     func scheduleUpdate() {
+        guard !closed else { return }
+        _ = generation.next()
         debounce?.cancel()
         debounceScheduled = true
         let work = DispatchWorkItem { [weak self] in self?.render() }
@@ -164,53 +232,126 @@ final class ExportPreviewPane: NSView {
 
     /// 马上画一次（跳过防抖）。画面相关的选项没变就什么都不做
     func render(force: Bool = false) {
+        guard !closed else { return }
         debounce?.cancel()
+        debounce = nil
         debounceScheduled = false
-        if pending { return }
-        let opts = optionsProvider()
-        let key = ExportPreviewRender.key(opts)
-        if !force, key == lastKey, lastImage != nil { return }
-        lastKey = key
-        let source = base ?? ExportPreviewRender.placeholder
-        let name = hasSource ? sourceURL?.deletingPathExtension().lastPathComponent : "IMG_0421"
-        let url = hasSource ? sourceURL : nil
-        let scale = hasSource ? fullScale : 1
+        guard sourceLoad == nil else { return }
         let gen = generation.next()
+        let opts = optionsProvider()
+        let photo = photo
+        let usesLUT = opts.effect.map(EpiczLUTRendering.handlesExportToken) == true
+        let encoding = photo != nil && usesLUT && opts.maxBytes != nil
+            ? encodingProvider().flatMap { ImageExporter.isLossy($0.uti) ? $0 : nil } : nil
+        let keyOptions = encoding == nil ? ExportPreviewRender.key(opts) : opts
+        if !force, lastKey?.options == keyOptions, lastKey?.encoding == encoding, lastImage != nil { return }
+        let source = base ?? ExportPreviewRender.placeholder
+        let url = hasSource ? photo?.url : nil
+        let scale = hasSource ? fullScale : 1
         let counter = generation
+        let cancelled = { counter.current != gen }
+        let lutStoreProvider = lutStoreProvider
+        let renderHook = renderHook
         inflight += 1
         queue.async { [weak self] in
-            self?.renderHook?()
             // 排在后面的已经有新的了：这一张不用画
-            guard counter.current == gen else {
+            if !cancelled() { renderHook?() }
+            guard !cancelled() else {
                 DispatchQueue.main.async { self?.droppedCount += 1; self?.inflight -= 1 }
                 return
             }
             let t0 = CFAbsoluteTimeGetCurrent()
-            let out = ExportPreviewRender.image(base: source, options: opts, fileName: name, source: url)
+            let result = Result {
+                let input: CGImage
+                let inputURL: URL?
+                let captionScale: Double
+                if let photo, usesLUT {
+                    guard let decoded = photo.decode() else {
+                        throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: photo.url])
+                    }
+                    guard !cancelled() else { throw CancellationError() }
+                    input = decoded.image
+                    inputURL = photo.url
+                    captionScale = 1
+                } else {
+                    input = source
+                    inputURL = url
+                    captionScale = scale
+                }
+                let lutStore = usesLUT ? try lutStoreProvider() : nil
+                if let encoding, let inputURL {
+                    var failure: Error?
+                    guard let outcome = ImageExporter.encode(input, source: inputURL, uti: encoding.uti,
+                                                             quality: encoding.quality, options: opts,
+                                                             batchIndex: encoding.batchIndex, lutStore: lutStore,
+                                                             onLUTError: { failure = $0 },
+                                                             preview: true, cancelled: cancelled) else {
+                        throw failure ?? CocoaError(.fileWriteUnknown)
+                    }
+                    guard !cancelled() else { throw CancellationError() }
+                    let image = try Self.decodePreview(outcome)
+                    return (image: image, outputSize: Optional((w: outcome.width, h: outcome.height)))
+                }
+                let name = inputURL?.deletingPathExtension().lastPathComponent ?? "IMG_0421"
+                let image = try ExportPreviewRender.render(base: input, options: opts, fileName: name,
+                                                           source: inputURL, lutStore: lutStore, cancelled: cancelled)
+                let outputSize = inputURL == nil ? nil : opts.maxLongEdge.map { edge in
+                    ExportPreviewRender.outputSize(base: CGSize(width: input.width, height: input.height),
+                                                   fullScale: captionScale, maxLongEdge: edge)
+                }
+                return (image: image, outputSize: outputSize)
+            }
             let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.inflight -= 1
-                guard counter.current == gen else { self.droppedCount += 1; return }
-                self.lastImage = out
-                self.lastMillis = ms
-                self.deliveredCount += 1
-                self.canvas.image = NSImage(cgImage: out, size: .zero)
-                self.updateCaption(opts, base: source, scale: scale)
-                self.onDelivered?()
+                guard !cancelled() else { self.droppedCount += 1; return }
+                switch result {
+                case .success(let rendered):
+                    self.lastKey = (keyOptions, encoding)
+                    self.lastImage = rendered.image
+                    self.lastMillis = ms
+                    self.deliveredCount += 1
+                    self.canvas.image = NSImage(cgImage: rendered.image, size: .zero)
+                    self.updateCaption(outputSize: rendered.outputSize)
+                    self.onDelivered?()
+                case .failure(let error):
+                    self.lastKey = nil
+                    self.debugOutputSize = nil
+                    let title = L10n.t("wm.preview", "预览")
+                    let reason = encoding == nil || error is EpiczLUTError || error is EpiczLUTRendering.ExportError
+                        ? L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")
+                        : L10n.f("msg.exportFailed", "导出失败： %@", photo?.url.lastPathComponent ?? "")
+                    self.caption.stringValue = "\(title) · \(reason)"
+                    self.caption.toolTip = error.localizedDescription
+                }
             }
         }
     }
 
-    private func updateCaption(_ o: ExportOptions, base: CGImage, scale: Double) {
+    private static func decodePreview(_ outcome: ImageExporter.Outcome) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(outcome.data as CFData, nil) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let edge = min(ExportPreviewRender.maxBase, max(outcome.width, outcome.height))
+        let properties: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, properties as CFDictionary) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return image
+    }
+
+    private func updateCaption(outputSize: (w: Int, h: Int)?) {
         var text = L10n.t("wm.preview", "预览")
-        debugOutputSize = nil
-        if hasSource, o.maxLongEdge != nil {
-            let s = ExportPreviewRender.outputSize(base: CGSize(width: base.width, height: base.height), fullScale: scale, maxLongEdge: o.maxLongEdge)
-            debugOutputSize = s
-            text += " · \(s.w) × \(s.h) " + L10n.t("exp.pixels", "像素")
+        debugOutputSize = outputSize
+        if let outputSize {
+            text += " · \(outputSize.w) × \(outputSize.h) " + L10n.t("exp.pixels", "像素")
         }
         caption.stringValue = text
+        caption.toolTip = nil
     }
 
     /// 自测用：等到底图读完、防抖到点、排队的渲染都送到
@@ -218,7 +359,7 @@ final class ExportPreviewPane: NSView {
         let end = Date().addingTimeInterval(timeout)
         repeat {
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
-        } while Date() < end && (pending || debounceScheduled || inflight > 0)
+        } while Date() < end && !debugIsIdle
     }
 }
 

@@ -281,7 +281,8 @@ extension ViewerViewController {
 
         // ---- 隔离：没写进真的 Application Support
         let real = WatermarkStore.defaultDirectory
-        T.check(real.path.contains(Bundle.main.bundleIdentifier ?? "?") && !real.path.contains("com.xmasdong.photoview/Watermarks") , "isolated: the default store folder belongs to the test bundle id (\(real.lastPathComponent))")
+        T.check(real.deletingLastPathComponent().lastPathComponent == T.bundleIdentifier,
+                "the default watermark store belongs to the isolated test bundle")
         let output = ["WATERMARKTEST"]
         _ = output
         T.finish()

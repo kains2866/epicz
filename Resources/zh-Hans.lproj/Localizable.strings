@@ -98,6 +98,8 @@
 "br.button" = "重命名";
 "exp.title" = "导出压缩图片";
 "exp.message" = "选择保存位置、文件名与格式";
+"exp.destinationIsOriginal" = "导出位置指向原图。请选择其他文件名或文件夹。";
+"exp.destinationHasACL" = "替换时无法保留目标文件的访问权限。请选择其他文件名或文件夹。";
 "exp.quality" = "质量 %d";
 
 "exp.format" = "格式";
@@ -203,8 +205,8 @@ Esc  先关掉右上角的照片信息
 "menu.wheel" = "鼠标滚轮";
 "wheel.zoom" = "缩放图片";
 "wheel.navigate" = "切换上一张 / 下一张";
-"wheel.navigate.on" = "滚轮：切换图片（⌘+滚轮缩放）";
-"wheel.zoom.on" = "滚轮：缩放图片（⌘+滚轮平移）";
+"wheel.navigate.on" = "按住 ⌘ 并用双指上下滑动即可缩放。";
+"wheel.zoom.on" = "按住 ⌘ 并用双指滑动即可平移。";
 "wheel.invert" = "反转缩放方向";
 "wheel.inverted.on" = "滚轮缩放方向已反转";
 "wheel.inverted.off" = "滚轮缩放方向已恢复默认";
@@ -252,7 +254,9 @@ Esc  先关掉右上角的照片信息
 "set.editorNone" = "未设置";
 "set.choose" = "选择…";
 "set.clear" = "清除";
-"set.wheel" = "滚轮 / 双指上下：";
+"set.wheel" = "触控板双指上下：";
+"set.mouseWheel" = "鼠标滚轮：";
+"set.commandMouseWheel" = "⌘ + 鼠标滚轮：";
 "set.zoomDirection" = "缩放方向：";
 "set.invertNote" = "用 Mos 等工具改过滚轮方向导致缩放相反时勾选（不影响双指捏合）。";
 "set.trackpad" = "触控板与侧键：";
@@ -510,6 +514,9 @@ Esc  先关掉右上角的照片信息
 "pro.pairs" = "同名文件：";
 "pro.trashGo" = "移到废纸篓";
 "set.appearance" = "外观：";
+"set.language" = "语言：";
+"set.language.system" = "跟随系统";
+"set.language.restart" = "更改语言后，退出并重新打开应用即可生效。";
 "set.theme.dark" = "深色";
 "set.theme.light" = "浅色";
 "set.theme.system" = "跟随系统";
@@ -1004,6 +1011,7 @@ Esc  先关掉右上角的照片信息
 "exp.longEdge" = "长边不超过";
 "exp.pixels" = "像素";
 "exp.maxSize" = "文件不超过";
+"exp.invalidMaxSize" = "请输入有效的文件大小上限，或取消勾选限制。";
 "exp.srgb" = "转换为 sRGB";
 "exp.sizePngNote" = "PNG 是无损格式，不能按大小限制；JPEG 和 HEIC 可以";
 "exp.estimateOver" = "预计大小： %1$@，仍超过 %2$@ 的限制";
@@ -1017,6 +1025,7 @@ Esc  先关掉右上角的照片信息
 "bc.cardNote" = "原照片在存储卡或只读的盘上，默认存到「图片」文件夹，不往那个盘里写。";
 "bc.defaultNote" = "默认放在原照片旁边的 Converted-%@ 文件夹，同名文件不会被覆盖。";
 "bc.sameNote" = "已经是这个格式的照片，没设限制时会跳过。";
+"bc.reencodeNote" = "同格式的静态照片也会重新编码。";
 "bc.progress" = "正在转换 %1$d / %2$d";
 "bc.doneTitle" = "转换完成";
 "bc.cancelledTitle" = "转换已取消";
@@ -1321,6 +1330,9 @@ Esc  先关掉右上角的照片信息
 "border.export" = "加边框（%@）";
 "border.export.tip" = "用「照片 › 加边框…」上次的设置";
 "bc.sum.skippedMotion2" = "跳过 %d 个视频或动图（加不了水印和边框）";
+"bc.sum.skippedMultiImageHEIC" = "跳过 %d 个多图 HEIC 文件（重新编码会丢失其他画面）";
+"bc.outputDirectoryChangedTitle" = "输出文件夹已变更";
+"bc.sum.outputDirectoryChanged" = "输出文件夹在批量处理期间发生变化，无法核实输出位置。";
 "sort.added" = "添加时间";
 "sort.finder" = "跟随访达";
 "set.sortFinderNote" = "跟随访达：打开文件夹时，按它在访达里的排序方式翻页。";
@@ -1477,3 +1489,86 @@ Esc  先关掉右上角的照片信息
 "dp.never" = "不再提示";
 "dp.close" = "关闭";
 "dp.done" = "以后双击照片都会用 Flipic 打开";
+
+/* 修图前后对比 */
+"beforeAfter.opacity" = "修图后透明度";
+"beforeAfter.before" = "修图前";
+"beforeAfter.after" = "修图后";
+"beforeAfter.split" = "对比分割线";
+"beforeAfter.close" = "关闭对比";
+"beforeAfter.loading" = "正在加载对比照片…";
+"beforeAfter.chooseBefore" = "选择修图前照片";
+"beforeAfter.chooseAfter" = "选择修图后照片";
+"beforeAfter.loadErrorTitle" = "无法对比照片";
+"beforeAfter.unreadableImage" = "无法打开“%@”。请确认文件仍可访问，或选择另一张照片。";
+"beforeAfter.sameImage" = "请选择两张不同的照片。";
+"beforeAfter.chooseImages" = "选择照片…";
+
+/* LUT 滤镜 */
+"lut.panel.import" = "导入 .cube…";
+"lut.panel.save" = "保存预设";
+"lut.panel.rename" = "重命名";
+"lut.panel.delete" = "删除预设";
+"lut.panel.title" = "LUT 滤镜";
+"lut.panel.source" = "滤镜";
+"lut.panel.intensity" = "强度";
+"lut.panel.presetName" = "预设名称";
+"lut.panel.off" = "关闭";
+"lut.panel.imported" = "已导入的 LUT";
+"lut.panel.presets" = "预设";
+"lut.panel.working" = "正在处理 LUT…";
+"lut.panel.error.library" = "无法读取 LUT 预设。请检查应用支持目录中的预设文件，然后重新打开此面板。";
+"lut.panel.error.storage" = "无法访问 LUT 存储。请检查应用支持目录的权限，然后重新打开此面板。";
+"lut.panel.error.missingPreset" = "此预设已不存在。请重新打开面板以更新列表。";
+"lut.panel.error.load" = "无法载入“%@”。请重新导入原始 .cube 文件，并重新保存相关预设。";
+"lut.panel.error.name" = "请输入预设名称。";
+"lut.panel.error.duplicate" = "该名称已存在。请输入其他名称。";
+"lut.panel.error.rename" = "重命名未完成。请重新打开面板，检查新旧预设名称。";
+"lut.panel.error.write" = "无法更新 LUT 预设。请检查应用支持目录的权限和可用空间，然后重试。";
+"lut.panel.error.dimension" = "“%@”的 LUT 尺寸不受支持。请使用 17、33、64 或 65 点的 3D LUT。";
+"lut.panel.error.size" = "“%@”超过大小限制。请导出较小的 .cube 文件后重试。";
+"lut.panel.error.line" = "“%1$@”的第 %2$ld 行无效。请修正该行或重新导出 3D LUT。";
+"lut.panel.error.format" = "无法解析“%@”。请重新导出有效的 UTF-8 3D .cube 文件。";
+"lut.panel.error.import" = "无法导入“%@”。请选择可读的本地 .cube 文件，并检查可用空间后重试。";
+
+/* 导出预设 */
+"exp.preset.menu" = "导出预设";
+"exp.preset.lut" = "LUT";
+"exp.preset.lutValue" = "LUT：%@";
+"exp.preset.save" = "保存当前设置…";
+"exp.preset.empty" = "没有已保存的导出预设";
+"exp.preset.apply" = "应用";
+"exp.preset.rename" = "重命名…";
+"exp.preset.delete" = "删除…";
+"exp.preset.readError" = "无法读取导出预设";
+"exp.preset.lutEmpty" = "没有已保存的 LUT 预设";
+"exp.preset.lutReadError" = "无法读取 LUT 预设";
+"exp.preset.name" = "预设名称";
+"exp.preset.saveName" = "保存";
+"exp.preset.lutUnavailable" = "LUT 无法使用";
+"exp.preset.lutValidating" = "正在验证 LUT…";
+"exp.preset.lutRecovery" = "打开“%1$@”菜单，选择“%2$@”（如有）、重选 LUT，或选择“%3$@”。也可以应用其他导出预设。";
+"exp.preset.lutUnavailableInfo" = "无法载入“%@”。当前导出设置未更改。";
+"exp.preset.error" = "无法完成导出预设操作";
+"exp.preset.invalidName" = "请输入有效的预设名称。";
+"exp.preset.duplicateName" = "已存在名为“%@”的预设。";
+"exp.preset.missingName" = "找不到名为“%@”的预设。";
+"exp.preset.errorInfo" = "请检查预设设置和存储权限后重试。";
+
+/* 照片搜索 */
+"photoSearch.searching" = "正在搜索照片…";
+"photoSearch.progress" = "%1$@ 张匹配 · 已检查 %2$@/%3$@";
+"photoSearch.noResults" = "未找到匹配的照片";
+"photoSearch.results" = "匹配照片数：%1$@";
+"photoSearch.cancelled" = "搜索已取消";
+"photoSearch.error" = "无法搜索照片";
+"photoSearch.field" = "搜索照片";
+"photoSearch.mode.all" = "全部";
+"photoSearch.mode.content" = "内容";
+"photoSearch.mode.text" = "文字";
+"photoSearch.mode" = "搜索范围";
+
+/* RAW 文件安全 */
+"rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 文件可能被拆散。";
+"rawFiles.unverified" = "已阻止操作。无法确认文件或旁车的状态。请刷新文件夹后重试。";
+"rawFiles.restoreCollision" = "无法放回。原位置已有文件。请移走冲突文件后重试。";

@@ -9,6 +9,7 @@ final class ZoomableImageView: NSView {
 
     var onZoomChange: ((CGFloat) -> Void)?
     var onNavigate: ((Int) -> Void)?
+    var onMouseWheelNavigate: ((Int) -> Void)?
     var onFirst: (() -> Void)?
     var onLast: (() -> Void)?
     var onToggleInfo: (() -> Void)?
@@ -56,8 +57,15 @@ final class ZoomableImageView: NSView {
     /// 当前是视频：底不按第一帧（封面）的颜色做。视频一播画面就变了，按封面模糊出来的底会一直留在视频四周，
     /// 看起来像第一帧垫在视频后面；视频照用纯色底（全屏磨砂玻璃时的壁纸底照常）
     var showingVideo = false { didSet { if oldValue != showingVideo { refreshBackdrop() } } }
-    private var image: CGImage?          // 当前显示（已应用旋转）的图
+    private var image: CGImage? {        // 当前显示（已应用旋转）的图
+        didSet {
+            lutPreviewImage = nil
+            if !animationActive { onLUTSourceChange?() }
+        }
+    }
     private var baseImage: CGImage?      // 未旋转原图
+    var onLUTSourceChange: (() -> Void)?
+    private(set) var lutPreviewImage: CGImage?
     private var quarterTurns = 0
     /// 拉直的角度（顺时针为正，±45°），在 90° 旋转之后再转；转完居中裁成同比例的正矩形
     private(set) var fineDegrees: Double = 0
@@ -435,7 +443,20 @@ final class ZoomableImageView: NSView {
         if #available(macOS 14, *) { layer.wantsExtendedDynamicRangeContent = on }
     }
 
-    var debugImage: CGImage? { image }
+    var unfilteredDisplayImage: CGImage? { image }
+    var debugImage: CGImage? { unfilteredDisplayImage }
+
+    func setLUTPreview(_ preview: CGImage?, for source: CGImage) {
+        guard image === source, preview != nil || lutPreviewImage != nil else { return }
+        lutPreviewImage = preview
+        let displayed = preview ?? source
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = ImageLoader.surface(for: displayed) ?? displayed
+        setEDR(imageLayer, ImageLoader.isHDR(displayed))
+        CATransaction.commit()
+    }
+
     /// 未旋转的底图和它是不是草图（胶片滤镜在开关时用它当原图）
     var unrotatedImage: CGImage? { baseImage }
     var isShowingDraft: Bool { showingDraft }
@@ -1142,7 +1163,7 @@ final class ZoomableImageView: NSView {
         toggleFitActual(at: convert(event.locationInWindow, from: nil))
     }
 
-    /// 滚轮翻页（显示菜单里可切换，默认滚轮缩放）
+    /// 触控板双指上下滚动是否翻页（默认缩放）
     static var wheelNavigates: Bool {
         get { UserDefaults.standard.bool(forKey: "wheelNavigates") }
         set { UserDefaults.standard.set(newValue, forKey: "wheelNavigates") }
@@ -1174,9 +1195,14 @@ final class ZoomableImageView: NSView {
         if isPinching { return }
         if !event.momentumPhase.isEmpty, Date().timeIntervalSince(pinchEndTime) < 0.35 { return }
         let cmd = event.modifierFlags.contains(.command)
-        if !cmd, handleHorizontalSwipe(event) { return }
+        let gesture = event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty)
+        if !gesture, abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            if cmd { zoomByWheel(event) } else { flipByWheel(event, gesture: false) }
+            return
+        }
+        if gesture, !cmd, handleHorizontalSwipe(event) { return }
         // 鼠标横向滚轮（非触控板）：翻页或平移，不走下面按纵向滚动处理的逻辑
-        if !cmd, !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
+        if !cmd, !gesture, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
             if Self.hWheelNavigates {
                 flipByHorizontalWheel(event)
             } else if mode != .fit {
@@ -1188,13 +1214,13 @@ final class ZoomableImageView: NSView {
             if cmd {
                 zoomByWheel(event)
             } else if mode == .fit {
-                flipByWheel(event)
+                flipByWheel(event, gesture: gesture)
             } else {
                 panByWheel(event)   // 放大后滚动用来看图片别处，回到适应窗口再翻页
             }
             return
         }
-        // 对齐 Windows 看图器习惯：滚动即缩放（以光标为锚点）；⌘+滚动 = 平移
+        // 双指上下滚动默认缩放，按住 ⌘ 则平移
         if cmd { panByWheel(event) } else { zoomByWheel(event) }
     }
 
@@ -1285,14 +1311,14 @@ final class ZoomableImageView: NSView {
     }
 
     /// 滚轮往下（手指方向，不受「自然滚动」设置影响）= 下一张；触控板一次滑动只翻一张
-    private func flipByWheel(_ event: NSEvent) {
+    private func flipByWheel(_ event: NSEvent, gesture: Bool) {
         if !event.momentumPhase.isEmpty { return }          // 惯性滚动不翻页
         if event.phase == .began { wheelAccum = 0; wheelFlippedInGesture = false }
         var dy = event.scrollingDeltaY
         if event.isDirectionInvertedFromDevice { dy = -dy }
         if Self.wheelNavInverted { dy = -dy }
         guard dy != 0 else { return }
-        if event.hasPreciseScrollingDeltas {
+        if gesture {
             // 触控板 / 妙控鼠标：同一次滑动累计够距离翻一张，手指抬起前不再翻
             guard !wheelFlippedInGesture else { return }
             wheelAccum += dy
@@ -1304,7 +1330,8 @@ final class ZoomableImageView: NSView {
             guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
         }
         lastWheelFlip = Date()
-        onNavigate?(dy < 0 ? 1 : -1)
+        let navigate = gesture ? onNavigate : (onMouseWheelNavigate ?? onNavigate)
+        navigate?(dy < 0 ? 1 : -1)
     }
 
     /// 鼠标横向滚轮一格一张，限速同纵向滚轮；往左滚（deltaX 为负）= 下一张
@@ -1315,7 +1342,7 @@ final class ZoomableImageView: NSView {
         guard dx != 0 else { return }
         guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
         lastWheelFlip = Date()
-        onNavigate?(dx < 0 ? 1 : -1)
+        (onMouseWheelNavigate ?? onNavigate)?(dx < 0 ? 1 : -1)
     }
 
     /// 鼠标侧键：后退（3）= 上一张，前进（4）= 下一张
@@ -1403,11 +1430,28 @@ final class ZoomableImageView: NSView {
     }
 
     private var applyingViewState = false
+    var viewStateUsesEffectiveFitScale = false
+
+    private var viewStateFitScale: CGFloat {
+        viewStateUsesEffectiveFitScale ? min(fitScale, 4) : fitScale
+    }
+
+    var viewStateZoomRange: ClosedRange<CGFloat> {
+        let referenceScale = viewStateFitScale
+        return (minScale / referenceScale)...(maxScale / referenceScale)
+    }
+
+    func viewStateCenterInsets(at zoom: CGFloat) -> CGPoint {
+        let size = contentSize
+        let scale = viewStateFitScale * zoom
+        return CGPoint(x: size.width > 0 ? min(0.5, bounds.width / (2 * size.width * scale)) : 0.5,
+                       y: size.height > 0 ? min(0.5, bounds.height / (2 * size.height * scale)) : 0.5)
+    }
 
     var viewState: ViewState {
         let c = contentSize
         guard image != nil, c.width > 0, scale > 0 else { return ViewState(fit: true, zoom: 1, center: CGPoint(x: 0.5, y: 0.5)) }
-        return ViewState(fit: mode == .fit, zoom: scale / fitScale,
+        return ViewState(fit: mode == .fit, zoom: scale / viewStateFitScale,
                          center: CGPoint(x: (bounds.midX - origin.x) / (c.width * scale),
                                          y: (bounds.midY - origin.y) / (c.height * scale)))
     }
@@ -1431,7 +1475,7 @@ final class ZoomableImageView: NSView {
         }
         let c = contentSize
         mode = .free
-        scale = min(max(fitScale * s.zoom, minScale), maxScale)
+        scale = min(max(viewStateFitScale * s.zoom, minScale), maxScale)
         origin = CGPoint(x: bounds.midX - s.center.x * c.width * scale,
                          y: bounds.midY - s.center.y * c.height * scale)
         apply(animated: animated)
@@ -1552,6 +1596,8 @@ final class ZoomableImageView: NSView {
         case .fullscreen: onToggleFullscreen?()
         case .info: onToggleInfo?()
         case .filmstrip: onToggleFilmstrip?()
+        case .lutPanel:
+            if !event.isARepeat { onCommand?(action) }
         case .slideshow: onSlideshow?()
         case .rotateCW: rotate(clockwise: 1)
         case .rotateCCW: rotate(clockwise: -1)

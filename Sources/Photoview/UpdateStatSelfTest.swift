@@ -12,6 +12,19 @@ enum UpdateStatSelfTest {
     }
 
     static func run() {
+        let epiczID = "io.github.kains2866.epicz"
+        check(Marks.tagName == "Flipic", "identity: retain the existing Finder pick tag")
+        check(Updater.acceptsIdentity(epiczID, current: epiczID), "identity: exact match")
+        check(!Updater.acceptsIdentity("com.xmasdong.photoview", current: epiczID), "identity: reject upstream release")
+        check(!Updater.acceptsIdentity("app.flipic.lens", current: epiczID), "identity: reject upstream identifier migration")
+        check(!Updater.acceptsIdentity("", current: ""), "identity: reject missing identifiers")
+        if ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"] == nil {
+            check(UpdateChecker.feedURL == nil, "feed: no default update server")
+        }
+        if ProcessInfo.processInfo.environment["FLIPIC_FEEDBACK_URL"] == nil {
+            check(FeedbackWindowController.configuredEndpoint == nil, "feedback: no default submission server")
+        }
+
         let now = Date()
         func ago(_ days: Double, _ extra: Double = 0) -> Date { now.addingTimeInterval(-days * 86400 - extra) }
 

@@ -64,6 +64,8 @@ enum FormatMismatch {
         let currentExt: String
         /// 文件头识别出的真实格式
         let actual: RealFormat
+        let identity: RawFileSafety.FileIdentity
+        let known: [URL]
 
         var suggestedExt: String { actual.canonicalExt }
 
@@ -187,8 +189,12 @@ enum FormatMismatch {
     static func detect(_ url: URL) -> Info? {
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty, !CleanupUnit.isRaw(url), !Video.isVideo(url) else { return nil }
-        guard let actual = detectRealFormat(url), !actual.validExts.contains(ext) else { return nil }
-        return Info(url: url, currentExt: ext, actual: actual)
+        guard let identity = RawFileSafety.FileIdentity(at: url),
+              let actual = detectRealFormat(url), !actual.validExts.contains(ext),
+              identity.stillMatches(url),
+              let directory = RawFileSafety.Directory(at: RawFileSafety.parent(of: url))
+        else { return nil }
+        return Info(url: url, currentExt: ext, actual: actual, identity: identity, known: directory.members(of: url))
     }
 
     /// 扫描一组文件，返回所有错配项（保持输入顺序）
@@ -225,17 +231,15 @@ enum FormatMismatch {
 
     /// 方式 1：无损修正为真实格式后缀（原位 rename，保留所有属性/标签/时间，同步 .xmp / .MOV 等附属文件）
     static func renameToActual(_ info: Info) -> Result<URL, Error> {
-        let fm = FileManager.default
         let src = info.url
         let folder = src.deletingLastPathComponent()
         let stem = src.deletingPathExtension().lastPathComponent
         let dest = uniqueURL(in: folder, stem: stem, ext: info.suggestedExt, ignoring: src)
+        if let error = repairBlock(info, destination: dest) { return .failure(error) }
         do {
             FolderWatcher.noteOwnWrite(src)
             FolderWatcher.noteOwnWrite(dest)
-            try fm.moveItem(at: src, to: dest)
-            CardMarks.rename(from: src, to: dest)
-            ViewerViewController.renameCompanions(of: src, to: dest)
+            _ = try ViewerViewController.renamePhoto(from: src, to: dest, known: info.known)
             ImageLoader.shared.evict(url: src)
             ImageLoader.shared.evict(url: dest)
             return .success(dest)
@@ -253,6 +257,7 @@ enum FormatMismatch {
         let stem = src.deletingPathExtension().lastPathComponent
         let keepPath = ["jpg", "jpeg", "jpe"].contains(info.currentExt)
         let dest = keepPath ? src : uniqueURL(in: folder, stem: stem, ext: "jpg", ignoring: src)
+        if let error = repairBlock(info, destination: dest) { return .failure(error) }
 
         guard let decoded = ImageLoader.decodedFull(url: src) else {
             return .failure(NSError(domain: "FormatMismatch", code: 1,
@@ -299,16 +304,31 @@ enum FormatMismatch {
         let oldAttrs = try? fm.attributesOfItem(atPath: src.path)
         let oldCreation = oldAttrs?[.creationDate] as? Date
 
+        if let error = repairBlock(info, destination: dest) { return .failure(error) }
+        let sidecar = RawFileSafety.Directory(at: folder)?.sidecar(for: src)
         do {
             FolderWatcher.noteOwnWrite(src)
             FolderWatcher.noteOwnWrite(dest)
             if keepPath {
                 _ = try fm.replaceItemAt(src, withItemAt: tmp)
             } else {
-                try fm.moveItem(at: tmp, to: dest)
-                try fm.removeItem(at: src)
+                guard let encoded = RawFileSafety.FileIdentity(at: tmp) else {
+                    throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                }
+                let backup = folder.appendingPathComponent("\(FolderWatcher.tempPrefix)\(UUID().uuidString).\(src.pathExtension)")
+                let companions = try ViewerViewController.companionRenames(of: src, to: dest, sidecar: sidecar)
+                let original = RawFileSafety.FileMove(source: src, destination: backup, identity: info.identity)
+                let replacement = RawFileSafety.FileMove(source: tmp, destination: dest, identity: encoded)
+                try RawFileSafety.moveTogether([original] + companions + [replacement])
+                do {
+                    guard let current = RawFileSafety.FileIdentity(at: backup), info.identity.isSameFile(as: current) else {
+                        throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                    }
+                    try fm.removeItem(at: backup)
+                } catch {
+                    throw RawFileSafety.MoveError(cause: error, remaining: [original])
+                }
                 CardMarks.rename(from: src, to: dest)
-                ViewerViewController.renameCompanions(of: src, to: dest)
             }
             if let oldCreation {
                 try? fm.setAttributes([.creationDate: oldCreation], ofItemAtPath: dest.path)
@@ -322,6 +342,13 @@ enum FormatMismatch {
         } catch {
             return .failure(error)
         }
+    }
+
+    private static func repairBlock(_ info: Info, destination: URL) -> Error? {
+        let reason = info.identity.stillMatches(info.url)
+            ? RawFileSafety.validRename(from: info.url, to: destination, known: info.known)
+            : RawFileSafety.unverifiedMessage
+        return reason.map { NSError(domain: "FormatMismatch", code: 5, userInfo: [NSLocalizedDescriptionKey: $0]) }
     }
 
     /// PNG / WebP 带透明通道转 JPEG 时先铺纯白底，避免透明区发黑

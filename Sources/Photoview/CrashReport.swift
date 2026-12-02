@@ -12,7 +12,6 @@ enum CrashReporter {
     static let enabledKey = "crashReportAsk"
     static let handledKey = "crashReportLastHandled"
     static let urlEnvKey = "FLIPIC_CRASH_URL"
-    static let defaultEndpoint = "https://pay.flipic.app/crash"
     static let maxAge: TimeInterval = 7 * 86400
     static let maxReportChars = 60_000
     static let maxFrames = 60
@@ -22,14 +21,15 @@ enum CrashReporter {
 
     /// 测试时用环境变量 FLIPIC_CRASH_URL 指向本地服务器
     /// 返回的是地址字符串，发请求时才变成 URL。（-Osize 下这里返回 URL 时，调用方拿到过坏掉的对象，自测一跑就崩）
-    static func endpoint(env: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        if let s = env[urlEnvKey], !s.isEmpty { return s }
-        return defaultEndpoint
+    static func endpoint(env: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        guard let address = env[urlEnvKey], let url = URL(string: address),
+              url.scheme == "http" || url.scheme == "https", url.host != nil else { return nil }
+        return address
     }
 
     /// 设置里的开关（默认开）
     static var askEnabled: Bool {
-        get { enabled(in: UserDefaults.standard, key: enabledKey) }
+        get { endpoint() != nil && enabled(in: UserDefaults.standard, key: enabledKey) }
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
@@ -412,9 +412,9 @@ enum CrashReporter {
     @discardableResult
     static func launchCheck(env: [String: String], args: [String], context: Context,
                             ask: (Pending) -> Answer, sender: Sender, completion: ((Bool) -> Void)? = nil) -> Pending? {
-        guard !disabledByEnvironment(env: env, args: args) else { return nil }
-        return process(context, lang: Bundle.main.preferredLocalizations.first ?? "", variant: FeedbackWindowController.variant,
-                       url: endpoint(env: env), ask: ask, sender: sender, completion: completion)
+        guard !disabledByEnvironment(env: env, args: args), let address = endpoint(env: env) else { return nil }
+        return process(context, lang: AppLanguage.identifier ?? "", variant: FeedbackWindowController.variant,
+                       url: address, ask: ask, sender: sender, completion: completion)
     }
 }
 

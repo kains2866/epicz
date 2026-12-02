@@ -1,0 +1,472 @@
+import Darwin
+import Foundation
+import ImageIO
+import Vision
+
+@MainActor
+public final class EpiczPhotoSearch {
+    public enum Mode: Equatable, Sendable {
+        case all, content, text
+
+        fileprivate var includesContent: Bool { self != .text }
+        fileprivate var includesText: Bool { self != .content }
+    }
+
+    public struct Analysis: Sendable {
+        public let categories: [String]?
+        public let text: String?
+
+        public init(categories: [String]? = nil, text: String? = nil) {
+            self.categories = categories
+            self.text = text
+        }
+    }
+
+    public enum Event: Sendable {
+        case progress(url: URL, isMatch: Bool, processed: Int, total: Int)
+        case finished
+    }
+
+    public typealias Analyzer = @Sendable (URL, Mode) async throws -> Analysis
+    public typealias Update = @MainActor (UUID, Event) -> Void
+
+    private let cache: PhotoSearchCache
+    private let analyzer: Analyzer
+    private let workerCount: Int
+    private let permits: PhotoSearchPermits
+    private var active: Task<Void, Never>?
+
+    public init(
+        labelsURL: URL? = Bundle.main.url(forResource: "ContentLabels", withExtension: "json"),
+        maxConcurrentImages: Int = 2,
+        analyzer: Analyzer? = nil
+    ) {
+        cache = PhotoSearchCache(labelsURL: labelsURL)
+        workerCount = max(1, maxConcurrentImages)
+        permits = PhotoSearchPermits(limit: max(1, maxConcurrentImages))
+        self.analyzer = analyzer ?? { url, mode in try await PhotoSearchVision.analyze(url, mode: mode) }
+    }
+
+    deinit { active?.cancel() }
+
+    @discardableResult
+    public func search(
+        query: String, mode: Mode, urls: [URL], requestID: UUID = UUID(), onUpdate: @escaping Update
+    ) -> UUID {
+        active?.cancel()
+        active = Task(priority: .utility) { [cache, analyzer, workerCount, permits] in
+            guard !Task.isCancelled else { return }
+
+            let query = await PhotoSearchQuery(raw: query, mode: mode, cache: cache)
+            guard !Task.isCancelled else { return }
+            if !query.isEmpty {
+                let scope = Set(urls.filter(\.isFileURL).map { $0.deletingLastPathComponent().standardizedFileURL })
+                await cache.prepare(scope: scope)
+                guard !Task.isCancelled else { return }
+                await withTaskGroup(of: PhotoSearchMatch?.self) { group in
+                    func submit(_ url: URL) {
+                        _ = group.addTaskUnlessCancelled {
+                            await PhotoSearchWorker.match(
+                                url, query: query, scope: scope, cache: cache, permits: permits, analyzer: analyzer
+                            )
+                        }
+                    }
+
+                    for url in urls.prefix(workerCount) { submit(url) }
+                    var remaining = urls.dropFirst(workerCount).makeIterator()
+                    var processed = 0
+                    while let result = await group.next() {
+                        guard !Task.isCancelled else { break }
+                        if let result {
+                            processed += 1
+                            onUpdate(requestID, .progress(
+                                url: result.url, isMatch: result.isMatch, processed: processed, total: urls.count
+                            ))
+                        }
+                        if let next = remaining.next() { submit(next) }
+                    }
+                }
+            }
+
+            if !Task.isCancelled { onUpdate(requestID, .finished) }
+        }
+        return requestID
+    }
+
+    public func cancel() { active?.cancel() }
+}
+
+private struct PhotoSearchAliases: Decodable, Sendable {
+    let en: [String]?
+    let hans: [String]?
+    let hant: [String]?
+}
+
+private struct PhotoSearchQuery: Sendable {
+    let mode: EpiczPhotoSearch.Mode
+    let isEmpty: Bool
+    private let contentQuery: String
+    private let textQuery: String
+    private let hasHanCharacters: Bool
+    private let labels: [String: PhotoSearchAliases]
+
+    init(raw: String, mode: EpiczPhotoSearch.Mode, cache: PhotoSearchCache) async {
+        self.mode = mode
+        isEmpty = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        contentQuery = mode.includesContent ? Self.contentTerm(raw) : ""
+        textQuery = mode.includesText ? Self.normalizedText(raw) : ""
+        hasHanCharacters = contentQuery.unicodeScalars.contains { $0.properties.isIdeographic }
+        labels = mode.includesContent && !contentQuery.isEmpty ? await cache.labels() : [:]
+    }
+
+    func matches(_ analysis: EpiczPhotoSearch.Analysis) -> Bool {
+        if !contentQuery.isEmpty, analysis.categories?.contains(where: matchesCategory) == true { return true }
+        return !textQuery.isEmpty && analysis.text?.contains(textQuery) == true
+    }
+
+    private func matchesCategory(_ identifier: String) -> Bool {
+        let aliases = labels[identifier]
+        let terms = [identifier] + (aliases?.en ?? []) + (aliases?.hans ?? []) + (aliases?.hant ?? [])
+        return terms.contains { term in
+            let normalized = Self.contentTerm(term)
+            if hasHanCharacters { return normalized.contains(contentQuery) }
+            return " \(normalized) ".contains(" \(contentQuery) ")
+        }
+    }
+
+    private static let locale = Locale(identifier: "en_US_POSIX")
+    private static let toSimplified = StringTransform("Traditional-Simplified")
+
+    private static func fold(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .widthInsensitive], locale: locale)
+    }
+
+    private static func contentTerm(_ value: String) -> String {
+        fold(value).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    static func normalizedText(_ value: String) -> String {
+        let simplified = value.applyingTransform(toSimplified, reverse: false) ?? value
+        let parts = fold(simplified).split(whereSeparator: \.isWhitespace)
+        return parts.reduce(into: "") { result, part in
+            if let last = result.unicodeScalars.last, let first = part.unicodeScalars.first,
+               !(last.properties.isIdeographic && first.properties.isIdeographic) {
+                result.append(" ")
+            }
+            result.append(contentsOf: part)
+        }
+    }
+}
+
+private actor PhotoSearchPermits {
+    private let limit: Int
+    private var active = 0
+    private var waiters: [(UUID, CheckedContinuation<Bool, Never>)] = []
+
+    init(limit: Int) { self.limit = limit }
+
+    func acquire() async -> Bool {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            guard !Task.isCancelled else { return false }
+            if active < limit {
+                active += 1
+                return true
+            }
+            return await withCheckedContinuation { continuation in
+                waiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.0 == id }) else { return }
+        waiters.remove(at: index).1.resume(returning: false)
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            active -= 1
+        } else {
+            waiters.removeFirst().1.resume(returning: true)
+        }
+    }
+}
+
+private struct PhotoSearchFileStamp: Equatable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let changedSeconds: Int
+    let changedNanoseconds: Int
+
+    init?(url: URL) {
+        var info = stat()
+        let status = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return Int32(-1) }
+            return fstatat(AT_FDCWD, path, &info, 0)
+        }
+        guard status == 0 else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        size = info.st_size
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanoseconds = info.st_mtimespec.tv_nsec
+        changedSeconds = info.st_ctimespec.tv_sec
+        changedNanoseconds = info.st_ctimespec.tv_nsec
+    }
+}
+
+private actor PhotoSearchCache {
+    private struct LabelsFile: Decodable { let labels: [String: PhotoSearchAliases] }
+
+    private struct Entry {
+        let stamp: PhotoSearchFileStamp
+        let analysis: EpiczPhotoSearch.Analysis
+        let cost: Int
+    }
+
+    private let labelsURL: URL?
+    private var loadedLabels: [String: PhotoSearchAliases]?
+    private var scope: Set<URL> = []
+    private var files: [URL: Entry] = [:]
+    private var totalCost = 0
+    private let countLimit = 2048
+    private let costLimit = 16 * 1024 * 1024
+
+    init(labelsURL: URL?) {
+        self.labelsURL = labelsURL
+    }
+
+    func prepare(scope: Set<URL>) {
+        guard self.scope != scope else { return }
+        self.scope = scope
+        files.removeAll()
+        totalCost = 0
+    }
+
+    func labels() -> [String: PhotoSearchAliases] {
+        if let loadedLabels { return loadedLabels }
+        let decoded: LabelsFile? = labelsURL.flatMap { url in
+            guard url.isFileURL, let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(LabelsFile.self, from: data)
+        }
+        let labels = decoded?.labels ?? [:]
+        loadedLabels = labels
+        return labels
+    }
+
+    func analysis(for url: URL, stamp: PhotoSearchFileStamp, scope: Set<URL>) -> EpiczPhotoSearch.Analysis? {
+        guard self.scope == scope, let entry = files[url] else { return nil }
+        guard entry.stamp == stamp else {
+            files.removeValue(forKey: url)
+            totalCost -= entry.cost
+            return nil
+        }
+        return entry.analysis
+    }
+
+    func remember(
+        _ analysis: EpiczPhotoSearch.Analysis, for url: URL, stamp: PhotoSearchFileStamp, scope: Set<URL>
+    ) {
+        guard self.scope == scope else { return }
+        let old = files[url]
+        let categoryCost = analysis.categories?.reduce(0) { $0 + 2 * $1.utf8.count + 32 } ?? 0
+        let cost = categoryCost + 2 * (analysis.text?.utf8.count ?? 0) + 2 * url.absoluteString.utf8.count + 256
+        let previousCost = old?.cost ?? 0
+        guard (old != nil || files.count < countLimit), cost <= costLimit - (totalCost - previousCost) else {
+            return
+        }
+        files[url] = Entry(stamp: stamp, analysis: analysis, cost: cost)
+        totalCost = totalCost - previousCost + cost
+    }
+}
+
+private struct PhotoSearchMatch: Sendable {
+    let url: URL
+    let isMatch: Bool
+}
+
+private enum PhotoSearchWorker {
+    static func match(
+        _ url: URL, query: PhotoSearchQuery, scope: Set<URL>, cache: PhotoSearchCache,
+        permits: PhotoSearchPermits, analyzer: EpiczPhotoSearch.Analyzer
+    ) async -> PhotoSearchMatch? {
+        guard !Task.isCancelled else { return nil }
+        guard url.isFileURL else { return PhotoSearchMatch(url: url, isMatch: false) }
+
+        let stamp = PhotoSearchFileStamp(url: url)
+        var analysis = EpiczPhotoSearch.Analysis()
+        if let stamp, let cached = await cache.analysis(for: url, stamp: stamp, scope: scope) { analysis = cached }
+        guard !Task.isCancelled else { return nil }
+
+        let needsContent = query.mode.includesContent && analysis.categories == nil
+        let needsText = query.mode.includesText && analysis.text == nil
+        if needsContent || needsText {
+            let mode: EpiczPhotoSearch.Mode = needsContent && needsText ? .all : (needsContent ? .content : .text)
+            guard await permits.acquire() else { return nil }
+            let fresh: EpiczPhotoSearch.Analysis?
+            if Task.isCancelled {
+                fresh = nil
+            } else {
+                fresh = try? await analyzer(url, mode)
+            }
+            await permits.release()
+            if let fresh {
+                guard !Task.isCancelled else { return nil }
+                analysis = .init(
+                    categories: fresh.categories ?? analysis.categories,
+                    text: fresh.text.map(PhotoSearchQuery.normalizedText) ?? analysis.text
+                )
+            }
+        }
+
+        guard !Task.isCancelled else { return nil }
+        if let stamp {
+            guard PhotoSearchFileStamp(url: url) == stamp else { return PhotoSearchMatch(url: url, isMatch: false) }
+            if needsContent || needsText, analysis.categories != nil || analysis.text != nil {
+                await cache.remember(analysis, for: url, stamp: stamp, scope: scope)
+            }
+        }
+        return PhotoSearchMatch(url: url, isMatch: query.matches(analysis))
+    }
+}
+
+enum PhotoSearchOCRLanguages {
+    static func resolve(preferred: [String], supported: [String]) -> [String] {
+        let candidates = supported.map { (tag: $0, language: Locale.Language(identifier: $0)) }
+        let matches = preferred.compactMap { tag -> String? in
+            if supported.contains(tag) { return tag }
+            let preference = Locale.Language(identifier: tag)
+            guard let code = preference.languageCode else { return nil }
+            let sameLanguage = candidates.filter { $0.language.languageCode == code }
+            let sameScript = sameLanguage.filter { $0.language.script == preference.script }
+            return sameScript.first { $0.language.region == preference.region }?.tag
+                ?? sameScript.first?.tag
+                ?? sameLanguage.first?.tag
+        }
+        let defaults = ["en-US", "zh-Hans", "zh-Hant"].filter(supported.contains)
+        return (matches + defaults).reduce(into: [String]()) { languages, language in
+            if !languages.contains(language) { languages.append(language) }
+        }
+    }
+}
+
+private final class PhotoSearchVision: @unchecked Sendable {
+    private static let workQueue = DispatchQueue(
+        label: "epicz.photo-search.vision", qos: .utility, attributes: .concurrent, autoreleaseFrequency: .workItem
+    )
+    private static let maxThumbnailPixels = 2048
+    private static let minimumCategoryConfidence: VNConfidence = 0.10
+    private static let textLanguages: [String] = {
+        let request = VNRecognizeTextRequest()
+        request.revision = VNRecognizeTextRequestRevision3
+        request.recognitionLevel = .accurate
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        return PhotoSearchOCRLanguages.resolve(preferred: Locale.preferredLanguages, supported: supported)
+    }()
+
+    private let classification: VNClassifyImageRequest?
+    private let recognition: VNRecognizeTextRequest?
+    private let cancellationLock = NSLock()
+    private var isCancelled = false
+
+    private init(mode: EpiczPhotoSearch.Mode) {
+        if mode.includesContent {
+            let request = VNClassifyImageRequest()
+            if #available(macOS 14, *) {
+                request.revision = VNClassifyImageRequestRevision2
+            } else {
+                request.revision = VNClassifyImageRequestRevision1
+            }
+            classification = request
+        } else {
+            classification = nil
+        }
+
+        if mode.includesText {
+            let request = VNRecognizeTextRequest()
+            request.revision = VNRecognizeTextRequestRevision3
+            request.recognitionLevel = .accurate
+            request.automaticallyDetectsLanguage = true
+            if !Self.textLanguages.isEmpty { request.recognitionLanguages = Self.textLanguages }
+            if #available(macOS 14, *), let stages = try? request.supportedComputeStageDevices {
+                for (stage, devices) in stages {
+                    if let cpu = devices.first(where: { device in
+                        if case .cpu = device { return true }
+                        return false
+                    }) {
+                        request.setComputeDevice(cpu, for: stage)
+                    }
+                }
+            } else {
+                request.usesCPUOnly = true
+            }
+            recognition = request
+        } else {
+            recognition = nil
+        }
+    }
+
+    static func analyze(_ url: URL, mode: EpiczPhotoSearch.Mode) async throws -> EpiczPhotoSearch.Analysis {
+        try Task.checkCancellation()
+        let requests = PhotoSearchVision(mode: mode)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                workQueue.async {
+                    continuation.resume(with: Result { try requests.perform(on: url) })
+                }
+            }
+        } onCancel: {
+            requests.cancel()
+        }
+    }
+
+    private func cancel() {
+        cancellationLock.withLock { isCancelled = true }
+        Self.workQueue.async { [self] in
+            classification?.cancel()
+            recognition?.cancel()
+        }
+    }
+
+    private func checkCancellation() throws {
+        if cancellationLock.withLock({ isCancelled }) { throw CancellationError() }
+    }
+
+    private func perform(on url: URL) throws -> EpiczPhotoSearch.Analysis {
+        try checkCancellation()
+        guard let image = Self.thumbnail(at: url) else { return .init() }
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up)
+
+        try checkCancellation()
+        let categories: [String]? = classification.flatMap { request in
+            guard (try? handler.perform([request])) != nil else { return nil }
+            return (request.results ?? []).filter { $0.confidence >= Self.minimumCategoryConfidence }.map(\.identifier)
+        }
+
+        try checkCancellation()
+        let text: String? = recognition.flatMap { request in
+            guard (try? handler.perform([request])) != nil else { return nil }
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        }
+
+        try checkCancellation()
+        return .init(categories: categories, text: text)
+    }
+
+    private static func thumbnail(at url: URL) -> CGImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        let thumbnailOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxThumbnailPixels
+        ] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions)
+    }
+}

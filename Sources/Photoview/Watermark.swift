@@ -262,7 +262,7 @@ final class WatermarkStore {
     static var defaultDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Flipic", isDirectory: true)
+        return base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
             .appendingPathComponent("Watermarks", isDirectory: true)
     }
 
