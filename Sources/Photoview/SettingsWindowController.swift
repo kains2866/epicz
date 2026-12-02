@@ -664,6 +664,7 @@ func spacerRow(_ v: NSView) -> [NSView] { [NSGridCell.emptyContentView, v] }
 // MARK: - 通用
 
 private final class GeneralSettingsPane: NSViewController, SettingsPane {
+    private let languagePopup = NSPopUpButton()
     private let sortPopup = NSPopUpButton()
     private let descending = NSButton(checkboxWithTitle: L10n.t("sort.descending", "倒序"), target: nil, action: nil)
     private let newWindow = NSButton(checkboxWithTitle: L10n.t("set.newWindowCheck", "在新窗口里打开，可以同时开几个"), target: nil, action: nil)
@@ -681,6 +682,20 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private lazy var makeDefault = pillButton(L10n.t("set.makeDefault", "设为默认看图软件"), self, #selector(makeDefaultViewer))
 
     override func loadView() {
+        let languageLabel = label(L10n.t("set.language", "语言："))
+        languagePopup.identifier = NSUserInterfaceItemIdentifier("app-language")
+        languagePopup.setAccessibilityLabel(languageLabel.stringValue)
+        languagePopup.addItem(withTitle: L10n.t("set.language.system", "跟随系统"))
+        let languages = AppLanguage.available.map { identifier in
+            (identifier: identifier, title: Locale(identifier: identifier).localizedString(forIdentifier: identifier) ?? identifier)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        for language in languages {
+            languagePopup.addItem(withTitle: language.title)
+            languagePopup.lastItem?.representedObject = language.identifier
+        }
+        languagePopup.target = self
+        languagePopup.action = #selector(languageChanged)
+
         sortPopup.addItem(withTitle: L10n.t("sort.finder", "跟随访达")); sortPopup.lastItem?.tag = -1
         let sep = NSMenuItem.separator(); sep.tag = -2   // 分隔线默认 tag 0，会和「文件名」撞
         sortPopup.menu?.addItem(sep)
@@ -739,6 +754,10 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         ])
         // 行号：0 默认看图 1 说明 2 打开照片 3 贴合 4 说明 5 排序 6 说明 7 后期软件 8 说明 9 外观 10 说明 11 后台 12 更新 13 说明 14 崩溃报告 15 说明
         for r in [1, 4, 6, 8, 10, 13, 15] { g.row(at: r).topPadding = -4 }
+        let restartNote = note(L10n.t("set.language.restart", "更改语言后，退出并重新打开应用即可生效。"))
+        restartNote.identifier = NSUserInterfaceItemIdentifier("app-language-restart")
+        g.insertRow(at: 0, with: [languageLabel, languagePopup])
+        g.insertRow(at: 1, with: spacerRow(restartNote)).topPadding = -4
         view = host(g)
         reload()
         NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerChanged),
@@ -749,7 +768,13 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         Theme.mode = Theme.Mode(rawValue: themePopup.selectedTag()) ?? .dark
     }
 
+    @objc private func languageChanged() {
+        AppLanguage.select(languagePopup.selectedItem?.representedObject as? String)
+    }
+
     func reload() {
+        let language = AppLanguage.selection
+        languagePopup.select(languagePopup.itemArray.first { $0.representedObject as? String == language })
         let follows = FolderModel.followsFinder
         sortPopup.selectItem(withTag: follows ? -1 : UserDefaults.standard.integer(forKey: "sortKey"))
         descending.state = UserDefaults.standard.bool(forKey: "sortReversed") ? .on : .off

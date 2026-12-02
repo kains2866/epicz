@@ -502,6 +502,9 @@ Return  현재 이미지 이름 변경
 "pro.pairs" = "같은 이름 파일:";
 "pro.trashGo" = "휴지통으로 이동";
 "set.appearance" = "화면 모드:";
+"set.language" = "언어:";
+"set.language.system" = "시스템 기본값";
+"set.language.restart" = "언어 변경을 적용하려면 앱을 종료한 후 다시 여세요.";
 "set.theme.dark" = "다크";
 "set.theme.light" = "라이트";
 "set.theme.system" = "시스템 설정 따르기";

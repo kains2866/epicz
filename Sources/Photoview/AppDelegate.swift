@@ -127,6 +127,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in exit(await viewer.runRawPairTest(in: root, app: self)) }
             return
         }
+        if let test = CommandLine.arguments.firstIndex(of: "--languagetest") {
+            guard QuietTest.on, Bundle.main.bundleIdentifier?.hasPrefix("io.github.kains2866.epicz.language-test.") == true,
+                  test + 1 < CommandLine.arguments.count else { exit(2) }
+            Theme.apply()
+            buildMenu()
+            LanguageSelfTest.run(Array(CommandLine.arguments.dropFirst(test + 1)))
+        }
         if CommandLine.arguments.contains("--watermarktest"),
            Bundle.main.bundleIdentifier != WatermarkSelfTest.bundleIdentifier {
             WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")

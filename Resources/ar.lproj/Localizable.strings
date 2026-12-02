@@ -502,6 +502,9 @@ Return  إعادة تسمية الصورة الحالية
 "pro.pairs" = "الملفات بالاسم نفسه:";
 "pro.trashGo" = "نقل إلى سلة المهملات";
 "set.appearance" = "المظهر:";
+"set.language" = "اللغة:";
+"set.language.system" = "لغة النظام";
+"set.language.restart" = "قم بإنهاء التطبيق ثم افتحه مجددًا لتطبيق تغيير اللغة.";
 "set.theme.dark" = "داكن";
 "set.theme.light" = "فاتح";
 "set.theme.system" = "مثل النظام";

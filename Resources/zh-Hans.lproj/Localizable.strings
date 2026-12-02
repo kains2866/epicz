@@ -514,6 +514,9 @@ Esc  先关掉右上角的照片信息
 "pro.pairs" = "同名文件：";
 "pro.trashGo" = "移到废纸篓";
 "set.appearance" = "外观：";
+"set.language" = "语言：";
+"set.language.system" = "跟随系统";
+"set.language.restart" = "更改语言后，退出并重新打开应用即可生效。";
 "set.theme.dark" = "深色";
 "set.theme.light" = "浅色";
 "set.theme.system" = "跟随系统";

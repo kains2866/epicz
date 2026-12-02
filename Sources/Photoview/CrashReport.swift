@@ -413,7 +413,7 @@ enum CrashReporter {
     static func launchCheck(env: [String: String], args: [String], context: Context,
                             ask: (Pending) -> Answer, sender: Sender, completion: ((Bool) -> Void)? = nil) -> Pending? {
         guard !disabledByEnvironment(env: env, args: args), let address = endpoint(env: env) else { return nil }
-        return process(context, lang: Bundle.main.preferredLocalizations.first ?? "", variant: FeedbackWindowController.variant,
+        return process(context, lang: AppLanguage.identifier ?? "", variant: FeedbackWindowController.variant,
                        url: address, ask: ask, sender: sender, completion: completion)
     }
 }

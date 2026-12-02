@@ -502,6 +502,9 @@ Return  表示中の画像を名称変更
 "pro.pairs" = "同名ファイル：";
 "pro.trashGo" = "ゴミ箱に入れる";
 "set.appearance" = "外観：";
+"set.language" = "言語：";
+"set.language.system" = "システム設定に従う";
+"set.language.restart" = "言語の変更は、アプリを終了して開き直すと反映されます。";
 "set.theme.dark" = "ダーク";
 "set.theme.light" = "ライト";
 "set.theme.system" = "システムに合わせる";
