@@ -1462,3 +1462,8 @@ Return  현재 이미지 이름 변경
 "dp.never" = "다시 묻지 않기";
 "dp.close" = "닫기";
 "dp.done" = "이제 사진을 더블 클릭하면 Flipic으로 열립니다";
+
+/* RAW file safety */
+"rawFiles.linked" = "작업을 중단했습니다. 이름이 같은 RAW, 사진 또는 XMP 파일이 분리될 수 있습니다.";
+"rawFiles.unverified" = "파일이나 사이드카를 확인할 수 없습니다. 폴더를 새로 고친 뒤 다시 시도하세요.";
+"rawFiles.restoreCollision" = "원래 위치에 파일이 있습니다. 충돌하는 파일을 옮긴 뒤 다시 시도하세요.";

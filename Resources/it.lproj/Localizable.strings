@@ -1462,3 +1462,8 @@ Trascina una cartella o un'immagine per aprire";
 "dp.never" = "Non chiedere più";
 "dp.close" = "Chiudi";
 "dp.done" = "Ora le foto si aprono in Flipic con un doppio clic";
+
+/* RAW file safety */
+"rawFiles.linked" = "Operazione bloccata. I file RAW, le foto o i file XMP con lo stesso nome potrebbero essere separati.";
+"rawFiles.unverified" = "Impossibile verificare i file o i relativi file associati. Aggiorna la cartella e riprova.";
+"rawFiles.restoreCollision" = "La posizione originale è occupata. Sposta il file in conflitto e riprova.";

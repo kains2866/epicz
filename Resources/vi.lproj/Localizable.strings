@@ -1462,3 +1462,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "dp.never" = "Không hỏi lại";
 "dp.close" = "Đóng";
 "dp.done" = "Từ giờ bấm đúp vào ảnh sẽ mở bằng Flipic";
+
+/* RAW file safety */
+"rawFiles.linked" = "Thao tác bị chặn vì tệp RAW, ảnh hoặc tệp XMP cùng tên có thể bị tách rời.";
+"rawFiles.unverified" = "Không thể xác minh tệp hoặc tệp đi kèm. Hãy làm mới thư mục rồi thử lại.";
+"rawFiles.restoreCollision" = "Vị trí ban đầu đã có tệp. Hãy di chuyển tệp bị trùng rồi thử lại.";

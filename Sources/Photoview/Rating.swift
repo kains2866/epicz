@@ -5,11 +5,11 @@ import ImageIO
 /// JPEG / HEIC / PNG / TIFF / DNG 写进文件本身，只改元数据不重新编码；
 /// 索尼、佳能、尼康这些专有 RAW 写在同名 .xmp 旁车文件里（Adobe 的惯例），不碰原始文件
 enum Rating {
-    private static let embeddable: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "dng"]
+    private static let embeddable = RawFileSafety.jpegAliases.union(["heic", "heif", "png", "tif", "tiff", "dng"])
 
     /// 目录里已有 .xmp 旁车文件的无扩展名小写键集合：用于零 I/O 跳过不存在的 .xmp 探测
     static func sidecarStem(for url: URL) -> String {
-        url.deletingPathExtension().lastPathComponent.lowercased()
+        RawFileSafety.stem(url)
     }
 
     /// 测试用：统计因为没有提供 hasSidecar 或 hasSidecar == true 实际尝试读磁盘 .xmp 的次数
@@ -67,26 +67,35 @@ enum Rating {
 
     /// 写入评分；成功返回 true。同名 RAW + JPG 由调用方各写一次
     @discardableResult
-    static func write(_ rating: Int, to url: URL) -> Bool {
+    static func write(_ rating: Int, to url: URL, sidecar: URL? = nil,
+                      updateExistingSidecar: Bool = true, allowsSidecar: Bool = true,
+                      inventory: RawFileSafety.Directory? = nil) -> Bool {
         let r = clamp(rating)
         let ext = url.pathExtension.lowercased()
+        let resolvedSide = {
+            guard allowsSidecar else { return nil as URL? }
+            let files = inventory ?? RawFileSafety.Directory(at: url.deletingLastPathComponent())
+            let resolved = files?.sidecar(for: url)
+            if let sidecar, let resolved, sidecar.lastPathComponent != resolved.lastPathComponent { return nil }
+            return resolved
+        }
         if embeddable.contains(ext), writeEmbedded(r, to: url) {
             FolderWatcher.noteOwnWrite(url)
-            // 之前写过旁车文件的，清掉免得两处不一致
-            let side = sidecarURL(for: url)
-            if FileManager.default.fileExists(atPath: side.path), readSidecar(side) != nil, !hasOtherSidecarOwner(side, except: url) {
-                _ = writeSidecar(r, to: side)
+            if updateExistingSidecar, let side = resolvedSide(), FileManager.default.fileExists(atPath: side.path),
+               readSidecar(side) != nil {
+                return writeSidecar(r, to: side)
             }
             return true
         }
-        return writeSidecar(r, to: sidecarURL(for: url))
+        guard let side = resolvedSide() else { return false }
+        return writeSidecar(r, to: side)
     }
 
     /// 一次读出星级和 XMP 颜色标签（同一次打开文件/旁车，不额外多读盘；hasSidecar == false 时彻底跳过不存在 .xmp 的目录探测）
-    static func readBoth(_ url: URL, hasSidecar: Bool? = nil) -> (rating: Int, label: TagColor?) {
+    static func readBoth(_ url: URL, hasSidecar: Bool? = nil, sidecar: URL? = nil) -> (rating: Int, label: TagColor?) {
         let ext = url.pathExtension.lowercased()
         let preferSidecar = !embeddable.contains(ext) || (CleanupUnit.isRaw(url) && ext != "dng")
-        let side = sidecarURL(for: url)
+        let side = sidecar ?? sidecarURL(for: url)
         var r: Int?
         var lbl: TagColor?
         var sideRead = hasSidecar == false
@@ -94,9 +103,9 @@ enum Rating {
             guard !sideRead else { return }
             sideRead = true
             statLock.lock(); debugSidecarReads += 1; statLock.unlock()
-            if let text = try? String(contentsOf: side, encoding: .utf8) {
-                if r == nil { r = parseSidecarRating(text) }
-                if lbl == nil { lbl = parseSidecarLabel(text) }
+            if let packet = readSidecarPacket(side) {
+                if r == nil { r = packet.value(for: "Rating").flatMap(Int.init).map(clamp) }
+                if lbl == nil { lbl = packet.value(for: "Label").flatMap(TagColor.fromXMP) }
             }
         }
         if preferSidecar { loadSidecar() }
@@ -123,16 +132,16 @@ enum Rating {
     @discardableResult
     static func writeLabel(_ color: TagColor?, to url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
+        let side = RawFileSafety.Directory(at: url.deletingLastPathComponent())?.sidecar(for: url)
         if embeddable.contains(ext), writeEmbeddedLabel(color, to: url) {
             FolderWatcher.noteOwnWrite(url)
-            let side = sidecarURL(for: url)
-            if FileManager.default.fileExists(atPath: side.path), !hasOtherSidecarOwner(side, except: url) {
-                _ = writeSidecarLabel(color, to: side)
+            if let side, FileManager.default.fileExists(atPath: side.path) {
+                return writeSidecarLabel(color, to: side)
             }
             return true
         }
-        let ok = writeSidecarLabel(color, to: sidecarURL(for: url))
-        return ok
+        guard let side else { return false }
+        return writeSidecarLabel(color, to: side)
     }
 
     private static func clamp(_ v: Int) -> Int { min(max(v, 0), 5) }
@@ -233,114 +242,58 @@ enum Rating {
         url.deletingPathExtension().appendingPathExtension("xmp")
     }
 
-    /// 同名 JPG 写进了文件本身时，旁车文件可能是 RAW 的，不能动
-    private static func hasOtherSidecarOwner(_ side: URL, except url: URL) -> Bool {
-        let base = side.deletingPathExtension()
-        return CleanupUnit.rawExtensions.contains { ext in
-            [ext, ext.uppercased()].contains { e in
-                let candidate = base.appendingPathExtension(e)
-                return candidate != url && FileManager.default.fileExists(atPath: candidate.path)
-            }
-        }
-    }
-
     private static func readSidecar(_ side: URL) -> Int? {
-        guard let text = try? String(contentsOf: side, encoding: .utf8) else { return nil }
-        return parseSidecarRating(text)
+        readSidecarPacket(side)?.value(for: "Rating").flatMap(Int.init).map(clamp)
     }
 
-    private static func parseSidecarRating(_ text: String) -> Int? {
-        for pattern in [#"xmp:Rating\s*=\s*"(-?\d)""#, #"<xmp:Rating>\s*(-?\d)\s*</xmp:Rating>"#] {
-            if let re = try? NSRegularExpression(pattern: pattern),
-               let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-               let r = Range(m.range(at: 1), in: text) {
-                return clamp(Int(text[r]) ?? 0)
-            }
-        }
-        return nil
-    }
-
-    private static func parseSidecarLabel(_ text: String) -> TagColor? {
-        for pattern in [#"xmp:Label\s*=\s*"([^"]*)""#, #"<xmp:Label>\s*([^<]*)\s*</xmp:Label>"#] {
-            if let re = try? NSRegularExpression(pattern: pattern),
-               let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-               let r = Range(m.range(at: 1), in: text) {
-                return TagColor.fromXMP(String(text[r]))
-            }
-        }
-        return nil
+    private static func readSidecarPacket(_ side: URL) -> XMPSidecarPacket? {
+        guard let data = try? Data(contentsOf: side) else { return nil }
+        let utf16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        guard let text = String(data: data, encoding: utf16 ? .utf16 : .utf8) else { return nil }
+        return XMPSidecarPacket(data: data, text: text)
     }
 
     /// 已有旁车文件（Lightroom 等写的）只改评分这一项，其余内容原样保留
     private static func writeSidecar(_ rating: Int, to side: URL) -> Bool {
-        var text: String
-        if let existing = try? String(contentsOf: side, encoding: .utf8) {
-            text = existing
-            let replaced = replace(in: text, #"xmp:Rating\s*=\s*"-?\d""#, "xmp:Rating=\"\(rating)\"")
-                ?? replace(in: text, #"<xmp:Rating>\s*-?\d\s*</xmp:Rating>"#, "<xmp:Rating>\(rating)</xmp:Rating>")
-            if let replaced {
-                text = replaced
-            } else if let r = text.range(of: "<rdf:Description") {
-                // 没有评分字段：加到第一个 rdf:Description 上，并补上 xmp 命名空间
-                var attrs = " xmp:Rating=\"\(rating)\""
-                if !text.contains("xmlns:xmp=") { attrs = " xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"" + attrs }
-                text.insert(contentsOf: attrs, at: r.upperBound)
-            } else {
-                text = minimalXMP("xmp:Rating=\"\(rating)\"")
-            }
-        } else {
-            if rating == 0 { return true }   // 没评过分也不用新建文件
-            text = minimalXMP("xmp:Rating=\"\(rating)\"")
-        }
-        do {
-            try text.write(to: side, atomically: true, encoding: .utf8)
-            return true
-        } catch {
-            return false
-        }
+        updateSidecar(side, field: "Rating", value: String(rating), create: rating != 0)
     }
 
     /// 已有旁车文件只改 xmp:Label 这一项，xmp:Rating 和 Lightroom 的其他字段原样保留
     private static func writeSidecarLabel(_ color: TagColor?, to side: URL) -> Bool {
-        var text: String
-        if let existing = try? String(contentsOf: side, encoding: .utf8) {
-            text = existing
-            if let color {
-                let val = color.xmpLabel
-                let replaced = replace(in: text, #"xmp:Label\s*=\s*"[^"]*""#, "xmp:Label=\"\(val)\"")
-                    ?? replace(in: text, #"<xmp:Label>[^<]*</xmp:Label>"#, "<xmp:Label>\(val)</xmp:Label>")
-                if let replaced {
-                    text = replaced
-                } else if let r = text.range(of: "<rdf:Description") {
-                    var attrs = " xmp:Label=\"\(val)\""
-                    if !text.contains("xmlns:xmp=") { attrs = " xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"" + attrs }
-                    text.insert(contentsOf: attrs, at: r.upperBound)
-                } else {
-                    text = minimalXMP("xmp:Label=\"\(val)\"")
-                }
-            } else {
-                var cleaned = replace(in: text, #"\s*xmp:Label\s*=\s*"[^"]*""#, "") ?? text
-                cleaned = replace(in: cleaned, #"\s*<xmp:Label>[^<]*</xmp:Label>"#, "") ?? cleaned
-                if cleaned == text { return true }
-                text = cleaned
-            }
-        } else {
-            guard let color else { return true }
-            text = minimalXMP("xmp:Label=\"\(color.xmpLabel)\"")
-        }
+        updateSidecar(side, field: "Label", value: color?.xmpLabel, create: color != nil)
+    }
+
+    private static let sidecarWriteLock = NSLock()
+
+    private static func updateSidecar(_ side: URL, field: String, value: String?, create: Bool) -> Bool {
+        sidecarWriteLock.lock()
+        defer { sidecarWriteLock.unlock() }
+        let identity = RawFileSafety.FileIdentity(at: side)
+        let original: Data
         do {
-            try text.write(to: side, atomically: true, encoding: .utf8)
+            original = try Data(contentsOf: side)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            guard !RawFileSafety.pathExists(side) else { return false }
+            guard create, let value else { return true }
+            let attribute = "xmp:\(field)=\"\(value)\""
+            return (try? Data(minimalXMP(attribute).utf8).write(to: side, options: .withoutOverwriting)) != nil
+        } catch {
+            return false
+        }
+        guard let identity, let text = String(data: original, encoding: .utf8), Data(text.utf8) == original,
+              let packet = XMPSidecarPacket(data: original, text: text),
+              let updated = packet.editing(field, to: value) else { return false }
+        let data = Data(updated.utf8)
+        guard data != original else { return true }
+        guard let verified = XMPSidecarPacket(data: data, text: updated), verified.value(for: field) == value,
+              (try? Data(contentsOf: side)) == original, RawFileSafety.FileIdentity(at: side) == identity
+        else { return false }
+        do {
+            try data.write(to: side, options: .atomic)
             return true
         } catch {
             return false
         }
-    }
-
-    private static func replace(in text: String, _ pattern: String, _ with: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern),
-              re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil else { return nil }
-        return re.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
-                                           withTemplate: NSRegularExpression.escapedTemplate(for: with))
     }
 
     private static func minimalXMP(_ attr: String) -> String {
@@ -352,5 +305,104 @@ enum Rating {
         </x:xmpmeta>
 
         """
+    }
+}
+
+private struct XMPSidecarPacket {
+    private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    private static let xmp = "http://ns.adobe.com/xap/1.0/"
+    private static let markup = try! NSRegularExpression(
+        pattern: #"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(?<name>[^\s!?/>][^\s/>]*)(?:"[^"]*"|'[^']*'|[^"'<>])*>|</[^\s>]+\s*>"#,
+        options: [.dotMatchesLineSeparators])
+    private static let attributes = try! NSRegularExpression(pattern: #"([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+
+    private let text: String
+    private let document: XMLDocument
+    private let elements: [XMLElement]
+    private let descriptions: [XMLElement]
+
+    init?(data: Data, text: String) {
+        guard !text.utf8.contains(0), !text.contains("<!DOCTYPE"),
+              let document = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]),
+              let root = document.rootElement(),
+              let elements = try? document.nodes(forXPath: "//*").compactMap({ $0 as? XMLElement })
+        else { return nil }
+        let rdfRoots = root.uri == Self.rdf && root.localName == "RDF" ? [root]
+            : (root.uri == "adobe:ns:meta/" && root.localName == "xmpmeta"
+               ? (root.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.uri == Self.rdf && $0.localName == "RDF" }
+               : [])
+        guard rdfRoots.count == 1, let rdf = rdfRoots.first else { return nil }
+        self.text = text
+        self.document = document
+        self.elements = elements
+        self.descriptions = (rdf.children ?? []).compactMap { $0 as? XMLElement }
+            .filter { $0.uri == Self.rdf && $0.localName == "Description" }
+    }
+
+    private func properties(_ field: String) -> [XMLNode] {
+        elements.flatMap { [($0 as XMLNode)] + ($0.attributes ?? []) }
+            .filter { $0.localName == field && $0.uri == Self.xmp }
+    }
+
+    private func isSimple(_ property: XMLNode) -> Bool {
+        guard descriptions.contains(where: { $0 === property.parent }) else { return false }
+        if let element = property as? XMLElement {
+            return (element.attributes ?? []).isEmpty && (element.children ?? []).allSatisfy { $0.kind == .text }
+        }
+        return property.kind == .attribute
+    }
+
+    func value(for field: String) -> String? {
+        let matches = properties(field)
+        guard matches.count == 1, let property = matches.first, isSimple(property) else { return nil }
+        return property.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func editing(_ field: String, to value: String?) -> String? {
+        let properties = properties(field)
+        guard properties.count <= 1 else { return nil }
+        if properties.isEmpty && value == nil { return text }
+        let tokens = Self.markup.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        let openings = tokens.indices.filter { tokens[$0].range(withName: "name").location != NSNotFound }
+        guard openings.count == elements.count,
+              zip(openings, elements).allSatisfy({ index, element in
+                  Range(tokens[index].range(withName: "name"), in: text).map { String(text[$0]) } == element.name
+              }) else { return nil }
+        let property = properties.first
+        guard property.map(isSimple) ?? (descriptions.count == 1),
+              let element = (property as? XMLElement) ?? (property?.parent as? XMLElement) ?? descriptions.first,
+              let elementIndex = elements.firstIndex(where: { $0 === element })
+        else { return nil }
+        let tokenIndex = openings[elementIndex]
+        let opening = tokens[tokenIndex]
+        let name = opening.range(withName: "name")
+        var result = text
+        if let property, property.kind == .attribute {
+            let attributes = NSRange(location: NSMaxRange(name), length: NSMaxRange(opening.range) - NSMaxRange(name))
+            guard let token = Self.attributes.matches(in: text, range: attributes).first(where: {
+                Range($0.range(at: 1), in: text).map { String(text[$0]) } == property.name
+            }) else { return nil }
+            let valueRange = token.range(at: 2).location == NSNotFound ? token.range(at: 3) : token.range(at: 2)
+            guard let edit = Range(value == nil ? token.range : valueRange, in: text) else { return nil }
+            result.replaceSubrange(edit, with: value ?? "")
+        } else if let property {
+            guard let openingRange = Range(opening.range, in: text), !text[openingRange].hasSuffix("/>"),
+                  tokens.indices.contains(tokenIndex + 1),
+                  let closing = Range(tokens[tokenIndex + 1].range, in: text),
+                  let propertyName = property.name,
+                  text[closing].hasPrefix("</\(propertyName)"),
+                  text[openingRange.upperBound..<closing.lowerBound].firstIndex(of: "<") == nil
+            else { return nil }
+            let edit = value == nil ? openingRange.lowerBound..<closing.upperBound : openingRange.upperBound..<closing.lowerBound
+            result.replaceSubrange(edit, with: value ?? "")
+        } else if let value, let tagName = Range(name, in: text) {
+            let namespace = element.resolveNamespace(forName: "xmp:\(field)")?.stringValue
+            guard namespace == nil || namespace == Self.xmp else { return nil }
+            let declaration = namespace == nil ? " xmlns:xmp=\"\(Self.xmp)\"" : ""
+            result.insert(contentsOf: "\(declaration) xmp:\(field)=\"\(value)\"", at: tagName.upperBound)
+        } else {
+            return nil
+        }
+        return result
     }
 }

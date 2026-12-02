@@ -69,6 +69,16 @@ enum SortKey: Int, CaseIterable {
 
 /// 文件夹里的图片列表与当前位置
 final class FolderModel {
+    static var mergeRawJPEG: Bool {
+        get { UserDefaults.standard.bool(forKey: "mergeRawJPEG") }
+        set { UserDefaults.standard.set(newValue, forKey: "mergeRawJPEG") }
+    }
+
+    private struct Pair {
+        let jpeg: URL
+        let raw: URL
+    }
+
     private(set) var items: [ImageItem] = []
     private(set) var index: Int = 0
     /// 筛选或有藏起来的文件时存着完整列表，items 只是其中显示的；nil 表示显示全部
@@ -76,13 +86,30 @@ final class FolderModel {
     private(set) var filter: PhotoFilter?
     /// 不单独显示的文件（JPG 和 RAW 合并显示时藏起来的那一张），仍在整个文件夹的列表里
     private(set) var hidden: Set<URL> = []
+    private var pairs: [URL: Pair] = [:]
+    private var knownPairs: [URL: Pair] = [:]
+    private var rawCounts: [String: Int] = [:]
     /// 打开的文件夹；照片全被删光了也还记着，别处再放进来能接着显示
     private(set) var folderURL: URL?
     /// 当前目录里已存在的 .xmp 旁车文件无扩展名小写集合（列目录时顺带收集，0 额外磁盘探测）
     private(set) var xmpStems: Set<String> = []
+    private(set) var xmpFiles: [String: URL] = [:]
+    private var ambiguousXMPStems: Set<String> = []
+    private var listedSidecars: [URL] = []
+    private var literalStems: [String: Set<String>] = [:]
+
+    var knownPhotoFiles: [URL] { allItems.map(\.url) + listedSidecars }
 
     func hasSidecar(for url: URL) -> Bool { xmpStems.contains(Rating.sidecarStem(for: url)) }
     func noteSidecarPresent(for url: URL) { xmpStems.insert(Rating.sidecarStem(for: url)) }
+
+    private func recordSidecars(_ files: [URL]) {
+        listedSidecars = files
+        xmpStems = Set(files.map(Rating.sidecarStem))
+        let groups = Dictionary(grouping: files, by: Rating.sidecarStem)
+        xmpFiles = groups.compactMapValues { $0.count == 1 ? $0.first : nil }
+        ambiguousXMPStems = Set(groups.compactMap { $0.value.count > 1 ? $0.key : nil })
+    }
 
     /// 排序方式与方向，跨启动记住；sortReversed 是在该方式自然方向上反过来。
     /// 跟随访达时用 finderSort，不动记住的那个；指定一种排序方式就不再跟随访达
@@ -129,9 +156,9 @@ final class FolderModel {
     var allItems: [ImageItem] { unfiltered ?? items }
     /// 整个文件夹的张数，不受筛选影响；合并显示的一对算一张
     var totalCount: Int { (unfiltered?.count ?? items.count) - hidden.count }
-    var markedCount: Int { (unfiltered ?? items).filter { $0.marked && !hidden.contains($0.url) }.count }
+    var markedCount: Int { visibleItems(allItems, matching: .marked).count }
     /// 整个文件夹里符合当前筛选条件的张数
-    var matchingCount: Int { filter.map { f in allItems.filter { !hidden.contains($0.url) && f.matches($0) }.count } ?? items.count }
+    var matchingCount: Int { filter.map { visibleItems(allItems, matching: $0).count } ?? items.count }
     /// 还没读过星级的文件
     var urlsMissingRating: [URL] { allItems.filter { $0.rating == nil }.map(\.url) }
 
@@ -186,6 +213,13 @@ final class FolderModel {
     func remove(urls: Set<URL>) {
         let cur = current?.url
         let oldIndex = index
+        if Self.mergeRawJPEG {
+            let survivor = cur.flatMap { urls.contains($0) ? pairPartner(of: $0) : $0 }
+                .flatMap { urls.contains($0) ? nil : $0 }
+            rebuildPairs(allItems.filter { !urls.contains($0.url) }, keeping: survivor)
+            if survivor == nil { index = min(oldIndex, max(items.count - 1, 0)) }
+            return
+        }
         items.removeAll { urls.contains($0.url) }
         unfiltered?.removeAll { urls.contains($0.url) }
         hidden.subtract(urls)
@@ -194,6 +228,7 @@ final class FolderModel {
         } else {
             index = min(oldIndex, max(items.count - 1, 0))
         }
+        updateKnownPairs(allItems)
     }
 
     @discardableResult
@@ -204,7 +239,7 @@ final class FolderModel {
     @discardableResult
     func setFilter(_ f: PhotoFilter?) -> Bool {
         let all = allItems
-        if let f, !all.contains(where: { isVisible($0, f) }) { return false }
+        if let f, visibleItems(all, matching: f).isEmpty { return false }
         let cur = current?.url
         filter = f
         rebuild(all, keeping: cur)
@@ -219,24 +254,111 @@ final class FolderModel {
         rebuild(all, keeping: cur)
     }
 
-    /// 当前显示的 shown 换成藏起来的 other（同一对 JPG / RAW 互换），位置不变
-    func swapVisible(_ shown: URL, for other: URL) {
-        guard hidden.contains(other), let item = allItems.first(where: { $0.url == other }),
-              let i = items.firstIndex(where: { $0.url == shown }) else { return }
-        hidden.remove(other)
+    func pairPartner(of url: URL) -> URL? {
+        pairs[url].map { url == $0.jpeg ? $0.raw : $0.jpeg }
+    }
+
+    func ratingPartner(of url: URL) -> URL? {
+        knownPairs[url].map { url == $0.jpeg ? $0.raw : $0.jpeg }
+    }
+
+    func allowsSidecar(for url: URL) -> Bool {
+        let stem = Rating.sidecarStem(for: url)
+        guard !ambiguousXMPStems.contains(stem) else { return false }
+        if let sidecar = xmpFiles[stem] {
+            let sidecarStem = RawFileSafety.exactStem(sidecar)
+            if sidecarStem != RawFileSafety.exactStem(url), literalStems[stem]?.contains(sidecarStem) == true { return false }
+        }
+        let rawCount = rawCounts[stem, default: 0]
+        return rawCount == 0 || (rawCount == 1 && (CleanupUnit.isRaw(url) || ratingPartner(of: url) != nil))
+    }
+
+    func index(of url: URL) -> Int? {
+        let shown = hidden.contains(url) ? pairPartner(of: url) : url
+        return items.firstIndex { $0.url == shown }
+    }
+
+    @discardableResult
+    func switchPairMember() -> Bool {
+        guard let shown = current?.url, let partner = pairPartner(of: shown),
+              let item = allItems.first(where: { $0.url == partner }) else { return false }
+        hidden.remove(partner)
         hidden.insert(shown)
-        items[i] = item
+        items[index] = item
+        return true
     }
 
-    /// 列表里这些文件，加上它们藏起来的同名搭档（导出、移动时一起带走）
+    func refreshPairing() {
+        rebuildPairs(allItems, keeping: current?.url)
+    }
+
+    private func rebuildPairs(_ all: [ImageItem], keeping current: URL?, preferring explicit: Set<URL> = []) {
+        let previous = pairs
+        let previousHidden = hidden
+        pairs = [:]
+        hidden = []
+        updateKnownPairs(all)
+        if Self.mergeRawJPEG {
+            pairs = knownPairs
+            for (url, pair) in pairs where url == pair.jpeg {
+                let jpeg = pair.jpeg, raw = pair.raw
+                let wasShowingRaw = previous[jpeg]?.raw == raw && previousHidden.contains(jpeg)
+                let explicitlyOpenedRaw = explicit.contains(raw) && !explicit.contains(jpeg)
+                hidden.insert(current == raw || (current != jpeg && (wasShowingRaw || explicitlyOpenedRaw)) ? jpeg : raw)
+            }
+        }
+        rebuild(all, keeping: current)
+    }
+
+    private func updateKnownPairs(_ all: [ImageItem]) {
+        let candidates = all.map(\.url).filter {
+            !$0.hasDirectoryPath && (CleanupUnit.isRaw($0) || RawFileSafety.jpegAliases.contains($0.pathExtension.lowercased()))
+        }
+        knownPairs = [:]
+        rawCounts = [:]
+        literalStems = [:]
+        for item in all where !item.url.hasDirectoryPath {
+            literalStems[RawFileSafety.stem(item.url), default: []].insert(RawFileSafety.exactStem(item.url))
+        }
+        for (stem, files) in Dictionary(grouping: candidates, by: RawFileSafety.stem) {
+            rawCounts[stem] = files.filter(CleanupUnit.isRaw).count
+            if let match = RawFileSafety.uniquePair(in: files) {
+                let pair = Pair(jpeg: match.jpeg, raw: match.raw)
+                knownPairs[match.jpeg] = pair
+                knownPairs[match.raw] = pair
+            }
+        }
+    }
+
     func withHiddenPartners(_ urls: [URL]) -> [URL] {
-        guard !hidden.isEmpty else { return urls }
-        let keys = Set(urls.map { $0.deletingPathExtension().path.lowercased() })
-        return urls + hidden.filter { keys.contains($0.deletingPathExtension().path.lowercased()) }.sorted { $0.path < $1.path }
+        var seen = Set<URL>()
+        return (urls + urls.compactMap(pairPartner)).filter { seen.insert($0).inserted }
     }
 
-    private func isVisible(_ item: ImageItem, _ f: PhotoFilter?) -> Bool {
-        !hidden.contains(item.url) && (f?.matches(item) ?? true)
+    func cleanupUnits() -> [CleanupUnit] {
+        let byURL = Dictionary(uniqueKeysWithValues: allItems.filter { knownPairs[$0.url] != nil }.map { ($0.url, $0) })
+        var seen = Set<URL>()
+        return items.filter { !Video.isVideo($0.url) }.compactMap { shown in
+            if let pair = knownPairs[shown.url], let jpeg = byURL[pair.jpeg], let raw = byURL[pair.raw] {
+                guard seen.insert(pair.jpeg).inserted else { return nil }
+                return CleanupUnit(primary: jpeg.url, companions: [raw.url],
+                                   fileSize: jpeg.fileSize + raw.fileSize, modified: jpeg.modified)
+            }
+            return CleanupUnit(primary: shown.url, companions: [], fileSize: shown.fileSize, modified: shown.modified)
+        }
+    }
+
+    private func visibleItems(_ all: [ImageItem], matching filter: PhotoFilter?) -> [ImageItem] {
+        guard !pairs.isEmpty else {
+            return all.filter { !hidden.contains($0.url) && (filter?.matches($0) ?? true) }
+        }
+        let byURL = Dictionary(uniqueKeysWithValues: all.filter { pairs[$0.url] != nil }.map { ($0.url, $0) })
+        return all.compactMap { item in
+            guard let pair = pairs[item.url] else { return (filter?.matches(item) ?? true) ? item : nil }
+            guard item.url == pair.jpeg, let raw = byURL[pair.raw],
+                  filter == nil || filter?.matches(item) == true || filter?.matches(raw) == true else { return nil }
+            return hidden.contains(pair.jpeg) ? raw : item
+        }
     }
 
     private func rebuild(_ all: [ImageItem], keeping cur: URL?) {
@@ -245,18 +367,23 @@ final class FolderModel {
             unfiltered = nil
         } else {
             unfiltered = all
-            items = all.filter { isVisible($0, filter) }
+            items = visibleItems(all, matching: filter)
             #if FLIPIC_PRO
             if case .content(let m) = filter { items = m.ranked(items) }
             #endif
+        }
+        if let cur, let selected = index(of: cur) {
+            index = selected
+            return
         }
         guard let cur, let start = all.firstIndex(where: { $0.url == cur }) else {
             index = 0
             return
         }
         let order = Array(all[start...]) + Array(all[..<start])
-        let target = order.first { isVisible($0, filter) }?.url
-        index = target.flatMap { u in items.firstIndex { $0.url == u } } ?? 0
+        let shown = Set(items.map(\.url))
+        let target = order.lazy.map(\.url).first { shown.contains($0) }
+        index = target.flatMap { index(of: $0) } ?? 0
     }
 
     /// 按拍摄时间排序但还有文件没读 EXIF
@@ -275,7 +402,7 @@ final class FolderModel {
 
     /// 传文件夹则列出其中全部图片；传文件则打开其所在文件夹并定位到该文件
     @discardableResult
-    func open(url: URL) -> Bool {
+    func open(url: URL, preferring explicit: Set<URL> = []) -> Bool {
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         // 文件夹与目标文件统一用规整后的路径，否则 /private/tmp 与 /tmp 会被当成两个文件
@@ -293,24 +420,24 @@ final class FolderModel {
         let keySet = Set(keys)
         let allEntries = (try? FileManager.default.contentsOfDirectory(
             at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
-        var stems = Set<String>()
+        var sidecars: [URL] = []
         var rawEntries: [URL] = []
         rawEntries.reserveCapacity(allEntries.count)
         for u in allEntries {
             let name = u.lastPathComponent
-            if name.lowercased().hasSuffix(".xmp") {
-                stems.insert(Rating.sidecarStem(for: u))
+            if !u.hasDirectoryPath, u.pathExtension.lowercased() == "xmp" {
+                sidecars.append(folderURL.appendingPathComponent(name, isDirectory: false))
             } else if Self.isListable(name) {
                 rawEntries.append(u)
             }
         }
-        xmpStems = stems
+        recordSidecars(sidecars)
         var prefetched: [URL: URLResourceValues] = [:]
         prefetched.reserveCapacity(rawEntries.count)
         var urls: [URL] = []
         urls.reserveCapacity(rawEntries.count)
         for raw in rawEntries {
-            let canonical = folderURL.appendingPathComponent(raw.lastPathComponent)
+            let canonical = folderURL.appendingPathComponent(raw.lastPathComponent, isDirectory: raw.hasDirectoryPath)
             urls.append(canonical)
             if let v = try? raw.resourceValues(forKeys: keySet) { prefetched[canonical] = v }
         }
@@ -323,7 +450,9 @@ final class FolderModel {
         unfiltered = nil
         filter = nil
         hidden = []
+        pairs = [:]
         index = 0
+        rebuildPairs(items, keeping: target, preferring: explicit)
         resort(keeping: target)
         return !items.isEmpty
     }
@@ -355,20 +484,20 @@ final class FolderModel {
         let keySet = Set(keys)
         guard let listed = try? FileManager.default.contentsOfDirectory(
             at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return ([], []) }
-        var stems = Set<String>()
+        var sidecars: [URL] = []
         var prefetched: [URL: URLResourceValues] = [:]
         var mapped: [URL] = []
         for raw in listed {
             let name = raw.lastPathComponent
-            if name.lowercased().hasSuffix(".xmp") {
-                stems.insert(Rating.sidecarStem(for: raw))
+            if !raw.hasDirectoryPath, raw.pathExtension.lowercased() == "xmp" {
+                sidecars.append(folderURL.appendingPathComponent(name, isDirectory: false))
             } else if Self.isListable(name) {
-                let canonical = folderURL.appendingPathComponent(name)
+                let canonical = folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath)
                 mapped.append(canonical)
                 if let v = try? raw.resourceValues(forKeys: keySet) { prefetched[canonical] = v }
             }
         }
-        xmpStems = stems
+        recordSidecars(sidecars)
         let onDisk = Set(Video.dropLiveCompanions(mapped))
         let known = Set(allItems.map(\.url))
         // 目录里没列出来、但按路径还在的（比如只拿到单个文件的权限）不算不见了
@@ -378,7 +507,8 @@ final class FolderModel {
         if !added.isEmpty {
             let cur = current?.url
             let card = CardMarks.markedNames(inFolder: folderURL)
-            rebuild(allItems + added.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }, keeping: cur)
+            let all = allItems + added.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
+            rebuildPairs(all, keeping: cur)
             resort(keeping: cur ?? current?.url)
         }
         return (added, missing)
@@ -390,6 +520,14 @@ final class FolderModel {
         unfiltered = nil
         filter = nil
         hidden = []
+        pairs = [:]
+        knownPairs = [:]
+        rawCounts = [:]
+        xmpStems = []
+        xmpFiles = [:]
+        ambiguousXMPStems = []
+        listedSidecars = []
+        literalStems = [:]
         index = 0
     }
 
@@ -415,12 +553,20 @@ final class FolderModel {
             case .added: return ordered(a.added ?? a.created ?? .distantPast, b.added ?? b.created ?? .distantPast, a, b)
             }
         }
-        items.sort { desc ? less($1, $0) : less($0, $1) }
+        if pairs.isEmpty {
+            items.sort { desc ? less($1, $0) : less($0, $1) }
+        } else {
+            let anchors = Dictionary(uniqueKeysWithValues: allItems.filter { pairs[$0.url]?.jpeg == $0.url }.map { ($0.url, $0) })
+            func anchor(_ item: ImageItem) -> ImageItem {
+                pairs[item.url].flatMap { anchors[$0.jpeg] } ?? item
+            }
+            items.sort { desc ? less(anchor($1), anchor($0)) : less(anchor($0), anchor($1)) }
+        }
         unfiltered?.sort { desc ? less($1, $0) : less($0, $1) }
         #if FLIPIC_PRO
         if case .content(let m) = filter { items = m.ranked(items) }
         #endif
-        index = url.flatMap { u in items.firstIndex { $0.url == u } } ?? 0
+        index = url.flatMap { index(of: $0) } ?? 0
     }
 
     /// 后台读拍摄时间用：返回尚未读取的文件
@@ -492,16 +638,15 @@ final class FolderModel {
                              fileSize: item.fileSize, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
                              tagColors: item.tagColors, added: item.added)
         }
+        if Self.mergeRawJPEG { refreshPairing() }
+        else { updateKnownPairs(allItems) }
     }
 
     /// 当前项已移入废纸篓后从列表移除，返回是否还有剩余
     @discardableResult
     func removeCurrent() -> Bool {
-        guard items.indices.contains(index) else { return false }
-        let url = items[index].url
-        items.remove(at: index)
-        unfiltered?.removeAll { $0.url == url }
-        index = min(index, max(items.count - 1, 0))
+        guard let url = current?.url else { return false }
+        remove(urls: [url])
         return !items.isEmpty
     }
 }

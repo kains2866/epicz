@@ -1462,3 +1462,8 @@ Return  表示中の画像を名称変更
 "dp.never" = "今後表示しない";
 "dp.close" = "閉じる";
 "dp.done" = "今後は写真をダブルクリックすると Flipic で開きます";
+
+/* RAW file safety */
+"rawFiles.linked" = "処理を中止しました。同名の RAW、写真、XMP ファイルが分かれるおそれがあります。";
+"rawFiles.unverified" = "ファイルやサイドカーを確認できませんでした。フォルダを更新してからやり直してください。";
+"rawFiles.restoreCollision" = "復元先にファイルがあります。該当するファイルを移動してからやり直してください。";

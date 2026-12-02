@@ -7,13 +7,17 @@ final class CleanupController: NSViewController {
     private var units: [CleanupUnit]
     private let scanner: CleanupScanner
     private let onExit: (_ changed: Bool) -> Void
+    private let knownPhotoFiles: [URL]
+    private let scannedFiles: [URL: [URL]]
+    private var scannedIdentities: [URL: RawFileSafety.FileIdentity]
+    private var isTrashing = false
 
     private var result = CleanupResult()
     private var category: CleanupCategory = .similar
     /// 用户手动改过的勾选，覆盖默认建议
     private var userChecked = Set<URL>()
     private var userUnchecked = Set<URL>()
-    private var undoStack: [[(original: URL, trashed: URL)]] = []
+    private var undoStack: [Trash.Outcome] = []
     private var changed = false
     private var lastBuild = Date.distantPast
 
@@ -46,9 +50,13 @@ final class CleanupController: NSViewController {
     private static let itemID = NSUserInterfaceItemIdentifier("cleanupItem")
     private static let headerID = NSUserInterfaceItemIdentifier("cleanupHeader")
 
-    init(folderURL: URL, items: [ImageItem], onExit: @escaping (_ changed: Bool) -> Void) {
+    init(folderURL: URL, units: [CleanupUnit], knownPhotoFiles: [URL], onExit: @escaping (_ changed: Bool) -> Void) {
         self.folderURL = folderURL
-        units = CleanupUnit.make(from: items)
+        self.units = units
+        self.knownPhotoFiles = knownPhotoFiles
+        let files = units.map { ($0.primary, ViewerViewController.trashFiles(for: $0.allURLs)) }
+        scannedFiles = Dictionary(uniqueKeysWithValues: files)
+        scannedIdentities = RawFileSafety.FileIdentity.snapshot(files.flatMap(\.1))
         scanner = CleanupScanner(folder: folderURL, units: units)
         self.onExit = onExit
         super.init(nibName: nil, bundle: nil)
@@ -404,19 +412,25 @@ final class CleanupController: NSViewController {
 
     @objc private func trashChecked(_ sender: Any?) {
         let sel = checkedUnits
-        guard !sel.isEmpty else { return }
-        // 实况照片的同名 MOV 也一起删，不留下拆开的一半
-        var urls = sel.flatMap(\.allURLs)
-        for u in urls { for f in ViewerViewController.companions(of: u) where !urls.contains(f) { urls.append(f) } }
+        guard !sel.isEmpty, !isTrashing else { return }
+        let selections = sel.map {
+            Array(Set((scannedFiles[$0.primary] ?? []) + ViewerViewController.trashFiles(for: $0.allURLs)))
+        }
+        let urls = selections.flatMap { $0 }
+        isTrashing = true
         if Trash.usesLocalCopy(urls) { statusLabel.stringValue = L10n.t("trash.copying", "正在复制到本机废纸篓…") }
-        Trash.trash(urls) { [weak self] out in
+        Trash.trash(urls, known: knownPhotoFiles, expected: scannedIdentities, units: selections) { [weak self] out in
             guard let self else { return }
+            self.isTrashing = false
+            guard !out.moved.isEmpty else {
+                self.statusLabel.stringValue = Trash.summary(out, count: 0)
+                return
+            }
             // 只有真挪进废纸篓的才从列表里拿掉；没挪动的留在原处，不能假装删了
-            let record = out.moved.map { (original: $0.key, trashed: $0.value) }
             let gone = Set(out.moved.keys)
             self.units.removeAll { $0.allURLs.contains { gone.contains($0) } }
-            for u in record { ImageLoader.shared.evict(url: u.original) }
-            self.undoStack.append(record)
+            for url in gone { ImageLoader.shared.evict(url: url) }
+            self.undoStack.append(out)
             self.changed = true
             self.preview.isHidden = true
             self.rebuild()
@@ -426,18 +440,25 @@ final class CleanupController: NSViewController {
     }
 
     private func undo() {
-        guard let record = undoStack.popLast() else { return }
-        var restored = Set<URL>()
-        for r in record where (try? FileManager.default.moveItem(at: r.trashed, to: r.original)) != nil {
-            restored.insert(r.original)
-        }
+        guard !isTrashing, var record = undoStack.last else { return }
+        let out = Trash.restore(record.moved, identities: record.trashedIdentities, originalVolumeUUIDs: record.originalVolumeUUIDs)
+        let restored = out.restored
+        undoStack.removeLast()
+        record.moved = record.moved.filter { !restored.contains($0.key) }
+        record.trashedIdentities = out.identities ?? record.trashedIdentities
+        if !record.moved.isEmpty { undoStack.append(record) }
+        for url in restored { scannedIdentities[url] = RawFileSafety.FileIdentity(at: url) }
         // 按原顺序把恢复的照片放回列表
         let back = scanner.units.filter { u in u.allURLs.contains { restored.contains($0) } }
         let present = Set(units.map(\.primary))
         let order = Dictionary(uniqueKeysWithValues: scanner.units.enumerated().map { ($1.primary, $0) })
         units = (units + back.filter { !present.contains($0.primary) }).sorted { order[$0.primary]! < order[$1.primary]! }
         rebuild()
-        statusLabel.stringValue = L10n.f("cleanup.restored", "已恢复 %d 个文件", restored.count)
+        let message = L10n.f("cleanup.restored", "已恢复 %d 个文件", restored.count)
+        var status = message
+        if !record.moved.isEmpty { status += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", record.moved.count) }
+        if let reason = out.blockedReason { status += " · " + reason }
+        statusLabel.stringValue = status
     }
 
     @objc func finish(_ sender: Any?) {
@@ -455,6 +476,8 @@ final class CleanupController: NSViewController {
     func debugTogglePreview() { togglePreview() }
     func debugTrash() { trashChecked(nil) }
     func debugUndo() { undo() }
+    func debugCheck(_ url: URL) { setChecked(url, true) }
+    var debugStatus: String { statusLabel.stringValue }
     var debugSummary: String {
         let cats = CleanupCategory.allCases.map { "\($0)=\(result.count($0))" }.joined(separator: " ")
         return "units=\(units.count) checked=\(checkedUnits.count) \(cats) undo=\(undoStack.count)"

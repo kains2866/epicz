@@ -1467,3 +1467,8 @@ Return  重新命名目前圖片
 "dp.never" = "不再提示";
 "dp.close" = "關閉";
 "dp.done" = "之後按兩下照片都會用 Flipic 打開";
+
+/* RAW file safety */
+"rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 檔案可能被拆散。";
+"rawFiles.unverified" = "已阻止操作。無法確認檔案或附屬檔的狀態。請重新整理資料夾後再試。";
+"rawFiles.restoreCollision" = "無法放回。原位置已有檔案。請移走衝突的檔案後再試。";

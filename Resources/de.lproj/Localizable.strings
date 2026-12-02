@@ -1462,3 +1462,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "dp.never" = "Nicht mehr fragen";
 "dp.close" = "Schließen";
 "dp.done" = "Fotos öffnen sich per Doppelklick ab jetzt in Flipic";
+
+/* RAW file safety */
+"rawFiles.linked" = "Vorgang blockiert. Gleichnamige RAW-, Foto- oder XMP-Dateien könnten getrennt werden.";
+"rawFiles.unverified" = "Die Dateien oder Begleitdateien konnten nicht geprüft werden. Aktualisieren Sie den Ordner und versuchen Sie es erneut.";
+"rawFiles.restoreCollision" = "Am ursprünglichen Ort liegt bereits eine Datei. Verschieben Sie diese Datei und versuchen Sie es erneut.";

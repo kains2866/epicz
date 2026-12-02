@@ -62,6 +62,7 @@ final class ViewerViewController: NSViewController {
     private let liveBadge = LiveBadge()
     private var liveMovie: URL?
     private var liveView: PHLivePhotoView?
+    private var pendingPairZoom: ZoomableImageView.ViewState?
     #if FLIPIC_PRO
     /// 翻页时要照搬到下一张的放大倍数和位置（Pro）
     var pendingPageZoom: ZoomableImageView.ViewState?
@@ -1332,9 +1333,9 @@ final class ViewerViewController: NSViewController {
     /// 从访达多选几张一起打开（同一个文件夹）：打开第一张，并在缩略图栏里选中这几张，← → 只在它们之间翻
     func open(urls: [URL]) {
         guard let first = urls.first else { return }
-        open(url: first)
-        let want = Set(urls.map { $0.standardizedFileURL.path })
-        let idx = folder.items.indices.filter { want.contains(folder.items[$0].url.standardizedFileURL.path) }
+        let want = Set(urls.map(\.standardizedFileURL))
+        open(url: first, preferring: want)
+        let idx = Set(want.compactMap { folder.index(of: $0) }).sorted()
         guard idx.count > 1 else { return }
         if !idx.contains(folder.index), let i = idx.first { goTo(i) }
         keepStripSelection = true
@@ -1345,7 +1346,7 @@ final class ViewerViewController: NSViewController {
         flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5)
     }
 
-    func open(url: URL) {
+    func open(url: URL, preferring explicit: Set<URL> = []) {
         exitCompare()
         #if FLIPIC_PRO
         contentSearchFolderWillChange()
@@ -1383,12 +1384,9 @@ final class ViewerViewController: NSViewController {
                 _ = DiskIO.run(for: target, priority: .interactive) { loader.preview(for: target, maxPixel: px) }
             }
         }
-        let ok = folder.open(url: url)
+        let ok = folder.open(url: url, preferring: explicit)
         if ok { ExtDiskCache.shared.register(items: folder.allItems) }
         updateSortButtonTip()
-        #if FLIPIC_PRO
-        if ok { applyMergePairs(keep: isDir.boolValue ? nil : url.standardizedFileURL) }
-        #endif
         emptyState.isHidden = ok
         updateControlsPresence()
         if !ok {
@@ -1439,8 +1437,9 @@ final class ViewerViewController: NSViewController {
     /// 未命中时先把手头最好的低清图（草图、胶片条缩略图）放上去，每按一下画面都跟着换，清晰图到了原位替换。
     /// 快速连翻（翻页比清晰预览解得快）时只解草图，停下来才解清晰图。
     /// 主线程只做缓存查询，文件 I/O 与解码全部在限流队列里
-    func showImage(resetToFit: Bool) {
+    func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil) {
         generation += 1
+        pendingPairZoom = pairZoom
         let gen = generation
         fullRequested = false
         shown = .none
@@ -1747,9 +1746,6 @@ final class ViewerViewController: NSViewController {
         guard !r.added.isEmpty || !removed.isEmpty else { return }
         if !r.added.isEmpty { ExtDiskCache.shared.register(items: folder.allItems) }
         for u in removed { loader.evict(url: u); prefetchedURLs.remove(u) }
-        #if FLIPIC_PRO
-        if !r.added.isEmpty { applyMergePairs(keep: folder.current?.url) }
-        #endif
         filmstrip.collectionView.reloadData()
         if folder.count == 0 {
             imageView.set(image: nil, resetToFit: true, isNew: true)
@@ -1764,6 +1760,7 @@ final class ViewerViewController: NSViewController {
             filmstrip.scrollTo(index: folder.index)
         } else {
             syncFilmstripSelection()
+            updateMarkedOnlyPill()
             updateHUD()
         }
     }
@@ -1850,6 +1847,10 @@ final class ViewerViewController: NSViewController {
         if isNew { if peekSaved == nil { restoreZoomAfterPaging() } else { pendingPageZoom = nil } }
         #endif
         if isNew, peekSaved != nil { wrapWindowToImage(keepingCurrent: Self.peekKeepsPosition) }
+        if isNew, let state = pendingPairZoom {
+            pendingPairZoom = nil
+            imageView.applyViewState(state)
+        }
         if isNew, peekOnFirstImage {
             peekOnFirstImage = false
             DispatchQueue.main.async { [weak self] in
@@ -1969,6 +1970,38 @@ final class ViewerViewController: NSViewController {
         notePagingStep()
         folder.jump(to: index)
         showImage(resetToFit: false)
+    }
+
+    @objc func toggleRawJPEGMerge(_ sender: Any?) {
+        FolderModel.mergeRawJPEG.toggle()
+        SettingsWindowController.notify("mergeRawJPEG")
+    }
+
+    private var canSwitchRawJPEG: Bool {
+        guard mainViewerActive, cleanup == nil, !isProcessing, let url = folder.current?.url else { return false }
+        return folder.pairPartner(of: url) != nil
+    }
+
+    @objc func switchRawJPEGMember(_ sender: Any?) {
+        guard canSwitchRawJPEG, let url = folder.current?.url else { return }
+        if holdForUnsavedRotation({ [weak self] in
+            guard let self, self.folder.current?.url == url else { return }
+            self.showOtherRawJPEGMember()
+        }) { return }
+        showOtherRawJPEGMember()
+    }
+
+    private func showOtherRawJPEGMember() {
+        guard canSwitchRawJPEG, folder.switchPairMember() else { return }
+        showFirstAfterResort = false
+        let zoom = pendingPairZoom ?? imageView.viewState
+        let selection = filmstrip.collectionView.selectionIndexPaths
+        let row = IndexPath(item: folder.index, section: 0)
+        filmstrip.collectionView.reloadItems(at: [row])
+        filmstrip.collectionView.selectionIndexPaths = selection
+        keepStripSelection = true
+        showImage(resetToFit: true, pairZoom: zoom)
+        keepStripSelection = false
     }
 
     // MARK: - 排序
@@ -2383,69 +2416,65 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc func trashCurrent(_ sender: Any?) {
+        guard !isProcessing, cleanup == nil else { return }
         let picked = stripPicked
-        if !picked.isEmpty { trashPicked(picked); return }
         exitCompare()
         guard let item = folder.current else { return }
-        let gen = generation
-        // 合并显示的那一对、实况照片的同名 MOV、设好的附属文件一起删
-        var urls = folder.withHiddenPartners([item.url])
-        for u in urls { for f in Self.companions(of: u) where !urls.contains(f) { urls.append(f) } }
-        if Trash.usesLocalCopy(urls) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
-        Trash.trash(urls) { [weak self] out in
-            // 记下来，⌘Z 或「放回刚才删掉的照片」能放回去
-            if !out.moved.isEmpty { Self.lastTrash = TrashRecord(moved: out.moved, photo: item.url) }
-            guard let self, self.generation == gen else { return }
-            let gone = Set(out.moved.keys)
-            for u in gone { self.loader.evict(url: u) }
-            // 只有真挪走了的才从列表里拿掉：没挪动的（盘只读、没权限）留在原处，不能假装删了
-            let currentGone = gone.contains(item.url)
-            if currentGone { _ = self.folder.removeCurrent() }
-            let others = gone.subtracting([item.url])
-            if !others.isEmpty { self.folder.remove(urls: others) }
-            if currentGone {
-                if self.folder.count > 0 {
-                    self.filmstrip.collectionView.reloadData()
-                    self.showImage(resetToFit: false)
-                } else {
-                    self.imageView.set(image: nil, resetToFit: true, isNew: true)
-                    self.emptyState.isHidden = false
-                    self.updateControlsPresence()
-                    self.emptyHint.stringValue = L10n.t("ui.noMore", "文件夹里没有更多图片了")
-                    self.filmstrip.collectionView.reloadData()
-                    self.updateHUD()
-                }
-            } else {
-                self.filmstrip.collectionView.reloadData()
+        let photos = folder.withHiddenPartners(picked.isEmpty ? [item.url] : picked)
+        let known = folder.knownPhotoFiles
+        let units = photos.map { Self.trashFiles(for: [$0]) }
+        let expected = RawFileSafety.FileIdentity.snapshot(units.flatMap { $0 })
+        let restorePhoto = picked.isEmpty ? item.url : nil
+        let folderGen = folderGeneration
+        isProcessing = true
+        ratingQueue.async { [weak self] in
+            DispatchQueue.main.async {
+                self?.trashSelection(photos, selectedUnits: units, expected: expected, known: known,
+                                     restorePhoto: restorePhoto, folderGen: folderGen)
             }
-            self.flash(Trash.summary(out, count: Trash.photoCount(in: gone)), seconds: 3)
         }
     }
 
-    /// 多选的几张一起移到废纸篓，同名搭档和附属文件跟着走；⌘Z 能一起放回
-    private func trashPicked(_ picked: [URL]) {
-        let gen = generation
-        var urls = folder.withHiddenPartners(picked)
-        for u in urls { for f in Self.companions(of: u) where !urls.contains(f) { urls.append(f) } }
+    private func trashSelection(_ photos: [URL], selectedUnits: [[URL]], expected: [URL: RawFileSafety.FileIdentity],
+                                known: [URL], restorePhoto: URL?, folderGen: Int) {
+        let units = zip(photos, selectedUnits).map { photo, selected in
+            selected + Self.trashFiles(for: [photo]).filter { !selected.contains($0) }
+        }
+        let urls = units.flatMap { $0 }
         if Trash.usesLocalCopy(urls) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
-        Trash.trash(urls) { [weak self] out in
-            if !out.moved.isEmpty { Self.lastTrash = TrashRecord(moved: out.moved, photo: nil) }
-            guard let self, self.generation == gen else { return }
+        Trash.trash(urls, known: known, expected: expected, units: units) { [weak self] out in
+            if !out.moved.isEmpty {
+                Self.lastTrash = TrashRecord(moved: out.moved, photo: restorePhoto,
+                                             trashedIdentities: out.trashedIdentities,
+                                             originalVolumeUUIDs: out.originalVolumeUUIDs)
+            }
+            guard let self else { return }
+            self.isProcessing = false
+            guard self.folderGeneration == folderGen else { return }
             let gone = Set(out.moved.keys)
             for u in gone { self.loader.evict(url: u) }
+            let before = self.folder.current?.url
             if !gone.isEmpty { self.folder.remove(urls: gone) }
             self.filmstrip.collectionView.reloadData()
-            if self.folder.count > 0 {
+            if self.folder.count > 0, self.folder.current?.url != before {
                 self.showImage(resetToFit: false)
-            } else {
+            } else if self.folder.count == 0, before != nil {
                 self.imageView.set(image: nil, resetToFit: true, isNew: true)
                 self.emptyState.isHidden = false
                 self.updateControlsPresence()
                 self.emptyHint.stringValue = L10n.t("ui.noMore", "文件夹里没有更多图片了")
                 self.updateHUD()
+            } else {
+                self.syncFilmstripSelection()
+                self.updateMarkedOnlyPill()
             }
             self.flash(Trash.summary(out, count: Trash.photoCount(in: gone)), seconds: 3)
         }
+    }
+
+    static func trashFiles(for photos: [URL]) -> [URL] {
+        var seen = Set<URL>()
+        return (photos + photos.flatMap(Self.companions)).filter { seen.insert($0).inserted }
     }
 
     // MARK: - 放回刚才删掉的照片
@@ -2454,6 +2483,16 @@ final class ViewerViewController: NSViewController {
     struct TrashRecord {
         let moved: [URL: URL]
         let photo: URL?
+        let trashedIdentities: [URL: RawFileSafety.FileIdentity]?
+        let originalVolumeUUIDs: [URL: String]
+
+        init(moved: [URL: URL], photo: URL?, trashedIdentities: [URL: RawFileSafety.FileIdentity]? = nil,
+             originalVolumeUUIDs: [URL: String] = [:]) {
+            self.moved = moved
+            self.photo = photo
+            self.trashedIdentities = trashedIdentities
+            self.originalVolumeUUIDs = originalVolumeUUIDs.filter { moved[$0.key] != nil }
+        }
     }
 
     private static var storedTrash: TrashRecord?
@@ -2468,25 +2507,41 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    static var canRestoreTrash: Bool { lastTrash != nil }
+    static var canRestoreTrash: Bool { lastTrash != nil || RawRestoreJournal.hasPending }
+
+    static func reloadTrashRecord() { storedTrash = TrashLedger.load() }
 
     /// 文件菜单「放回刚才删掉的照片」：文件挪回原处，重新打开那个文件夹
     @objc func restoreLastTrash(_ sender: Any?) {
-        guard let rec = Self.lastTrash, let dir = (rec.photo ?? rec.moved.keys.first)?.deletingLastPathComponent() else { return }
-        Self.lastTrash = nil
-        let fm = FileManager.default
-        var back: [URL] = []
-        for (orig, trashed) in rec.moved where !fm.fileExists(atPath: orig.path) {
-            if (try? fm.moveItem(at: trashed, to: orig)) != nil { back.append(orig) }
+        guard !isProcessing else { return }
+        if RawRestoreJournal.hasPending {
+            do {
+                try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
+                Self.reloadTrashRecord()
+            } catch {
+                flash(error.localizedDescription, seconds: 5)
+                return
+            }
         }
+        guard let rec = Self.lastTrash,
+              let dir = (rec.photo ?? rec.moved.keys.first)?.deletingLastPathComponent() else { return }
+        let out = Trash.restore(rec.moved, identities: rec.trashedIdentities, originalVolumeUUIDs: rec.originalVolumeUUIDs)
+        let back = Array(out.restored)
+        let fm = FileManager.default
+        let pending = rec.moved.filter { !out.restored.contains($0.key) }
+        Self.lastTrash = pending.isEmpty ? nil
+            : TrashRecord(moved: pending, photo: rec.photo, trashedIdentities: out.identities,
+                          originalVolumeUUIDs: rec.originalVolumeUUIDs)
         // 单张：显示放回来的那张；批量：留在原来看的那张，它也不在了就打开文件夹
         let cur = folder.current?.url
         let show = rec.photo.flatMap { back.contains($0) ? $0 : nil }
             ?? cur.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil } ?? dir
-        open(url: show)
-        flash(Trash.appendingTypes(L10n.f("pro.restored", "已放回 %d 个文件", back.count),
-                                   files: back, photoCount: Trash.photoCount(in: back), includeFileCount: false),
-              seconds: 2.8)
+        if !back.isEmpty { open(url: show) }
+        var msg = Trash.appendingTypes(L10n.f("pro.restored", "已放回 %d 个文件", back.count),
+                                       files: back, photoCount: Trash.photoCount(in: back), includeFileCount: false)
+        if !pending.isEmpty { msg += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", pending.count) }
+        if let reason = out.blockedReason { msg += " · " + reason }
+        flash(msg, seconds: pending.isEmpty ? 2.8 : 5)
     }
 
     /// 编辑菜单的「撤销」（⌘Z）：在输入框里时照常撤销文字，否则放回刚才删掉的照片
@@ -2607,6 +2662,7 @@ final class ViewerViewController: NSViewController {
         case .compare4: toggleCompare4(nil)
         case .comparePane: compareCyclePane()
         case .compareSync: toggleCompareSync(nil)
+        case .switchPair: switchRawJPEGMember(nil)
         case .exportFolder: exportToFolder(nil)
         case .pinWindow: togglePinned(nil)
         case .share: shareCurrent(nil)
@@ -2626,7 +2682,6 @@ final class ViewerViewController: NSViewController {
         case .filmHold: beginFilmHold()
         case .beforeAfter: toggleBeforeAfter(nil)
         case .splitByRating: splitByRating(nil)
-        case .switchPair: switchPairMember(nil)
         case .searchContent: searchContent(nil)
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9:
             if let n = action.presetNumber { runPreset(index: n - 1) }
@@ -2637,6 +2692,8 @@ final class ViewerViewController: NSViewController {
 
     @objc private func settingsDidChange(_ note: Notification) {
         switch note.userInfo?["what"] as? String {
+        case "mergeRawJPEG":
+            refreshRawJPEGList()
         case "sort":
             folder.refreshFinderSort()
             applySort()
@@ -2698,6 +2755,36 @@ final class ViewerViewController: NSViewController {
         }
     }
 
+    private func refreshRawJPEGList() {
+        guard folder.folderURL != nil, cleanup == nil else { return }
+        if !mainViewerActive { exitCompare() }
+        let current = folder.current?.url
+        let blockedBefore = Set(folder.allItems.map(\.url).filter { !folder.allowsSidecar(for: $0) })
+        folder.refreshPairing()
+        let blockedNow = Set(folder.allItems.map(\.url).filter { !folder.allowsSidecar(for: $0) })
+        for url in blockedBefore.symmetricDifference(blockedNow) {
+            ratingCache[url] = nil
+            folder.setRating(nil, url: url)
+        }
+        filmstrip.collectionView.reloadData()
+        if folder.current != nil {
+            emptyState.isHidden = true
+            updateControlsPresence()
+            if folder.current?.url != current { showImage(resetToFit: true) }
+            else {
+                if let current, ratingCache[current] == nil { loadRating(for: current) }
+                syncFilmstripSelection()
+                updateSmartCache()
+            }
+        } else if current != nil {
+            imageView.set(image: nil, resetToFit: true, isNew: true)
+            emptyState.isHidden = false
+            updateControlsPresence()
+        }
+        updateMarkedOnlyPill()
+        updateHUD()
+    }
+
     /// 工具条按钮的提示跟着自定义快捷键走
     private var shortcutTips: [(button: NSButton, base: String, action: ShortcutAction)] = []
 
@@ -2751,7 +2838,8 @@ final class ViewerViewController: NSViewController {
         closeContentSearch()
         #endif
         let folderURL = current.url.deletingLastPathComponent()
-        let c = CleanupController(folderURL: folderURL, items: folder.items) { [weak self] changed in
+        let units = folder.cleanupUnits()
+        let c = CleanupController(folderURL: folderURL, units: units, knownPhotoFiles: folder.knownPhotoFiles) { [weak self] changed in
             self?.exitCleanup(changed: changed, folderURL: folderURL)
         }
         addChild(c)
@@ -2780,6 +2868,7 @@ final class ViewerViewController: NSViewController {
             let keep = cur.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
             open(url: keep ?? folderURL)
         } else {
+            refreshRawJPEGList()
             refreshInspectOverlays()
         }
         view.window?.makeFirstResponder(imageView)
@@ -3433,16 +3522,17 @@ final class ViewerViewController: NSViewController {
     func loadRating(for url: URL) {
         if ratingCache[url] != nil { updateRatingLabel(); return }
         updateRatingLabel()
-        let hasSide = folder.hasSidecar(for: url)
+        let hasSide = folder.allowsSidecar(for: url) && folder.hasSidecar(for: url)
+        let side = folder.xmpFiles[Rating.sidecarStem(for: url)]
         let gen = folderGeneration
         ratingQueue.async { [weak self] in
             guard let res = DiskIO.run(for: url, priority: .background,
                                        isCancelled: { [weak self] in self?.folderGeneration != gen }, {
-                Rating.readBoth(url, hasSidecar: hasSide)
+                Rating.readBoth(url, hasSidecar: hasSide, sidecar: side)
             }) else { return }
             let (r, label) = res
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.folderGeneration == gen, self.ratingCache[url] == nil else { return }
                 self.ratingCache[url] = r
                 self.folder.setRating(r, url: url)
                 if let label {
@@ -3459,18 +3549,18 @@ final class ViewerViewController: NSViewController {
 
     /// 同名的 RAW 和 JPG 当成一张照片，一起打分
     func ratingTargets(for url: URL) -> [URL] {
-        let base = url.deletingPathExtension().lastPathComponent
-        let dir = url.deletingLastPathComponent()
-        let siblings = folder.allItems.map(\.url).filter {
-            $0 != url && $0.deletingLastPathComponent() == dir && $0.deletingPathExtension().lastPathComponent == base
-        }
-        return [url] + siblings
+        [url] + (folder.ratingPartner(of: url).map { [$0] } ?? [])
     }
 
     func setRating(_ stars: Int) {
-        guard cleanup == nil, folder.current != nil else { return }
+        guard cleanup == nil, !isProcessing, folder.current != nil else { return }
+        let selection = actionURLs
         var targets: [URL] = []
-        for u in actionURLs { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
+        for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
+        let expectedPartners = Dictionary(uniqueKeysWithValues: selection.compactMap { url in
+            folder.ratingPartner(of: url).map { (url, $0.lastPathComponent) }
+        })
+        guard let directory = targets.first?.deletingLastPathComponent() else { return }
         for t in targets {
             ratingCache[t] = stars
             folder.setRating(stars, url: t)
@@ -3479,7 +3569,23 @@ final class ViewerViewController: NSViewController {
         flash(stars == 0 ? L10n.t("rating.cleared", "已取消评分") : Rating.stars(stars), seconds: 1.2)
         if !exifPanel.isHidden { updateExifPanel() }
         ratingQueue.async { [weak self] in
-            let failed = targets.filter { !Rating.write(stars, to: $0) }
+            let inventory = RawFileSafety.Directory(at: directory)
+            let stale = inventory.map { files in
+                selection.contains { url in
+                    let siblings = files.members(of: url)
+                    guard siblings.contains(where: { $0.lastPathComponent == url.lastPathComponent }) else { return true }
+                    let pair = RawFileSafety.uniquePair(in: siblings)
+                    let candidate = pair.flatMap { match -> String? in
+                        if match.jpeg.lastPathComponent == url.lastPathComponent { return match.raw.lastPathComponent }
+                        if match.raw.lastPathComponent == url.lastPathComponent { return match.jpeg.lastPathComponent }
+                        return nil
+                    }
+                    return candidate != expectedPartners[url]
+                }
+            } ?? true
+            let failed = stale ? targets : targets.filter {
+                !Rating.write(stars, to: $0, inventory: inventory)
+            }
             guard !failed.isEmpty else { return }
             DispatchQueue.main.async {
                 for t in failed {
@@ -3487,6 +3593,10 @@ final class ViewerViewController: NSViewController {
                     self?.folder.setRating(nil, url: t)
                 }
                 self?.updateRatingLabel()
+                if stale {
+                    self?.flash(RawFileSafety.unverifiedMessage, seconds: 5)
+                    return
+                }
                 // 卡锁了写保护或是只读的盘：直说原因，不用笼统的「没能写入」
                 self?.flash(failed.contains { Volumes.info(for: $0)?.readOnly == true }
                             ? L10n.t("rating.readOnly", "这张卡是只读的，评分没有写入")
@@ -3781,14 +3891,16 @@ final class ViewerViewController: NSViewController {
         if missing.count > 40 { flash(L10n.t("msg.readingRatings", "正在读取评分…"), seconds: 5) }
         let gen = folderGeneration
         let sidecars = folder.xmpStems
+        let sidecarFiles = folder.xmpFiles
+        let blockedSidecars = Set(missing.filter { !folder.allowsSidecar(for: $0) })
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var values = [(Int, TagColor?)](repeating: (0, nil), count: missing.count)
             values.withUnsafeMutableBufferPointer { buf in
                 DiskIO.forEach(missing) { i in
                     let u = missing[i]
-                    let hasSide = sidecars.contains(Rating.sidecarStem(for: u))
+                    let hasSide = !blockedSidecars.contains(u) && sidecars.contains(Rating.sidecarStem(for: u))
                     if let res = DiskIO.run(for: u, priority: .background, isCancelled: { [weak self] in self?.folderGeneration != gen }, {
-                        Rating.readBoth(u, hasSidecar: hasSide)
+                        Rating.readBoth(u, hasSidecar: hasSide, sidecar: sidecarFiles[Rating.sidecarStem(for: u)])
                     }) {
                         buf[i] = res
                     }
@@ -3798,8 +3910,9 @@ final class ViewerViewController: NSViewController {
                 guard let self, self.folderGeneration == gen else { return }
                 var tagChanged = false
                 for (u, (r, label)) in zip(missing, values) {
-                    self.folder.setRating(r, url: u)
-                    self.ratingCache[u] = r
+                    let rating = self.ratingCache[u] ?? r
+                    self.folder.setRating(rating, url: u)
+                    self.ratingCache[u] = rating
                     if let label {
                         let cur = self.folder.tagColors(for: [u])[u] ?? TagColorSet()
                         if !cur.contains(label) {
@@ -3923,8 +4036,13 @@ final class ViewerViewController: NSViewController {
         exitCompare()
         let shown = picked.isEmpty ? folder.items.map(\.url) : picked
         let urls = folder.withHiddenPartners(shown)
+        let selectedCompanions = Dictionary(uniqueKeysWithValues: Set(urls).map { ($0, Self.companions(of: $0)) })
+        let expected = RawFileSafety.FileIdentity.snapshot(urls + selectedCompanions.values.flatMap { $0 })
+        let known = folder.knownPhotoFiles
+        let folderGen = folderGeneration
         if let target = debugExportTarget {
-            runFolderExport(urls, to: target, from: source, move: Self.exportFolderMoves)
+            runFolderExport(urls, to: target, from: source, move: Self.exportFolderMoves,
+                            known: known, expected: expected, selectedCompanions: selectedCompanions, folderGen: folderGen)
             return
         }
         let panel = NSOpenPanel()
@@ -3951,7 +4069,8 @@ final class ViewerViewController: NSViewController {
         panel.beginSheetModal(for: window) { [weak self] resp in
             guard let self, resp == .OK, let target = panel.url else { return }
             Self.exportFolderMoves = move.state == .on
-            self.runFolderExport(urls, to: target, from: source, move: move.state == .on)
+            self.runFolderExport(urls, to: target, from: source, move: move.state == .on,
+                                 known: known, expected: expected, selectedCompanions: selectedCompanions, folderGen: folderGen)
         }
     }
 
@@ -3984,6 +4103,11 @@ final class ViewerViewController: NSViewController {
         return out
     }
 
+    private static func sidecarExists(_ url: URL) -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
+    }
+
     /// 主文件 main 换成名字 newStem（不带扩展名）时，同组的文件 f 该叫什么：视频附属文件按相机的命名规则（GoPro 的 GL…、索尼的 …M01），其余同名换扩展名
     static func companionName(_ f: URL, main: URL, newStem: String) -> String {
         if Video.isVideo(main), f != main,
@@ -3993,76 +4117,155 @@ final class ViewerViewController: NSViewController {
         return f.pathExtension.isEmpty ? newStem : newStem + "." + f.pathExtension
     }
 
-    /// 照片改了名，同名的 .MOV 和星级 .xmp 跟着改成同一个名字；目标已有同名文件就不动它。返回实际跟着改名的文件列表
-    @discardableResult
-    static func renameCompanions(of old: URL, to new: URL) -> [URL] {
-        let fm = FileManager.default
-        var files = companions(of: old)
-        let side = Rating.sidecarURL(for: old)
-        if fm.fileExists(atPath: side.path), !files.contains(side) { files.append(side) }
+    static func companionRenames(of old: URL, to new: URL, sidecar: URL?) throws -> [RawFileSafety.FileMove] {
+        var files = companions(of: old).filter { !RawFileSafety.isSidecar($0) }
+        if let sidecar, sidecarExists(sidecar), RawFileSafety.exactStem(old) != RawFileSafety.exactStem(new) {
+            files.append(sidecar)
+        }
         let base = new.deletingPathExtension()
-        var renamed: [URL] = []
+        var moves: [RawFileSafety.FileMove] = []
         for f in files {
             let dest = base.deletingLastPathComponent().appendingPathComponent(companionName(f, main: old, newStem: base.lastPathComponent))
-            guard dest.path != f.path, !fm.fileExists(atPath: dest.path) else { continue }
-            if (try? fm.moveItem(at: f, to: dest)) != nil { renamed.append(dest) }
+            guard dest.path != f.path else { continue }
+            guard !RawFileSafety.pathExists(dest), let identity = RawFileSafety.FileIdentity(at: f) else {
+                throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+            }
+            moves.append(RawFileSafety.FileMove(source: f, destination: dest, identity: identity))
         }
-        return renamed
+        return moves
+    }
+
+    static func renamePhoto(from source: URL, to destination: URL, known: [URL]) throws -> [URL] {
+        if let reason = RawFileSafety.validRename(from: source, to: destination, known: known) {
+            throw RawFileSafety.safetyError(reason)
+        }
+        guard let identity = RawFileSafety.FileIdentity(at: source),
+              let directory = RawFileSafety.Directory(at: RawFileSafety.parent(of: source)) else {
+            throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+        }
+        let companions = try companionRenames(of: source, to: destination, sidecar: directory.sidecar(for: source))
+        let moves = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
+        try RawFileSafety.moveTogether(moves)
+        CardMarks.rename(from: source, to: destination)
+        return moves.map(\.destination)
     }
 
     static func transfer(_ urls: [URL], to target: URL, move: Bool,
-                         progress: ((Int) -> Void)? = nil) -> (done: Set<URL>, failed: Int, files: [URL]) {
+                         known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
+                         selectedCompanions: [URL: [URL]] = [:], progress: ((Int) -> Void)? = nil)
+        -> (done: Set<URL>, failed: Int, files: [URL], blockedReason: String?) {
         let fm = FileManager.default
+        let originals = Set(urls)
+        let knownGroups = Dictionary(grouping: known + urls, by: RawFileSafety.GroupKey.init)
+        var inventories: [URL: RawFileSafety.Directory] = [:]
+        for directory in Set(urls.map { $0.deletingLastPathComponent() }) {
+            inventories[directory] = RawFileSafety.Directory(at: directory)
+        }
         var groups: [(base: String, main: URL, files: [URL])] = []
-        var groupIndex: [String: Int] = [:]
-        for u in urls {
-            let base = u.deletingPathExtension().lastPathComponent
+        var groupIndex: [URL: Int] = [:]
+        var failed = 0
+        var blockedReason: String?
+        var seen = Set<URL>()
+        for u in urls where seen.insert(u).inserted {
+            let stem = u.deletingPathExtension()
+            guard let inventory = inventories[u.deletingLastPathComponent()] else {
+                failed += 1
+                blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
+                continue
+            }
+            if move, let reason = RawFileSafety.destructiveBlock(
+                for: [u], known: knownGroups[RawFileSafety.GroupKey(u)] ?? [], leaveSidecars: true
+            ) {
+                failed += 1
+                blockedReason = blockedReason ?? reason
+                continue
+            }
+            let siblings = inventory.members(of: u)
+            let hasRAW = siblings.contains(where: CleanupUnit.isRaw)
             var files = [u]
-            let side = Rating.sidecarURL(for: u)
-            if fm.fileExists(atPath: side.path) { files.append(side) }
-            for f in companions(of: u) where !files.contains(f) { files.append(f) }
-            if let gi = groupIndex[base] {
+            if let side = inventory.sidecar(for: u), sidecarExists(side) {
+                files.append(side)
+            } else if CleanupUnit.isRaw(u), siblings.contains(where: { $0.pathExtension.lowercased() == "xmp" }) {
+                failed += 1
+                blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
+                continue
+            }
+            var associated = companions(of: u)
+            if move { associated += selectedCompanions[u] ?? [] }
+            for f in associated where !files.contains(f) {
+                if hasRAW, f.pathExtension.lowercased() == "xmp", RawFileSafety.stem(f) == RawFileSafety.stem(u) { continue }
+                files.append(f)
+            }
+            if let gi = groupIndex[stem] {
                 for f in files where !groups[gi].files.contains(f) { groups[gi].files.append(f) }
                 // 同名的照片和视频在一组时按视频的规则给附属文件起名
                 if Video.isVideo(u) { groups[gi].main = u }
             } else {
-                groupIndex[base] = groups.count
-                groups.append((base, u, files))
+                groupIndex[stem] = groups.count
+                groups.append((stem.lastPathComponent, u, files))
             }
         }
+        guard !groups.isEmpty else { return ([], failed, [], blockedReason) }
         try? fm.createDirectory(at: target, withIntermediateDirectories: true)
         var done = Set<URL>()
         var movedAll: [URL] = []
-        var failed = 0
-        var processed = 0
+        var processed = failed
         for g in groups {
-            // 找一个这组所有扩展名都不冲突的名字：base、base 2、base 3…
-            var name = g.base
-            var n = 1
-            while g.files.contains(where: { fm.fileExists(atPath: target.appendingPathComponent(companionName($0, main: g.main, newStem: name)).path) }) {
-                n += 1
-                name = "\(g.base) \(n)"
+            let count = g.files.filter { originals.contains($0) }.count
+            defer {
+                processed += count
+                progress?(processed)
             }
-            for f in g.files {
-                let dest = target.appendingPathComponent(companionName(f, main: g.main, newStem: name))
+            if move {
+                let known = g.files.flatMap { knownGroups[RawFileSafety.GroupKey($0)] ?? [] }
+                if let reason = RawFileSafety.destructiveBlock(for: g.files, known: known, leaveSidecars: true) {
+                    blockedReason = blockedReason ?? reason
+                    failed += count
+                    continue
+                }
+            }
+            guard let destination = RawFileSafety.Directory(at: target) else {
+                blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
+                failed += count
+                continue
+            }
+            guard let destinations = destination.availableDestinations(in: target, base: g.base, names: { name in
+                g.files.map { companionName($0, main: g.main, newStem: name) }
+            }) else {
+                blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
+                failed += count
+                continue
+            }
+            if move, let expected, g.files.contains(where: { expected[$0]?.stillMatches($0) != true }) {
+                blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
+                failed += count
+                continue
+            }
+            for (f, dest) in zip(g.files, destinations) {
                 // 存储卡上的标记记在这台电脑里、不在文件上：要在复制或移动之前看，之后给新位置的文件打上正常的标记
-                let cardMarked = urls.contains(f) && CardMarks.isStoreMarked(f)
+                let cardMarked = originals.contains(f) && CardMarks.isStoreMarked(f)
                 do {
-                    if move { try fm.moveItem(at: f, to: dest) } else { try fm.copyItem(at: f, to: dest) }
+                    if move {
+                        if let expected, expected[f]?.stillMatches(f) != true {
+                            throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                        }
+                        try fm.moveItem(at: f, to: dest)
+                    } else {
+                        try fm.copyItem(at: f, to: dest)
+                    }
                     if cardMarked {
                         Marks.set(true, for: dest)
                         if move { CardMarks.set(false, for: f) }
                     }
                     movedAll.append(f)
-                    if urls.contains(f) { done.insert(f) }
+                    if originals.contains(f) { done.insert(f) }
                 } catch {
-                    if urls.contains(f) { failed += 1 }
+                    if originals.contains(f) || RawFileSafety.isSidecar(f) || move { failed += 1 }
+                    blockedReason = blockedReason ?? error.localizedDescription
                 }
             }
-            processed += g.files.filter { urls.contains($0) }.count
-            progress?(processed)
         }
-        return (done, failed, movedAll)
+        return (done, failed, movedAll, blockedReason)
     }
 
     /// 移走的照片从列表里拿掉，显示剩下的；全移走了就回到全部照片或空状态
@@ -4087,28 +4290,37 @@ final class ViewerViewController: NSViewController {
         updateMarkedOnlyPill()
     }
 
-    private func runFolderExport(_ urls: [URL], to target: URL, from source: URL, move: Bool) {
-        guard target.standardizedFileURL.path != source.standardizedFileURL.path else {
+    private func runFolderExport(_ urls: [URL], to target: URL, from source: URL, move: Bool,
+                                 known: [URL], expected: [URL: RawFileSafety.FileIdentity],
+                                 selectedCompanions: [URL: [URL]], folderGen: Int) {
+        guard target.resolvingSymlinksInPath().standardizedFileURL.path
+                != source.resolvingSymlinksInPath().standardizedFileURL.path else {
             flash(L10n.t("msg.exportSameFolder", "目标就是当前文件夹，换一个文件夹"), seconds: 3)
             return
         }
         isProcessing = true
         let total = urls.count
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let (done, failed, movedAll) = Self.transfer(urls, to: target, move: move) { processed in
+        ratingQueue.async { [weak self] in
+            let (done, failed, movedAll, blocked) = Self.transfer(urls, to: target, move: move, known: known,
+                expected: expected, selectedCompanions: selectedCompanions) { processed in
                 guard total > 30, processed % 20 == 0 else { return }
                 DispatchQueue.main.async { self?.flash(L10n.f("msg.batchProgress", "正在处理 %1$d / %2$d", processed, total), seconds: 5) }
             }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isProcessing = false
+                if let blocked, done.isEmpty {
+                    self.flash(blocked, seconds: 5)
+                    return
+                }
                 let folderName = target.lastPathComponent
                 let photoCount = Trash.photoCount(in: done)
                 var msg = move ? L10n.f("msg.exportedMove", "已移动 %1$d 张到「%2$@」", photoCount, folderName)
                                : L10n.f("msg.exportedCopy", "已复制 %1$d 张到「%2$@」", photoCount, folderName)
                 msg = Trash.appendingTypes(msg, files: movedAll, photoCount: photoCount)
                 if failed > 0 { msg += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", failed) }
-                if move { self.removeTransferred(done) }
+                if let blocked { msg += " · " + blocked }
+                if move, self.folderGeneration == folderGen { self.removeTransferred(done) }
                 self.flash(msg, seconds: 3.5)
             }
         }
@@ -4730,6 +4942,10 @@ final class ViewerViewController: NSViewController {
     @objc func renameCurrent(_ sender: Any?) {
         exitCompare()
         guard let item = folder.current, !isProcessing else { return }
+        if let reason = RawFileSafety.destructiveBlock(for: [item.url], known: folder.knownPhotoFiles) {
+            flash(reason, seconds: 5)
+            return
+        }
         let ext = item.url.pathExtension
         let base = item.url.deletingPathExtension().lastPathComponent
         let alert = NSAlert()
@@ -4749,7 +4965,7 @@ final class ViewerViewController: NSViewController {
 
     /// 把当前照片改名（不含扩展名）；同名的实况 MOV、星级 .xmp 跟着改
     func renameCurrent(to input: String) {
-        guard let item = folder.current else { return }
+        guard let item = folder.current, !isProcessing else { return }
         let ext = item.url.pathExtension
         let base = item.url.deletingPathExtension().lastPathComponent
         let newName = input.trimmingCharacters(in: .whitespaces)
@@ -4763,6 +4979,10 @@ final class ViewerViewController: NSViewController {
         }
         let sanitized = newName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         let folderURL = item.url.deletingLastPathComponent()
+        if let reason = RawFileSafety.destructiveBlock(for: [item.url], known: folder.knownPhotoFiles) {
+            flash(reason, seconds: 5)
+            return
+        }
         let fm = FileManager.default
         var candidate = ext.isEmpty ? sanitized : "\(sanitized).\(ext)"
         var n = 2
@@ -4771,17 +4991,13 @@ final class ViewerViewController: NSViewController {
             candidate = ext.isEmpty ? "\(sanitized) \(n)" : "\(sanitized) \(n).\(ext)"
             n += 1
         }
-        var renamedFiles: [URL] = []
+        let renamedFiles: [URL]
         do {
             let dest = folderURL.appendingPathComponent(candidate)
-            try fm.moveItem(at: item.url, to: dest)
-            renamedFiles.append(dest)
-            CardMarks.rename(from: item.url, to: dest)
-            for c in Self.renameCompanions(of: item.url, to: dest) where !renamedFiles.contains(c) {
-                renamedFiles.append(c)
-            }
+            renamedFiles = try Self.renamePhoto(from: item.url, to: dest, known: folder.knownPhotoFiles)
         } catch {
-            flash(L10n.f("msg.renameFailed", "重命名失败： %@", error.localizedDescription))
+            if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty { folderDidChange(removing: true) }
+            flash(L10n.f("msg.renameFailed", "重命名失败： %@", error.localizedDescription), seconds: 5)
             return
         }
         folder.renameCurrent(to: candidate)
@@ -7177,9 +7393,7 @@ final class ViewerViewController: NSViewController {
         let savedShortcuts = UserDefaults.standard.data(forKey: "customShortcuts")
         guard let w = view.window, let dir = folder.current?.url.deletingLastPathComponent() else { NSLog("DELTEST no folder"); return }
         let settings = SettingsWindowController.shared
-        #if FLIPIC_PRO
-        let savedMerge = UserDefaults.standard.object(forKey: "mergeRawJpg")
-        #endif
+        let savedMerge = FolderModel.mergeRawJPEG
         func log(_ s: String) { NSLog("DELTEST %@", s) }
         func files() -> String {
             ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted().joined(separator: ",")
@@ -7266,15 +7480,9 @@ final class ViewerViewController: NSViewController {
         var t = 0.0
         func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
         at(0.2) { [self] in
-            #if FLIPIC_PRO
-            // 有同名 RAW 时合并显示，删 JPG 连 RAW 一起走（Pro 功能，没激活时跳过）
-            if License.isUnlocked {
-                Pairs.merge = true
-                applyMergePairs()
-                filmstrip.collectionView.reloadData()
-            }
-            log("pro unlocked=\(License.isUnlocked ? 1 : 0) merge=\(Pairs.merge ? 1 : 0) hidden=[\(folder.hidden.map(\.lastPathComponent).sorted().joined(separator: ","))]")
-            #endif
+            FolderModel.mergeRawJPEG = true
+            SettingsWindowController.notify("mergeRawJPEG")
+            log("merge=\(FolderModel.mergeRawJPEG ? 1 : 0) hidden=[\(folder.hidden.map(\.lastPathComponent).sorted().joined(separator: ","))]")
             log("saved customShortcuts=\(savedShortcuts.map { "\($0.count) bytes" } ?? "none")")
             show("DSC_2042.jpg")
             state("0-start")
@@ -7369,10 +7577,7 @@ final class ViewerViewController: NSViewController {
             if Self.lastTrash != nil { log("cleanup: putting back leftover \(record())"); restoreLastTrash(nil) }
             if let savedShortcuts { UserDefaults.standard.set(savedShortcuts, forKey: "customShortcuts") }
             else { UserDefaults.standard.removeObject(forKey: "customShortcuts") }
-            #if FLIPIC_PRO
-            if let savedMerge { UserDefaults.standard.set(savedMerge, forKey: "mergeRawJpg") }
-            else { UserDefaults.standard.removeObject(forKey: "mergeRawJpg") }
-            #endif
+            FolderModel.mergeRawJPEG = savedMerge
             log("11-restored customShortcuts identical=\(UserDefaults.standard.data(forKey: "customShortcuts") == savedShortcuts ? 1 : 0)")
             log("done")
             NSApp.terminate(nil)
@@ -8208,7 +8413,7 @@ final class ViewerViewController: NSViewController {
         }
         let oldCurrentURL = current.url
         let folderURL = oldCurrentURL.deletingLastPathComponent()
-        let res = BatchRenameEngine.execute(items: folder.items, template: tpl, startSeq: acc.startNumber)
+        let res = BatchRenameEngine.execute(items: folder.items, template: tpl, startSeq: acc.startNumber, known: folder.knownPhotoFiles)
         let newNameOfCurrent = res.newNameMap[oldCurrentURL]
         folderGeneration += 1
         folder.open(url: folderURL)
@@ -8221,7 +8426,10 @@ final class ViewerViewController: NSViewController {
         showFirstAfterResort = false
         loadCaptureDatesIfNeeded()
         view.window?.makeFirstResponder(imageView)
-        flash(L10n.f("msg.renamedCount", "已重命名 %d 张图片", res.renamed))
+        var message = L10n.f("msg.renamedCount", "已重命名 %d 张图片", res.renamed)
+        if res.failed > 0 { message += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", res.failed) }
+        if let reason = res.blockedReason { message += " · " + reason }
+        flash(message, seconds: res.failed == 0 ? 2.5 : 5)
     }
 
     // MARK: - 修复错误的图片后缀（如 PNG / WebP 被存成 .jpg）
@@ -8326,7 +8534,8 @@ final class ViewerViewController: NSViewController {
                             : L10n.f("mm.fixedBatchJPEG", "已将 %d 张图片转为标准 JPEG", outcome.fixed)
                         self.flash(msg, seconds: 3.0)
                     } else {
-                        self.flash(L10n.f("mm.fixedBatchPartial", "已修复 %1$d 张，%2$d 张失败", outcome.fixed, outcome.failed), seconds: 3.5)
+                        let message = L10n.f("mm.fixedBatchPartial", "已修复 %1$d 张，%2$d 张失败", outcome.fixed, outcome.failed)
+                        self.flash(outcome.firstError.map { message + " · " + $0 } ?? message, seconds: 5)
                     }
                 }
                 sheet.onClose = { [weak self] in self?.mismatchSheet = nil }
@@ -8685,6 +8894,10 @@ extension ViewerViewController: NSMenuItemValidation {
             return false
         } else if menuItem.action == #selector(fixMismatchedExtensions(_:)) {
             return folder.count > 0 && !isProcessing && cleanup == nil
+        } else if menuItem.action == #selector(toggleRawJPEGMerge(_:)) {
+            menuItem.state = FolderModel.mergeRawJPEG ? .on : .off
+        } else if menuItem.action == #selector(switchRawJPEGMember(_:)) {
+            return canSwitchRawJPEG
         }
         #if FLIPIC_PRO
         if let r = validateFilmMenuItem(menuItem) { return r }
@@ -8700,10 +8913,6 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.state = SendTo.moves ? .on : .off
         } else if menuItem.action == #selector(splitByRating(_:)) {
             return folder.totalCount > 0 && !isProcessing
-        } else if menuItem.action == #selector(toggleMergePairs(_:)) {
-            menuItem.state = Pairs.merge ? .on : .off
-        } else if menuItem.action == #selector(switchPairMember(_:)) {
-            return Pairs.merge && folder.current != nil
         } else if menuItem.action == #selector(trashUnpicked(_:)) {
             return folder.totalCount > 0 && !isProcessing
         } else if menuItem.action == #selector(openAllInEditor(_:)) {

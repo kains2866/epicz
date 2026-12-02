@@ -876,6 +876,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     private lazy var clearExtCache = pillButton(L10n.t("set.extCacheClear", "清除缓存"), self, #selector(clearExtDiskCache))
     private let ratingBadge = NSButton(checkboxWithTitle: L10n.t("set.ratingBadge", "在照片底部显示星级"), target: nil, action: nil)
     private let videosCheck = NSButton(checkboxWithTitle: L10n.t("set.videosCheck", "在文件夹里显示视频"), target: nil, action: nil)
+    private let mergeRawJPEG = WrapCheckbox(title: L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"))
     private let toolbarPopup: NSPopUpButton = {
         let p = NSPopUpButton()
         for (mode, title) in [(ViewerViewController.ToolbarMode.edges, L10n.t("set.toolbar.edges", "鼠标移到边上时显示")),
@@ -929,6 +930,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         ratingBadge.target = self; ratingBadge.action = #selector(ratingBadgeChanged)
         toolbarPopup.target = self; toolbarPopup.action = #selector(toolbarChanged)
         videosCheck.target = self; videosCheck.action = #selector(videosChanged)
+        mergeRawJPEG.target = self; mergeRawJPEG.action = #selector(mergeRawJPEGChanged)
         fileNameCheck.target = self; fileNameCheck.action = #selector(fileNameChanged)
         hdr.target = self; hdr.action = #selector(hdrChanged)
         extCacheCheck.target = self; extCacheCheck.action = #selector(extCacheChanged)
@@ -957,7 +959,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         backdropRow.orientation = .vertical
         backdropRow.alignment = .leading
         backdropRow.spacing = 8
-        let pagingRow = NSStackView(views: [fade, wrap])
+        let pagingRow = NSStackView(views: [fade, wrap, mergeRawJPEG])
         pagingRow.orientation = .vertical
         pagingRow.alignment = .leading
         pagingRow.spacing = 6
@@ -1034,6 +1036,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     func reload() {
         fade.state = ZoomableImageView.fadeTransition ? .on : .off
         wrap.state = ViewerViewController.wrapAround ? .on : .off
+        mergeRawJPEG.state = FolderModel.mergeRawJPEG ? .on : .off
         let sec = UserDefaults.standard.integer(forKey: "slideshowInterval")
         intervalPopup.selectItem(withTag: ViewerViewController.slideshowIntervals.contains(sec) ? sec : 3)
         escCloses.state = ViewerViewController.escCloses ? .on : .off
@@ -1073,6 +1076,11 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     @objc private func infoDockChanged() {
         ViewerViewController.infoPanelDocked = infoDockCheck.state == .on
         SettingsWindowController.notify("infoDock")
+    }
+
+    @objc private func mergeRawJPEGChanged() {
+        FolderModel.mergeRawJPEG = mergeRawJPEG.state == .on
+        SettingsWindowController.notify("mergeRawJPEG")
     }
 
     @objc private func fitFillChanged() {

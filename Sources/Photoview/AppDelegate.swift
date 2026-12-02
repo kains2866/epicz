@@ -75,6 +75,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var launched = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let root = RawPairSelfTest.requestedFixtures {
+            Theme.apply()
+            buildMenu()
+            let window = newViewerWindow()
+            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
+            Task { @MainActor in exit(await viewer.runRawPairTest(in: root, app: self)) }
+            return
+        }
         if CommandLine.arguments.contains("--watermarktest"),
            Bundle.main.bundleIdentifier != WatermarkSelfTest.bundleIdentifier {
             WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
@@ -94,7 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             TagSelfTest.listBench(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
         }
         // 上次删掉的照片（可能是退出或升级前删的）如果还在废纸篓里，读回来，菜单里的「放回」「显示」照样可用
-        ViewerViewController.lastTrash = TrashLedger.load()
+        do { try RawRestoreJournal.recoverPending() }
+        catch { NSLog("%@", error.localizedDescription) }
+        ViewerViewController.reloadTrashRecord()
         // 废纸篓浏览窗口截图：--trashbrowseshot <png>
         if let i = CommandLine.arguments.firstIndex(of: "--trashbrowseshot"), i + 1 < CommandLine.arguments.count {
             TrashBrowserWindowController.shared.debugShot(to: CommandLine.arguments[i + 1])
@@ -1624,6 +1634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.togglePinned(_:)): .pinWindow,
         #selector(ViewerViewController.shareCurrent(_:)): .share,
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
+        #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
     ]
     /// App 菜单里的「设为默认看图软件」：App Store 版改不了默认打开方式，没有这一项
@@ -1637,7 +1648,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let proMenuActions: [Selector: ShortcutAction] = [
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.splitByRating(_:)): .splitByRating,
-        #selector(ViewerViewController.switchPairMember(_:)): .switchPair,
         #selector(ViewerViewController.zoomToEye(_:)): .zoomEye,
         #selector(AppDelegate.showWorkbench(_:)): .workbench,
         #selector(ViewerViewController.searchContent(_:)): .searchContent,
@@ -1745,8 +1755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Pro 功能的菜单项右边挂一个「Pro」标，和设置里的标一致
     private func markProItems(in menu: NSMenu) {
         let actions: Set<Selector> = [
-            #selector(ViewerViewController.toggleBeforeAfter(_:)), #selector(ViewerViewController.toggleMergePairs(_:)),
-            #selector(ViewerViewController.switchPairMember(_:)), #selector(ViewerViewController.zoomToEye(_:)),
+            #selector(ViewerViewController.toggleBeforeAfter(_:)), #selector(ViewerViewController.zoomToEye(_:)),
             #selector(ViewerViewController.splitByRating(_:)), #selector(ViewerViewController.openAllInEditor(_:)),
             #selector(ViewerViewController.trashUnpicked(_:)), #selector(AppDelegate.showWorkbench(_:)),
             #selector(ViewerViewController.searchContent(_:)), #selector(ViewerViewController.matchNameList(_:)),
@@ -1971,6 +1980,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.compare2", "并排对比 2 张"), #selector(ViewerViewController.toggleCompare(_:)))
             item(m, L10n.t("menu.compare4", "并排对比 4 张"), #selector(ViewerViewController.toggleCompare4(_:)))
             item(m, L10n.t("menu.compareSync", "对比时同步缩放和位置"), #selector(ViewerViewController.toggleCompareSync(_:)))
+            item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleRawJPEGMerge(_:)))
+            item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchRawJPEGMember(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.border", "加边框…"), #selector(ViewerViewController.addBorder(_:)))
             if TextRecognition.isAvailable {
@@ -1980,8 +1991,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #if FLIPIC_PRO
             m.addItem(.separator())
             item(m, L10n.t("menu.beforeAfter", "修图前后对比"), #selector(ViewerViewController.toggleBeforeAfter(_:)))
-            item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleMergePairs(_:)))
-            item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchPairMember(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.zoomEye", "放大到眼睛"), #selector(ViewerViewController.zoomToEye(_:)))
             #endif

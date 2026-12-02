@@ -95,7 +95,7 @@ enum ShortcutAction: String, CaseIterable {
     /// 快捷键页里 Pro 功能名后面的标
     static var proSuffix: String { " (Pro)" }
 
-    var isPro: Bool { [.beforeAfter, .splitByRating, .switchPair, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self) || presetNumber != nil }
+    var isPro: Bool { [.beforeAfter, .splitByRating, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self) || presetNumber != nil }
 
     var isAvailable: Bool {
         if self == .copyText { return TextRecognition.isAvailable }
@@ -229,7 +229,7 @@ enum ShortcutAction: String, CaseIterable {
         case .compareSync: return L10n.t("menu.compareSync", "对比时同步缩放和位置")
         case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + ShortcutAction.proSuffix
         case .splitByRating: return plain(L10n.t("menu.splitByRating", "按星级分到子文件夹…")) + ShortcutAction.proSuffix
-        case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW") + ShortcutAction.proSuffix
+        case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW")
         case .pinWindow: return L10n.t("menu.pin", "窗口置顶")
         case .share: return plain(L10n.t("menu.share", "分享…"))
         case .playLive: return L10n.t("menu.playLive", "播放实况照片")

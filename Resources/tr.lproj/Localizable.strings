@@ -1462,3 +1462,8 @@ Açmak için klasör veya resim sürükleyin";
 "dp.never" = "Bir daha sorma";
 "dp.close" = "Kapat";
 "dp.done" = "Fotoğraflar artık çift tıklayınca Flipic ile açılacak";
+
+/* RAW file safety */
+"rawFiles.linked" = "İşlem engellendi. Aynı adlı RAW, fotoğraf veya XMP dosyaları birbirinden ayrılabilir.";
+"rawFiles.unverified" = "Dosyalar veya eşlikçi dosyalar doğrulanamadı. Klasörü yenileyip tekrar deneyin.";
+"rawFiles.restoreCollision" = "Özgün konumda bir dosya var. Çakışan dosyayı taşıyıp tekrar deneyin.";

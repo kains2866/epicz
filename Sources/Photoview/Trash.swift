@@ -14,8 +14,11 @@ enum Trash {
     struct Outcome {
         /// 原位置 → 废纸篓里的位置；只有这里面的文件才真的挪走了（可以 ⌘Z 放回）
         var moved: [URL: URL] = [:]
+        var trashedIdentities: [URL: RawFileSafety.FileIdentity] = [:]
+        var originalVolumeUUIDs: [URL: String] = [:]
         /// 没能挪走的，文件还在原处
         var failed: [URL] = []
+        var blockedReason: String?
         /// 参与删除的外置盘名字（从卷名取，比如「LaCie」）；没有外置盘时 nil
         var volumeName: String?
         /// 这次是不是复制进了本机废纸篓（而不是盘上自己的废纸篓）
@@ -89,7 +92,8 @@ enum Trash {
 
     /// 把文件移到废纸篓；completion 一定回到主线程。
     /// 先按卷分组：要复制到本机的走复制，其余用系统的 trashItem（进所在卷的废纸篓）。
-    static func trash(_ urls: [URL], completion: @escaping (Outcome) -> Void) {
+    static func trash(_ urls: [URL], known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
+                      units: [[URL]] = [], completion: @escaping (Outcome) -> Void) {
         var seen = Set<URL>()
         let files = urls.filter { seen.insert($0).inserted }
         guard !files.isEmpty else {
@@ -105,31 +109,183 @@ enum Trash {
         let localRoot = localTrashFolder.standardizedFileURL.path
         let copyLocally = out.usedLocalTrash
         DispatchQueue.global(qos: .userInitiated).async {
+            let knownGroups = Dictionary(grouping: known + files, by: RawFileSafety.GroupKey.init)
+            var blocked = Set<URL>()
+            for unit in units {
+                if let expected, unit.contains(where: { expected[$0]?.stillMatches($0) != true }) {
+                    blocked.formUnion(unit)
+                    out.blockedReason = RawFileSafety.unverifiedMessage
+                    continue
+                }
+                for file in unit {
+                    if let reason = RawFileSafety.destructiveBlock(
+                        for: [file], known: knownGroups[RawFileSafety.GroupKey(file)] ?? [], leaveSidecars: true
+                    ) {
+                        blocked.formUnion(unit)
+                        out.blockedReason = reason
+                        break
+                    }
+                }
+            }
             var moved: [URL: URL] = [:]
+            var identities: [URL: RawFileSafety.FileIdentity] = [:]
+            var originalVolumeUUIDs: [URL: String] = [:]
             var failed: [URL] = []
             var localCount = 0
             for url in files {
+                if blocked.contains(url) {
+                    failed.append(url)
+                    continue
+                }
+                if let reason = RawFileSafety.destructiveBlock(
+                    for: [url], known: knownGroups[RawFileSafety.GroupKey(url)] ?? [], leaveSidecars: true
+                ) {
+                    failed.append(url)
+                    out.blockedReason = reason
+                    continue
+                }
+                guard let identity = RawFileSafety.FileIdentity(at: url),
+                      expected.map({ $0[url] == identity }) ?? true else {
+                    failed.append(url)
+                    out.blockedReason = RawFileSafety.unverifiedMessage
+                    continue
+                }
                 let dest: URL?
-                if copyLocally, externalVolume(of: url) != nil {
+                if let fixtures = RawPairSelfTest.requestedFixtures {
+                    dest = RawPairSelfTest.trashFixture(url, within: fixtures)
+                } else if copyLocally, externalVolume(of: url) != nil {
                     // 复制到本机废纸篓；失败就退回这块盘自己的废纸篓，别让文件没地方去
-                    dest = copyIntoLocalTrash(url) ?? moveToVolumeTrash(url)
+                    dest = copyIntoLocalTrash(url, identity: identity)
+                        ?? (identity.stillMatches(url) ? moveToVolumeTrash(url) : nil)
                 } else {
                     dest = moveToVolumeTrash(url)
                 }
                 if let dest {
                     moved[url] = dest
+                    identities[url] = RawFileSafety.FileIdentity(at: dest)
+                    originalVolumeUUIDs[url] = identity.volumeUUID
                     if dest.standardizedFileURL.path.hasPrefix(localRoot + "/") { localCount += 1 }
                 } else {
                     failed.append(url)
+                    if let expected, expected[url]?.stillMatches(url) != true {
+                        out.blockedReason = RawFileSafety.unverifiedMessage
+                    }
                 }
             }
             DispatchQueue.main.async {
                 out.moved = moved
+                out.trashedIdentities = identities
+                out.originalVolumeUUIDs = originalVolumeUUIDs
                 out.failed = failed
                 out.usedLocalTrash = localCount > 0
                 completion(out)
             }
         }
+    }
+
+    struct RestoreOutcome {
+        var restored: Set<URL> = []
+        var blockedReason: String?
+        var identities: [URL: RawFileSafety.FileIdentity]?
+    }
+
+    static func restore(_ moved: [URL: URL], identities: [URL: RawFileSafety.FileIdentity]?,
+                        originalVolumeUUIDs: [URL: String] = [:],
+                        selected: Set<URL>? = nil, to directory: URL? = nil) -> RestoreOutcome {
+        var out = RestoreOutcome(identities: identities)
+        if RawRestoreJournal.hasPending {
+            out.blockedReason = RawRestoreJournal.recoveryError().localizedDescription
+            return out
+        }
+        let groups = RawFileSafety.groupMembers(in: Array(moved.keys))
+        let reusedSources = Dictionary(grouping: Array(moved.values)) { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+        var attempted = Set<URL>()
+        for original in moved.keys.sorted(by: { $0.path < $1.path }) where selected?.contains(original) ?? true {
+            let group = RawFileSafety.restoreGroup(for: original, among: groups[original] ?? [original])
+                .sorted { $0.path < $1.path }
+            guard !attempted.contains(original) else { continue }
+            attempted.formUnion(group)
+            let destinations: [URL]
+            if let directory {
+                guard RawFileSafety.isRestorableGroup(group) else {
+                    out.blockedReason = out.blockedReason ?? RawFileSafety.linkedMessage
+                    continue
+                }
+                guard let inventory = RawFileSafety.Directory(at: directory),
+                      let available = inventory.availableDestinations(in: directory, base: RawFileSafety.exactStem(original),
+                        names: { stem in
+                            group.map { file in file.pathExtension.isEmpty ? stem : "\(stem).\(file.pathExtension)" }
+                        })
+                else {
+                    out.blockedReason = out.blockedReason ?? RawFileSafety.unverifiedMessage
+                    continue
+                }
+                destinations = available
+            } else {
+                destinations = group
+            }
+            if let reason = RawFileSafety.restoreBlock(for: destinations) {
+                out.blockedReason = out.blockedReason ?? reason
+                continue
+            }
+            let plan = zip(group, destinations).compactMap { original, destination -> RawFileSafety.FileMove? in
+                guard let source = moved[original] else { return nil }
+                let sourcePath = source.resolvingSymlinksInPath().standardizedFileURL
+                if let fixtures = RawPairSelfTest.requestedFixtures,
+                   ![sourcePath, destination.resolvingSymlinksInPath().standardizedFileURL].allSatisfy({
+                       RawPairSelfTest.contains($0, in: fixtures)
+                   }) { return nil }
+                guard reusedSources[sourcePath.path]?.count == 1,
+                      let current = RawFileSafety.FileIdentity(at: source),
+                      identities.map({ $0[original]?.matchesSnapshot(current) == true }) ?? true
+                else { return nil }
+                return RawFileSafety.FileMove(source: source, destination: destination, identity: current)
+            }
+            guard plan.count == group.count else {
+                out.blockedReason = out.blockedReason ?? RawFileSafety.unverifiedMessage
+                continue
+            }
+            do {
+                let groupVolumes = group.reduce(into: [URL: String]()) { $0[$1] = originalVolumeUUIDs[$1] }
+                if directory == nil, !groupVolumes.allSatisfy({ original, expected in
+                    RawFileSafety.FileIdentity.volumeID(at: RawFileSafety.parent(of: original)) == expected
+                }) {
+                    throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                }
+                if plan.count == 1, let move = plan.first {
+                    guard move.identity.stillMatches(move.source) else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
+                    try FileManager.default.moveItem(at: move.source, to: move.destination)
+                } else if let warning = try RawFileSafety.restoreTogether(plan, originals: group,
+                                                                         originalVolumeUUIDs: groupVolumes) {
+                    out.blockedReason = warning
+                    continue
+                }
+                out.restored.formUnion(group)
+            } catch {
+                if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty {
+                    out.blockedReason = failure.localizedDescription
+                } else {
+                    out.blockedReason = out.blockedReason ?? error.localizedDescription
+                }
+                if let failure = error as? RawFileSafety.MoveError {
+                    let stranded = Set(failure.remaining.map(\.source))
+                    if plan.contains(where: { stranded.contains($0.source) }) {
+                        if out.identities == nil {
+                            out.identities = moved.compactMapValues { RawFileSafety.FileIdentity(at: $0) }
+                        }
+                        for (original, planned) in zip(group, plan) where stranded.contains(planned.source) {
+                            out.identities?[original] = planned.identity
+                        }
+                    }
+                    for (original, planned) in zip(group, plan) {
+                        if let identity = failure.rolledBack[planned.source] {
+                            out.identities?[original] = identity
+                        }
+                    }
+                }
+            }
+        }
+        return out
     }
 
     /// 系统回收：进文件所在卷的废纸篓，返回废纸篓里的位置
@@ -161,7 +317,7 @@ enum Trash {
     }
 
     /// 复制进本机废纸篓再删原文件（跨卷没有真正的移动）。重名时加编号，不覆盖废纸篓里已有的东西
-    private static func copyIntoLocalTrash(_ url: URL) -> URL? {
+    private static func copyIntoLocalTrash(_ url: URL, identity: RawFileSafety.FileIdentity) -> URL? {
         let fm = FileManager.default
         let dir = localTrashFolder
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -169,6 +325,10 @@ enum Trash {
         do {
             try fm.copyItem(at: url, to: dest)
         } catch {
+            return nil
+        }
+        guard identity.stillMatches(url) else {
+            try? fm.removeItem(at: dest)
             return nil
         }
         do {
@@ -242,6 +402,7 @@ enum Trash {
     /// 「已移到…废纸篓 N 张（JPG + NEF + XMP）· ⌘Z 撤销」的提示；一个都没挪成时只说失败，不报「0 张」
     static func summary(_ out: Outcome, count: Int) -> String {
         if out.moved.isEmpty {
+            if let reason = out.blockedReason { return reason }
             guard !out.failed.isEmpty else { return "" }
             return L10n.f("trash.someFailed", "%d 个没挪动成功，还在原处", out.failed.count)
         }
@@ -270,6 +431,7 @@ enum Trash {
         if !out.failed.isEmpty {
             text += " · " + L10n.f("trash.someFailed", "%d 个没挪动成功，还在原处", out.failed.count)
         }
+        if let reason = out.blockedReason { text += " · " + reason }
         return text
     }
 
@@ -301,9 +463,56 @@ enum TrashLedger {
     static var fileURL: URL { folderURL.appendingPathComponent("last-trash.json") }
 
     static func save(_ rec: ViewerViewController.TrashRecord?) {
+        try? persist(rec)
+    }
+
+    static func reconcileRestore(originals: [URL], sources: [URL], identities: [URL: RawFileSafety.FileIdentity],
+                                 originalVolumeUUIDs: [URL: String] = [:],
+                                 committed: Bool, recovering: Bool) throws {
+        let record = load()
+        if record == nil, RawFileSafety.pathExists(fileURL) { throw RawRestoreJournal.recoveryError() }
+        var moved = record?.moved ?? [:]
+        var stamps = record?.trashedIdentities
+        var volumes = record?.originalVolumeUUIDs ?? [:]
+        var changed = false
+        for (original, source) in zip(originals, sources) {
+            if let previous = moved[original] {
+                if previous.standardizedFileURL.path != source.standardizedFileURL.path {
+                    if committed { continue }
+                    throw RawRestoreJournal.recoveryError()
+                }
+                if committed {
+                    if let recorded = stamps?[original], let expected = identities[source],
+                       !recorded.isSameFile(as: expected) { continue }
+                    moved.removeValue(forKey: original)
+                    stamps?.removeValue(forKey: original)
+                    volumes.removeValue(forKey: original)
+                    changed = true
+                } else if stamps != nil, let identity = identities[source] {
+                    guard stamps?[original].map({ $0.isSameFile(as: identity) }) != false
+                    else { throw RawRestoreJournal.recoveryError() }
+                    stamps?[original] = identity
+                    changed = true
+                }
+            } else if recovering, !committed, let identity = identities[source] {
+                moved[original] = source
+                if record == nil && stamps == nil { stamps = [:] }
+                stamps?[original] = identity
+                volumes[original] = originalVolumeUUIDs[original]
+                changed = true
+            }
+        }
+        guard changed else { return }
+        let photo = record?.photo.flatMap { moved[$0] == nil ? nil : $0 }
+        try persist(moved.isEmpty ? nil : ViewerViewController.TrashRecord(
+            moved: moved, photo: photo, trashedIdentities: stamps, originalVolumeUUIDs: volumes
+        ))
+    }
+
+    private static func persist(_ rec: ViewerViewController.TrashRecord?) throws {
         let fm = FileManager.default
         guard let rec, !rec.moved.isEmpty else {
-            try? fm.removeItem(at: fileURL)
+            if RawFileSafety.pathExists(fileURL) { try fm.removeItem(at: fileURL) }
             return
         }
         var pairs: [[String]] = rec.moved.map { [$0.key.path, $0.value.path] }
@@ -313,10 +522,18 @@ enum TrashLedger {
             "pairs": pairs,
         ]
         if let p = rec.photo?.path { payload["photo"] = p }
-        try? fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
-            try? data.write(to: fileURL, options: [.atomic])
+        if let identities = rec.trashedIdentities,
+           let encoded = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: identities.map { ($0.key.path, $0.value) })),
+           let json = try? JSONSerialization.jsonObject(with: encoded) {
+            payload["identities"] = json
         }
+        if !rec.originalVolumeUUIDs.isEmpty {
+            payload["originalVolumeUUIDs"] = Dictionary(uniqueKeysWithValues:
+                rec.originalVolumeUUIDs.map { ($0.key.path, $0.value) })
+        }
+        try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
+        try data.write(to: fileURL, options: [.atomic])
     }
 
     /// 读出还找得到的记录：文件还在废纸篓里，或者那块盘只是没插着（接上还能用）
@@ -327,31 +544,51 @@ enum TrashLedger {
               let obj = raw as? [String: Any],
               let pairs = obj["pairs"] as? [[String]],
               let date = obj["date"] as? Double else { return nil }
-        guard Date().timeIntervalSince1970 - date <= keepDays * 86400 else {
+        let recovering = RawRestoreJournal.hasPending
+        guard recovering || Date().timeIntervalSince1970 - date <= keepDays * 86400 else {
             try? fm.removeItem(at: fileURL)
             return nil
         }
         var moved: [URL: URL] = [:]
-        for pair in pairs where pair.count == 2 {
+        let validPairs = pairs.filter { $0.count == 2 && $0[0].hasPrefix("/") && $0[1].hasPrefix("/") }
+        let groups = RawFileSafety.groupMembers(in: validPairs.map { URL(fileURLWithPath: $0[0]) })
+        for pair in validPairs {
             let original = URL(fileURLWithPath: pair[0])
             let trashed = URL(fileURLWithPath: pair[1])
-            if fm.fileExists(atPath: trashed.path) {
-                moved[original] = trashed
-            } else if !volumeRootExists(of: trashed) {
-                // 盘没插着：记录先留着，接上盘还能放回
+            if recovering || fm.fileExists(atPath: trashed.path) || !volumeRootExists(of: trashed)
+                || RawFileSafety.restoreGroupNeedsCompleteRecord(groups[original] ?? []) {
                 moved[original] = trashed
             }
             // 盘在、文件不在：废纸篓已经清空，丢掉这条
         }
         guard !moved.isEmpty else {
-            try? fm.removeItem(at: fileURL)
+            if !recovering { try? fm.removeItem(at: fileURL) }
             return nil
         }
         let photo = (obj["photo"] as? String).flatMap { p -> URL? in
             let u = URL(fileURLWithPath: p)
             return moved.keys.contains(u) ? u : nil
         }
-        return ViewerViewController.TrashRecord(moved: moved, photo: photo)
+        let identities: [URL: RawFileSafety.FileIdentity]?
+        if let encoded = obj["identities"] {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: encoded),
+                  let decoded = try? JSONDecoder().decode([String: RawFileSafety.FileIdentity].self, from: bytes)
+            else { return nil }
+            identities = Dictionary(uniqueKeysWithValues: moved.keys.compactMap { url in decoded[url.path].map { (url, $0) } })
+        } else {
+            identities = nil
+        }
+        let originalVolumeUUIDs: [URL: String]
+        if let encoded = obj["originalVolumeUUIDs"] {
+            guard let decoded = encoded as? [String: String] else { return nil }
+            originalVolumeUUIDs = Dictionary(uniqueKeysWithValues: moved.keys.compactMap { url in
+                decoded[url.path].map { (url, $0) }
+            })
+        } else {
+            originalVolumeUUIDs = [:]
+        }
+        return ViewerViewController.TrashRecord(moved: moved, photo: photo, trashedIdentities: identities,
+                                               originalVolumeUUIDs: originalVolumeUUIDs)
     }
 
     /// 记录里的文件所在的卷现在还挂着吗（`/Volumes/名字/…`）

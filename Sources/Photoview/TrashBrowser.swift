@@ -365,21 +365,23 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
         panel.prompt = L10n.t("trashbrowse.restoreTo", "放回到…")
         panel.message = L10n.t("trashbrowse.choose", "放回到哪个文件夹")
         guard panel.runModal() == .OK, let dir = panel.url else { return }
-        let done = Self.moveBack(picked, to: dir)
-        finish(done: done, total: picked.count)
+        var blockedReason: String?
+        let done = Self.moveBack(picked, to: dir) { blockedReason = $0 }
+        finish(done: done, total: picked.count, blockedReason: blockedReason)
     }
 
     @objc private func restoreOriginal(_ sender: Any?) {
         let picked = selectedItems
         guard !picked.isEmpty else { return }
-        let done = Self.moveBackToOriginals(picked)
+        var blockedReason: String?
+        let done = Self.moveBackToOriginals(picked) { blockedReason = $0 }
         if done < picked.count && picked.contains(where: { $0.original == nil }) {
             let alert = NSAlert()
             alert.messageText = L10n.t("trashbrowse.originalMissing", "不知道这几张原来在哪，用「放回到…」挑个文件夹")
             alert.addButton(withTitle: L10n.t("trashhelp.ok", "好"))
             alert.runModal()
         }
-        finish(done: done, total: picked.count)
+        finish(done: done, total: picked.count, blockedReason: blockedReason)
     }
 
     @objc private func revealInFinder(_ sender: Any?) {
@@ -390,32 +392,61 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
 
     /// 放回到指定文件夹，返回成功张数（重名加编号，不覆盖已有文件）
     @discardableResult
-    static func moveBack(_ items: [Found], to dir: URL) -> Int {
-        var done = 0
-        for item in items where move(item.url, to: dir, preferredName: nil) {
-            done += 1
-            for (trashed, original) in videoCompanions(of: item) {
-                move(trashed, to: dir, preferredName: original.lastPathComponent)
-            }
+    static func moveBack(_ items: [Found], to dir: URL, report: ((String) -> Void)? = nil) -> Int {
+        var done = restoreItems(items, to: dir, report: report)
+        let recordedSources = Set(ViewerViewController.lastTrash?.moved.values.map { $0.standardizedFileURL } ?? [])
+        for item in items where item.original == nil && !recordedSources.contains(item.url.standardizedFileURL) {
+            let result = Trash.restore([item.url: item.url], identities: nil, to: dir)
+            if let reason = result.blockedReason { report?(reason) }
+            if result.restored.contains(item.url) { done += 1 }
         }
         return done
     }
 
     /// 放回各自的原位置；不知道原位置的不动
     @discardableResult
-    static func moveBackToOriginals(_ items: [Found]) -> Int {
-        var done = 0
-        for item in items {
-            guard let original = item.original else { continue }
-            let dir = original.deletingLastPathComponent()
-            if move(item.url, to: dir, preferredName: original.lastPathComponent) {
-                done += 1
-                for (trashed, orig) in videoCompanions(of: item) where !FileManager.default.fileExists(atPath: orig.path) {
-                    move(trashed, to: orig.deletingLastPathComponent(), preferredName: orig.lastPathComponent)
-                }
+    static func moveBackToOriginals(_ items: [Found], report: ((String) -> Void)? = nil) -> Int {
+        restoreItems(items, to: nil, report: report)
+    }
+
+    private static func restoreItems(_ items: [Found], to directory: URL?, report: ((String) -> Void)?) -> Int {
+        if RawRestoreJournal.hasPending {
+            do {
+                try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
+                ViewerViewController.reloadTrashRecord()
+            } catch {
+                report?(error.localizedDescription)
+                return 0
             }
         }
-        return done
+        let record = ViewerViewController.lastTrash
+        var moved = record?.moved ?? [:]
+        var selected = Set<URL>()
+        var photos = Set<URL>()
+        for item in items {
+            guard let original = item.original else { continue }
+            if let recorded = moved[original], recorded.standardizedFileURL != item.url.standardizedFileURL {
+                report?(RawFileSafety.unverifiedMessage)
+                continue
+            }
+            moved[original] = item.url
+            selected.insert(original)
+            photos.insert(original)
+            for (_, companion) in videoCompanions(of: item) { selected.insert(companion) }
+        }
+        let result = Trash.restore(moved, identities: record?.trashedIdentities,
+                                   originalVolumeUUIDs: record?.originalVolumeUUIDs ?? [:], selected: selected, to: directory)
+        if let reason = result.blockedReason { report?(reason) }
+        if let record {
+            let pending = record.moved.filter { !result.restored.contains($0.key) }
+            if pending.count != record.moved.count || result.identities != record.trashedIdentities {
+                ViewerViewController.lastTrash = pending.isEmpty ? nil : ViewerViewController.TrashRecord(
+                    moved: pending, photo: record.photo, trashedIdentities: result.identities,
+                    originalVolumeUUIDs: record.originalVolumeUUIDs
+                )
+            }
+        }
+        return photos.intersection(result.restored).count
     }
 
     /// 和这段视频一起删掉的 .LRF / .SRT / .THM / .LRV / .XML（废纸篓里的位置 → 原位置），从「最近一次删除」的记录里找；
@@ -432,19 +463,12 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
             .filter { FileManager.default.fileExists(atPath: $0.0.path) }
     }
 
-    /// 单个文件挪回目标文件夹；重名加编号，不覆盖已有的文件
-    @discardableResult
-    static func move(_ url: URL, to dir: URL, preferredName: String?) -> Bool {
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { return false }
-        let dest = Trash.uniqueURL(named: preferredName ?? url.lastPathComponent, in: dir)
-        return (try? fm.moveItem(at: url, to: dest)) != nil
-    }
-
-    private func finish(done: Int, total: Int) {
-        if done > 0 { pendingMessage = L10n.f("trashbrowse.restored", "已放回 %d 张", done) }
-        if done < total { pendingMessage = L10n.f("trashbrowse.failed", "%d 张没能放回", total - done) }
+    private func finish(done: Int, total: Int, blockedReason: String? = nil) {
+        var messages: [String] = []
+        if done > 0 { messages.append(L10n.f("trashbrowse.restored", "已放回 %d 张", done)) }
+        if done < total { messages.append(L10n.f("trashbrowse.failed", "%d 张没能放回", total - done)) }
+        if let blockedReason { messages.append(blockedReason) }
+        pendingMessage = messages.joined(separator: " · ")
         startScan()
     }
 }

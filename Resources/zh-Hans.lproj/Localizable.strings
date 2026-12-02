@@ -1479,3 +1479,8 @@ Esc  先关掉右上角的照片信息
 "dp.never" = "不再提示";
 "dp.close" = "关闭";
 "dp.done" = "以后双击照片都会用 Flipic 打开";
+
+/* RAW file safety */
+"rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 文件可能被拆散。";
+"rawFiles.unverified" = "已阻止操作。无法确认文件或旁车的状态。请刷新文件夹后重试。";
+"rawFiles.restoreCollision" = "无法放回。原位置已有文件。请移走冲突文件后重试。";
