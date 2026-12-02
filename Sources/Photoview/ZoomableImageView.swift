@@ -9,6 +9,7 @@ final class ZoomableImageView: NSView {
 
     var onZoomChange: ((CGFloat) -> Void)?
     var onNavigate: ((Int) -> Void)?
+    var onMouseWheelNavigate: ((Int) -> Void)?
     var onFirst: (() -> Void)?
     var onLast: (() -> Void)?
     var onToggleInfo: (() -> Void)?
@@ -1329,7 +1330,8 @@ final class ZoomableImageView: NSView {
             guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
         }
         lastWheelFlip = Date()
-        onNavigate?(dy < 0 ? 1 : -1)
+        let navigate = gesture ? onNavigate : (onMouseWheelNavigate ?? onNavigate)
+        navigate?(dy < 0 ? 1 : -1)
     }
 
     /// 鼠标横向滚轮一格一张，限速同纵向滚轮；往左滚（deltaX 为负）= 下一张
@@ -1340,7 +1342,7 @@ final class ZoomableImageView: NSView {
         guard dx != 0 else { return }
         guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
         lastWheelFlip = Date()
-        onNavigate?(dx < 0 ? 1 : -1)
+        (onMouseWheelNavigate ?? onNavigate)?(dx < 0 ? 1 : -1)
     }
 
     /// 鼠标侧键：后退（3）= 上一张，前进（4）= 下一张

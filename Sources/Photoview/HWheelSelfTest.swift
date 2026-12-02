@@ -27,7 +27,7 @@ extension ViewerViewController {
         for (u, c) in zip(urls, [NSColor.systemRed, .systemGreen, .systemBlue]) { writeJPEG(u, c) }
 
         let ud = UserDefaults.standard
-        let savedKeys = ["hWheelNavigates", "wheelNavigates", "wheelNavInverted", "wheelZoomInverted"]
+        let savedKeys = ["hWheelNavigates", "wheelNavigates", "wheelNavInverted", "wheelZoomInverted", "wrapAround"]
         let saved = savedKeys.map { ud.object(forKey: $0) }
         func finish() {
             for (k, v) in zip(savedKeys, saved) { if let v = v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } }
@@ -187,6 +187,31 @@ extension ViewerViewController {
         }
         at(0.3) {
             check(self.imageView.displayedScale > before && name() == "b.jpg", "Command and precise wheel zoom without paging")
+        }
+        func bouncing() -> Bool {
+            self.imageView.layer?.sublayers?.contains { $0.animation(forKey: "endBounce") != nil } == true
+        }
+        at(0.3) { Self.wrapAround = false; self.goFirst(nil) }
+        for precise in [false, true] {
+            at(0.12) { vwheel(1, precise: precise); check(name() == "a.jpg" && !bouncing(), "wheel stays still at first photo") }
+        }
+        at(0.12) { vwheel(-1); check(name() == "b.jpg", "wheel reverses away from first photo") }
+        at(0.12) { vwheel(-1) }
+        for precise in [true, false] {
+            at(0.12) { vwheel(-1, precise: precise); check(name() == "c.jpg" && !bouncing(), "wheel stays still at last photo") }
+        }
+        at(0.12) { vwheel(1); check(name() == "b.jpg", "wheel reverses away from last photo") }
+        at(0.3) { self.goFirst(nil); self.navigateBackward(nil); check(bouncing(), "keyboard boundary feedback is preserved") }
+        at(0.4) { Self.wrapAround = true; vwheel(1); check(name() == "c.jpg", "wheel wraps backward when enabled") }
+        at(0.12) { vwheel(-1); check(name() == "a.jpg", "wheel wraps forward when enabled") }
+        at(0.3) {
+            Self.wrapAround = false
+            self.open(urls: [urls[0], urls[1]])
+        }
+        at(0.3) { vwheel(-1); check(name() == "b.jpg", "wheel navigates within the selection") }
+        at(0.12) {
+            hwheel(-1)
+            check(name() == "b.jpg" && !bouncing(), "horizontal wheel stays still at the selection boundary")
         }
         at(0.3) { finish() }
         runStep(0)

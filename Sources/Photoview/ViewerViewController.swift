@@ -309,6 +309,7 @@ final class ViewerViewController: NSViewController {
         imageView.onZoomChange = { [weak self] _ in self?.updateHUD() }
         imageView.onNeedsDetail = { [weak self] in self?.loadFullResolution() }
         imageView.onNavigate = { [weak self] delta in self?.navigate(delta) }
+        imageView.onMouseWheelNavigate = { [weak self] delta in self?.navigate(delta, bounceAtBoundary: false) }
         imageView.onFirst = { [weak self] in self?.goTo(0) }
         imageView.onLast = { [weak self] in self?.goTo(max(self?.folder.count ?? 1, 1) - 1) }
         imageView.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
@@ -2148,10 +2149,10 @@ final class ViewerViewController: NSViewController {
         return "\(shown) \(px) of \(Int(imageView.pixelSize.width))x\(Int(imageView.pixelSize.height)) \(folder.current?.url.lastPathComponent ?? "")"
     }
 
-    func navigate(_ delta: Int) {
-        if !advancingSlideshow, holdForUnsavedRotation({ [weak self] in self?.navigate(delta) }) { return }
+    func navigate(_ delta: Int, bounceAtBoundary: Bool = true) {
+        if !advancingSlideshow, holdForUnsavedRotation({ [weak self] in self?.navigate(delta, bounceAtBoundary: bounceAtBoundary) }) { return }
         // 缩略图栏里 ⌘ / ⇧ 多选了几张：← → 只在选中的这几张之间跳，多选保留（挑片时对比用）
-        if !advancingSlideshow, navigateWithinPicked(delta) { return }
+        if !advancingSlideshow, navigateWithinPicked(delta, bounceAtBoundary: bounceAtBoundary) { return }
         // 手动翻页不带幻灯片的渐变
         if !advancingSlideshow { imageView.pendingFadeDuration = nil }
         if BenchProbe.traceNav { NSLog("TRACE navigate delta=%d slideshow=%d from=%d", delta, advancingSlideshow ? 1 : 0, folder.index) }
@@ -2160,7 +2161,7 @@ final class ViewerViewController: NSViewController {
         }
         // 挑片时按住方向键一路翻，到头了不能悄悄绕回第一张，不然会把挑过的又挑一遍
         if !advancingSlideshow, !Self.wrapAround, folder.count > 0, !(0..<folder.count).contains(folder.index + delta) {
-            bounceAtEnd(delta)
+            showBoundaryFeedback(delta, bounce: bounceAtBoundary)
             return
         }
         lastNavDirection = delta
@@ -2174,7 +2175,7 @@ final class ViewerViewController: NSViewController {
     }
 
     /// 多选时翻页：跳到上一张 / 下一张选中的。返回 false 表示没在多选，照常翻页
-    private func navigateWithinPicked(_ delta: Int) -> Bool {
+    private func navigateWithinPicked(_ delta: Int, bounceAtBoundary: Bool) -> Bool {
         guard cleanup == nil, compareView == nil, delta != 0 else { return false }
         let picked = filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) }.sorted()
         guard picked.count > 1 else { return false }
@@ -2184,7 +2185,7 @@ final class ViewerViewController: NSViewController {
         if target == nil, Self.wrapAround { target = delta > 0 ? picked.first : picked.last }
         if target == cur { target = nil }
         guard let target else {
-            imageView.bounce(direction: delta)
+            if bounceAtBoundary { imageView.bounce(direction: delta) }
             flash(delta > 0 ? L10n.t("msg.atLastPicked", "已是选中的最后一张") : L10n.t("msg.atFirstPicked", "已是选中的第一张"), seconds: 1.0)
             return true
         }
@@ -2860,8 +2861,8 @@ final class ViewerViewController: NSViewController {
     }
 
     /// 到头了：照片朝按的方向挪一点再弹回来，并提示已是第一张 / 最后一张
-    private func bounceAtEnd(_ delta: Int) {
-        imageView.bounce(direction: delta)
+    private func showBoundaryFeedback(_ delta: Int, bounce: Bool) {
+        if bounce { imageView.bounce(direction: delta) }
         flash(delta > 0 ? L10n.t("msg.atLast", "已是最后一张") : L10n.t("msg.atFirst", "已是第一张"), seconds: 1.0)
         if CommandLine.arguments.contains("--wraptest") { NSLog("WRAPTEST bounce delta=%d index=%d", delta, folder.index) }
     }
