@@ -87,6 +87,7 @@ enum ShortcutAction: String, CaseIterable {
     case pinWindow, share, playLive, zoomEye, workbench
     case copyText
     case makeDefaultViewer
+    case photoSearch
     case searchContent
     case filmPanel, filmToggle, filmPrev, filmNext, filmHold
     case preset1, preset2, preset3, preset4, preset5, preset6, preset7, preset8, preset9
@@ -180,7 +181,7 @@ enum ShortcutAction: String, CaseIterable {
         case .pinWindow, .playLive, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
         case .cleanup, .batchConvert, .batchRename, .wallpaper, .workbench, .copyText, .makeDefaultViewer: return .tools
         case .rate1, .rate2, .rate3, .rate4, .rate5, .rate0: return .rating
-        case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .switchPair: return .pick
+        case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .photoSearch, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .switchPair: return .pick
         }
     }
 
@@ -243,6 +244,7 @@ enum ShortcutAction: String, CaseIterable {
         case .workbench: return L10n.t("menu.workbench", "工作台") + ShortcutAction.proSuffix
         case .copyText: return L10n.t("menu.copyText", "复制图中全部文字")
         case .makeDefaultViewer: return L10n.t("set.makeDefault", "设为默认看图软件")
+        case .photoSearch: return L10n.t("photoSearch.field", "搜索照片")
         case .searchContent: return plain(L10n.t("menu.searchContent", "按内容查找…")) + ShortcutAction.proSuffix
         case .filmPanel: return L10n.t("sc.a.filmPanel", "胶片滤镜面板") + ShortcutAction.proSuffix
         case .filmToggle: return L10n.t("sc.a.filmToggle", "开 / 关胶片滤镜（用上次的那一款）") + ShortcutAction.proSuffix
@@ -325,6 +327,12 @@ enum ShortcutAction: String, CaseIterable {
         case .zoomEye: return KeyCombo(keyCode: 14, chars: "e")
         case .workbench: return KeyCombo(keyCode: 11, mods: [.command, .option], chars: "b")   // ⇧⌘B 已是批量重命名
         case .copyText: return KeyCombo(keyCode: 8, mods: [.command, .option], chars: "c")   // ⇧⌘C 已是批量转换
+        case .photoSearch:
+            #if FLIPIC_PRO
+            return nil
+            #else
+            return KeyCombo(keyCode: 3, mods: .command, chars: "f")
+            #endif
         case .searchContent: return KeyCombo(keyCode: 3, mods: .command, chars: "f")
         // F 已是全屏；⇧F 开面板，G 开关，逗号 / 句号换上一款 / 下一款（和 ← → 同一排），反斜杠按住看原图。这些键都没人占
         case .filmPanel: return KeyCombo(keyCode: 3, mods: .shift, chars: "f")
@@ -375,12 +383,16 @@ enum Shortcuts {
             return customized.keyCode == clearedCode ? nil : customized
         }
         let defaultCombo = action.defaultCombo
-        #if !FLIPIC_PRO
-        if action == .beforeAfter, let defaultCombo,
+        let defersToCustomBinding: Bool
+        #if FLIPIC_PRO
+        defersToCustomBinding = action == .photoSearch
+        #else
+        defersToCustomBinding = action == .beforeAfter || action == .photoSearch
+        #endif
+        if defersToCustomBinding, let defaultCombo,
            ShortcutAction.allCases.contains(where: {
                $0 != action && $0.isAvailable && same(overrides[$0.rawValue], defaultCombo)
            }) { return nil }
-        #endif
         return defaultCombo
     }
 

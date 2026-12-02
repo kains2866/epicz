@@ -27,6 +27,7 @@ strip -x "$APP/Contents/MacOS/Flipic"
 cp "Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "Resources/Flipic.icns" "$APP/Contents/Resources/"
 cp LICENSE "$APP/Contents/Resources/"
+cp Resources/ContentLabels.json "$APP/Contents/Resources/"
 LANGS="zh-Hans zh-Hant en ja ko fr de es it pt-BR ru ar tr vi"
 for lang in $LANGS; do
     mkdir -p "$APP/Contents/Resources/$lang.lproj"

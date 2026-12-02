@@ -1477,6 +1477,19 @@ Return  Переименовать текущее изображение
 "beforeAfter.sameImage" = "Выберите два разных фото.";
 "beforeAfter.chooseImages" = "Выбрать фото…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "Поиск фото…";
+"photoSearch.progress" = "Совпадений: %1$@ · Проверено: %2$@/%3$@";
+"photoSearch.noResults" = "Подходящих фото не найдено";
+"photoSearch.results" = "Подходящих фото: %1$@";
+"photoSearch.cancelled" = "Поиск отменён";
+"photoSearch.error" = "Не удалось выполнить поиск фото";
+"photoSearch.field" = "Поиск фото";
+"photoSearch.mode.all" = "Всё";
+"photoSearch.mode.content" = "Содержимое";
+"photoSearch.mode.text" = "Текст";
+"photoSearch.mode" = "Область поиска";
+
 /* RAW file safety */
 "rawFiles.linked" = "Операция заблокирована. Файлы RAW, фото и XMP с одинаковым именем могут оказаться разъединены.";
 "rawFiles.unverified" = "Не удалось проверить файлы или файлы-спутники. Обновите папку и повторите попытку.";

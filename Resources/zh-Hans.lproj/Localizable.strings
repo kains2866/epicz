@@ -1494,6 +1494,19 @@ Esc  先关掉右上角的照片信息
 "beforeAfter.sameImage" = "请选择两张不同的照片。";
 "beforeAfter.chooseImages" = "选择照片…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "正在搜索照片…";
+"photoSearch.progress" = "%1$@ 张匹配 · 已检查 %2$@/%3$@";
+"photoSearch.noResults" = "未找到匹配的照片";
+"photoSearch.results" = "匹配照片数：%1$@";
+"photoSearch.cancelled" = "搜索已取消";
+"photoSearch.error" = "无法搜索照片";
+"photoSearch.field" = "搜索照片";
+"photoSearch.mode.all" = "全部";
+"photoSearch.mode.content" = "内容";
+"photoSearch.mode.text" = "文字";
+"photoSearch.mode" = "搜索范围";
+
 /* RAW file safety */
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 文件可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。无法确认文件或旁车的状态。请刷新文件夹后重试。";

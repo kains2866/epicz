@@ -88,6 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
         }
         Theme.apply()
+        #if DEBUG
+        if CommandLine.arguments.contains("--epicz-photo-search-test") {
+            guard QuietTest.on else { exit(2) }
+            Task { @MainActor in exit(await EpiczPhotoSearchSelfTest.run(includeVision: true)) }
+            return
+        }
+        #endif
         #if DEBUG && !FLIPIC_PRO
         if CommandLine.arguments.contains("--beforeafterviewertest") {
             guard QuietTest.on, Bundle.main.bundleIdentifier == EpiczBeforeAfterViewerSelfTest.bundleIdentifier else {
@@ -1652,6 +1659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
+        #selector(ViewerViewController.showPhotoSearch(_:)): .photoSearch,
     ]
     /// App 菜单里的「设为默认看图软件」：App Store 版改不了默认打开方式，没有这一项
     private static let appMenuActions: [Selector: ShortcutAction] = [
@@ -1991,6 +1999,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tagFilterItem.submenu = ViewerViewController.buildTagFilterMenu()
             m.addItem(tagFilterItem)
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
+            item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))

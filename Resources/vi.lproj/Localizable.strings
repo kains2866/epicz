@@ -1477,6 +1477,19 @@ Kéo thư mục hoặc ảnh vào để mở";
 "beforeAfter.sameImage" = "Hãy chọn hai ảnh khác nhau.";
 "beforeAfter.chooseImages" = "Chọn ảnh…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "Đang tìm ảnh…";
+"photoSearch.progress" = "Khớp: %1$@ · Đã kiểm tra: %2$@/%3$@";
+"photoSearch.noResults" = "Không tìm thấy ảnh phù hợp";
+"photoSearch.results" = "Số ảnh phù hợp: %1$@";
+"photoSearch.cancelled" = "Đã huỷ tìm kiếm";
+"photoSearch.error" = "Không thể tìm kiếm ảnh";
+"photoSearch.field" = "Tìm kiếm ảnh";
+"photoSearch.mode.all" = "Tất cả";
+"photoSearch.mode.content" = "Nội dung";
+"photoSearch.mode.text" = "Văn bản";
+"photoSearch.mode" = "Phạm vi tìm kiếm";
+
 /* RAW file safety */
 "rawFiles.linked" = "Thao tác bị chặn vì tệp RAW, ảnh hoặc tệp XMP cùng tên có thể bị tách rời.";
 "rawFiles.unverified" = "Không thể xác minh tệp hoặc tệp đi kèm. Hãy làm mới thư mục rồi thử lại.";

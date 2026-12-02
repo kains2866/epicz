@@ -1477,6 +1477,19 @@ Açmak için klasör veya resim sürükleyin";
 "beforeAfter.sameImage" = "İki farklı fotoğraf seçin.";
 "beforeAfter.chooseImages" = "Fotoğraf seç…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "Fotoğraflar aranıyor…";
+"photoSearch.progress" = "Eşleşme: %1$@ · İncelenen: %2$@/%3$@";
+"photoSearch.noResults" = "Eşleşen fotoğraf bulunamadı";
+"photoSearch.results" = "Eşleşen fotoğraf sayısı: %1$@";
+"photoSearch.cancelled" = "Arama iptal edildi";
+"photoSearch.error" = "Fotoğraf araması yapılamadı";
+"photoSearch.field" = "Fotoğraf ara";
+"photoSearch.mode.all" = "Tümü";
+"photoSearch.mode.content" = "İçerik";
+"photoSearch.mode.text" = "Metin";
+"photoSearch.mode" = "Arama kapsamı";
+
 /* RAW file safety */
 "rawFiles.linked" = "İşlem engellendi. Aynı adlı RAW, fotoğraf veya XMP dosyaları birbirinden ayrılabilir.";
 "rawFiles.unverified" = "Dosyalar veya eşlikçi dosyalar doğrulanamadı. Klasörü yenileyip tekrar deneyin.";

@@ -1477,6 +1477,19 @@ Return  表示中の画像を名称変更
 "beforeAfter.sameImage" = "異なる写真を2枚選択してください。";
 "beforeAfter.chooseImages" = "写真を選択…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "写真を検索中…";
+"photoSearch.progress" = "一致：%1$@ 枚 · 確認済み：%2$@/%3$@";
+"photoSearch.noResults" = "一致する写真が見つかりません";
+"photoSearch.results" = "一致する写真：%1$@ 枚";
+"photoSearch.cancelled" = "検索がキャンセルされました";
+"photoSearch.error" = "写真を検索できません";
+"photoSearch.field" = "写真を検索";
+"photoSearch.mode.all" = "すべて";
+"photoSearch.mode.content" = "内容";
+"photoSearch.mode.text" = "テキスト";
+"photoSearch.mode" = "検索範囲";
+
 /* RAW file safety */
 "rawFiles.linked" = "処理を中止しました。同名の RAW、写真、XMP ファイルが分かれるおそれがあります。";
 "rawFiles.unverified" = "ファイルやサイドカーを確認できませんでした。フォルダを更新してからやり直してください。";

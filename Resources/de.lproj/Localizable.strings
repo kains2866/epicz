@@ -1477,6 +1477,19 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "beforeAfter.sameImage" = "Wähle zwei verschiedene Fotos aus.";
 "beforeAfter.chooseImages" = "Fotos auswählen…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "Fotos werden gesucht…";
+"photoSearch.progress" = "Treffer: %1$@ · Geprüft: %2$@/%3$@";
+"photoSearch.noResults" = "Keine passenden Fotos gefunden";
+"photoSearch.results" = "Passende Fotos: %1$@";
+"photoSearch.cancelled" = "Suche abgebrochen";
+"photoSearch.error" = "Fotosuche fehlgeschlagen";
+"photoSearch.field" = "Fotos suchen";
+"photoSearch.mode.all" = "Alle";
+"photoSearch.mode.content" = "Inhalt";
+"photoSearch.mode.text" = "Text";
+"photoSearch.mode" = "Suchbereich";
+
 /* RAW file safety */
 "rawFiles.linked" = "Vorgang blockiert. Gleichnamige RAW-, Foto- oder XMP-Dateien könnten getrennt werden.";
 "rawFiles.unverified" = "Die Dateien oder Begleitdateien konnten nicht geprüft werden. Aktualisieren Sie den Ordner und versuchen Sie es erneut.";

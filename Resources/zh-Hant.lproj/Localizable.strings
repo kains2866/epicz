@@ -1482,6 +1482,19 @@ Return  重新命名目前圖片
 "beforeAfter.sameImage" = "請選擇兩張不同的照片。";
 "beforeAfter.chooseImages" = "選擇照片…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "正在搜尋照片…";
+"photoSearch.progress" = "%1$@ 張相符 · 已檢查 %2$@/%3$@";
+"photoSearch.noResults" = "找不到相符的照片";
+"photoSearch.results" = "相符的照片：%1$@ 張";
+"photoSearch.cancelled" = "已取消搜尋";
+"photoSearch.error" = "無法搜尋照片";
+"photoSearch.field" = "搜尋照片";
+"photoSearch.mode.all" = "全部";
+"photoSearch.mode.content" = "內容";
+"photoSearch.mode.text" = "文字";
+"photoSearch.mode" = "搜尋範圍";
+
 /* RAW file safety */
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 檔案可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。無法確認檔案或附屬檔的狀態。請重新整理資料夾後再試。";

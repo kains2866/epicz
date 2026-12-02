@@ -79,7 +79,10 @@ final class FolderModel {
         let raw: URL
     }
 
-    private(set) var items: [ImageItem] = []
+    private var baseItems: [ImageItem] = []
+    private var photoSearchMatches: Set<URL>?
+    private var photoSearchItems: [ImageItem]?
+    var items: [ImageItem] { photoSearchItems ?? baseItems }
     private(set) var index: Int = 0
     /// 筛选或有藏起来的文件时存着完整列表，items 只是其中显示的；nil 表示显示全部
     private var unfiltered: [ImageItem]?
@@ -153,20 +156,31 @@ final class FolderModel {
 
     var markedOnly: Bool { filter == .marked }
     /// 整个文件夹的列表，不受筛选影响
-    var allItems: [ImageItem] { unfiltered ?? items }
+    var allItems: [ImageItem] { unfiltered ?? baseItems }
     /// 整个文件夹的张数，不受筛选影响；合并显示的一对算一张
-    var totalCount: Int { (unfiltered?.count ?? items.count) - hidden.count }
+    var totalCount: Int { (unfiltered?.count ?? baseItems.count) - hidden.count }
     var markedCount: Int { visibleItems(allItems, matching: .marked).count }
     /// 整个文件夹里符合当前筛选条件的张数
-    var matchingCount: Int { filter.map { visibleItems(allItems, matching: $0).count } ?? items.count }
+    var matchingCount: Int { filter.map { visibleItems(allItems, matching: $0).count } ?? baseItems.count }
     /// 还没读过星级的文件
     var urlsMissingRating: [URL] { allItems.filter { $0.rating == nil }.map(\.url) }
 
     /// 改列表里某个文件的信息，两份列表一起改
     private func update(_ url: URL, _ change: (inout ImageItem) -> Void) {
-        for i in items.indices where items[i].url == url { change(&items[i]) }
+        updateItems(where: { $0.url == url }, applying: change)
+    }
+
+    private func updateItems(where matches: (ImageItem) -> Bool, applying change: (inout ImageItem) -> Void) {
+        func apply(to list: inout [ImageItem]) {
+            for index in list.indices where matches(list[index]) { change(&list[index]) }
+        }
+        apply(to: &baseItems)
+        if var searchItems = photoSearchItems {
+            apply(to: &searchItems)
+            photoSearchItems = searchItems
+        }
         if var all = unfiltered {
-            for i in all.indices where all[i].url == url { change(&all[i]) }
+            apply(to: &all)
             unfiltered = all
         }
     }
@@ -176,11 +190,9 @@ final class FolderModel {
         for u in urls {
             guard let s = FolderWatcher.stamp(of: u) else { continue }
             let name = u.lastPathComponent, target = u.standardizedFileURL.path
-            func match(_ item: ImageItem) -> Bool { item.url.lastPathComponent == name && item.url.standardizedFileURL.path == target }
-            for i in items.indices where match(items[i]) { items[i].modified = s.modified; items[i].fileSize = s.size }
-            if var all = unfiltered {
-                for i in all.indices where match(all[i]) { all[i].modified = s.modified; all[i].fileSize = s.size }
-                unfiltered = all
+            updateItems(where: { $0.url.lastPathComponent == name && $0.url.standardizedFileURL.path == target }) {
+                $0.modified = s.modified
+                $0.fileSize = s.size
             }
         }
     }
@@ -220,7 +232,8 @@ final class FolderModel {
             if survivor == nil { index = min(oldIndex, max(items.count - 1, 0)) }
             return
         }
-        items.removeAll { urls.contains($0.url) }
+        baseItems.removeAll { urls.contains($0.url) }
+        photoSearchItems?.removeAll { urls.contains($0.url) }
         unfiltered?.removeAll { urls.contains($0.url) }
         hidden.subtract(urls)
         if let cur, !urls.contains(cur) {
@@ -233,6 +246,26 @@ final class FolderModel {
 
     @discardableResult
     func setMarkedOnly(_ on: Bool) -> Bool { setFilter(on ? .marked : nil) }
+
+    var photoSearchCandidates: [URL] {
+        Array(baseItems.lazy.map(\.url).filter { !Video.isVideo($0) })
+    }
+
+    func setPhotoSearchMatches(_ urls: [URL]?, keeping preferredURL: URL? = nil) {
+        let currentURL = preferredURL ?? current?.url
+        photoSearchMatches = urls.map(Set.init)
+        projectPhotoSearchMatches()
+        index = currentURL.flatMap { index(of: $0) } ?? 0
+    }
+
+    private func projectPhotoSearchMatches() {
+        photoSearchItems = photoSearchMatches.map { matches in
+            baseItems.filter { item in
+                guard !Video.isVideo(item.url) else { return false }
+                return matches.contains(item.url) || pairPartner(of: item.url).map(matches.contains) == true
+            }
+        }
+    }
 
     /// 换筛选条件（nil 显示全部）。当前这张不符合就跳到它后面第一张符合的；一张都不符合返回 false、列表不变。
     /// 筛选中取消标记或改了星级的照片先留在列表里，下次切换时才拿掉，免得看着看着画面突然换了
@@ -281,10 +314,15 @@ final class FolderModel {
     @discardableResult
     func switchPairMember() -> Bool {
         guard let shown = current?.url, let partner = pairPartner(of: shown),
+              let baseIndex = baseItems.firstIndex(where: { $0.url == shown }),
               let item = allItems.first(where: { $0.url == partner }) else { return false }
         hidden.remove(partner)
         hidden.insert(shown)
-        items[index] = item
+        baseItems[baseIndex] = item
+        if photoSearchMatches != nil {
+            projectPhotoSearchMatches()
+            index = index(of: partner) ?? min(index, max(items.count - 1, 0))
+        }
         return true
     }
 
@@ -363,15 +401,16 @@ final class FolderModel {
 
     private func rebuild(_ all: [ImageItem], keeping cur: URL?) {
         if filter == nil && hidden.isEmpty {
-            items = all
+            baseItems = all
             unfiltered = nil
         } else {
             unfiltered = all
-            items = visibleItems(all, matching: filter)
+            baseItems = visibleItems(all, matching: filter)
             #if FLIPIC_PRO
-            if case .content(let m) = filter { items = m.ranked(items) }
+            if case .content(let m) = filter { baseItems = m.ranked(baseItems) }
             #endif
         }
+        projectPhotoSearchMatches()
         if let cur, let selected = index(of: cur) {
             index = selected
             return
@@ -446,13 +485,15 @@ final class FolderModel {
 
         // 存储卡上的标记记在这台电脑里（CardMarks），列目录时一并并进来；原生支持标签的卷照常读访达标签
         let card = CardMarks.markedNames(inFolder: folderURL)
-        items = urls.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
+        photoSearchMatches = nil
+        photoSearchItems = nil
+        baseItems = urls.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
         unfiltered = nil
         filter = nil
         hidden = []
         pairs = [:]
         index = 0
-        rebuildPairs(items, keeping: target, preferring: explicit)
+        rebuildPairs(baseItems, keeping: target, preferring: explicit)
         resort(keeping: target)
         return !items.isEmpty
     }
@@ -516,7 +557,9 @@ final class FolderModel {
 
     func clear() {
         folderURL = nil
-        items = []
+        baseItems = []
+        photoSearchMatches = nil
+        photoSearchItems = nil
         unfiltered = nil
         filter = nil
         hidden = []
@@ -554,35 +597,30 @@ final class FolderModel {
             }
         }
         if pairs.isEmpty {
-            items.sort { desc ? less($1, $0) : less($0, $1) }
+            baseItems.sort { desc ? less($1, $0) : less($0, $1) }
         } else {
             let anchors = Dictionary(uniqueKeysWithValues: allItems.filter { pairs[$0.url]?.jpeg == $0.url }.map { ($0.url, $0) })
             func anchor(_ item: ImageItem) -> ImageItem {
                 pairs[item.url].flatMap { anchors[$0.jpeg] } ?? item
             }
-            items.sort { desc ? less(anchor($1), anchor($0)) : less(anchor($0), anchor($1)) }
+            baseItems.sort { desc ? less(anchor($1), anchor($0)) : less(anchor($0), anchor($1)) }
         }
         unfiltered?.sort { desc ? less($1, $0) : less($0, $1) }
         #if FLIPIC_PRO
-        if case .content(let m) = filter { items = m.ranked(items) }
+        if case .content(let m) = filter { baseItems = m.ranked(baseItems) }
         #endif
+        projectPhotoSearchMatches()
         index = url.flatMap { index(of: $0) } ?? 0
     }
 
     /// 后台读拍摄时间用：返回尚未读取的文件
     func urlsMissingCaptureDate() -> [URL] {
-        (unfiltered ?? items).filter { $0.captureDate == nil }.map(\.url)
+        allItems.filter { $0.captureDate == nil }.map(\.url)
     }
 
     func setCaptureDates(_ dates: [URL: Date]) {
-        for i in items.indices {
-            if let d = dates[items[i].url] { items[i].captureDate = d }
-        }
-        if var all = unfiltered {
-            for i in all.indices {
-                if let d = dates[all[i].url] { all[i].captureDate = d }
-            }
-            unfiltered = all
+        updateItems(where: { dates[$0.url] != nil }) {
+            $0.captureDate = dates[$0.url]
         }
     }
 
@@ -625,7 +663,11 @@ final class FolderModel {
 
     func setCurrentPixelSize(_ size: CGSize) {
         guard items.indices.contains(index) else { return }
-        items[index].pixelSize = size
+        if let currentURL = current?.url, photoSearchItems != nil {
+            update(currentURL) { $0.pixelSize = size }
+        } else {
+            baseItems[index].pixelSize = size
+        }
     }
 
     /// 当前文件已重命名后更新列表中的路径（不重扫目录）

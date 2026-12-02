@@ -1489,6 +1489,19 @@ Drop a folder or image to open";
 "beforeAfter.sameImage" = "Choose two different photos.";
 "beforeAfter.chooseImages" = "Choose Photos…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "Searching photos…";
+"photoSearch.progress" = "Matches: %1$@ · Checked: %2$@/%3$@";
+"photoSearch.noResults" = "No matching photos found";
+"photoSearch.results" = "Matching photos: %1$@";
+"photoSearch.cancelled" = "Search canceled";
+"photoSearch.error" = "Can’t search photos";
+"photoSearch.field" = "Search Photos";
+"photoSearch.mode.all" = "All";
+"photoSearch.mode.content" = "Content";
+"photoSearch.mode.text" = "Text";
+"photoSearch.mode" = "Search Scope";
+
 /* RAW file safety */
 "rawFiles.linked" = "Operation blocked. The RAW, photo, or XMP files share a name and could be separated.";
 "rawFiles.unverified" = "Operation blocked. The files or sidecars could not be verified. Refresh the folder and try again.";

@@ -13,6 +13,7 @@ cp ".build/release/Flipic" "$APP/Contents/MacOS/Flipic"
 strip -x "$APP/Contents/MacOS/Flipic" 2>/dev/null || true
 cp "Resources/Info.plist" "$APP/Contents/Info.plist"
 cp LICENSE "$APP/Contents/Resources/"
+cp Resources/ContentLabels.json "$APP/Contents/Resources/"
 if [ -f "Resources/Flipic.icns" ]; then
     cp "Resources/Flipic.icns" "$APP/Contents/Resources/"
 fi

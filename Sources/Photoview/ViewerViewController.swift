@@ -173,6 +173,11 @@ final class ViewerViewController: NSViewController {
     var lastNavDirection = 1
     private var fullRequested = false
     private var folderGeneration = 0
+    private var photoSearchController: EpiczPhotoSearchController?
+    private var photoSearchGeneration = 0
+    private var photoSearchSelection: (current: URL?, picked: [URL])?
+    private var deferredPhotoSearchResults: [URL]?
+    private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
     /// 别的软件（Photoshop 等）存了文件夹里的照片，自动换成新的
     private lazy var folderWatcher: FolderWatcher = {
         let w = FolderWatcher { [weak self] in self?.folderDidChange() }
@@ -332,6 +337,13 @@ final class ViewerViewController: NSViewController {
         imageView.onPeekEnd = { [weak self] in self?.endPeek() }
         imageView.onEscape = { [weak self] in
             guard let self, let window = self.view.window else { return }
+            if let search = self.photoSearchController, search.isMounted {
+                if !search.handleEscape() {
+                    search.close()
+                    self.updateMarkedOnlyPill()
+                }
+                return
+            }
             if self.imageView.isPeeking {
                 if self.peekFromOpen && Self.escCloses {
                     window.performClose(nil)   // 当快速查看用：打开就是贴合预览，Esc 直接回访达
@@ -389,6 +401,8 @@ final class ViewerViewController: NSViewController {
                                                name: Shortcuts.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerDidChange(_:)),
                                                name: DefaultViewer.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(photoSearchFilesOverwritten(_:)),
+                                               name: Self.photosOverwritten, object: nil)
         // 从 Photoshop 切回来时再对一遍，监听漏掉的（网络盘、外接盘）也能换上
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive(_:)),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -1319,8 +1333,137 @@ final class ViewerViewController: NSViewController {
     /// 这个窗口是直接打开照片（从访达双击等）而不是打开文件夹：⌘W 一次就关窗口，跟 Esc 一样
     private var openedFile = false
 
-    var isEmpty: Bool { folder.count == 0 }
+    var isEmpty: Bool { folder.count == 0 && photoSearchSelection == nil }
     var debugFilmstripHeight: CGFloat { filmstrip.frame.height }
+
+    private var canMountPhotoSearch: Bool {
+        folder.folderURL != nil && mainViewerActive && cleanup == nil && !isProcessing
+    }
+
+    @objc func showPhotoSearch(_ sender: Any?) {
+        mountPhotoSearch()
+    }
+
+    @discardableResult
+    func mountPhotoSearch(engine: EpiczPhotoSearch? = nil) -> EpiczPhotoSearchController? {
+        guard canMountPhotoSearch else { return nil }
+        imageView.endPeek()
+        let controller = photoSearchController ?? EpiczPhotoSearchController(
+            engine: engine,
+            onResults: { [weak self] in self?.applyPhotoSearchResults($0) },
+            onClear: { [weak self] in self?.restorePhotoSearchSelection() },
+            onNoResults: {},
+            onError: { [weak self] _ in
+                self?.flash(L10n.t("photoSearch.error", "无法搜索照片"))
+            }
+        )
+        photoSearchController = controller
+        controller.mount(in: view)
+        refreshPhotoSearchScope()
+        updateMarkedOnlyPill()
+        return controller
+    }
+
+    private func refreshPhotoSearchScope(invalidate: Bool = false) {
+        guard let controller = photoSearchController, controller.isMounted else { return }
+        if invalidate { photoSearchGeneration &+= 1 }
+        controller.setCandidates(folder.photoSearchCandidates, folderID: folder.folderURL, generation: photoSearchGeneration)
+    }
+
+    private func closePhotoSearchForTransition() {
+        deferredPhotoSearchResults = nil
+        guard let controller = photoSearchController else { return }
+        if let selection = photoSearchSelection {
+            folder.setPhotoSearchMatches(nil, keeping: selection.current)
+            photoSearchSelection = nil
+        }
+        controller.close()
+        controller.setCandidates([], folderID: nil, generation: photoSearchGeneration)
+    }
+
+    private func applyPhotoSearchResults(_ urls: [URL]) {
+        guard photoSearchController?.isMounted == true, folder.folderURL != nil, mainViewerActive, cleanup == nil else { return }
+        let current = folder.current?.url
+        if photoSearchProtectsCurrentEdit, let current, !urls.contains(current),
+           folder.pairPartner(of: current).map(urls.contains) != true {
+            deferredPhotoSearchResults = urls
+            return
+        }
+        deferredPhotoSearchResults = nil
+        let picked = stripPicked
+        if photoSearchSelection == nil { photoSearchSelection = (current, picked) }
+        folder.setPhotoSearchMatches(urls, keeping: current)
+        reloadPhotoSearchProjection(previous: current, picked: picked)
+    }
+
+    private var photoSearchProtectsCurrentEdit: Bool {
+        imageView.hasPendingRotation || imageView.isCropping || isStraightening || savingURL != nil || border != nil
+    }
+
+    private func resumePhotoSearchProjection() {
+        guard deferredPhotoSearchResults != nil, !photoSearchProtectsCurrentEdit else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let urls = self.deferredPhotoSearchResults else { return }
+            self.applyPhotoSearchResults(urls)
+        }
+    }
+
+    private func restorePhotoSearchSelection() {
+        deferredPhotoSearchResults = nil
+        guard let selection = photoSearchSelection else { return }
+        photoSearchSelection = nil
+        let previous = folder.current?.url
+        folder.setPhotoSearchMatches(nil, keeping: photoSearchProtectsCurrentEdit ? previous : selection.current)
+        reloadPhotoSearchProjection(previous: previous, picked: selection.picked)
+    }
+
+    @objc private func photoSearchFilesOverwritten(_ note: Notification) {
+        guard let search = photoSearchController, search.isMounted, search.status != .idle,
+              let urls = note.object as? [URL] else { return }
+        let changed = Set(urls.map(\.standardizedFileURL))
+        let affectsSearch = folder.photoSearchCandidates.contains { url in
+            changed.contains(url.standardizedFileURL)
+                || folder.pairPartner(of: url).map { changed.contains($0.standardizedFileURL) } == true
+        }
+        if affectsSearch { refreshPhotoSearchScope(invalidate: true) }
+    }
+
+    private func reloadPhotoSearchProjection(previous: URL?, picked: [URL]) {
+        prefetchedURLs.removeAll()
+        filmstrip.collectionView.reloadData()
+        if let current = folder.current?.url {
+            emptyState.isHidden = true
+            if current != previous { showImage(resetToFit: true) }
+            else {
+                syncFilmstripSelection()
+                updateSmartCache()
+            }
+            if !picked.isEmpty {
+                let indices = Set(picked.compactMap(folder.index(of:))).union([folder.index])
+                filmstrip.collectionView.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
+            }
+            filmstrip.scrollTo(index: folder.index)
+        } else {
+            generation &+= 1
+            endRapidPaging()
+            decodeQueue.cancelAllOperations()
+            draftQueue.cancelAllOperations()
+            stopLivePhoto()
+            liveMovie = nil
+            video.clear()
+            imageView.set(image: nil, resetToFit: true, isNew: true)
+            filmstrip.collectionView.selectionIndexPaths = []
+            exifPanel.clear(isVideo: false)
+            scheduleLiveText(restart: true)
+            emptyHint.stringValue = photoSearchSelection != nil
+                ? L10n.t("photoSearch.noResults", "未找到匹配的照片")
+                : L10n.t("ui.noMore", "文件夹里没有更多图片了")
+            emptyState.isHidden = false
+        }
+        updateControlsPresence()
+        updateMarkedOnlyPill()
+        updateHUD()
+    }
 
     /// 从工作台回来：这张就在当前列表里时直接翻过去，不重新读文件夹
     func show(photo url: URL) {
@@ -1350,6 +1493,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func open(url: URL, preferring explicit: Set<URL> = []) {
+        closePhotoSearchForTransition()
         exitCompare()
         #if FLIPIC_PRO
         contentSearchFolderWillChange()
@@ -1756,6 +1900,7 @@ final class ViewerViewController: NSViewController {
         }
         let removed = removing ? r.missing : []
         guard !r.added.isEmpty || !removed.isEmpty else { return }
+        refreshPhotoSearchScope()
         if !r.added.isEmpty { ExtDiskCache.shared.register(items: folder.allItems) }
         for u in removed { loader.evict(url: u); prefetchedURLs.remove(u) }
         filmstrip.collectionView.reloadData()
@@ -1782,9 +1927,10 @@ final class ViewerViewController: NSViewController {
 
     /// 文件夹里有照片被别的软件改过：清掉旧缓存、刷新缩略图；正在看的这张原地换成新的，缩放和位置不动
     private func reloadChangedFiles() {
-        guard folder.count > 0 else { return }
+        guard !folder.allItems.isEmpty else { return }
         let changed = folder.takeModifiedOutside()
         guard !changed.isEmpty else { return }
+        refreshPhotoSearchScope(invalidate: true)
         for u in changed { loader.evict(url: u) }
         #if FLIPIC_PRO
         for u in changed { FilmCache.shared.invalidate(path: u.standardizedFileURL.path) }
@@ -1843,7 +1989,10 @@ final class ViewerViewController: NSViewController {
     func adoptDisplay(_ image: CGImage, logicalSize: CGSize, resetToFit: Bool, isNew: Bool, draft: Bool = false) {
         folder.setCurrentPixelSize(logicalSize)
         imageView.set(image: image, logicalSize: logicalSize, resetToFit: resetToFit, isNew: isNew, draft: draft)
-        if isNew { BenchProbe.adopted() } else if !draft { BenchProbe.fullWidth = image.width }
+        if isNew {
+            BenchProbe.adopted()
+            resumePhotoSearchProjection()
+        } else if !draft { BenchProbe.fullWidth = image.width }
         if !draft { BenchProbe.sharpShown() }
         if !draft {
             scheduleLiveText()
@@ -2007,7 +2156,9 @@ final class ViewerViewController: NSViewController {
     }
 
     private func showOtherRawJPEGMember() {
-        guard canSwitchRawJPEG, folder.switchPairMember() else { return }
+        guard canSwitchRawJPEG, let previous = folder.current?.url, let next = folder.pairPartner(of: previous),
+              folder.switchPairMember() else { return }
+        photoSearchController?.replaceCandidateRepresentative(previous, with: next)
         showFirstAfterResort = false
         let zoom = pendingPairZoom ?? imageView.viewState
         let selection = filmstrip.collectionView.selectionIndexPaths
@@ -2110,14 +2261,16 @@ final class ViewerViewController: NSViewController {
     /// 重排后当前看的图不变，只更新序号、胶片条与预取窗口
     private func applySort() {
         updateSortButtonTip()
-        guard folder.count > 0 else { return }
+        guard folder.totalCount > 0 else { return }
         exitCompare()
         if showFirstAfterResort {
             folder.resort(keeping: nil)
+            refreshPhotoSearchScope(invalidate: true)
             filmstrip.collectionView.reloadData()
             showImage(resetToFit: true)
         } else {
             folder.resort(keeping: folder.current?.url)
+            refreshPhotoSearchScope(invalidate: true)
             filmstrip.collectionView.reloadData()
             updateHUD()
             updateSmartCache()
@@ -2469,7 +2622,10 @@ final class ViewerViewController: NSViewController {
             let gone = Set(out.moved.keys)
             for u in gone { self.loader.evict(url: u) }
             let before = self.folder.current?.url
-            if !gone.isEmpty { self.folder.remove(urls: gone) }
+            if !gone.isEmpty {
+                self.folder.remove(urls: gone)
+                self.refreshPhotoSearchScope()
+            }
             self.filmstrip.collectionView.reloadData()
             if self.folder.count > 0, self.folder.current?.url != before {
                 self.showImage(resetToFit: false)
@@ -2684,6 +2840,7 @@ final class ViewerViewController: NSViewController {
         case .share: shareCurrent(nil)
         case .playLive: playLivePhoto(nil)
         case .copyText: copyAllText(nil)
+        case .photoSearch: showPhotoSearch(nil)
         case .makeDefaultViewer:
             (NSApp.delegate as? AppDelegate)?.makeDefaultViewer(nil)
         case .zoomEye:
@@ -2776,6 +2933,7 @@ final class ViewerViewController: NSViewController {
         let current = folder.current?.url
         let blockedBefore = Set(folder.allItems.map(\.url).filter { !folder.allowsSidecar(for: $0) })
         folder.refreshPairing()
+        refreshPhotoSearchScope()
         let blockedNow = Set(folder.allItems.map(\.url).filter { !folder.allowsSidecar(for: $0) })
         for url in blockedBefore.symmetricDifference(blockedNow) {
             ratingCache[url] = nil
@@ -2845,6 +3003,7 @@ final class ViewerViewController: NSViewController {
             cleanup.finish(nil)
             return
         }
+        photoSearchController?.cancel()
         guard let current = folder.current else { return }
         stopSlideshow()
         imageView.endPeek()
@@ -3270,6 +3429,7 @@ final class ViewerViewController: NSViewController {
 
     @objc private func windowWillClose(_ note: Notification) {
         guard (note.object as? NSWindow) === view.window else { return }
+        closePhotoSearchForTransition()
         stopSlideshow()
         #if FLIPIC_PRO
         contentSearchWindowWillClose()
@@ -3866,6 +4026,7 @@ final class ViewerViewController: NSViewController {
 
     /// 筛选条件变了：重建缩略图栏、显示符合条件的那张，顶部计数跟着变
     func filterDidChange() {
+        refreshPhotoSearchScope(invalidate: true)
         prefetchedURLs.removeAll()
         filmstrip.collectionView.reloadData()
         filmstrip.scrollTo(index: folder.index)
@@ -3997,7 +4158,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func updateMarkedOnlyPill() {
-        markedOnlyPill.isHidden = folder.filter == nil || cleanup != nil
+        markedOnlyPill.isHidden = folder.filter == nil || cleanup != nil || photoSearchController?.isMounted == true
         #if FLIPIC_PRO
         // 按内容查找时顶部是搜索框，不显示这一条
         contentSearchFilterDidChange()
@@ -4288,6 +4449,7 @@ final class ViewerViewController: NSViewController {
         guard !done.isEmpty else { return }
         for u in done { loader.evict(url: u) }
         folder.remove(urls: done)
+        refreshPhotoSearchScope()
         prefetchedURLs.removeAll()
         filmstrip.collectionView.reloadData()
         if folder.count > 0 {
@@ -4371,6 +4533,7 @@ final class ViewerViewController: NSViewController {
             return
         }
         guard canOpenBeforeAfterComparison, let current = folder.current?.url else { return }
+        photoSearchController?.cancel()
         stopSlideshow()
         imageView.endPeek()
         beforeAfterComparison.open(in: view, sourceImageView: imageView, current: current,
@@ -4403,6 +4566,7 @@ final class ViewerViewController: NSViewController {
         #else
         beforeAfterComparison.close()
         #endif
+        photoSearchController?.cancel()
         guard cleanup == nil, folder.count >= 2 else {
             flash(L10n.t("msg.compareNeedsTwo", "至少要两张照片才能并排对比"))
             return
@@ -4832,6 +4996,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func showStartPage() {
+        closePhotoSearchForTransition()
         exitCompare()
         if slideshowActive { stopSlideshow() }
         imageView.endPeek()
@@ -5048,6 +5213,7 @@ final class ViewerViewController: NSViewController {
             return
         }
         folder.renameCurrent(to: candidate)
+        refreshPhotoSearchScope()
         loader.evict(url: folderURL.appendingPathComponent(candidate))  // 无害；确保旧键不残留
         updateHUD()
         view.window?.makeFirstResponder(imageView)
@@ -5324,6 +5490,7 @@ final class ViewerViewController: NSViewController {
 
     func updateRotationBar() {
         guard !isStraightening, border == nil else { return }
+        resumePhotoSearchProjection()
         rotationAutoSave?.cancel()
         rotationAutoSave = nil
         let pending = imageView.hasPendingRotation && cleanup == nil
@@ -5583,6 +5750,7 @@ final class ViewerViewController: NSViewController {
                             self.filmstrip.collectionView.reloadItems(at: [IndexPath(item: row, section: 0)])
                         }
                     }
+                    NotificationCenter.default.post(name: Self.photosOverwritten, object: [url] + out.syncedPartners)
                     self.finishOverwrite(url: url, newSize: out.pixelSize)
                 } else {
                     // 原图不动：视图回到原样，新文件由文件夹监视加进列表
@@ -8462,6 +8630,7 @@ final class ViewerViewController: NSViewController {
         let folderURL = oldCurrentURL.deletingLastPathComponent()
         let res = BatchRenameEngine.execute(items: folder.items, template: tpl, startSeq: acc.startNumber, known: folder.knownPhotoFiles)
         let newNameOfCurrent = res.newNameMap[oldCurrentURL]
+        closePhotoSearchForTransition()
         folderGeneration += 1
         folder.open(url: folderURL)
         if let newName = newNameOfCurrent {
@@ -8525,9 +8694,11 @@ final class ViewerViewController: NSViewController {
             let newName = dest.lastPathComponent
             if folder.current?.url == info.url {
                 folder.renameCurrent(to: newName)
+                refreshPhotoSearchScope()
                 fileNameLabel.stringValue = newName
                 view.window?.title = newName
             } else {
+                closePhotoSearchForTransition()
                 folder.open(url: dest)
             }
             dismissedMismatchURLs.remove(info.url)
@@ -8563,6 +8734,7 @@ final class ViewerViewController: NSViewController {
                 }
                 let sheet = FormatMismatchWindowController(items: found, folderName: folderName) { [weak self] outcome, mode in
                     guard let self else { return }
+                    self.closePhotoSearchForTransition()
                     self.folderGeneration += 1
                     self.folder.open(url: folderURL)
                     let targetURL = outcome.urlMap[oldCurrentURL] ?? oldCurrentURL
@@ -8782,6 +8954,7 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(showPhotoSearch(_:)) { return canMountPhotoSearch }
         if cleanup != nil {
             // 清理模式里只留退出清理和打开别的文件夹，其余看图操作都停用
             return menuItem.action == #selector(toggleCleanup(_:)) || menuItem.action == #selector(showSettings(_:))

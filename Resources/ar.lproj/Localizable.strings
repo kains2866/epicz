@@ -1477,6 +1477,19 @@ Return  إعادة تسمية الصورة الحالية
 "beforeAfter.sameImage" = "اختر صورتين مختلفتين.";
 "beforeAfter.chooseImages" = "اختيار صور…";
 
+/* 照片搜索 */
+"photoSearch.searching" = "جارٍ البحث عن صور…";
+"photoSearch.progress" = "المطابقات: %1$@ · الصور المفحوصة: %2$@/%3$@";
+"photoSearch.noResults" = "لم يتم العثور على صور مطابقة";
+"photoSearch.results" = "الصور المطابقة: %1$@";
+"photoSearch.cancelled" = "أُلغي البحث";
+"photoSearch.error" = "تعذّر البحث عن الصور";
+"photoSearch.field" = "البحث عن صور";
+"photoSearch.mode.all" = "الكل";
+"photoSearch.mode.content" = "المحتوى";
+"photoSearch.mode.text" = "النص";
+"photoSearch.mode" = "نطاق البحث";
+
 /* RAW file safety */
 "rawFiles.linked" = "أُوقفت العملية لأن ملفات RAW أو الصور أو ملفات XMP المتطابقة في الاسم قد تنفصل.";
 "rawFiles.unverified" = "تعذّر التحقق من الملفات أو الملفات المرافقة. حدّث المجلد وأعد المحاولة.";
