@@ -98,6 +98,8 @@
 "br.button" = "重命名";
 "exp.title" = "导出压缩图片";
 "exp.message" = "选择保存位置、文件名与格式";
+"exp.destinationIsOriginal" = "导出位置指向原图。请选择其他文件名或文件夹。";
+"exp.destinationHasACL" = "替换时无法保留目标文件的访问权限。请选择其他文件名或文件夹。";
 "exp.quality" = "质量 %d";
 
 "exp.format" = "格式";
@@ -1323,6 +1325,9 @@ Esc  先关掉右上角的照片信息
 "border.export" = "加边框（%@）";
 "border.export.tip" = "用「照片 › 加边框…」上次的设置";
 "bc.sum.skippedMotion2" = "跳过 %d 个视频或动图（加不了水印和边框）";
+"bc.sum.skippedMultiImageHEIC" = "跳过 %d 个多图 HEIC 文件（重新编码会丢失其他画面）";
+"bc.outputDirectoryChangedTitle" = "输出文件夹已变更";
+"bc.sum.outputDirectoryChanged" = "输出文件夹在批量处理期间发生变化，无法核实输出位置。";
 "sort.added" = "添加时间";
 "sort.finder" = "跟随访达";
 "set.sortFinderNote" = "跟随访达：打开文件夹时，按它在访达里的排序方式翻页。";
@@ -1511,3 +1516,31 @@ Esc  先关掉右上角的照片信息
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 文件可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。无法确认文件或旁车的状态。请刷新文件夹后重试。";
 "rawFiles.restoreCollision" = "无法放回。原位置已有文件。请移走冲突文件后重试。";
+
+"lut.panel.import" = "导入 .cube…";
+"lut.panel.save" = "保存预设";
+"lut.panel.rename" = "重命名";
+"lut.panel.delete" = "删除预设";
+"lut.panel.title" = "LUT 滤镜";
+"lut.panel.source" = "滤镜";
+"lut.panel.intensity" = "强度";
+"lut.panel.presetName" = "预设名称";
+"lut.panel.off" = "关闭";
+"lut.panel.imported" = "已导入的 LUT";
+"lut.panel.presets" = "预设";
+"lut.panel.working" = "正在处理 LUT…";
+"lut.panel.error.library" = "无法读取 LUT 预设。请检查应用支持目录中的预设文件，然后重新打开此面板。";
+"lut.panel.error.storage" = "无法访问 LUT 存储。请检查应用支持目录的权限，然后重新打开此面板。";
+"lut.panel.error.missingPreset" = "此预设已不存在。请重新打开面板以更新列表。";
+"lut.panel.error.load" = "无法载入“%@”。请重新导入原始 .cube 文件，并重新保存相关预设。";
+"lut.panel.error.name" = "请输入预设名称。";
+"lut.panel.error.duplicate" = "该名称已存在。请输入其他名称。";
+"lut.panel.error.rename" = "重命名未完成。请重新打开面板，检查新旧预设名称。";
+"lut.panel.error.write" = "无法更新 LUT 预设。请检查应用支持目录的权限和可用空间，然后重试。";
+"lut.panel.error.dimension" = "“%@”的 LUT 尺寸不受支持。请使用 17、33、64 或 65 点的 3D LUT。";
+"lut.panel.error.size" = "“%@”超过大小限制。请导出较小的 .cube 文件后重试。";
+"lut.panel.error.line" = "“%1$@”的第 %2$ld 行无效。请修正该行或重新导出 3D LUT。";
+"lut.panel.error.format" = "无法解析“%@”。请重新导出有效的 UTF-8 3D .cube 文件。";
+"lut.panel.error.import" = "无法导入“%@”。请选择可读的本地 .cube 文件，并检查可用空间后重试。";
+"exp.preset.lutValue" = "LUT：%@";
+"exp.preset.lutUnavailable" = "LUT 无法使用";

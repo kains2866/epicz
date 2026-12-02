@@ -17,6 +17,8 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
     /// 加边框：用「照片 › 加边框…」上次的设置（预设里存的是自己的那份）
     private let borderCheck = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private var borderSpec = BorderSpec.saved
+    private var selectedLUT: EpiczLUTReference?
+    private let includeLUT = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     #if FLIPIC_PRO
     /// 胶片：无 + 十款（Pro）。effectToken 是现在选的那段文字，换款以外的参数（强度等）沿用传进来的
     private let filmPopup = NSPopUpButton(frame: .zero)
@@ -98,6 +100,10 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         addArrangedSubview(filmRow)
         setCustomSpacing(10, after: borderCheck)
         #endif
+        includeLUT.isHidden = true
+        includeLUT.target = self
+        includeLUT.action = #selector(changed(_:))
+        addArrangedSubview(includeLUT)
         addArrangedSubview(watermarkRow)
         #if !FLIPIC_PRO
         setCustomSpacing(10, after: borderCheck)
@@ -138,6 +144,15 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         sizeField.isEnabled = sizeCheck.state == .on && !isPNG
     }
 
+    func selectLUT(_ lut: EpiczLUTReference?) {
+        selectedLUT = lut
+        includeLUT.state = lut == nil ? .off : .on
+        includeLUT.isHidden = lut == nil
+        if let lut { includeLUT.title = L10n.f("exp.preset.lutValue", "LUT：%@", lut.assetName) }
+        onChange?()
+        onLayout?()
+    }
+
     var options: ExportOptions {
         var o = ExportOptions()
         o.keepMetadata = keepMeta.state == .on
@@ -152,6 +167,9 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         #if FLIPIC_PRO
         o.effect = FilmExportUI.token(forIndex: filmPopup.indexOfSelectedItem, initial: effectToken)
         #endif
+        if includeLUT.state == .on, let selectedLUT {
+            o.effect = EpiczExportLUTToken.encode(selectedLUT)
+        }
         o.watermark = watermarkRow.job
         o.border = borderCheck.state == .on ? borderSpec : nil
         return o
@@ -206,13 +224,14 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
 }
 
 /// 「导出为…」保存面板下面的附件：格式、质量、导出选项、预计大小
-final class ExportAccessory {
+final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     private(set) var view: NSView
     let popup: NSPopUpButton
     let slider: NSSlider
     let qualityLabel: NSTextField
     let estimateLabel: NSTextField
     let options: ExportOptionsView
+    private var sourceURL: URL?
     /// 右边的预览：照片按现在的选项导出后的样子
     let preview = ExportPreviewPane(width: ExportAccessory.previewWidth)
     /// 控件那一列的宽度、预览的宽度、两列之间的空隙、左右的边距
@@ -221,7 +240,8 @@ final class ExportAccessory {
     static let columnGap: CGFloat = 24
     static let sideInset: CGFloat = 20
 
-    init(formats: [String], formatIndex: Int, quality: Double, onChange: @escaping () -> Void) {
+    init(formats: [String], formatIndex: Int, quality: Double, initialLUT: EpiczLUTReference? = nil,
+         onChange: @escaping () -> Void) {
         popup = NSPopUpButton(frame: .zero)
         popup.addItems(withTitles: formats)
         popup.selectItem(at: formats.indices.contains(formatIndex) ? formatIndex : 0)
@@ -238,6 +258,7 @@ final class ExportAccessory {
         initial.effect = FilmEffect.defaultToken   // 现在开着哪一款，默认就导出带哪一款；没开就是无
         #endif
         options = ExportOptionsView(options: initial, watermarkKey: WatermarkMemory.exportKey, preselectWatermark: WatermarkMemory.forceNextExport)
+        if let initialLUT { options.selectLUT(initialLUT) }
         WatermarkMemory.forceNextExport = false
         let q = NSStackView(views: [qualityLabel, slider])
         q.spacing = 8
@@ -269,6 +290,7 @@ final class ExportAccessory {
         outer.layoutSubtreeIfNeeded()
         outer.frame = NSRect(origin: .zero, size: outer.fittingSize)
         view = outer
+        super.init()
         slider.target = self
         slider.action = #selector(sliderMoved(_:))
         popup.target = self
@@ -279,10 +301,16 @@ final class ExportAccessory {
         #endif
         self.onChange = onChange
         options.onChange = { [weak self] in
-            self?.onChange?()
             self?.preview.scheduleUpdate()
+            self?.onChange?()
         }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
+        preview.encodingProvider = { [weak self] in
+            guard let self, let format = BatchConvert.formats.first(where: { $0.name == self.popup.titleOfSelectedItem }) else {
+                return nil
+            }
+            return .init(uti: format.uti, quality: self.slider.doubleValue, batchIndex: nil)
+        }
         // 「本次文字」那一行出现或消失：附件的大小跟着变，保存面板会按新的大小排
         options.onLayout = { [weak self] in
             guard let self, let stack = self.view as? NSStackView else { return }
@@ -292,17 +320,26 @@ final class ExportAccessory {
         preview.scheduleUpdate()
     }
 
+    func panel(_ sender: Any, validate url: URL) throws {
+        try ImageExporter.validateDestination(url, source: sourceURL)
+    }
+
     /// 预览用哪张照片：和导出时一样带上旋转、拉直、裁剪
     func setPhoto(url: URL, turns: Int, degrees: Double, crop: Straighten.CropSpec?) {
+        sourceURL = url
         preview.setSource(url: url, turns: turns, degrees: degrees, crop: crop)
     }
 
     private var onChange: (() -> Void)?
     @objc private func sliderMoved(_ s: NSSlider) {
         qualityLabel.stringValue = L10n.f("exp.quality", "质量 %d", Int(s.doubleValue))
+        preview.scheduleUpdate()
         onChange?()
     }
-    @objc private func popupMoved(_ s: NSPopUpButton) { onChange?() }
+    @objc private func popupMoved(_ s: NSPopUpButton) {
+        preview.scheduleUpdate()
+        onChange?()
+    }
 
     #if FLIPIC_PRO
     /// 「存为预设…」：按现在的格式、质量和选项建一个预设，保存位置是「每次问」
@@ -407,6 +444,10 @@ final class BatchAccessory: NSObject {
         view = outer
         formatMoved(popup)
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
+        preview.encodingProvider = { [weak self] in
+            guard let self, BatchConvert.formats.indices.contains(self.formatIndex) else { return nil }
+            return .init(uti: BatchConvert.formats[self.formatIndex].uti, quality: self.slider.doubleValue, batchIndex: 1)
+        }
         options.onChange = { [weak self] in self?.preview.scheduleUpdate() }
         preview.setSource(url: source)
         // 「本次文字」那一行出现或消失：附件和对话框的大小跟着变
@@ -459,9 +500,13 @@ final class BatchAccessory: NSObject {
     /// 自测用：当作用户在选择面板里选了这个文件夹
     func debugChoose(_ url: URL) { outDir = url; userChose = true; refresh() }
 
-    @objc private func sliderMoved(_ s: NSSlider) { qualityLabel.stringValue = L10n.f("bc.quality", "质量 %d", Int(s.doubleValue)) }
+    @objc private func sliderMoved(_ s: NSSlider) {
+        qualityLabel.stringValue = L10n.f("bc.quality", "质量 %d", Int(s.doubleValue))
+        preview.scheduleUpdate()
+    }
 
     @objc private func formatMoved(_ s: NSPopUpButton) {
+        preview.scheduleUpdate()
         let png = s.indexOfSelectedItem == 1
         slider.isEnabled = !png
         options.isPNG = png
@@ -501,7 +546,8 @@ enum BatchExportUI {
     /// 测试用：跳过完成后的结果弹窗，避免阻塞自动测试
     static var debugSkipDoneAlert = false
 
-    static func buildAlert(source: URL, count: Int, picked: Bool, mode: BatchAccessory.Mode = .convert) -> (NSAlert, BatchAccessory) {
+    static func buildAlert(source: URL, count: Int, picked: Bool, mode: BatchAccessory.Mode = .convert,
+                           initialLUT: EpiczLUTReference? = nil) -> (NSAlert, BatchAccessory) {
         let alert = NSAlert()
         let d = UserDefaults.standard
         let fmtKey = mode == .convert ? "batch.format" : "export.format"
@@ -520,6 +566,7 @@ enum BatchExportUI {
         }
         let acc = BatchAccessory(source: source, formatIndex: d.integer(forKey: fmtKey),
                                  quality: d.object(forKey: qualKey) as? Double ?? 85, mode: mode)
+        if let initialLUT { acc.options.selectLUT(initialLUT) }
         alert.accessoryView = acc.view
         acc.alert = alert
         if mode == .resize { acc.options.focusLongEdge() }
@@ -529,15 +576,20 @@ enum BatchExportUI {
     }
 
     static func promptAndRun(urls: [URL], picked: Bool, mode: BatchAccessory.Mode, in window: NSWindow,
+                             initialLUT: EpiczLUTReference? = nil,
                              setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
         guard let first = urls.first else { return }
-        let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode)
+        let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode, initialLUT: initialLUT)
         let settings: BatchConvert.Settings
         if let hook = debugBatchHandler {
-            guard let s = hook(urls, mode, acc) else { return }
+            let selection = hook(urls, mode, acc)
+            acc.preview.cancel()
+            guard let s = selection else { return }
             settings = s
         } else {
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let response = alert.runModal()
+            acc.preview.cancel()
+            guard response == .alertFirstButtonReturn else { return }
             settings = acc.settings
             ExportOptions.saved = settings.options
             acc.options.watermarkRow.rememberChoice()
@@ -602,7 +654,10 @@ enum BatchExportUI {
                 onComplete?(sum)
                 guard !debugSkipDoneAlert else { return }
                 let done = NSAlert()
-                if exported {
+                if sum.outputDirectoryChanged {
+                    done.alertStyle = .warning
+                    done.messageText = L10n.t("bc.outputDirectoryChangedTitle", "输出文件夹已变更")
+                } else if exported {
                     done.messageText = sum.cancelled ? L10n.t("exp.batch.cancelledTitle", "导出已取消") : L10n.t("exp.batch.doneTitle", "导出完成")
                 } else {
                     done.messageText = sum.cancelled ? L10n.t("bc.cancelledTitle", "转换已取消") : L10n.t("bc.doneTitle", "转换完成")

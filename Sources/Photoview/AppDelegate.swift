@@ -74,7 +74,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingURLs: [URL] = []
     private var launched = false
 
+    #if DEBUG
+    private func photoWorkflowFixtures(for flag: String) -> URL? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: flag) else { return nil }
+        guard arguments.indices.contains(index + 1),
+              let fixtures = RawPairSelfTest.isolatedFixtures(at: arguments[index + 1]) else {
+            fputs("This self-test requires quiet mode, an isolated test bundle, and temporary fixtures.\n", stderr)
+            exit(2)
+        }
+        return fixtures
+    }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if let directory = photoWorkflowFixtures(for: "--epicz-lut-viewer-test") {
+            Theme.apply()
+            buildMenu()
+            let controller = newViewerWindow()
+            guard let viewer = controller.contentViewController as? ViewerViewController else { exit(1) }
+            Task { @MainActor in
+                let viewerResult = await EpiczLUTRenderingSelfTest.runViewer(viewer, in: directory)
+                let renderingResult = await EpiczLUTRenderingSelfTest.run(in: directory)
+                let modelResult = EpiczLUTSelfTest.run(in: directory)
+                exit(max(viewerResult, renderingResult, modelResult))
+            }
+            return
+        }
+        #endif
         if let root = RawPairSelfTest.requestedFixtures {
             Theme.apply()
             buildMenu()
@@ -1640,6 +1668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.toggleInfoPanel(_:)): .info,
         #selector(ViewerViewController.toggleInfoLevel(_:)): .infoLevel,
         #selector(ViewerViewController.toggleFilmstrip(_:)): .filmstrip,
+        #selector(ViewerViewController.toggleLUTPanel(_:)): .lutPanel,
         #selector(ViewerViewController.toggleSlideshow(_:)): .slideshow,
         #selector(ViewerViewController.revealInFinder(_:)): .reveal,
         #selector(ViewerViewController.openInEditor(_:)): .edit,
@@ -1951,6 +1980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sortItem.submenu = sortMenu
             m.addItem(sortItem)
             m.addItem(.separator())
+            item(m, L10n.t("lut.panel.title", "LUT 滤镜"), #selector(ViewerViewController.toggleLUTPanel(_:)))
             #if FLIPIC_PRO
             let filmItem = NSMenuItem(title: L10n.t("film.menu", "胶片滤镜"), action: nil, keyEquivalent: "")
             let filmMenu = NSMenu(title: filmItem.title)

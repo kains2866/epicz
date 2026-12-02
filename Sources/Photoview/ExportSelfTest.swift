@@ -157,12 +157,200 @@ enum ExportSelfTest {
     }
 
     /// 界面「导出为…」走的路：解全图 → 按视图转（这里没转）→ 导出
-    static func uiExport(_ src: URL, _ dest: URL, uti: String = "public.jpeg", _ o: ExportOptions, quality: Double = 85) -> ImageExporter.Outcome? {
-        guard let full = ImageLoader.decodedFull(url: src), let img = Straighten.applied(to: full, turns: 0, degrees: 0, crop: nil) else { return nil }
-        return ImageExporter.export(img, source: src, to: dest, uti: uti, quality: quality, options: o)
+    static func uiExport(_ src: URL, _ dest: URL, uti: String = "public.jpeg", _ o: ExportOptions,
+                         quality: Double = 85, onWriteError: ((Error) -> Void)? = nil) -> ImageExporter.Outcome? {
+        ImageExporter.exportCopy(from: src, to: dest, uti: uti, quality: quality, options: o, onWriteError: onWriteError) {
+            Straighten.applied(to: $0, turns: 0, degrees: 0, crop: nil)
+        }
     }
 
     static func profile(_ e: [String: Any]) -> String { val(e, "ProfileDescription") ?? "-" }
+
+    static func runDestinationTests(work: URL) -> URL? {
+        let fm = FileManager.default
+        let fixtures = work.appendingPathComponent("destinations-\(UUID().uuidString)", isDirectory: true)
+        let options = ExportOptions(keepMetadata: false, maxLongEdge: 64)
+        do {
+            try fm.createDirectory(at: fixtures, withIntermediateDirectories: true)
+            let source = fixtures.appendingPathComponent("original.jpg")
+            makeSource(source, metadata: false)
+            let bytes = try Data(contentsOf: source)
+            let message = L10n.t("exp.destinationIsOriginal", "导出位置指向原图。请选择其他文件名或文件夹。")
+            let accessory = ExportAccessory(formats: ["JPEG"], formatIndex: 0, quality: 85) {}
+            accessory.setPhoto(url: source, turns: 0, degrees: 0, crop: nil)
+            for kind in ["same path", "file symlink", "directory symlink", "hard link"] {
+                let destination: URL
+                switch kind {
+                case "file symlink":
+                    destination = fixtures.appendingPathComponent("alias.jpg")
+                    try fm.createSymbolicLink(at: destination, withDestinationURL: source)
+                case "directory symlink":
+                    let alias = fixtures.appendingPathComponent("directory-alias")
+                    try fm.createSymbolicLink(at: alias, withDestinationURL: fixtures)
+                    destination = alias.appendingPathComponent(source.lastPathComponent)
+                case "hard link":
+                    destination = fixtures.appendingPathComponent("hardlink.jpg")
+                    try fm.linkItem(at: source, to: destination)
+                default:
+                    destination = source
+                }
+                do {
+                    try accessory.panel(NSObject(), validate: destination)
+                    check(false, "Save panel rejects \(kind)")
+                } catch {
+                    check(error.localizedDescription == message, "Save panel explains \(kind) conflict")
+                }
+                var error: Error?
+                check(uiExport(source, destination, options, onWriteError: { error = $0 }) == nil
+                      && error?.localizedDescription == message, "export rejects and explains \(kind)")
+                check((try? Data(contentsOf: source)) == bytes && (try? Data(contentsOf: destination)) == bytes,
+                      "export leaves \(kind) bytes intact")
+            }
+            let copy = fixtures.appendingPathComponent("existing.jpg")
+            let occupant = Data("previous export".utf8)
+            try occupant.write(to: copy)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            check((try? accessory.panel(NSObject(), validate: copy)) != nil,
+                  "Save panel validation accepts replacement of a distinct file")
+            let result = uiExport(source, copy, options)
+            check(result != nil && max(size(copy).0, size(copy).1) == 64 && (try? Data(contentsOf: source)) == bytes,
+                  "confirmed export replaces a distinct file")
+            let mode = try fm.attributesOfItem(atPath: copy.path)[.posixPermissions] as? NSNumber
+            check(result != nil && mode?.intValue == 0o600, "confirmed replacement retains target mode 0600")
+
+            let aclTarget = fixtures.appendingPathComponent("acl-target.jpg")
+            try occupant.write(to: aclTarget)
+            let chmod = Process()
+            chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            chmod.arguments = ["+a", "everyone deny readextattr", aclTarget.path]
+            try chmod.run()
+            chmod.waitUntilExit()
+            guard chmod.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+            func aclText(_ url: URL) -> String? {
+                guard let acl = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { return nil }
+                defer { acl_free(UnsafeMutableRawPointer(acl)) }
+                guard let text = acl_to_text(acl, nil) else { return nil }
+                defer { acl_free(text) }
+                return String(cString: text)
+            }
+            guard let originalACL = aclText(aclTarget) else { throw CocoaError(.fileReadUnknown) }
+            var aclError: Error?
+            let aclResult = uiExport(source, aclTarget, options, onWriteError: { aclError = $0 })
+            let aclAfter = aclText(aclTarget)
+            let aclMessage = L10n.optional("exp.destinationHasACL")
+            check(aclMessage != nil, "ACL rejection message is available in the localization bundle")
+            check(aclAfter == originalACL
+                  && (aclResult != nil || (aclMessage != nil && aclError?.localizedDescription == aclMessage
+                      && (try? Data(contentsOf: aclTarget)) == occupant)),
+                  "replacement preserves target ACL or rejects without changing its contents")
+
+            let inheritedFolder = fixtures.appendingPathComponent("inherited-acl", isDirectory: true)
+            try fm.createDirectory(at: inheritedFolder, withIntermediateDirectories: false)
+            let privateTarget = inheritedFolder.appendingPathComponent("private.jpg")
+            try occupant.write(to: privateTarget)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: privateTarget.path)
+            let inherit = Process()
+            inherit.executableURL = chmod.executableURL
+            inherit.arguments = ["+a", "everyone allow read,file_inherit,directory_inherit", inheritedFolder.path]
+            try inherit.run()
+            inherit.waitUntilExit()
+            guard inherit.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+            let inheritedProbe = inheritedFolder.appendingPathComponent("probe.jpg")
+            try occupant.write(to: inheritedProbe)
+            check(aclText(privateTarget) == nil && aclText(inheritedProbe)?.contains(":read") == true,
+                  "ACL fixture has a private target and confirms grants are inherited on creation")
+            let privateResult = uiExport(source, privateTarget, options)
+            let privateMode = try fm.attributesOfItem(atPath: privateTarget.path)[.posixPermissions] as? NSNumber
+            check(privateResult != nil && max(size(privateTarget).0, size(privateTarget).1) == 64
+                  && privateMode?.intValue == 0o600 && aclText(privateTarget) == nil,
+                  "replacing a private target does not inherit the folder's ACL grants")
+
+            let rawSource = fixtures.appendingPathComponent("sidecar-source.nef")
+            try fm.copyItem(at: source, to: rawSource)
+            let sidecar = Rating.sidecarURL(for: rawSource)
+            guard Rating.write(4, to: rawSource), Rating.writeLabel(.blue, to: rawSource) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let sidecarBytes = try Data(contentsOf: sidecar)
+            let rawOutput = fixtures.appendingPathComponent("sidecar-export.jpg")
+            check(uiExport(rawSource, rawOutput, ExportOptions(maxLongEdge: 64)) != nil
+                  && xmpString(rawOutput, "xmp:Rating") == "4" && xmpString(rawOutput, "xmp:Label") == "Blue"
+                  && (try? Data(contentsOf: sidecar)) == sidecarBytes && (try? Data(contentsOf: rawSource)) == bytes,
+                  "protected RAW export retains XMP sidecar rating and colour label without changing source files")
+            let strippedOutput = fixtures.appendingPathComponent("sidecar-stripped.jpg")
+            check(uiExport(rawSource, strippedOutput, options) != nil
+                  && xmpString(strippedOutput, "xmp:Rating") == nil && xmpString(strippedOutput, "xmp:Label") == nil,
+                  "protected RAW export still omits rating and colour label when metadata is disabled")
+
+            func afterDecode(_ input: URL, _ output: URL, _ change: () throws -> Void) -> ImageExporter.Outcome? {
+                ImageExporter.exportCopy(from: input, to: output, uti: "public.jpeg", quality: 85, options: options) { image in
+                    do { try change(); return image } catch { return nil }
+                }
+            }
+            let lateAlias = fixtures.appendingPathComponent("late-alias.jpg")
+            let late = afterDecode(source, lateAlias) { try fm.linkItem(at: source, to: lateAlias) }
+            check(late == nil && (try? Data(contentsOf: lateAlias)) == bytes, "export rejects a late hard link to the decoded source")
+            let moving = fixtures.appendingPathComponent("moving.jpg")
+            let moved = fixtures.appendingPathComponent("moved-original.jpg")
+            try fm.copyItem(at: source, to: moving)
+            let replacement = Data("replacement".utf8)
+            let movedResult = afterDecode(moving, moved) {
+                try fm.moveItem(at: moving, to: moved)
+                try replacement.write(to: moving, options: .withoutOverwriting)
+            }
+            check(movedResult == nil && (try? Data(contentsOf: moved)) == bytes
+                  && (try? Data(contentsOf: moving)) == replacement, "export protects a moved decoded source after source replacement")
+            let changed = fixtures.appendingPathComponent("changed.jpg")
+            let displaced = fixtures.appendingPathComponent("displaced.jpg")
+            try occupant.write(to: changed)
+            let changedResult = afterDecode(source, changed) {
+                try fm.moveItem(at: changed, to: displaced)
+                try replacement.write(to: changed, options: .withoutOverwriting)
+            }
+            check(changedResult == nil && (try? Data(contentsOf: changed)) == replacement
+                  && (try? Data(contentsOf: displaced)) == occupant, "export preserves an occupant changed during encoding")
+            let initial = fixtures.appendingPathComponent("initial")
+            let redirected = fixtures.appendingPathComponent("redirected")
+            let alias = fixtures.appendingPathComponent("parent")
+            try fm.createDirectory(at: initial, withIntermediateDirectories: false)
+            try fm.createDirectory(at: redirected, withIntermediateDirectories: false)
+            try fm.createSymbolicLink(at: alias, withDestinationURL: initial)
+            let redirectedResult = afterDecode(source, alias.appendingPathComponent("output.jpg")) {
+                try fm.removeItem(at: alias)
+                try fm.createSymbolicLink(at: alias, withDestinationURL: redirected)
+            }
+            check(redirectedResult == nil && !fm.fileExists(atPath: initial.appendingPathComponent("output.jpg").path)
+                  && !fm.fileExists(atPath: redirected.appendingPathComponent("output.jpg").path),
+                  "export refuses a parent symlink redirected during encoding")
+            var cancelled = false
+            var cancellationError: Error?
+            let cancelledCopy = ImageExporter.exportCopy(from: source, to: copy, uti: "public.jpeg", quality: 85, options: options,
+                                                         onWriteError: { cancellationError = $0 }, cancelled: { cancelled }) { image in
+                cancelled = true
+                return image
+            }
+            let exportedBytes = try Data(contentsOf: copy)
+            check(cancelledCopy == nil && cancellationError == nil && result?.data == exportedBytes,
+                  "cancelled protected export leaves the existing target intact without reporting a write error")
+            var rendered = false
+            let cancelledEarly = ImageExporter.exportCopy(from: source, to: copy, uti: "public.jpeg", quality: 85,
+                                                          options: options, cancelled: { true }) { image in
+                rendered = true
+                return image
+            }
+            check(cancelledEarly == nil && !rendered && (try? Data(contentsOf: copy)) == exportedBytes,
+                  "protected export honours cancellation before decoding")
+            let edited = fixtures.appendingPathComponent("edited.jpg")
+            try fm.copyItem(at: source, to: edited)
+            let saved = Straighten.save(url: edited, quarterTurns: 0, degrees: 3, overwrite: true)
+            check(saved.result != .failed && saved.url == edited && (try? Data(contentsOf: edited)) != bytes,
+                  "Save Changes retains intentional overwrite")
+            return source
+        } catch {
+            check(false, "export destination fixtures: \(error)")
+            return nil
+        }
+    }
 
     // MARK: - 主流程
 
@@ -401,6 +589,25 @@ extension ViewerViewController {
         typealias T = ExportSelfTest
         let work = URL(fileURLWithPath: outDir)
         let lang = Bundle.main.preferredLocalizations.first ?? "?"
+        if CommandLine.arguments.contains("--destination-only") {
+            guard let source = T.runDestinationTests(work: work) else { finishExportTest(); return }
+            let tag = "Export Test"
+            let options = ExportOptions(keepMetadata: false, maxLongEdge: 64)
+            runExport(sourceURL: source, turns: 0, destURL: source, uti: "public.jpeg", quality: 85,
+                      options: options, currentBytes: 0, tags: [tag]) { message in
+                let conflict = L10n.t("exp.destinationIsOriginal", "导出位置指向原图。请选择其他文件名或文件夹。")
+                T.check(message.contains(conflict) && !Marks.readTags(source).contains(tag),
+                        "background export explains the conflict and leaves original tags untouched")
+                let copy = source.deletingLastPathComponent().appendingPathComponent("tagged-copy.jpg")
+                try? Data("previous export".utf8).write(to: copy)
+                self.runExport(sourceURL: source, turns: 0, destURL: copy, uti: "public.jpeg", quality: 85,
+                               options: options, currentBytes: 0, tags: [tag]) { _ in
+                    T.check(Marks.readTags(copy).contains(tag), "confirmed replacement applies tags to the exported copy")
+                    self.finishExportTest()
+                }
+            }
+            return
+        }
         T.runFiles(work: work.appendingPathComponent("files"), raw: raw.map { URL(fileURLWithPath: $0) })
 
         // 看图界面：照片放进自己的文件夹

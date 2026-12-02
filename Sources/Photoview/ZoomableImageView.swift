@@ -56,8 +56,15 @@ final class ZoomableImageView: NSView {
     /// 当前是视频：底不按第一帧（封面）的颜色做。视频一播画面就变了，按封面模糊出来的底会一直留在视频四周，
     /// 看起来像第一帧垫在视频后面；视频照用纯色底（全屏磨砂玻璃时的壁纸底照常）
     var showingVideo = false { didSet { if oldValue != showingVideo { refreshBackdrop() } } }
-    private var image: CGImage?          // 当前显示（已应用旋转）的图
+    private var image: CGImage? {        // 当前显示（已应用旋转）的图
+        didSet {
+            lutPreviewImage = nil
+            if !animationActive { onLUTSourceChange?() }
+        }
+    }
     private var baseImage: CGImage?      // 未旋转原图
+    var onLUTSourceChange: (() -> Void)?
+    private(set) var lutPreviewImage: CGImage?
     private var quarterTurns = 0
     /// 拉直的角度（顺时针为正，±45°），在 90° 旋转之后再转；转完居中裁成同比例的正矩形
     private(set) var fineDegrees: Double = 0
@@ -435,7 +442,20 @@ final class ZoomableImageView: NSView {
         if #available(macOS 14, *) { layer.wantsExtendedDynamicRangeContent = on }
     }
 
-    var debugImage: CGImage? { image }
+    var unfilteredDisplayImage: CGImage? { image }
+    var debugImage: CGImage? { unfilteredDisplayImage }
+
+    func setLUTPreview(_ preview: CGImage?, for source: CGImage) {
+        guard image === source, preview != nil || lutPreviewImage != nil else { return }
+        lutPreviewImage = preview
+        let displayed = preview ?? source
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = ImageLoader.surface(for: displayed) ?? displayed
+        setEDR(imageLayer, ImageLoader.isHDR(displayed))
+        CATransaction.commit()
+    }
+
     /// 未旋转的底图和它是不是草图（胶片滤镜在开关时用它当原图）
     var unrotatedImage: CGImage? { baseImage }
     var isShowingDraft: Bool { showingDraft }
@@ -1573,6 +1593,8 @@ final class ZoomableImageView: NSView {
         case .fullscreen: onToggleFullscreen?()
         case .info: onToggleInfo?()
         case .filmstrip: onToggleFilmstrip?()
+        case .lutPanel:
+            if !event.isARepeat { onCommand?(action) }
         case .slideshow: onSlideshow?()
         case .rotateCW: rotate(clockwise: 1)
         case .rotateCCW: rotate(clockwise: -1)

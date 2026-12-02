@@ -89,7 +89,7 @@ enum ShortcutAction: String, CaseIterable {
     case makeDefaultViewer
     case photoSearch
     case searchContent
-    case filmPanel, filmToggle, filmPrev, filmNext, filmHold
+    case lutPanel, filmPanel, filmToggle, filmPrev, filmNext, filmHold
     case preset1, preset2, preset3, preset4, preset5, preset6, preset7, preset8, preset9
 
     /// Pro 功能；开源版里没有，不在快捷键设置里列出
@@ -178,7 +178,7 @@ enum ShortcutAction: String, CaseIterable {
              .histogram, .clipping, .focusPeaking, .afPoint: return .view
         case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .saveRotation, .share: return .file
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9: return .file
-        case .pinWindow, .playLive, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
+        case .pinWindow, .playLive, .lutPanel, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
         case .cleanup, .batchConvert, .batchRename, .wallpaper, .workbench, .copyText, .makeDefaultViewer: return .tools
         case .rate1, .rate2, .rate3, .rate4, .rate5, .rate0: return .rating
         case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .photoSearch, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .switchPair: return .pick
@@ -246,6 +246,7 @@ enum ShortcutAction: String, CaseIterable {
         case .makeDefaultViewer: return L10n.t("set.makeDefault", "设为默认看图软件")
         case .photoSearch: return L10n.t("photoSearch.field", "搜索照片")
         case .searchContent: return plain(L10n.t("menu.searchContent", "按内容查找…")) + ShortcutAction.proSuffix
+        case .lutPanel: return L10n.t("lut.panel.title", "LUT 滤镜")
         case .filmPanel: return L10n.t("sc.a.filmPanel", "胶片滤镜面板") + ShortcutAction.proSuffix
         case .filmToggle: return L10n.t("sc.a.filmToggle", "开 / 关胶片滤镜（用上次的那一款）") + ShortcutAction.proSuffix
         case .filmPrev: return L10n.t("sc.a.filmPrev", "上一款胶片滤镜") + ShortcutAction.proSuffix
@@ -334,8 +335,8 @@ enum ShortcutAction: String, CaseIterable {
             return KeyCombo(keyCode: 3, mods: .command, chars: "f")
             #endif
         case .searchContent: return KeyCombo(keyCode: 3, mods: .command, chars: "f")
-        // F 已是全屏；⇧F 开面板，G 开关，逗号 / 句号换上一款 / 下一款（和 ← → 同一排），反斜杠按住看原图。这些键都没人占
-        case .filmPanel: return KeyCombo(keyCode: 3, mods: .shift, chars: "f")
+        case .lutPanel: return KeyCombo(keyCode: 3, mods: .shift, chars: "f")
+        case .filmPanel: return nil
         case .filmToggle: return KeyCombo(keyCode: 5, chars: "g")
         case .filmPrev: return KeyCombo(keyCode: 43, chars: ",")
         case .filmNext: return KeyCombo(keyCode: 47, chars: ".")
@@ -385,9 +386,9 @@ enum Shortcuts {
         let defaultCombo = action.defaultCombo
         let defersToCustomBinding: Bool
         #if FLIPIC_PRO
-        defersToCustomBinding = action == .photoSearch
+        defersToCustomBinding = action == .photoSearch || action == .lutPanel
         #else
-        defersToCustomBinding = action == .beforeAfter || action == .photoSearch
+        defersToCustomBinding = action == .beforeAfter || action == .photoSearch || action == .lutPanel
         #endif
         if defersToCustomBinding, let defaultCombo,
            ShortcutAction.allCases.contains(where: {

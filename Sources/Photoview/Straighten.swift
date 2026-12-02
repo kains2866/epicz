@@ -29,7 +29,15 @@ enum Straighten {
     /// 先转 quarterTurns 个 90°（顺时针为正），再顺时针转 degrees 度；
     /// crop（单位是 src 转好 90° 后的像素）非 nil 时按它裁，否则居中裁成同比例的正矩形
     static func render(_ src: CGImage, quarterTurns: Int = 0, degrees: Double, crop: CropGeometry.Crop? = nil) -> CGImage? {
-        var ci = CIImage(cgImage: src)
+        let image = preparedImage(CIImage(cgImage: src), quarterTurns: quarterTurns, degrees: degrees, crop: crop)
+        let deep = src.bitsPerComponent > 8
+        let space = src.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        return context.createCGImage(image, from: image.extent, format: deep ? .RGBAh : .RGBA8, colorSpace: space)
+    }
+
+    static func preparedImage(_ source: CIImage, quarterTurns: Int, degrees: Double,
+                              crop: CropGeometry.Crop?) -> CIImage {
+        var ci = source
         switch ((quarterTurns % 4) + 4) % 4 {
         case 1: ci = ci.oriented(.right)
         case 2: ci = ci.oriented(.down)
@@ -56,16 +64,18 @@ enum Straighten {
             let cw = max(1, (w * k).rounded(.down)), ch = max(1, (h * k).rounded(.down))
             rect = CGRect(x: ((w - cw) / 2).rounded(.up), y: ((h - ch) / 2).rounded(.up), width: cw, height: ch)
         }
-        let deep = src.bitsPerComponent > 8
-        let space = src.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        return context.createCGImage(ci, from: rect, format: deep ? .RGBAh : .RGBA8, colorSpace: space)
+        return ci.cropped(to: rect)
     }
 
     /// 视图上的裁剪框换到解出来的全图上（两边尺寸万一不一样，按比例换算）
     static func scaledCrop(_ crop: CropSpec?, full: CGImage, turns: Int) -> CropGeometry.Crop? {
-        guard let crop, crop.space.width > 0 else { return nil }
         let k = ((turns % 4) + 4) % 4
         let turnedWidth = CGFloat(k % 2 == 0 ? full.width : full.height)
+        return scaledCrop(crop, turnedWidth: turnedWidth)
+    }
+
+    static func scaledCrop(_ crop: CropSpec?, turnedWidth: CGFloat) -> CropGeometry.Crop? {
+        guard let crop, crop.space.width > 0 else { return nil }
         return crop.crop.scaled(by: turnedWidth / crop.space.width)
     }
 

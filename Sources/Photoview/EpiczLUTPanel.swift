@@ -1,0 +1,579 @@
+import AppKit
+import UniformTypeIdentifiers
+
+@MainActor
+final class EpiczLUTPanel: NSWindowController {
+    private final class FilterWindow: NSWindow {
+        override func sendEvent(_ event: NSEvent) {
+            guard attachedSheet == nil, let combo = KeyCombo(event: event),
+                  Shortcuts.owner(of: combo) == .lutPanel,
+                  combo.isMenuCombo || !(firstResponder is NSText) else {
+                super.sendEvent(event)
+                return
+            }
+            guard !event.isARepeat else { return }
+            let viewerWindow = parent
+            close()
+            viewerWindow?.makeKey()
+        }
+    }
+
+    struct Selection: Sendable {
+        let asset: EpiczLUTAsset
+        let lut: EpiczLUT
+        let intensity: Double
+
+        /// Renders off the main actor. Cancel the previous render when the selection or image changes.
+        func render(_ image: CGImage) async throws -> CGImage {
+            try await Renderer.shared.render(image, with: self)
+        }
+    }
+
+    /// Delivers an already parsed LUT and its live intensity on the main actor, or nil when disabled.
+    /// Starts disabled. Closing the panel leaves the current selection active.
+    /// A preview host should cancel its previous render and check cancellation before displaying a result.
+    var onChange: (@MainActor (Selection?) -> Void)?
+
+    private enum Choice: Equatable {
+        case off
+        case asset(UUID)
+        case preset(UUID)
+    }
+
+    private enum PresetEdit: Sendable {
+        case save(String, EpiczLUTAsset, Double)
+        case rename(UUID, String)
+        case delete(UUID)
+    }
+
+    private enum PanelError: Error {
+        case duplicateName
+        case missingPreset
+        case incompleteRename
+    }
+
+    private struct Library: Sendable {
+        let assets: [EpiczLUTAsset]
+        let presets: [EpiczLUTPreset]?
+    }
+
+    private let store: EpiczLUTStore?
+    private var assets: [EpiczLUTAsset] = []
+    private var presets: [EpiczLUTPreset] = []
+    private var activeSelection: Selection?
+    private var activeChoice: Choice = .off
+    private var selectionTask: Task<Void, Never>?
+    private var selectionRevision = UUID()
+    private var importingSelectionRevision: UUID?
+    private var selectionFailure: String?
+    private var isUpdatingLibrary = false
+    private var isEditingPreset = false
+    private var errorMessage: String?
+
+    private var isResolvingSelection: Bool {
+        selectionTask != nil || importingSelectionRevision == selectionRevision
+    }
+
+    var exportBlockReason: String? {
+        if isResolvingSelection { return L10n.t("lut.panel.working", "正在处理 LUT…") }
+        return selectionFailure
+    }
+
+    private let popup = NSPopUpButton()
+    private let slider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let percentage = NSTextField(labelWithString: "")
+    private let presetName = NSTextField()
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private let spinner = NSProgressIndicator()
+    private lazy var importButton = pillButton(L10n.t("lut.panel.import", "导入 .cube…"), self, #selector(openImporter))
+    private lazy var saveButton = NSButton(title: L10n.t("lut.panel.save", "保存预设"), target: self,
+                                           action: #selector(savePreset))
+    private lazy var renameButton = NSButton(title: L10n.t("lut.panel.rename", "重命名"), target: self,
+                                             action: #selector(renamePreset))
+    private lazy var deleteButton = NSButton(title: L10n.t("lut.panel.delete", "删除预设"), target: self,
+                                             action: #selector(deletePreset))
+
+    init(store: EpiczLUTStore? = nil) {
+        self.store = store
+        let window = FilterWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        window.contentMinSize = NSSize(width: 400, height: 295)
+        window.title = L10n.t("lut.panel.title", "LUT 滤镜")
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        build(in: window)
+        rebuildMenu()
+        window.center()
+        refreshLibrary()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        selectionTask?.cancel()
+    }
+
+    override func showWindow(_ sender: Any?) {
+        if window?.isVisible == false { refreshLibrary() }
+        super.showWindow(sender)
+    }
+
+    private func build(in window: NSWindow) {
+        guard let content = window.contentView else { return }
+        let sourceLabel = NSTextField(labelWithString: L10n.t("lut.panel.source", "滤镜"))
+        popup.setAccessibilityLabel(sourceLabel.stringValue)
+        popup.target = self
+        popup.action = #selector(selectChoice)
+        popup.menu?.autoenablesItems = false
+        popup.cell?.lineBreakMode = .byTruncatingTail
+
+        let intensityLabel = NSTextField(labelWithString: L10n.t("lut.panel.intensity", "强度"))
+        slider.target = self
+        slider.action = #selector(changeIntensity)
+        slider.isContinuous = true
+        slider.setAccessibilityLabel(intensityLabel.stringValue)
+        percentage.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        percentage.textColor = .secondaryLabelColor
+        percentage.alignment = .right
+        percentage.widthAnchor.constraint(greaterThanOrEqualToConstant: 55).isActive = true
+        let intensity = NSStackView(views: [intensityLabel, slider, percentage])
+        intensity.alignment = .centerY
+        intensity.spacing = 9
+
+        let nameLabel = L10n.t("lut.panel.presetName", "预设名称")
+        presetName.placeholderString = nameLabel
+        presetName.setAccessibilityLabel(nameLabel)
+        presetName.isEditable = true
+        presetName.usesSingleLineMode = true
+        let actions = NSStackView(views: [saveButton, renameButton, deleteButton])
+        actions.spacing = 8
+
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        status.font = .systemFont(ofSize: 12)
+        status.maximumNumberOfLines = 0
+        let statusRow = NSStackView(views: [spinner, status])
+        statusRow.alignment = .top
+        statusRow.spacing = 8
+        spinner.setContentHuggingPriority(.required, for: .horizontal)
+        spinner.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let stack = NSStackView(views: [sourceLabel, popup, importButton, intensity, presetName, actions, statusRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.setCustomSpacing(14, after: importButton)
+        stack.setCustomSpacing(14, after: intensity)
+        stack.setCustomSpacing(14, after: actions)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
+            popup.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            intensity.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            presetName.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            statusRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+        window.initialFirstResponder = popup
+        window.recalculateKeyViewLoop()
+    }
+
+    private func rebuildMenu(selecting choice: Choice? = nil) {
+        let choice = choice ?? (popup.selectedItem?.representedObject as? Choice) ?? activeChoice
+        popup.removeAllItems()
+        addItem(L10n.t("lut.panel.off", "关闭"), choice: .off)
+        if !assets.isEmpty {
+            addHeading(L10n.t("lut.panel.imported", "已导入的 LUT"))
+            for asset in assets.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+                addItem(asset.name, choice: .asset(asset.id))
+            }
+        }
+        if !presets.isEmpty {
+            addHeading(L10n.t("lut.panel.presets", "预设"))
+            for preset in presets.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+                addItem(preset.name, choice: .preset(preset.id))
+            }
+        }
+        restoreMenuSelection(choice)
+    }
+
+    private func addItem(_ title: String, choice: Choice) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.representedObject = choice
+        popup.menu?.addItem(item)
+    }
+
+    private func addHeading(_ title: String) {
+        popup.menu?.addItem(.separator())
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        popup.menu?.addItem(item)
+    }
+
+    private func restoreMenuSelection(_ choice: Choice) {
+        let items = popup.itemArray
+        let item = items.first { ($0.representedObject as? Choice) == choice }
+            ?? items.first { ($0.representedObject as? Choice) == activeChoice }
+        popup.select(item ?? items.first)
+    }
+
+    private func refreshControls() {
+        let isSelecting = isResolvingSelection
+        let hasConfirmedSelection = activeSelection != nil && !isSelecting && selectionFailure == nil
+        let canEdit = hasConfirmedSelection && !isUpdatingLibrary
+        popup.isEnabled = !isEditingPreset
+        importButton.isEnabled = !isUpdatingLibrary
+        slider.isEnabled = hasConfirmedSelection
+        presetName.isEnabled = canEdit
+        saveButton.isEnabled = canEdit
+        if case .preset = activeChoice {
+            renameButton.isEnabled = canEdit
+            deleteButton.isEnabled = canEdit
+        } else {
+            renameButton.isEnabled = false
+            deleteButton.isEnabled = false
+        }
+        percentage.stringValue = activeSelection == nil ? "" : slider.doubleValue.formatted(.percent.precision(.fractionLength(0)))
+
+        if isUpdatingLibrary || isSelecting { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        let message = errorMessage ?? selectionFailure
+        status.textColor = message == nil ? .secondaryLabelColor : .systemRed
+        status.stringValue = message ?? (isUpdatingLibrary || isSelecting
+            ? L10n.t("lut.panel.working", "正在处理 LUT…") : "")
+    }
+
+    private func showError(_ message: String) {
+        errorMessage = message
+        refreshControls()
+        if let window, window.isVisible {
+            NSAccessibility.post(element: status, notification: .announcementRequested,
+                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+    }
+
+    private func failSelection(_ message: String) {
+        selectionFailure = message
+        showError(message)
+    }
+
+    private func refreshLibrary() {
+        guard !isUpdatingLibrary else { return }
+        isUpdatingLibrary = true
+        refreshControls()
+        Task { [weak self, store] in
+            let result = await Self.capture { try await StoreAccess.shared.readLibrary(store) }
+            guard let self else { return }
+            isUpdatingLibrary = false
+            switch result {
+            case .success(let library):
+                errorMessage = nil
+                assets = library.assets
+                if let storedPresets = library.presets { presets = storedPresets }
+                if let activeSelection {
+                    if !assets.contains(where: { $0.id == activeSelection.asset.id }) {
+                        assets.append(activeSelection.asset)
+                    }
+                    if case .preset(let id) = activeChoice, !presets.contains(where: { $0.id == id }) {
+                        activeChoice = .asset(activeSelection.asset.id)
+                        if selectionTask == nil { presetName.stringValue = "" }
+                    }
+                }
+                rebuildMenu()
+                if library.presets == nil {
+                    showError(L10n.t("lut.panel.error.library", "无法读取 LUT 预设。请检查应用支持目录中的预设文件，然后重新打开此面板。"))
+                }
+            case .failure:
+                showError(L10n.t("lut.panel.error.storage", "无法访问 LUT 存储。请检查应用支持目录的权限，然后重新打开此面板。"))
+            }
+            refreshControls()
+        }
+    }
+
+    @objc private func openImporter() {
+        guard let window, !isUpdatingLibrary, window.attachedSheet == nil,
+              let cubeType = UTType(filenameExtension: "cube") else { return }
+        let panel = NSOpenPanel()
+        panel.title = L10n.t("lut.panel.import", "导入 .cube…")
+        panel.allowedContentTypes = [cubeType]
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { [weak self, weak panel] response in
+            if response == .OK, let url = panel?.url { self?.importCube(from: url) }
+        }
+    }
+
+    func importCube(from url: URL) {
+        guard !isUpdatingLibrary else { return }
+        isUpdatingLibrary = true
+        errorMessage = nil
+        selectionFailure = nil
+        selectionTask?.cancel()
+        selectionTask = nil
+        let revision = UUID()
+        selectionRevision = revision
+        importingSelectionRevision = revision
+        refreshControls()
+        Task { [weak self, store] in
+            let result = await Self.capture { try await StoreAccess.shared.importCube(from: url, store: store) }
+            guard let self else { return }
+            isUpdatingLibrary = false
+            importingSelectionRevision = nil
+            switch result {
+            case .success(let imported):
+                assets.append(imported.asset)
+                if selectionRevision == revision {
+                    selectionTask?.cancel()
+                    selectionTask = nil
+                    rebuildMenu(selecting: .asset(imported.asset.id))
+                    apply(Selection(asset: imported.asset, lut: imported.lut, intensity: 1),
+                          choice: .asset(imported.asset.id))
+                } else {
+                    rebuildMenu()
+                }
+            case .failure(let error):
+                let message = Self.importError(error, fileName: url.lastPathComponent)
+                if selectionRevision == revision { failSelection(message) } else { showError(message) }
+            }
+            refreshControls()
+        }
+    }
+
+    @objc private func selectChoice() {
+        guard !isEditingPreset, let choice = popup.selectedItem?.representedObject as? Choice else { return }
+        selectionRevision = UUID()
+        selectionTask?.cancel()
+        selectionTask = nil
+        errorMessage = nil
+        selectionFailure = nil
+        let asset: EpiczLUTAsset?
+        let intensity: Double
+        switch choice {
+        case .off:
+            apply(nil, choice: .off)
+            return
+        case .asset(let id):
+            asset = assets.first { $0.id == id }
+            intensity = 1
+        case .preset(let id):
+            let preset = presets.first { $0.id == id }
+            asset = preset?.lut
+            intensity = preset?.intensity ?? 1
+        }
+        guard let asset else {
+            failSelection(L10n.t("lut.panel.error.missingPreset", "此预设已不存在。请重新打开面板以更新列表。"))
+            return
+        }
+        if let selected = activeSelection, selected.asset.id == asset.id {
+            apply(Selection(asset: asset, lut: selected.lut, intensity: intensity), choice: choice)
+            return
+        }
+        selectionTask = Task { [weak self, store] in
+            let result = await Self.capture { try await StoreAccess.shared.load(asset, store: store) }
+            guard !Task.isCancelled, let self else { return }
+            selectionTask = nil
+            switch result {
+            case .success(let lut):
+                apply(Selection(asset: asset, lut: lut, intensity: intensity), choice: choice)
+            case .failure:
+                failSelection(L10n.f("lut.panel.error.load", "无法载入“%@”。请重新导入原始 .cube 文件，并重新保存相关预设。", asset.name))
+            }
+        }
+        refreshControls()
+    }
+
+    private func apply(_ selection: Selection?, choice: Choice) {
+        selectionFailure = nil
+        activeSelection = selection
+        activeChoice = choice
+        restoreMenuSelection(choice)
+        if case .preset(let id) = choice {
+            presetName.stringValue = presets.first { $0.id == id }?.name ?? ""
+        } else {
+            presetName.stringValue = ""
+        }
+        slider.doubleValue = selection?.intensity ?? 1
+        refreshControls()
+        onChange?(selection)
+    }
+
+    @objc private func changeIntensity() {
+        guard let activeSelection, exportBlockReason == nil else { return }
+        let updated = Selection(asset: activeSelection.asset, lut: activeSelection.lut, intensity: slider.doubleValue)
+        self.activeSelection = updated
+        refreshControls()
+        onChange?(updated)
+    }
+
+    private func editedName() -> String? {
+        let name = presetName.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            showError(L10n.t("lut.panel.error.name", "请输入预设名称。"))
+            window?.makeFirstResponder(presetName)
+            return nil
+        }
+        return name
+    }
+
+    @objc private func savePreset() {
+        guard let selection = activeSelection, let name = editedName() else { return }
+        editPreset(.save(name, selection.asset, selection.intensity))
+    }
+
+    @objc private func renamePreset() {
+        guard case .preset(let id) = activeChoice, let name = editedName() else { return }
+        editPreset(.rename(id, name))
+    }
+
+    @objc private func deletePreset() {
+        guard case .preset(let id) = activeChoice else { return }
+        editPreset(.delete(id))
+    }
+
+    private func editPreset(_ edit: PresetEdit) {
+        guard !isUpdatingLibrary, selectionTask == nil, let asset = activeSelection?.asset else { return }
+        isUpdatingLibrary = true
+        isEditingPreset = true
+        errorMessage = nil
+        refreshControls()
+        Task { [weak self, store] in
+            let result = await Self.capture { try await StoreAccess.shared.editPreset(edit, store: store) }
+            guard let self else { return }
+            isUpdatingLibrary = false
+            isEditingPreset = false
+            switch result {
+            case .success(let update):
+                presets = update.presets
+                if let preset = update.selected {
+                    activeChoice = .preset(preset.id)
+                    presetName.stringValue = preset.name
+                } else {
+                    activeChoice = .asset(asset.id)
+                    presetName.stringValue = ""
+                }
+                rebuildMenu(selecting: activeChoice)
+            case .failure(PanelError.duplicateName):
+                showError(L10n.t("lut.panel.error.duplicate", "该名称已存在。请输入其他名称。"))
+                window?.makeFirstResponder(presetName)
+            case .failure(PanelError.missingPreset):
+                showError(L10n.t("lut.panel.error.missingPreset", "此预设已不存在。请重新打开面板以更新列表。"))
+            case .failure(PanelError.incompleteRename):
+                showError(L10n.t("lut.panel.error.rename", "重命名未完成。请重新打开面板，检查新旧预设名称。"))
+            case .failure:
+                showError(L10n.t("lut.panel.error.write", "无法更新 LUT 预设。请检查应用支持目录的权限和可用空间，然后重试。"))
+            }
+            refreshControls()
+        }
+    }
+
+    private static func importError(_ error: Error, fileName: String) -> String {
+        switch error {
+        case EpiczLUTError.unsupportedDimension:
+            return L10n.f("lut.panel.error.dimension", "“%@”的 LUT 尺寸不受支持。请使用 17、33、64 或 65 点的 3D LUT。", fileName)
+        case EpiczLUTError.fileTooLarge:
+            return L10n.f("lut.panel.error.size", "“%@”超过大小限制。请导出较小的 .cube 文件后重试。", fileName)
+        case EpiczLUTError.invalidLine(let line, _):
+            return L10n.f("lut.panel.error.line", "“%1$@”的第 %2$ld 行无效。请修正该行或重新导出 3D LUT。", fileName, line)
+        case EpiczLUTError.invalidEncoding, EpiczLUTError.missingDimension, EpiczLUTError.invalidDomain,
+             EpiczLUTError.sampleCount:
+            return L10n.f("lut.panel.error.format", "无法解析“%@”。请重新导出有效的 UTF-8 3D .cube 文件。", fileName)
+        default:
+            return L10n.f("lut.panel.error.import", "无法导入“%@”。请选择可读的本地 .cube 文件，并检查可用空间后重试。", fileName)
+        }
+    }
+
+    private static func capture<Value>(_ work: () async throws -> Value) async -> Result<Value, Error> {
+        do { return .success(try await work()) } catch { return .failure(error) }
+    }
+
+    private actor Renderer {
+        static let shared = Renderer()
+
+        func render(_ image: CGImage, with selection: Selection) throws -> CGImage {
+            try Task.checkCancellation()
+            let output = try selection.lut.render(image, intensity: selection.intensity)
+            try Task.checkCancellation()
+            return output
+        }
+    }
+
+    private actor StoreAccess {
+        static let shared = StoreAccess()
+
+        func readLibrary(_ injected: EpiczLUTStore?) throws -> Library {
+            let store = try resolvedStore(injected)
+            let presets = try? store.loadPresets()
+            let preferences = importedNames(in: store)
+            var assets = preferences.compactMap { id, name in
+                UUID(uuidString: id).map { EpiczLUTAsset(id: $0, name: name) }
+            }
+            var knownIDs = Set(assets.map(\.id))
+            for preset in presets ?? [] where knownIDs.insert(preset.lut.id).inserted {
+                assets.append(preset.lut)
+            }
+            return Library(assets: assets, presets: presets)
+        }
+
+        func importCube(from url: URL, store injected: EpiczLUTStore?) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
+            let store = try resolvedStore(injected)
+            let imported = try store.importCube(from: url)
+            remember(imported.asset, in: store)
+            return imported
+        }
+
+        func load(_ asset: EpiczLUTAsset, store injected: EpiczLUTStore?) throws -> EpiczLUT {
+            try Task.checkCancellation()
+            return try resolvedStore(injected).load(asset)
+        }
+
+        func editPreset(_ edit: PresetEdit, store injected: EpiczLUTStore?) throws
+            -> (presets: [EpiczLUTPreset], selected: EpiczLUTPreset?) {
+            let store = try resolvedStore(injected)
+            let presets = try store.loadPresets()
+            switch edit {
+            case .save(let name, let asset, let intensity):
+                guard !presets.contains(where: { $0.name == name }) else { throw PanelError.duplicateName }
+                let saved = try store.savePreset(named: name, lut: asset, intensity: intensity)
+                return (presets + [saved], saved)
+            case .rename(let id, let name):
+                guard let original = presets.first(where: { $0.id == id }) else { throw PanelError.missingPreset }
+                if original.name == name { return (presets, original) }
+                guard !presets.contains(where: { $0.name == name }) else { throw PanelError.duplicateName }
+                let renamed = try store.savePreset(named: name, lut: original.lut, intensity: original.intensity)
+                do {
+                    try store.removePreset(id: original.id)
+                } catch {
+                    do { try store.removePreset(id: renamed.id) } catch { throw PanelError.incompleteRename }
+                    throw error
+                }
+                return (presets.map { $0.id == original.id ? renamed : $0 }, renamed)
+            case .delete(let id):
+                guard let removed = presets.first(where: { $0.id == id }) else { throw PanelError.missingPreset }
+                remember(removed.lut, in: store)
+                try store.removePreset(id: id)
+                return (presets.filter { $0.id != id }, nil)
+            }
+        }
+
+        private func resolvedStore(_ injected: EpiczLUTStore?) throws -> EpiczLUTStore {
+            try injected ?? EpiczLUTStore.applicationSupport()
+        }
+
+        private func preferencesKey(for store: EpiczLUTStore) -> String {
+            "epicz.lutPanel.importedAssets.\(store.rootDirectory.standardizedFileURL.path)"
+        }
+
+        private func importedNames(in store: EpiczLUTStore) -> [String: String] {
+            UserDefaults.standard.dictionary(forKey: preferencesKey(for: store)) as? [String: String] ?? [:]
+        }
+
+        private func remember(_ asset: EpiczLUTAsset, in store: EpiczLUTStore) {
+            let updated = importedNames(in: store).merging([asset.id.uuidString: asset.name]) { existing, _ in existing }
+            UserDefaults.standard.set(updated, forKey: preferencesKey(for: store))
+        }
+    }
+}

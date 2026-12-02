@@ -73,4 +73,13 @@ enum Marks {
         guard let data = try? PropertyListSerialization.data(fromPropertyList: tags, format: .binary, options: 0) else { return false }
         return data.withUnsafeBytes { setxattr(url.path, attr, $0.baseAddress, data.count, 0, 0) } == 0
     }
+
+    static func writeTags(_ tags: [String], descriptor: Int32) -> Bool {
+        if tags.isEmpty {
+            let result = fremovexattr(descriptor, attr, 0)
+            return result == 0 || errno == ENOATTR
+        }
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: tags, format: .binary, options: 0) else { return false }
+        return data.withUnsafeBytes { fsetxattr(descriptor, attr, $0.baseAddress, data.count, 0, 0) } == 0
+    }
 }

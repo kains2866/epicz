@@ -13,7 +13,7 @@ enum RawPairSelfTest {
         return fixtures
     }()
 
-    private static func isolatedFixtures(at path: String) -> URL? {
+    static func isolatedFixtures(at path: String) -> URL? {
         guard QuietTest.on, let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix(bundlePrefix),
               UUID(uuidString: String(identifier.dropFirst(bundlePrefix.count))) != nil,
               let configuredHome = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"], configuredHome.hasPrefix("/"),

@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreImage
+import Darwin
 import Foundation
 import ImageIO
 
@@ -15,7 +16,7 @@ struct ExportOptions: Equatable {
     var maxBytes: Int64?
     /// 像素转成 sRGB 并标上 sRGB 描述文件；关着时保持原来的色彩空间并如实标出
     var toSRGB = false
-    /// 出图前对像素再处理一遍（由 Pro 装上的 ExportEffect 认得）：不透明的一段文字，nil = 不处理。不记在偏好设置里
+    /// 出图前对像素再处理一遍（LUT 或 Pro 的 ExportEffect）；nil = 不处理。不记在偏好设置里
     var effect: String?
     /// 导出的副本上加水印：整份样式 + 这一次的文字（共用代码，免费功能）。nil = 不加。不记在偏好设置里；
     /// 原文件不会被改，水印只在导出、转换出来的副本里
@@ -63,6 +64,218 @@ enum ExportEffect {
 }
 
 enum ImageExporter {
+    enum DestinationError: LocalizedError {
+        case originalPhoto
+        case directoryChanged
+        case destinationHasACL
+
+        var errorDescription: String? {
+            switch self {
+            case .originalPhoto:
+                L10n.t("exp.destinationIsOriginal", "导出位置指向原图。请选择其他文件名或文件夹。")
+            case .directoryChanged:
+                CocoaError(.fileNoSuchFile).localizedDescription
+            case .destinationHasACL:
+                L10n.t("exp.destinationHasACL", "替换时无法保留目标文件的访问权限。请选择其他文件名或文件夹。")
+            }
+        }
+    }
+
+    static func validateDestination(_ destination: URL, source: URL?) throws {
+        if let source {
+            if source.resolvingSymlinksInPath().standardizedFileURL.path
+                == destination.resolvingSymlinksInPath().standardizedFileURL.path {
+                throw DestinationError.originalPhoto
+            }
+            var sourceInfo = stat()
+            guard stat(source.path, &sourceInfo) == 0 else { throw posixError(at: source) }
+            try withDestinationDirectory(destination) { directory, _ in
+                _ = try destinationEntry(destination, directory: directory, source: sourceInfo)
+            }
+        }
+    }
+
+    private static func posixError(at url: URL, code: Int32 = errno) -> Error {
+        if code == EEXIST {
+            return CocoaError(.fileWriteFileExists, userInfo: [NSURLErrorKey: url])
+        }
+        return NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
+    }
+
+    private static func sameFile(_ lhs: stat, _ rhs: stat) -> Bool {
+        lhs.st_dev == rhs.st_dev && lhs.st_ino == rhs.st_ino
+    }
+
+    private static func withDestinationDirectory<T>(_ url: URL, _ body: (Int32, stat) throws -> T) throws -> T {
+        let parent = url.deletingLastPathComponent()
+        let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard directory >= 0 else { throw posixError(at: parent) }
+        defer { close(directory) }
+        var identity = stat()
+        guard fstat(directory, &identity) == 0 else { throw posixError(at: parent) }
+        return try body(directory, identity)
+    }
+
+    private static func destinationEntry(_ url: URL, directory: Int32, source: stat) throws -> stat? {
+        let name = url.lastPathComponent
+        var entry = stat()
+        if fstatat(directory, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw posixError(at: url) }
+            return nil
+        }
+        var target = stat()
+        if sameFile(entry, source)
+            || (entry.st_mode & S_IFMT == S_IFLNK && fstatat(directory, name, &target, 0) == 0 && sameFile(target, source)) {
+            throw DestinationError.originalPhoto
+        }
+        return entry
+    }
+
+    private static func checkDestinationACL(_ url: URL, directory: Int32, expected: stat) throws {
+        let flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | (expected.st_mode & S_IFMT == S_IFLNK ? O_SYMLINK : O_NOFOLLOW)
+        let fd = openat(directory, url.lastPathComponent, flags)
+        guard fd >= 0 else { throw posixError(at: url) }
+        defer { close(fd) }
+        var actual = stat()
+        guard fstat(fd, &actual) == 0 else { throw posixError(at: url) }
+        guard sameFile(expected, actual),
+              expected.st_ctimespec.tv_sec == actual.st_ctimespec.tv_sec,
+              expected.st_ctimespec.tv_nsec == actual.st_ctimespec.tv_nsec else {
+            throw posixError(at: url, code: EEXIST)
+        }
+        errno = 0
+        if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            throw DestinationError.destinationHasACL
+        }
+        guard errno == ENOENT else { throw posixError(at: url) }
+    }
+
+    private static func clearInheritedACL(_ fd: Int32, at url: URL) throws {
+        guard let inherited = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
+            guard errno == ENOENT else { throw posixError(at: url) }
+            return
+        }
+        acl_free(UnsafeMutableRawPointer(inherited))
+        guard let empty = acl_init(0) else { throw posixError(at: url) }
+        defer { acl_free(UnsafeMutableRawPointer(empty)) }
+        guard acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) == 0 else { throw posixError(at: url) }
+    }
+
+    private static func publish(_ data: Data, tags: [String], to url: URL, directory: Int32,
+                                directoryIdentity: stat, source: stat, expectedEntry: stat?,
+                                cancelled: () -> Bool) throws {
+        let temporary = ".epicz-export-\(UUID().uuidString)"
+        guard mkdirat(directory, temporary, 0o700) == 0 else { throw posixError(at: url) }
+        defer { unlinkat(directory, temporary, AT_REMOVEDIR) }
+        let staging = openat(directory, temporary, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard staging >= 0 else { throw posixError(at: url) }
+        defer { close(staging) }
+        if expectedEntry != nil { try clearInheritedACL(staging, at: url) }
+        let stagedName = "image"
+        let fd = openat(staging, stagedName, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o666))
+        guard fd >= 0 else { throw posixError(at: url) }
+        defer { unlinkat(staging, stagedName, 0) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        try file.write(contentsOf: data)
+        if !tags.isEmpty { _ = Marks.writeTags(tags, descriptor: fd) }
+        if let expectedEntry, expectedEntry.st_mode & S_IFMT == S_IFREG {
+            guard fchmod(fd, expectedEntry.st_mode & mode_t(0o777)) == 0 else { throw posixError(at: url) }
+        }
+        try file.synchronize()
+        var currentDirectory = stat()
+        guard stat(url.deletingLastPathComponent().path, &currentDirectory) == 0,
+              sameFile(directoryIdentity, currentDirectory) else { throw DestinationError.directoryChanged }
+        let current = try destinationEntry(url, directory: directory, source: source)
+        guard !cancelled() else { throw CancellationError() }
+        if let expectedEntry {
+            guard let current else {
+                throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: url])
+            }
+            guard sameFile(expectedEntry, current),
+                  expectedEntry.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec,
+                  expectedEntry.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec else {
+                throw posixError(at: url, code: EEXIST)
+            }
+            try checkDestinationACL(url, directory: directory, expected: expectedEntry)
+            guard !cancelled() else { throw CancellationError() }
+            guard renameat(staging, stagedName, directory, url.lastPathComponent) == 0 else { throw posixError(at: url) }
+            return
+        }
+        guard current == nil else { throw posixError(at: url, code: EEXIST) }
+        guard renameatx_np(staging, stagedName, directory, url.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            if code == EEXIST { _ = try destinationEntry(url, directory: directory, source: source) }
+            throw posixError(at: url, code: code)
+        }
+    }
+
+    private static func snapshotFile(_ fd: Int32, to url: URL, directory: Int32) throws {
+        let name = url.lastPathComponent
+        if fclonefileat(fd, directory, name, 0) == 0 { return }
+        let output = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o600))
+        guard output >= 0 else { throw posixError(at: url) }
+        defer { close(output) }
+        guard fcopyfile(fd, output, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 else { throw posixError(at: url) }
+    }
+
+    private static func snapshotSidecar(from source: URL, to snapshot: URL, directory: Int32) throws {
+        let sidecar = Rating.sidecarURL(for: source)
+        let fd = open(sidecar.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        if fd < 0 {
+            guard errno == ENOENT else { throw posixError(at: sidecar) }
+            return
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw posixError(at: sidecar) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw posixError(at: sidecar, code: EINVAL) }
+        try snapshotFile(fd, to: Rating.sidecarURL(for: snapshot), directory: directory)
+    }
+
+    static func exportCopy(from source: URL, to url: URL, uti: String, quality: Double, options: ExportOptions,
+                           tags: [String] = [], onLUTError: ((Error) -> Void)? = nil,
+                           onWriteError: ((Error) -> Void)? = nil, cancelled: () -> Bool = { false },
+                           render: (CGImage) -> CGImage?) -> Outcome? {
+        do {
+            guard !cancelled() else { return nil }
+            let fd = open(source.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { throw posixError(at: source) }
+            defer { close(fd) }
+            var sourceIdentity = stat()
+            guard fstat(fd, &sourceIdentity) == 0 else { throw posixError(at: source) }
+            guard sourceIdentity.st_mode & S_IFMT == S_IFREG else { throw posixError(at: source, code: EINVAL) }
+            return try withDestinationDirectory(url) { directory, directoryIdentity in
+                let expectedEntry = try destinationEntry(url, directory: directory, source: sourceIdentity)
+                let fm = FileManager.default
+                let scratch = fm.temporaryDirectory.appendingPathComponent("epicz-export-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                defer { try? fm.removeItem(at: scratch) }
+                let scratchFD = open(scratch.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard scratchFD >= 0 else { throw posixError(at: scratch) }
+                defer { close(scratchFD) }
+                let snapshot = scratch.appendingPathComponent(source.lastPathComponent)
+                try snapshotFile(fd, to: snapshot, directory: scratchFD)
+                if options.keepMetadata, CleanupUnit.isRaw(source) {
+                    try snapshotSidecar(from: source, to: snapshot, directory: scratchFD)
+                }
+                guard !cancelled(), let decoded = ImageLoader.decodedFull(url: snapshot), let image = render(decoded),
+                      !cancelled(), let out = encode(image, source: snapshot, uti: uti, quality: quality,
+                                                    options: options, onLUTError: onLUTError, cancelled: cancelled),
+                      !cancelled() else { return nil }
+                try publish(out.data, tags: tags, to: url, directory: directory, directoryIdentity: directoryIdentity,
+                            source: sourceIdentity, expectedEntry: expectedEntry, cancelled: cancelled)
+                return out
+            }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            onWriteError?(error)
+            return nil
+        }
+    }
+
     /// 只带像素的老写法（没有元数据、不限制）；保留给不需要选项的调用
     static func write(_ image: CGImage, to url: URL, uti: String, quality: Double) -> Int64? {
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, uti as CFString, 1, nil) else {
@@ -91,39 +304,41 @@ enum ImageExporter {
     /// 导出一张已经按视图渲染好（转过、裁过）的图：先转 sRGB / 缩小，再按选项编码；设了大小限制就自动降质量、必要时缩小。
     /// source 是原文件，用来带元数据；batchIndex 给批量导出的 {index} 水印占位符；cancelled 在耗时的编码之间检查
     static func encode(_ image: CGImage, source: URL?, uti: String, quality: Double, options: ExportOptions,
-                       batchIndex: Int? = nil, cancelled: () -> Bool = { false }) -> Outcome? {
-        // 有 effect 或水印时先缩小、再处理、最后才转 sRGB：处理在原来的色域里做，颗粒的粗细、水印的大小也跟着最终的像素尺寸走。
-        // 顺序：缩小/加边框 → 胶片 → 水印 → 转 sRGB → 编码
+                       batchIndex: Int? = nil, lutStore: EpiczLUTStore? = nil,
+                       onLUTError: ((Error) -> Void)? = nil, preview: Bool = false,
+                       cancelled: () -> Bool = { false }) -> Outcome? {
+        guard !cancelled() else { return nil }
         let hasStage = options.effect != nil || options.watermark != nil
-        var base = image
-        if !hasStage, options.toSRGB, let s = converted(base) { base = s }
-        // 加边框：长边限制管的是整张画布
-        if let b = options.border {
-            let exif = b.showExif ? source.map(BorderExif.read) : nil
-            if let r = b.render(base, choice: options.maxLongEdge.map { .preset($0) } ?? .original, exif: exif) { base = r }
-        } else if let edge = options.maxLongEdge, edge < max(base.width, base.height), let s = scaled(base, longEdge: edge) { base = s }
-        let plain = base
+        let plain = prepareImage(image, options: options, source: source)
         let fileName = source?.deletingPathExtension().lastPathComponent
-        var watermarkFailed = false
-        func styled(_ img: CGImage) -> CGImage {
+        func styled(_ img: CGImage) -> CGImage? {
             guard hasStage else { return img }
-            let r = applyStages(img, options: options, source: source, fileName: fileName, batchIndex: batchIndex)
-            if r.watermarkFailed { watermarkFailed = true }
-            return r.image
+            do {
+                let rendered = try applyStages(img, options: options, source: source, fileName: fileName,
+                                               batchIndex: batchIndex, lutStore: lutStore, preview: preview, cancelled: cancelled)
+                return rendered.watermarkFailed ? nil : rendered.image
+            } catch is CancellationError {
+                return nil
+            } catch {
+                onLUTError?(error)
+                return nil
+            }
         }
-        base = styled(plain)
-        if watermarkFailed { return nil }
+        guard let base = styled(plain), !cancelled() else { return nil }
         let meta = options.keepMetadata ? source.flatMap { carriedMetadata(for: $0, width: base.width, height: base.height, options: options) } : nil
         // 元数据在缩小后要重写像素尺寸，所以每个尺寸各取一次
         func data(_ img: CGImage, _ q: Int) -> Data? {
+            guard !cancelled() else { return nil }
             let m = (img.width == base.width && img.height == base.height) ? meta
                 : options.keepMetadata ? source.flatMap { carriedMetadata(for: $0, width: img.width, height: img.height, options: options) } : nil
-            return encodeData(img, metadata: m, source: options.keepMetadata ? source : nil, uti: uti, quality: q, options: options)
+            guard !cancelled() else { return nil }
+            let encoded = encodeData(img, metadata: m, source: options.keepMetadata ? source : nil, uti: uti, quality: q, options: options)
+            return cancelled() ? nil : encoded
         }
         let q0 = Int(quality.rounded())
         guard let limit = options.maxBytes, isLossy(uti) else {
             guard let d = data(base, q0) else { return nil }
-            return Outcome(data: d, quality: q0, width: base.width, height: base.height, limitMet: options.maxBytes == nil || !isLossy(uti) || Int64(d.count) <= options.maxBytes!)
+            return Outcome(data: d, quality: q0, width: base.width, height: base.height, limitMet: true)
         }
         let floorQ = 40
         var current = base
@@ -132,7 +347,8 @@ enum ImageExporter {
         let baseLong = Double(max(base.width, base.height))
         while true {
             if cancelled() { return nil }
-            if let d = data(current, q0), Int64(d.count) <= limit {
+            guard let d = data(current, q0) else { return nil }
+            if Int64(d.count) <= limit {
                 return Outcome(data: d, quality: q0, width: current.width, height: current.height, limitMet: true)
             }
             if q0 > floorQ {
@@ -143,8 +359,10 @@ enum ImageExporter {
                     while hi - lo > 1 {
                         if cancelled() { return nil }
                         let mid = (lo + hi) / 2
-                        if let d = data(current, mid), Int64(d.count) <= limit { lo = mid; best = d } else { hi = mid }
+                        guard let d = data(current, mid) else { return nil }
+                        if Int64(d.count) <= limit { lo = mid; best = d } else { hi = mid }
                     }
+                    guard !cancelled() else { return nil }
                     return Outcome(data: best, quality: lo, width: current.width, height: current.height, limitMet: true)
                 }
                 if smallest == nil || dFloor.count < smallest!.data.count {
@@ -154,7 +372,6 @@ enum ImageExporter {
                 let ratio = min(0.92, max(0.5, (Double(limit) / Double(dFloor.count)).squareRoot() * 0.95))
                 factor *= ratio
             } else {
-                guard let d = data(current, q0) else { return nil }
                 if smallest == nil || d.count < smallest!.data.count {
                     smallest = Outcome(data: d, quality: q0, width: current.width, height: current.height, limitMet: false)
                 }
@@ -162,31 +379,59 @@ enum ImageExporter {
             }
             let edge = Int((baseLong * factor).rounded())
             if edge < 200 { break }
+            guard !cancelled() else { return nil }
             guard let s = scaled(plain, longEdge: edge) else { break }
-            current = styled(s)
-            if watermarkFailed { return nil }
+            guard let resized = styled(s) else { return nil }
+            current = resized
         }
-        return smallest
+        return cancelled() ? nil : smallest
     }
 
-    /// 缩小之后、编码之前的那几步：胶片 → 水印 → 转 sRGB。导出和导出面板里的预览共用这一份，预览才和真正导出的一致。
+    static func prepareImage(_ image: CGImage, options: ExportOptions, source: URL?) -> CGImage {
+        let hasStage = options.effect != nil || options.watermark != nil
+        let base = !hasStage && options.toSRGB ? converted(image) ?? image : image
+        if let border = options.border {
+            let exif = border.showExif ? source.map(BorderExif.read) : nil
+            return border.render(base, choice: options.maxLongEdge.map { .preset($0) } ?? .original, exif: exif) ?? base
+        }
+        guard let edge = options.maxLongEdge else { return base }
+        return scaled(base, longEdge: edge) ?? base
+    }
+
+    /// 缩小之后、编码之前的那几步：LUT 或胶片 → 水印 → 转 sRGB。LUT 加载或渲染失败时抛出错误。
     /// 水印画不出来时 watermarkFailed 为 true（导出要整张失败；预览只是显示没有水印的图）
-    static func applyStages(_ img: CGImage, options: ExportOptions, source: URL?, fileName: String?, batchIndex: Int? = nil) -> (image: CGImage, watermarkFailed: Bool) {
+    static func applyStages(_ img: CGImage, options: ExportOptions, source: URL?, fileName: String?,
+                            batchIndex: Int? = nil, lutStore: EpiczLUTStore? = nil,
+                            preview: Bool = false, cancelled: () -> Bool = { false }) throws -> (image: CGImage, watermarkFailed: Bool) {
+        guard !cancelled() else { throw CancellationError() }
         var out = img
         var failed = false
-        if let token = options.effect { out = ExportEffect.apply?(out, token, source) ?? out }
+        if let token = options.effect {
+            if EpiczLUTRendering.handlesExportToken(token) {
+                let store = try lutStore ?? EpiczLUTStore.applicationSupport()
+                out = try EpiczLUTRendering.renderExport(image: out, token: token, store: store,
+                                                         preview: preview, cancelled: cancelled)
+            } else {
+                out = ExportEffect.apply?(out, token, source) ?? out
+            }
+        }
+        guard !cancelled() else { throw CancellationError() }
         if let wm = options.watermark {
             // 水印画不出来（文字是空的、logo 找不到）就整张导出失败，不能悄悄出一份没水印的副本
             if let marked = WatermarkRenderer.render(out, job: wm, fileName: fileName, index: batchIndex) { out = marked } else { failed = true }
         }
+        guard !cancelled() else { throw CancellationError() }
         if options.toSRGB, let s = converted(out) { out = s }
         return (out, failed)
     }
 
     /// 编码并写到 url（先写临时文件再换过去，不会留下写了一半的文件）。成功返回结果
     static func export(_ image: CGImage, source: URL?, to url: URL, uti: String, quality: Double, options: ExportOptions,
+                       lutStore: EpiczLUTStore? = nil, onLUTError: ((Error) -> Void)? = nil,
                        cancelled: () -> Bool = { false }) -> Outcome? {
-        guard let out = encode(image, source: source, uti: uti, quality: quality, options: options, cancelled: cancelled) else { return nil }
+        guard let out = encode(image, source: source, uti: uti, quality: quality, options: options,
+                               lutStore: lutStore, onLUTError: onLUTError, cancelled: cancelled) else { return nil }
+        guard !cancelled() else { return nil }
         do { try out.data.write(to: url, options: .atomic) } catch { return nil }
         return out
     }
