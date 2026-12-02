@@ -1468,6 +1468,20 @@ Return  重新命名目前圖片
 "dp.close" = "關閉";
 "dp.done" = "之後按兩下照片都會用 Flipic 打開";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "修圖後照片的不透明度";
+"beforeAfter.before" = "修圖前";
+"beforeAfter.after" = "修圖後";
+"beforeAfter.split" = "對比分隔線";
+"beforeAfter.close" = "關閉對比";
+"beforeAfter.loading" = "正在載入要對比的照片…";
+"beforeAfter.chooseBefore" = "選擇修圖前的照片";
+"beforeAfter.chooseAfter" = "選擇修圖後的照片";
+"beforeAfter.loadErrorTitle" = "無法對比照片";
+"beforeAfter.unreadableImage" = "無法打開「%@」。請確認檔案仍可存取，或選擇另一張照片。";
+"beforeAfter.sameImage" = "請選擇兩張不同的照片。";
+"beforeAfter.chooseImages" = "選擇照片…";
+
 /* RAW file safety */
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 檔案可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。無法確認檔案或附屬檔的狀態。請重新整理資料夾後再試。";

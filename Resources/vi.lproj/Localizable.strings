@@ -1463,6 +1463,20 @@ Kéo thư mục hoặc ảnh vào để mở";
 "dp.close" = "Đóng";
 "dp.done" = "Từ giờ bấm đúp vào ảnh sẽ mở bằng Flipic";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "Độ mờ đục của ảnh đã chỉnh sửa";
+"beforeAfter.before" = "Trước";
+"beforeAfter.after" = "Sau";
+"beforeAfter.split" = "Đường phân cách ảnh so sánh";
+"beforeAfter.close" = "Đóng chế độ so sánh";
+"beforeAfter.loading" = "Đang tải ảnh để so sánh…";
+"beforeAfter.chooseBefore" = "Chọn ảnh gốc";
+"beforeAfter.chooseAfter" = "Chọn ảnh đã chỉnh sửa";
+"beforeAfter.loadErrorTitle" = "Không thể so sánh ảnh";
+"beforeAfter.unreadableImage" = "Không thể mở “%@”. Kiểm tra xem tệp còn truy cập được không hoặc chọn ảnh khác.";
+"beforeAfter.sameImage" = "Hãy chọn hai ảnh khác nhau.";
+"beforeAfter.chooseImages" = "Chọn ảnh…";
+
 /* RAW file safety */
 "rawFiles.linked" = "Thao tác bị chặn vì tệp RAW, ảnh hoặc tệp XMP cùng tên có thể bị tách rời.";
 "rawFiles.unverified" = "Không thể xác minh tệp hoặc tệp đi kèm. Hãy làm mới thư mục rồi thử lại.";

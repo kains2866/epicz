@@ -1407,11 +1407,28 @@ final class ZoomableImageView: NSView {
     }
 
     private var applyingViewState = false
+    var viewStateUsesEffectiveFitScale = false
+
+    private var viewStateFitScale: CGFloat {
+        viewStateUsesEffectiveFitScale ? min(fitScale, 4) : fitScale
+    }
+
+    var viewStateZoomRange: ClosedRange<CGFloat> {
+        let referenceScale = viewStateFitScale
+        return (minScale / referenceScale)...(maxScale / referenceScale)
+    }
+
+    func viewStateCenterInsets(at zoom: CGFloat) -> CGPoint {
+        let size = contentSize
+        let scale = viewStateFitScale * zoom
+        return CGPoint(x: size.width > 0 ? min(0.5, bounds.width / (2 * size.width * scale)) : 0.5,
+                       y: size.height > 0 ? min(0.5, bounds.height / (2 * size.height * scale)) : 0.5)
+    }
 
     var viewState: ViewState {
         let c = contentSize
         guard image != nil, c.width > 0, scale > 0 else { return ViewState(fit: true, zoom: 1, center: CGPoint(x: 0.5, y: 0.5)) }
-        return ViewState(fit: mode == .fit, zoom: scale / fitScale,
+        return ViewState(fit: mode == .fit, zoom: scale / viewStateFitScale,
                          center: CGPoint(x: (bounds.midX - origin.x) / (c.width * scale),
                                          y: (bounds.midY - origin.y) / (c.height * scale)))
     }
@@ -1435,7 +1452,7 @@ final class ZoomableImageView: NSView {
         }
         let c = contentSize
         mode = .free
-        scale = min(max(fitScale * s.zoom, minScale), maxScale)
+        scale = min(max(viewStateFitScale * s.zoom, minScale), maxScale)
         origin = CGPoint(x: bounds.midX - s.center.x * c.width * scale,
                          y: bounds.midY - s.center.y * c.height * scale)
         apply(animated: animated)

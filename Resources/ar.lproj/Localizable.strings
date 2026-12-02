@@ -1463,6 +1463,20 @@ Return  إعادة تسمية الصورة الحالية
 "dp.close" = "إغلاق";
 "dp.done" = "ستُفتح الصور الآن في Flipic عند النقر المزدوج عليها";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "عتامة الصورة المعدّلة";
+"beforeAfter.before" = "قبل";
+"beforeAfter.after" = "بعد";
+"beforeAfter.split" = "فاصل المقارنة";
+"beforeAfter.close" = "إغلاق المقارنة";
+"beforeAfter.loading" = "جارٍ تحميل الصور للمقارنة…";
+"beforeAfter.chooseBefore" = "اختيار الصورة الأصلية";
+"beforeAfter.chooseAfter" = "اختيار الصورة المعدّلة";
+"beforeAfter.loadErrorTitle" = "تعذّرت مقارنة الصور";
+"beforeAfter.unreadableImage" = "تعذّر فتح «%@». تأكّد من أن الملف لا يزال متاحًا أو اختر صورة أخرى.";
+"beforeAfter.sameImage" = "اختر صورتين مختلفتين.";
+"beforeAfter.chooseImages" = "اختيار صور…";
+
 /* RAW file safety */
 "rawFiles.linked" = "أُوقفت العملية لأن ملفات RAW أو الصور أو ملفات XMP المتطابقة في الاسم قد تنفصل.";
 "rawFiles.unverified" = "تعذّر التحقق من الملفات أو الملفات المرافقة. حدّث المجلد وأعد المحاولة.";

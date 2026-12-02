@@ -1,0 +1,348 @@
+import Foundation
+
+#if !EPICZ_BEFORE_AFTER_MATCHER_TEST
+import AppKit
+#endif
+
+struct EpiczBeforeAfterPair: Equatable {
+    let before: URL
+    let after: URL
+
+    static func resolve(current: URL, candidates: [URL]) -> Self? {
+        guard let currentName = Name(current) else { return nil }
+        let currentPath = current.standardizedFileURL
+        let folder = currentPath.deletingLastPathComponent().path
+        var match: URL?
+        var matchedPath: String?
+
+        for candidate in candidates {
+            guard let candidateName = Name(candidate),
+                  candidateName.isEdited != currentName.isEdited,
+                  candidateName.base.caseInsensitiveCompare(currentName.base) == .orderedSame else { continue }
+            let candidatePath = candidate.standardizedFileURL
+            guard candidatePath.deletingLastPathComponent().path == folder,
+                  candidatePath.path != currentPath.path,
+                  candidatePath.path != matchedPath else { continue }
+            guard match == nil else { return nil }
+            match = candidate
+            matchedPath = candidatePath.path
+        }
+
+        guard let match else { return nil }
+        return currentName.isEdited ? Self(before: match, after: current) : Self(before: current, after: match)
+    }
+
+    private struct Name {
+        private static let markers = ["-edited", "_edited", "-编辑", "_编辑"]
+
+        let base: String
+        let isEdited: Bool
+
+        init?(_ url: URL) {
+            guard url.isFileURL, !url.hasDirectoryPath else { return nil }
+            let stem = url.deletingPathExtension().lastPathComponent
+            let marker = Self.markers.lazy.compactMap {
+                stem.range(of: $0, options: [.caseInsensitive, .anchored, .backwards])
+            }.first
+            let base = marker.map { String(stem[..<$0.lowerBound]) } ?? stem
+            guard !base.isEmpty else { return nil }
+            self.base = base
+            isEdited = marker != nil
+        }
+    }
+}
+
+#if !EPICZ_BEFORE_AFTER_MATCHER_TEST
+final class EpiczBeforeAfterView: NSView {
+    private let beforeView = ZoomableImageView()
+    private let afterView = ZoomableImageView()
+    private let afterViewport = EpiczBeforeAfterViewport()
+    private let divider = EpiczBeforeAfterDivider()
+    private let opacitySlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private var isUpdatingViewport = false
+    private static let fitted = ZoomableImageView.ViewState(fit: true, zoom: 1, center: CGPoint(x: 0.5, y: 0.5))
+
+    var onNavigate: ((Int) -> Void)?
+    var onFirst: (() -> Void)?
+    var onLast: (() -> Void)?
+
+    private(set) var viewState = EpiczBeforeAfterView.fitted
+    var splitPosition: CGFloat {
+        get { divider.position }
+        set {
+            guard newValue.isFinite else { return }
+            divider.position = min(max(newValue, 0), 1)
+            updateReveal()
+        }
+    }
+    var editedOpacity: CGFloat {
+        get { afterViewport.alphaValue }
+        set {
+            guard newValue.isFinite else { return }
+            let opacity = min(max(newValue, 0), 1)
+            opacitySlider.doubleValue = Double(opacity)
+            afterViewport.alphaValue = opacity
+            afterViewport.isHidden = opacity == 0
+        }
+    }
+
+    override init(frame: NSRect = .zero) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.masksToBounds = true
+
+        addSubview(beforeView)
+        afterViewport.addSubview(afterView)
+        addSubview(afterViewport)
+        addSubview(divider)
+        installOpacityBar()
+
+        connect(beforeView)
+        connect(afterView)
+        divider.onMove = { [weak self] position in self?.splitPosition = position }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setImages(before: CGImage, after: CGImage, beforeLogicalSize: CGSize? = nil,
+                   afterLogicalSize: CGSize? = nil, resetToFit: Bool = true) {
+        let state = resetToFit ? Self.fitted : viewState
+        isUpdatingViewport = true
+        beforeView.set(image: before, logicalSize: beforeLogicalSize, resetToFit: resetToFit, isNew: resetToFit)
+        afterView.set(image: after, logicalSize: afterLogicalSize, resetToFit: resetToFit, isNew: resetToFit)
+        isUpdatingViewport = false
+        applyViewState(state)
+    }
+
+    func applyViewState(_ state: ZoomableImageView.ViewState, animated: Bool = false) {
+        guard state.zoom.isFinite, state.zoom > 0, state.center.x.isFinite, state.center.y.isFinite else { return }
+        guard bounds.width > 1, bounds.height > 0 else {
+            viewState = state
+            return
+        }
+        let shared = state.fit ? Self.fitted : constrainedViewState(state)
+        viewState = shared
+        beforeView.applyViewState(shared, animated: animated)
+        afterView.applyViewState(shared, animated: animated)
+    }
+
+    private func constrainedViewState(_ state: ZoomableImageView.ViewState) -> ZoomableImageView.ViewState {
+        let beforeRange = beforeView.viewStateZoomRange
+        let afterRange = afterView.viewStateZoomRange
+        let zoom = min(max(state.zoom, beforeRange.lowerBound, afterRange.lowerBound),
+                       beforeRange.upperBound, afterRange.upperBound)
+        let beforeInsets = beforeView.viewStateCenterInsets(at: zoom)
+        let afterInsets = afterView.viewStateCenterInsets(at: zoom)
+        let minX = max(beforeInsets.x, afterInsets.x)
+        let minY = max(beforeInsets.y, afterInsets.y)
+        return .init(fit: false, zoom: zoom,
+                     center: CGPoint(x: min(max(state.center.x, minX), 1 - minX),
+                                     y: min(max(state.center.y, minY), 1 - minY)))
+    }
+
+    @discardableResult
+    func focusImage() -> Bool {
+        let visibleView = splitPosition == 0 && editedOpacity > 0 ? afterView : beforeView
+        return window?.makeFirstResponder(visibleView) ?? false
+    }
+
+    override func layout() {
+        super.layout()
+        if beforeView.frame != bounds {
+            isUpdatingViewport = true
+            beforeView.frame = bounds
+            afterViewport.frame = bounds
+            afterView.frame = afterViewport.bounds
+            beforeView.layoutSubtreeIfNeeded()
+            afterView.layoutSubtreeIfNeeded()
+            isUpdatingViewport = false
+            applyViewState(viewState)
+        }
+        updateReveal()
+    }
+
+    private func connect(_ source: ZoomableImageView) {
+        source.dragsWindowWhenFit = false
+        source.viewStateUsesEffectiveFitScale = true
+        source.onMouseDown = { [weak source] in
+            if let source { source.window?.makeFirstResponder(source) }
+        }
+        source.onViewChange = { [weak self] state, animated in
+            guard let self, !self.isUpdatingViewport else { return }
+            self.applyViewState(state, animated: animated)
+        }
+        source.onNavigate = { [weak self] direction in self?.onNavigate?(direction) }
+        source.onFirst = { [weak self] in self?.onFirst?() }
+        source.onLast = { [weak self] in self?.onLast?() }
+        source.onKeyIntercept = { event in
+            let action = Shortcuts.action(for: event)
+            return action == .rotateCW || action == .rotateCCW
+        }
+    }
+
+    private func updateReveal() {
+        let splitX = bounds.width * splitPosition
+        afterViewport.reveal(from: splitX)
+        let handleWidth = min(28, bounds.width)
+        let handleLeft = min(max(splitX - handleWidth / 2, 0), bounds.width - handleWidth)
+        divider.frame = CGRect(x: bounds.minX + handleLeft, y: bounds.minY, width: handleWidth, height: bounds.height)
+        divider.lineX = splitX - handleLeft
+    }
+
+    private func installOpacityBar() {
+        let opacityLabel = L10n.t("beforeAfter.opacity", "修图后透明度")
+        opacitySlider.target = self
+        opacitySlider.action = #selector(changeOpacity)
+        opacitySlider.isContinuous = true
+        opacitySlider.controlSize = .small
+        opacitySlider.setAccessibilityLabel(opacityLabel)
+        opacitySlider.toolTip = opacityLabel
+        let preferredWidth = opacitySlider.widthAnchor.constraint(equalToConstant: 116)
+        preferredWidth.priority = .defaultHigh
+        preferredWidth.isActive = true
+
+        let before = NSTextField(labelWithString: L10n.t("beforeAfter.before", "修图前"))
+        let after = NSTextField(labelWithString: L10n.t("beforeAfter.after", "修图后"))
+        for label in [before, after] {
+            label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.lineBreakMode = .byTruncatingTail
+        }
+        let row = NSStackView(views: [before, opacitySlider, after])
+        row.alignment = .centerY
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let bar = NSVisualEffectView()
+        bar.material = .hudWindow
+        bar.blendingMode = .withinWindow
+        bar.state = .active
+        bar.wantsLayer = true
+        bar.layer?.cornerRadius = 10
+        bar.layer?.masksToBounds = true
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(row)
+        addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.centerXAnchor.constraint(equalTo: centerXAnchor),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            bar.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
+            row.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: bar.topAnchor, constant: 5),
+            row.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -5),
+        ])
+    }
+
+    @objc private func changeOpacity() {
+        editedOpacity = CGFloat(opacitySlider.doubleValue)
+    }
+}
+
+private final class EpiczBeforeAfterViewport: NSView {
+    private let revealMask = CALayer()
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        revealMask.backgroundColor = NSColor.white.cgColor
+        layer?.mask = revealMask
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func reveal(from offset: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        revealMask.frame = CGRect(x: bounds.minX + offset, y: bounds.minY,
+                                  width: bounds.width - offset, height: bounds.height)
+        CATransaction.commit()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard revealMask.frame.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point)
+    }
+}
+
+private final class EpiczBeforeAfterDivider: NSView {
+    var onMove: ((CGFloat) -> Void)?
+    var position: CGFloat = 0.5 {
+        didSet {
+            guard position != oldValue else { return }
+            setAccessibilityValue(NSNumber(value: Int((position * 100).rounded())))
+            NSAccessibility.post(element: self, notification: .valueChanged)
+        }
+    }
+    var lineX: CGFloat = 0 { didSet { needsDisplay = true } }
+    private var dragStart: (x: CGFloat, position: CGFloat)?
+
+    init() {
+        super.init(frame: .zero)
+        let title = L10n.t("beforeAfter.split", "对比分割线")
+        toolTip = title
+        setAccessibilityElement(true)
+        setAccessibilityRole(.slider)
+        setAccessibilityLabel(title)
+        setAccessibilityMinValue(0)
+        setAccessibilityMaxValue(100)
+        setAccessibilityValue(50)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragStart = (event.locationInWindow.x, position)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let dragStart, let superview, superview.bounds.width > 0 else { return }
+        let offset = (event.locationInWindow.x - dragStart.x) / superview.bounds.width
+        onMove?(dragStart.position + offset)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+    }
+
+    override func accessibilityPerformIncrement() -> Bool {
+        guard position < 1, let onMove else { return false }
+        onMove(position + 0.05)
+        return true
+    }
+
+    override func accessibilityPerformDecrement() -> Bool {
+        guard position > 0, let onMove else { return false }
+        onMove(position - 0.05)
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.7).setFill()
+        CGRect(x: lineX - 1.5, y: bounds.minY, width: 3, height: bounds.height).fill()
+        NSColor.white.setFill()
+        CGRect(x: lineX - 0.5, y: bounds.minY, width: 1, height: bounds.height).fill()
+
+        let handle = CGRect(x: bounds.midX - 12, y: bounds.midY - 12, width: 24, height: 24)
+        NSColor.black.withAlphaComponent(0.78).setFill()
+        NSBezierPath(ovalIn: handle).fill()
+        NSColor.white.setStroke()
+        let arrows = NSBezierPath()
+        arrows.lineWidth = 1.25
+        arrows.lineCapStyle = .round
+        arrows.lineJoinStyle = .round
+        for direction: CGFloat in [-1, 1] {
+            let innerX = handle.midX + direction * 2
+            arrows.move(to: CGPoint(x: innerX, y: handle.midY - 3))
+            arrows.line(to: CGPoint(x: handle.midX + direction * 5, y: handle.midY))
+            arrows.line(to: CGPoint(x: innerX, y: handle.midY + 3))
+        }
+        arrows.stroke()
+    }
+}
+#endif

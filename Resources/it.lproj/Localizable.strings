@@ -1463,6 +1463,20 @@ Trascina una cartella o un'immagine per aprire";
 "dp.close" = "Chiudi";
 "dp.done" = "Ora le foto si aprono in Flipic con un doppio clic";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "Opacità della foto modificata";
+"beforeAfter.before" = "Prima";
+"beforeAfter.after" = "Dopo";
+"beforeAfter.split" = "Separatore del confronto";
+"beforeAfter.close" = "Chiudi confronto";
+"beforeAfter.loading" = "Caricamento delle foto da confrontare…";
+"beforeAfter.chooseBefore" = "Scegli la foto originale";
+"beforeAfter.chooseAfter" = "Scegli la foto modificata";
+"beforeAfter.loadErrorTitle" = "Impossibile confrontare le foto";
+"beforeAfter.unreadableImage" = "Impossibile aprire “%@”. Verifica che il file sia ancora accessibile oppure scegli un’altra foto.";
+"beforeAfter.sameImage" = "Scegli due foto diverse.";
+"beforeAfter.chooseImages" = "Scegli foto…";
+
 /* RAW file safety */
 "rawFiles.linked" = "Operazione bloccata. I file RAW, le foto o i file XMP con lo stesso nome potrebbero essere separati.";
 "rawFiles.unverified" = "Impossibile verificare i file o i relativi file associati. Aggiorna la cartella e riprova.";

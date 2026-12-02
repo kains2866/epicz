@@ -1480,6 +1480,20 @@ Esc  先关掉右上角的照片信息
 "dp.close" = "关闭";
 "dp.done" = "以后双击照片都会用 Flipic 打开";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "修图后透明度";
+"beforeAfter.before" = "修图前";
+"beforeAfter.after" = "修图后";
+"beforeAfter.split" = "对比分割线";
+"beforeAfter.close" = "关闭对比";
+"beforeAfter.loading" = "正在加载对比照片…";
+"beforeAfter.chooseBefore" = "选择修图前照片";
+"beforeAfter.chooseAfter" = "选择修图后照片";
+"beforeAfter.loadErrorTitle" = "无法对比照片";
+"beforeAfter.unreadableImage" = "无法打开“%@”。请确认文件仍可访问，或选择另一张照片。";
+"beforeAfter.sameImage" = "请选择两张不同的照片。";
+"beforeAfter.chooseImages" = "选择照片…";
+
 /* RAW file safety */
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 文件可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。无法确认文件或旁车的状态。请刷新文件夹后重试。";

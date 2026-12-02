@@ -313,6 +313,9 @@ final class ViewerViewController: NSViewController {
         imageView.onRename = { [weak self] in self?.renameCurrent(nil) }
         imageView.onKeyIntercept = { [weak self] event in
             guard let self else { return false }
+            #if !FLIPIC_PRO
+            if event.isARepeat, Shortcuts.action(for: event) == .beforeAfter { return true }
+            #endif
             return self.handleStraightenKey(event) || self.handleBorderKey(event) || self.handleVideoKey(event)
         }
         imageView.onCommand = { [weak self] action in self?.perform(action) }
@@ -1438,6 +1441,9 @@ final class ViewerViewController: NSViewController {
     /// 快速连翻（翻页比清晰预览解得快）时只解草图，停下来才解清晰图。
     /// 主线程只做缓存查询，文件 I/O 与解码全部在限流队列里
     func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil) {
+        #if !FLIPIC_PRO
+        beforeAfterComparison.close()
+        #endif
         generation += 1
         pendingPairZoom = pairZoom
         let gen = generation
@@ -1550,6 +1556,8 @@ final class ViewerViewController: NSViewController {
     var mainViewerActive: Bool {
         #if FLIPIC_PRO
         if beforeAfter != nil { return false }
+        #else
+        if beforeAfterComparison.isActive { return false }
         #endif
         return compareView == nil
     }
@@ -1732,7 +1740,11 @@ final class ViewerViewController: NSViewController {
     /// 别处新放进来的照片加进列表和缩略图栏，删掉、改名走的拿掉；当前这张还在就停在它上面。
     /// 并排对比、清理模式里先不动，回到看图时（切回来、下次有变化）再对
     private func syncFolderWithDisk(removing: Bool) {
+        #if FLIPIC_PRO
         guard mainViewerActive, cleanup == nil else { return }
+        #else
+        guard compareView == nil, cleanup == nil else { return }
+        #endif
         let before = folder.current?.url
         let wasEmpty = folder.count == 0
         let r = folder.syncWithDisk(removing: removing)
@@ -1748,6 +1760,9 @@ final class ViewerViewController: NSViewController {
         for u in removed { loader.evict(url: u); prefetchedURLs.remove(u) }
         filmstrip.collectionView.reloadData()
         if folder.count == 0 {
+            #if !FLIPIC_PRO
+            beforeAfterComparison.close()
+            #endif
             imageView.set(image: nil, resetToFit: true, isNew: true)
             emptyState.isHidden = false
             emptyHint.stringValue = L10n.t("ui.noMore", "文件夹里没有更多图片了")
@@ -2662,6 +2677,7 @@ final class ViewerViewController: NSViewController {
         case .compare4: toggleCompare4(nil)
         case .comparePane: compareCyclePane()
         case .compareSync: toggleCompareSync(nil)
+        case .beforeAfter: toggleBeforeAfter(nil)
         case .switchPair: switchRawJPEGMember(nil)
         case .exportFolder: exportToFolder(nil)
         case .pinWindow: togglePinned(nil)
@@ -2680,7 +2696,6 @@ final class ViewerViewController: NSViewController {
         case .filmPrev: stepFilm(-1)
         case .filmNext: stepFilm(1)
         case .filmHold: beginFilmHold()
-        case .beforeAfter: toggleBeforeAfter(nil)
         case .splitByRating: splitByRating(nil)
         case .searchContent: searchContent(nil)
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9:
@@ -4333,6 +4348,34 @@ final class ViewerViewController: NSViewController {
     #if FLIPIC_PRO
     /// 非 nil 时在修图前后对比
     var beforeAfter: BeforeAfterView?
+    #else
+    private lazy var beforeAfterComparison: EpiczBeforeAfterController = {
+        let controller = EpiczBeforeAfterController()
+        controller.onNavigate = { [weak self] delta in self?.navigate(delta) }
+        controller.onFirst = { [weak self] in self?.goFirst(nil) }
+        controller.onLast = { [weak self] in self?.goLast(nil) }
+        return controller
+    }()
+
+    private var canOpenBeforeAfterComparison: Bool {
+        guard let url = folder.current?.url, let window = imageView.window,
+              window.attachedSheet == nil, cleanup == nil, compareView == nil, border == nil,
+              !isProcessing, savingURL == nil, !isStraightening, !imageView.isCropping,
+              !currentIsVideo else { return false }
+        return ImageLoader.isSupportedExtension(url.lastPathComponent)
+    }
+
+    @objc func toggleBeforeAfter(_ sender: Any?) {
+        if beforeAfterComparison.isActive {
+            beforeAfterComparison.close()
+            return
+        }
+        guard canOpenBeforeAfterComparison, let current = folder.current?.url else { return }
+        stopSlideshow()
+        imageView.endPeek()
+        beforeAfterComparison.open(in: view, sourceImageView: imageView, current: current,
+                                   candidates: folder.allItems.map(\.url))
+    }
     #endif
     private var compareActive = 0
     /// 最后一次缩放 / 拖动后的状态；换图的格子照着它摆，nil 表示适应窗口
@@ -4357,6 +4400,8 @@ final class ViewerViewController: NSViewController {
     private func enterCompare(_ want: Int) {
         #if FLIPIC_PRO
         exitBeforeAfter()
+        #else
+        beforeAfterComparison.close()
         #endif
         guard cleanup == nil, folder.count >= 2 else {
             flash(L10n.t("msg.compareNeedsTwo", "至少要两张照片才能并排对比"))
@@ -4428,6 +4473,8 @@ final class ViewerViewController: NSViewController {
     func exitCompare() {
         #if FLIPIC_PRO
         exitBeforeAfter()
+        #else
+        beforeAfterComparison.close()
         #endif
         guard let cv = compareView else { return }
         cv.removeFromSuperview()
@@ -8923,6 +8970,12 @@ extension ViewerViewController: NSMenuItemValidation {
         } else if menuItem.action == #selector(matchNameList(_:)) {
             if case .nameList = folder.filter { menuItem.state = .on } else { menuItem.state = .off }
             return folder.totalCount > 0 && cleanup == nil
+        }
+        #else
+        if menuItem.action == #selector(toggleBeforeAfter(_:)) {
+            let active = beforeAfterComparison.isActive
+            menuItem.state = active ? .on : .off
+            return active || canOpenBeforeAfterComparison
         }
         #endif
         return true

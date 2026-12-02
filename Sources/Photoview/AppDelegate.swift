@@ -88,6 +88,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
         }
         Theme.apply()
+        #if DEBUG && !FLIPIC_PRO
+        if CommandLine.arguments.contains("--beforeafterviewertest") {
+            guard QuietTest.on, Bundle.main.bundleIdentifier == EpiczBeforeAfterViewerSelfTest.bundleIdentifier else {
+                fputs("BEFOREAFTERVIEWER requires quiet mode and the dedicated test bundle identifier.\n", stderr)
+                exit(2)
+            }
+            buildMenu()
+            let window = newViewerWindow()
+            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
+            Task { @MainActor in
+                exit(await EpiczBeforeAfterViewerSelfTest.run(viewer: viewer, menu: NSApp.mainMenu))
+            }
+            return
+        }
+        #endif
         // 删除落点自测：--trashtest <文件夹>，跑完自己退出
         if let i = CommandLine.arguments.firstIndex(of: "--trashtest"), i + 1 < CommandLine.arguments.count {
             TrashSelfTest.run(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
@@ -1635,6 +1650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.shareCurrent(_:)): .share,
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
+        #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
     ]
     /// App 菜单里的「设为默认看图软件」：App Store 版改不了默认打开方式，没有这一项
@@ -1646,7 +1662,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     #if FLIPIC_PRO
     private static let proMenuActions: [Selector: ShortcutAction] = [
-        #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.splitByRating(_:)): .splitByRating,
         #selector(ViewerViewController.zoomToEye(_:)): .zoomEye,
         #selector(AppDelegate.showWorkbench(_:)): .workbench,
@@ -1790,7 +1805,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     private func buildMenu() {
+        #if FLIPIC_PRO
         let main = NSMenu()
+        #else
+        let main = ViewerMainMenu()
+        #endif
 
         func addMenu(_ title: String, _ build: (NSMenu) -> Void) {
             let item = NSMenuItem()
@@ -1980,6 +1999,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.compare2", "并排对比 2 张"), #selector(ViewerViewController.toggleCompare(_:)))
             item(m, L10n.t("menu.compare4", "并排对比 4 张"), #selector(ViewerViewController.toggleCompare4(_:)))
             item(m, L10n.t("menu.compareSync", "对比时同步缩放和位置"), #selector(ViewerViewController.toggleCompareSync(_:)))
+            #if !FLIPIC_PRO
+            item(m, L10n.t("menu.beforeAfter", "修图前后对比"), #selector(ViewerViewController.toggleBeforeAfter(_:)))
+            #endif
             item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleRawJPEGMerge(_:)))
             item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchRawJPEGMember(_:)))
             m.addItem(.separator())
@@ -2060,6 +2082,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.helpMenu = helpMenu
     }
 }
+
+#if !FLIPIC_PRO
+private final class ViewerMainMenu: NSMenu {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true,
+           Shortcuts.action(for: event) == .beforeAfter {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+#endif
 
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

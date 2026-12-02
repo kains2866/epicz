@@ -1463,6 +1463,20 @@ Açmak için klasör veya resim sürükleyin";
 "dp.close" = "Kapat";
 "dp.done" = "Fotoğraflar artık çift tıklayınca Flipic ile açılacak";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "Düzenlenmiş fotoğrafın opaklığı";
+"beforeAfter.before" = "Önce";
+"beforeAfter.after" = "Sonra";
+"beforeAfter.split" = "Karşılaştırma ayırıcısı";
+"beforeAfter.close" = "Karşılaştırmayı kapat";
+"beforeAfter.loading" = "Karşılaştırılacak fotoğraflar yükleniyor…";
+"beforeAfter.chooseBefore" = "Orijinal fotoğrafı seç";
+"beforeAfter.chooseAfter" = "Düzenlenmiş fotoğrafı seç";
+"beforeAfter.loadErrorTitle" = "Fotoğraflar karşılaştırılamadı";
+"beforeAfter.unreadableImage" = "“%@” açılamadı. Dosyanın hâlâ erişilebilir olduğunu kontrol edin veya başka bir fotoğraf seçin.";
+"beforeAfter.sameImage" = "İki farklı fotoğraf seçin.";
+"beforeAfter.chooseImages" = "Fotoğraf seç…";
+
 /* RAW file safety */
 "rawFiles.linked" = "İşlem engellendi. Aynı adlı RAW, fotoğraf veya XMP dosyaları birbirinden ayrılabilir.";
 "rawFiles.unverified" = "Dosyalar veya eşlikçi dosyalar doğrulanamadı. Klasörü yenileyip tekrar deneyin.";

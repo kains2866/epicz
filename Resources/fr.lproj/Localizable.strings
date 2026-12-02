@@ -1463,6 +1463,20 @@ Déposez un dossier ou une image pour ouvrir";
 "dp.close" = "Fermer";
 "dp.done" = "Les photos s’ouvriront désormais dans Flipic par double-clic";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "Opacité de la photo retouchée";
+"beforeAfter.before" = "Avant";
+"beforeAfter.after" = "Après";
+"beforeAfter.split" = "Séparateur de comparaison";
+"beforeAfter.close" = "Fermer la comparaison";
+"beforeAfter.loading" = "Chargement des photos à comparer…";
+"beforeAfter.chooseBefore" = "Choisir la photo originale";
+"beforeAfter.chooseAfter" = "Choisir la photo retouchée";
+"beforeAfter.loadErrorTitle" = "Impossible de comparer les photos";
+"beforeAfter.unreadableImage" = "Impossible d’ouvrir « %@ ». Vérifiez que le fichier est toujours accessible ou choisissez une autre photo.";
+"beforeAfter.sameImage" = "Choisissez deux photos différentes.";
+"beforeAfter.chooseImages" = "Choisir des photos…";
+
 /* RAW file safety */
 "rawFiles.linked" = "Opération bloquée. Des fichiers RAW, photo ou XMP de même nom pourraient être séparés.";
 "rawFiles.unverified" = "Impossible de vérifier les fichiers ou leurs fichiers annexes. Actualisez le dossier et réessayez.";

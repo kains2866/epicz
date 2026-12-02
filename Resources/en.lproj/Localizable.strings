@@ -1475,6 +1475,20 @@ Drop a folder or image to open";
 "dp.close" = "Close";
 "dp.done" = "Photos will now open in Flipic when you double-click them";
 
+/* 修图前后对比 */
+"beforeAfter.opacity" = "Edited Photo Opacity";
+"beforeAfter.before" = "Before";
+"beforeAfter.after" = "After";
+"beforeAfter.split" = "Comparison Divider";
+"beforeAfter.close" = "Close Comparison";
+"beforeAfter.loading" = "Loading photos for comparison…";
+"beforeAfter.chooseBefore" = "Choose the Original Photo";
+"beforeAfter.chooseAfter" = "Choose the Edited Photo";
+"beforeAfter.loadErrorTitle" = "Can’t compare photos";
+"beforeAfter.unreadableImage" = "Can’t open “%@”. Check that the file is still accessible or choose another photo.";
+"beforeAfter.sameImage" = "Choose two different photos.";
+"beforeAfter.chooseImages" = "Choose Photos…";
+
 /* RAW file safety */
 "rawFiles.linked" = "Operation blocked. The RAW, photo, or XMP files share a name and could be separated.";
 "rawFiles.unverified" = "Operation blocked. The files or sidecars could not be verified. Refresh the folder and try again.";

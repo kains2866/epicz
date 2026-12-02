@@ -95,7 +95,13 @@ enum ShortcutAction: String, CaseIterable {
     /// 快捷键页里 Pro 功能名后面的标
     static var proSuffix: String { " (Pro)" }
 
-    var isPro: Bool { [.beforeAfter, .splitByRating, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self) || presetNumber != nil }
+    var isPro: Bool {
+        #if FLIPIC_PRO
+        if self == .beforeAfter { return true }
+        #endif
+        return [.splitByRating, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self)
+            || presetNumber != nil
+    }
 
     var isAvailable: Bool {
         if self == .copyText { return TextRecognition.isAvailable }
@@ -227,7 +233,7 @@ enum ShortcutAction: String, CaseIterable {
         case .compare4: return L10n.t("menu.compare4", "并排对比 4 张")
         case .comparePane: return L10n.t("sc.a.comparePane", "对比时切换当前格")
         case .compareSync: return L10n.t("menu.compareSync", "对比时同步缩放和位置")
-        case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + ShortcutAction.proSuffix
+        case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + (isPro ? Self.proSuffix : "")
         case .splitByRating: return plain(L10n.t("menu.splitByRating", "按星级分到子文件夹…")) + ShortcutAction.proSuffix
         case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW")
         case .pinWindow: return L10n.t("menu.pin", "窗口置顶")
@@ -276,7 +282,7 @@ enum ShortcutAction: String, CaseIterable {
         case .rotateCW: return KeyCombo(keyCode: 15, chars: "r")
         case .rotateCCW: return KeyCombo(keyCode: 37, chars: "l")
         case .straighten: return KeyCombo(keyCode: 15, mods: .shift, chars: "r")
-        case .border: return KeyCombo(keyCode: 11, mods: .shift, chars: "b")   // ⇧B：和裁剪的 ⇧R 一样带 ⇧；B 本身是修图前后对比（Pro）
+        case .border: return KeyCombo(keyCode: 11, mods: .shift, chars: "b")
         case .histogram: return KeyCombo(keyCode: 4, chars: "h")
         case .clipping: return KeyCombo(keyCode: 38, chars: "j")
         case .focusPeaking: return KeyCombo(keyCode: 40, chars: "k")
@@ -365,8 +371,17 @@ enum Shortcuts {
     }
 
     static func combo(for action: ShortcutAction) -> KeyCombo? {
-        guard let c = overrides[action.rawValue] else { return action.defaultCombo }
-        return c.keyCode == clearedCode ? nil : c
+        if let customized = overrides[action.rawValue] {
+            return customized.keyCode == clearedCode ? nil : customized
+        }
+        let defaultCombo = action.defaultCombo
+        #if !FLIPIC_PRO
+        if action == .beforeAfter, let defaultCombo,
+           ShortcutAction.allCases.contains(where: {
+               $0 != action && $0.isAvailable && same(overrides[$0.rawValue], defaultCombo)
+           }) { return nil }
+        #endif
+        return defaultCombo
     }
 
     static func isCustomized(_ action: ShortcutAction) -> Bool { overrides[action.rawValue] != nil }
