@@ -1588,3 +1588,8 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.revealCopy" = "Exporter une copie et l’afficher dans le Finder…";
 "photoLibrary.editCopy" = "Ouvrir une copie dans un éditeur externe…";
 "photoLibrary.wallpaperCopy" = "Enregistrer une copie et la définir comme fond d’écran…";
+"photoLibrary.batch.all" = "Les %2$d photos de « %1$@ »";
+"photoLibrary.batch.copyNames" = "Copier les %d noms de fichiers sélectionnés";
+"photoLibrary.batch.collision" = "Les fichiers de même nom sont numérotés.";
+"photoLibrary.batch.result" = "%1$d sur %2$d terminés · %3$d échecs";
+"photoLibrary.batch.overLimit" = "%d dépassent la taille limite";

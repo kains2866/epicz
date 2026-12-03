@@ -140,7 +140,7 @@ enum SystemPhotoLibrarySelfTest {
         check(window.firstResponder === canvas, "filmstrip click restores canvas focus")
         let thumbnailMenu = strip.collectionView.onContextMenu?(20)
         let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
-                       #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.toggleLUTPanel(_:)),
+                       #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.shareCurrent(_:)), #selector(viewer.toggleLUTPanel(_:)),
                        #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)),
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
@@ -409,6 +409,7 @@ enum SystemPhotoLibrarySelfTest {
         check(source.stops == 1, "stop is idempotent")
         failures += SystemPhotoLibraryLUTSelfTest.run()
         failures += SystemPhotoLibraryToolsSelfTest.run()
+        failures += LibrarySelectionBatchSelfTest.run()
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
         NSLog("LIBRARYTEST summary failures=%d", failures)

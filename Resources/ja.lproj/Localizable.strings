@@ -1588,3 +1588,8 @@ Return  表示中の画像を名称変更
 "photoLibrary.revealCopy" = "コピーを書き出してFinderに表示…";
 "photoLibrary.editCopy" = "コピーを外部エディタで開く…";
 "photoLibrary.wallpaperCopy" = "コピーを保存して壁紙に設定…";
+"photoLibrary.batch.all" = "「%1$@」のすべての写真（%2$d 枚）";
+"photoLibrary.batch.copyNames" = "選択した %d 件のファイル名をコピー";
+"photoLibrary.batch.collision" = "同名のファイルには連番が付きます。";
+"photoLibrary.batch.result" = "%2$d 件中 %1$d 件完了・%3$d 件失敗";
+"photoLibrary.batch.overLimit" = "%d 件がサイズ制限を超過";

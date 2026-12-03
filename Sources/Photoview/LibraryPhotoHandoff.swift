@@ -128,18 +128,18 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
         }
     }
 
-    @objc func revealInFinder(_ sender: Any?) { if acceptsContext(sender) { beginHandoff(.reveal) } }
-    @objc func setWallpaper(_ sender: Any?) { if acceptsContext(sender) { beginHandoff(.wallpaper) } }
+    @objc func revealInFinder(_ sender: Any?) { if acceptsContext(sender) { beginHandoff(.reveal, sender: sender) } }
+    @objc func setWallpaper(_ sender: Any?) { if acceptsContext(sender) { beginHandoff(.wallpaper, sender: sender) } }
     @objc func openInEditor(_ sender: Any?) {
         guard acceptsContext(sender) else { return }
-        if let app = ViewerViewController.storedEditorAppURL { beginHandoff(.open(app)) }
-        else { chooseHandoffApp(remember: true) }
+        if let app = ViewerViewController.storedEditorAppURL { beginHandoff(.open(app), sender: sender) }
+        else { chooseHandoffApp(remember: true, sender: sender) }
     }
 
     @objc func openCopyWith(_ sender: NSMenuItem) {
         guard acceptsContext(sender) else { return }
-        if let app = (sender.representedObject as? LibraryContextTarget)?.application ?? sender.representedObject as? URL { beginHandoff(.open(app)) }
-        else { chooseHandoffApp(remember: false) }
+        if let app = (sender.representedObject as? LibraryContextTarget)?.application ?? sender.representedObject as? URL { beginHandoff(.open(app), sender: sender) }
+        else { chooseHandoffApp(remember: false, sender: sender) }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { populateOpenWithMenu(menu) }
@@ -147,18 +147,19 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
     func populateOpenWithMenu(_ menu: NSMenu) {
         menu.removeAllItems()
         let action = #selector(openCopyWith(_:))
-        let asset = (menu as? LibraryOpenWithMenu)?.asset
+        let context = menu as? LibraryOpenWithMenu
+        let asset = context?.asset
         // The specific container is only known after an explicit rendition request.
         for app in NSWorkspace.shared.urlsForApplications(toOpen: UTType.image) where app != Bundle.main.bundleURL {
             let item = menu.addItem(withTitle: ViewerViewController.appName(app), action: action, keyEquivalent: "")
             item.target = self
-            if let asset { item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, application: app) }
+            if let asset { item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, application: app, menuTarget: context?.target) }
             else { item.representedObject = app }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let other = menu.addItem(withTitle: L10n.t("menu.openWithOther", "其他…"), action: action, keyEquivalent: "")
         other.target = self
-        other.representedObject = asset.map { LibraryContextTarget(viewer: self, asset: $0, action: action) }
+        other.representedObject = asset.map { LibraryContextTarget(viewer: self, asset: $0, action: action, menuTarget: context?.target) }
     }
 }
 

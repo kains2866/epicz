@@ -1588,3 +1588,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.revealCopy" = "Xuất bản sao và hiển thị trong Finder…";
 "photoLibrary.editCopy" = "Mở bản sao bằng trình chỉnh sửa bên ngoài…";
 "photoLibrary.wallpaperCopy" = "Lưu bản sao và đặt làm hình nền…";
+"photoLibrary.batch.all" = "Tất cả %2$d ảnh trong “%1$@”";
+"photoLibrary.batch.copyNames" = "Sao chép %d tên tệp đã chọn";
+"photoLibrary.batch.collision" = "Các tệp trùng tên sẽ được đánh số.";
+"photoLibrary.batch.result" = "Hoàn tất %1$d trên %2$d · Thất bại %3$d";
+"photoLibrary.batch.overLimit" = "%d tệp vượt giới hạn kích thước";

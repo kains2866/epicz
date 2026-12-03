@@ -1588,3 +1588,8 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.revealCopy" = "تصدير نسخة وإظهارها في فايندر…";
 "photoLibrary.editCopy" = "فتح نسخة في محرر خارجي…";
 "photoLibrary.wallpaperCopy" = "حفظ نسخة وتعيينها كخلفية لسطح المكتب…";
+"photoLibrary.batch.all" = "كل الصور في «%1$@» وعددها %2$d";
+"photoLibrary.batch.copyNames" = "نسخ أسماء الملفات المحددة (%d)";
+"photoLibrary.batch.collision" = "تُرقّم الملفات ذات الأسماء المتطابقة.";
+"photoLibrary.batch.result" = "اكتمل %1$d من %2$d · فشل %3$d";
+"photoLibrary.batch.overLimit" = "تجاوز %d حد الحجم";

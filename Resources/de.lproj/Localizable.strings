@@ -1588,3 +1588,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.revealCopy" = "Kopie exportieren und im Finder anzeigen…";
 "photoLibrary.editCopy" = "Kopie in externem Editor öffnen…";
 "photoLibrary.wallpaperCopy" = "Kopie sichern und als Hintergrundbild festlegen…";
+"photoLibrary.batch.all" = "Alle %2$d Fotos in „%1$@“";
+"photoLibrary.batch.copyNames" = "%d ausgewählte Dateinamen kopieren";
+"photoLibrary.batch.collision" = "Dateien mit gleichem Namen werden nummeriert.";
+"photoLibrary.batch.result" = "%1$d von %2$d abgeschlossen · %3$d fehlgeschlagen";
+"photoLibrary.batch.overLimit" = "%d über dem Größenlimit";

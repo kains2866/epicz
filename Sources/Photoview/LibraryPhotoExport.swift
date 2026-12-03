@@ -99,6 +99,7 @@ final class LibraryPhotoExport {
 
 final class LibraryOpenWithMenu: NSMenu {
     var asset: LibraryImageItem?
+    var target: LibraryMenuTarget?
 }
 
 struct LibraryContextTarget {
@@ -108,6 +109,7 @@ struct LibraryContextTarget {
     var application: URL?
     /// Set for a filmstrip right-click: the clicked member, which may differ from the displayed asset.
     var menuTarget: LibraryMenuTarget?
+    var batchScope: LibraryBatchScope?
 
     /// The library command wrapped by `item`, whether it is routed through the context dispatcher or direct.
     static func command(_ action: Selector, in item: NSMenuItem) -> Bool {
@@ -127,30 +129,35 @@ extension SystemPhotoLibraryViewController {
     /// which may differ from the displayed asset in a multi-selection.
     func contextMenu(for asset: LibraryImageItem, target: LibraryMenuTarget? = nil) -> NSMenu {
         let menu = NSMenu()
-        for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
-                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:))),
-                                (L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)))] {
-            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        func add(_ title: String, _ action: Selector, target: LibraryMenuTarget? = nil, scope: LibraryBatchScope? = nil) {
+            let command = menu.addItem(withTitle: title, action: #selector(performLibraryContextCommand(_:)), keyEquivalent: "")
+            command.target = self
+            command.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action,
+                                                             menuTarget: target, batchScope: scope)
         }
+        let scope = batchScope(target: target)
+        add(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:)), scope: scope)
+        add(L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)), scope: scope)
+        add(L10n.t("menu.share", "分享…"), #selector(shareCurrent(_:)), scope: scope)
+        if let scope, scope.members.count > 1 {
+            add(L10n.f("photoLibrary.batch.copyNames", "复制选中的 %d 个文件名", scope.members.count),
+                #selector(copySelectedNames(_:)), scope: scope)
+        }
+        add(L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)))
         menu.addItem(.separator())
         for action in [#selector(revealInFinder(_:)), #selector(openInEditor(_:)), #selector(setWallpaper(_:))] {
-            menu.addItem(withTitle: handoffTitle(for: action), action: action, keyEquivalent: "").target = self
+            add(handoffTitle(for: action), action, target: target)
         }
         let openWith = menu.addItem(withTitle: L10n.t("menu.openWith", "打开方式"), action: nil, keyEquivalent: "")
         let applications = LibraryOpenWithMenu()
         applications.asset = asset
+        applications.target = target
         applications.delegate = self
         openWith.submenu = applications
         for (command, action) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
                                   (.clipping, #selector(toggleClipping(_:))),
                                   (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
-            menu.addItem(withTitle: command.title, action: action, keyEquivalent: "").target = self
-        }
-        for item in menu.items where !item.isSeparatorItem && item.submenu == nil {
-            if let action = item.action {
-                item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action)
-                item.action = #selector(performLibraryContextCommand(_:))
-            }
+            add(command.title, action)
         }
         addCopyCommands(to: menu, item: asset, target: target)
         return menu

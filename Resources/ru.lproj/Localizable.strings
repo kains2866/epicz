@@ -1588,3 +1588,8 @@ Return  Переименовать текущее изображение
 "photoLibrary.revealCopy" = "Экспортировать копию и показать в Finder…";
 "photoLibrary.editCopy" = "Открыть копию во внешнем редакторе…";
 "photoLibrary.wallpaperCopy" = "Сохранить копию и установить как обои…";
+"photoLibrary.batch.all" = "Все фото в «%1$@» (%2$d)";
+"photoLibrary.batch.copyNames" = "Скопировать имена выбранных файлов (%d)";
+"photoLibrary.batch.collision" = "К именам совпадающих файлов добавляются номера.";
+"photoLibrary.batch.result" = "Готово %1$d из %2$d · Ошибок %3$d";
+"photoLibrary.batch.overLimit" = "Превышен размер у %d файлов";

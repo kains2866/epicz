@@ -65,6 +65,18 @@ final class LibraryPhotoClipboard: NSObject {
         cancel?()
     }
 
+    func trackBatch(_ batch: LibrarySelectionBatch) -> Int {
+        cancel()
+        cancelRequest = { [weak batch] in batch?.stop() }
+        return generation
+    }
+
+    func finishBatch(_ token: Int) -> Bool {
+        guard generation == token else { return false }
+        cancelRequest = nil
+        return true
+    }
+
     /// Metadata and OCR can complete after a later Copy (including one in another app).
     func copyValue<T>(target: LibraryMenuTarget?, whileCurrent: @escaping () -> Bool,
                       request: (@escaping (T?) -> Void) -> (() -> Void)?,
@@ -89,7 +101,6 @@ extension SystemPhotoLibraryViewController {
     /// A filmstrip `target` records the clicked member so the command resolves that member of a
     /// multi-selection rather than the displayed asset, and an old menu cannot act on a later context.
     func addCopyCommands(to menu: NSMenu, item: LibraryImageItem, target: LibraryMenuTarget? = nil) {
-        let start = menu.items.count
         for (key, title, action) in [("menu.copyImage", "复制图片", #selector(copyImage(_:))),
                                      ("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:))),
                                      ("menu.copyText", "复制图中全部文字", #selector(copyAllText(_:)))] {
@@ -99,24 +110,15 @@ extension SystemPhotoLibraryViewController {
             command.representedObject = LibraryContextTarget(viewer: self, asset: item, action: action, menuTarget: target)
             command.action = #selector(performLibraryContextCommand(_:))
         }
-        _ = start
     }
 
     private func copyTarget(_ sender: Any?) -> LibraryImageItem? {
-        guard let displayed = copyItem else { return nil }
-        let origin = (sender as? NSMenuItem)?.representedObject
-        if let target = origin as? LibraryMenuTarget { return target === filmstripMenuTarget ? target.item : nil }
-        if let context = origin as? LibraryContextTarget {
-            guard let target = context.menuTarget else { return displayed }
-            return target === filmstripMenuTarget ? target.item : nil
-        }
-        if let item = origin as? LibraryImageItem, item != displayed { return nil }
-        return displayed
+        guard let displayed = copyItem, acceptsContext(sender) else { return nil }
+        return ((sender as? NSMenuItem)?.representedObject as? LibraryContextTarget)?.asset ?? displayed
     }
 
     func canCopy(_ action: Selector?, sender: Any?) -> Bool {
-        // A filmstrip copy command acts on its clicked member; other commands act on the displayed revision.
-        guard acceptsContext(sender), let item = copyTarget(sender) else { return false }
+        guard let item = copyTarget(sender) else { return false }
         if action == #selector(copyFileNames(_:)) { return true }
         if action == #selector(copyAllText(_:)), !TextRecognition.isAvailable { return false }
         return item != displayedAsset || clipboard.image != nil
@@ -138,8 +140,7 @@ extension SystemPhotoLibraryViewController {
     private func copyValue<T>(for item: LibraryImageItem, sender: Any?,
                               request: (@escaping (T?) -> Void) -> (() -> Void)?,
                               write: @escaping (NSPasteboard, T) -> Void) {
-        let target = (sender as? NSMenuItem)?.representedObject as? LibraryMenuTarget
-            ?? ((sender as? NSMenuItem)?.representedObject as? LibraryContextTarget)?.menuTarget
+        let target = ((sender as? NSMenuItem)?.representedObject as? LibraryContextTarget)?.menuTarget
         clipboard.copyValue(target: target, whileCurrent: { [weak self] in
             guard let self, self.copyTarget(sender) == item else { return false }
             return item == self.displayedAsset || self.source.isCurrent(item)
@@ -172,6 +173,7 @@ extension SystemPhotoLibraryViewController {
 
     @objc func copyFileNames(_ sender: Any?) {
         guard let item = copyTarget(sender) else { return }
+        if (sender as? NSMenuItem)?.representedObject == nil, beginBatch(.names, sender: sender) { return }
         copyValue(for: item, sender: sender, request: { finish in
             details.details(item: item) { finish($0?.filename) }
         }, write: Self.writeText)
