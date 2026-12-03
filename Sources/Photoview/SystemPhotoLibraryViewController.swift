@@ -1,4 +1,5 @@
 import AppKit
+import Photos
 
 final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValidation {
     var onOpen: (() -> Void)?
@@ -24,7 +25,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var loadGeneration = 0
     private var imageGeneration = 0
     private var request: Int32?
-    private var requestedSize = CGSize.zero
     private var stopped = false
 
     private enum Status {
@@ -131,7 +131,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 return true
             }
         }
-        canvas.onZoomChange = { [weak self] _ in self?.requestVisibleDetail() }
         thumbnails.onSelect = { [weak self] index in self?.select(index) }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
         strip.onWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
@@ -301,36 +300,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         request = nil
     }
 
-    private func targetSize(for item: LibraryImageItem) -> CGSize {
-        let scale = view.window?.backingScaleFactor ?? 2
-        // The first snapshot can arrive before the first layout pass.
-        var viewport = canvas.bounds.isEmpty ? view.bounds.size : canvas.bounds.size
-        if canvas.pixelSize == item.pixelSize, !canvas.imageFrame.isEmpty {
-            viewport = canvas.imageFrame.size
-        }
-        let width = max(1, viewport.width * scale), height = max(1, viewport.height * scale)
-        guard item.pixelSize.width > 0, item.pixelSize.height > 0 else { return CGSize(width: width, height: height) }
-        let factor = min(1, width / item.pixelSize.width, height / item.pixelSize.height)
-        return CGSize(width: ceil(item.pixelSize.width * factor), height: ceil(item.pixelSize.height * factor))
-    }
-
-    private func requestVisibleDetail() {
-        guard case .ready = status, request == nil, let item = selected else { return }
-        let size = targetSize(for: item)
-        // Leave room for small changes during a pinch. At native size fetch the remaining detail.
-        if size.width > requestedSize.width * 1.25 ||
-            (size.width == item.pixelSize.width && size.width > requestedSize.width) {
-            requestImage(network: false)
-        }
-    }
-
     private func requestImage(network: Bool, restoring paused: Status? = nil) {
         guard let item = selected, hasAccess() else { return }
         cancelImage()
         let generation = imageGeneration
         show(paused ?? (network ? .downloading(0) : .loading))
-        requestedSize = targetSize(for: item)
-        request = source.request(id: item.id, size: requestedSize, network: network, progress: { [weak self] value in
+        request = source.request(id: item.id, size: PHImageManagerMaximumSize, network: network, progress: { [weak self] value in
             guard let self, self.imageGeneration == generation, self.request != nil, network, value.isFinite, self.hasAccess() else { return }
             self.show(.downloading(Int((min(1, max(0, value)) * 100).rounded())))
         }) { [weak self] result in

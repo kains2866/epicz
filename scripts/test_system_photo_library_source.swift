@@ -55,6 +55,7 @@ private final class FakePhotos: PhotoKitAccess {
     let imageStarted = DispatchSemaphore(value: 0)
     let releaseStart = DispatchSemaphore(value: 0)
     var delayStart = false
+    var targetSize: CGSize?
     var options: PHImageRequestOptions?
     var result: ((NSImage?, [AnyHashable: Any]?) -> Void)?
 
@@ -83,6 +84,7 @@ private final class FakePhotos: PhotoKitAccess {
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
         precondition(!Thread.isMainThread)
+        targetSize = size
         self.options = options
         self.result = result
         imageStarted.signal()
@@ -170,8 +172,8 @@ private struct ProviderTests {
             return true
         }
         var events: [String] = []
-        func start(_ network: Bool) -> Int32 {
-            source.request(id: item.id, size: size, network: network, progress: {
+        func start(_ network: Bool, target: CGSize = size) -> Int32 {
+            source.request(id: item.id, size: target, network: network, progress: {
                 precondition(Thread.isMainThread && $0 == 0.5)
                 events.append("progress")
             }, completion: {
@@ -188,13 +190,15 @@ private struct ProviderTests {
             precondition(photos.options?.version == .current && photos.options?.isNetworkAccessAllowed == network)
             precondition(photos.options?.isSynchronous == false)
         }
-        _ = start(false)
+        _ = start(false, target: PHImageManagerMaximumSize)
         started(false)
+        precondition(photos.targetSize == PHImageManagerMaximumSize)
         photos.result?(image, [PHImageResultIsDegradedKey: true])
         photos.result?(nil, [PHImageResultIsInCloudKey: true])
         wait { events == ["preview", "cloud"] }
-        _ = start(true)
+        _ = start(true, target: PHImageManagerMaximumSize)
         started(true)
+        precondition(photos.targetSize == PHImageManagerMaximumSize)
         var stop = ObjCBool(false)
         photos.options?.progressHandler?(0.5, nil, &stop, nil)
         photos.result?(image, nil)

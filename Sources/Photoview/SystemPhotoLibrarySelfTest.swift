@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import Photos
 
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
@@ -98,7 +99,7 @@ enum SystemPhotoLibrarySelfTest {
         }
         selected.finish(.cloud)
         guard let download = source.mainRequest else { return failures + 1 }
-        check(download.network && download.asset == selected.asset && download.size == selected.size &&
+        check(download.network && download.asset == selected.asset && download.size == PHImageManagerMaximumSize && selected.size == download.size &&
               source.requests.filter(\.network).count == 1, "cloud selection automatically requests one rendition")
         check(canvas.isShowingDraft && canvas.pixelSize.width > 0, "download retains the local preview")
         selected.finish(.cloud)
@@ -212,8 +213,8 @@ enum SystemPhotoLibrarySelfTest {
         let fitted = source.mainRequest
         window.setContentSize(NSSize(width: 850, height: 600))
         root.layoutSubtreeIfNeeded()
-        check((source.mainRequest?.size.width ?? 0) < 2400, "fit requests stay bounded by viewport")
-        check(fitted?.asset == source.mainRequest?.asset, "detail request stays on this photo")
+        check(fitted?.size == PHImageManagerMaximumSize, "the first canvas request loads the full current rendition")
+        check(fitted?.token == source.mainRequest?.token, "resizing reuses the full rendition")
         let nativeSelection: Set<IndexPath> = [IndexPath(item: 2, section: 0)]
         strip.collectionView.delegate?.collectionView?(strip.collectionView, didSelectItemsAt: nativeSelection)
         check(source.mainRequest?.asset == "2", "keyboard or accessibility selection updates the canvas")
@@ -223,21 +224,13 @@ enum SystemPhotoLibrarySelfTest {
         let fitRequest = source.mainRequest
         viewer.zoomActual(nil)
         check(source.requests.filter(\.network).count == networkCount, "local final never requests the network")
-        if let detail = source.mainRequest, detail.token != fitRequest?.token {
-            check(!detail.network, "zoom detail starts locally")
-            detail.finish(.cloud)
-            check(source.mainRequest?.network == true && source.mainRequest?.size == detail.size,
-                  "zoom requests cloud detail at the current target size")
-            source.mainRequest?.finish(.image(pixel, final: true))
-        } else {
-            check(false, "actual size requests additional detail")
-        }
         let actual = canvas.viewState
         viewer.zoomIn(nil)
         check(!actual.fit && canvas.viewState.zoom > actual.zoom, "zoom menu actions use the canvas")
         viewer.zoomOut(nil)
         viewer.zoomFit(nil)
         check(canvas.viewState.fit, "fit menu restores fit")
+        check(source.mainRequest?.token == fitRequest?.token, "all zoom levels reuse the full rendition")
         viewer.navigateForward(nil)
         viewer.navigateBackward(nil)
         check(source.mainRequest?.asset == "0", "menu navigation returns to first asset")
@@ -300,7 +293,7 @@ enum SystemPhotoLibrarySelfTest {
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "revocation clears canvas and strip")
         check(source.authorizations == 0, "browsing never prompts")
-        check(source.requests.filter { $0.size.width <= FilmstripView.thumbPixel }.allSatisfy { !$0.network },
+        check(source.requests.filter { $0.size.width == FilmstripView.thumbPixel }.allSatisfy { !$0.network },
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
@@ -346,7 +339,7 @@ private final class FakeLibrary: SystemLibraryProviding {
     var permission = LibraryPermission.allowed
     var loads: [(album: String?, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
-    var mainRequest: Request? { requests.last { $0.size.width > FilmstripView.thumbPixel } }
+    var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }
     var changed: (() -> Void)?
     var cancelled: Set<Int32> = []
     var stops = 0

@@ -75,7 +75,7 @@ private final class SystemPhotos: PhotoKitAccess {
 
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
-        manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFit,
+        manager.requestImage(for: asset, targetSize: size, contentMode: size == PHImageManagerMaximumSize ? .default : .aspectFit,
                              options: options, resultHandler: result)
     }
 
@@ -237,7 +237,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         operation.addExecutionBlock { [weak self, weak pending, access] in
             guard let pending, !pending.operation.isCancelled else { return }
             let operation = pending.operation
-            guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+            let validSize = size == PHImageManagerMaximumSize ||
+                (size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0)
+            guard validSize,
                   LibraryPermission(access.status) == .allowed, let asset = access.image(id: id) else {
                 deliver([.failure])
                 return
