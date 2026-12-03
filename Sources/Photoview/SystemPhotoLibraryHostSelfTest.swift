@@ -465,6 +465,18 @@ enum SystemPhotoLibraryHostSelfTest {
                     try expect(library.validateMenuItem(command), "active library disabled \(action)")
                 }
             }
+            let selectAll = #selector(NSText.selectAll(_:))
+            guard let command = item(in: mainMenu, action: selectAll),
+                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: photosWindow.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                    isARepeat: false, keyCode: 0),
+                  let strip = library.view.subviews.flatMap(\.subviews).compactMap({ $0 as? FilmstripView }).first
+            else { throw Failure("missing Select All fixture") }
+            try expect(NSApp.target(forAction: selectAll, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
+                       "Edit > Select All did not target the active library")
+            try expect(mainMenu.performKeyEquivalent(with: event) && strip.collectionView.selectionIndexPaths.count == 3,
+                       "Command-A did not select the current album")
+            try expect(viewer.stripPicked.isEmpty, "library Command-A changed the background folder selection")
             let field = NSTextField(string: "Selected field text")
             library.view.addSubview(field)
             field.selectText(nil)
@@ -473,6 +485,9 @@ enum SystemPhotoLibraryHostSelfTest {
             fieldEditor.setSelectedRange(selection)
             try expect(NSApp.target(forAction: #selector(NSText.copy(_:))) as? NSTextView === fieldEditor &&
                        fieldEditor.selectedRange() == selection, "standard Copy must reach the focused text selection")
+            try expect(NSApp.target(forAction: selectAll) as? NSTextView === fieldEditor && mainMenu.performKeyEquivalent(with: event)
+                       && fieldEditor.selectedRange().length == (field.stringValue as NSString).length,
+                       "Command-A in the field editor must select its text")
             field.removeFromSuperview()
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
             guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
@@ -653,6 +668,7 @@ enum SystemPhotoLibraryHostSelfTest {
         var stops = 0
 
         var authorizations = 0
+        func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
         func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
             authorizations += 1
             authorization = completion

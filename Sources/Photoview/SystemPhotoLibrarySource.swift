@@ -19,10 +19,20 @@ protocol LibraryAssets {
     var count: Int { get }
     func item(at index: Int) -> LibraryImageItem
     func index(of id: String) -> Int?
+    func positions(of ids: [String]) -> [Int: String]
+}
+
+extension LibraryAssets {
+    func positions(of ids: [String]) -> [Int: String] {
+        var positions: [Int: String] = [:]
+        for id in ids { if let i = index(of: id) { positions[i] = id } }
+        return positions
+    }
 }
 
 protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
+    func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -47,6 +57,7 @@ protocol PhotoKitAccess: AnyObject {
     func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
     func originalFilename(for asset: PHAsset) -> String?
     func image(id: String) -> PHAsset?
+    func images(ids: [String]) -> PHFetchResult<PHAsset>
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32
     func cancel(_ id: Int32)
@@ -108,7 +119,11 @@ private final class SystemPhotos: PhotoKitAccess {
     }
 
     func image(id: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: visibleImages()).firstObject
+        images(ids: [id]).firstObject
+    }
+
+    func images(ids: [String]) -> PHFetchResult<PHAsset> {
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: visibleImages())
     }
 
     func originalFilename(for asset: PHAsset) -> String? {
@@ -196,6 +211,22 @@ private struct PhotoSnapshot: LibraryAssets {
                                 modificationDate: asset.modificationDate)
     }
 
+    func positions(of ids: [String]) -> [Int: String] {
+        guard let result, !ids.isEmpty else { return [:] }
+        var positions: [Int: String] = [:]
+        if let sortIndex {
+            for id in ids { if let i = sortIndex.positions[id] { positions[oriented(i)] = id } }
+        } else {
+            let selected = access.images(ids: ids)
+            for i in 0..<selected.count {
+                let asset = selected.object(at: i)
+                let index = result.index(of: asset)
+                if index != NSNotFound { positions[oriented(index)] = asset.localIdentifier }
+            }
+        }
+        return positions
+    }
+
     func index(of id: String) -> Int? {
         if let sortIndex { return sortIndex.positions[id].map(oriented) }
         guard let result, let asset = access.image(id: id) else { return nil }
@@ -214,6 +245,13 @@ private extension LibraryPermission {
         @unknown default: self = .restricted
         }
     }
+}
+
+private func currentAsset(for item: LibraryImageItem, using access: PhotoKitAccess) -> PHAsset? {
+    guard LibraryPermission(access.status) == .allowed, let asset = access.image(id: item.id),
+          asset.localIdentifier == item.id, asset.modificationDate == item.modificationDate,
+          CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize else { return nil }
+    return asset
 }
 
 private final class LibraryChangeObserver: NSObject, PHPhotoLibraryChangeObserver {
@@ -258,6 +296,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     deinit { stop() }
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
+
+    func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
         let deliver: (PHAuthorizationStatus) -> Void = { [weak self, generation] status in
@@ -376,10 +416,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             let operation = pending.operation
             let validSize = size == PHImageManagerMaximumSize ||
                 (size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0)
-            guard validSize,
-                  LibraryPermission(access.status) == .allowed, let asset = access.image(id: item.id),
-                  asset.localIdentifier == item.id, asset.modificationDate == item.modificationDate,
-                  CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize else {
+            guard validSize, let asset = currentAsset(for: item, using: access) else {
                 deliver([.failure])
                 return
             }

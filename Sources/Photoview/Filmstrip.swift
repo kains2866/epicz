@@ -218,9 +218,9 @@ final class FilmstripCollectionView: NSCollectionView {
     override func mouseDragged(with event: NSEvent) {
         guard let down = downEvent, let i = downIndex else { return }
         let a = down.locationInWindow, b = event.locationInWindow
-        guard hypot(b.x - a.x, b.y - a.y) > 4, let urls = dragURLs?(i), !urls.isEmpty else { return }
-        downEvent = nil
-        deferredClick = false
+        guard hypot(b.x - a.x, b.y - a.y) > 4 else { return }
+        cancelPendingClick()
+        guard let urls = dragURLs?(i), !urls.isEmpty else { return }
         let origin = item(at: IndexPath(item: i, section: 0))?.view.frame ?? NSRect(origin: convert(a, from: nil), size: .zero)
         let items: [NSDraggingItem] = urls.enumerated().map { n, url in
             let d = NSDraggingItem(pasteboardWriter: url as NSURL)
@@ -235,8 +235,13 @@ final class FilmstripCollectionView: NSCollectionView {
 
     override func mouseUp(with event: NSEvent) {
         if deferredClick, let i = downIndex { onClick?(i, []) }
+        cancelPendingClick()
+    }
+
+    func cancelPendingClick() {
         deferredClick = false
         downEvent = nil
+        downIndex = nil
     }
 }
 
