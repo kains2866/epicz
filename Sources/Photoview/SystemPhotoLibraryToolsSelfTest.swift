@@ -63,6 +63,140 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
     }
 
+    private static func clipboardActions(image: CGImage, check: @escaping (Bool, String) -> Void) {
+        let source = FakeLibrary(), details = Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, details: details)
+        let window = NSWindow(contentViewController: viewer)
+        defer { viewer.stop(); window.orderOut(nil) }
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                checkClipboard(viewer, window: window, source: source, details: details, image: image, check: check)
+            }
+        } catch { check(false, "cannot activate the private copy fixture: \(error)") }
+    }
+
+    private static func checkClipboard(_ viewer: SystemPhotoLibraryViewController, window: NSWindow,
+                                       source: FakeLibrary, details: Details, image: CGImage,
+                                       check: @escaping (Bool, String) -> Void) {
+        let board = NSPasteboard.withUniqueName()
+        viewer.clipboard.pasteboard = board
+        defer { board.releaseGlobally() }
+        let initial = SortedAssets(ids: ["one", "two"])
+        let updated = SortedAssets(ids: initial.ids, revision: Date())
+        source.loads.last?.finish([], initial)
+        func info(_ name: String?) -> LibraryPhotoDetails {
+            LibraryPhotoDetails(filename: name, pixelSize: .zero, captureDate: nil, modificationDate: nil)
+        }
+        board.setString("keep", forType: .string)
+        let start = board.changeCount
+        viewer.copyFileNames(nil)
+        let staleName = details.info.last
+        let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
+        let oldMenu = strip?.collectionView.onContextMenu?(0)
+        let newMenu = strip?.collectionView.onContextMenu?(1)
+        let nameAction = #selector(viewer.copyFileNames(_:))
+        if let oldCommand = oldMenu?.items.first(where: { $0.action == nameAction }),
+           let newCommand = newMenu?.items.first(where: { $0.action == nameAction }) {
+            viewer.copyFileNames(oldCommand)
+            check(!viewer.validateMenuItem(oldCommand) && viewer.validateMenuItem(newCommand) && details.info.count == 1,
+                  "right-click selects its thumbnail and an old context command cannot copy a different asset")
+        } else { check(false, "filmstrip copy commands missing") }
+        staleName?.finish(info("wrong.png"))
+        viewer.copyFileNames(nil)
+        details.info.last?.finish(info(nil))
+        check(staleName?.item.id == "one" && details.cancelledInfo.contains(0) && board.changeCount == start,
+              "navigation and an absent resource name preserve the clipboard")
+        viewer.copyFileNames(nil)
+        details.info.last?.finish(info("original.heic"))
+        check(details.info.last?.item.id == "two" && board.string(forType: .string) == "original.heic", "copy original resource name")
+        viewer.copyFileNames(nil)
+        board.clearContents()
+        board.setString("newer copy", forType: .string)
+        details.info.last?.finish(info("late.heic"))
+        let newer = board.changeCount
+        let request = source.mainRequest
+        request?.finish(.image(image, final: false))
+        viewer.copy(nil)
+        check(board.string(forType: .string) == "newer copy" && board.changeCount == newer, "degraded pixels and delayed names cannot replace a newer copy")
+        request?.finish(.image(image, final: true))
+        viewer.copy(nil)
+        let pixels = board.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))
+        check(pixels?.pixelsWide == image.width && pixels?.pixelsHigh == image.height && board.string(forType: .fileURL) == nil,
+              "standard Copy writes current full-size pixels")
+        if TextRecognition.isAvailable {
+            var deliver: (([String]) -> Void)?
+            viewer.clipboard.recognize = { rendition, finish in
+                check(rendition === image, "OCR uses the final current rendition")
+                deliver = finish
+            }
+            let previousBinding = Shortcuts.combo(for: .copyText)
+            Shortcuts.set(KeyCombo(keyCode: 109, chars: ""), for: .copyText)
+            defer { Shortcuts.set(previousBinding, for: .copyText) }
+            let canvas = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? ZoomableImageView }.first
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, characters: "",
+                                             charactersIgnoringModifiers: "", isARepeat: false, keyCode: 109) {
+                canvas?.keyDown(with: event)
+            }
+            deliver?(["First line", "Second line"])
+            check(board.string(forType: .string) == "First line\nSecond line", "copy all recognized lines in order")
+            viewer.copyAllText(nil)
+            let pending = deliver, previous = board.changeCount
+            source.changed?()
+            viewer.copyImage(nil)
+            check(board.changeCount == previous, "pixels cannot be copied while Photos validates the selection")
+            pending?(["revision awaiting validation"])
+            check(board.changeCount == previous, "a Photos change invalidates delayed OCR before the new snapshot arrives")
+            source.loads.last?.finish([], updated)
+            pending?(["old revision"])
+            check(board.changeCount == previous, "OCR from a previous revision of the same asset is ignored")
+        }
+        if #available(macOS 14, *), let liveText = viewer.clipboard.liveText {
+            let sign = NSImage(size: NSSize(width: 500, height: 120), flipped: false) { bounds in
+                NSColor.white.setFill()
+                bounds.fill()
+                ("Library Fixture" as NSString).draw(at: NSPoint(x: 24, y: 26), withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 50), .foregroundColor: NSColor.black])
+                return true
+            }
+            if let signImage = sign.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                window.orderFront(nil)
+                source.mainRequest?.finish(.image(signImage, final: true))
+                let overlay = liveText.debugOverlay
+                let deadline = Date(timeIntervalSinceNow: 8)
+                while overlay.text.isEmpty && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+                if let word = overlay.text.range(of: "Fixture") { overlay.selectedRanges = [word] }
+                if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                                 windowNumber: window.windowNumber, context: nil, characters: "c",
+                                                 charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8) {
+                    // Verify routing before dispatch: an unexpected field editor would write to the system pasteboard.
+                    if NSApp.target(forAction: #selector(NSText.copy(_:))) as? SystemPhotoLibraryViewController === viewer {
+                        check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "Command-C dispatches from the Edit menu")
+                    } else { check(false, "Command-C does not target the active library") }
+                }
+                check(board.string(forType: .string) == "Fixture", "standard Copy prefers the selected Live Text substring")
+                viewer.copyImage(nil)
+                check(board.data(forType: .tiff) != nil && overlay.selectedText == "Fixture", "explicit image copy preserves the text selection")
+                if let selectionView = liveText.selectionView {
+                    check(window.makeFirstResponder(selectionView), "focus VisionKit’s native text responder")
+                    source.changed?()
+                    check(window.firstResponder !== selectionView && !liveText.debugVisible,
+                          "a refresh suspends native selection copy until Photos validates the asset")
+                    check(NSApp.target(forAction: #selector(NSText.copy(_:))) as? NSView !== selectionView,
+                          "native text responder cannot bypass suspended copy commands")
+                    source.loads.last?.finish([], updated)
+                    check(liveText.debugVisible && overlay.selectedText == "Fixture",
+                          "validating the same revision restores the text selection")
+                } else { check(false, "missing native text selection responder") }
+            } else { check(false, "could not render synthetic Live Text sign") }
+        }
+        viewer.copyFileNames(nil)
+        let closing = details.info.last, previous = board.changeCount
+        viewer.stop()
+        closing?.finish(info("closed.heic"))
+        check(board.changeCount == previous, "closing the library drops pending copy")
+    }
+
     private static func nativeShareLifecycle(in directory: URL, check: (Bool, String) -> Void) throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 160), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -128,6 +262,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         guard let image = CGContext(data: nil, width: 24, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
         else { return 1 }
+        clipboardActions(image: image, check: check)
         let source = FakeLibrary(), details = Details(), editor = Editor(image: image)
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editor, details: details)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .resizable],
@@ -183,6 +318,12 @@ enum SystemPhotoLibraryToolsSelfTest {
         source.loads.last?.finish([], shifted)
         source.mainRequest?.finish(.image(image, final: true))
         root.layoutSubtreeIfNeeded()
+
+        let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:)),
+                           #selector(ViewerViewController.copyImage(_:)), #selector(ViewerViewController.copyAllText(_:))]
+        for action in copyActions {
+            check(viewer.responds(to: action), "library viewer handles \(NSStringFromSelector(action))")
+        }
 
         let keys = ["menu.sort", "menu.info", "menu.pin", "menu.share"]
         let controls = keys.compactMap { control(NSButton.self, $0, in: root) }
