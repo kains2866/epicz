@@ -99,6 +99,18 @@ protocol LibraryDetailsProviding: Sendable {
     /// Successful completion transfers a file inside its own temporary directory to the caller.
     func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void
     nonisolated func validateCurrent(_ item: LibraryImageItem) throws
+    /// Stages a local-only copy of the current rendition for focus-box parsing, or nil when
+    /// the coordinates cannot map onto the displayed rendition or the data is not local.
+    /// A successful result transfers a file inside its own temporary directory to the caller.
+    func prepareFocusFile(item: LibraryImageItem, completion: @escaping (URL?) -> Void) -> () -> Void
+}
+
+extension LibraryDetailsProviding {
+    /// Providers without focus support draw nothing instead of guessing coordinates.
+    func prepareFocusFile(item: LibraryImageItem, completion: @escaping (URL?) -> Void) -> () -> Void {
+        completion(nil)
+        return {}
+    }
 }
 
 typealias DetailsImageHandler = @Sendable (Data?, String?, CGImagePropertyOrientation, [AnyHashable: Any]?) -> Void
@@ -427,5 +439,35 @@ final class SystemPhotoLibraryDetails: LibraryDetailsProviding {
             }
         }
         return { @Sendable in task.cancel() }
+    }
+
+    func prepareFocusFile(item: LibraryImageItem, completion: @escaping (URL?) -> Void) -> () -> Void {
+        let task = Task { [access, temporaryDirectory] in
+            let url = try? await access.focusFile(item: item, root: temporaryDirectory)
+            completion(Task.isCancelled ? nil : url)
+        }
+        return { @Sendable in task.cancel() }
+    }
+}
+
+extension LibraryDetailsAccess {
+    /// Only unedited assets have a known mapping between the recorded focus coordinates and
+    /// the displayed rendition. The copy is staged from local data only; nothing downloads.
+    func focusFile(item: LibraryImageItem, root: URL) async throws -> URL? {
+        var asset = try current(item)
+        guard LibraryAssetFields.hasKnownFocusMapping(for: asset) else { return nil }
+        let data = await localImageData(asset, access: self)
+        asset = try current(item)
+        guard let data, asset.modificationDate == item.modificationDate else { return nil }
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let url = directory.appendingPathComponent("FocusSource")
+        do { try data.write(to: url) }
+        catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        return url
     }
 }

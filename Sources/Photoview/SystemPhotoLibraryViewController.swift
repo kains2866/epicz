@@ -18,6 +18,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var cancelDetails: (() -> Void)?
     private var translationJob: CaptionTranslation.Job?
     private var translationKey: CaptionTranslation.Key?
+    private var focusGeneration = 0
+    private var cancelFocusFile: (() -> Void)?
+    private var focusFile: URL?
     var exportDirectory: URL?
     private(set) var photoExport: LibraryPhotoExport?
     private var exportMessage: String?
@@ -309,7 +312,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         addCopyCommands(to: menu, for: item)
         for (command, selector) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
                                     (.clipping, #selector(toggleClipping(_:))),
-                                    (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
+                                    (.focusPeaking, #selector(toggleFocusPeaking(_:))),
+                                    (.afPoint, #selector(toggleAFPoint(_:)))] {
             menu.addItem(withTitle: command.title, action: selector, keyEquivalent: "").target = self
         }
         return menu
@@ -323,10 +327,60 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         refreshInspection()
     }
 
-    private func refreshInspection() {
+    private func refreshInspection(notifyMissingFocus: Bool = false) {
         let image = canInspect ? canvas.inspectedImage : nil
         inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
         inspect.refresh(on: canvas, image: image, canApply: { [weak self] in self?.hasAccess() == true })
+        refreshFocusOverlay(notifyMissing: notifyMissingFocus)
+    }
+
+    /// Focus boxes come from a staged local copy of the rendition. Photos without a known
+    /// coordinate mapping (edited versions, cloud-only files) draw nothing.
+    private func refreshFocusOverlay(notifyMissing: Bool = false) {
+        focusGeneration += 1
+        let generation = focusGeneration
+        cancelFocusFile?()
+        cancelFocusFile = nil
+        removeFocusFile()
+        canvas.setAFBoxes([])
+        guard inspect.showAF, canInspect, let item = selected, hasAccess() else { return }
+        cancelFocusFile = details.prepareFocusFile(item: item) { [weak self] url in
+            guard let self, self.focusGeneration == generation, self.selected == item,
+                  self.editor == nil, self.hasAccess(), self.inspect.showAF else {
+                if let url { Self.removeTemporaryDirectory(url) }
+                return
+            }
+            self.cancelFocusFile = nil
+            self.removeFocusFile()
+            self.focusFile = url
+            guard url != nil else {
+                // No mapping and no local copy: say so instead of drawing nothing silently.
+                if notifyMissing, self.photoExport == nil { self.showExportMessage(L10n.t("inspect.afNone", "这张照片没有记录对焦框")) }
+                return
+            }
+            self.inspect.refresh(on: self.canvas, image: self.canvas.inspectedImage, afURL: url,
+                                 canApply: { [weak self] in self?.hasAccess() == true }) {
+                if notifyMissing, self.photoExport == nil {
+                    self.showExportMessage($0.isEmpty ? L10n.t("inspect.afNone", "这张照片没有记录对焦框")
+                                                      : L10n.t("inspect.afOn", "已显示相机对焦框"))
+                }
+            }
+        }
+    }
+
+    private func removeFocusFile() {
+        if let url = focusFile { Self.removeTemporaryDirectory(url) }
+        focusFile = nil
+    }
+
+    private static func removeTemporaryDirectory(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    @objc func toggleAFPoint(_ sender: Any?) {
+        guard canInspect, hasAccess(), view.window != nil else { return }
+        inspect.showAF.toggle()
+        refreshInspection(notifyMissingFocus: inspect.showAF)
     }
 
     private func toggleInspection(_ flag: ReferenceWritableKeyPath<ViewerInspectState, Bool>) {
@@ -425,6 +479,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(toggleHistogram(_:)): menuItem.state = inspect.showHistogram ? .on : .off
         case #selector(toggleClipping(_:)): menuItem.state = inspect.showClipping ? .on : .off
         case #selector(toggleFocusPeaking(_:)): menuItem.state = inspect.showPeaking ? .on : .off
+        case #selector(toggleAFPoint(_:)): menuItem.state = inspect.showAF ? .on : .off
         default: return selected != nil && editor == nil
         }
         return canInspect && source.permission == .allowed
@@ -872,6 +927,11 @@ extension SystemPhotoLibraryViewController {
         clipboard.reset()
         clearDetails()
         cancelSharing()
+        focusGeneration += 1
+        cancelFocusFile?()
+        cancelFocusFile = nil
+        removeFocusFile()
+        canvas.setAFBoxes([])
     }
 
     private func cancelSharing() {

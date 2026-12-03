@@ -73,7 +73,8 @@ enum SystemPhotoLibrarySelfTest {
         let thumbnailMenu = strip.collectionView.onContextMenu?(20)
         let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
                        #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.toggleLUTPanel(_:)),
-                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:))]
+                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)),
+                       #selector(viewer.toggleAFPoint(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
         check(strip.collectionView.dragURLs == nil && [thumbnailMenu, canvas.menu].allSatisfy { menu in
             guard let items = menu?.items else { return false }

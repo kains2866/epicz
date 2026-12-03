@@ -11,6 +11,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     var revision: Date?
     var added: Date?
     var size: Int?
+    var edited = false
     override var localIdentifier: String { "synthetic" }
     override var isHidden: Bool { hiddenInLibrary }
     override var mediaType: PHAssetMediaType { .image }
@@ -19,6 +20,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     override var pixelWidth: Int { 80 }
     override var pixelHeight: Int { 40 }
     override var location: CLLocation? { CLLocation(latitude: 12.3, longitude: 45.6) }
+    override var hasAdjustments: Bool { edited }
 }
 
 private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
@@ -218,6 +220,41 @@ private struct DetailsTests {
         precondition(fake.requests == 0, "image metadata never downloads")
         precondition(LibraryDetailsText.translatableTexts(for: withoutData!).isEmpty,
                      "photos without text offer nothing to translate")
+
+        // Camera focus boxes are staged from local data only, and only while the recorded
+        // coordinates still map onto the displayed rendition (unedited assets).
+        func focusFile() async -> URL? {
+            await withCheckedContinuation { done in
+                _ = provider.prepareFocusFile(item: item) { done.resume(returning: $0) }
+            }
+        }
+        let focusBaseline = fake.localRequests
+        fake.asset.edited = true
+        let editedFocus = await focusFile()
+        precondition(editedFocus == nil, "edited renditions have no known focus coordinate mapping")
+        precondition(fake.requests == 0 && fake.localRequests == focusBaseline,
+                     "no mapping means no rendition request")
+        fake.asset.edited = false
+        let withoutLocal = await focusFile()
+        precondition(withoutLocal == nil && fake.localRequests == focusBaseline + 1,
+                     "cloud-only assets cannot stage a focus source")
+        let revisionFocus = await { () async -> URL? in
+            fake.onFetch = { [weak fake] in fake?.asset.revision = Date() }
+            defer { fake.onFetch = nil; fake.asset.revision = nil }
+            return await focusFile()
+        }()
+        precondition(revisionFocus == nil, "a revision found while staging discards the focus source")
+        fake.localReply = (photoData(type: .jpeg, orientation: 1), UTType.jpeg.identifier, .up, nil)
+        let localBefore = fake.localRequests
+        let focus = await focusFile()
+        precondition(fake.requests == 0 && fake.localRequests == localBefore + 1,
+                     "focus staging is a single local-only request")
+        let focusBytes = photoData(type: .jpeg, orientation: 1)
+        precondition(focus != nil && (try? Data(contentsOf: focus!)) == focusBytes, "focus source carries the local bytes")
+        precondition(focus!.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
+                         == root.standardizedFileURL.path, "focus sources stay in the provider's temporary directory")
+        try FileManager.default.removeItem(at: focus!.deletingLastPathComponent())
+        fake.localReply = nil
 
         func checkFilename(_ names: [(PHAssetResourceType, String?)], _ expected: String) async throws {
             fake.names = names
