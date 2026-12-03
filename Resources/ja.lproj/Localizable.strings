@@ -942,6 +942,7 @@ Return  表示中の画像を名称変更
 "exif.dpi" = "解像度";
 "exif.redEye" = "赤目軽減";
 "exif.fileName" = "名前";
+"exif.originalSize" = "元画像のサイズ";
 "exif.fileSize" = "サイズ";
 "exif.created" = "作成日";
 "exif.modified" = "変更日";

@@ -1,6 +1,7 @@
 // From the repository root:
 // swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/SystemPhotoLibrary{Source,Details}.swift scripts/test_system_photo_library_details.swift -o /tmp/epicz-details-test && /tmp/epicz-details-test
 import AppKit
+import CoreLocation
 import ImageIO
 @preconcurrency import Photos
 import UniformTypeIdentifiers
@@ -8,6 +9,8 @@ import UniformTypeIdentifiers
 private final class Asset: PHAsset, @unchecked Sendable {
     var hiddenInLibrary = false
     var revision: Date?
+    var added: Date?
+    var size: Int?
     override var localIdentifier: String { "synthetic" }
     override var isHidden: Bool { hiddenInLibrary }
     override var mediaType: PHAssetMediaType { .image }
@@ -15,6 +18,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     override var modificationDate: Date? { revision }
     override var pixelWidth: Int { 80 }
     override var pixelHeight: Int { 40 }
+    override var location: CLLocation? { CLLocation(latitude: 12.3, longitude: 45.6) }
 }
 
 private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
@@ -25,6 +29,10 @@ private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
                                                    (.photo, "camera.heic")]
     var afterResources: (@Sendable () -> Void)?
     var onFetch: (@Sendable () -> Void)?
+    var additionDate: Date?
+    var bytes: Int?
+    @MainActor var localReply: (Data?, String?, CGImagePropertyOrientation, [AnyHashable: Any]?)?
+    @MainActor var localRequests = 0
     func fetch(_ id: String) -> PHAsset? {
         precondition(!Thread.isMainThread)
         onFetch?()
@@ -35,14 +43,22 @@ private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
         afterResources?()
         return LibraryPhotoFilename.original(in: names)
     }
+    func addedDate(for asset: PHAsset) -> Date? { additionDate }
+    func resourceSize(for asset: PHAsset) -> Int64? { bytes.map { Int64($0) } }
     @MainActor var response: DetailsImageHandler?
     @MainActor var requests = 0
     @MainActor var cancelled: [PHImageRequestID] = []
     @MainActor func request(_ asset: PHAsset, options: PHImageRequestOptions,
                             result: @escaping DetailsImageHandler) -> PHImageRequestID {
-        precondition(asset === self.asset && options.version == .current && options.isNetworkAccessAllowed && !options.isSynchronous)
-        response = result
-        requests += 1
+        precondition(asset === self.asset && options.version == .current && !options.isSynchronous)
+        if options.isNetworkAccessAllowed {
+            response = result
+            requests += 1
+        } else {
+            localRequests += 1
+            let reply = localReply
+            result(reply?.0, reply?.1, reply?.2 ?? .up, reply?.3)
+        }
         return 11
     }
     @MainActor func cancel(_ id: PHImageRequestID) { cancelled.append(id) }
@@ -60,6 +76,34 @@ private func photoData(type: UTType, orientation: UInt32) -> Data {
                                       kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Fixture camera"],
                                       kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.3, kCGImagePropertyGPSLatitudeRef: "N",
                                                                       kCGImagePropertyGPSLongitude: 45.6, kCGImagePropertyGPSLongitudeRef: "E"]]
+    CGImageDestinationAddImage(dest, bitmap.makeImage()!, properties as CFDictionary)
+    precondition(CGImageDestinationFinalize(dest))
+    return data as Data
+}
+
+/// Local fixture that carries camera EXIF plus IPTC title, caption and keywords.
+private func describedData(caption: String?) -> Data {
+    let bitmap = CGContext(data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let data = NSMutableData()
+    let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+    var tiff: [String: Any] = [kCGImagePropertyTIFFMake as String: "Fixture camera",
+                               kCGImagePropertyTIFFModel as String: "FX-1"]
+    var exif: [String: Any] = [kCGImagePropertyExifLensModel as String: "35mm f/1.4",
+                               kCGImagePropertyExifExposureTime as String: 0.004,
+                               kCGImagePropertyExifFNumber as String: 1.8,
+                               kCGImagePropertyExifISOSpeedRatings as String: [64],
+                               kCGImagePropertyExifFocalLength as String: 35.0]
+    var iptc: [String: Any] = [kCGImagePropertyIPTCHeadline as String: "Morning harbor",
+                               kCGImagePropertyIPTCKeywords as String: ["sea", "dawn"]]
+    if let caption { iptc[kCGImagePropertyIPTCCaptionAbstract as String] = caption }
+    if caption == nil { tiff[kCGImagePropertyTIFFImageDescription as String] = "OLYMPUS DIGITAL CAMERA" }
+    _ = exif
+    let properties: [CFString: Any] = [kCGImagePropertyOrientation: 1,
+                                       kCGImagePropertyTIFFDictionary: tiff,
+                                       kCGImagePropertyExifDictionary: exif,
+                                       kCGImagePropertyIPTCDictionary: iptc]
     CGImageDestinationAddImage(dest, bitmap.makeImage()!, properties as CFDictionary)
     precondition(CGImageDestinationFinalize(dest))
     return data as Data
@@ -116,6 +160,58 @@ private struct DetailsTests {
         }
         precondition(datedDetails?.modificationDate == revision && fake.requests == 0)
         fake.asset.revision = nil
+
+        // Added date, resource size and location come from the asset; nothing reads pixels.
+        fake.additionDate = Date(timeIntervalSinceReferenceDate: 789)
+        fake.bytes = 1_234_567
+        let enriched = await details()
+        precondition(enriched?.addedDate == fake.additionDate, "library addition date shown when the system provides one")
+        precondition(enriched?.resourceSize == 1_234_567, "photo resource size shown when the system provides one")
+        precondition(abs((enriched?.location?.latitude ?? 0) - 12.3) < 0.001
+                         && abs((enriched?.location?.longitude ?? 0) - 45.6) < 0.001, "asset location is surfaced")
+        precondition(fake.requests == 0, "asset fields never download")
+        let enrichedLines = LibraryDetailsText.lines(for: enriched!)
+        precondition(enrichedLines.contains(where: { $0.contains(L10n.t("sort.added", "添加时间")) }),
+                     "the addition date line is labeled separately from capture and modification")
+        precondition(enrichedLines.contains(where: { $0.contains(L10n.t("exif.originalSize", "原图大小")) }),
+                     "the resource size line says which resource it describes")
+        precondition(enrichedLines.contains(where: { $0.contains(L10n.t("exif.location", "位置")) }), "location shown")
+        fake.additionDate = nil
+        fake.bytes = nil
+        let stripped = await details()
+        precondition(stripped?.addedDate == nil && stripped?.resourceSize == nil,
+                     "fields the running system cannot provide stay empty")
+        precondition(!LibraryDetailsText.lines(for: stripped!).contains(where: { $0.contains(L10n.t("sort.added", "添加时间")) }),
+                     "older systems omit the addition date line entirely")
+
+        // EXIF and IPTC are read only from locally available data; nothing downloads.
+        let localRequestsBefore = fake.localRequests
+        fake.localReply = (describedData(caption: "Harbor sunrise"), UTType.jpeg.identifier, .up, nil)
+        let described = await details()
+        precondition(fake.requests == 0 && fake.localRequests == localRequestsBefore + 1,
+                     "image metadata comes from a local-only request")
+        precondition(described?.camera == "Fixture camera FX-1", "camera parsed from local EXIF, got \(described?.camera as Any)")
+        precondition(described?.lens == "35mm f/1.4", "lens parsed from local EXIF")
+        precondition(described?.shootingParams?.contains("ƒ/1.8") == true, "shooting parameters parsed from local EXIF")
+        precondition(described?.title == "Morning harbor", "IPTC headline becomes the title")
+        precondition(described?.caption == "Harbor sunrise" && described?.captionIsBoilerplate == false, "IPTC caption shown")
+        precondition(described?.keywords == ["sea", "dawn"], "IPTC keywords shown")
+        let describedLines = LibraryDetailsText.lines(for: described!)
+        for needle in ["Harbor sunrise", "sea, dawn", "Morning harbor"] {
+            precondition(describedLines.contains(where: { $0.contains(needle) }), "details text shows \(needle)")
+        }
+        fake.localReply = (describedData(caption: nil), UTType.jpeg.identifier, .up, nil)
+        let boiler = await details()
+        precondition(boiler?.caption == "OLYMPUS DIGITAL CAMERA" && boiler?.captionIsBoilerplate == true,
+                     "camera placeholder captions are marked as boilerplate")
+        precondition(!LibraryDetailsText.lines(for: boiler!).contains(where: { $0.contains("OLYMPUS") }),
+                     "camera placeholder captions stay out of the details label")
+        fake.localReply = nil
+        let withoutData = await details()
+        precondition(withoutData?.camera == nil && withoutData?.caption == nil && withoutData?.keywords == nil,
+                     "no local data means no image metadata and no download")
+        precondition(fake.requests == 0, "image metadata never downloads")
+
         func checkFilename(_ names: [(PHAssetResourceType, String?)], _ expected: String) async throws {
             fake.names = names
             precondition(LibraryPhotoFilename.original(in: names) == expected, "incorrect resource filename for sorting")

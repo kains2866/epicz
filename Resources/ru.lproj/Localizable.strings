@@ -942,6 +942,7 @@ Return  Переименовать текущее изображение
 "exif.dpi" = "Разрешение";
 "exif.redEye" = "Подавление красных глаз";
 "exif.fileName" = "Имя";
+"exif.originalSize" = "Размер исходного фото";
 "exif.fileSize" = "Размер";
 "exif.created" = "Создан";
 "exif.modified" = "Изменён";

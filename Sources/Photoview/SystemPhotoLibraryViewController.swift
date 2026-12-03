@@ -815,16 +815,7 @@ extension SystemPhotoLibraryViewController {
                 self.detailsLabel.stringValue = L10n.t("photoLibrary.failure", "无法载入此照片。")
                 return
             }
-            var lines: [String] = []
-            if let name = details.filename, !name.isEmpty {
-                lines.append(L10n.t("exif.fileName", "名称") + "  " + name)
-            }
-            lines.append(L10n.t("exif.size", "尺寸") + "  " + "\(Int(details.pixelSize.width)) × \(Int(details.pixelSize.height))")
-            for (title, date) in [(L10n.t("exif.date", "拍摄时间"), details.captureDate),
-                                  (L10n.t("sort.modified", "修改时间"), details.modificationDate)] {
-                if let date { lines.append(title + "  " + date.formatted(date: .abbreviated, time: .shortened)) }
-            }
-            self.detailsLabel.stringValue = lines.joined(separator: "\n")
+            self.detailsLabel.stringValue = LibraryDetailsText.lines(for: details).joined(separator: "\n")
         }
         if detailsGeneration == generation { cancelDetails = cancel }
     }

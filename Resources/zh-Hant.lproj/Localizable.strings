@@ -947,6 +947,7 @@ Return  重新命名目前圖片
 "exif.dpi" = "解析度";
 "exif.redEye" = "防紅眼";
 "exif.fileName" = "名稱";
+"exif.originalSize" = "原圖大小";
 "exif.fileSize" = "大小";
 "exif.created" = "製作時間";
 "exif.modified" = "修改時間";

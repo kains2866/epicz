@@ -942,6 +942,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "exif.dpi" = "Độ phân giải";
 "exif.redEye" = "Giảm mắt đỏ";
 "exif.fileName" = "Tên";
+"exif.originalSize" = "Kích thước ảnh gốc";
 "exif.fileSize" = "Kích thước";
 "exif.created" = "Ngày tạo";
 "exif.modified" = "Ngày sửa";

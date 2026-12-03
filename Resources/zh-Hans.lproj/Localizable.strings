@@ -959,6 +959,7 @@ Esc  先关掉右上角的照片信息
 "exif.dpi" = "分辨率";
 "exif.redEye" = "防红眼";
 "exif.fileName" = "名称";
+"exif.originalSize" = "原图大小";
 "exif.fileSize" = "大小";
 "exif.created" = "创建时间";
 "exif.modified" = "修改时间";

@@ -942,6 +942,7 @@ Trascina una cartella o un'immagine per aprire";
 "exif.dpi" = "Risoluzione";
 "exif.redEye" = "Riduzione occhi rossi";
 "exif.fileName" = "Nome";
+"exif.originalSize" = "Dimensione della foto originale";
 "exif.fileSize" = "Dimensione";
 "exif.created" = "Creazione";
 "exif.modified" = "Modifica";
