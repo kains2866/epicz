@@ -1580,6 +1580,8 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.notEditable" = "Cette photo ne peut pas être modifiée.";
 "photoLibrary.edit.livePhotoUnsupported" = "Les Live Photos peuvent uniquement être consultées ici.";
 "photoLibrary.edit.invalidInput" = "La photo en pleine résolution est indisponible pour la retouche.";
+"photoLibrary.edit.save" = "Enregistrer dans Photos";
+"photoLibrary.edit.exportDraft" = "Exporter une copie du brouillon…";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";

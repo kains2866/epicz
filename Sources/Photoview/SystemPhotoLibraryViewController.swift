@@ -202,8 +202,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func beginEdit() {
-        guard editor == nil, let selected, hasAccess() else { return }
-        let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
+        guard editor == nil, !validatingSelection, let selected, view.window?.attachedSheet == nil, hasAccess() else { return }
+        let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details)
+        draft.exportDirectory = exportDirectory
         editor = draft
         lutPanel?.close()
         showsInfo = false
@@ -392,9 +393,26 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func closePhotosOrWindow(_ sender: Any?) { if !protectsEditDraft { onClose?() } }
 
+    @objc func rotateCW(_ sender: Any?) { if editCommandsAvailable { editor?.turnRight() } }
+    @objc func rotateCCW(_ sender: Any?) { if editCommandsAvailable { editor?.turnLeft() } }
+    @objc func straighten(_ sender: Any?) { if editCommandsAvailable { editor?.beginCrop() } }
+    @objc func saveRotation(_ sender: Any?) { if editCommandsAvailable { editor?.saveEdit() } }
+    @objc func exportDraftCopy(_ sender: Any?) { if editCommandsAvailable { editor?.exportDraftCopy() } }
+
+    private var editCommandsAvailable: Bool {
+        guard !stopped, source.permission == .allowed, let window = view.window else { return false }
+        return window === NSApp.keyWindow && window.attachedSheet == nil
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let available = libraryToolsAvailable
         switch menuItem.action {
+        case #selector(rotateCW(_:)), #selector(rotateCCW(_:)):
+            return editCommandsAvailable && editor?.canAdjust == true
+        case #selector(straighten(_:)):
+            return editCommandsAvailable && editor?.canStartCrop == true
+        case #selector(saveRotation(_:)), #selector(exportDraftCopy(_:)):
+            return editCommandsAvailable && editor?.canSubmitDraft == true
         case #selector(setSortKey(_:)):
             let key = sortKey(tag: menuItem.tag)
             menuItem.state = key == sort.key ? .on : .off
@@ -480,6 +498,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
             self.showNameSortProgress(false)
             if let id = self.albumID, !available.contains(where: { $0.id == id }) {
+                if let draft = self.editor, !draft.canContinue(with: nil) { self.dismissEdit() }
                 self.albumID = nil
                 self.populateMenu(available)
                 self.clearSnapshot(rememberSelection: true)

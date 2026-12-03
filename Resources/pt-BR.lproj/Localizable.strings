@@ -1580,6 +1580,8 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.notEditable" = "Esta foto não pode ser editada.";
 "photoLibrary.edit.livePhotoUnsupported" = "Aqui só é possível visualizar Live Photos.";
 "photoLibrary.edit.invalidInput" = "A foto em resolução máxima não está disponível para edição.";
+"photoLibrary.edit.save" = "Salvar no Fotos";
+"photoLibrary.edit.exportDraft" = "Exportar cópia do rascunho…";
 "photoLibrary.edit.encoding" = "Não foi possível salvar a imagem editada.";
 "photoLibrary.sortOrder" = "Ordem do Fotos";
 "photoLibrary.reverseOrder" = "Inverter ordem";

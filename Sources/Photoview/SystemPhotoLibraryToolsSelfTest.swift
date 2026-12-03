@@ -449,7 +449,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(!viewer.validateMenuItem(shareMenu), "unsaved draft disables Share")
             _ = NSApp.sendAction(shareAction, to: viewer, from: shareMenu)
             check(details.shares.count == beforeSave, "direct share action cannot export an unsaved draft")
-            press("exp.preset.saveName")
+            press("photoLibrary.edit.save")
             guard let saved = editor.finishSave else { check(false, "edit must reach explicit save"); return failures }
             saved(.success(()))
             let version = Date(timeIntervalSinceReferenceDate: 3000)

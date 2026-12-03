@@ -387,8 +387,8 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let folderViewer = folder.contentViewController as? ViewerViewController,
               let foreground = library.window else { throw Failure("missing test window") }
         let original = try Data(contentsOf: file)
-        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.rotateCW(_:)),
-                       #selector(ViewerViewController.setRatingMenu(_:)), #selector(ViewerViewController.renameCurrent(_:))]
+        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.setRatingMenu(_:)),
+                       #selector(ViewerViewController.renameCurrent(_:))]
         guard let folderWindow = folder.window, let delegate = NSApp.delegate as? AppDelegate else {
             throw Failure("missing application delegate or folder window")
         }

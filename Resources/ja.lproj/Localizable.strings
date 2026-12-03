@@ -1580,6 +1580,8 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.notEditable" = "この写真は編集できません。";
 "photoLibrary.edit.livePhotoUnsupported" = "ここでは Live Photos は表示のみ可能です。";
 "photoLibrary.edit.invalidInput" = "編集に必要なフル解像度の写真を取得できません。";
+"photoLibrary.edit.save" = "写真に保存";
+"photoLibrary.edit.exportDraft" = "下書きのコピーを書き出す…";
 "photoLibrary.edit.encoding" = "編集した画像を保存できませんでした。";
 "photoLibrary.sortOrder" = "「写真」の並び順";
 "photoLibrary.reverseOrder" = "逆順にする";

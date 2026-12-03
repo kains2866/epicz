@@ -72,6 +72,30 @@ enum ExportEffect {
 }
 
 enum ImageExporter {
+    /// Cancellation and the decision to publish are ordered before the final rename.
+    final class Publication: @unchecked Sendable {
+        private enum State { case pending, cancelled, publishing }
+        private let lock = NSLock()
+        private var state = State.pending
+
+        var isCancelled: Bool { lock.withLock { state == .cancelled } }
+
+        func cancel() -> Bool {
+            lock.withLock {
+                guard state != .publishing else { return false }
+                state = .cancelled
+                return true
+            }
+        }
+
+        fileprivate func begin() throws {
+            try lock.withLock {
+                guard state == .pending else { throw CancellationError() }
+                state = .publishing
+            }
+        }
+    }
+
     enum DestinationError: LocalizedError {
         case originalPhoto
         case directoryChanged
@@ -195,7 +219,8 @@ enum ImageExporter {
 
     private static func publish(_ data: Data, tags: [String], to url: URL, directory: Int32,
                                 directoryIdentity: stat, source: stat, expectedEntry: stat?,
-                                validateBeforePublishing: () throws -> Void, cancelled: () -> Bool) throws {
+                                validateBeforePublishing: () throws -> Void, publication: Publication?,
+                                cancelled: () -> Bool) throws {
         let temporary = ".epicz-export-\(UUID().uuidString)"
         guard mkdirat(directory, temporary, 0o700) == 0 else { throw posixError(at: url) }
         defer { unlinkat(directory, temporary, AT_REMOVEDIR) }
@@ -233,10 +258,12 @@ enum ImageExporter {
             }
             try checkDestinationACL(url, directory: directory, expected: expectedEntry)
             guard !cancelled() else { throw CancellationError() }
+            try publication?.begin()
             guard renameat(staging, stagedName, directory, url.lastPathComponent) == 0 else { throw posixError(at: url) }
             return
         }
         guard current == nil else { throw posixError(at: url, code: EEXIST) }
+        try publication?.begin()
         guard renameatx_np(staging, stagedName, directory, url.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             if code == EEXIST { _ = try destinationEntry(url, directory: directory, source: source) }
@@ -271,7 +298,7 @@ enum ImageExporter {
                            tags: [String] = [], onLUTError: ((Error) -> Void)? = nil,
                            onWriteError: ((Error) -> Void)? = nil, cancelled: () -> Bool = { false },
                            confirmed: ConfirmedDestination? = nil, validateBeforePublishing: () throws -> Void = {},
-                           render: (CGImage) -> CGImage?) -> Outcome? {
+                           publication: Publication? = nil, render: (CGImage) -> CGImage?) -> Outcome? {
         do {
             guard !cancelled() else { return nil }
             try checkPhotosPackage(url)
@@ -304,7 +331,7 @@ enum ImageExporter {
                       !cancelled() else { return nil }
                 try publish(out.data, tags: tags, to: url, directory: directory, directoryIdentity: directoryIdentity,
                             source: sourceIdentity, expectedEntry: expectedEntry, validateBeforePublishing: validateBeforePublishing,
-                            cancelled: cancelled)
+                            publication: publication, cancelled: cancelled)
                 return out
             }
         } catch is CancellationError {

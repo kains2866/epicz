@@ -30,6 +30,11 @@ private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
         onFetch?()
         return visible && id == asset.localIdentifier ? asset : nil
     }
+    var isAlbumMember = true
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
+        precondition(!Thread.isMainThread && asset === self.asset && id == "fixture-album")
+        return isAlbumMember
+    }
     func originalFilename(for asset: PHAsset) -> String? {
         precondition(!Thread.isMainThread)
         afterResources?()
@@ -74,6 +79,17 @@ private struct DetailsTests {
         let fake = FakePhotos()
         let provider: LibraryDetailsProviding = SystemPhotoLibraryDetails(access: fake, temporaryDirectory: root)
         let item = LibraryImageItem(id: "synthetic", pixelSize: CGSize(width: 80, height: 40), modificationDate: nil)
+        try await Task.detached {
+            try provider.validateCurrent(item, albumID: "fixture-album")
+            fake.isAlbumMember = false
+            do {
+                try provider.validateCurrent(item, albumID: "fixture-album")
+                preconditionFailure("missing album membership validated")
+            } catch let error as CocoaError {
+                precondition(error.code == .fileNoSuchFile)
+            }
+            try provider.validateCurrent(item, albumID: nil)
+        }.value
         func details() async -> LibraryPhotoDetails? {
             await withCheckedContinuation { done in
                 _ = provider.details(item: item) { value in done.resume(returning: value) }

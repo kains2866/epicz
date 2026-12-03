@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// is supplied independently because a Photos rendition lives in a private temporary directory.
 @MainActor
 final class SinglePhotoExportPanel {
-    enum Mode { case export, resize, watermark, border, presets }
+    enum Mode { case export, resize, watermark, border, presets, draft }
 
     struct Choice {
         let destination: URL
@@ -41,13 +41,24 @@ final class SinglePhotoExportPanel {
         accessory = ExportAccessory(formats: formats.map(\.name), formatIndex: defaults.integer(forKey: "export.format"),
                                     quality: defaults.object(forKey: "export.quality") as? Double ?? 85,
                                     initialLUT: initialLUT) { [weak self] in self?.update() }
-        panel.title = mode == .resize ? L10n.t("exp.resizeTitle", "调整尺寸") : L10n.t("exp.title", "导出压缩图片")
+        let suffix: String
+        switch mode {
+        case .resize:
+            panel.title = L10n.t("exp.resizeTitle", "调整尺寸")
+            suffix = "-resized.jpg"
+        case .draft:
+            panel.title = L10n.t("photoLibrary.edit.exportDraft", "导出草稿副本…")
+            suffix = "-draft.jpg"
+        default:
+            panel.title = L10n.t("exp.title", "导出压缩图片")
+            suffix = "-compressed.jpg"
+        }
         panel.message = mode == .resize ? L10n.t("exp.resizeMessage", "填长边的像素数，导出一份缩小后的副本，原图不变")
                                       : L10n.t("exp.message", "选择保存位置、文件名与格式")
         if let directory { panel.directoryURL = directory }
         panel.accessoryView = accessory.view
         panel.delegate = accessory
-        panel.nameFieldStringValue = source.deletingPathExtension().lastPathComponent + (mode == .resize ? "-resized.jpg" : "-compressed.jpg")
+        panel.nameFieldStringValue = source.deletingPathExtension().lastPathComponent + suffix
         accessory.setPhoto(url: source, turns: turns, degrees: degrees, crop: crop)
         if mode == .resize { accessory.options.focusLongEdge() }
         if mode == .border { accessory.options.enableBorder() }
