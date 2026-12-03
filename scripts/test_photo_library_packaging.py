@@ -15,6 +15,11 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
     "edit.invalidInput", "edit.encoding",
 ))
+# Library search and the read-only quality review share the viewer's tables.
+REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.progress.cloud") + tuple(
+    "photoLibrary.review." + key for key in (
+        "scope", "progress", "limit", "category", "results", "searchScope", "cancelled", "readOnly",
+    ))
 USAGE = "NSPhotoLibraryUsageDescription"
 PHOTOS = "com.apple.security.personal-information.photos-library"
 
@@ -35,7 +40,7 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("edit", english.lower())
 
     def test_localizations(self):
-        for table, keys in [("InfoPlist", [USAGE]), ("Localizable", VIEWER_KEYS + HOST_KEYS)]:
+        for table, keys in [("InfoPlist", [USAGE]), ("Localizable", VIEWER_KEYS + HOST_KEYS + REVIEW_KEYS)]:
             english = read_strings(ROOT / "en.lproj" / f"{table}.strings")
             for locale in LOCALES:
                 with self.subTest(locale=locale, table=table):
@@ -49,7 +54,9 @@ class PackagingTests(unittest.TestCase):
                     for key in keys:
                         self.assertEqual(actual[key], source[key], key)
                         shared_word = locale == "fr" and key == "photoLibrary.albums"
-                        if locale != "en" and key != "photoLibrary.position" and not shared_word:
+                        # zh-Hant shares "iCloud" wording with English only inside the cloud suffix.
+                    shared_word = shared_word or (locale == "zh-Hant" and key == "photoSearch.progress.cloud")
+                    if locale != "en" and key != "photoLibrary.position" and not shared_word:
                             self.assertNotEqual(actual[key], english[key], key)
                     if table == "Localizable":
                         self.assertIn(actual["menu.file"], actual["library.packageHint"])
