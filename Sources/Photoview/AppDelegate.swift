@@ -27,6 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var activeViewer: ViewerViewController? { activeController?.contentViewController as? ViewerViewController }
 
+    private var keyPhotosViewer: SystemPhotoLibraryViewController? {
+        NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController
+    }
+
+    @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
+        keyPhotosViewer?.deleteFromPhotosLibrary(sender)
+    }
+
     /// 新开一个看图窗口：沿用记住的大小，放在屏幕正中
     @discardableResult
     func newViewerWindow() -> ViewerWindowController {
@@ -94,6 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if photoWorkflowFixtures(for: "--system-photo-library-deletion-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryDeletionSelfTest.run()) }
+            }
+            return
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -2121,6 +2137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleRawJPEGMerge(_:)))
             item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchRawJPEGMember(_:)))
             m.addItem(.separator())
+            item(m, SystemPhotoLibraryViewController.libraryDeletionMenuTitle, #selector(deleteFromPhotosLibrary(_:))).target = self
             item(m, L10n.t("menu.border", "加边框…"), #selector(ViewerViewController.addBorder(_:)))
             if TextRecognition.isAvailable {
                 m.addItem(.separator())
@@ -2216,6 +2233,9 @@ extension AppDelegate: NSMenuItemValidation {
         if menuItem.action == #selector(closePhotosOrWindow(_:)) {
             menuItem.title = L10n.t("menu.close", "关闭窗口")
             return NSApp.keyWindow != nil
+        }
+        if menuItem.action == #selector(deleteFromPhotosLibrary(_:)) {
+            return keyPhotosViewer?.canDeleteFromPhotosLibrary(menuItem) == true
         }
         return true
     }

@@ -1583,3 +1583,16 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.encoding" = "Não foi possível salvar a imagem editada.";
 "photoLibrary.sortOrder" = "Ordem do Fotos";
 "photoLibrary.reverseOrder" = "Inverter ordem";
+
+"photoLibrary.delete.menu" = "Apagar da fototeca…";
+"photoLibrary.delete.confirm" = "Apagar da fototeca?";
+"photoLibrary.delete.one" = "Foto atual (1)";
+"photoLibrary.delete.many" = "Fotos selecionadas (%lld)";
+"photoLibrary.delete.effect" = "Estas fotos serão apagadas de todos os álbuns. Se o Fotos do iCloud estiver ativado, a alteração será sincronizada com os seus outros dispositivos. O app Fotos pode pedir confirmação.";
+"photoLibrary.delete.button" = "Apagar da fototeca";
+"photoLibrary.delete.recovery" = "Para recuperar fotos apagadas, abra o app Fotos e selecione “Apagados”.";
+"photoLibrary.delete.error" = "Não foi possível apagar da fototeca";
+"photoLibrary.delete.permission" = "Permita o acesso ao Fotos nos Ajustes do Sistema e tente novamente.";
+"photoLibrary.delete.changed" = "A seleção mudou ou uma foto não está mais disponível. Confira a seleção e tente novamente.";
+"photoLibrary.delete.unsupported" = "O app Fotos não pode apagar pelo menos uma dessas fotos. Confira a seleção e tente novamente.";
+"photoLibrary.delete.failed" = "O app Fotos não conseguiu concluir a exclusão. Tente novamente ou confira a seleção no Fotos.";

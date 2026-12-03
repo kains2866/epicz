@@ -1583,3 +1583,16 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.edit.encoding" = "No se ha podido guardar la imagen editada.";
 "photoLibrary.sortOrder" = "Orden de Fotos";
 "photoLibrary.reverseOrder" = "Invertir orden";
+
+"photoLibrary.delete.menu" = "Eliminar de la fototeca…";
+"photoLibrary.delete.confirm" = "¿Eliminar de la fototeca?";
+"photoLibrary.delete.one" = "Foto actual (1)";
+"photoLibrary.delete.many" = "Fotos seleccionadas (%lld)";
+"photoLibrary.delete.effect" = "Estas fotos se eliminarán de todos los álbumes. Si Fotos en iCloud está activado, el cambio se sincronizará con tus otros dispositivos. Puede que Fotos te pida confirmación.";
+"photoLibrary.delete.button" = "Eliminar de la fototeca";
+"photoLibrary.delete.recovery" = "Para recuperar las fotos eliminadas, abre Fotos y selecciona «Eliminado recientemente».";
+"photoLibrary.delete.error" = "No se ha podido eliminar de la fototeca";
+"photoLibrary.delete.permission" = "Permite el acceso a Fotos en Ajustes del Sistema e inténtalo de nuevo.";
+"photoLibrary.delete.changed" = "La selección ha cambiado o alguna foto ya no está disponible. Revisa la selección e inténtalo de nuevo.";
+"photoLibrary.delete.unsupported" = "Fotos no puede eliminar al menos una de estas fotos. Revisa la selección e inténtalo de nuevo.";
+"photoLibrary.delete.failed" = "Fotos no ha podido completar la eliminación. Inténtalo de nuevo o revisa la selección en Fotos.";

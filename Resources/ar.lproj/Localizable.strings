@@ -1583,3 +1583,16 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
+
+"photoLibrary.delete.menu" = "حذف من مكتبة الصور…";
+"photoLibrary.delete.confirm" = "هل تريد الحذف من مكتبة الصور؟";
+"photoLibrary.delete.one" = "الصورة الحالية (1)";
+"photoLibrary.delete.many" = "الصور المحددة (%lld)";
+"photoLibrary.delete.effect" = "ستُحذف هذه الصور من جميع الألبومات. إذا كانت صور iCloud مفعّلة، فستتم مزامنة التغيير مع أجهزتك الأخرى. قد يطلب تطبيق الصور التأكيد.";
+"photoLibrary.delete.button" = "حذف من المكتبة";
+"photoLibrary.delete.recovery" = "لاسترداد الصور المحذوفة، افتح تطبيق الصور واختر «المحذوفة مؤخرًا».";
+"photoLibrary.delete.error" = "تعذّر الحذف من مكتبة الصور";
+"photoLibrary.delete.permission" = "اسمح بالوصول إلى الصور في إعدادات النظام، ثم حاول مرة أخرى.";
+"photoLibrary.delete.changed" = "تغيّر التحديد أو لم تعد إحدى الصور متاحة. راجع التحديد وحاول مرة أخرى.";
+"photoLibrary.delete.unsupported" = "لا يمكن لتطبيق الصور حذف صورة واحدة على الأقل من هذه الصور. راجع التحديد وحاول مرة أخرى.";
+"photoLibrary.delete.failed" = "تعذّر على تطبيق الصور إكمال الحذف. حاول مرة أخرى أو تحقّق من التحديد في تطبيق الصور.";

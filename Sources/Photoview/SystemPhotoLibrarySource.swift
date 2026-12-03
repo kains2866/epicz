@@ -32,6 +32,7 @@ extension LibraryAssets {
 
 protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
+    var deletionProvider: LibraryDeletionProviding? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -44,6 +45,8 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    var deletionProvider: LibraryDeletionProviding? { nil }
+
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -86,6 +89,13 @@ enum LibraryPhotoFilename {
     }
 }
 
+func visibleLibraryImageOptions() -> PHFetchOptions {
+    let options = PHFetchOptions()
+    options.includeHiddenAssets = false
+    options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
+    return options
+}
+
 private final class SystemPhotos: PhotoKitAccess {
     private let manager = PHCachingImageManager()
 
@@ -100,15 +110,8 @@ private final class SystemPhotos: PhotoKitAccess {
         return PHCollection.fetchTopLevelUserCollections(with: nil)
     }
 
-    private func visibleImages() -> PHFetchOptions {
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = false
-        options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
-        return options
-    }
-
     func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> {
-        let options = visibleImages()
+        let options = visibleLibraryImageOptions()
         if !sortDescriptors.isEmpty {
             options.sortDescriptors = sortDescriptors
         } else if album == nil {
@@ -123,7 +126,7 @@ private final class SystemPhotos: PhotoKitAccess {
     }
 
     func images(ids: [String]) -> PHFetchResult<PHAsset> {
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: visibleImages())
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: visibleLibraryImageOptions())
     }
 
     func originalFilename(for asset: PHAsset) -> String? {
@@ -291,8 +294,16 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     private var observer: LibraryChangeObserver?
     private var changed: (() -> Void)?
 
-    convenience init() { self.init(access: SystemPhotos()) }
-    init(access: PhotoKitAccess) { self.access = access }
+    let deletionProvider: LibraryDeletionProviding?
+
+    convenience init() {
+        self.init(access: SystemPhotos(), deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()))
+    }
+
+    init(access: PhotoKitAccess, deletionProvider: LibraryDeletionProviding? = nil) {
+        self.access = access
+        self.deletionProvider = deletionProvider
+    }
     deinit { stop() }
 
     var permission: LibraryPermission { LibraryPermission(access.status) }

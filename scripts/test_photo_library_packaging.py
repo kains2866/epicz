@@ -14,6 +14,9 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "download", "downloading", "failure", "retry", "sortOrder", "reverseOrder",
     "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
     "edit.invalidInput", "edit.encoding",
+    "delete.menu", "delete.confirm", "delete.one", "delete.many", "delete.effect",
+    "delete.button", "delete.recovery", "delete.error", "delete.permission", "delete.changed",
+    "delete.unsupported", "delete.failed",
 ))
 USAGE = "NSPhotoLibraryUsageDescription"
 PHOTOS = "com.apple.security.personal-information.photos-library"
@@ -56,6 +59,7 @@ class PackagingTests(unittest.TestCase):
                         self.assertIn(actual["library.open"], actual["library.packageHint"])
                         self.assertEqual(actual["photoLibrary.position"].count("%d"), 2)
                         self.assertIn("%d%%", actual["photoLibrary.downloading"])
+                        self.assertEqual(actual["photoLibrary.delete.many"].count("%lld"), 1)
 
     def test_host_copy(self):
         resources = app / "Contents/Resources"

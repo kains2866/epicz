@@ -19,6 +19,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var shareGeneration = 0
     private var shareBusy = false
     private var cancelShare: (() -> Void)?
+    private var deletionOperation: UUID? {
+        didSet { editButton.isEnabled = selected != nil && deletionOperation == nil && !stopped }
+    }
+    private weak var deletionSheet: NSWindow?
+    var presentDeletionAlert: (NSAlert, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { alert, window, finish in
+        alert.beginSheetModal(for: window) { response in
+            DispatchQueue.main.async { finish(response) }
+        }
+    }
     var presentShare: (URL, NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
     private let editButton = NSButton()
@@ -206,7 +215,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func beginEdit() {
-        guard editor == nil, let selected, hasAccess() else { return }
+        guard editor == nil, deletionOperation == nil, let selected, hasAccess() else { return }
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         filmstripMenuTarget = nil
@@ -304,7 +313,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.focusCanvas()
             let target = LibraryMenuTarget(assets.item(at: index))
             self.filmstripMenuTarget = target
-            return self.copyMenu(for: target.item, target: target)
+            return self.photoMenu(for: target.item, target: target)
         }
     }
 
@@ -334,6 +343,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        deletionOperation = nil
+        if let sheet = deletionSheet, isViewLoaded, let window = view.window, window.sheets.contains(sheet) {
+            window.endSheet(sheet, returnCode: .cancel)
+        }
+        deletionSheet = nil
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if isViewLoaded {
@@ -367,6 +381,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
+        case #selector(deleteFromPhotosLibrary(_:)): return canDeleteFromPhotosLibrary(menuItem)
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(menuItem.action, sender: menuItem)
         case #selector(closePhotosOrWindow(_:)):
@@ -375,6 +390,109 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
         case #selector(toggleFilmstrip(_:)): return !stopped && editor == nil
         default: return selected != nil && editor == nil
+        }
+    }
+
+    private func photoMenu(for item: LibraryImageItem, target: LibraryMenuTarget? = nil) -> NSMenu {
+        let menu = copyMenu(for: item, target: target)
+        guard source.deletionProvider != nil else { return menu }
+        menu.addItem(.separator())
+        let deletion = menu.addItem(withTitle: Self.libraryDeletionMenuTitle, action: #selector(deleteFromPhotosLibrary(_:)), keyEquivalent: "")
+        deletion.target = self
+        deletion.representedObject = target.map { $0 as Any } ?? item
+        return menu
+    }
+
+    static var libraryDeletionMenuTitle: String {
+        L10n.t("photoLibrary.delete.menu", "Delete from Photos Library…")
+    }
+
+    func canDeleteFromPhotosLibrary(_ sender: NSMenuItem?) -> Bool {
+        guard selectionAvailable, let selected, let window = view.window, window === NSApp.keyWindow,
+              window.attachedSheet == nil, deletionOperation == nil, source.deletionProvider != nil else { return false }
+        switch sender?.representedObject {
+        case let item as LibraryImageItem: return item == selected
+        case let target as LibraryMenuTarget: return target === filmstripMenuTarget
+        case nil: return true
+        default: return false
+        }
+    }
+
+    private func deletionItems(currentOnly: Bool) -> [LibraryImageItem]? {
+        guard selectionAvailable, let selected, let assets else { return nil }
+        guard !currentOnly, selection.members.count > 1 else { return [selected] }
+        let indices = selection.members.keys.sorted()
+        let items = indices.map(assets.item(at:))
+        guard items.map(\.id) == selection.orderedIDs else { return nil }
+        return items
+    }
+
+    @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
+        guard canDeleteFromPhotosLibrary(sender), let window = view.window, let provider = source.deletionProvider else { return }
+        let currentOnly = sender?.representedObject is LibraryImageItem
+        guard let items = deletionItems(currentOnly: currentOnly) else { return }
+        let confirmedAlbum = albumID
+        let confirmation = UUID()
+        deletionOperation = confirmation
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t("photoLibrary.delete.confirm", "Delete from Photos Library?")
+        let scope = items.count == 1
+            ? L10n.t("photoLibrary.delete.one", "Current photo (1)")
+            : L10n.f("photoLibrary.delete.many", "Selected photos (%lld)", Int64(items.count))
+        let effect = L10n.t("photoLibrary.delete.effect", "Library deletion removes these photos from every album and syncs to your other devices if iCloud Photos is on. Photos may ask you to confirm.")
+        alert.informativeText = [scope, effect, Self.libraryDeletionRecovery].joined(separator: "\n\n")
+        let delete = alert.addButton(withTitle: L10n.t("photoLibrary.delete.button", "Delete from Library"))
+        delete.hasDestructiveAction = true
+        delete.keyEquivalent = ""
+        let cancel = alert.addButton(withTitle: L10n.t("alert.cancel", "Cancel"))
+        cancel.keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = cancel
+        presentDeletionSheet(alert, in: window) { [weak self, weak window] response in
+            guard let self, self.deletionOperation == confirmation else { return }
+            self.deletionOperation = nil
+            guard response == .alertFirstButtonReturn, let window, self.view.window === window,
+                  window === NSApp.keyWindow, !self.stopped else { return }
+            guard self.source.permission == .allowed else { self.showDeletionFailure(.permission, in: window); return }
+            guard self.albumID == confirmedAlbum, self.deletionItems(currentOnly: currentOnly) == items else {
+                self.showDeletionFailure(.changed, in: window)
+                return
+            }
+            let transaction = UUID()
+            self.deletionOperation = transaction
+            provider.delete(items) { [weak self, weak window] result in
+                guard let self, self.deletionOperation == transaction else { return }
+                self.deletionOperation = nil
+                guard let window, self.view.window === window, !self.stopped else { return }
+                switch result {
+                case .success: self.refreshScope()
+                case .failure(.cancelled): break
+                case .failure(let error): self.showDeletionFailure(error, in: window)
+                }
+            }
+        }
+    }
+
+    private static var libraryDeletionRecovery: String {
+        L10n.t("photoLibrary.delete.recovery", "To recover deleted photos, open Photos and choose Recently Deleted.")
+    }
+
+    private func showDeletionFailure(_ error: LibraryDeletionError, in window: NSWindow) {
+        guard let message = error.errorDescription else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t("photoLibrary.delete.error", "Couldn’t delete from Photos Library")
+        alert.informativeText = [message, Self.libraryDeletionRecovery].joined(separator: "\n\n")
+        presentDeletionSheet(alert, in: window) { _ in }
+    }
+
+    private func presentDeletionSheet(_ alert: NSAlert, in window: NSWindow,
+                                      completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        let sheet = alert.window
+        deletionSheet = sheet
+        presentDeletionAlert(alert, window) { [weak self, weak sheet] response in
+            if self?.deletionSheet === sheet { self?.deletionSheet = nil }
+            completion(response)
         }
     }
 
@@ -500,11 +618,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let paused = same ? status.awaitingAction : restoredPause
         restoreSelection = nil
         selected = item
-        editButton.isEnabled = true
+        editButton.isEnabled = deletionOperation == nil
         index = next
         if !sameVersion {
             resetToolRequests()
-            canvas.menu = copyMenu(for: item)
+            canvas.menu = photoMenu(for: item)
             if showsInfo && editor == nil { fetchDetails(item) }
         }
         updateToolButtons()

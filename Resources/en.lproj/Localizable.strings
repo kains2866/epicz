@@ -1595,3 +1595,16 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+
+"photoLibrary.delete.menu" = "Delete from Photos Library…";
+"photoLibrary.delete.confirm" = "Delete from Photos Library?";
+"photoLibrary.delete.one" = "Current photo (1)";
+"photoLibrary.delete.many" = "Selected photos (%lld)";
+"photoLibrary.delete.effect" = "Library deletion removes these photos from every album and syncs to your other devices if iCloud Photos is on. Photos may ask you to confirm.";
+"photoLibrary.delete.button" = "Delete from Library";
+"photoLibrary.delete.recovery" = "To recover deleted photos, open Photos and choose Recently Deleted.";
+"photoLibrary.delete.error" = "Couldn’t delete from Photos Library";
+"photoLibrary.delete.permission" = "Allow Photos access in System Settings, then try again.";
+"photoLibrary.delete.changed" = "The selection changed or a photo is no longer available. Review your selection and try again.";
+"photoLibrary.delete.unsupported" = "Photos cannot delete at least one of these photos. Review your selection and try again.";
+"photoLibrary.delete.failed" = "Photos could not complete the deletion. Try again or check the selection in Photos.";
