@@ -16,6 +16,7 @@ enum SystemPhotoLibraryToolsSelfTest {
     private final class Details: LibraryDetailsProviding {
         var info: [(item: LibraryImageItem, finish: (LibraryPhotoDetails?) -> Void)] = []
         var shares: [(item: LibraryImageItem, finish: (Result<URL, Error>) -> Void)] = []
+        nonisolated func validateCurrent(_ item: LibraryImageItem) throws { }
         var cancelledInfo: Set<Int> = []
         var cancelledShares: Set<Int> = []
 
@@ -25,7 +26,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             return { self.cancelledInfo.insert(index) }
         }
 
-        func share(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
+        func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
             let index = shares.count
             shares.append((item, completion))
             return { self.cancelledShares.insert(index) }
@@ -202,6 +203,8 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
         check(root.bounds.width == 640 && hittable && frames.count == keys.count && frames.allSatisfy { !$0.isEmpty && root.bounds.contains($0) } && ordered,
               "four visible tools fit in order without overlap at 640 points: root=\(root.bounds), frames=\(frames)")
+        let exportAction = #selector(ViewerViewController.exportAs(_:))
+        check(viewer.responds(to: exportAction), "active library viewer handles File > Export As")
         press("menu.info")
         let obsolete = details.info.last
         viewer.navigateForward(nil)
@@ -254,6 +257,10 @@ enum SystemPhotoLibraryToolsSelfTest {
             let shareAction = #selector(ViewerViewController.shareCurrent(_:))
             let shareMenu = NSMenuItem(title: "", action: shareAction, keyEquivalent: "")
             let beforeSave = details.shares.count
+            let exportMenu = NSMenuItem(title: "", action: exportAction, keyEquivalent: "")
+            check(!viewer.validateMenuItem(exportMenu), "draft disables Export As")
+            _ = NSApp.sendAction(exportAction, to: viewer, from: exportMenu)
+            check(viewer.photoExport == nil && details.shares.count == beforeSave, "Export As preserves the unsaved draft")
             check(!viewer.validateMenuItem(shareMenu), "unsaved draft disables Share")
             _ = NSApp.sendAction(shareAction, to: viewer, from: shareMenu)
             check(details.shares.count == beforeSave, "direct share action cannot export an unsaved draft")
@@ -277,6 +284,84 @@ enum SystemPhotoLibraryToolsSelfTest {
             finishPresentation?()
             check(!manager.fileExists(atPath: currentURL.deletingLastPathComponent().path),
                   "picker completion removes the exported file and its private directory")
+            func wait(_ condition: () -> Bool) -> Bool {
+                let deadline = Date(timeIntervalSinceNow: 5)
+                while !condition() && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+                return condition()
+            }
+            viewer.exportAs(nil)
+            let cloud = details.shares.last
+            viewer.navigateForward(nil)
+            let late = try export()
+            cloud?.finish(.success(late))
+            check(viewer.photoExport == nil && !manager.fileExists(atPath: late.path), "navigation cancels cloud export and cleans late data")
+            viewer.navigateBackward(nil)
+            let parent = scratch.appendingPathComponent("prepared")
+            try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+            let prepared = parent.appendingPathComponent("Camera.jpg")
+            ExportSelfTest.makeSource(prepared)
+            let corners = ExportSelfTest.corners(prepared, transform: true)
+            let output = scratch.appendingPathComponent("Camera-resized.jpg")
+            viewer.exportDirectory = scratch
+            viewer.resizeAs(nil)
+            guard let pending = details.shares.last, pending.item.modificationDate == version else {
+                check(false, "resize requests the saved edit revision"); return failures
+            }
+            pending.finish(.success(prepared))
+            guard let sheet = viewer.photoExport?.sheet else { check(false, "missing library resize sheet"); return failures }
+            check(sheet.panel.directoryURL?.standardizedFileURL != parent.standardizedFileURL && sheet.accessory.options.options.maxLongEdge != nil,
+                  "resize opens a destination separate from the staged rendition with resize enabled")
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            source.loads.last?.finish([], SortedAssets(ids: shifted.ids, revision: version))
+            check(viewer.photoExport?.sheet === sheet, "reactivation preserves the sheet for the same revision")
+            let library = scratch.appendingPathComponent("Synthetic.photoslibrary")
+            let alias = scratch.appendingPathComponent("folder-link")
+            try manager.createDirectory(at: library, withIntermediateDirectories: false)
+            try manager.createSymbolicLink(at: alias, withDestinationURL: library)
+            for forbidden in [parent, library, alias] {
+                do {
+                    try sheet.accessory.panel(sheet.panel, validate: forbidden.appendingPathComponent("output.jpg"))
+                    check(false, "private staging and Photos package paths are refused")
+                } catch { check(true, "forbidden destination is rejected") }
+            }
+            let conflict = scratch.appendingPathComponent("conflict.jpg")
+            let occupant = Data("competing output".utf8)
+            try sheet.accessory.panel(sheet.panel, validate: conflict)
+            try occupant.write(to: conflict)
+            let rejected = ImageExporter.exportCopy(from: prepared, to: conflict, uti: "public.jpeg", quality: 80,
+                                                    options: ExportOptions(), confirmed: sheet.accessory.confirmedDestination) { $0 }
+            check(rejected == nil && (try? Data(contentsOf: conflict)) == occupant, "a file appearing after panel approval survives")
+            do {
+                try sheet.accessory.panel(sheet.panel, validate: conflict)
+                check(false, "library save requires an unused filename")
+            } catch { check((try? Data(contentsOf: conflict)) == occupant, "existing library export remains intact") }
+            let staleOutput = ImageExporter.exportCopy(from: prepared, to: conflict, uti: "public.jpeg", quality: 80,
+                                                 options: ExportOptions(maxLongEdge: 64), validateBeforePublishing: {
+                throw CocoaError(.fileNoSuchFile)
+            }, render: { $0 })
+            check(staleOutput == nil && (try? Data(contentsOf: conflict)) == occupant, "failed version validation preserves the existing output")
+            sheet.accessory.options.apply(ExportOptions(stripGPS: true, maxLongEdge: 300))
+            guard wait({ sheet.panel.url?.resolvingSymlinksInPath().path == output.resolvingSymlinksInPath().path }) else {
+                check(false, "save panel selected fixture directory"); return failures
+            }
+            try sheet.accessory.panel(sheet.panel, validate: output)
+            window.endSheet(sheet.panel, returnCode: .OK)
+            check(wait { viewer.photoExport == nil }, "confirmed export completes")
+            let props = ExportSelfTest.props(output)
+            check(ExportSelfTest.size(output) == (200, 300) && ExportSelfTest.close(corners, ExportSelfTest.corners(output, transform: false)),
+                  "saved rotated rendition exports upright with resized dimensions and all four corners")
+            check((props[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1 && props[kCGImagePropertyGPSDictionary as String] == nil &&
+                  ExportSelfTest.sub(props, kCGImagePropertyTIFFDictionary)[kCGImagePropertyTIFFMake as String] as? String == "TESTCAM" &&
+                  (props[kCGImagePropertyProfileName as String] as? String)?.contains("P3") == true &&
+                  (try? Data(contentsOf: output))?.range(of: Data("ICC_PROFILE".utf8)) != nil, "embedded P3, camera metadata and GPS removal on export")
+            check(wait { !manager.fileExists(atPath: prepared.path) }, "confirmed export releases staged source")
+            let preserved = try Data(contentsOf: output)
+            viewer.exportAs(nil)
+            let cancelled = try export()
+            details.shares.last?.finish(.success(cancelled))
+            viewer.photoExport?.sheet?.cancel()
+            check(wait { viewer.photoExport == nil && !manager.fileExists(atPath: cancelled.path) } && (try? Data(contentsOf: output)) == preserved,
+                  "cancel dismisses the panel, releases the stage and preserves existing output")
             try nativeShareLifecycle(in: scratch, check: check)
         } catch { check(false, "could not prepare the synthetic share file") }
         NSLog("LIBRARYTOOLSTEST summary %d checks, %d failures", checks, failures)

@@ -70,8 +70,8 @@ enum SystemPhotoLibrarySelfTest {
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
         check(window.firstResponder === canvas, "filmstrip click restores canvas focus")
-        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu == nil,
-              "filmstrip cannot dispatch folder actions")
+        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu?(20)?.items.allSatisfy { $0.target === viewer } == true,
+              "filmstrip context menu targets the library viewer")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))

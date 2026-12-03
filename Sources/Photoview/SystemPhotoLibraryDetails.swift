@@ -10,9 +10,11 @@ struct LibraryPhotoDetails {
 }
 
 @MainActor
-protocol LibraryDetailsProviding {
+protocol LibraryDetailsProviding: Sendable {
     func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void
-    func share(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void
+    /// Successful completion transfers a file inside its own temporary directory to the caller.
+    func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void
+    nonisolated func validateCurrent(_ item: LibraryImageItem) throws
 }
 
 typealias DetailsImageHandler = @Sendable (Data?, String?, CGImagePropertyOrientation, [AnyHashable: Any]?) -> Void
@@ -70,7 +72,7 @@ private extension LibraryDetailsAccess {
     }
 }
 
-private struct ShareImage {
+private struct CurrentPhotoData {
     let data: Data
     let orientation: CGImagePropertyOrientation
 
@@ -112,7 +114,20 @@ private struct ShareImage {
         let tiff = directory.appendingPathComponent(safeStem).appendingPathExtension("tiff")
         guard let destination = CGImageDestinationCreateWithURL(tiff as CFURL, UTType.tiff.identifier as CFString, 1, nil)
         else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation.rawValue] as CFDictionary)
+        // This file is also the metadata source for export presets and EXIF borders.
+        var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        properties[kCGImagePropertyOrientation] = orientation.rawValue
+        if var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = orientation.rawValue
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        if let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil).flatMap(CGImageMetadataCreateMutableCopy) {
+            CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation,
+                                                         NSNumber(value: orientation.rawValue))
+            CGImageDestinationAddImageAndMetadata(destination, image, metadata, properties as CFDictionary)
+        } else {
+            CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        }
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
         return tiff
     }
@@ -136,14 +151,14 @@ private struct ShareImage {
 // PhotoKit's result and cancellation can race. The main actor owns the request ID and the
 // single continuation, including when a callback arrives after cancelImageRequest returns.
 @MainActor
-private final class ShareDownload {
+private final class CurrentPhotoDownload {
     let access: LibraryDetailsAccess
-    private var continuation: CheckedContinuation<ShareImage, Error>?
+    private var continuation: CheckedContinuation<CurrentPhotoData, Error>?
     private var id: PHImageRequestID?
 
     init(_ access: LibraryDetailsAccess) { self.access = access }
 
-    func image(for asset: PHAsset) async throws -> ShareImage {
+    func image(for asset: PHAsset) async throws -> CurrentPhotoData {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
@@ -153,10 +168,11 @@ private final class ShareDownload {
                 options.isNetworkAccessAllowed = true
                 options.isSynchronous = false
                 id = access.request(asset, options: options) { [weak self] data, _, orientation, info in
-                    let result: Result<ShareImage, Error>
+                    let result: Result<CurrentPhotoData, Error>
                     if info?[PHImageCancelledKey] as? Bool == true { result = .failure(CancellationError()) }
                     else if let error = info?[PHImageErrorKey] as? Error { result = .failure(error) }
-                    else if let data { result = .success(ShareImage(data: data, orientation: orientation)) }
+                    else if info?[PHImageResultIsDegradedKey] as? Bool == true { result = .failure(CocoaError(.fileReadCorruptFile)) }
+                    else if let data { result = .success(CurrentPhotoData(data: data, orientation: orientation)) }
                     else { result = .failure(CocoaError(.fileReadCorruptFile)) }
                     Task { @MainActor in self?.finish(result) }
                 }
@@ -169,7 +185,7 @@ private final class ShareDownload {
         }
     }
 
-    private func finish(_ result: Result<ShareImage, Error>) {
+    private func finish(_ result: Result<CurrentPhotoData, Error>) {
         id = nil
         let pending = continuation
         continuation = nil
@@ -188,6 +204,8 @@ final class SystemPhotoLibraryDetails: LibraryDetailsProviding {
         self.temporaryDirectory = temporaryDirectory
     }
 
+    nonisolated func validateCurrent(_ item: LibraryImageItem) throws { _ = try access.current(item) }
+
     func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void {
         let task = Task { [access] in
             let details = try? await access.snapshot(item).1
@@ -196,11 +214,11 @@ final class SystemPhotoLibraryDetails: LibraryDetailsProviding {
         return { @Sendable in task.cancel() }
     }
 
-    func share(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
+    func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
         let task = Task { [access, temporaryDirectory] in
             do {
                 let (asset, details) = try await access.snapshot(item)
-                let image = try await ShareDownload(access).image(for: asset)
+                let image = try await CurrentPhotoDownload(access).image(for: asset)
                 let url = try await image.export(item: item, access: access, root: temporaryDirectory, filename: details.filename)
                 if Task.isCancelled || !access.canRead {
                     try? FileManager.default.removeItem(at: url.deletingLastPathComponent())

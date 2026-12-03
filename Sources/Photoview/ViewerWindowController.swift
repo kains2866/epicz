@@ -160,7 +160,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
         if let frame { window?.setFrame(frame, display: true) }
     }
 
-    static func isPhotosPackage(_ url: URL) -> Bool {
+    nonisolated static func isPhotosPackage(_ url: URL) -> Bool {
         func containsPackage(_ path: URL) -> Bool {
             path.pathComponents.contains { ($0 as NSString).pathExtension.lowercased() == "photoslibrary" }
         }

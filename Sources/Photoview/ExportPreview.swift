@@ -180,7 +180,7 @@ final class ExportPreviewPane: NSView {
         queue.async { [weak self] in
             guard !load.isSet else { return }
             let props = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [String: Any] }
+                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) as? [String: Any] }
             let fullLong = max(props?["PixelWidth"] as? Int ?? 0, props?["PixelHeight"] as? Int ?? 0)
             guard !load.isSet else { return }
             let decoded = photo.decode(maxPixel: CGFloat(ExportPreviewRender.maxBase))

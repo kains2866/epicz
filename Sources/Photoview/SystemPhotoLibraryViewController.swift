@@ -15,6 +15,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var showsInfo = false
     private var detailsGeneration = 0
     private var cancelDetails: (() -> Void)?
+    var exportDirectory: URL?
+    private(set) var photoExport: LibraryPhotoExport?
+    private var exportMessage: String?
     private var shareGeneration = 0
     private var shareBusy = false
     private var cancelShare: (() -> Void)?
@@ -178,6 +181,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        cancelExport()
         cancelSharing()
     }
 
@@ -231,23 +235,35 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onMouseDown = { [weak self] in self?.focusCanvas() }
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
+            if self?.photoExport != nil { self?.cancelExport(); return }
             if self?.showsInfo == true { self?.toggleInfoPanel(nil) }
         }
         canvas.onCommand = { [weak self] action in
             switch action {
             case .pinWindow: self?.togglePinned(nil)
             case .share: self?.shareCurrent(nil)
+            case .exportAs: self?.exportAs(nil)
+            case .exportWatermarked: self?.exportWithWatermark(nil)
+            case .exportPresets: self?.showExportPresets(nil)
+            case .border: self?.addBorder(nil)
             default: break
             }
         }
         canvas.onKeyIntercept = { event in
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
-            case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share:
+            case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
+                 .exportAs, .exportWatermarked, .exportPresets, .border:
                 return false
             default:
                 return true
             }
+        }
+        canvas.menu = exportMenu()
+        strip.collectionView.onContextMenu = { [weak self] index in
+            guard let self, self.libraryToolsAvailable else { return nil }
+            self.select(index)
+            return self.exportMenu()
         }
         thumbnails.onSelect = { [weak self] index in self?.select(index) }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
@@ -264,6 +280,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         // PhotoKit can narrow the accessible set without changing the mapped permission.
+        if photoExport != nil && pause == nil {
+            // Keep the selected version and sheet while the refreshed snapshot is checked by select(_:refresh:).
+            reload()
+            return
+        }
         clearSnapshot(rememberSelection: true)
         if let pause, restoreSelection?.id == pause.id { restoreSelection?.paused = pause.status }
         populateMenu([])
@@ -316,6 +337,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(togglePinned(_:)):
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
+        case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
+             #selector(showExportPresets(_:)), #selector(addBorder(_:)):
+            return available && selected != nil && photoExport == nil
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
@@ -496,6 +520,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func statusAction(_ sender: Any?) {
         guard editor == nil else { return }
+        if photoExport != nil { cancelExport(); return }
         switch status {
         case .cloud: requestImage(network: true)
         case .failure(let network): requestImage(network: network)
@@ -524,6 +549,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case .failure:
             text = L10n.t("photoLibrary.failure", "无法载入此照片。")
             action = L10n.t("photoLibrary.retry", "重试")
+        }
+        if photoExport != nil || exportMessage != nil {
+            message.stringValue = exportMessage ?? L10n.t("msg.exporting", "导出中…")
+            button.title = L10n.t("alert.cancel", "取消")
+            button.isHidden = photoExport == nil
+            notice.isHidden = false
+            return
         }
         message.stringValue = text
         button.title = action ?? ""
@@ -667,6 +699,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func resetToolRequests() {
+        cancelExport()
         clearDetails()
         cancelSharing()
     }
@@ -687,7 +720,7 @@ extension SystemPhotoLibraryViewController {
         shareGeneration += 1
         let generation = shareGeneration
         var deliveredURL: URL?
-        let cancel = details.share(item: item) { [weak self] result in
+        let cancel = details.prepareCurrentFile(item: item) { [weak self] result in
             guard let self, self.shareGeneration == generation, self.selected == item,
                   self.editor == nil, self.hasAccess(), self.view.window != nil else {
                 if case let .success(url) = result, url != deliveredURL { Self.removeShareDirectory(for: url) }
@@ -727,5 +760,41 @@ extension SystemPhotoLibraryViewController {
         do { try FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         catch let error as CocoaError where error.code == .fileNoSuchFile { }
         catch { NSLog("Library share cleanup failed: %@", error.localizedDescription) }
+    }
+}
+
+extension SystemPhotoLibraryViewController {
+    private func cancelExport() {
+        let previous = photoExport
+        photoExport = nil
+        exportMessage = nil
+        previous?.cancel()
+        show(status)
+    }
+
+    func beginExport(_ mode: SinglePhotoExportPanel.Mode) {
+        guard editor == nil, hasAccess(), let item = selected, photoExport == nil,
+              let window = view.window, window.attachedSheet == nil else { return }
+        let operation = LibraryPhotoExport()
+        photoExport = operation
+        exportMessage = nil
+        show(status)
+        operation.begin(item: item, provider: details, mode: mode, in: window, directory: exportDirectory, initialLUT: nil, isCurrent: { [weak self, weak operation] in
+            guard let self, let operation else { return false }
+            return self.photoExport === operation && self.selected == item && self.editor == nil && self.hasAccess()
+        }) { [weak self] result in
+            guard let self else { return }
+            self.photoExport = nil
+            do { self.exportMessage = try result.get() }
+            catch { self.exportMessage = error.localizedDescription }
+            self.show(self.status)
+            if let text = self.exportMessage {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    guard let self, self.exportMessage == text else { return }
+                    self.exportMessage = nil
+                    self.show(self.status)
+                }
+            }
+        }
     }
 }
