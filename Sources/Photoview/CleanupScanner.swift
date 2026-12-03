@@ -394,7 +394,9 @@ final class CleanupScanner {
 
 // MARK: - 灰度图与清晰度
 
-private struct GrayImage {
+// Shared with the library quality review, which analyzes PhotoKit renditions
+// instead of folder files but applies the same thresholds.
+struct GrayImage {
     let width: Int
     let height: Int
     let pixels: [UInt8]
