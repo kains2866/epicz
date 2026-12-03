@@ -1593,3 +1593,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.batch.collision" = "تُرقّم الملفات ذات الأسماء المتطابقة.";
 "photoLibrary.batch.result" = "اكتمل %1$d من %2$d · فشل %3$d";
 "photoLibrary.batch.overLimit" = "تجاوز %d حد الحجم";
+"photoLibrary.originals.export" = "تصدير الملفات الأصلية…";
+"photoLibrary.originals.folder" = "اختر مكان إنشاء مجلد للملفات الأصلية لهذه الصورة.";
+"photoLibrary.originals.companions" = "تضمين الصور البديلة (RAW/JPEG) وفيديو Live Photo";
+"photoLibrary.originals.progress" = "جارٍ تصدير الملفات الأصلية…";

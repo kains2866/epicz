@@ -1593,3 +1593,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.batch.collision" = "同名のファイルには連番が付きます。";
 "photoLibrary.batch.result" = "%2$d 件中 %1$d 件完了・%3$d 件失敗";
 "photoLibrary.batch.overLimit" = "%d 件がサイズ制限を超過";
+"photoLibrary.originals.export" = "オリジナルのファイルを書き出す…";
+"photoLibrary.originals.folder" = "この写真のオリジナルファイルをまとめるフォルダの作成先を選んでください。";
+"photoLibrary.originals.companions" = "別形式の写真（RAW/JPEG）とLive Photosのビデオを含める";
+"photoLibrary.originals.progress" = "オリジナルのファイルを書き出し中…";

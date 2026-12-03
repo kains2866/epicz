@@ -161,10 +161,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
     }
 
     nonisolated static func isPhotosPackage(_ url: URL) -> Bool {
-        func containsPackage(_ path: URL) -> Bool {
-            path.pathComponents.contains { ($0 as NSString).pathExtension.lowercased() == "photoslibrary" }
-        }
-        return containsPackage(url.standardizedFileURL) || containsPackage(url.resolvingSymlinksInPath())
+        LibraryPhotoPackage.contains(url)
     }
 
     func explainLibraryPackage() {

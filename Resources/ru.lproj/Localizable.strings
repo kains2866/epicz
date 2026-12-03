@@ -1593,3 +1593,7 @@ Return  Переименовать текущее изображение
 "photoLibrary.batch.collision" = "К именам совпадающих файлов добавляются номера.";
 "photoLibrary.batch.result" = "Готово %1$d из %2$d · Ошибок %3$d";
 "photoLibrary.batch.overLimit" = "Превышен размер у %d файлов";
+"photoLibrary.originals.export" = "Экспортировать оригиналы…";
+"photoLibrary.originals.folder" = "Выберите, где создать папку для исходных файлов этой фотографии.";
+"photoLibrary.originals.companions" = "Включить альтернативные версии (RAW/JPEG) и видео Live Photo";
+"photoLibrary.originals.progress" = "Экспорт исходных файлов…";

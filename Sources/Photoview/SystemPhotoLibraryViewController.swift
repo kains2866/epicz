@@ -7,6 +7,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var onAccessLost: ((LibraryPermission) -> Void)?
 
     private let editing: LibraryEditingProviding
+    let originals = LibraryOriginalPanel()
     let details: LibraryDetailsProviding
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas)
     private lazy var tools = SystemPhotoLibraryToolsView(target: self)
@@ -208,6 +209,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        originals.cancel()
         clipboard.cancel()
         cancelBatch()
         cancelExport()
@@ -276,6 +278,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self else { return }
             if let batch = self.batch { batch.stop(); return }
             if self.exportBusy { self.cancelExport(); return }
+            if self.originals.isBusy { self.originals.cancel(); return }
             if self.selection.members.count > 1 { self.select(self.index) }
             else if self.showsInfo { self.toggleInfoPanel(nil) }
         }
@@ -396,7 +399,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         // PhotoKit can narrow the accessible set without changing the mapped permission.
-        if (exportBusy || batch != nil) && pause == nil {
+        if (exportBusy || batch != nil || originals.isBusy) && pause == nil {
             // Keep the selected version and sheet while the refreshed snapshot is checked by reload().
             revalidateSelection()
             return
@@ -476,9 +479,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && view.window != nil
         case #selector(revealInFinder(_:)), #selector(openInEditor(_:)), #selector(setWallpaper(_:)):
             menuItem.title = handoffTitle(for: action)
-            return available && displayedAsset != nil && !exportBusy && batch == nil && !shareBusy
+            return available && displayedAsset != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(openCopyWith(_:)):
-            return available && displayedAsset != nil && !exportBusy && batch == nil && !shareBusy
+            return available && displayedAsset != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
              #selector(showExportPresets(_:)), #selector(addBorder(_:)):
             return canStartBatch(menuItem)
@@ -487,6 +490,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(copySelectedNames(_:)): return canStartBatch(menuItem) && copyItem != nil
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(action, sender: menuItem)
+        case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
             return onClose != nil && !protectsEditDraft
@@ -529,7 +533,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         filmstripMenuTarget = nil
         cancelImage()
         selected = nil
-        resetToolRequests()
+        resetToolRequests(preservingOriginals: rememberSelection)
         editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
         assets = nil
@@ -554,6 +558,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
             self.showNameSortProgress(false)
             if let id = self.albumID, !available.contains(where: { $0.id == id }) {
+                self.originals.cancel()
                 self.albumID = nil
                 self.populateMenu(available)
                 self.clearSnapshot(rememberSelection: true)
@@ -582,7 +587,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 if self.selection.members.isEmpty { _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot) }
                 self.assets = snapshot
                 self.thumbnails.replace(with: snapshot)
-                self.display(next, in: snapshot)
+                let originalIsCurrent = self.originals.item.map { item in
+                    snapshot.index(of: item.id).map(snapshot.item(at:)) == item
+                } ?? false
+                if !originalIsCurrent { self.originals.cancel() }
+                self.display(next, in: snapshot, preservingOriginals: originalIsCurrent)
+                if originalIsCurrent { self.originals.resumeConfirmedExport() }
             }
         }
     }
@@ -615,7 +625,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
     }
 
-    private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true) {
+    private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true, preservingOriginals: Bool = false) {
         let item = assets.item(at: next)
         let same = selected?.id == item.id
         let sameVersion = selected == item
@@ -626,7 +636,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         editButton.isEnabled = true
         index = next
         if !sameVersion {
-            resetToolRequests()
+            resetToolRequests(preservingOriginals: preservingOriginals)
             if !selectionChanged { refreshCommandMenu() }
             if showsInfo && editor == nil { fetchDetails(item) }
         }
@@ -950,6 +960,19 @@ extension SystemPhotoLibraryViewController {
         if detailsGeneration == generation { cancelDetails = cancel }
     }
 
+    private func canStartOriginals(_ sender: Any?) -> Bool {
+        !originals.isBusy && !exportBusy && batch == nil && !shareBusy && commandAsset(sender) != nil
+    }
+
+    @objc func exportOriginalResources(_ sender: Any?) {
+        guard canStartOriginals(sender), let item = commandAsset(sender), let window = view.window else { return }
+        originals.choose(item: item, in: window) { [weak self] in
+            guard let self, self.libraryToolsAvailable else { return false }
+            if self.validatingSelection { return nil }
+            return self.source.isCurrent(item)
+        }
+    }
+
     var copyItem: LibraryImageItem? {
         guard libraryToolsAvailable, !validatingSelection, let window = view.window,
               window === NSApp.keyWindow, !(window.firstResponder is NSText) else { return nil }
@@ -963,7 +986,8 @@ extension SystemPhotoLibraryViewController {
         }
     }
 
-    private func resetToolRequests() {
+    private func resetToolRequests(preservingOriginals: Bool = false) {
+        if !preservingOriginals { originals.cancel() }
         canvas.menu = nil
         cancelBatch()
         clipboard.reset()
@@ -1045,7 +1069,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func canStartBatch(_ sender: Any?) -> Bool {
-        displayedAsset != nil && batch == nil && !exportBusy && !shareBusy && acceptsContext(sender) && validCommandScope(sender)
+        displayedAsset != nil && batch == nil && !exportBusy && !shareBusy && !originals.isBusy && acceptsContext(sender) && validCommandScope(sender)
     }
 
     private func commandScope(_ sender: Any?) -> LibraryBatchScope? {
@@ -1218,7 +1242,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     func chooseHandoffApp(remember: Bool, sender: Any?) {
-        guard !exportBusy, batch == nil, !shareBusy, let item = commandAsset(sender), let window = view.window,
+        guard !exportBusy, batch == nil, !shareBusy, !originals.isBusy, let item = commandAsset(sender), let window = view.window,
               window.attachedSheet == nil else { return }
         ViewerViewController.pickApplication(in: window) { [weak self] app in
             guard let self, self.commandAsset(sender) == item else { return }
@@ -1228,7 +1252,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     func beginHandoff(_ action: LibraryHandoffEndpoints.Action, sender: Any? = nil) {
-        guard !exportBusy, batch == nil, !shareBusy, let item = commandAsset(sender), let window = view.window,
+        guard !exportBusy, batch == nil, !shareBusy, !originals.isBusy, let item = commandAsset(sender), let window = view.window,
               window.attachedSheet == nil else { return }
         let operation = LibraryPhotoHandoff()
         handoff = operation

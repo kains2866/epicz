@@ -15,6 +15,7 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
     "edit.invalidInput", "edit.encoding", "copyFolder", "revealCopy", "editCopy", "wallpaperCopy",
     "batch.all", "batch.copyNames", "batch.collision", "batch.result", "batch.overLimit",
+    "originals.export", "originals.folder", "originals.companions", "originals.progress",
 ))
 USAGE = "NSPhotoLibraryUsageDescription"
 PHOTOS = "com.apple.security.personal-information.photos-library"

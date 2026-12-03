@@ -1605,3 +1605,7 @@ Drop a folder or image to open";
 "photoLibrary.batch.collision" = "Files with matching names are numbered.";
 "photoLibrary.batch.result" = "Completed %1$d of %2$d · Failed %3$d";
 "photoLibrary.batch.overLimit" = "%d over the size limit";
+"photoLibrary.originals.export" = "Export Original Resources…";
+"photoLibrary.originals.folder" = "Choose where to create a folder for this photo’s original files.";
+"photoLibrary.originals.companions" = "Include alternate photos (RAW/JPEG) and Live Photo video";
+"photoLibrary.originals.progress" = "Exporting original resources…";

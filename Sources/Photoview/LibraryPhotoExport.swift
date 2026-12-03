@@ -143,6 +143,7 @@ extension SystemPhotoLibraryViewController {
             add(L10n.f("photoLibrary.batch.copyNames", "复制选中的 %d 个文件名", scope.members.count),
                 #selector(copySelectedNames(_:)), scope: scope)
         }
+        add(LibraryOriginalPanel.title, #selector(exportOriginalResources(_:)), target: target)
         add(L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)))
         menu.addItem(.separator())
         for action in [#selector(revealInFinder(_:)), #selector(openInEditor(_:)), #selector(setWallpaper(_:))] {

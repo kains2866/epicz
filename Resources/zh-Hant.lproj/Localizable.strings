@@ -1598,3 +1598,7 @@ Return  重新命名目前圖片
 "photoLibrary.batch.collision" = "同名檔案會自動編號。";
 "photoLibrary.batch.result" = "已完成 %1$d / %2$d，失敗 %3$d";
 "photoLibrary.batch.overLimit" = "%d 張超過大小限制";
+"photoLibrary.originals.export" = "輸出原始資源⋯";
+"photoLibrary.originals.folder" = "選擇儲存位置。此照片的原始檔案會存入一個新檔案夾。";
+"photoLibrary.originals.companions" = "包含替代照片（RAW/JPEG）與原況照片影片";
+"photoLibrary.originals.progress" = "正在輸出原始資源⋯";

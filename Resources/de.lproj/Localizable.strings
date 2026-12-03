@@ -1593,3 +1593,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.batch.collision" = "Dateien mit gleichem Namen werden nummeriert.";
 "photoLibrary.batch.result" = "%1$d von %2$d abgeschlossen · %3$d fehlgeschlagen";
 "photoLibrary.batch.overLimit" = "%d über dem Größenlimit";
+"photoLibrary.originals.export" = "Originaldateien exportieren…";
+"photoLibrary.originals.folder" = "Wähle, wo ein Ordner für die Originaldateien dieses Fotos erstellt werden soll.";
+"photoLibrary.originals.companions" = "Alternative Fotos (RAW/JPEG) und Live Photo-Video einschließen";
+"photoLibrary.originals.progress" = "Originaldateien werden exportiert…";

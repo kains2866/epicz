@@ -1593,3 +1593,7 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.batch.collision" = "Aynı adlı dosyalar numaralandırılır.";
 "photoLibrary.batch.result" = "%2$d öğeden %1$d tanesi tamamlandı · %3$d başarısız";
 "photoLibrary.batch.overLimit" = "%d öğe boyut sınırını aşıyor";
+"photoLibrary.originals.export" = "Özgün dosyaları dışa aktar…";
+"photoLibrary.originals.folder" = "Bu fotoğrafın özgün dosyaları için nerede klasör oluşturulacağını seçin.";
+"photoLibrary.originals.companions" = "Alternatif fotoğrafları (RAW/JPEG) ve Live Photo videosunu dahil et";
+"photoLibrary.originals.progress" = "Özgün dosyalar dışa aktarılıyor…";

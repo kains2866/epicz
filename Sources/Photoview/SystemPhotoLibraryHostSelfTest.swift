@@ -60,6 +60,7 @@ enum SystemPhotoLibraryHostSelfTest {
                 ("photo tool commands follow the active window", { try toolsInActiveWindow(files[0]) }),
                 ("superseded queued inspection releases its rendition", releaseQueuedInspection),
                 ("inspection follows the displayed Photos rendition and active window", { try inspection(files[0]) }),
+                ("original resource export opens a folder chooser for the active asset", originalResourceMenu),
                 ("Open With drops background folder targets", { try refreshOpenWithMenu(files[0]) }),
                 ("Finder opens a new window beside the active library", { try finderOpen([files[1]]) }),
                 ("Finder multi-selection opens together beside the library", { try finderOpen(files) }),
@@ -661,6 +662,72 @@ enum SystemPhotoLibraryHostSelfTest {
         try expect(graph.histogram == nil && !canvas.debugInspectHasMask, "revoked pixels still inspected")
         try expect(viewer.inspect.showHistogram && !viewer.inspect.showClipping && !viewer.inspect.showPeaking &&
                    viewer.inspect.histogramView.histogram == expected, "Photos changed the background folder inspection")
+    }
+
+    private static func originalResourceMenu() throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        host.showWindow(nil)
+        let source = HostLibrary()
+        try enterLibrary(host, source)
+        source.loadCompletion?([], FakeAssets(count: 2))
+        let action = NSSelectorFromString("exportOriginalResources:")
+        guard let window = host.window, let library = host.contentViewController as? SystemPhotoLibraryViewController,
+              let command = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first(where: { $0.action == action })
+        else { throw Failure("File menu lacks Export Original Resources") }
+        try withKeyWindow(window) {
+            try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
+                       "original resource command targets the wrong window")
+            try expect(library.validateMenuItem(command) && NSApp.sendAction(action, to: command.target, from: command),
+                       "original resource command unavailable")
+        }
+        try wait("folder chooser did not open") { window.attachedSheet is NSOpenPanel }
+        guard let panel = window.attachedSheet as? NSOpenPanel else { throw Failure("missing folder chooser") }
+        try expect(panel.canChooseDirectories && !panel.canChooseFiles && !panel.allowsMultipleSelection && panel.accessoryView != nil,
+                   "chooser must select one folder and offer paired resources")
+        panel.cancel(nil)
+        try wait("folder chooser did not dismiss") { window.attachedSheet == nil }
+        try drainMainQueue()
+        try expect(library.validateMenuItem(command), "cancel left export unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let access = OriginalFixtureAccess(item: FakeAssets(count: 2).item(at: 0))
+        library.originals.access = access
+        try withKeyWindow(window) { _ = NSApp.sendAction(action, to: command.target, from: command) }
+        try wait("second chooser missing") { window.attachedSheet is NSOpenPanel }
+        guard let confirmed = window.attachedSheet as? NSOpenPanel else { throw Failure("missing second chooser") }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try withPanelSelection(root, in: confirmed) {
+            window.endSheet(confirmed, returnCode: .OK)
+            confirmed.orderOut(nil)
+            try drainMainQueue()
+            try expect(library.originals.isBusy, "confirming during activation discarded the destination")
+            source.loadCompletion?([], FakeAssets(count: 2))
+            try wait("confirmed export did not publish") { FileManager.default.fileExists(atPath: root.appendingPathComponent("Camera/Camera.jpg").path) }
+            try wait("export did not finish or dismiss its sheet") { !library.originals.isBusy && window.attachedSheet == nil }
+        }
+        let bytes = try Data(contentsOf: root.appendingPathComponent("Camera/Camera.jpg"))
+        try expect(bytes == OriginalFixtureAccess.bytes, "confirmed export delivered different bytes")
+        let slow = OriginalFixtureAccess(item: access.item, pause: true)
+        library.originals.access = slow
+        try withKeyWindow(window) { _ = NSApp.sendAction(action, to: command.target, from: command) }
+        try wait("third chooser missing") { window.attachedSheet is NSOpenPanel }
+        guard let downloading = window.attachedSheet as? NSOpenPanel else { throw Failure("missing third chooser") }
+        try withPanelSelection(root, in: downloading) {
+            window.endSheet(downloading, returnCode: .OK)
+            try wait("transfer did not show progress") { window.attachedSheet != nil && !(window.attachedSheet is NSOpenPanel) }
+        }
+        guard let progress = window.attachedSheet else { throw Failure("missing transfer progress") }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loadCompletion?([], FakeAssets(count: 2))
+        try expect(window.attachedSheet === progress && library.originals.isBusy, "activation cancelled an unchanged asset")
+        window.endSheet(progress, returnCode: .alertFirstButtonReturn)
+        try wait("cancel did not stop the resource request") { slow.wasCancelled && window.attachedSheet == nil }
+        let groups = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        try expect(groups == ["Camera"], "cancel published a partial group")
+        source.permission = .denied
+        try expect(!library.validateMenuItem(command), "export available without Photos permission")
     }
 
     private static func refreshOpenWithMenu(_ file: URL) throws {

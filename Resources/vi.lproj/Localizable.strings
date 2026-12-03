@@ -1593,3 +1593,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.batch.collision" = "Các tệp trùng tên sẽ được đánh số.";
 "photoLibrary.batch.result" = "Hoàn tất %1$d trên %2$d · Thất bại %3$d";
 "photoLibrary.batch.overLimit" = "%d tệp vượt giới hạn kích thước";
+"photoLibrary.originals.export" = "Xuất tệp gốc…";
+"photoLibrary.originals.folder" = "Chọn nơi tạo thư mục chứa các tệp gốc của ảnh này.";
+"photoLibrary.originals.companions" = "Bao gồm ảnh thay thế (RAW/JPEG) và video Live Photo";
+"photoLibrary.originals.progress" = "Đang xuất tệp gốc…";

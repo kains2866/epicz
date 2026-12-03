@@ -1593,3 +1593,7 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.batch.collision" = "Les fichiers de même nom sont numérotés.";
 "photoLibrary.batch.result" = "%1$d sur %2$d terminés · %3$d échecs";
 "photoLibrary.batch.overLimit" = "%d dépassent la taille limite";
+"photoLibrary.originals.export" = "Exporter les fichiers originaux…";
+"photoLibrary.originals.folder" = "Choisissez où créer un dossier pour les fichiers originaux de cette photo.";
+"photoLibrary.originals.companions" = "Inclure les variantes (RAW/JPEG) et la vidéo de la Live Photo";
+"photoLibrary.originals.progress" = "Exportation des fichiers originaux…";
