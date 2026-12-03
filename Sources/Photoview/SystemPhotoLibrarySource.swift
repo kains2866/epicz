@@ -38,6 +38,8 @@ protocol SystemLibraryProviding: AnyObject {
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
     /// Read-only original filename of the asset's photo resource, when it can
     /// be read locally. The default reports no name.
@@ -48,6 +50,11 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        request(item: item, size: size, network: false, progress: { _ in }, completion: completion)
+    }
+
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
 
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
@@ -59,7 +66,7 @@ extension SystemLibraryProviding {
 }
 
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
-protocol PhotoKitAccess: AnyObject {
+protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
@@ -401,7 +408,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     }
 
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
-        let operation = BlockOperation { [access] in
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [access] in
             guard LibraryPermission(access.status) == .allowed,
                   let asset = currentAsset(for: item, using: access) else {
                 DispatchQueue.main.async { completion(nil) }
@@ -419,25 +427,27 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     /// only group when every resource carries the same bytes. nil means the
     /// group could not be verified locally and the asset is left out.
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? {
+        guard !Task.isCancelled else { return nil }
         let resources: [PHAssetResource]? = await withCheckedContinuation { continuation in
             let operation = BlockOperation()
             operation.addExecutionBlock { [access] in
-                guard LibraryPermission(access.status) == .allowed,
-                      let asset = access.image(id: item.id),
-                      asset.modificationDate == item.modificationDate,
-                      CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize
-                else { continuation.resume(returning: nil); return }
+                guard let asset = currentAsset(for: item, using: access) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 let group = PHAssetResource.assetResources(for: asset)
                 continuation.resume(returning: group.isEmpty ? nil : group)
             }
             queue.addOperation(operation)
         }
-        guard let resources else { return nil }
+        guard let resources, !Task.isCancelled else { return nil }
         var fingerprints: [LibraryResourceFingerprint] = []
         for resource in resources {
-            guard let fingerprint = await read(resource), !Task.isCancelled else { return nil }
+            guard LibraryPermission(access.status) == .allowed, !Task.isCancelled,
+                  let fingerprint = await read(resource), !Task.isCancelled else { return nil }
             fingerprints.append(fingerprint)
         }
+        guard currentAsset(for: item, using: access) != nil, !Task.isCancelled else { return nil }
         return LibraryResourceIdentity(fingerprints)
     }
 
@@ -456,6 +466,19 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
 
     func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        requestImage(item: item, size: size, network: network, delivery: .opportunistic,
+                     progress: progress, completion: completion)
+    }
+
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        requestImage(item: item, size: size, network: false, delivery: .highQualityFormat,
+                     progress: { _ in }, completion: completion)
+    }
+
+    private func requestImage(item: LibraryImageItem, size: CGSize, network: Bool,
+                              delivery: PHImageRequestOptionsDeliveryMode, progress: @escaping (Double) -> Void,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
         let pending = PendingLibraryImage()
@@ -485,7 +508,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             }
             let options = PHImageRequestOptions()
             options.version = .current
-            options.deliveryMode = .opportunistic
+            options.deliveryMode = delivery
             options.resizeMode = .fast
             options.isNetworkAccessAllowed = network
             options.progressHandler = { [weak self, weak operation] value, _, _, _ in

@@ -1584,7 +1584,6 @@ Return  Переименовать текущее изображение
 "photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
 "photoLibrary.reverseOrder" = "Обратный порядок";
 "photoSearch.library" = "Поиск по фото медиатеки";
-"photoSearch.progress.cloud" = " · %1$@ только в iCloud";
 "menu.reviewQuality" = "Проверить качество фото…";
 "photoLibrary.review.scope" = "Проверка «%@» · фото: %d";
 "photoLibrary.review.progress" = "Проверено %1$@/%2$@ · Проиндексировано %3$@ · Ресурсов подтверждено %4$@";
@@ -1594,3 +1593,7 @@ Return  Переименовать текущее изображение
 "photoLibrary.review.searchScope" = "Результаты поиска";
 "photoLibrary.review.cancelled" = "Проверка отменена";
 "photoLibrary.review.readOnly" = "Проверка только для чтения: ничего не изменяется, не перемещается и не удаляется";
+"photoSearch.libraryIndex" = "Проиндексировано %1$@/%2$@";
+"photoLibrary.review.close" = "Закрыть проверку";
+"photoLibrary.review.similar" = "Похожие фото";
+"photoLibrary.review.noSimilar" = "Похожие фото не найдены";

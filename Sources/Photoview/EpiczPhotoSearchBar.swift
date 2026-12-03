@@ -38,8 +38,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     var onSubmit: ((String, EpiczPhotoSearch.Mode) -> Void)?
     var onClear: (() -> Void)?
     var onCancel: (() -> Void)?
-    /// Extra scope detail appended to the status line (for example the count
-    /// of items that only exist in iCloud and stay outside the indexed scope).
+    /// Index coverage for scopes with unavailable or unexamined items.
     var statusSuffix: String = "" {
         didSet {
             guard statusSuffix != oldValue, status != .idle else { return }

@@ -14,7 +14,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         configure(sort, key: "menu.sort", fallback: "排序方式", symbol: "arrow.up.arrow.down",
                   target: target, action: #selector(target.showSortMenu(_:)))
         configure(search, key: "photoSearch.field", fallback: "搜索照片", symbol: "magnifyingglass",
-                  target: target, action: #selector(target.showPhotoSearch(_:)))
+                  target: target, action: #selector(target.showLibraryPhotoSearch(_:)))
         configure(info, key: "menu.info", fallback: "照片信息", symbol: "info.circle",
                   target: target, action: #selector(target.toggleInfoPanel(_:)))
         configure(pin, key: "menu.pin", fallback: "窗口置顶", symbol: "pin",

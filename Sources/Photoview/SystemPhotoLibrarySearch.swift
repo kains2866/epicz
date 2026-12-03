@@ -59,7 +59,7 @@ actor LibrarySearchCache {
     }
 
     func remember(_ analysis: LibrarySearchAnalysis, for item: LibraryImageItem) {
-        if let old = entries[item.id] { totalCost -= old.cost }
+        drop(item.id)
         let cost = Self.cost(of: analysis, id: item.id)
         guard cost <= costLimit else { return }
         while entries.count >= countLimit, let first = entries.keys.first {
@@ -92,11 +92,7 @@ actor LibrarySearchCache {
 /// capped regardless of how many searches overlap.
 @MainActor
 final class LibrarySearchEngine {
-    enum SearchError: Error, Equatable {
-        case emptyScope
-    }
-
-    private let cache = LibrarySearchCache()
+    private var cache = LibrarySearchCache()
     private let permits: PhotoSearchPermits
     private let workerCount: Int
     private let analyzer: LibrarySearchAnalyzer
@@ -161,7 +157,12 @@ final class LibrarySearchEngine {
         return requestID
     }
 
-    func cancel() { active?.cancel() }
+    func cancel() { active?.cancel(); active = nil }
+
+    func invalidateIndex() {
+        cancel()
+        cache = LibrarySearchCache()
+    }
 }
 
 /// Label aliases are process-wide; loading them once keeps repeated searches
@@ -172,7 +173,8 @@ enum SearchLabels {
     )
 }
 
-private struct LibrarySearchOutcome: Sendable {    let item: LibraryImageItem
+private struct LibrarySearchOutcome: Sendable {
+    let item: LibraryImageItem
     let isMatch: Bool
     let skipped: Bool
 }
@@ -183,24 +185,33 @@ private enum LibrarySearchWorker {
         cache: LibrarySearchCache, permits: PhotoSearchPermits
     ) async -> LibrarySearchOutcome? {
         guard !Task.isCancelled else { return nil }
-        if let cached = await cache.analysis(for: item) { return deliver(cached, item: item, matcher: matcher) }
+        var analysis = await cache.analysis(for: item) ?? LibrarySearchAnalysis()
+        let needsContent = matcher.mode.includesContent && analysis.categories == nil
+        let needsText = matcher.mode.includesText && analysis.text == nil
+        guard needsContent || needsText else { return deliver(analysis, item: item, matcher: matcher) }
 
-        let mode = matcher.mode
+        let mode: EpiczPhotoSearch.Mode = needsContent && needsText ? .all : (needsContent ? .content : .text)
         guard await permits.acquire() else { return nil }
         let fresh = Task.isCancelled ? nil : await matcher.analyzer(item, mode)
         await permits.release()
         guard !Task.isCancelled else { return nil }
-        guard let fresh else { return LibrarySearchOutcome(item: item, isMatch: false, skipped: true) }
-        if fresh.categories != nil || fresh.text != nil || fresh.filename != nil {
-            await cache.remember(fresh, for: item)
+        if let fresh {
+            analysis = LibrarySearchAnalysis(categories: fresh.categories ?? analysis.categories,
+                                              text: fresh.text.map(PhotoSearchQuery.normalizedText) ?? analysis.text,
+                                              filename: fresh.filename ?? analysis.filename)
+            if analysis.categories != nil || analysis.text != nil {
+                await cache.remember(analysis, for: item)
+            }
         }
-        return deliver(fresh, item: item, matcher: matcher)
+        return deliver(analysis, item: item, matcher: matcher)
     }
 
     private static func deliver(
         _ analysis: LibrarySearchAnalysis, item: LibraryImageItem, matcher: LibrarySearchMatcher
     ) -> LibrarySearchOutcome {
-        LibrarySearchOutcome(item: item, isMatch: matcher.matches(analysis), skipped: false)
+        let incomplete = (matcher.mode.includesContent && analysis.categories == nil)
+            || (matcher.mode.includesText && analysis.text == nil)
+        return LibrarySearchOutcome(item: item, isMatch: matcher.matches(analysis), skipped: incomplete)
     }
 }
 

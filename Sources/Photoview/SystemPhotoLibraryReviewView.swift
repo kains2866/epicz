@@ -1,74 +1,78 @@
 import AppKit
 
-/// Compact read-only review bar for the library viewer. It names the scope and
-/// its size, reports indexing progress, can be cancelled, and lists exact
-/// duplicates, similar photos, closed-eye and blurry candidates. Choosing a
-/// result only displays that asset on the gallery canvas: nothing is written,
-/// rated, moved, deleted or downloaded.
 @MainActor
 final class SystemPhotoLibraryReviewView: NSStackView {
     var onCancel: (() -> Void)?
-    var onSelect: (([LibraryImageItem]) -> Void)?
+    var onClose: (() -> Void)?
+    var onSelect: ((LibraryImageItem) -> Void)?
 
     private let scopeLabel = NSTextField(labelWithString: "")
-    private let progress = NSProgressIndicator()
+    private let spinner = NSProgressIndicator()
     private let progressLabel = NSTextField(labelWithString: "")
     private let cancelButton = NSButton()
     private let categories = NSPopUpButton()
     private let results = NSPopUpButton()
-    private let noteLabel = NSTextField(labelWithString: "")
-    private var groups: [CleanupCategory: [[LibraryImageItem]]] = [:]
-    private var titles: [String: String] = [:]
-    private var limitNote: String?
+    private let noteLabel = NSTextField(wrappingLabelWithString: "")
+    private let choices = NSStackView()
     private let scopeTotal: Int
+    private var report = LibraryCleanupScan.Results()
+    private var limitNote: String?
     private var lastUpdate = Date.distantPast
+
+    private static let categoryOrder: [CleanupCategory] = [.duplicate, .similar, .closedEyes, .blurry]
 
     init(scopeTitle: String, total: Int) {
         scopeTotal = total
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("photoLibrary.review")
-        orientation = .horizontal
-        alignment = .centerY
-        spacing = 8
+        orientation = .vertical
+        alignment = .leading
+        spacing = 5
         edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+        Theme.paint(self, background: .windowBackgroundColor, border: Theme.overlay(0.16))
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
         toolTip = L10n.t("photoLibrary.review.readOnly", "只读复查：不会修改、移动或删除照片")
-        setAccessibilityLabel(toolTip)
 
         scopeLabel.stringValue = L10n.f("photoLibrary.review.scope", "复查「%@」· %d 张", scopeTitle, total)
-        scopeLabel.textColor = .white
+        scopeLabel.toolTip = scopeLabel.stringValue
         scopeLabel.lineBreakMode = .byTruncatingTail
         scopeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        scopeLabel.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
 
-        progress.style = .spinning
-        progress.controlSize = .small
-        progress.isIndeterminate = true
-        progress.setAccessibilityElement(false)
+        let closeTitle = L10n.t("photoLibrary.review.close", "关闭复查")
+        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: closeTitle) ?? NSImage(),
+                             target: self, action: #selector(closeReview))
+        close.setAccessibilityLabel(closeTitle)
+        close.toolTip = closeTitle
+        close.bezelStyle = .rounded
+        close.controlSize = .small
+        let heading = NSStackView(views: [scopeLabel, close])
 
-        progressLabel.textColor = .white
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.setAccessibilityElement(false)
         progressLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         progressLabel.lineBreakMode = .byTruncatingTail
         progressLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
+        progressLabel.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
         cancelButton.title = L10n.t("alert.cancel", "取消")
         cancelButton.bezelStyle = .rounded
         cancelButton.controlSize = .small
         cancelButton.identifier = NSUserInterfaceItemIdentifier("photoLibrary.review.cancel")
         cancelButton.target = self
         cancelButton.action = #selector(cancelScan)
+        let progressRow = NSStackView(views: [spinner, progressLabel, cancelButton])
 
-        for category in [CleanupCategory.duplicate, .similar, .closedEyes, .blurry] {
-            categories.addItem(withTitle: category.title)
+        for category in Self.categoryOrder {
+            categories.addItem(withTitle: title(for: category))
             categories.lastItem?.tag = category.rawValue
-            categories.lastItem?.representedObject = category
         }
         categories.identifier = NSUserInterfaceItemIdentifier("photoLibrary.review.category")
         categories.target = self
         categories.action = #selector(pickCategory)
         categories.setAccessibilityLabel(L10n.t("photoLibrary.review.category", "复查类别"))
-
         results.identifier = NSUserInterfaceItemIdentifier("photoLibrary.review.results")
         results.target = self
         results.action = #selector(pickResult)
@@ -76,96 +80,95 @@ final class SystemPhotoLibraryReviewView: NSStackView {
         results.cell?.lineBreakMode = .byTruncatingTail
         results.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
         results.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        noteLabel.textColor = .white
-        noteLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        noteLabel.lineBreakMode = .byTruncatingTail
-
-        for view in [scopeLabel, progress, progressLabel, cancelButton, categories, results, noteLabel] as [NSView] {
-            addArrangedSubview(view)
-        }
+        choices.addArrangedSubview(categories)
+        choices.addArrangedSubview(results)
+        choices.isHidden = true
         categories.isHidden = true
         results.isHidden = true
+
+        noteLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         noteLabel.isHidden = true
-        progress.startAnimation(nil)
-        progressLabel.stringValue = L10n.f("photoLibrary.review.progress", "已检查 %1$@/%2$@ · 已索引 %3$@ · 已核对资源 %4$@", "0", "0", "0", "0")
+        for row in [heading, progressRow, choices, noteLabel] as [NSView] {
+            addArrangedSubview(row)
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12).isActive = true
+        }
+        spinner.startAnimation(nil)
+        update(.init(total: min(total, LibraryCleanupScan.windowLimit)))
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
 
     func update(_ progress: LibraryCleanupScan.Progress) {
-        // Label writes are throttled; large scopes report many items per second.
         guard Date().timeIntervalSince(lastUpdate) > 0.1 else { return }
         lastUpdate = Date()
         progressLabel.stringValue = Self.text(progress)
+        progressLabel.toolTip = progressLabel.stringValue
     }
 
-    func finish(_ results: LibraryCleanupScan.Results, limitedTo limit: Int) {
-        progress.stopAnimation(nil)
-        progress.isHidden = true
+    func finish(_ report: LibraryCleanupScan.Results, limitedTo limit: Int) {
+        spinner.stopAnimation(nil)
+        spinner.isHidden = true
         cancelButton.isHidden = true
-        groups = results.groups
-        progressLabel.stringValue = Self.text(results.progress)
-        // Photos beyond the bounded review window are reported, never dropped silently.
-        limitNote = scopeTotal > limit
-            ? L10n.f("photoLibrary.review.limit", "仅检查了前 %d 张", limit) : nil
+        self.report = report
+        progressLabel.stringValue = Self.text(report.progress)
+        progressLabel.toolTip = progressLabel.stringValue
+        limitNote = scopeTotal > limit ? L10n.f("photoLibrary.review.limit", "仅检查了前 %d 张", limit) : nil
+        choices.isHidden = false
         categories.isHidden = false
-        // Open on the first category that has candidates; duplicates come first.
-        if let first = [CleanupCategory.duplicate, .similar, .closedEyes, .blurry]
-            .first(where: { !(groups[$0] ?? []).isEmpty }) {
+        if let first = Self.categoryOrder.first(where: { !(report.groups[$0] ?? []).isEmpty }) {
             categories.selectItem(withTag: first.rawValue)
         }
         showResults()
     }
 
     func showCancelled() {
-        progress.stopAnimation(nil)
-        progress.isHidden = true
+        spinner.stopAnimation(nil)
+        spinner.isHidden = true
         cancelButton.isHidden = true
-        categories.isHidden = true
-        results.isHidden = true
-        noteLabel.isHidden = true
         progressLabel.stringValue = L10n.t("photoLibrary.review.cancelled", "复查已取消")
+        progressLabel.toolTip = nil
     }
 
-    func updateTitles(_ titles: [String: String]) {
-        self.titles.merge(titles) { _, new in new }
-        showResults()
-    }
-
-    @objc private func cancelScan() {
-        onCancel?()
-        showCancelled()
-    }
-
+    @objc private func cancelScan() { onCancel?() }
+    @objc private func closeReview() { onClose?() }
     @objc private func pickCategory() { showResults() }
 
     @objc private func pickResult() {
-        guard let group = selectedGroup, !group.isEmpty else { return }
-        onSelect?(group)
+        if let item = results.selectedItem?.representedObject as? LibraryImageItem { onSelect?(item) }
     }
 
-    private var selectedGroup: [LibraryImageItem]? {
-        guard let category = categories.selectedItem?.representedObject as? CleanupCategory else { return nil }
-        return groups[category]?[safe: results.indexOfSelectedItem]
+    private func title(for category: CleanupCategory) -> String {
+        if category == .similar { return L10n.t("photoLibrary.review.similar", "相似照片") }
+        return category.title
     }
 
     private func showResults() {
-        guard let category = categories.selectedItem?.representedObject as? CleanupCategory else { return }
-        let selected = selectedGroup?.first?.id
-        let list = groups[category] ?? []
-        results.removeAllItems()
-        for (offset, group) in list.enumerated() {
-            results.addItem(withTitle: group.map { titles[$0.id] ?? "#\(offset + 1)" }.joined(separator: " · "))
+        guard let tag = categories.selectedItem?.tag, let category = CleanupCategory(rawValue: tag) else { return }
+        let groups = report.groups[category] ?? []
+        let grouped = category == .duplicate || category == .similar
+        let filenames = grouped ? [:] : Dictionary(grouping: groups.flatMap { $0 }) { report.titles[$0.id] ?? "" }
+        let menu = NSMenu()
+        for (groupIndex, group) in groups.enumerated() {
+            if grouped, groupIndex > 0 { menu.addItem(.separator()) }
+            for item in group {
+                let position = (report.positions[item.id, default: 0] + 1).formatted()
+                let name = report.titles[item.id] ?? "#\(position)"
+                let title = grouped || (filenames[name]?.count ?? 0) > 1 ? "\(name) · #\(position)" : name
+                let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                entry.representedObject = item
+                menu.addItem(entry)
+            }
         }
-        results.isHidden = false
-        results.isEnabled = !list.isEmpty
-        noteLabel.stringValue = [list.isEmpty ? category.emptyText : nil, limitNote].compactMap { $0 }
-            .joined(separator: " · ")
+        results.menu = menu
+        results.isHidden = groups.isEmpty
+        let empty = category == .similar ? L10n.t("photoLibrary.review.noSimilar", "没有发现相似照片") : category.emptyText
+        noteLabel.stringValue = [groups.isEmpty ? empty : nil, limitNote].compactMap { $0 }.joined(separator: " · ")
         noteLabel.isHidden = noteLabel.stringValue.isEmpty
-        if let selected, let index = list.firstIndex(where: { $0.first?.id == selected }) {
-            results.selectItem(at: index)
-        }
     }
 
     private static func text(_ progress: LibraryCleanupScan.Progress) -> String {
@@ -174,15 +177,12 @@ final class SystemPhotoLibraryReviewView: NSStackView {
                progress.indexed.formatted(), progress.verified.formatted())
     }
 
+    #if DEBUG
     var debugScopeText: String { scopeLabel.stringValue }
     var debugProgressText: String { progressLabel.stringValue }
-    var debugResultTitles: [String] { results.itemTitles }
     var debugIsScanning: Bool { !cancelButton.isHidden }
     var debugCategory: NSPopUpButton { categories }
     var debugResults: NSPopUpButton { results }
     var debugNoteText: String { noteLabel.stringValue }
-}
-
-private extension Array {
-    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+    #endif
 }

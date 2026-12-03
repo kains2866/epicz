@@ -1,4 +1,4 @@
-// Compile this file together with Sources/Photoview/SystemPhotoLibrarySource.swift.
+// Compile this file together with Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity}.swift.
 import AppKit
 import Photos
 
@@ -55,7 +55,7 @@ private final class Collections: PHFetchResult<PHCollection>, @unchecked Sendabl
     override func object(at index: Int) -> PHCollection { items[index] }
 }
 
-private final class FakePhotos: PhotoKitAccess {
+private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     var status: PHAuthorizationStatus = .authorized
     var prompts = 0
     let assets = Assets()
@@ -331,6 +331,16 @@ private struct ProviderTests {
             precondition(photos.options?.version == .current && photos.options?.isNetworkAccessAllowed == network)
             precondition(photos.options?.isSynchronous == false)
         }
+        _ = source.requestLocalAnalysis(item: item, size: size) {
+            precondition(Thread.isMainThread)
+            if case .image(_, final: true) = $0 { events.append("analysis") }
+        }
+        started(false)
+        precondition(photos.options?.deliveryMode == .highQualityFormat)
+        photos.result?(image, nil)
+        wait { events == ["analysis"] }
+        events = []
+        photos.options = nil
         photos.assets.revisions[9_999] = 2
         _ = start(false, target: PHImageManagerMaximumSize)
         wait { events == ["failure"] }

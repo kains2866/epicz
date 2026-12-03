@@ -1601,7 +1601,6 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";
 "photoSearch.library" = "搜索图库照片";
-"photoSearch.progress.cloud" = " · %1$@ 张仅在 iCloud";
 "menu.reviewQuality" = "复查照片质量…";
 "photoLibrary.review.scope" = "复查「%@」· %d 张";
 "photoLibrary.review.progress" = "已检查 %1$@/%2$@ · 已索引 %3$@ · 已核对资源 %4$@";
@@ -1611,3 +1610,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.review.searchScope" = "搜索结果";
 "photoLibrary.review.cancelled" = "复查已取消";
 "photoLibrary.review.readOnly" = "只读复查：不会修改、移动或删除照片";
+"photoSearch.libraryIndex" = "已索引 %1$@/%2$@";
+"photoLibrary.review.close" = "关闭复查";
+"photoLibrary.review.similar" = "相似照片";
+"photoLibrary.review.noSimilar" = "没有发现相似照片";

@@ -1584,7 +1584,6 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
 "photoSearch.library" = "البحث في صور المكتبة";
-"photoSearch.progress.cloud" = " · ‏%1$@ في iCloud فقط";
 "menu.reviewQuality" = "مراجعة جودة الصور…";
 "photoLibrary.review.scope" = "مراجعة «%@» · %d صور";
 "photoLibrary.review.progress" = "تم فحص %1$@/%2$@ · تمت الفهرسة %3$@ · تم التحقق من %4$@ موارد";
@@ -1594,3 +1593,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.review.searchScope" = "نتائج البحث";
 "photoLibrary.review.cancelled" = "تم إلغاء المراجعة";
 "photoLibrary.review.readOnly" = "مراجعة للقراءة فقط: لا يتم تعديل الصور أو نقلها أو حذفها";
+"photoSearch.libraryIndex" = "تمت فهرسة %1$@/%2$@";
+"photoLibrary.review.close" = "إغلاق المراجعة";
+"photoLibrary.review.similar" = "صور متشابهة";
+"photoLibrary.review.noSimilar" = "لم يتم العثور على صور متشابهة";

@@ -1,6 +1,7 @@
 """Inspect a signed macOS app without launching it or requesting Photos access."""
 import argparse
 import plistlib
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -16,9 +17,10 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "edit.invalidInput", "edit.encoding",
 ))
 # Library search and the read-only quality review share the viewer's tables.
-REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.progress.cloud") + tuple(
+REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.libraryIndex") + tuple(
     "photoLibrary.review." + key for key in (
         "scope", "progress", "limit", "category", "results", "searchScope", "cancelled", "readOnly",
+        "close", "similar", "noSimilar",
     ))
 USAGE = "NSPhotoLibraryUsageDescription"
 PHOTOS = "com.apple.security.personal-information.photos-library"
@@ -54,10 +56,12 @@ class PackagingTests(unittest.TestCase):
                     for key in keys:
                         self.assertEqual(actual[key], source[key], key)
                         shared_word = locale == "fr" and key == "photoLibrary.albums"
-                        # zh-Hant shares "iCloud" wording with English only inside the cloud suffix.
-                    shared_word = shared_word or (locale == "zh-Hant" and key == "photoSearch.progress.cloud")
-                    if locale != "en" and key != "photoLibrary.position" and not shared_word:
+                        if locale != "en" and key != "photoLibrary.position" and not shared_word:
                             self.assertNotEqual(actual[key], english[key], key)
+                        if key in REVIEW_KEYS:
+                            placeholders = r"%(?:[1-9]\d*\$)?[@d]"
+                            self.assertCountEqual(re.findall(placeholders, actual[key]),
+                                                  re.findall(placeholders, english[key]), key)
                     if table == "Localizable":
                         self.assertIn(actual["menu.file"], actual["library.packageHint"])
                         self.assertIn(actual["library.open"], actual["library.packageHint"])

@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import CryptoKit
+import Photos
 
 /// The host runs this on the main thread. No Photos framework or real assets
 /// are involved; analyzers and similarity are stubs.
@@ -8,7 +9,9 @@ import CryptoKit
 enum SystemPhotoLibrarySearchSelfTest {
     static func run() async -> Int32 {
         var failures: Int32 = 0
+        var checks = 0
         func check(_ result: Bool, _ description: String) {
+            checks += 1
             if !result {
                 failures += 1
                 NSLog("LIBSEARCH FAIL %@", description)
@@ -22,7 +25,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         await testController(check)
         await testReviewCommand(check)
 
-        NSLog("LIBSEARCH summary failures=%d", failures)
+        NSLog("LIBSEARCH summary checks=%d failures=%d", checks, failures)
         return failures
     }
 
@@ -31,6 +34,9 @@ enum SystemPhotoLibrarySearchSelfTest {
     @MainActor
     private static func testController(_ check: (Bool, String) -> Void) async {
         let source = SearchFakeLibrary()
+        source.identity = { item in
+            ["3", "5"].contains(item.id) ? LibraryResourceIdentity([fingerprint(1, "matching fixture")]) : nil
+        }
         let viewer = SystemPhotoLibraryViewController(source: source)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
@@ -66,10 +72,22 @@ enum SystemPhotoLibrarySearchSelfTest {
               "opening the library triggers no search-sized or network scans")
         viewer.goLast(nil)
         finishRenditions()
+        viewer.zoomActual(nil)
         let canvasStateBefore = find(ZoomableImageView.self, in: root)?.viewState
         let displayedBefore = viewer.displayedAsset?.id
+        let selectedBefore = viewer.orderedSelectionIDs
 
-        viewer.showPhotoSearch(nil)
+        let searchAction = #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:))
+        let searchMenu = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items)
+        if let command = searchMenu?.first(where: { $0.action == searchAction }) {
+            do {
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                    check(NSApp.target(forAction: searchAction, to: command.target, from: command) as? NSViewController === viewer,
+                          "library search routes to the active gallery window")
+                    check(NSApp.sendAction(searchAction, to: command.target, from: command), "the search menu invokes library search")
+                }
+            } catch { check(false, "could not activate the search fixture") }
+        } else { check(false, "library search has a dedicated menu command") }
         check(viewer.searchIsMounted, "the viewer mounts the library search bar")
         // Two assets share one filename; both must surface as distinct IDs.
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
@@ -88,6 +106,17 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(!searchRequests.isEmpty && searchRequests.allSatisfy { Int($0.asset) != nil && !$0.network },
               "the search inspected only the current scope with local renditions")
 
+        strip.collectionView.onClick?(1, [])
+        check(viewer.displayedAsset?.id == "5" && viewer.orderedSelectionIDs == ["5"],
+              "filtered row 2 selects asset 5 instead of album row 2")
+        // A preview can be local while Photos requires a download for the full rendition.
+        let hit = source.requests.last { $0.asset == "5" && $0.size == PHImageManagerMaximumSize }
+        if let hit {
+            source.settled.insert(hit.token)
+            hit.finish(.cloud)
+        }
+        check(hit != nil && !source.requests.contains(where: \.network), "selecting a filtered result never starts a download")
+
         // A review started on a search filter inspects only the filtered scope.
         viewer.showPhotoReview(nil)
         let reviewDeadline = Date().addingTimeInterval(40)
@@ -102,11 +131,24 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(viewer.reviewView?.debugScopeText.contains(L10n.t("photoLibrary.review.searchScope", "搜索结果")) == true,
               "the review names the filtered scope")
         check(viewer.reviewView?.debugProgressText.contains("2") == true, "the review reports its indexed count")
+        if let review = viewer.reviewView {
+            let members = review.debugResults
+            check(members.numberOfItems == 2, "both members of an exact group with the same filename are listed")
+            members.selectItem(at: 0)
+            _ = members.sendAction(members.action, to: members.target)
+            check(viewer.displayedAsset?.id == "3", "the first exact group member selects its own asset")
+            members.selectItem(at: 1)
+            _ = members.sendAction(members.action, to: members.target)
+            check(viewer.displayedAsset?.id == "5", "the second exact group member selects its own asset")
+        }
+
 
         viewer.searchController.reset()
         check(viewer.reviewView == nil, "clearing the search closes the stale review")
         check(strip.collectionView.numberOfItems(inSection: 0) == 8, "clearing the search restores the full scope")
         check(viewer.displayedAsset?.id == displayedBefore, "clearing the search restores the displayed photo")
+        finishRenditions()
+        check(viewer.orderedSelectionIDs == selectedBefore, "clearing search restores the original picked IDs")
         check(find(ZoomableImageView.self, in: root)?.viewState == canvasStateBefore,
               "clearing the search preserves the canvas zoom")
     }
@@ -187,8 +229,17 @@ enum SystemPhotoLibrarySearchSelfTest {
             return
         }
         check(categories.numberOfItems == 4, "all four review categories are available")
+        if let review = viewer.reviewView {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                root.layoutSubtreeIfNeeded()
+                let frame = review.convert(review.bounds, to: root)
+                check(!frame.isEmpty && root.bounds.contains(frame), "the review fits a 640-point window in \(appearance.rawValue)")
+            }
+        }
+
         // Identical fixture pixels make every pair similar, so Similar opens first.
-        check(categories.titleOfSelectedItem == CleanupCategory.similar.title,
+        check(categories.selectedItem?.tag == CleanupCategory.similar.rawValue,
               "the review opens on the first category that has candidates")
         categories.selectItem(withTag: CleanupCategory.blurry.rawValue)
         _ = categories.sendAction(categories.action, to: categories.target)
@@ -218,10 +269,15 @@ enum SystemPhotoLibrarySearchSelfTest {
             return
         }
         check(!cancel.isHidden && review.debugIsScanning, "review shows a cancel control during the scan")
+        await eventually { source.requests.contains { $0.size.width == CleanupScanner.analysisMaxPixel && !source.settled.contains($0.token) } }
         let lateRequests = source.requests.filter { !source.settled.contains($0.token) }
         _ = cancel.sendAction(cancel.action, to: cancel.target)
         check(viewer.reviewView === review && !review.debugIsScanning && review.debugCategory.isHidden,
               "cancelling keeps the review bar without results (hidden=\(review.debugCategory.isHidden), progress=\(review.debugProgressText))")
+        let pending = lateRequests.filter { $0.size.width == CleanupScanner.analysisMaxPixel }
+        await eventually { pending.allSatisfy { source.cancelled.contains($0.token) } }
+        check(!pending.isEmpty && pending.allSatisfy { source.cancelled.contains($0.token) },
+              "cancel reaches the outstanding local rendition request")
         check(review.debugProgressText == L10n.t("photoLibrary.review.cancelled", "复查已取消"),
               "the cancelled review says so")
         for request in lateRequests where request.size.width == CleanupScanner.analysisMaxPixel {
@@ -260,33 +316,6 @@ enum SystemPhotoLibrarySearchSelfTest {
         LibraryImageItem(id: id, pixelSize: size, modificationDate: modification)
     }
 
-    @MainActor
-    private static func collect(
-        _ engine: LibrarySearchEngine, query: String, mode: EpiczPhotoSearch.Mode,
-        items: [LibraryImageItem], onProgress: ((Int, Int, Int) -> Void)? = nil
-    ) async -> (matches: [String], skipped: Int) {
-        await withCheckedContinuation { continuation in
-            var order: [String] = []
-            var skipped = 0
-            var matches: Set<String> = []
-            engine.search(query: query, mode: mode, items: items) { _, event in
-                switch event {
-                case let .progress(item, isMatch, processed, total, skippedCount):
-                    if isMatch { matches.insert(item.id) }
-                    skipped = skippedCount
-                    onProgress?(processed, total, skippedCount)
-                    if processed == total {
-                        let ordered = items.filter { matches.contains($0.id) }.map(\.id)
-                        continuation.resume(returning: (ordered, skipped))
-                    }
-                case .finished:
-                    if !order.isEmpty { return }
-                }
-                order = []
-            }
-        }
-    }
-
     private static func testEngine(_ check: (Bool, String) -> Void) async {
         let items = (1...6).map { item("\($0)") }
         let analyzer: LibrarySearchAnalyzer = { analyzed, _ in
@@ -295,6 +324,16 @@ enum SystemPhotoLibrarySearchSelfTest {
         let results = await searchWith(analyzer: analyzer, items: items, query: "member card 5")
         check(results.matches == ["5"], "text query matches the recognized text of one asset")
         check(results.skipped == 1, "unavailable renditions are reported as skipped, never matched")
+
+        let mixed: LibrarySearchAnalyzer = { _, mode in
+            mode == .text ? .init(text: "圖書館\nInvoice") : .init(categories: ["airplane"])
+        }
+        let mixedEngine = LibrarySearchEngine(analyzer: mixed)
+        let indexed = [item("mode-switch")]
+        let text = await searchWith(engine: mixedEngine, analyzer: mixed, items: indexed, query: "图书馆 invoice")
+        let content = await searchWith(engine: mixedEngine, analyzer: mixed, items: indexed, query: "airplane", mode: .content)
+        check(text.matches == ["mode-switch"], "library OCR shares folder normalization")
+        check(content.matches == ["mode-switch"], "text indexing does not suppress classification")
 
         let duplicates = [item("a"), item("b")]
         let bothNames: LibrarySearchAnalyzer = { analyzed, _ in
@@ -309,23 +348,20 @@ enum SystemPhotoLibrarySearchSelfTest {
     @MainActor
     private static func searchWith(
         engine: LibrarySearchEngine? = nil, analyzer: @escaping LibrarySearchAnalyzer,
-        items: [LibraryImageItem], query: String
+        items: [LibraryImageItem], query: String, mode: EpiczPhotoSearch.Mode = .text
     ) async -> (matches: [String], skipped: Int) {
         let engine = engine ?? LibrarySearchEngine(maxConcurrentImages: 2, analyzer: analyzer)
         return await withCheckedContinuation { continuation in
             var matches: Set<String> = []
             var skipped = 0
-            engine.search(query: query, mode: .text, items: items) { _, event in
+            engine.search(query: query, mode: mode, items: items) { _, event in
                 switch event {
-                case let .progress(analyzed, isMatch, processed, total, skippedCount):
+                case let .progress(analyzed, isMatch, _, _, skippedCount):
                     if isMatch { matches.insert(analyzed.id) }
                     skipped = skippedCount
-                    if processed == total {
-                        let ordered = items.filter { matches.contains($0.id) }.map(\.id)
-                        continuation.resume(returning: (ordered, skipped))
-                    }
                 case .finished:
-                    break
+                    let ordered = items.filter { matches.contains($0.id) }.map(\.id)
+                    continuation.resume(returning: (ordered, skipped))
                 }
             }
         }
@@ -410,6 +446,44 @@ enum SystemPhotoLibrarySearchSelfTest {
         let items = [item("dup-a"), item("dup-b"), item("dup-raw"), item("sim-a"), item("sim-b"),
                      item("blur-1"), item("eye-1"), item("cloud-1")]
         let photo = 1, rawAlternate = 2, pairedVideo = 3
+        let baseGroup = [fingerprint(photo, "frame"), fingerprint(rawAlternate, "raw"), fingerprint(pairedVideo, "video")]
+        check(LibraryResourceIdentity(baseGroup) == LibraryResourceIdentity(baseGroup.reversed()),
+              "resource-group identity is order independent")
+        check(LibraryResourceIdentity(baseGroup + [baseGroup[1]]) != LibraryResourceIdentity(baseGroup),
+              "resource-group identity counts repeated resource types")
+        check(LibraryResourceIdentity(baseGroup) != LibraryResourceIdentity(Array(baseGroup.dropLast()) + [fingerprint(pairedVideo, "other clip")]),
+              "equal still pixels with differing paired-video bytes are distinct")
+        check(LibraryResourceIdentity(baseGroup) != LibraryResourceIdentity([baseGroup[0], baseGroup[2], fingerprint(rawAlternate, "other RAW")]),
+              "equal still pixels with differing RAW bytes are distinct")
+        let chunks = [Data("one".utf8), Data("two".utf8)]
+        let digest = await LibraryResourceDigest().read { receive, finish in
+            chunks.forEach(receive)
+            finish(nil)
+            return {}
+        }
+        check(digest == SHA256.hash(data: Data("onetwo".utf8)), "resource digest covers all chunks in order")
+        let failed = await LibraryResourceDigest().read { receive, finish in
+            receive(chunks[0])
+            finish(CocoaError(.fileReadUnknown))
+            return {}
+        }
+        check(failed == nil, "a failed resource stream never returns a partial digest")
+        let stream = AsyncStream<Int>.makeStream()
+        let pending = Task {
+            await LibraryResourceDigest().read { receive, _ in
+                receive(chunks[0])
+                stream.continuation.yield(1)
+                return { stream.continuation.yield(2); stream.continuation.finish() }
+            }
+        }
+        var events = stream.stream.makeAsyncIterator()
+        let started = await events.next()
+        pending.cancel()
+        let wasCancelled = await events.next()
+        let cancelledDigest = await pending.value
+        check(started == 1 && wasCancelled == 2 && cancelledDigest == nil,
+              "cancel closes the resource request and settles an incomplete stream")
+
         let identityCalls = CallRecorder()
         let sample: LibraryQualitySampler = { analyzed in
             // cloud-1 has no local rendition; the rest share pixels only where noted.
@@ -440,12 +514,12 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         // dup-a and dup-b share a feature print; they are exact, so not "similar".
         let (results, progress) = await runReview(items, sample: sample, identity: identity, distance: { a, b in
-            a == b ? 0 : (a.first == 9 && b.first == 9 ? 0.2 : 9)
+            a == b ? 0 : (a.first == 9 && b.first == 9 ? 0.2 : 100)
         })
 
         check(results.groups[.duplicate]?.map { $0.map(\.id) } == [["dup-a", "dup-b"]],
               "exact duplicates require an equivalent resource group")
-        check(results.groups[.similar]?.map { $0.map(\.id) } == [["sim-a", "sim-b"]],
+        check(results.groups[.similar]?.map { $0.map(\.id) } == [["dup-a", "dup-raw"], ["sim-a", "sim-b"]],
               "similar photos surface as approximate neighbor candidates")
         check(results.groups[.blurry]?.map { $0.map(\.id) } == [["blur-1"], ["eye-1"]],
               "low sharpness is flagged read-only, as in the folder cleanup")
@@ -581,6 +655,8 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var settled = Set<Int32>()
+    var identity: (LibraryImageItem) -> LibraryResourceIdentity? = { _ in nil }
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { identity(item) }
     var stops = 0
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
@@ -597,7 +673,8 @@ final class SearchFakeLibrary: SystemLibraryProviding {
         requests.append(Request(token: token, asset: item.id, size: size, network: network, finish: completion))
         return token
     }
-    func cancel(_ request: Int32) {}
+    var cancelled = Set<Int32>()
+    func cancel(_ request: Int32) { cancelled.insert(request) }
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         completion(item.id == "3" || item.id == "5" ? "IMG_0003.JPG" : "IMG_00\(item.id).JPG")
     }

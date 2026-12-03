@@ -31,6 +31,9 @@ final class LibrarySearchController {
     private var progress: (processed: Int, total: Int)?
     private var matches = Set<String>()
     private var matchedItems: [LibraryImageItem] = []
+    private var positions: [String: Int] = [:]
+    private var scopeTotal = 0
+    private static let indexLimit = 2000
     private var published: Int?
     private var skipped = 0
     private var pendingUpdate: Task<Void, Never>?
@@ -103,11 +106,11 @@ final class LibrarySearchController {
     /// span two scopes. Snapshot items are enumerated only when the user
     /// actually submits a query — never on open.
     func setScope(_ assets: LibraryAssets?, scopeID: String, generation: UInt) {
-        let count = assets?.count ?? -1
         if scope.scopeID == scopeID, scope.generation == generation,
-           scope.assets?.count == count { return }
+           scope.assets?.count == assets?.count { return }
         scope = Scope(scopeID: scopeID, generation: generation, assets: assets)
         reset()
+        engine.invalidateIndex()
     }
 
     func submit(query: String, mode: EpiczPhotoSearch.Mode) {
@@ -128,15 +131,16 @@ final class LibrarySearchController {
             onError(.noScope)
             return
         }
-        // Enumerate the explicit indexed subset once per search; results stay
-        // keyed by asset ID so later snapshot changes cannot leak in.
-        var items: [LibraryImageItem] = []
-        items.reserveCapacity(assets.count)
-        for index in 0..<assets.count { items.append(assets.item(at: index)) }
+        // Capture a bounded prefix once. Offsets order progressive results
+        // without fetching PhotoKit assets during each publication.
+        scopeTotal = assets.count
+        let items = (0..<min(scopeTotal, Self.indexLimit)).map(assets.item(at:))
+        positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
         progress = (0, items.count)
         skipped = 0
         bar.updateStatus(.searching(processed: 0, total: items.count, matches: 0))
         if shouldRestore { onClear() }
+        bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@", "0", scopeTotal.formatted())
         guard requestID == id, progress != nil else { return }
         engine.search(query: trimmed, mode: mode, items: items, requestID: id) { [weak self] id, event in
             self?.receive(event, for: id)
@@ -146,8 +150,9 @@ final class LibrarySearchController {
     func cancel() {
         guard progress != nil else { return }
         engine.cancel()
+        let counts = progress
         endProgress()
-        publish { _ in .cancelled }
+        publish(counts: counts) { _ in .cancelled }
     }
 
     func reset() {
@@ -177,8 +182,9 @@ final class LibrarySearchController {
             progress = (processed, total)
             scheduleUpdate(for: id)
         case .finished:
+            let counts = progress
             endProgress()
-            publish(includeEmpty: true) { .finished(matches: $0) }
+            publish(includeEmpty: true, counts: counts) { .finished(matches: $0) }
             if requestID == id, matches.isEmpty { onNoResults() }
         }
     }
@@ -186,25 +192,28 @@ final class LibrarySearchController {
     private func scheduleUpdate(for id: UUID) {
         guard pendingUpdate == nil else { return }
         pendingUpdate = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled, let self, requestID == id, let progress else { return }
             pendingUpdate = nil
-            publish { .searching(processed: progress.processed, total: progress.total, matches: $0) }
+            publish(counts: progress) { .searching(processed: progress.processed, total: progress.total, matches: $0) }
         }
     }
 
     private func publish(
         includeEmpty: Bool = false,
+        counts: (processed: Int, total: Int)?,
         status: (Int) -> EpiczPhotoSearchBar.Status
     ) {
         let shouldPublish = published != matches.count && (includeEmpty || !matches.isEmpty)
-        let results = shouldPublish ? matchedItems : nil
-        if let results { published = matches.count }
-        // Items that are not locally readable stay outside the indexed scope;
-        // the status text says so instead of silently shrinking the total.
-        bar.statusSuffix = skipped > 0
-            ? L10n.f("photoSearch.progress.cloud", " · %1$@ 张仅在 iCloud", skipped.formatted())
-            : ""
+        let results = shouldPublish ? matchedItems.sorted {
+            positions[$0.id, default: 0] < positions[$1.id, default: 0]
+        } : nil
+        if results != nil { published = matches.count }
+        if let counts {
+            let total = scopeTotal.formatted()
+            bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@",
+                                               (counts.processed - skipped).formatted(), total)
+        }
         bar.updateStatus(status(published ?? 0))
         if let results { onResults(results) }
     }
@@ -221,6 +230,9 @@ final class LibrarySearchController {
         endProgress()
         matches = []
         matchedItems = []
+        positions = [:]
+        scopeTotal = 0
+        bar.statusSuffix = ""
         skipped = 0
         published = nil
     }
