@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import ObjectiveC
+import Photos
 
 /// Exercises the actual window controller, source sheet and AppKit action routing.
 @MainActor
@@ -683,8 +684,9 @@ enum SystemPhotoLibraryHostSelfTest {
             loadCount += 1
             loadCompletion = completion
         }
-        func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
-                     completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                     resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                     completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
             requests += 1
             return requests
         }

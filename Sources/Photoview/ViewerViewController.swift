@@ -4799,28 +4799,9 @@ final class ViewerViewController: NSViewController {
         }
         iv.onViewChange = { [weak self, weak pane] state, animated in
             guard let self, let pane, let cv = self.compareView, !self.compareLoading, self.compareSynced else { return }
-            if NSEvent.modifierFlags.contains(.option) || self.debugOptionHeld {
-                // 按住 ⌥：只动这一格，记下它和大家的差；都还在适应窗口时没有可对齐的位置，不记
-                if let base = self.compareState, !state.fit {
-                    pane.zoomRatio = state.zoom / base.zoom
-                    pane.centerDelta = CGPoint(x: state.center.x - base.center.x, y: state.center.y - base.center.y)
-                } else {
-                    pane.resetAdjustment()
-                }
-                self.refreshCompareInfo()
-                return
-            }
-            if state.fit {
-                self.compareState = nil
-                for other in cv.panes where other !== pane { other.imageView.applyViewState(state, animated: animated) }
-                return
-            }
-            // 去掉这一格自己的偏差，得到大家共用的状态，再按各格的偏差摆
-            let shared = ZoomableImageView.ViewState(
-                fit: false, zoom: state.zoom / pane.zoomRatio,
-                center: CGPoint(x: state.center.x - pane.centerDelta.x, y: state.center.y - pane.centerDelta.y))
-            self.compareState = shared
-            for other in cv.panes where other !== pane { other.imageView.applyViewState(other.placed(shared), animated: animated) }
+            let adjustOnly = NSEvent.modifierFlags.contains(.option) || self.debugOptionHeld
+            cv.synchronize(from: pane, state: state, animated: animated, shared: &self.compareState, adjustOnly: adjustOnly)
+            if adjustOnly { self.refreshCompareInfo() }
         }
         iv.onNeedsDetail = { [weak self, weak pane] in
             guard let self, let pane, let url = pane.url else { return }
@@ -4911,23 +4892,7 @@ final class ViewerViewController: NSViewController {
         guard let cv = compareView else { return }
         compareSynced.toggle()
         if compareSynced {
-            let ref = cv.panes[compareActive].imageView.viewState
-            for p in cv.panes { p.resetAdjustment() }
-            if ref.fit {
-                compareState = nil
-                for p in cv.panes { p.imageView.applyViewState(ref) }
-            } else {
-                compareState = ref
-                for (j, p) in cv.panes.enumerated() where j != compareActive {
-                    let s = p.imageView.viewState
-                    if s.fit {
-                        p.imageView.applyViewState(ref)
-                    } else {
-                        p.zoomRatio = s.zoom / ref.zoom
-                        p.centerDelta = CGPoint(x: s.center.x - ref.center.x, y: s.center.y - ref.center.y)
-                    }
-                }
-            }
+            compareState = cv.resumeSync(from: cv.panes[compareActive])
         }
         flash(compareSynced ? L10n.t("msg.compareSyncOn", "各格一起缩放和拖动（按住 ⌥ 只动一格）")
                             : L10n.t("msg.compareSyncOff", "各格单独缩放和拖动"), seconds: 2)

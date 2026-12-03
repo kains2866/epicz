@@ -1588,3 +1588,5 @@ Return  重新命名目前圖片
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.compare.noEdits" = "這張照片尚未編輯。若要比較兩張不同的照片，請關閉比較，選取兩張照片，再開啟修圖前後比較。";

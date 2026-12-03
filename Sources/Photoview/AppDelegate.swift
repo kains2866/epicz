@@ -94,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if photoWorkflowFixtures(for: "--system-photo-library-compare-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(SystemPhotoLibraryCompareSelfTest.run())
+            }
+            return
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -1759,6 +1767,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
         #selector(ViewerViewController.toggleRawJPEGMerge(_:)): .mergePairs,
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
+        #selector(ViewerViewController.toggleCompare(_:)): .compare,
+        #selector(ViewerViewController.toggleCompare4(_:)): .compare4,
+        #selector(ViewerViewController.toggleCompareSync(_:)): .compareSync,
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
         #selector(ViewerViewController.showPhotoSearch(_:)): .photoSearch,

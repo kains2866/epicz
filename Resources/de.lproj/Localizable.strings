@@ -1583,3 +1583,5 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
+
+"photoLibrary.compare.noEdits" = "Dieses Foto wurde nicht bearbeitet. Um zwei verschiedene Fotos zu vergleichen, schließe den Vergleich, wähle beide Fotos aus und öffne den Vorher-Nachher-Vergleich erneut.";

@@ -1583,3 +1583,5 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
+
+"photoLibrary.compare.noEdits" = "Cette photo n’a pas été retouchée. Pour comparer deux photos distinctes, fermez la comparaison, sélectionnez les deux photos, puis rouvrez la comparaison avant/après.";

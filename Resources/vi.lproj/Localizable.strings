@@ -1583,3 +1583,5 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
+
+"photoLibrary.compare.noEdits" = "Ảnh này chưa được chỉnh sửa. Để so sánh hai ảnh khác nhau, hãy đóng chế độ so sánh, chọn cả hai ảnh rồi mở lại chế độ so sánh trước và sau.";

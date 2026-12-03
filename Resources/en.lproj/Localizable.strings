@@ -1595,3 +1595,5 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+
+"photoLibrary.compare.noEdits" = "This photo has no edits. To compare two separate photos, close the comparison, select both photos, and open Before/After again.";

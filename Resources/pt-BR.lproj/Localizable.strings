@@ -1583,3 +1583,5 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.encoding" = "Não foi possível salvar a imagem editada.";
 "photoLibrary.sortOrder" = "Ordem do Fotos";
 "photoLibrary.reverseOrder" = "Inverter ordem";
+
+"photoLibrary.compare.noEdits" = "Esta foto não tem edições. Para comparar duas fotos diferentes, feche a comparação, selecione as duas fotos e abra novamente a comparação de antes e depois.";

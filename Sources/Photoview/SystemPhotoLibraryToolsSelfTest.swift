@@ -13,7 +13,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         func index(of id: String) -> Int? { ids.firstIndex(of: id) }
     }
 
-    private final class Details: LibraryDetailsProviding {
+    final class Details: LibraryDetailsProviding {
         var info: [(item: LibraryImageItem, finish: (LibraryPhotoDetails?) -> Void)] = []
         var shares: [(item: LibraryImageItem, finish: (Result<URL, Error>) -> Void)] = []
         var cancelledInfo: Set<Int> = []

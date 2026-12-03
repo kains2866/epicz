@@ -1600,3 +1600,5 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.compare.noEdits" = "此照片尚未编辑。要对比两张独立的照片，请关闭对比，选中两张照片，再打开修图前后对比。";

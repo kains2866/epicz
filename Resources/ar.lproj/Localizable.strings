@@ -1583,3 +1583,5 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
+
+"photoLibrary.compare.noEdits" = "لم تُعدّل هذه الصورة. لمقارنة صورتين مختلفتين، أغلق المقارنة وحدد الصورتين ثم افتح مقارنة ما قبل التعديل وما بعده مرة أخرى.";

@@ -54,14 +54,15 @@ struct EpiczBeforeAfterPair: Equatable {
 
 #if !EPICZ_BEFORE_AFTER_MATCHER_TEST
 final class EpiczBeforeAfterView: NSView {
-    private let beforeView = ZoomableImageView()
-    private let afterView = ZoomableImageView()
+    let beforeView = ZoomableImageView()
+    let afterView = ZoomableImageView()
     private let afterViewport = EpiczBeforeAfterViewport()
     private let divider = EpiczBeforeAfterDivider()
     private let opacitySlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private var isUpdatingViewport = false
     private static let fitted = ZoomableImageView.ViewState(fit: true, zoom: 1, center: CGPoint(x: 0.5, y: 0.5))
 
+    var onViewportChange: (() -> Void)?
     var onNavigate: ((Int) -> Void)?
     var onFirst: (() -> Void)?
     var onLast: (() -> Void)?
@@ -115,6 +116,14 @@ final class EpiczBeforeAfterView: NSView {
         applyViewState(state)
     }
 
+    func setRendition(_ image: CGImage, in pane: ZoomableImageView, logicalSize: CGSize, draft: Bool) {
+        let state = viewState
+        isUpdatingViewport = true
+        pane.set(image: image, logicalSize: logicalSize, resetToFit: state.fit, isNew: false, draft: draft)
+        isUpdatingViewport = false
+        applyViewState(state)
+    }
+
     func applyViewState(_ state: ZoomableImageView.ViewState, animated: Bool = false) {
         guard state.zoom.isFinite, state.zoom > 0, state.center.x.isFinite, state.center.y.isFinite else { return }
         guard bounds.width > 1, bounds.height > 0 else {
@@ -125,6 +134,7 @@ final class EpiczBeforeAfterView: NSView {
         viewState = shared
         beforeView.applyViewState(shared, animated: animated)
         afterView.applyViewState(shared, animated: animated)
+        onViewportChange?()
     }
 
     private func constrainedViewState(_ state: ZoomableImageView.ViewState) -> ZoomableImageView.ViewState {

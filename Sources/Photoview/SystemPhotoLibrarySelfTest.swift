@@ -142,8 +142,11 @@ enum SystemPhotoLibrarySelfTest {
         let copyActions = [#selector(ViewerViewController.copyFileNames(_:)), #selector(ViewerViewController.copyImage(_:))]
             + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
         check(strip.collectionView.dragURLs == nil && [copyMenu, canvas.menu].allSatisfy { menu in
-            Set(menu?.items.compactMap(\.action) ?? []) == Set(copyActions) && menu?.items.allSatisfy { $0.target === viewer } == true
-        }, "filmstrip and canvas expose only the library copy commands")
+            let actions = copyActions + [#selector(ViewerViewController.toggleCompare(_:)),
+                #selector(ViewerViewController.toggleCompare4(_:)), #selector(ViewerViewController.toggleBeforeAfter(_:))]
+            return Set(menu?.items.compactMap(\.action) ?? []) == Set(actions)
+                && menu?.items.allSatisfy { $0.isSeparatorItem || $0.target === viewer } == true
+        }, "filmstrip and canvas route copy and comparison commands to this library")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -394,6 +397,7 @@ enum SystemPhotoLibrarySelfTest {
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
+        failures += SystemPhotoLibraryCompareSelfTest.run()
         failures += SystemPhotoLibraryToolsSelfTest.run()
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
@@ -431,6 +435,7 @@ final class FakeLibrary: SystemLibraryProviding {
         let token: Int32
         let asset: String
         let size: CGSize
+        let version: PHImageRequestOptionsVersion
         let network: Bool
         let progress: (Double) -> Void
         let finish: (LibraryImageResult) -> Void
@@ -454,11 +459,12 @@ final class FakeLibrary: SystemLibraryProviding {
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         loads.append((albumID, sort, completion))
     }
-    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
-                 completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+    func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                 resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                 completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
         let token = Int32(requests.count + 1)
-        requests.append(Request(token: token, asset: item.id, size: size, network: network,
-                                progress: progress, finish: completion))
+        requests.append(Request(token: token, asset: item.id, size: size, version: version, network: network,
+                                progress: progress, finish: { completion($0, version == .original ? CGSize(width: 6000, height: 8000) : nil) }))
         return token
     }
     func cancel(_ request: Int32) { cancelled.insert(request) }

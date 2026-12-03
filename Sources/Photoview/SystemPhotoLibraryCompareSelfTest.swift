@@ -1,0 +1,195 @@
+#if DEBUG
+import AppKit
+import Photos
+
+@MainActor
+enum SystemPhotoLibraryCompareSelfTest {
+    private struct Snapshot: LibraryAssets {
+        var count = 1000
+        var revision = 0
+        func index(of id: String) -> Int? { Int(id).flatMap { (0..<count).contains($0) ? $0 : nil } }
+        func item(at index: Int) -> LibraryImageItem {
+            LibraryImageItem(id: String(index), pixelSize: CGSize(width: 8000, height: 6000),
+                             modificationDate: Date(timeIntervalSinceReferenceDate: Double(index == 2 ? revision : 0)),
+                             hasAdjustments: index == 2)
+        }
+    }
+
+    static func run() -> Int32 {
+        let source = FakeLibrary()
+        let details = SystemPhotoLibraryToolsSelfTest.Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, details: details)
+        let window = NSWindow(contentViewController: viewer)
+        defer { viewer.stop(); window.orderOut(nil) }
+        var checks = 0
+        var failures: Int32 = 0
+        func check(_ value: Bool, _ description: String) {
+            checks += 1
+            if !value { failures += 1; NSLog("LIBRARYCOMPARE FAIL %@", description) }
+        }
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let match = view as? T { return match }
+            return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+        }
+        func item(_ action: Selector, in menu: NSMenu?) -> NSMenuItem? {
+            for child in menu?.items ?? [] {
+                if child.action == action { return child }
+                if let match = item(action, in: child.submenu) { return match }
+            }
+            return nil
+        }
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                source.loads.last?.finish([], Snapshot())
+                window.contentView?.layoutSubtreeIfNeeded()
+                guard let strip = find(FilmstripView.self, in: viewer.view),
+                      let command = item(#selector(ViewerViewController.toggleCompare(_:)), in: NSApp.mainMenu) else {
+                    check(false, "missing production filmstrip or Photo menu"); return
+                }
+                strip.collectionView.onClick?(2, [])
+                strip.collectionView.onClick?(5, .command)
+                check(NSApp.sendAction(command.action!, to: nil, from: command), "Photo menu routes Compare to the library window")
+                guard let grid = find(CompareView.self, in: viewer.view), grid.panes.count == 2 else {
+                    check(false, "two selected assets open two comparison panes"); return
+                }
+                let pixels = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+                @MainActor func requests() -> [FakeLibrary.Request] { source.requests.filter { $0.size.width > FilmstripView.thumbPixel && $0.size != PHImageManagerMaximumSize } }
+                @MainActor @discardableResult func key(_ combo: KeyCombo) -> Bool {
+                    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers, timestamp: 0,
+                        windowNumber: window.windowNumber, context: nil, characters: combo.chars,
+                        charactersIgnoringModifiers: combo.chars, isARepeat: false, keyCode: combo.keyCode)!
+                    if combo.isMenuCombo, NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
+                    window.sendEvent(event)
+                    return false
+                }
+                @MainActor func perform(_ action: ShortcutAction) { key(Shortcuts.combo(for: action)!) }
+                @MainActor func press(_ button: NSButton) { _ = button.sendAction(button.action, to: button.target) }
+                let initial = requests()
+                check(initial.map(\.asset) == ["2", "5"] && initial.allSatisfy { !$0.network && $0.size.width <= 3072 },
+                      "ordered picks request only bounded local renditions")
+                guard initial.count == 2 else { return }
+                details.info.first?.finish(LibraryPhotoDetails(filename: "before.jpg", pixelSize: .zero, captureDate: nil, modificationDate: nil))
+                check(grid.panes[0].debugInfo.contains("before.jpg"), "pane footer shows the matching asset filename")
+                let oversized = CGContext(data: nil, width: 5120, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+                initial[0].finish(.image(oversized, final: false))
+                check(grid.panes[0].imageView.pixelSizeOfDisplayedImage.width <= initial[0].size.width,
+                      "an oversized returned bitmap is reduced before the pane retains it")
+                initial[0].finish(.image(pixels, final: false))
+                initial[1].finish(.image(pixels, final: true))
+                viewer.zoomActual(nil)
+                let zoom = grid.panes[1].imageView.viewState
+                check(!zoom.fit && abs(grid.panes[0].imageView.viewState.zoom - zoom.zoom) < 0.02, "Zoom menu synchronizes both panes")
+                grid.panes[1].imageView.debugPan(dx: -60, dy: -40)
+                check(abs(grid.panes[1].imageView.viewState.center.x - grid.panes[0].imageView.viewState.center.x) < 0.002,
+                      "drag synchronizes normalized position")
+                perform(.compareSync)
+                let fixed = grid.panes[0].imageView.viewState
+                viewer.zoomOut(nil)
+                check(grid.panes[0].imageView.viewState == fixed, "sync shortcut lets the active pane zoom independently")
+                perform(.compareSync)
+                perform(.next)
+                check(viewer.displayedAsset?.id == "6" && grid.panes[0].imageView.currentImage === pixels, "arrow replaces only candidate")
+                let leftRequest = requests().last(where: { $0.asset == "2" })!
+                leftRequest.finish(.cloud)
+                let download = grid.panes[0].subviews.compactMap { $0 as? NSButton }.first { $0.title == L10n.t("photoLibrary.download", "下载以查看") }
+                check(download != nil && !requests().contains(where: \.network), "cloud pane waits for explicit download")
+                if let download {
+                    press(download)
+                    let cloud = requests().last!
+                    check(cloud.asset == "2" && cloud.network, "download button targets and activates its pane")
+                    perform(.comparePane)
+                    check(source.cancelled.contains(cloud.token), "switching panes cancels the inactive transfer")
+                    cloud.finish(.image(pixels, final: true))
+                }
+                let custom = KeyCombo(keyCode: 8, mods: [.command, .control], chars: "c")
+                let saved = Shortcuts.combo(for: .compare4)
+                Shortcuts.set(custom, for: .compare4)
+                check(key(custom), "custom binding dispatches via the main menu")
+                Shortcuts.set(saved, for: .compare4)
+                check(grid.panes.count == 4, "configured four-pane menu binding expands the existing comparison")
+                for (appearance, size) in [(NSAppearance.Name.darkAqua, NSSize(width: 640, height: 420)), (.aqua, NSSize(width: 1000, height: 720))] {
+                    window.appearance = NSAppearance(named: appearance)
+                    window.setContentSize(size)
+                    viewer.view.layoutSubtreeIfNeeded()
+                    check(grid.panes.allSatisfy { !$0.frame.isEmpty && grid.bounds.contains($0.frame) }, "all four panes fit in \(appearance.rawValue)")
+                }
+                strip.collectionView.onClick?(12, [])
+                check(viewer.displayedAsset?.id == "12", "filmstrip replaces the active pane")
+                source.changed?()
+                check(viewer.displayedAsset == nil && !viewer.validateMenuItem(command) && grid.isHidden, "pending scope hides and disables comparison")
+                let beforeRefresh = requests().count
+                source.loads.last?.finish([], Snapshot(revision: 1))
+                check(!grid.isHidden && requests().dropFirst(beforeRefresh).map(\.asset) == ["2"], "refresh independently replaces edited rendition")
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+                source.loads.last?.finish([], Snapshot(revision: 1))
+                check(find(CompareView.self, in: viewer.view) === grid, "foreground scope refresh restores the same grid")
+                let survivingPane = grid.panes[0]
+                source.changed?()
+                source.loads.last?.finish([], Snapshot(count: 12, revision: 1))
+                check(grid.panes.count == 3 && grid.panes[0] === survivingPane, "removing a compared asset preserves surviving panes")
+                key(KeyCombo(keyCode: 53, chars: "\u{1b}"))
+                check(find(CompareView.self, in: viewer.view) == nil, "Escape returns to the library")
+                strip.collectionView.onClick?(2, [])
+                strip.collectionView.onClick?(5, .command)
+                let context = strip.collectionView.onContextMenu?(2)
+                let beforeAfter = #selector(ViewerViewController.toggleBeforeAfter(_:))
+                let contextCommand = context?.items.first { $0.action == beforeAfter }
+                check(contextCommand != nil, "thumbnail offers before/after")
+                if let contextCommand { _ = NSApp.sendAction(beforeAfter, to: contextCommand.target, from: contextCommand) }
+                check(viewer.displayedAsset?.id == "2" && viewer.orderedSelectionIDs == ["2", "5"],
+                      "current-photo commands follow the context comparison without losing the pair")
+                let versions = Array(requests().suffix(2))
+                check(versions.map(\.asset) == ["2", "2"] && versions.map(\.version) == [.original, .current],
+                      "right-click edited asset uses that asset for both versions")
+                guard let overlay = find(EpiczBeforeAfterView.self, in: viewer.view) else { check(false, "missing before/after controls"); return }
+                versions.forEach { $0.finish(.image(pixels, final: true)) }
+                check(overlay.beforeView.pixelSize == CGSize(width: 8000, height: 6000), "original uses oriented resource dimensions at preview resolution")
+                if let slider = find(NSSlider.self, in: overlay) {
+                    slider.doubleValue = 0.4
+                    _ = slider.sendAction(slider.action, to: slider.target)
+                    check(abs(overlay.editedOpacity - 0.4) < 0.001, "opacity slider updates the reveal")
+                } else { check(false, "missing opacity slider") }
+                if let divider = overlay.subviews.first(where: { $0.accessibilityRole() == .slider }) {
+                    check(divider.accessibilityPerformIncrement() && overlay.splitPosition > 0.5, "divider accessibility control moves the split")
+                } else { check(false, "missing split control") }
+                perform(.beforeAfter)
+                perform(.beforeAfter)
+                check(requests().suffix(2).map(\.asset) == ["2", "5"] && requests().suffix(2).allSatisfy { $0.version == .current },
+                      "two selected finished photos form an ordered before/after pair")
+                perform(.beforeAfter)
+                strip.collectionView.onClick?(4, [])
+                let count = requests().count
+                perform(.beforeAfter)
+                let unedited = find(EpiczBeforeAfterView.self, in: viewer.view)
+                check(unedited?.subviews.compactMap { $0 as? NSTextField }.contains { !$0.stringValue.isEmpty } == true
+                      && requests().count == count, "unedited photo explains pairing without redundant requests")
+                perform(.beforeAfter)
+                strip.collectionView.onClick?(2, [])
+                source.mainRequest?.finish(.cloud)
+                @MainActor func visibleCancel(in view: NSView) -> NSButton? {
+                    if view.isHidden { return nil }
+                    if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
+                    return view.subviews.lazy.compactMap { visibleCancel(in: $0) }.first
+                }
+                if let button = visibleCancel(in: viewer.view) { press(button) }
+                else { check(false, "cloud canvas exposes cancel") }
+                let transfers = source.requests.filter(\.network).count
+                perform(.beforeAfter)
+                perform(.beforeAfter)
+                source.mainRequest?.finish(.cloud)
+                check(source.requests.filter(\.network).count == transfers, "closing comparison preserves explicit canvas download cancellation")
+                perform(.beforeAfter)
+                let pending = Array(requests().suffix(2))
+                source.permission = .denied
+                pending[1].finish(.image(pixels, final: false))
+                check(source.stops == 1 && find(EpiczBeforeAfterView.self, in: viewer.view) == nil && pending.allSatisfy { source.cancelled.contains($0.token) },
+                      "revocation releases both versions before a late image can appear")
+            }
+        } catch { check(false, String(describing: error)) }
+        NSLog("LIBRARYCOMPARE summary checks=%d failures=%d", checks, failures)
+        return failures
+    }
+}
+#endif

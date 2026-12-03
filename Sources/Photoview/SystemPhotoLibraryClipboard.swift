@@ -95,6 +95,10 @@ extension SystemPhotoLibraryViewController {
         add("menu.copyImage", "复制图片", #selector(copyImage(_:)))
         add("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:)))
         if TextRecognition.isAvailable { add("menu.copyText", "复制图中全部文字", #selector(copyAllText(_:))) }
+        menu.addItem(.separator())
+        add("menu.compare2", "并排对比 2 张", #selector(toggleCompare(_:)))
+        add("menu.compare4", "并排对比 4 张", #selector(toggleCompare4(_:)))
+        add("menu.beforeAfter", "修图前后对比", #selector(toggleBeforeAfter(_:)))
         return menu
     }
 
