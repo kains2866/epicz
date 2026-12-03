@@ -7,7 +7,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var onAccessLost: ((LibraryPermission) -> Void)?
 
     private let editing: LibraryEditingProviding
-    private let details: LibraryDetailsProviding
+    let details: LibraryDetailsProviding
+    lazy var clipboard = LibraryPhotoClipboard(canvas: canvas)
     private lazy var tools = SystemPhotoLibraryToolsView(target: self)
     private let detailsLabel = NSTextField(wrappingLabelWithString: "")
     private var sort = LibrarySortOrder()
@@ -51,6 +52,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var imageGeneration = 0
     private var request: Int32?
     private var stopped = false
+    private var validatingCopySelection = false {
+        didSet { clipboard.liveText?.suspendSelection(validatingCopySelection) }
+    }
 
     private enum Status {
         case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
@@ -173,7 +177,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         guard hasAccess() else { return }
-        source.observe { [weak self] in self?.reload() }
+        source.observe { [weak self] in
+            guard let self else { return }
+            self.validatingCopySelection = true
+            self.clipboard.cancel()
+            self.reload()
+        }
         reload()
     }
 
@@ -186,6 +195,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         cancelExport()
+        clipboard.cancel()
         cancelSharing()
     }
 
@@ -238,7 +248,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onLast = { [weak self] in self?.goLast(nil) }
         canvas.onToggleFilmstrip = { [weak self] in self?.toggleFilmstrip(nil) }
         canvas.onToggleFullscreen = { [weak self] in self?.view.window?.toggleFullScreen(nil) }
-        canvas.onMouseDown = { [weak self] in self?.focusCanvas() }
+        clipboard.configure()
+        canvas.onMouseDown = { [weak self] in
+            self?.clipboard.liveText?.clearSelection()
+            self?.focusCanvas()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(copyWindowResigned(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: nil)
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
             if self?.photoExport != nil { self?.cancelExport(); return }
@@ -253,6 +269,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .exportWatermarked: self?.exportWithWatermark(nil)
             case .exportPresets: self?.showExportPresets(nil)
             case .border: self?.addBorder(nil)
+            case .copyText: self?.copyAllText(nil)
             default: break
             }
         }
@@ -260,17 +277,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
-                 .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel:
+                 .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText:
                 return false
             default:
                 return true
             }
-        }
-        canvas.menu = exportMenu()
-        strip.collectionView.onContextMenu = { [weak self] index in
-            guard let self, self.libraryToolsAvailable else { return nil }
-            self.select(index)
-            return self.exportMenu()
         }
         thumbnails.onSelect = { [weak self] index in self?.select(index) }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
@@ -280,6 +291,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self?.focusCanvas()
         }
         strip.collectionView.onBlankClick = { [weak self] in self?.focusCanvas() }
+        strip.collectionView.onContextMenu = { [weak self] index in
+            guard let self, self.libraryToolsAvailable else { return nil }
+            self.select(index)
+            self.focusCanvas()
+            return self.canvas.menu?.copy() as? NSMenu
+        }
+    }
+
+    private func contextMenu(for item: LibraryImageItem) -> NSMenu {
+        let menu = exportMenu()
+        addCopyCommands(to: menu, for: item)
+        return menu
     }
 
     @objc private func didBecomeActive() { refreshScope() }
@@ -352,6 +375,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && selected != nil && photoExport == nil
         case #selector(toggleLUTPanel(_:)): return available && (selected != nil || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
+        case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
+            return canCopy(menuItem.action, sender: menuItem)
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
             return onClose != nil && !protectsEditDraft
@@ -420,6 +445,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
+            defer { self.validatingCopySelection = false }
             if let draft = self.editor {
                 let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
                 if !draft.canContinue(with: current) { self.dismissEdit() }
@@ -453,6 +479,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         index = next
         if !sameVersion {
             resetToolRequests()
+            canvas.menu = contextMenu(for: item)
             if showsInfo && editor == nil { fetchDetails(item) }
         }
         updateToolButtons()
@@ -500,7 +527,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         cancelImage()
         let generation = imageGeneration
         show(paused ?? (network ? .downloading(0) : .loading))
-        request = source.request(id: item.id, size: PHImageManagerMaximumSize, network: network, progress: { [weak self] value in
+        request = source.request(item: item, size: PHImageManagerMaximumSize, network: network, progress: { [weak self] value in
             guard let self, self.imageGeneration == generation, self.request != nil, network, value.isFinite, self.hasAccess() else { return }
             self.show(.downloading(Int((min(1, max(0, value)) * 100).rounded())))
         }) { [weak self] result in
@@ -513,6 +540,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 let first = self.canvas.pixelSize == .zero
                 self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: first, isNew: first, draft: !final)
+                if final { self.clipboard.scheduleAnalysis() }
             case .cloud:
                 self.request = nil
                 if let paused {
@@ -756,8 +784,20 @@ extension SystemPhotoLibraryViewController {
         if detailsGeneration == generation { cancelDetails = cancel }
     }
 
+    var copyItem: LibraryImageItem? {
+        guard libraryToolsAvailable, !validatingCopySelection, let window = view.window,
+              window === NSApp.keyWindow, !(window.firstResponder is NSText) else { return nil }
+        return selected
+    }
+
+    @objc private func copyWindowResigned(_ note: Notification) {
+        if note.object as? NSWindow === view.window { clipboard.cancel() }
+    }
+
     private func resetToolRequests() {
         cancelExport()
+        canvas.menu = nil
+        clipboard.reset()
         clearDetails()
         cancelSharing()
     }

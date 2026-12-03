@@ -70,8 +70,15 @@ enum SystemPhotoLibrarySelfTest {
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
         check(window.firstResponder === canvas, "filmstrip click restores canvas focus")
-        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu?(20)?.items.allSatisfy { $0.target === viewer } == true,
-              "filmstrip context menu targets the library viewer")
+        let thumbnailMenu = strip.collectionView.onContextMenu?(20)
+        let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
+                       #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.toggleLUTPanel(_:))]
+            + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
+        check(strip.collectionView.dragURLs == nil && [thumbnailMenu, canvas.menu].allSatisfy { menu in
+            guard let items = menu?.items else { return false }
+            return items.count == actions.count && Set(items.compactMap(\.action)) == Set(actions)
+                && items.allSatisfy { $0.target === viewer }
+        }, "filmstrip and canvas expose each library command once and target the library viewer")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -366,10 +373,10 @@ final class FakeLibrary: SystemLibraryProviding {
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         loads.append((albumID, sort, completion))
     }
-    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         let token = Int32(requests.count + 1)
-        requests.append(Request(token: token, asset: id, size: size, network: network,
+        requests.append(Request(token: token, asset: item.id, size: size, network: network,
                                 progress: progress, finish: completion))
         return token
     }

@@ -434,7 +434,9 @@ enum SystemPhotoLibraryHostSelfTest {
                        #selector(ViewerViewController.showExportPresets(_:)), #selector(ViewerViewController.toggleLUTPanel(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
-        let commands = try actions.map { action -> NSMenuItem in
+        let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
+            + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
+        let commands = try (actions + copyActions).map { action -> NSMenuItem in
             guard let command = item(in: mainMenu, action: action, tag: action == sort ? -1 : nil) else {
                 throw Failure("missing application menu command for \(action)")
             }
@@ -462,8 +464,19 @@ enum SystemPhotoLibraryHostSelfTest {
                 let action = command.action!
                 try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
                            "active library did not receive \(action)")
-                try expect(library.validateMenuItem(command), "active library disabled \(action)")
+                if action != #selector(NSText.copy(_:)) && action != #selector(ViewerViewController.copyAllText(_:)) {
+                    try expect(library.validateMenuItem(command), "active library disabled \(action)")
+                }
             }
+            let field = NSTextField(string: "Selected field text")
+            library.view.addSubview(field)
+            field.selectText(nil)
+            guard let fieldEditor = photosWindow.firstResponder as? NSTextView else { throw Failure("missing field editor") }
+            let selection = NSRange(location: 0, length: 8)
+            fieldEditor.setSelectedRange(selection)
+            try expect(NSApp.target(forAction: #selector(NSText.copy(_:))) as? NSTextView === fieldEditor &&
+                       fieldEditor.selectedRange() == selection, "standard Copy must reach the focused text selection")
+            field.removeFromSuperview()
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
             guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
             let backgroundLevel = folderWindow.level
@@ -482,6 +495,10 @@ enum SystemPhotoLibraryHostSelfTest {
             }
         }
         try withKeyWindow(folderWindow) {
+            for action in copyActions {
+                let command = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                try expect(!library.validateMenuItem(command), "background library accepts \(action)")
+            }
             guard let menu = order.menu else { throw Failure("lost Sort submenu") }
             menu.delegate?.menuNeedsUpdate?(menu)
             for key in SortKey.allCases {
@@ -560,7 +577,7 @@ enum SystemPhotoLibraryHostSelfTest {
 
     /// Accessory-mode tests cannot take keyboard focus from the user's app.
     /// Override the key-window lookup just for synchronous routing checks.
-    private static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
+    static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
         window.makeKeyAndOrderFront(nil)
         if NSApp.keyWindow === window { try check(); return }
         guard QuietTest.on,
@@ -653,7 +670,7 @@ enum SystemPhotoLibraryHostSelfTest {
             loadCount += 1
             loadCompletion = completion
         }
-        func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+        func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                      completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
             requests += 1
             return requests

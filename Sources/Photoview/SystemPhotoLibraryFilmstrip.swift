@@ -69,7 +69,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         let thumbnail = Thumbnail()
         pending[key] = thumbnail
         let size = FilmstripView.thumbPixel
-        thumbnail.request = source.request(id: assets.item(at: path.item).id, size: CGSize(width: size, height: size),
+        thumbnail.request = source.request(item: assets.item(at: path.item), size: CGSize(width: size, height: size),
                                            network: false, progress: { _ in }) { [weak self, weak cell] result in
             guard let self, self.pending[key] === thumbnail, let cell, cell.itemIndex == path.item else { return }
             guard self.source.permission == .allowed else {

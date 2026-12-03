@@ -107,7 +107,7 @@ private final class FakePhotos: PhotoKitAccess {
         return sortDescriptors.isEmpty ? assets : dateAssets
     }
     func image(id: String) -> PHAsset? {
-        Int(id.dropFirst("asset-".count)).map { Asset($0) }
+        Int(id.dropFirst("asset-".count)).map { Asset($0, revision: assets.revisions[$0] ?? 1) }
     }
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
@@ -302,7 +302,7 @@ private struct ProviderTests {
         }
         var events: [String] = []
         func start(_ network: Bool, target: CGSize = size) -> Int32 {
-            source.request(id: item.id, size: target, network: network, progress: {
+            source.request(item: item, size: target, network: network, progress: {
                 precondition(Thread.isMainThread && $0 == 0.5)
                 events.append("progress")
             }, completion: {
@@ -319,6 +319,12 @@ private struct ProviderTests {
             precondition(photos.options?.version == .current && photos.options?.isNetworkAccessAllowed == network)
             precondition(photos.options?.isSynchronous == false)
         }
+        photos.assets.revisions[9_999] = 2
+        _ = start(false, target: PHImageManagerMaximumSize)
+        wait { events == ["failure"] }
+        precondition(photos.options == nil, "a stale asset revision must be rejected before requesting pixels")
+        events.removeAll()
+        photos.assets.revisions[9_999] = 1
         _ = start(false, target: PHImageManagerMaximumSize)
         started(false)
         precondition(photos.targetSize == PHImageManagerMaximumSize)

@@ -83,6 +83,7 @@ final class LiveTextController: NSObject, ImageAnalysisOverlayViewDelegate {
     private let overlay = ImageAnalysisOverlayView()
     private let host = LiveTextHost()
     private var task: Task<Void, Never>?
+    private var selectionSuspended = false
     /// 已经分析过（或正在分析）的那张图；换图、旋转后清掉
     private(set) var analyzedImage: CGImage?
     private(set) var analysis: ImageAnalysis?
@@ -126,7 +127,7 @@ final class LiveTextController: NSObject, ImageAnalysisOverlayViewDelegate {
             self.task = nil
             self.analysis = result
             self.overlay.analysis = result
-            self.host.isHidden = result == nil
+            self.host.isHidden = result == nil || self.selectionSuspended
             self.overlay.setContentsRectNeedsUpdate()
             BenchProbe.log("livetext shown \(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))ms")
         }
@@ -138,14 +139,24 @@ final class LiveTextController: NSObject, ImageAnalysisOverlayViewDelegate {
         task = nil
         analyzedImage = nil
         analysis = nil
-        if let w = host.window, let r = w.firstResponder as? NSView, r.isDescendant(of: host), let iv = imageView {
-            w.makeFirstResponder(iv)
-        }
+        returnFocusToImage()
         if overlay.analysis != nil {
             overlay.resetSelection()
             overlay.analysis = nil
         }
         host.isHidden = true
+    }
+
+    /// VisionKit's own responder can handle Copy directly while it has focus.
+    func suspendSelection(_ suspended: Bool) {
+        selectionSuspended = suspended
+        if suspended { returnFocusToImage() }
+        host.isHidden = suspended || analysis == nil
+    }
+
+    private func returnFocusToImage() {
+        if let window = host.window, let responder = window.firstResponder as? NSView,
+           responder.isDescendant(of: host), let imageView { window.makeFirstResponder(imageView) }
     }
 
     /// 照片视图里的这一点（翻转坐标）上有没有可选的文字或数据检测项
@@ -171,13 +182,13 @@ final class LiveTextController: NSObject, ImageAnalysisOverlayViewDelegate {
 
     /// 「编辑 › 拷贝」（⌘C）：把选中的文字放到剪贴板。系统叠加层自己不接 copy:，菜单的 ⌘C 到不了它；
     /// macOS 13 没有取选中文字的接口，就让叠加层里选文字的视图自己拷贝（legacy 测试用）
-    func copySelection(legacy: Bool = false) {
+    func copySelection(to pasteboard: NSPasteboard = .general, legacy: Bool = false) {
         guard hasTextSelection else { return }
         if #available(macOS 14, *), !legacy {
             let text = overlay.selectedText
             guard !text.isEmpty else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
         } else if let v = selectionView {
             _ = v.tryToPerform(#selector(NSText.copy(_:)), with: nil)
         }

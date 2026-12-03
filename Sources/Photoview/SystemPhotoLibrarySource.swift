@@ -26,7 +26,7 @@ protocol SystemLibraryProviding: AnyObject {
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
-    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
     func observe(_ changed: @escaping () -> Void)
@@ -351,7 +351,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         queue.addOperation(operation)
     }
 
-    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
@@ -377,7 +377,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             let validSize = size == PHImageManagerMaximumSize ||
                 (size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0)
             guard validSize,
-                  LibraryPermission(access.status) == .allowed, let asset = access.image(id: id) else {
+                  LibraryPermission(access.status) == .allowed, let asset = access.image(id: item.id),
+                  asset.localIdentifier == item.id, asset.modificationDate == item.modificationDate,
+                  CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize else {
                 deliver([.failure])
                 return
             }
