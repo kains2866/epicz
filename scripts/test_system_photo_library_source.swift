@@ -4,19 +4,35 @@ import Photos
 
 private final class Asset: PHAsset, @unchecked Sendable {
     let number: Int
-    init(_ number: Int) { self.number = number; super.init() }
+    let revision: TimeInterval
+    init(_ number: Int, revision: TimeInterval = 1) {
+        self.number = number
+        self.revision = revision
+        super.init()
+    }
     override var localIdentifier: String { "asset-\(number)" }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
-    override var modificationDate: Date? { Date(timeIntervalSinceReferenceDate: 1) }
+    override var creationDate: Date? {
+        number == 0 ? nil : Date(timeIntervalSinceReferenceDate: Double(number % 4))
+    }
+    override var modificationDate: Date? { Date(timeIntervalSinceReferenceDate: revision) }
 }
 
 private final class Assets: PHFetchResult<PHAsset>, @unchecked Sendable {
     var reads = 0
-    override var count: Int { 10_000 }
-    override func object(at index: Int) -> PHAsset { reads += 1; return Asset(index) }
+    var albumOrder: [Int]?
+    var revisions: [Int: TimeInterval] = [:]
+    override var count: Int { albumOrder?.count ?? 10_000 }
+    override func object(at index: Int) -> PHAsset {
+        reads += 1
+        let number = albumOrder?[index] ?? index
+        return Asset(number, revision: revisions[number] ?? 1)
+    }
     override func index(of object: PHAsset) -> Int {
-        guard let asset = object as? Asset, (0..<count).contains(asset.number) else { return NSNotFound }
+        guard let asset = object as? Asset else { return NSNotFound }
+        if let albumOrder { return albumOrder.firstIndex(of: asset.number) ?? NSNotFound }
+        guard (0..<count).contains(asset.number) else { return NSNotFound }
         return asset.number
     }
 }
@@ -43,6 +59,17 @@ private final class FakePhotos: PhotoKitAccess {
     var status: PHAuthorizationStatus = .authorized
     var prompts = 0
     let assets = Assets()
+    let dateAssets = Assets()
+    var dateDescriptors: [NSSortDescriptor] = []
+    var filenames = [1: "IMG_2.JPG", 2: "IMG_2.JPG", 3: "IMG_1.JPG", 7: "IMG_10.JPG", 4: ""]
+    var filenameReads = 0
+    var onFilename: (() -> Void)?
+    func originalFilename(for asset: PHAsset) -> String? {
+        precondition(!Thread.isMainThread)
+        filenameReads += 1
+        onFilename?()
+        return filenames[(asset as! Asset).number]
+    }
     var queried: [String?] = []
     var cancellations: [Int32] = []
     var observer: PHPhotoLibraryChangeObserver?
@@ -73,13 +100,14 @@ private final class FakePhotos: PhotoKitAccess {
         }
         return fetch
     }
-    func images(in album: PHAssetCollection?) -> PHFetchResult<PHAsset> {
+    func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> {
         precondition(!Thread.isMainThread)
         queried.append(album?.localIdentifier)
-        return assets
+        dateDescriptors = sortDescriptors
+        return sortDescriptors.isEmpty ? assets : dateAssets
     }
     func image(id: String) -> PHAsset? {
-        Int(id.dropFirst("asset-".count)).map(Asset.init)
+        Int(id.dropFirst("asset-".count)).map { Asset($0) }
     }
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
@@ -109,7 +137,108 @@ private struct ProviderTests {
         precondition(finished(), "timed out waiting for callback at line \(line)")
     }
 
+    static func testSorting() {
+        let photos = FakePhotos()
+        let source: SystemLibraryProviding = SystemPhotoLibrarySource(access: photos)
+        let albumOrder = [7, 2, 4, 1, 3, 0]
+        photos.assets.albumOrder = albumOrder
+
+        func load(_ sort: LibrarySortOrder) -> LibraryAssets {
+            var snapshot: LibraryAssets?
+            source.load(albumID: "two", sort: sort) { _, assets in
+                precondition(Thread.isMainThread)
+                snapshot = assets
+            }
+            wait { snapshot != nil }
+            return snapshot!
+        }
+        func check(_ snapshot: LibraryAssets, _ numbers: [Int]) {
+            let expected = numbers.map { "asset-\($0)" }
+            let actual = (0..<snapshot.count).map { snapshot.item(at: $0).id }
+            precondition(actual == expected, "expected \(expected), got \(actual)")
+            for (index, id) in expected.enumerated() { precondition(snapshot.index(of: id) == index) }
+            precondition(snapshot.index(of: "asset-99") == nil)
+        }
+        for reversed in [false, true] {
+            let reads = photos.assets.reads
+            let snapshot = load(LibrarySortOrder(reversed: reversed))
+            precondition(photos.assets.reads == reads, "library order must stay lazy")
+            check(snapshot, reversed ? albumOrder.reversed() : albumOrder)
+        }
+        for reversed in [false, true] {
+            // Assets 7 and 3 share a date. Preserve the order returned by the fetch.
+            let expected = reversed ? [0, 4, 1, 2, 7, 3] : [7, 3, 2, 1, 4, 0]
+            photos.dateAssets.albumOrder = expected
+            let reads = photos.assets.reads + photos.dateAssets.reads
+            let snapshot = load(LibrarySortOrder(key: .captureDate, reversed: reversed))
+            precondition(photos.assets.reads + photos.dateAssets.reads == reads, "date sort enumerated assets")
+            let keys = photos.dateDescriptors.map(\.key)
+            precondition(keys == ["creationDate"], "native date fetch requires creationDate alone, got \(keys)")
+            precondition(photos.dateDescriptors.map(\.ascending) == [reversed])
+            check(snapshot, expected)
+        }
+        precondition(photos.filenameReads == 0)
+        for reversed in [false, true] {
+            check(load(LibrarySortOrder(key: .name, reversed: reversed)),
+                  reversed ? [7, 2, 1, 3, 4, 0] : [3, 1, 2, 7, 0, 4])
+        }
+        precondition(photos.filenameReads == albumOrder.count, "warm sort re-read resource names")
+        precondition(photos.queried.allSatisfy { $0 == "two" })
+        photos.filenames[2] = "IMG_20.JPG"
+        photos.assets.revisions[2] = 2
+        check(load(LibrarySortOrder(key: .name)), [3, 1, 7, 2, 0, 4])
+        precondition(photos.filenameReads == albumOrder.count + 1, "only the edited asset needs a resource lookup")
+
+        var changes = 0
+        source.observe { changes += 1 }
+        photos.filenames[0] = "IMG_0.JPG"
+        photos.observer?.photoLibraryDidChange(PHChange())
+        wait { changes == 1 }
+        check(load(LibrarySortOrder(key: .name)), [0, 3, 1, 7, 2, 4])
+        precondition(photos.filenameReads == 2 * albumOrder.count + 1)
+        source.stop()
+
+        let indexing = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        var providerQueue: OperationQueue?
+        let reads = photos.filenameReads
+        photos.onFilename = {
+            if photos.filenameReads == reads + 1 {
+                providerQueue = OperationQueue.current
+                indexing.signal()
+                precondition(resume.wait(timeout: .now() + 3) == .success)
+            }
+        }
+        source.load(albumID: nil, sort: LibrarySortOrder(key: .name)) { _, _ in
+            preconditionFailure("obsolete sort delivered")
+        }
+        precondition(indexing.wait(timeout: .now() + 3) == .success)
+        var replacement: LibraryAssets?
+        source.load(albumID: "two") { _, assets in replacement = assets }
+        resume.signal()
+        providerQueue!.waitUntilAllOperationsAreFinished()
+        wait { replacement != nil }
+        precondition(photos.filenameReads == reads + 1, "obsolete sort continued indexing filenames")
+        check(replacement!, albumOrder)
+
+        photos.onFilename = nil
+        photos.assets.albumOrder = Array(0..<40_000)
+        photos.dateAssets.albumOrder = photos.assets.albumOrder
+        let assetReads = photos.assets.reads + photos.dateAssets.reads
+        let cold = photos.filenameReads
+        precondition(load(LibrarySortOrder(key: .captureDate)).count == 40_000)
+        precondition(photos.assets.reads + photos.dateAssets.reads == assetReads && photos.filenameReads == cold)
+        let name = LibrarySortOrder(key: .name)
+        precondition(load(name).count == 40_000 && photos.filenameReads == cold + 40_000)
+        precondition(load(name).count == 40_000 && photos.filenameReads == cold + 40_000)
+        photos.assets.albumOrder = Array(0..<50_003)
+        precondition(load(name).count == 50_003)
+        let overLimit = photos.filenameReads
+        precondition(load(name).count == 50_003 && photos.filenameReads == overLimit + 3)
+    }
+
     static func main() {
+        testSorting()
         let photos = FakePhotos()
         let source: SystemLibraryProviding = SystemPhotoLibrarySource(access: photos)
         photos.status = .notDetermined
