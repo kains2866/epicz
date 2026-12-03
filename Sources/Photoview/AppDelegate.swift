@@ -1623,6 +1623,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 「打开方式」子菜单每次展开时按当前照片现列可用的软件
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
+        if menu === sortMenu {
+            let inLibrary = activeController?.contentViewController is SystemPhotoLibraryViewController
+            menu.items.first { $0.action == #selector(ViewerViewController.toggleSortReversed(_:)) }?.title =
+                inLibrary ? L10n.t("photoLibrary.reverseOrder", "反向排序") : L10n.t("sort.descending", "倒序")
+            for item in menu.items where item.action == #selector(ViewerViewController.setSortKey(_:)) {
+                if item.tag == -1 {
+                    item.title = inLibrary ? L10n.t("photoLibrary.sortOrder", "图库默认顺序") : L10n.t("sort.finder", "跟随访达")
+                } else {
+                    item.isHidden = inLibrary && item.tag != SortKey.name.rawValue && item.tag != SortKey.captureDate.rawValue
+                }
+            }
+            return
+        }
         guard let viewer = activeViewer else {
             menu.removeAllItems()
             return
@@ -1634,6 +1647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 「文件 › 最近打开」：系统记下的最近打开过的文件夹，点一下在当前窗口打开
     private let recentMenu = NSMenu()
+    private weak var sortMenu: NSMenu?
 
     private func populateRecentMenu() {
         recentMenu.removeAllItems()
@@ -2031,6 +2045,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             let sortItem = NSMenuItem(title: L10n.t("menu.sort", "排序方式"), action: nil, keyEquivalent: "")
             let sortMenu = NSMenu(title: sortItem.title)
+            self.sortMenu = sortMenu
+            sortMenu.delegate = self
             item(sortMenu, L10n.t("sort.finder", "跟随访达"), #selector(ViewerViewController.setSortKey(_:))).tag = -1
             sortMenu.addItem(.separator())
             for key in SortKey.menuOrder {

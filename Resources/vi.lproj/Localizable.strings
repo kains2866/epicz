@@ -1581,3 +1581,5 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.livePhotoUnsupported" = "Tại đây bạn chỉ có thể xem Live Photo.";
 "photoLibrary.edit.invalidInput" = "Không thể lấy ảnh có độ phân giải đầy đủ để chỉnh sửa.";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
+"photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
+"photoLibrary.reverseOrder" = "Đảo ngược thứ tự";

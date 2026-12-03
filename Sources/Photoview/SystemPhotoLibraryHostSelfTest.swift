@@ -50,6 +50,7 @@ enum SystemPhotoLibraryHostSelfTest {
                 ("direct package open shows guidance without authorization", { try directPackage(packages[0], file: files[0]) }),
                 ("new folder supersedes pending authorization", { try supersededAuthorization(files) }),
                 ("library commands cannot reach a background folder", { try actionIsolation(files[0]) }),
+                ("photo tool commands follow the active window", { try toolsInActiveWindow(files[0]) }),
                 ("Open With drops background folder targets", { try refreshOpenWithMenu(files[0]) }),
                 ("Finder opens a new window beside the active library", { try finderOpen([files[1]]) }),
                 ("Finder multi-selection opens together beside the library", { try finderOpen(files) }),
@@ -411,6 +412,86 @@ enum SystemPhotoLibraryHostSelfTest {
         }
         let after = try Data(contentsOf: file)
         try expect(shows(folder, file) && original == after, "background fixture changed")
+    }
+
+    private static func toolsInActiveWindow(_ file: URL) throws {
+        let folder = ViewerWindowController()
+        let photos = ViewerWindowController()
+        defer { photos.close(); folder.close() }
+        guard let folderWindow = folder.window, let photosWindow = photos.window,
+              let viewer = folder.contentViewController as? ViewerViewController,
+              let mainMenu = NSApp.mainMenu else { throw Failure("missing folder or application menu") }
+        func item(in menu: NSMenu, action: Selector, tag: Int? = nil) -> NSMenuItem? {
+            for candidate in menu.items {
+                if candidate.action == action && (tag == nil || candidate.tag == tag) { return candidate }
+                if let submenu = candidate.submenu, let match = item(in: submenu, action: action, tag: tag) { return match }
+            }
+            return nil
+        }
+        let sort = #selector(ViewerViewController.setSortKey(_:))
+        let actions = [#selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
+                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
+        let commands = try actions.map { action -> NSMenuItem in
+            guard let command = item(in: mainMenu, action: action, tag: action == sort ? -1 : nil) else {
+                throw Failure("missing application menu command for \(action)")
+            }
+            return command
+        }
+        folder.showWindow(nil)
+        folder.open(file)
+        try wait("folder fixture did not load") { viewer.debugHasImage }
+        let source = HostLibrary()
+        photos.showWindow(nil)
+        try enterLibrary(photos, source)
+        source.loadCompletion?([], FakeAssets(count: 3))
+        guard let library = photos.contentViewController as? SystemPhotoLibraryViewController,
+              let order = commands.first(where: { $0.action == sort }) else { throw Failure("missing library or sort menu") }
+        let finderTitle = L10n.t("sort.finder", "跟随访达")
+        try withKeyWindow(photosWindow) {
+            guard let menu = order.menu else { throw Failure("missing Sort submenu") }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            try expect(order.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "Sort submenu did not replace Finder order with library order")
+            for key in SortKey.allCases {
+                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == (key != .name && key != .captureDate),
+                           "wrong library sort visibility for \(key)")
+            }
+            for command in commands {
+                let action = command.action!
+                try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
+                           "active library did not receive \(action)")
+                try expect(library.validateMenuItem(command), "active library disabled \(action)")
+            }
+            let pinAction = #selector(ViewerViewController.togglePinned(_:))
+            guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
+            let backgroundLevel = folderWindow.level
+            // QuietTest places top-level windows below desktop icons. Exercise real levels
+            // synchronously on a transparent fixture, then restore its quiet configuration.
+            let quietLevel = photosWindow.level, alpha = photosWindow.alphaValue
+            photosWindow.alphaValue = 0
+            photosWindow.level = .normal
+            defer { photosWindow.level = quietLevel; photosWindow.alphaValue = alpha }
+            for level in [NSWindow.Level.floating, .normal] {
+                try expect(NSApp.sendAction(pinAction, to: pin.target, from: pin), "pin menu did not dispatch")
+                try expect(photosWindow.level == level && folderWindow.level == backgroundLevel,
+                           "pin changed the wrong window or left the wrong window level")
+                try expect(library.validateMenuItem(pin) && pin.state == (level == .floating ? .on : .off),
+                           "pin checkmark did not follow active window level")
+            }
+        }
+        try withKeyWindow(folderWindow) {
+            guard let menu = order.menu else { throw Failure("lost Sort submenu") }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            for key in SortKey.allCases {
+                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == false,
+                           "folder sort key remained hidden: \(key)")
+            }
+            for command in commands {
+                try expect(NSApp.target(forAction: command.action!, to: command.target, from: command) as? ViewerViewController === viewer,
+                           "switching focus did not restore folder target")
+                _ = viewer.validateMenuItem(command)
+            }
+            try expect(order.title == finderTitle, "switching back to the folder did not restore its sort title")
+        }
     }
 
     private static func refreshOpenWithMenu(_ file: URL) throws {

@@ -1581,3 +1581,5 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.livePhotoUnsupported" = "Здесь Live Photos доступны только для просмотра.";
 "photoLibrary.edit.invalidInput" = "Фотография в полном разрешении недоступна для редактирования.";
 "photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";
+"photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
+"photoLibrary.reverseOrder" = "Обратный порядок";

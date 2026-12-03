@@ -1586,3 +1586,5 @@ Return  重新命名目前圖片
 "photoLibrary.edit.livePhotoUnsupported" = "原況照片僅支援檢視。";
 "photoLibrary.edit.invalidInput" = "無法取得編輯所需的完整解析度照片。";
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
+"photoLibrary.sortOrder" = "圖庫預設順序";
+"photoLibrary.reverseOrder" = "反向排序";

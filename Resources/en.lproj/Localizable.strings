@@ -1593,3 +1593,5 @@ Drop a folder or image to open";
 "photoLibrary.edit.livePhotoUnsupported" = "Live Photos can only be viewed here.";
 "photoLibrary.edit.invalidInput" = "The full-resolution photo is unavailable for editing.";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
+"photoLibrary.sortOrder" = "Photos Order";
+"photoLibrary.reverseOrder" = "Reverse Order";

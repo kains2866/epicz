@@ -1581,3 +1581,5 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.livePhotoUnsupported" = "Les Live Photos peuvent uniquement être consultées ici.";
 "photoLibrary.edit.invalidInput" = "La photo en pleine résolution est indisponible pour la retouche.";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
+"photoLibrary.sortOrder" = "Ordre dans Photos";
+"photoLibrary.reverseOrder" = "Inverser l’ordre";

@@ -36,6 +36,15 @@ enum SystemPhotoLibrarySelfTest {
             NSLog("LIBRARYTEST FAIL missing canvas, album menu or filmstrip")
             return failures + 1
         }
+        func toolButtons(in view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { toolButtons(in: $0) }
+        }
+        for key in ["menu.info", "menu.share", "menu.sort", "menu.pin"] {
+            let matches = toolButtons(in: root).filter { $0.identifier?.rawValue == key }
+            check(matches.count == 1 && matches.first?.isHiddenOrHasHiddenAncestor == false,
+                  "library toolbar exposes \(key)")
+            check(matches.first?.accessibilityLabel()?.isEmpty == false, "toolbar supplies an accessibility label for \(key)")
+        }
         let albums = [LibraryAlbum(id: "a", title: "Trip"), LibraryAlbum(id: "b", title: "Trip")]
         let large = FakeAssets(count: 10_000)
         source.loads.last?.finish(albums, large)
@@ -298,6 +307,8 @@ enum SystemPhotoLibrarySelfTest {
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
+        failures += SystemPhotoLibraryToolsSelfTest.run()
+        failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
         NSLog("LIBRARYTEST summary failures=%d", failures)
         return failures
@@ -339,7 +350,7 @@ final class FakeLibrary: SystemLibraryProviding {
     }
 
     var permission = LibraryPermission.allowed
-    var loads: [(album: String?, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
+    var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }
     var changed: (() -> Void)?
@@ -349,7 +360,10 @@ final class FakeLibrary: SystemLibraryProviding {
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
-        loads.append((albumID, completion))
+        load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)
+    }
+    func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        loads.append((albumID, sort, completion))
     }
     func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {

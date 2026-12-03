@@ -1581,3 +1581,5 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.edit.livePhotoUnsupported" = "Aquí solo se pueden ver las Live Photos.";
 "photoLibrary.edit.invalidInput" = "La foto en resolución completa no está disponible para editarla.";
 "photoLibrary.edit.encoding" = "No se ha podido guardar la imagen editada.";
+"photoLibrary.sortOrder" = "Orden de Fotos";
+"photoLibrary.reverseOrder" = "Invertir orden";
