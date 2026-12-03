@@ -5,7 +5,7 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
-    static func run() -> Int32 {
+    static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
             if !result {
@@ -16,6 +16,8 @@ enum SystemPhotoLibrarySelfTest {
 
         let source = FakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source)
+        check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
+              "Photos viewer receives the active window's RAW/JPEG command")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
@@ -70,7 +72,9 @@ enum SystemPhotoLibrarySelfTest {
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
         check(window.firstResponder === canvas, "filmstrip click restores canvas focus")
-        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu == nil,
+        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu?(20)?.items.allSatisfy {
+            $0.target === viewer && viewer.responds(to: $0.action)
+        } == true,
               "filmstrip cannot dispatch folder actions")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
@@ -307,6 +311,7 @@ enum SystemPhotoLibrarySelfTest {
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
+        failures += SystemPhotoLibraryPairSelfTest.run(in: fixtures)
         failures += SystemPhotoLibraryToolsSelfTest.run()
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
@@ -339,7 +344,8 @@ final class FakeAssets: LibraryAssets {
     }
 }
 
-final class FakeLibrary: SystemLibraryProviding {
+final class FakeLibrary: SystemLibraryProviding, LibraryPairSource {
+    var pairAccess: LibraryOriginalAccess?
     struct Request {
         let token: Int32
         let asset: String

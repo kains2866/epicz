@@ -94,12 +94,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
-        if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-test") {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 let host = SystemPhotoLibraryHostSelfTest.run()
-                let viewer = SystemPhotoLibrarySelfTest.run()
+                let viewer = SystemPhotoLibrarySelfTest.run(in: fixtures)
                 let rotation = SystemPhotoLibraryRotationSelfTest.run()
                 exit(max(host, viewer, rotation))
             }

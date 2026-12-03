@@ -1591,6 +1591,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.downloading" = "正在下载… %d%%";
 "photoLibrary.failure" = "无法载入此照片。";
 "photoLibrary.retry" = "重试";
+"photoLibrary.showSaved" = "显示已保存的照片";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "请在系统设置中允许 epicz 编辑照片。";
 "photoLibrary.edit.changed" = "照片已更改或无法访问。请重新打开后再编辑。";

@@ -1586,6 +1586,7 @@ Drop a folder or image to open";
 "photoLibrary.downloading" = "Downloading… %d%%";
 "photoLibrary.failure" = "Couldn’t load this photo.";
 "photoLibrary.retry" = "Retry";
+"photoLibrary.showSaved" = "Show Saved Photo";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "Allow epicz to edit photos in System Settings.";
 "photoLibrary.edit.changed" = "This photo has changed or is no longer available. Reopen it before editing.";

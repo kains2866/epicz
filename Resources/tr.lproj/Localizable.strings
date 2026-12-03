@@ -1574,6 +1574,7 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.downloading" = "İndiriliyor… %d%%";
 "photoLibrary.failure" = "Bu fotoğraf yüklenemedi.";
 "photoLibrary.retry" = "Yeniden Dene";
+"photoLibrary.showSaved" = "Kaydedilen fotoğrafı göster";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "Sistem Ayarları’nda epicz uygulamasının fotoğrafları düzenlemesine izin verin.";
 "photoLibrary.edit.changed" = "Bu fotoğraf değişti veya artık kullanılamıyor. Düzenlemeden önce yeniden açın.";

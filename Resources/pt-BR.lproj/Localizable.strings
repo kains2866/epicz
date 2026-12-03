@@ -1574,6 +1574,7 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.downloading" = "Baixando… %d%%";
 "photoLibrary.failure" = "Não foi possível carregar esta foto.";
 "photoLibrary.retry" = "Tentar novamente";
+"photoLibrary.showSaved" = "Mostrar a foto salva";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "Permita que o epicz edite fotos nos Ajustes do Sistema.";
 "photoLibrary.edit.changed" = "Esta foto mudou ou não está mais disponível. Abra-a novamente antes de editar.";

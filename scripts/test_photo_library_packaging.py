@@ -10,7 +10,7 @@ LOCALES = "ar de en es fr it ja ko pt-BR ru tr vi zh-Hans zh-Hant".split()
 HOST_KEYS = ("library.open", "library.openHint", "library.denied", "library.restricted", "library.settings",
              "library.packageSelection", "library.packageHint", "library.busy")
 VIEWER_KEYS = tuple("photoLibrary." + key for key in (
-    "allPhotos", "albums", "position", "loading", "empty", "cloud",
+    "allPhotos", "albums", "position", "showSaved", "loading", "empty", "cloud",
     "download", "downloading", "failure", "retry", "sortOrder", "reverseOrder",
     "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
     "edit.invalidInput", "edit.encoding", "originals.export", "originals.folder", "originals.companions", "originals.progress",

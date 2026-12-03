@@ -431,7 +431,8 @@ enum SystemPhotoLibraryHostSelfTest {
         }
         let sort = #selector(ViewerViewController.setSortKey(_:))
         let actions = [#selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
-                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
+                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:)),
+                       #selector(ViewerViewController.switchRawJPEGMember(_:))]
         let commands = try actions.map { action -> NSMenuItem in
             guard let command = item(in: mainMenu, action: action, tag: action == sort ? -1 : nil) else {
                 throw Failure("missing application menu command for \(action)")
@@ -460,7 +461,8 @@ enum SystemPhotoLibraryHostSelfTest {
                 let action = command.action!
                 try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
                            "active library did not receive \(action)")
-                try expect(library.validateMenuItem(command), "active library disabled \(action)")
+                let expectedEnabled = action != #selector(ViewerViewController.switchRawJPEGMember(_:))
+                try expect(library.validateMenuItem(command) == expectedEnabled, "unexpected active library availability for \(action)")
             }
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
             guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }

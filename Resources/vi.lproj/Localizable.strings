@@ -1574,6 +1574,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.downloading" = "Đang tải về… %d%%";
 "photoLibrary.failure" = "Không thể tải ảnh này.";
 "photoLibrary.retry" = "Thử lại";
+"photoLibrary.showSaved" = "Hiển thị ảnh đã lưu";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "Cho phép epicz sửa ảnh trong Cài đặt hệ thống.";
 "photoLibrary.edit.changed" = "Ảnh này đã thay đổi hoặc không còn khả dụng. Hãy mở lại trước khi chỉnh sửa.";

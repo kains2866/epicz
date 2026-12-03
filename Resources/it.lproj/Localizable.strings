@@ -1574,6 +1574,7 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.downloading" = "Download… %d%%";
 "photoLibrary.failure" = "Impossibile caricare questa foto.";
 "photoLibrary.retry" = "Riprova";
+"photoLibrary.showSaved" = "Mostra la foto salvata";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "Consenti a epicz di modificare le foto in Impostazioni di Sistema.";
 "photoLibrary.edit.changed" = "La foto è cambiata o non è più disponibile. Riaprila prima di modificarla.";

@@ -24,6 +24,17 @@ struct LibraryImageItem: Equatable {
 }
 enum LibraryImageResult { case image(CGImage, final: Bool), cloud, failure }
 
+enum LibraryImageStatus {
+    case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
+
+    var awaitingAction: Self? {
+        switch self {
+        case .cloud, .failure: return self
+        default: return nil
+        }
+    }
+}
+
 protocol LibraryAssets {
     var count: Int { get }
     func item(at index: Int) -> LibraryImageItem

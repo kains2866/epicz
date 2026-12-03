@@ -1574,6 +1574,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.downloading" = "جارٍ التنزيل… %d%%";
 "photoLibrary.failure" = "تعذّر تحميل هذه الصورة.";
 "photoLibrary.retry" = "إعادة المحاولة";
+"photoLibrary.showSaved" = "عرض الصورة المحفوظة";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "اسمح لـ epicz بتعديل الصور في إعدادات النظام.";
 "photoLibrary.edit.changed" = "تغيّرت هذه الصورة أو لم تعد متاحة. أعد فتحها قبل تعديلها.";

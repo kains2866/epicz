@@ -1579,6 +1579,7 @@ Return  重新命名目前圖片
 "photoLibrary.downloading" = "正在下載… %d%%";
 "photoLibrary.failure" = "無法載入此照片。";
 "photoLibrary.retry" = "再試一次";
+"photoLibrary.showSaved" = "顯示已儲存的照片";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "請在系統設定中允許 epicz 編輯照片。";
 "photoLibrary.edit.changed" = "照片已更改或無法取用。請重新開啟後再編輯。";

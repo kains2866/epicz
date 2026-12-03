@@ -1574,6 +1574,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.downloading" = "ダウンロード中… %d%%";
 "photoLibrary.failure" = "この写真を読み込めませんでした。";
 "photoLibrary.retry" = "再試行";
+"photoLibrary.showSaved" = "保存済みの写真を表示";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "システム設定で epicz に写真の編集を許可してください。";
 "photoLibrary.edit.changed" = "写真が変更されたか、利用できなくなりました。開き直してから編集してください。";
