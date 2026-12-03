@@ -141,9 +141,15 @@ enum SystemPhotoLibrarySelfTest {
         let copyMenu = strip.collectionView.onContextMenu?(20)
         let copyActions = [#selector(ViewerViewController.copyFileNames(_:)), #selector(ViewerViewController.copyImage(_:))]
             + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
+        // Issue #39 appends the pick, rating, color, favorite and filter sections.
+        let picksActions = [#selector(SystemPhotoLibraryViewController.togglePickMenu(_:)),
+                            #selector(SystemPhotoLibraryViewController.toggleFavoriteMenu(_:))]
+        let submenuHeaders: Set<String> = ["submenuAction:"]
         check(strip.collectionView.dragURLs == nil && [copyMenu, canvas.menu].allSatisfy { menu in
-            Set(menu?.items.compactMap(\.action) ?? []) == Set(copyActions) && menu?.items.allSatisfy { $0.target === viewer } == true
-        }, "filmstrip and canvas expose only the library copy commands")
+            let actions = Set(menu?.items.compactMap(\.action).map { NSStringFromSelector($0) } ?? [])
+            return actions.subtracting(submenuHeaders) == Set((copyActions + picksActions).map { NSStringFromSelector($0) })
+                && menu?.items.allSatisfy { $0.action == nil || $0.action == NSSelectorFromString("submenuAction:") || $0.target === viewer } == true
+        }, "filmstrip and canvas expose copy and pick commands")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -445,6 +451,14 @@ final class FakeLibrary: SystemLibraryProviding {
     var stops = 0
     var authorizations = 0
     var staleAssetIDs = Set<String>()
+    var libraryIdentifier = "system"
+    var supportsNativeRatings = false
+    var nativeRatings: [String: Int] = [:]
+    var favorites = Set<String>()
+    var ratingWrites: [(rating: Int, ids: [String])] = []
+    var favoriteWrites: [(favorite: Bool, ids: [String])] = []
+    var failAllWrites = false
+    var recordedWriteFailures = false
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed && !staleAssetIDs.contains(item.id) }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
@@ -464,5 +478,17 @@ final class FakeLibrary: SystemLibraryProviding {
     func cancel(_ request: Int32) { cancelled.insert(request) }
     func observe(_ changed: @escaping () -> Void) { self.changed = changed }
     func stop() { stops += 1; changed = nil }
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
+        favoriteWrites.append((favorite, ids))
+        if favorite { favorites.formUnion(ids) } else { favorites.subtract(ids) }
+        completion(true)
+    }
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
+        ratingWrites.append((rating, ids))
+        for id in ids { nativeRatings[id] = rating }
+        completion(true)
+    }
 }
 #endif

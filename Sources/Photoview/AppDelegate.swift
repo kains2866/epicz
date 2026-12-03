@@ -94,6 +94,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if CommandLine.arguments.contains("--system-photo-library-picks-test") {
+            // Issue #39 self-test: quiet mode plus an isolated app home; the test
+            // itself only uses fakes and an isolated defaults suite.
+            let arguments = CommandLine.arguments
+            guard QuietTest.on, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]?.hasPrefix("/") == true,
+                  let index = arguments.firstIndex(of: "--system-photo-library-picks-test"),
+                  arguments.indices.contains(index + 1) else {
+                fputs("The picks self-test requires quiet mode, an isolated app home, and a fixture directory.\n", stderr)
+                exit(2)
+            }
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(SystemPhotoLibraryPicksSelfTest.run())
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--system-photo-library-viewer-test") {
+            // Runs the viewer, tools and rotation self-tests without the host
+            // suite, whose NSOpenPanel checks cannot run unattended everywhere.
+            guard QuietTest.on, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]?.hasPrefix("/") == true else {
+                fputs("The viewer self-test requires quiet mode and an isolated app home.\n", stderr)
+                exit(2)
+            }
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(max(SystemPhotoLibrarySelfTest.run(), SystemPhotoLibraryRotationSelfTest.run()))
+            }
+            return
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -102,6 +131,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let viewer = SystemPhotoLibrarySelfTest.run()
                 let rotation = SystemPhotoLibraryRotationSelfTest.run()
                 exit(max(host, viewer, rotation))
+            }
+            return
+        }
+        if photoWorkflowFixtures(for: "--system-photo-library-picks-test") != nil {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(SystemPhotoLibraryPicksSelfTest.run())
             }
             return
         }
