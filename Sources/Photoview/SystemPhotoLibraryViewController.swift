@@ -14,6 +14,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
     private let source: SystemLibraryProviding
     private let canvas = ZoomableImageView()
+    let inspect = ViewerInspectState()
     private let strip = FilmstripView()
     private let albums = NSPopUpButton()
     private let position = NSTextField(labelWithString: "")
@@ -89,7 +90,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         notice.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
         notice.addArrangedSubview(message)
         notice.addArrangedSubview(button)
-        for child in [canvas, strip, albums, position, editButton, notice] as [NSView] {
+        for child in [canvas, inspect.histogramView, strip, albums, position, editButton, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
@@ -106,6 +107,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
+            inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
             strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -180,9 +183,25 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onToggleFilmstrip = { [weak self] in self?.toggleFilmstrip(nil) }
         canvas.onToggleFullscreen = { [weak self] in self?.view.window?.toggleFullScreen(nil) }
         canvas.onMouseDown = { [weak self] in self?.focusCanvas() }
-        canvas.onKeyIntercept = { event in
+        let menu = NSMenu()
+        for (command, selector) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
+                                    (.clipping, #selector(toggleClipping(_:))),
+                                    (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
+            menu.addItem(withTitle: command.title, action: selector, keyEquivalent: "").target = self
+        }
+        canvas.menu = menu
+        canvas.onImageSet = { [weak self] in
+            guard let self else { return }
+            self.inspect.histogramView.histogram = nil
+            self.canvas.setInspectMask(nil)
+            self.refreshInspection()
+        }
+        canvas.onKeyIntercept = { [weak self] event in
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
+            case .histogram: self?.toggleHistogram(nil); return true
+            case .clipping: self?.toggleClipping(nil); return true
+            case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen:
                 return false
             default:
@@ -198,6 +217,24 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         strip.collectionView.onBlankClick = { [weak self] in self?.focusCanvas() }
     }
+
+    private var canInspect: Bool { !stopped && editor == nil && canvas.currentImage != nil }
+
+    private func refreshInspection() {
+        let image = canInspect ? canvas.currentImage : nil
+        inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
+        inspect.refresh(on: canvas, image: image, canApply: { [weak self] in self?.hasAccess() == true })
+    }
+
+    private func toggleInspection(_ flag: ReferenceWritableKeyPath<ViewerInspectState, Bool>) {
+        guard canInspect, hasAccess() else { return }
+        inspect[keyPath: flag].toggle()
+        refreshInspection()
+    }
+
+    @objc func toggleHistogram(_ sender: Any?) { toggleInspection(\.showHistogram) }
+    @objc func toggleClipping(_ sender: Any?) { toggleInspection(\.showClipping) }
+    @objc func toggleFocusPeaking(_ sender: Any?) { toggleInspection(\.showPeaking) }
 
     @objc private func didBecomeActive() { refreshScope() }
 
@@ -246,8 +283,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return onClose != nil && !protectsEditDraft
         case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
         case #selector(toggleFilmstrip(_:)): return !stopped && editor == nil
+        case #selector(toggleHistogram(_:)): menuItem.state = inspect.showHistogram ? .on : .off
+        case #selector(toggleClipping(_:)): menuItem.state = inspect.showClipping ? .on : .off
+        case #selector(toggleFocusPeaking(_:)): menuItem.state = inspect.showPeaking ? .on : .off
         default: return selected != nil && editor == nil
         }
+        return canInspect && source.permission == .allowed
     }
 
     private func populateMenu(_ available: [LibraryAlbum]) {

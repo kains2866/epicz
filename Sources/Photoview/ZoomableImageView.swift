@@ -943,6 +943,12 @@ final class ZoomableImageView: NSView {
     var debugImageFrame: CGRect { imageLayer.frame }
     /// 照片在视图里的位置（翻转坐标，左上原点）
     var imageFrame: CGRect { imageLayer.frame }
+    #if DEBUG
+    var debugInspectMaskBytes: Data? {
+        guard let contents = inspectLayer.contents else { return nil }
+        return (contents as! CGImage).dataProvider?.data as Data?
+    }
+    #endif
     var debugInspectHasMask: Bool { !inspectLayer.isHidden && inspectLayer.contents != nil }
     var debugAFVisible: Bool { !afLayer.isHidden && !afBoxes.isEmpty }
     var debugAFBounds: CGRect { afLayer.path?.boundingBoxOfPath ?? .zero }

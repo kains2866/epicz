@@ -1,6 +1,6 @@
 import AppKit
 
-/// 看图器里的摄影质检状态（直方图 H / 过曝死黑警示 J / 焦点峰值 K / 相机对焦框 A），挂在 ViewerViewController 上
+/// Each canvas owns its inspection settings and outstanding analysis.
 final class ViewerInspectState {
     var showHistogram = false
     var showClipping = false
@@ -9,7 +9,43 @@ final class ViewerInspectState {
     let histogramView = ViewerHistogramView()
     var bottomConstraint: NSLayoutConstraint?
     let queue = DispatchQueue(label: "flipic.inspect", qos: .userInitiated)
-    var token = 0
+    private var generation = 0
+    private var pending: DispatchWorkItem?
+
+    @MainActor func refresh(on canvas: ZoomableImageView, image: CGImage?, afURL: URL? = nil,
+                            canApply: @escaping @MainActor () -> Bool = { true },
+                            onAF: (@MainActor ([CGRect]) -> Void)? = nil) {
+        generation += 1
+        let current = generation
+        pending?.cancel()
+        pending = nil
+        let histogram = showHistogram && image != nil
+        let clipping = showClipping && image != nil
+        let peaking = showPeaking && image != nil
+        if !histogram { histogramView.histogram = nil }
+        if !clipping && !peaking { canvas.setInspectMask(nil) }
+        if afURL == nil { canvas.setAFBoxes([]) }
+        guard histogram || clipping || peaking || afURL != nil else { return }
+
+        let work = DispatchWorkItem { [weak self, weak canvas] in
+            let bins = histogram ? image.flatMap(PhotoHistogram.compute) : nil
+            let mask = (clipping || peaking) ? image.flatMap { InspectMask.render($0, clipping: clipping, peaking: peaking) } : nil
+            let boxes = afURL.map(AFPointReader.read(url:))
+            DispatchQueue.main.async {
+                guard let self, let canvas, self.generation == current, canApply() else { return }
+                self.pending = nil
+                if histogram { self.histogramView.histogram = bins }
+                if clipping || peaking { canvas.setInspectMask(mask) }
+                if let boxes {
+                    canvas.setAFBoxes(boxes)
+                    onAF?(boxes)
+                }
+            }
+        }
+        pending = work
+        // Only the current pending request owns its rendition while waiting for the worker.
+        queue.async { [weak work] in work?.perform() }
+    }
 }
 
 extension ViewerViewController {
@@ -61,42 +97,16 @@ extension ViewerViewController {
 
     /// 换图、清晰图到位、旋转或开关变化时刷新质检层（后台算，主线程贴图）
     func refreshInspectOverlays(notifyMissingAF: Bool = false) {
-        inspect.token += 1
-        let tok = inspect.token
         updateInspectLayout()
         guard let url = folder.current?.url, cleanup == nil, !currentIsVideo, border == nil, compareView == nil else {
-            imageView.setInspectMask(nil)
-            imageView.setAFBoxes([])
-            inspect.histogramView.histogram = nil
+            inspect.refresh(on: imageView, image: nil)
             return
         }
-        let wantHist = inspect.showHistogram
-        let wantClip = inspect.showClipping
-        let wantPeak = inspect.showPeaking
-        let wantAF = inspect.showAF
-        if !wantClip && !wantPeak { imageView.setInspectMask(nil) }
-        if !wantAF { imageView.setAFBoxes([]) }
-        if !wantHist { inspect.histogramView.histogram = nil }
-        guard wantHist || wantClip || wantPeak || wantAF else { return }
-        let displayed = imageView.currentImage
-
-        inspect.queue.async { [weak self] in
-            let hist = (wantHist && displayed != nil) ? PhotoHistogram.compute(displayed!) : nil
-            let mask = ((wantClip || wantPeak) && displayed != nil)
-                ? InspectMask.render(displayed!, clipping: wantClip, peaking: wantPeak) : nil
-            let af = wantAF ? AFPointReader.read(url: url) : []
-            DispatchQueue.main.async {
-                guard let self, self.inspect.token == tok else { return }
-                if wantHist { self.inspect.histogramView.histogram = hist }
-                if wantClip || wantPeak { self.imageView.setInspectMask(mask) }
-                if wantAF {
-                    self.imageView.setAFBoxes(af)
-                    if notifyMissingAF {
-                        self.flash(af.isEmpty ? L10n.t("inspect.afNone", "这张照片没有记录对焦框")
-                                              : L10n.t("inspect.afOn", "已显示相机对焦框"), seconds: 1.6)
-                    }
-                }
+        inspect.refresh(on: imageView, image: imageView.currentImage, afURL: inspect.showAF ? url : nil, onAF: { [weak self] boxes in
+            if notifyMissingAF {
+                self?.flash(boxes.isEmpty ? L10n.t("inspect.afNone", "这张照片没有记录对焦框")
+                                          : L10n.t("inspect.afOn", "已显示相机对焦框"), seconds: 1.6)
             }
-        }
+        })
     }
 }
