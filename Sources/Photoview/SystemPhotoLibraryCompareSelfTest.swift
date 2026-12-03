@@ -133,11 +133,23 @@ enum SystemPhotoLibraryCompareSelfTest {
                 check(find(CompareView.self, in: viewer.view) == nil, "Escape returns to the library")
                 strip.collectionView.onClick?(2, [])
                 strip.collectionView.onClick?(5, .command)
-                let context = strip.collectionView.onContextMenu?(2)
                 let beforeAfter = #selector(ViewerViewController.toggleBeforeAfter(_:))
-                let contextCommand = context?.items.first { $0.action == beforeAfter }
-                check(contextCommand != nil, "thumbnail offers before/after")
-                if let contextCommand { _ = NSApp.sendAction(beforeAfter, to: contextCommand.target, from: contextCommand) }
+                func contextComparison(at index: Int) -> NSMenuItem? {
+                    strip.collectionView.onContextMenu?(index)?.items.first {
+                        LibraryContextTarget.command(beforeAfter, in: $0)
+                    }
+                }
+                let retained = contextComparison(at: 5)
+                let contextCommand = contextComparison(at: 2)
+                if let retained, let dispatch = retained.action {
+                    _ = NSApp.sendAction(dispatch, to: retained.target, from: retained)
+                    check(!viewer.validateMenuItem(retained) && viewer.comparison == nil,
+                          "a replaced right-click menu cannot start comparison on a different photo")
+                } else { check(false, "missing retained comparison command") }
+                check(contextCommand.map(viewer.validateMenuItem) == true, "thumbnail offers before/after")
+                if let contextCommand, let dispatch = contextCommand.action {
+                    _ = NSApp.sendAction(dispatch, to: contextCommand.target, from: contextCommand)
+                }
                 check(viewer.displayedAsset?.id == "2" && viewer.orderedSelectionIDs == ["2", "5"],
                       "current-photo commands follow the context comparison without losing the pair")
                 let versions = Array(requests().suffix(2))
@@ -166,6 +178,14 @@ enum SystemPhotoLibraryCompareSelfTest {
                 check(unedited?.subviews.compactMap { $0 as? NSTextField }.contains { !$0.stringValue.isEmpty } == true
                       && requests().count == count, "unedited photo explains pairing without redundant requests")
                 perform(.beforeAfter)
+                strip.collectionView.onClick?(2, [])
+                strip.collectionView.onClick?(5, .shift)
+                perform(.compare)
+                check(viewer.comparison?.renditions.map(\.item.id) == ["2", "3"],
+                      "Compare 2 uses the first two assets of a larger selection")
+                perform(.compare)
+                check(viewer.comparison == nil, "invoking Compare 2 again closes its grid")
+                viewer.endComparison(resume: true)
                 strip.collectionView.onClick?(2, [])
                 source.mainRequest?.finish(.cloud)
                 @MainActor func visibleCancel(in view: NSView) -> NSButton? {

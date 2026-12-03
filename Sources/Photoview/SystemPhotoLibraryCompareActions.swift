@@ -83,7 +83,7 @@ extension SystemPhotoLibraryViewController {
         if desired == 2 ? old.count == 2 : old.count >= 3 { endComparison(resume: true); return }
         let selected = existing == nil ? orderedSelectionIDs : []
         let useSelection = selected.count >= 2
-        let count = useSelection ? min(4, selected.count) : min(desired, assets.count)
+        let count = min(desired, useSelection ? selected.count : assets.count)
         var items = useSelection ? selected.prefix(count).compactMap { assets.index(of: $0).map(assets.item(at:)) }
                                  : Array(old.prefix(count))
         var active = existing?.active ?? (count == 2 ? 1 : 0)
@@ -97,7 +97,7 @@ extension SystemPhotoLibraryViewController {
         let session = existing ?? makeComparison(beforeAfter: false)
         session.setItems(items, active: active)
         session.updateLabels(in: assets, details: details)
-        if selected.count > 4 {
+        if desired == 4, selected.count > 4 {
             session.showMessage(L10n.f("msg.compareFirstFour", "选了 %d 张，只对比前 4 张", selected.count), empty: false)
         }
     }

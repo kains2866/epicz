@@ -90,12 +90,13 @@ extension SystemPhotoLibraryViewController {
         presentation?.restore(saved.frame)
         updateLayout()
         guard !stopped, hasAccess() else { return }
-        if selected?.id != saved.item, let next = assets?.index(of: saved.item) { restorePreviewItem(next) }
-        if selected?.id == saved.item {
-            if canvas.debugHasImage { canvas.applyViewState(saved.zoom) } else { pendingZoom = saved.zoom }
-        } else if assets == nil {
-            restoreSelection = (saved.item, index, nil)
+        if displayedAsset == nil {
             restoredPeekZoom = (saved.item, saved.zoom)
+        } else {
+            if selected?.id != saved.item, let next = assets?.index(of: saved.item) { restorePreviewItem(next) }
+            if selected?.id == saved.item {
+                if canvas.debugHasImage { canvas.applyViewState(saved.zoom) } else { pendingZoom = saved.zoom }
+            }
         }
         focusCanvas()
     }

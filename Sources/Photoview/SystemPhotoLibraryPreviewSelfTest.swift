@@ -123,6 +123,16 @@ enum SystemPhotoLibraryPreviewSelfTest {
         check(
             source.mainRequest?.asset == "0" && abs(canvas.viewState.zoom - beforeZoom.zoom) < 0.01,
             "peek exit during access revalidation restores the original asset and zoom")
+        finish()
+        press(.peek)
+        press(.next)
+        finish()
+        source.changed?()
+        canvas.endPeek()
+        source.loads.last?.finish([album], FakeAssets(count: 3, size: .init(width: 1600, height: 2400)))
+        finish()
+        check(source.mainRequest?.asset == "0" && abs(canvas.viewState.zoom - beforeZoom.zoom) < 0.01,
+              "peek exit during an observed change restores the original asset and zoom")
         if CommandLine.arguments.contains("--native-fullscreen") {
             window.alphaValue = 0
             window.collectionBehavior.insert(.fullScreenPrimary)

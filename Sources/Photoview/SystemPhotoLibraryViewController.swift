@@ -660,8 +660,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                    snapshot.index(of: target.item.id).map(snapshot.item(at:)) != target.item {
                     self.filmstripMenuTarget = nil
                 }
-                let next = id.flatMap(snapshot.index(of:)) ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
-                if self.selection.members.isEmpty { _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot) }
+                let previewIndex = self.restoredPeekZoom.flatMap { snapshot.index(of: $0.id) }
+                let next = previewIndex ?? id.flatMap(snapshot.index(of:))
+                    ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
+                if self.selection.members.isEmpty || (previewIndex != nil && self.selection.members[next] == nil) {
+                    _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot)
+                }
                 self.assets = snapshot
                 self.thumbnails.replace(with: snapshot)
                 let originalIsCurrent = self.originals.item.map { item in
@@ -738,10 +742,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if !isPeeking && !slideshow.active && preferences.bool(forKey: Self.pagingZoomKey) {
                 if canvas.debugHasImage { pendingZoom = canvas.viewState }
             } else { pendingZoom = nil }
-            if restoredPeekZoom?.id == item.id { pendingZoom = restoredPeekZoom?.zoom }
-            restoredPeekZoom = nil
             canvas.set(image: nil, resetToFit: true, isNew: false)
         }
+        if let restored = restoredPeekZoom, restored.id == item.id {
+            if canvas.debugHasImage { canvas.applyViewState(restored.zoom) } else { pendingZoom = restored.zoom }
+        }
+        restoredPeekZoom = nil
         position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
         if selectionChanged { syncSelection() }
         strip.scrollTo(index: next)
