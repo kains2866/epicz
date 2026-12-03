@@ -1,265 +1,60 @@
 <p align="center">
-  <img src="docs/icon-256.png" width="128" height="128" alt="Flipic Lens 图标">
+  <img src="docs/icon-256.png" width="128" height="128" alt="epicz 图标">
 </p>
 
-<h1 align="center">epicz</h1>
+# epicz
 
-<p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
+[English](README.md) · 简体中文
 
-<p align="center">
-  基于 <a href="https://github.com/xmasdong/flipic">xmasdong 的 Flipic Lens</a> 开发的 macOS 看图软件。
-  <a href="#从源码构建">从源码构建 epicz</a>。
-</p>
+epicz 是一款原生 macOS 看图软件，用来浏览、挑选和导出 Finder 文件夹里的照片。打开一张照片或一个文件夹就能开始翻图，也可以先在本机搜索照片或对比修图前后的效果，再导出成片。
 
-<p align="center">
-  <a href="https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg"><b>下载上游 Flipic Lens</b></a>
-  ·
-  <a href="https://flipic.app/">上游官网</a>
-  ·
-  <a href="https://github.com/xmasdong/flipic/releases">上游更新记录</a>
-</p>
+[下载 epicz 1.0.70](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.70/epicz-1.0.70-universal-development.dmg) · [发布说明](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.70) · [提交问题](https://github.com/kains2866/epicz/issues)
 
-<p align="center">
-  <a href="https://github.com/xmasdong/flipic/releases/latest"><img src="https://img.shields.io/github/v/release/xmasdong/flipic?label=%E7%89%88%E6%9C%AC&color=444" alt="最新版本"></a>
-  <img src="https://img.shields.io/badge/macOS-13%2B-444" alt="macOS 13 或更新">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-444" alt="MIT"></a>
-</p>
+## 安装
 
-![Flipic Lens 浏览照片](docs/shots/browse-01.webp)
+通用 DMG 支持运行 macOS 13 或更高版本的 Apple 芯片和 Intel Mac。登录有私有仓库访问权限的 GitHub 账号，打开 DMG，把 **epicz** 拖入「应用程序」。
 
-拍完一组想先挑一挑，Mac 自带的「预览」不适合一口气翻几百张，开 Lightroom 又得先导入。我自己嫌麻烦，就做了 Flipic Lens：双击文件夹里随便一张，左右键往下翻，看中的打个星，回到 Lightroom 里星还在。现在用它的基本都是摄影师，很多功能也是他们提的。安装包约 8.7 MB，不要账号，照片只在本机处理。
+1.0.70 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动时 macOS 提示无法验证开发者，先尝试打开一次，再前往「系统设置 → 隐私与安全性」点按「仍要打开」并确认。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
 
+把照片或文件夹拖进窗口，或使用「文件 → 打开」，即可开始浏览。也可以在设置里将 epicz 设为常见图片格式的默认看图软件。当前版本读取磁盘上的文件和文件夹。
 
-## 挑一组片大概是这样
+## 照片工作流
 
-1. 卡里的照片拷到电脑上，双击其中一张。不用导入，也不建图库，Flipic Lens 直接读这个文件夹。
-2. 用 ← → 翻。看到要确认焦点的，鼠标移到眼睛上按住 0，那一块放大到 100%，松手恢复；连拍拿不准留哪张，按 C 两张并排比。
-3. 喜欢的按 1–5 打星（再按一次同样的数字取消），要留的按 P 标记。
-4. 一场活动几百张的话，按 ⇧⌘K 让清理模式先把相似连拍、闭眼、糊掉的分出来，你再决定删哪些。
-5. 挑完按 ⇧P 只看标记过的，或者只看几星以上的，⇧⌘E 一起拷走；要修的几张在底部缩略图栏点第一张、按住 ⇧ 点最后一张选中（⌘ 点加减单张），按 ⌘E 一起在 Lightroom、Capture One 里打开，⌘C 能直接拷贝文件，打过的星在那边还在。
+| 功能 | 用法 |
+| --- | --- |
+| 翻页和缩放 | 在大图上滚动鼠标滚轮切换照片，按住 `⌘` 滚动缩放。触控板手势沿用原有设置。也可以用左右方向键翻页。 |
+| 按内容或文字找图 | 按 `⌘F`，选择「全部」「内容」或「文字」，搜索当前文件夹中符合筛选条件的照片。开启 RAW＋JPG 合并时，只搜索当前显示的成员。内容搜索识别常见类别，文字搜索使用本机 OCR。清空搜索后恢复原来的浏览视图。 |
+| 对比修图前后 | 按 `B`，用分割线或透明度对照。epicz 会在同目录下匹配带 `-edited`、`_edited`、`-编辑` 或 `_编辑` 后缀的唯一成片。找不到唯一匹配时，可以手动选择两张图。 |
+| RAW＋JPG 合并展示 | 打开「照片 → 合并显示 JPG 和 RAW」，同目录、同主文件名且唯一配对的照片会合为一项。浏览时默认显示 JPG，按 `V` 切换两个文件。 |
+| 导入 LUT 和保存滤镜 | 按 `⇧F` 导入 `.cube` 3D LUT、调整强度并保存命名滤镜预设。支持 17、33、64、65 级文件。 |
+| 复用导出预设 | 单选或多选照片后，打开「文件 → 导出预设…」。预设可保存格式、质量、尺寸、色彩空间、元数据选项、边框、水印和 LUT。导出前由用户确认目的地。 |
 
-## 为什么这样做
+- **挑片和质检。** 支持星级评分、颜色标签和 `P` 键标记。清理模式（`⇧⌘K`）可检查重复、连拍相似、闭眼或模糊的照片。按 `I` 查看照片信息。
+- **自定义快捷键。** 在「设置 → 快捷键」中改键；合并显示和导出预设也可以单独绑定。主图和胶片条的右键菜单可进入照片工作流。
+- **切换界面语言。** 在「设置 → 通用」选择「跟随系统」或 14 种界面语言之一，退出并重新打开 epicz 后生效。
 
-**不导入。** Flipic Lens 不复制照片，也不建自己的图库，关掉就什么都没留下。照片还在原来的文件夹里，你习惯怎么管理就怎么管理。唯一写到别处的是清理模式的检测结果，放在 `~/Library/Caches/Flipic`，删了也没关系。
+## 数据与隐私
 
-**星级写成 XMP。** 打的星按 XMP 标准存，Lightroom、Bridge、Capture One 都读得到，换软件不用重新打一遍。JPEG、HEIC 只改文件里的元数据，不重新压缩；相机 RAW 的星级写在旁边同名的 .xmp 文件里，RAW 本身一个字节都不改。
+照片搜索通过 Apple Vision 在本机完成分类和 OCR。识别结果缓存在内存中，照片不会上传用于识别。RAW＋JPG 合并只改变列表中的展示方式。已有的 `Flipic` Finder 标签继续用于识别挑片标记。
 
-**标记用访达标签。** P 标记的照片打上一个叫 Flipic 的访达标签，不改照片文件。在访达侧边栏点这个标签就能看到全部标记过的照片，不用 Flipic Lens 也找得到。
-
-**翻得快。** 平时只按屏幕需要的尺寸解码，不读整张原图；放大到看得出区别时才去读原图。前后几张在后台一张一张提前准备好，不跟你正在看的那张抢资源。缓存按这台 Mac 的内存大小定上限，8 GB 的机器也不会被吃满。所以 4800 万像素的照片按住方向键一直翻也跟得上。
-
-**同名的文件一起走。** 同时拍的 RAW 和 JPG、RAW 的 .xmp，删除、移动、导出的时候一起处理，不会只删掉一半。
-
-**清理模式在本机跑。** 用的是 macOS 自带的 Vision 框架，在你自己的 Mac 上算清晰度、找人脸和闭眼、比相似度，照片不会上传。它只负责分组和推荐，删哪些你说了算。
-
-## 安装上游 Flipic Lens
-
-1. 下载 [Flipic.dmg](https://github.com/xmasdong/flipic/releases/latest/download/Flipic.dmg)，国内下载慢可以从[官网](https://flipic.app/)下
-2. 打开 dmg，把 Flipic Lens 拖进「应用程序」
-3. 第一次打开时系统会提示这是从互联网下载的 App，点「打开」
-
-也可以用 [Homebrew](https://brew.sh) 装：
-
-```sh
-brew install xmasdong/flipic/flipic-lens
-```
-
-需要 macOS 13 或更新版本，Apple 芯片和 Intel 芯片都能用。安装包用 Developer ID 签名并通过了 Apple 公证。更新记录在 [Releases](https://github.com/xmasdong/flipic/releases)。
-
-想设成默认看图软件：打开设置（⌘,），在「通用」里点「设为默认看图软件」，常见图片格式和相机 RAW 会一次设好。也可以在访达里右键一张图，按住 ⌥ 键，选「始终以此方式打开」› Flipic Lens。
-
-设好之后可以当「快速查看」用：在访达里选中照片按 ⌘↓ 打开，左右翻看，按 Esc 关闭（先在设置里打开「按 Esc 关闭窗口」）。访达里的空格键是系统的快速查看，第三方 app 接管不了。
-
-## 功能
-
-**看图**
-
-- 挑片：看图时按 P 标记要的照片（同名 RAW 一起标），⇧P 只看已标记的。标记存成访达标签「Flipic」，不改照片文件，在访达侧边栏点这个标签就能全选拖走
-- 按星级筛选：「显示 › 只看星级」只看 N 星及以上；筛出来的照片用「文件 › 导出到文件夹…」（⇧⌘E）一次复制或移动走，同名时自动加编号，RAW 的星级文件跟着走
-- 单图质检（全部免费）：按 H 开实时 RGB/亮度直方图（含死黑/过曝占比），J 开过曝红斜纹与暗部蓝斜纹警示，K 开青绿焦点峰值，A 显示相机对焦框（支持 EXIF SubjectArea、XMP MWG-RS、Sony 与 Fujifilm MakerNotes），90° 旋转后叠加层自动对齐
-- 快捷排序（`⇅`）与缩略图滚轮翻图：看图页右上角（及照片右键「排序方式 ▸」）和工作台顶栏新增 `⇅` 排序按钮，随时切换跟随访达、文件名、拍摄时间、修改/创建/添加时间、大小、类型与标星；鼠标悬停底部胶片缩略图栏时，上下滚轮（或鼠标侧键 3/4）直接切上一张/下一张，双指横向滑动保持滚动缩略图
-- ExFAT 与外接机械硬盘深度加速：外接硬盘、存储卡、网络盘的预览图与缩略图自动缓存到 Mac 内置 SSD（500 MB LRU 上限，可在「设置 › 看图 › 外接盘加速」开关或清空），配合 POSIX 顺序大块读盘、RAW 前 4 MB 内嵌预览快扫、单卷优先顺序调度并跳过无效扩展属性寻道
-- 并排对比：C 两张、⇧C 四张，各格放大和拖动同步，适合连拍比对焦和表情；按住 ⌥ 可以单独微调某一格，⇧L 关掉同步
-
-![单图质检：直方图、过曝斑马纹、焦点峰值与相机对焦框](docs/shots/inspect-suite.webp)
-- 底部工具条可以在设置里关掉，只用快捷键和菜单
-- 可以同时开多个窗口：已经在看照片时，从访达再打开一张会新开一个窗口（设置里可以改回替换当前窗口），「文件 › 新建窗口」⌘N
-- 照片里的字可以直接选：在照片上停一下，文字就能选中、复制，右键还能查词、翻译，和系统「预览」一样；整张图的字用「照片 › 复制图中全部文字」（⌥⌘C）。识别在本机完成，快速翻页时不识别；设置 ›「看图」里可以关掉自动识别
-- 实况照片：HEIC 或 JPG 旁边有带实况标记的同名 MOV 时，左上角显示「实况」，鼠标移上去就在照片上播放，⌥L 也能播；删除、移动、拷贝、改名时 MOV 跟着照片走，不会把一对拆开
-- 按住方向键一路翻也跟得上：每按一下都换图，先出一张略糊的，停下来马上变清晰；内存紧的 Mac 上也一样
-- 翻到最后一张会停住、轻轻回弹，不会悄悄绕回第一张；想要循环翻页，在设置 ›「看图」里打开
-- 照片适应窗口时，在照片上任意位置按住拖动就是移动窗口；放大后拖动是平移照片
-- 鼠标一动，左上角显示文件名，右上角是照片信息、置顶和分享，跟工具条一起出现、一起淡出
-- 同一个文件夹里左右翻页，可以按文件名、拍摄时间、修改时间、创建时间或文件大小排序，会记住上次的选择
-- 按空格，窗口贴合照片比例预览，跟访达的空格预览一样，再按一次回到原窗口；也可以在设置里打开「打开照片时贴合照片比例」，从访达双击照片就直接是这种窗口，翻页时每张都贴合
-- 触控板双指左右滑翻页（往左滑是下一张）；双指捏合缩放；鼠标停在想看的地方按住 0，就在那里放大到 100%，松手恢复；双击也能在适应窗口和 100% 之间切换，放大到需要时才解码原图
-- 翻页默认直接切换，没有渐变；喜欢淡入淡出可以在设置里打开「翻页渐变」
-- 在大图上向下滚动鼠标滚轮看下一张，向上滚看上一张。按住 ⌘ 滚动，以光标为中心缩放。可以在「鼠标与触控板」设置中分别反转翻页和缩放方向，也可以选择触控板双指上下滑动的动作。
-- 放大后拖到照片边缘就停，不会拖出黑边；底部缩略图有小、中、大、特大四档
-- HDR 照片（iPhone 拍的 HEIC、带增益图的 JPEG 等）可以按 HDR 显示，亮部比普通白更亮，和系统「预览」一样；在设置里打开，默认关，需要 macOS 14 和支持 HDR 的屏幕
-- 界面默认只有照片，不显示任何信息；按 I 在右上角看相机、镜头、快门、光圈、ISO、拍摄时间、尺寸、色深和拍摄地点（有 GPS 时，点击在「地图」里打开），按 Esc 关掉
-
-**打星**
-
-按 1 到 5 给照片打 1 到 5 星，再按一次同样的数字就取消，右键菜单「评分」里也能改成「未评分」。评过分的照片在底部正中常驻显示星级。评分按 XMP 标准写入：JPEG、HEIC、TIFF 写进文件本身，只改元数据不重新压缩；索尼、佳能、尼康等专有 RAW 写在同名 .xmp 文件里，原始文件不动。Lightroom、Bridge、Capture One 都能读到。同名的 RAW 和 JPG 一起打分。
-
-**清理模式**
-
-活动、会议一拍几百张时，按 ⇧⌘K 进入清理模式。Flipic Lens 在本机检查整个文件夹，分成相似连拍、内容完全相同的文件、闭眼、模糊或虚焦四类。连拍组里推荐保留最清楚、没人闭眼的那张，其余默认勾上，闭眼的照片会框出是哪张脸。
-
-删除只在你按下「移到废纸篓」时发生，⌘Z 可以撤销。RAW 和同名 JPG 算一张，一起处理。检测会有误判，删之前过一眼。
-
-![清理模式](docs/shots/cleanup.webp)
-
-**批量处理和其他**
-
-- 检测与修复错误的图片后缀（免费）：自动识别实际为 PNG / WebP / HEIC / GIF / AVIF 却被存成 `.jpg` 导致访达无缩略图的图片，看图页顶部轻提示、照片信息栏（`I`）、右键菜单和「工具 › 修复错误的图片后缀…」支持一键无损改后缀或转为标准 JPEG（透明底自动铺白）
-- 整个文件夹批量转换格式（JPEG、PNG、HEIC），输出到子文件夹，原图不动
-- EXIF 变量模板批量重命名（`{date}`、`{time}`、`{camera}`、`{focal}`、`{name}`、`{seq}`），带 5 套预设、实时预览与 `.xmp`/`.MOV` 同步改名
-- EXIF 参数相框（`⇧B`，免费）：在白、黑、模糊背景或自选边框底边自动排版机身、镜头、焦距、光圈、快门、ISO 与拍摄日期，深浅底色自动切换字色；支持单张另存、⌘S 导出、批量转换与 Pro 导出预设
-- 胶片滤镜（`⇧F`）与导出水印（免费）：内置「暖调人像」「经典黑白」两款免费胶片滤镜（带强度/颗粒/光晕滑块），导出与批量转换支持文字/图片水印和 `{index}` 自动序号
-- 颜色标签（`6–9`）同时写入访达标签与标准 `xmp:Label`（Lightroom / Capture One 互通）；导出支持限长边/目标体积与抹掉相机/镜头序列号
-
-![EXIF 参数相框](docs/shots/exif-frame.webp)
-- 旋转后写回文件，画质无损：JPEG、HEIC 和相机 RAW（ARW、NEF、CR2、CR3、RAF、ORF、RW2、PEF、DNG 等）只改方向标记，照片数据不动
-- 幻灯片放映，每张停留 1、2、3、5 或 10 秒，切换时渐变 0.5 到 3 秒可调，和手动翻页的渐变分开设置；放映时单击照片暂停、再单击继续，暂停时可以翻看和打星；不动鼠标时缩略图栏和工具条一起隐藏
-- 导出压缩副本、设为桌面壁纸、移到废纸篓
-
-**交给后期软件**
-
-在设置里选好 Photoshop、Lightroom、Capture One 之类的软件，之后看到想修的照片按 ⌘E 就用它打开。同名的 RAW 文件也在时，打开的是 RAW。右键菜单和「文件 › 打开方式」里能临时换别的软件。
-
-在后期软件和 Flipic Lens 之间来回切，可以在设置 › 快捷键里录一个全局快捷键：在别的软件里按一下，Flipic Lens 回到最前面；再按一下收起来。
-
-**设置和快捷键**
-
-所有设置都在一个窗口里（⌘,），分通用、看图、鼠标与触控板、快捷键几页。快捷键都可以自己改，也可以设成单个键，比如把「移到废纸篓」改成 Delete 或 D；带 ⌘ 的组合会同步显示在菜单上。
-
-**格式和语言**
-
-JPEG、PNG、HEIC、WebP、GIF 动图、TIFF、AVIF、JPEG XL（需 macOS 14 或更新）、PSD、TGA、OpenEXR，以及常见相机 RAW（ARW、CR2、CR3、NEF、RAF、DNG 等）。系统能解码的其他图片格式也能打开。界面有 14 种语言，跟随系统设置。
-
-## 快捷键
-
-| 按键 | 作用 |
-|---|---|
-| ← → | 上一张 / 下一张 |
-| ↑ ↓、⌘ + 鼠标滚轮 | 放大 / 缩小 |
-| 鼠标滚轮 | 上一张 / 下一张 |
-| 空格 | 贴合图片比例预览，再按一次退出 |
-| 0（按住） | 按住时在鼠标位置看 100%，松手恢复 |
-| 双击 | 适应窗口 / 100% |
-| 1–5 | 打 1 到 5 星，同一个数字再按一次取消 |
-| 6–9 | 红、黄、绿、蓝颜色标签（访达标签 + 标准 `xmp:Label`） |
-| P / ⇧P | 标记要留的照片 / 只看已标记 |
-| H / J / K / A | 实时直方图 / 过曝暗部警示 / 焦点峰值 / 相机对焦框 |
-| C / ⇧C | 并排对比 2 张 / 4 张 |
-| I | 照片信息（右上角面板，Esc 也能关） |
-| ⇧I | 照片信息在「常用 / 全部」之间切换；文件里的图说（IPTC 说明）显示在最上面，可以用系统翻译（macOS 15 起） |
-| Esc | 回到适应窗口；在设置里打开「按 Esc 关闭窗口」后，适应窗口时直接关闭 |
-| T | 缩略图栏（鼠标移上去滚轮可直接翻图） |
-| R / L | 向右 / 向左旋转（JPEG、HEIC、RAW 无损） |
-| ⇧R / ⇧B | 裁剪与拉直 / EXIF 参数相框 |
-| ⇧F | 胶片滤镜与自定义 `.cube` 3D LUT 面板 |
-| S | 幻灯片放映 |
-| 回车 | 重命名 |
-| ⌘S | 导出压缩副本（可选水印、胶片、参数相框、去序列号） |
-| ⌥⌘C | 复制图中全部文字 |
-| ⌘⌫ | 移到废纸篓（可改成单个键） |
-| ⌘Z | 放回刚才删掉的照片 |
-| ⌘E | 在后期软件中编辑 |
-| ⌥⌘B | 工作台（Pro） |
-| ⇧⌘K | 清理模式 |
-| ⇧⌘C / ⇧⌘B | 批量转换 / EXIF 模板批量重命名 |
-| ⌘, | 设置（快捷键都能在这里改） |
-
-## Pro
-
-看图、评星、颜色标签、标记、单图质检（`H/J/K/A`）、EXIF 参数相框（`⇧B`）、筛选、导出、水印、并排对比、清理模式一直免费，代码都在这个仓库里（MIT）。
-
-Flipic Lens Pro 是给大量挑片、交付的摄影师准备的，一次买断（¥68），下载的安装包里自带 7 天试用：
-
-- **工作台**（`⌥⌘B`）：可折叠侧栏（`⌃⌘S`）按场次管项目，提供宫格、宫格+大图、胶片条（`T`，底部缩略图支持鼠标滚轮翻图）、单张和 **2–9 张多图同屏对比**（5 图上 3 下 2 自动铺满，同步缩放/平移/放大到眼睛）5 种视图；顶部实时统计 1★–5★ 数量双色胶囊 + `⇅` 快捷排序 + 闭眼/模糊/连拍筛选，最右侧支持一屏贴边**照片信息卡片**（`ⓘ` / `I` / `⇧I`，窄屏自动切浮层，随当前选中与对比焦点格实时切换）。
-- **按内容和图中文字找照片**（`⌘F`）：输入「狗」「海边」「夜景」或图中文字（「发票」「WiFi 密码」）立刻筛出；可选约 141 MB 本机模型支持中文整句语义搜索，完全离线。
-- **按客户文件名清单挑图**：把客户发来的一堆选片编号或后四位整段粘贴，跨扩展名（`.JPG` → `.ARW`/RAW）及 RAW+JPG 成对匹配，一键筛选、标记或导出原图。
-- **全部十款胶片滤镜 + 自定义 `.cube` 3D LUT**（`⇧F`）：解锁其余八款胶片，并支持导入索尼、富士、达芬奇、Adobe 的 17/33/64/65 级 `.cube` 3D LUT，实时预览、调强度、导出并存进导出预设（`⌥⌘1–⌥⌘9`）。
-
-![工作台胶片条与一屏照片信息栏](docs/shots/pro-workbench.webp)
-
-![工作台 5 图自适应对比与右侧信息栏联动](docs/shots/pro-compare.webp)
-
-其余 Pro 功能：按 `E` 放大到眼睛（往下翻还停在眼睛上）、清理模式里连拍按人比闭眼（每个人跟自己睁得最大的那张比）、修图前后对比（按住 `\` 切换、分割线、透明度）、JPG 和 RAW 合并显示（`V` 切换）、按星级分到子文件夹、常用文件夹 `⌥1–⌥9` 一键送达、删除没挑中的照片、批量送进后期软件、自定义同名附属文件关联。Pro 的代码不在公开仓库里，从源码构建出来的是免费版。详见 [flipic.app/pro](https://flipic.app/pro/)。
-
-## 隐私
-
-epicz 将缓存保存在 `io.github.kains2866.epicz` 命名空间下。更新检查、意见反馈和崩溃报告默认均未配置服务器。挑片继续识别原有的 `Flipic` 访达标签。下文描述上游 Flipic Lens 的行为。
-
-Flipic Lens 没有账号，只读取你打开的图片。默认每天自动检查一次更新（可以在设置里关掉），也可以点「检查更新…」手动检查：向官网请求一个版本号文件（version.json），请求里带软件版本号、安装了多久（不到 7 天、7 到 29 天、30 天或以上，三档之一）和 Pro 是否已激活，手动检查时多带一个「手动」标记。请求里没有任何标识，也没有确切的安装日期或天数。服务器只按日期、国家、软件版本、时长档位和 Pro 标记累加次数，不保存 IP 地址，也没有账号和设备标识（Pro 版顺带从这个文件读取退款后作废的激活码名单）；点「立即更新」才会从 GitHub Releases 下载新版本，校验签名和 Apple 公证后替换自己。清理模式的检测结果存在 `~/Library/Caches/Flipic`，不会往你的照片文件夹里写文件。只有你打星时，才会把评分写进照片的元数据或同名 .xmp 文件。另外五种情况会联网，都由你主动触发：在信息面板里点「显示地图」（或在设置里打开自动显示）时，像在系统「地图」App 里查看一个地点那样，向 Apple 地图请求照片所在区域的地图；在「关于 Flipic Lens」里发送反馈时，只发送你写的内容、邮箱和 App、系统版本；软件意外退出后，下次打开时会问你要不要发送崩溃报告，点「发送」才会发出（内容是崩在哪里、软件和系统版本、Mac 型号，去掉了用户名、文件名和路径，发之前可以先看，设置里可以关掉这个询问）；Pro 版激活时向 pay.flipic.app 登记一次（只发激活码订单号和这台 Mac 设备号的哈希，不含邮箱和电脑名，失败了也不影响激活）；在设置里下载更准的识别模型时，从 GitHub Releases 下载。识别和搜索都在本机完成，照片不会上传。代码都在这个仓库里，可以自己查。
+应用使用独立的 Bundle ID `io.github.kains2866.epicz` 存放应用数据和偏好。发布包没有预设更新检查、反馈或崩溃报告服务器。
 
 ## 从源码构建
 
-用 Swift 和 AppKit 写成，没有第三方依赖。需要 macOS 13 或更新版本，以及 Xcode 15 或 Swift 5.9 命令行工具。
+从源码构建需要包含 macOS 26 SDK 或更高版本的 Swift 工具链，例如 Xcode 26 或更新版本。应用使用 Swift 和 AppKit，部署目标为 macOS 13 或更高版本。
 
 ```bash
-git clone https://github.com/kains2866/flipic.git
-cd flipic
-./build.sh
+git clone https://github.com/kains2866/epicz.git
+cd epicz
+bash build.sh
 open build/epicz.app
+bash scripts/test_app_identity.sh build/epicz.app
 ```
 
-想用 Xcode 打开，先装 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，再运行 `xcodegen generate` 生成工程。
+安装 XcodeGen 后，可运行 `xcodegen generate` 从 `project.yml` 生成 Xcode 工程。`swift build` 可编译开发用可执行文件。持有 Developer ID 证书和 Apple 公证凭据时，可用 `scripts/build_devid.sh` 打包，配置见 [`scripts/devid.env.example`](scripts/devid.env.example)。
 
-epicz 使用独立的应用标识 `io.github.kains2866.epicz`。在应用元数据中通过 `EpiczUpdateFeedURL` 配置自有更新源后，才会启用自动更新。
+## 鸣谢
 
-要出带签名和公证的安装包，用 `scripts/build_devid.sh`。签名凭据照 `scripts/devid.env.example` 填进 `scripts/devid.env`，这个文件不进版本库。
+感谢原作者 **xmasdong** 开发 [Flipic Lens](https://github.com/xmasdong/flipic) 并开放源码，为 epicz 提供了基础。沿用的图标以 Wikimedia Commons 上一张采用 CC0 授权的阳朔山形照片为参考。
 
-### 代码结构
-
-```
-Sources/Photoview/
-  AppDelegate.swift            菜单栏与启动参数
-  ViewerViewController.swift   看图主界面：翻页、预取、HUD、工具条、导出与批量处理
-  ZoomableImageView.swift      缩放、拖动、手势、键盘与滚轮
-  AppInfo.swift                软件名（取自 Info.plist），界面文字统一从这里换名
-  LiveText.swift               图中文字：实况文本叠加层、复制全部文字
-  LivePhoto.swift              实况照片：找同名 MOV、认实况标记、播放
-  ImageLoader.swift            ImageIO 降采样解码与按内存分档的缓存
-  FolderModel.swift            文件列表与排序
-  Filmstrip.swift              底部缩略图栏
-  ExifReader.swift             照片信息
-  CleanupScanner.swift         清理模式的逐张检测：清晰度、人脸与闭眼、画面特征、哈希
-  CleanupResult.swift          分组、推荐保留与默认勾选
-  CleanupController.swift      清理模式界面
-  SettingsWindowController.swift  设置窗口
-  Shortcuts.swift              可自定义的快捷键
-  HotKey.swift                 全局快捷键（显示 / 隐藏 Flipic Lens）
-  Rating.swift                 星级评分（XMP）
-  UpdateChecker.swift          检查更新（默认关，只请求官网的 version.json）
-  Updater.swift                立即更新：下载、校验签名与公证、替换并重新打开
-Resources/                     Info.plist、图标、14 种语言的文案
-docs/                          官网（GitHub Pages）
-scripts/                       签名打包、测试图生成等脚本
-scripts/icon/                  图标底稿脚本、山形取材的原图和成品图标
-```
-
-调试时可以用这些启动参数，不需要点界面：
-
-```bash
-Flipic=build/Flipic.app/Contents/MacOS/Flipic
-$Flipic Lens --bench <文件夹>            # 翻页延迟、内存、主线程卡顿
-$Flipic Lens --cleanup-report <文件夹>   # 清理模式逐张指标与分类结果
-```
-
-## 参与
-
-用着不顺手、发现 bug，或者想要什么功能，都可以开 [Issue](https://github.com/xmasdong/flipic/issues)。PR 也欢迎，尤其是翻译：除了简体中文，其他语言的文案都有改进空间。
-
-## 协议
-
-epicz 基于 xmasdong 的 Flipic Lens。仓库与构建出的应用均包含原始 [MIT 许可证和版权声明](LICENSE)。
-
----
-
-图标先用 `scripts/icon/make_icon.py` 从桂林阳朔的一张照片（Wikimedia Commons，CC0）里提取真实山脊线画成底稿，再照底稿绘制成插画。
-
-截图中的照片来自 Wikimedia Commons，均为 CC0：圣托里尼 Aidan Meyer、Anthony Delanoix，布莱德湖 Aleš Krivec，哈尔施塔特 Fineas Anton、Martin Horák，冰岛 Alexandre Godreau，优胜美地 John Salzarulo，阳朔 Manon Boyer。桌面是 macOS 自带壁纸。
+epicz 按 [MIT 许可证](LICENSE) 分发。仓库和构建出的应用均保留原版权声明与许可证。
