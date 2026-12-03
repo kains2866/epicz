@@ -307,6 +307,7 @@ enum SystemPhotoLibrarySelfTest {
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
+        failures += SystemPhotoLibraryLUTSelfTest.run()
         failures += SystemPhotoLibraryToolsSelfTest.run()
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()

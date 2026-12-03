@@ -29,6 +29,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
     private let source: SystemLibraryProviding
     private let canvas = ZoomableImageView()
+    private let lutPreview = EpiczLUTRendering.Preview()
+    private var lutPanel: EpiczLUTPanel?
+    private var lutSelection: EpiczLUTPanel.Selection?
+    private var lutPreviewFailure: (itemID: String, reason: String)?
     private let strip = FilmstripView()
     private let albums = NSPopUpButton()
     private let position = NSTextField(labelWithString: "")
@@ -193,6 +197,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard editor == nil, let selected, hasAccess() else { return }
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
+        lutPanel?.close()
         showsInfo = false
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
@@ -226,6 +231,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func configureInput() {
+        canvas.onLUTSourceChange = { [weak self] in self?.refreshLUTPreview() }
         canvas.onNavigate = { [weak self] in self?.navigate($0, bounce: true) }
         canvas.onMouseWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
         canvas.onFirst = { [weak self] in self?.goFirst(nil) }
@@ -240,6 +246,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         canvas.onCommand = { [weak self] action in
             switch action {
+            case .lutPanel: self?.toggleLUTPanel(nil)
             case .pinWindow: self?.togglePinned(nil)
             case .share: self?.shareCurrent(nil)
             case .exportAs: self?.exportAs(nil)
@@ -253,7 +260,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
-                 .exportAs, .exportWatermarked, .exportPresets, .border:
+                 .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel:
                 return false
             default:
                 return true
@@ -306,6 +313,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        lutPanel?.close()
+        lutPanel = nil
+        lutSelection = nil
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if isViewLoaded {
@@ -340,6 +350,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
              #selector(showExportPresets(_:)), #selector(addBorder(_:)):
             return available && selected != nil && photoExport == nil
+        case #selector(toggleLUTPanel(_:)): return available && (selected != nil || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
@@ -569,6 +580,53 @@ extension SystemPhotoLibraryViewController {
         !stopped && editor == nil && source.permission == .allowed
     }
 
+    @objc func toggleLUTPanel(_ sender: Any?) {
+        guard editor == nil, hasAccess(), let parent = view.window, parent.attachedSheet == nil else { return }
+        if let panel = lutPanel, panel.window?.isVisible == true {
+            panel.close()
+            return
+        }
+        guard selected != nil else { return }
+        let panel = lutPanel ?? EpiczLUTPanel()
+        panel.onChange = { [weak self] selection in
+            guard let self, self.hasAccess() else { return }
+            self.lutSelection = selection
+            self.refreshLUTPreview()
+        }
+        lutPanel = panel
+        panel.show(attachedTo: parent, sender: sender)
+    }
+
+    private func refreshLUTPreview() {
+        guard let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
+              libraryToolsAvailable, let item = selected else {
+            lutPreview.cancel()
+            if lutSelection == nil { clearLUTPreviewFailure() }
+            if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
+            return
+        }
+        lutPreview.request(image: original, selection: selection) { [weak self] result in
+            guard let self, self.hasAccess(), self.editor == nil, self.selected == item,
+                  self.canvas.unfilteredDisplayImage === original else { return }
+            switch result {
+            case .success(let image):
+                self.clearLUTPreviewFailure()
+                self.canvas.setLUTPreview(image, for: original)
+            case .failure:
+                self.canvas.setLUTPreview(nil, for: original)
+                let reason = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + selection.asset.name
+                self.lutPreviewFailure = (item.id, reason)
+                if self.photoExport == nil { self.showExportMessage(reason) }
+            }
+        }
+    }
+
+    private func clearLUTPreviewFailure() {
+        guard let reason = lutPreviewFailure?.reason else { return }
+        lutPreviewFailure = nil
+        if exportMessage == reason { showExportMessage(nil) }
+    }
+
     private func updateToolButtons() {
         let available = libraryToolsAvailable
         tools.sort.isEnabled = available
@@ -772,29 +830,49 @@ extension SystemPhotoLibraryViewController {
         show(status)
     }
 
+    private struct LUTUnavailable: LocalizedError {
+        let reason: String
+        var errorDescription: String? { reason }
+    }
+
+    private func validatedExportLUT() throws -> EpiczLUTReference? {
+        if let reason = lutPanel?.exportBlockReason { throw LUTUnavailable(reason: reason) }
+        if let failure = lutPreviewFailure, failure.itemID == selected?.id { throw LUTUnavailable(reason: failure.reason) }
+        return lutSelection?.exportReference
+    }
+
     func beginExport(_ mode: SinglePhotoExportPanel.Mode) {
         guard editor == nil, hasAccess(), let item = selected, photoExport == nil,
               let window = view.window, window.attachedSheet == nil else { return }
+        do { _ = try validatedExportLUT() }
+        catch {
+            showExportMessage(error.localizedDescription)
+            return
+        }
         let operation = LibraryPhotoExport()
         photoExport = operation
         exportMessage = nil
         show(status)
-        operation.begin(item: item, provider: details, mode: mode, in: window, directory: exportDirectory, initialLUT: nil, isCurrent: { [weak self, weak operation] in
+        operation.begin(item: item, provider: details, mode: mode, in: window, directory: exportDirectory,
+                        initialLUT: { [weak self] in try self?.validatedExportLUT() }, isCurrent: { [weak self, weak operation] in
             guard let self, let operation else { return false }
             return self.photoExport === operation && self.selected == item && self.editor == nil && self.hasAccess()
         }) { [weak self] result in
             guard let self else { return }
             self.photoExport = nil
-            do { self.exportMessage = try result.get() }
-            catch { self.exportMessage = error.localizedDescription }
+            do { self.showExportMessage(try result.get()) }
+            catch { self.showExportMessage(error.localizedDescription) }
+        }
+    }
+
+    private func showExportMessage(_ text: String?) {
+        exportMessage = text
+        show(status)
+        guard let text else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.exportMessage == text else { return }
+            self.exportMessage = nil
             self.show(self.status)
-            if let text = self.exportMessage {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                    guard let self, self.exportMessage == text else { return }
-                    self.exportMessage = nil
-                    self.show(self.status)
-                }
-            }
         }
     }
 }

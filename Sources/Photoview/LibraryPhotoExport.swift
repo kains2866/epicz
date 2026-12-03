@@ -22,7 +22,8 @@ final class LibraryPhotoExport {
     }
 
     func begin(item: LibraryImageItem, provider: LibraryDetailsProviding, mode: SinglePhotoExportPanel.Mode,
-               in window: NSWindow, directory: URL?, initialLUT: EpiczExportPreset.LUT?, isCurrent: @escaping () -> Bool,
+               in window: NSWindow, directory: URL?, initialLUT: @escaping () throws -> EpiczExportPreset.LUT?,
+               isCurrent: @escaping () -> Bool,
                completion: @escaping (Result<String?, Error>) -> Void) {
         var replied = false
         var deliveredURL: URL?
@@ -37,7 +38,7 @@ final class LibraryPhotoExport {
             guard let self, !self.cancelled.isSet, let window, isCurrent() else { return }
             do {
                 let prepared = try file.get()
-                let sheet = SinglePhotoExportPanel(source: prepared.url, directory: directory, mode: mode, initialLUT: initialLUT)
+                let sheet = try SinglePhotoExportPanel(source: prepared.url, directory: directory, mode: mode, initialLUT: initialLUT())
                 sheet.accessory.allowsReplacement = false
                 sheet.accessory.checkDestination = { [source = prepared.url] in try Self.checkDestination($0, source: source) }
                 self.sheet = sheet
@@ -97,7 +98,8 @@ extension SystemPhotoLibraryViewController {
     func exportMenu() -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
-                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))] {
+                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:))),
+                                (L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         return menu

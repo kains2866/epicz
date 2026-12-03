@@ -2048,10 +2048,7 @@ final class ViewerViewController: NSViewController {
         let panel = lutPanel ?? EpiczLUTPanel()
         panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
         lutPanel = panel
-        if let window = panel.window, window.parent !== parent {
-            parent.addChildWindow(window, ordered: .above)
-        }
-        panel.showWindow(sender)
+        panel.show(attachedTo: parent, sender: sender)
     }
 
     @discardableResult
@@ -2061,8 +2058,7 @@ final class ViewerViewController: NSViewController {
     }
 
     private var activeExportLUT: EpiczLUTReference? {
-        guard mainViewerActive, let selection = lutSelection else { return nil }
-        return .init(assetID: selection.asset.id, assetName: selection.asset.name, intensity: selection.intensity)
+        mainViewerActive ? lutSelection?.exportReference : nil
     }
 
     private func clearLUTPreview() {

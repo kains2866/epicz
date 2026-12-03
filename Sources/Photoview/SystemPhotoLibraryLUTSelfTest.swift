@@ -1,0 +1,250 @@
+#if DEBUG
+import AppKit
+import ImageIO
+
+@MainActor
+enum SystemPhotoLibraryLUTSelfTest {
+    private struct Failure: Error, CustomStringConvertible { let description: String }
+
+    private final class Details: LibraryDetailsProviding {
+        var requests = 0
+        var deliver: ((Result<URL, Error>) -> Void)?
+
+        func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void { {} }
+        func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
+            requests += 1
+            deliver = completion
+            return {}
+        }
+        nonisolated func validateCurrent(_ item: LibraryImageItem) throws {}
+    }
+
+    static func run() -> Int32 {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("epicz-library-lut-\(UUID())")
+        do {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            try preview(in: scratch)
+            NSLog("LIBRARYLUTTEST summary 0 failures")
+            return 0
+        } catch {
+            NSLog("LIBRARYLUTTEST FAIL %@", String(describing: error))
+            return 1
+        }
+    }
+
+    private static func preview(in scratch: URL) throws {
+        func expect(_ success: Bool, _ message: String) throws {
+            if !success { throw Failure(description: message) }
+        }
+        func wait(_ message: String, for ready: () -> Bool) throws {
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while !ready() {
+                try expect(deadline > Date(), message)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+        }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let store = try EpiczLUTStore.applicationSupport()
+        let file = scratch.appendingPathComponent("fixture.cube")
+        try ("LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17)).write(to: file, atomically: true, encoding: .utf8)
+        let asset = try store.importCube(from: file).asset
+        let preset = try store.savePreset(named: UUID().uuidString, lut: asset, intensity: 0.5)
+        defer {
+            try? store.removePreset(id: preset.id)
+            try? FileManager.default.removeItem(at: store.rootDirectory.appendingPathComponent("Cubes/\(asset.id.uuidString).cube"))
+        }
+        func image(_ color: CGColor, width: Int) throws -> CGImage {
+            guard let ctx = CGContext(data: nil, width: width, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: EpiczLUT.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                throw Failure(description: "missing fixture context")
+            }
+            ctx.setFillColor(color)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: 2))
+            ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.35, blue: 0.6, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard let image = ctx.makeImage() else { throw Failure(description: "missing fixture pixels") }
+            return image
+        }
+        func bytes(_ image: CGImage?) -> Data? {
+            guard let image, let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                                 bytesPerRow: image.width * 4, space: EpiczLUT.sRGB,
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = ctx.data else { return nil }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return Data(bytes: data, count: ctx.bytesPerRow * ctx.height)
+        }
+        let draft = try image(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), width: 2)
+        let final = try image(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), width: 4)
+        let source = FakeLibrary()
+        let details = Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, details: details)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        let action = #selector(ViewerViewController.toggleLUTPanel(_:))
+        let command = NSMenuItem(title: "", action: action, keyEquivalent: "")
+        try expect(!viewer.validateMenuItem(command), "empty library enabled LUT Filters")
+        source.loads.last?.finish([], FakeAssets(count: 2))
+        guard let canvas = descendants(root).compactMap({ $0 as? ZoomableImageView }).first,
+              let request = source.mainRequest,
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, characters: "F",
+                                           charactersIgnoringModifiers: "F", isARepeat: false, keyCode: 3) else {
+            throw Failure(description: "missing canvas, request or key event")
+        }
+        try expect(canvas.menu?.items.contains { $0.action == action && $0.target === viewer } == true,
+                   "canvas menu lacks its window's LUT command")
+        request.finish(.image(draft, final: false))
+        canvas.keyDown(with: event)
+        guard let panel = window.childWindows?.first(where: { $0.windowController is EpiczLUTPanel }), panel.isVisible,
+              let content = panel.contentView else { throw Failure(description: "library shortcut did not open the LUT panel") }
+        guard let popup = descendants(content).compactMap({ $0 as? NSPopUpButton }).first,
+              let slider = descendants(content).compactMap({ $0 as? NSSlider }).first else { throw Failure(description: "missing LUT controls") }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            panel.appearance = NSAppearance(named: appearance)
+            panel.setContentSize(panel.contentMinSize)
+            content.layoutSubtreeIfNeeded()
+            try expect([popup as NSView, slider].allSatisfy { content.bounds.contains($0.convert($0.bounds, to: content)) },
+                       "filter or strength control clipped at minimum size in \(appearance.rawValue)")
+        }
+        let originalCombo = Shortcuts.combo(for: .lutPanel)
+        defer { Shortcuts.set(originalCombo, for: .lutPanel) }
+        Shortcuts.set(KeyCombo(keyCode: 3, mods: [.option, .shift], chars: "f"), for: .lutPanel)
+        guard let rebound = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option, .shift], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, characters: "F", charactersIgnoringModifiers: "F",
+                                             isARepeat: false, keyCode: 3) else { throw Failure(description: "missing remapped key event") }
+        canvas.keyDown(with: event)
+        try expect(panel.isVisible, "old shortcut still toggled the LUT panel")
+        canvas.keyDown(with: rebound)
+        try expect(!panel.isVisible, "remapped shortcut did not close the LUT panel")
+        canvas.keyDown(with: rebound)
+        try expect(panel.isVisible, "remapped shortcut did not reopen the LUT panel")
+        try wait("missing preset") { popup.itemTitles.contains(preset.name) }
+        popup.selectItem(withTitle: preset.name)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        func checkGrade(_ original: CGImage, _ intensity: Double) throws {
+            let token = EpiczExportLUTToken.encode(.init(assetID: asset.id, assetName: asset.name, intensity: intensity))
+            let expected = try bytes(EpiczLUTRendering.renderExport(image: original, token: token, store: store))
+            try expect(expected != nil && expected != bytes(original), "fixture LUT did not change the source")
+            try wait("preview differs from the export renderer at \(intensity)") { bytes(canvas.lutPreviewImage) == expected }
+            try expect(canvas.unfilteredDisplayImage === original, "grading replaced the unfiltered source")
+        }
+        try checkGrade(draft, 0.5)
+        func strength(_ value: Double) {
+            slider.doubleValue = value
+            _ = slider.sendAction(slider.action, to: slider.target)
+        }
+        strength(0.9)
+        strength(0.25)
+        request.finish(.image(final, final: true))
+        try checkGrade(final, 0.25)
+        let defaults = UserDefaults.standard
+        let previousFormat = defaults.object(forKey: "export.format")
+        defer { defaults.set(previousFormat, forKey: "export.format") }
+        guard let png = BatchExportUI.exportFormats.firstIndex(where: { $0.uti.identifier == "public.png" }) else {
+            throw Failure(description: "missing PNG format")
+        }
+        defaults.set(png, forKey: "export.format")
+        viewer.exportDirectory = scratch
+        viewer.exportAs(nil)
+        // A cloud-only saved rendition can arrive after the user changes the preview.
+        strength(0.75)
+        try checkGrade(final, 0.75)
+        let presented = canvas.lutPreviewImage
+        let stage = scratch.appendingPathComponent("prepared")
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        let saved = stage.appendingPathComponent("Photo.png")
+        guard let encoder = CGImageDestinationCreateWithURL(saved as CFURL, "public.png" as CFString, 1, nil) else {
+            throw Failure(description: "missing PNG encoder")
+        }
+        CGImageDestinationAddImage(encoder, final, nil)
+        try expect(CGImageDestinationFinalize(encoder), "cannot write the synthetic saved rendition")
+        details.deliver?(.success(saved))
+        guard let sheet = viewer.photoExport?.sheet else { throw Failure(description: "library export sheet missing") }
+        try wait("export did not inherit the live LUT strength") { sheet.accessory.options.selectedLUT?.intensity == 0.75 }
+        try wait("save sheet did not select the fixture directory") {
+            sheet.panel.url?.deletingLastPathComponent().resolvingSymlinksInPath().path == scratch.resolvingSymlinksInPath().path
+        }
+        guard let output = sheet.panel.url else { throw Failure(description: "missing destination") }
+        try sheet.accessory.panel(sheet.panel, validate: output)
+        window.endSheet(sheet.panel, returnCode: .OK)
+        try wait("export did not finish") { viewer.photoExport == nil }
+        guard let result = CGImageSourceCreateWithURL(output as CFURL, nil), CGImageSourceGetType(result) as String? == "public.png",
+              let decoded = CGImageSourceCreateImageAtIndex(result, 0, nil) else {
+            throw Failure(description: "confirmed Photos export did not write an image")
+        }
+        try expect(bytes(decoded) == bytes(presented), "decoded PNG differs from the visible preview")
+        popup.selectItem(at: 0)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage === final, "Off did not restore the original")
+        popup.selectItem(withTitle: preset.name)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        viewer.exportAs(nil)
+        try expect(details.requests == 1, "an unresolved LUT started an export")
+        try checkGrade(final, 0.5)
+        guard let owner = panel.windowController as? EpiczLUTPanel else { throw Failure(description: "missing LUT panel owner") }
+        let invalid = scratch.appendingPathComponent("invalid.cube")
+        try Data("invalid cube".utf8).write(to: invalid)
+        owner.importCube(from: invalid)
+        try wait("failed import did not report an error") { owner.exportBlockReason != nil && owner.exportBlockReason != L10n.t("lut.panel.working", "正在处理 LUT…") }
+        viewer.exportAs(nil)
+        try expect(details.requests == 1, "failed LUT exported a different selection")
+        popup.selectItem(withTitle: preset.name)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        strength(0.4)
+        viewer.navigateForward(nil)
+        request.finish(.image(final, final: true))
+        try expect(canvas.unfilteredDisplayImage == nil && canvas.lutPreviewImage == nil, "navigation retained stale pixels")
+        source.mainRequest?.finish(.image(draft, final: true))
+        try checkGrade(draft, 0.4)
+        strength(0.9)
+        source.changed?()
+        let revised = FakeAssets(count: 2, modificationDate: Date(timeIntervalSinceReferenceDate: 5000))
+        source.loads.last?.finish([], revised)
+        try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage == nil, "same-size edit retained the old rendition")
+        guard let cmyk = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceCMYK(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?.makeImage() else {
+            throw Failure(description: "missing unsupported color fixture")
+        }
+        source.mainRequest?.finish(.image(cmyk, final: false))
+        let failureText = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + asset.name
+        try wait("unsupported preview did not report its error") {
+            descendants(root).contains { ($0 as? NSTextField)?.stringValue == failureText && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        viewer.exportAs(nil)
+        try expect(details.requests == 1, "failed preview started a graded export")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([], revised)
+        viewer.exportAs(nil)
+        try expect(details.requests == 1, "a same-photo reload forgot its failed preview before the replacement arrived")
+        popup.selectItem(at: 0)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        viewer.exportAs(nil)
+        try expect(details.requests == 2, "Off did not restore ungraded export after render failure")
+        canvas.onEscape?()
+        popup.selectItem(withTitle: preset.name)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        source.mainRequest?.finish(.image(cmyk, final: false))
+        try wait("could not reproduce the failed grade before upgrading") {
+            descendants(root).contains { ($0 as? NSTextField)?.stringValue == failureText && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        strength(0.9)
+        let edited = try image(CGColor(srgbRed: 0.4, green: 0.6, blue: 0.1, alpha: 1), width: draft.width)
+        source.mainRequest?.finish(.image(edited, final: true))
+        try checkGrade(edited, 0.9)
+        viewer.exportAs(nil)
+        try expect(details.requests == 3, "a successful final rendition did not restore export")
+        canvas.onEscape?()
+        strength(0)
+        try wait("zero strength did not preserve the original pixels") { bytes(canvas.lutPreviewImage) == bytes(edited) }
+        strength(0.6)
+        source.permission = .denied
+        popup.selectItem(at: 0)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        try wait("revocation did not clear the pending grade and its panel") {
+            source.stops == 1 && canvas.unfilteredDisplayImage == nil && canvas.lutPreviewImage == nil && !panel.isVisible
+        }
+    }
+}
+#endif
