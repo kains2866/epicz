@@ -719,6 +719,7 @@ extension SystemPhotoLibraryViewController {
         switch tag {
         case -1: return .libraryOrder
         case SortKey.captureDate.rawValue: return .captureDate
+        case SortKey.modified.rawValue: return .modificationDate
         case SortKey.name.rawValue: return .name
         default: return nil
         }
@@ -730,6 +731,7 @@ extension SystemPhotoLibraryViewController {
         switch key {
         case .libraryOrder: return L10n.t("photoLibrary.sortOrder", "图库顺序")
         case .captureDate: return SortKey.captureDate.title
+        case .modificationDate: return SortKey.modified.title
         case .name: return SortKey.name.title
         }
     }
@@ -737,6 +739,7 @@ extension SystemPhotoLibraryViewController {
     func buildSortMenu() -> NSMenu {
         let menu = NSMenu()
         let choices = [(-1, sortTitle(.libraryOrder)), (SortKey.captureDate.rawValue, sortTitle(.captureDate)),
+                       (SortKey.modified.rawValue, sortTitle(.modificationDate)),
                        (SortKey.name.rawValue, sortTitle(.name))]
         for (tag, title) in choices {
             let item = menu.addItem(withTitle: title, action: #selector(setSortKey(_:)), keyEquivalent: "")

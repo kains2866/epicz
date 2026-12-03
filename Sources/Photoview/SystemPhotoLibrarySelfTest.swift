@@ -311,6 +311,10 @@ enum SystemPhotoLibrarySelfTest {
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "revocation clears canvas and strip")
         check(source.authorizations == 0, "browsing never prompts")
+        let sortItems = viewer.buildSortMenu().items.filter { $0.action == #selector(viewer.setSortKey(_:)) }
+        check(sortItems.map(\.tag) == [-1, SortKey.captureDate.rawValue, SortKey.modified.rawValue, SortKey.name.rawValue]
+                  && sortItems.allSatisfy { !$0.title.isEmpty },
+              "sort menu offers library order, capture date, modification date and name once each")
         check(source.requests.filter { $0.size.width == FilmstripView.thumbPixel }.allSatisfy { !$0.network },
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
