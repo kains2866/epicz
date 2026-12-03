@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import os
 
 @MainActor
 enum SystemPhotoLibraryToolsSelfTest {
@@ -16,7 +17,14 @@ enum SystemPhotoLibraryToolsSelfTest {
     private final class Details: LibraryDetailsProviding {
         var info: [(item: LibraryImageItem, finish: (LibraryPhotoDetails?) -> Void)] = []
         var shares: [(item: LibraryImageItem, finish: (Result<URL, Error>) -> Void)] = []
-        nonisolated func validateCurrent(_ item: LibraryImageItem) throws { }
+        let rejectedValidations = OSAllocatedUnfairLock(initialState: [LibraryImageItem]?.none)
+        nonisolated func validateCurrent(_ item: LibraryImageItem) throws {
+            try rejectedValidations.withLock { calls in
+                guard calls != nil else { return }
+                calls?.append(item)
+                throw CocoaError(.fileReadNoPermission)
+            }
+        }
         var cancelledInfo: Set<Int> = []
         var cancelledShares: Set<Int> = []
 
@@ -533,6 +541,32 @@ enum SystemPhotoLibraryToolsSelfTest {
             viewer.photoExport?.sheet?.cancel()
             check(wait { viewer.photoExport == nil && !manager.fileExists(atPath: cancelled.path) } && (try? Data(contentsOf: output)) == preserved,
                   "cancel dismisses the panel, releases the stage and preserves existing output")
+            let deniedDirectory = scratch.appendingPathComponent("denied-export", isDirectory: true)
+            try manager.createDirectory(at: deniedDirectory, withIntermediateDirectories: false)
+            let deniedStage = scratch.appendingPathComponent("denied-source", isDirectory: true)
+            try manager.createDirectory(at: deniedStage, withIntermediateDirectories: false)
+            let deniedSource = deniedStage.appendingPathComponent("Camera.jpg")
+            ExportSelfTest.makeSource(deniedSource)
+            viewer.exportDirectory = deniedDirectory
+            viewer.exportAs(nil)
+            guard let deniedRequest = details.shares.last else { check(false, "missing export request"); return failures }
+            deniedRequest.finish(.success(deniedSource))
+            guard let deniedSheet = viewer.photoExport?.sheet else { check(false, "missing rejection fixture sheet"); return failures }
+            let ready = wait {
+                let directory = deniedSheet.panel.url?.deletingLastPathComponent().resolvingSymlinksInPath()
+                return window.attachedSheet === deniedSheet.panel && directory?.path == deniedDirectory.resolvingSymlinksInPath().path
+            }
+            guard ready, let deniedOutput = deniedSheet.panel.url else { check(false, "missing isolated save destination"); return failures }
+            // Simulate loss of access after the rendition was staged and the save panel opened.
+            details.rejectedValidations.withLock { $0 = [] }
+            try deniedSheet.accessory.panel(deniedSheet.panel, validate: deniedOutput)
+            window.endSheet(deniedSheet.panel, returnCode: .OK)
+            check(wait { viewer.photoExport == nil }, "rejected export completes")
+            check(deniedRequest.item.id == "3" && deniedRequest.item.modificationDate == version &&
+                  details.rejectedValidations.withLock { $0 == [deniedRequest.item] }, "final validation receives the originating revision")
+            let remainingFiles = try manager.contentsOfDirectory(atPath: deniedDirectory.path)
+            check(!manager.fileExists(atPath: deniedOutput.path) && remainingFiles.isEmpty, "rejected export leaves no destination or publication stage")
+            check(wait { !manager.fileExists(atPath: deniedStage.path) }, "rejected export releases prepared rendition directory")
             try nativeShareLifecycle(in: scratch, check: check)
         } catch { check(false, "could not prepare the synthetic share file") }
         NSLog("LIBRARYTOOLSTEST summary %d checks, %d failures", checks, failures)
