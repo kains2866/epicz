@@ -1555,3 +1555,23 @@ Return  表示中の画像を名称変更
 "rawFiles.linked" = "処理を中止しました。同名の RAW、写真、XMP ファイルが分かれるおそれがあります。";
 "rawFiles.unverified" = "ファイルやサイドカーを確認できませんでした。フォルダを更新してからやり直してください。";
 "rawFiles.restoreCollision" = "復元先にファイルがあります。該当するファイルを移動してからやり直してください。";
+
+/* System Photo Library */
+"library.open" = "システム写真ライブラリを開く";
+"library.openHint" = "画像、フォルダ、または写真ライブラリを選んでください。";
+"library.denied" = "システム写真ライブラリを表示するには、システム設定で epicz に写真へのアクセスを許可してください。";
+"library.restricted" = "この Mac ではシステム写真ライブラリへのアクセスが制限されています。";
+"library.settings" = "システム設定を開く";
+"library.packageSelection" = "開けるのは、このMacで現在システム写真ライブラリに指定されているライブラリだけです。ほかのライブラリにはまだ対応していません。";
+"library.packageHint" = "このMacのシステム写真ライブラリを表示するには、「ファイル」→「システム写真ライブラリを開く」を選んでください。";
+"library.busy" = "現在のファイル操作や編集を完了してから、システム写真ライブラリを開いてください。";
+"photoLibrary.allPhotos" = "すべての写真";
+"photoLibrary.albums" = "アルバム";
+"photoLibrary.loading" = "読み込み中…";
+"photoLibrary.empty" = "写真がありません";
+"photoLibrary.cloud" = "この写真は iCloud に保存されています。";
+"photoLibrary.download" = "ダウンロードして表示";
+"photoLibrary.downloading" = "ダウンロード中… %d%%";
+"photoLibrary.failure" = "この写真を読み込めませんでした。";
+"photoLibrary.retry" = "再試行";
+"photoLibrary.position" = "%d / %d";

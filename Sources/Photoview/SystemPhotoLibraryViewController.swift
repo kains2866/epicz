@@ -1,0 +1,385 @@
+import AppKit
+
+final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValidation {
+    var onOpen: (() -> Void)?
+    var onClose: (() -> Void)?
+    var onAccessLost: ((LibraryPermission) -> Void)?
+
+    private let source: SystemLibraryProviding
+    private let canvas = ZoomableImageView()
+    private let strip = FilmstripView()
+    private let albums = NSPopUpButton()
+    private let position = NSTextField(labelWithString: "")
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private let button = NSButton()
+    private let notice = NSStackView()
+    private lazy var thumbnails = SystemPhotoLibraryFilmstrip(strip: strip, source: source)
+    private var stripHeight: NSLayoutConstraint!
+
+    private var albumID: String?
+    private var assets: LibraryAssets?
+    private var selected: LibraryImageItem?
+    private var index = 0
+    private var restoreSelection: (id: String, index: Int)?
+    private var loadGeneration = 0
+    private var imageGeneration = 0
+    private var request: Int32?
+    private var requestedSize = CGSize.zero
+    private var stopped = false
+
+    private enum Status {
+        case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
+    }
+    private var status = Status.loading
+
+    init(source: SystemLibraryProviding) {
+        self.source = source
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 850, height: 600))
+        albums.target = self
+        albums.action = #selector(changeAlbum(_:))
+        albums.setAccessibilityLabel(L10n.t("photoLibrary.albums", "相簿"))
+        albums.cell?.lineBreakMode = .byTruncatingTail
+        position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        position.textColor = .secondaryLabelColor
+        canvas.wantsLayer = true
+        canvas.layer?.backgroundColor = NSColor.black.cgColor
+        message.textColor = .white
+        message.alignment = .center
+        button.bezelStyle = .rounded
+        button.target = self
+        button.action = #selector(statusAction(_:))
+        notice.orientation = .vertical
+        notice.alignment = .centerX
+        notice.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        notice.wantsLayer = true
+        notice.layer?.cornerRadius = 6
+        notice.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
+        notice.addArrangedSubview(message)
+        notice.addArrangedSubview(button)
+        for child in [canvas, strip, albums, position, notice] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
+        }
+        stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
+        NSLayoutConstraint.activate([
+            albums.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            albums.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            albums.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
+            position.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
+            position.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6),
+            canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stripHeight,
+            notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
+            notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
+        ])
+        populateMenu([])
+        show(.loading)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        guard !stopped else { return }
+        configureInput()
+        NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
+        guard hasAccess() else { return }
+        source.observe { [weak self] in self?.reload() }
+        reload()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        focusCanvas()
+    }
+
+    private func focusCanvas() { view.window?.makeFirstResponder(canvas) }
+
+    private func configureInput() {
+        canvas.onNavigate = { [weak self] in self?.navigate($0, bounce: true) }
+        canvas.onMouseWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
+        canvas.onFirst = { [weak self] in self?.goFirst(nil) }
+        canvas.onLast = { [weak self] in self?.goLast(nil) }
+        canvas.onToggleFilmstrip = { [weak self] in self?.toggleFilmstrip(nil) }
+        canvas.onToggleFullscreen = { [weak self] in self?.view.window?.toggleFullScreen(nil) }
+        canvas.onMouseDown = { [weak self] in self?.focusCanvas() }
+        canvas.onKeyIntercept = { event in
+            guard let action = Shortcuts.action(for: event) else { return false }
+            switch action {
+            case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen:
+                return false
+            default:
+                return true
+            }
+        }
+        canvas.onZoomChange = { [weak self] _ in self?.requestVisibleDetail() }
+        thumbnails.onSelect = { [weak self] index in self?.select(index) }
+        thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
+        strip.onWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
+        strip.collectionView.onClick = { [weak self] index, _ in
+            self?.select(index)
+            self?.focusCanvas()
+        }
+        strip.collectionView.onBlankClick = { [weak self] in self?.focusCanvas() }
+    }
+
+    @objc private func didBecomeActive() {
+        guard hasAccess() else { return }
+        // PhotoKit can narrow the accessible set without changing the mapped permission.
+        clearSnapshot(rememberSelection: true)
+        populateMenu([])
+        show(.loading)
+        reload()
+    }
+
+    private func hasAccess() -> Bool {
+        guard !stopped else { return false }
+        let permission = source.permission
+        guard permission == .allowed else {
+            stop()
+            onAccessLost?(permission)
+            return false
+        }
+        return true
+    }
+
+    func stop() {
+        guard !stopped else { return }
+        stopped = true
+        NotificationCenter.default.removeObserver(self)
+        if isViewLoaded {
+            clearSnapshot()
+            albums.removeAllItems()
+            show(.ready)
+        }
+        source.stop()
+    }
+
+    @objc func openFolderPanel(_ sender: Any?) { onOpen?() }
+
+    @objc func closePhotosOrWindow(_ sender: Any?) { onClose?() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(closePhotosOrWindow(_:)):
+            menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
+            return onClose != nil
+        case #selector(openFolderPanel(_:)): return onOpen != nil
+        case #selector(toggleFilmstrip(_:)): return !stopped
+        default: return selected != nil
+        }
+    }
+
+    private func populateMenu(_ available: [LibraryAlbum]) {
+        let menu = NSMenu()
+        menu.addItem(withTitle: L10n.t("photoLibrary.allPhotos", "所有照片"), action: nil, keyEquivalent: "")
+        for album in available {
+            let item = NSMenuItem(title: album.title, action: nil, keyEquivalent: "")
+            item.representedObject = album.id
+            menu.addItem(item)
+        }
+        albums.menu = menu
+        let selectedIndex = albumID.flatMap { id in available.firstIndex { $0.id == id } }
+        albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
+    }
+
+    @objc private func changeAlbum(_ sender: NSPopUpButton) {
+        let next = sender.selectedItem?.representedObject as? String
+        guard !stopped, next != albumID else { return }
+        albumID = next
+        clearSnapshot()
+        show(.loading)
+        focusCanvas()
+        reload()
+    }
+
+    private func clearSnapshot(rememberSelection: Bool = false) {
+        let previous = selected.map { ($0.id, index) } ?? restoreSelection
+        cancelImage()
+        selected = nil
+        restoreSelection = rememberSelection ? previous : nil
+        assets = nil
+        index = 0
+        position.stringValue = ""
+        thumbnails.replace(with: nil)
+        canvas.set(image: nil, resetToFit: true, isNew: false)
+    }
+
+    private func reload() {
+        guard hasAccess() else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        source.load(albumID: albumID) { [weak self] available, snapshot in
+            guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
+            if let id = self.albumID, !available.contains(where: { $0.id == id }) {
+                self.albumID = nil
+                self.populateMenu(available)
+                self.clearSnapshot(rememberSelection: true)
+                self.show(.loading)
+                self.reload()
+                return
+            }
+            let id = self.selected?.id ?? self.restoreSelection?.id
+            let previousIndex = self.restoreSelection?.index ?? self.index
+            let next = id.flatMap { snapshot.index(of: $0) } ?? min(previousIndex, snapshot.count - 1)
+            self.restoreSelection = nil
+            self.populateMenu(available)
+            if snapshot.count == 0 {
+                self.clearSnapshot()
+                self.show(.empty)
+            } else {
+                self.assets = snapshot
+                self.thumbnails.replace(with: snapshot)
+                self.select(next, refresh: true)
+            }
+        }
+    }
+
+    private func select(_ next: Int, refresh: Bool = false) {
+        guard let assets, (0..<assets.count).contains(next), refresh || selected == nil || next != index else { return }
+        let item = assets.item(at: next)
+        let same = selected?.id == item.id
+        let changedSize = same && selected?.pixelSize != item.pixelSize
+        selected = item
+        index = next
+        if !same { canvas.set(image: nil, resetToFit: true, isNew: false) }
+        position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
+        let collection = strip.collectionView
+        collection.selectionIndexPaths = [IndexPath(item: next, section: 0)]
+        strip.scrollTo(index: next)
+        // An unrelated Photos change can reorder this asset during an iCloud download.
+        if same, case .downloading = status, request != nil {
+            if changedSize { requestImage(network: true) }
+            return
+        }
+        requestImage(network: false)
+    }
+
+    private func navigate(_ delta: Int, bounce: Bool) {
+        guard let count = assets?.count, count > 0 else { return }
+        let next = index + delta
+        if (0..<count).contains(next) { select(next) }
+        else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
+        else if bounce { canvas.bounce(direction: delta) }
+    }
+
+    @objc func navigateBackward(_ sender: Any?) { navigate(-1, bounce: true) }
+    @objc func navigateForward(_ sender: Any?) { navigate(1, bounce: true) }
+    @objc func goFirst(_ sender: Any?) { select(0) }
+    @objc func goLast(_ sender: Any?) { select((assets?.count ?? 0) - 1) }
+    @objc func zoomIn(_ sender: Any?) { canvas.zoomIn() }
+    @objc func zoomOut(_ sender: Any?) { canvas.zoomOut() }
+    @objc func zoomFit(_ sender: Any?) { canvas.fit(animate: true) }
+    @objc func zoomActual(_ sender: Any?) { canvas.actualSize() }
+    @objc func toggleFilmstrip(_ sender: Any?) {
+        strip.isHidden.toggle()
+        stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
+        if !strip.isHidden { strip.scrollTo(index: index) }
+    }
+
+    private func cancelImage() {
+        imageGeneration += 1
+        if let request { source.cancel(request) }
+        request = nil
+    }
+
+    private func targetSize(for item: LibraryImageItem) -> CGSize {
+        let scale = view.window?.backingScaleFactor ?? 2
+        // The first snapshot can arrive before the first layout pass.
+        var viewport = canvas.bounds.isEmpty ? view.bounds.size : canvas.bounds.size
+        if canvas.pixelSize == item.pixelSize, !canvas.imageFrame.isEmpty {
+            viewport = canvas.imageFrame.size
+        }
+        let width = max(1, viewport.width * scale), height = max(1, viewport.height * scale)
+        guard item.pixelSize.width > 0, item.pixelSize.height > 0 else { return CGSize(width: width, height: height) }
+        let factor = min(1, width / item.pixelSize.width, height / item.pixelSize.height)
+        return CGSize(width: ceil(item.pixelSize.width * factor), height: ceil(item.pixelSize.height * factor))
+    }
+
+    private func requestVisibleDetail() {
+        guard case .ready = status, request == nil, let item = selected else { return }
+        let size = targetSize(for: item)
+        // Leave room for small changes during a pinch. At native size fetch the remaining detail.
+        if size.width > requestedSize.width * 1.25 ||
+            (size.width == item.pixelSize.width && size.width > requestedSize.width) {
+            requestImage(network: false)
+        }
+    }
+
+    private func requestImage(network: Bool) {
+        guard let item = selected, hasAccess() else { return }
+        cancelImage()
+        let generation = imageGeneration
+        show(network ? .downloading(0) : .loading)
+        requestedSize = targetSize(for: item)
+        request = source.request(id: item.id, size: requestedSize, network: network, progress: { [weak self] value in
+            guard let self, self.imageGeneration == generation, self.request != nil, network, value.isFinite else { return }
+            self.show(.downloading(Int((min(1, max(0, value)) * 100).rounded())))
+        }) { [weak self] result in
+            guard let self, self.imageGeneration == generation, self.request != nil, self.hasAccess() else { return }
+            switch result {
+            case let .image(image, final):
+                if final {
+                    self.request = nil
+                    self.show(.ready)
+                }
+                let first = self.canvas.pixelSize == .zero
+                self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: first, isNew: first, draft: !final)
+            case .cloud:
+                self.request = nil
+                self.show(network ? .failure(network: true) : .cloud)
+            case .failure:
+                self.request = nil
+                self.show(.failure(network: network))
+            }
+        }
+    }
+
+    @objc private func statusAction(_ sender: Any?) {
+        switch status {
+        case .cloud: requestImage(network: true)
+        case .failure(let network): requestImage(network: network)
+        case .downloading:
+            cancelImage()
+            show(.cloud)
+        default: return
+        }
+        focusCanvas()
+    }
+
+    private func show(_ next: Status) {
+        status = next
+        let text: String
+        var action: String?
+        switch next {
+        case .ready: text = ""
+        case .loading: text = L10n.t("photoLibrary.loading", "正在载入…")
+        case .empty: text = L10n.t("photoLibrary.empty", "没有照片")
+        case .cloud:
+            text = L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")
+            action = L10n.t("photoLibrary.download", "下载以查看")
+        case let .downloading(percent):
+            text = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
+            action = L10n.t("alert.cancel", "取消")
+        case .failure:
+            text = L10n.t("photoLibrary.failure", "无法载入此照片。")
+            action = L10n.t("photoLibrary.retry", "重试")
+        }
+        message.stringValue = text
+        button.title = action ?? ""
+        button.isHidden = action == nil
+        notice.isHidden = text.isEmpty
+    }
+}

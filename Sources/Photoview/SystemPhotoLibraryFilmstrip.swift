@@ -1,0 +1,101 @@
+import AppKit
+
+/// PhotoKit requests follow the lifetime of displayed collection items. Only the current
+/// snapshot and visible thumbnails are retained by the viewer.
+final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    var onSelect: ((Int) -> Void)?
+    var onPermissionChanged: (() -> Void)?
+    private let strip: FilmstripView
+    private let source: SystemLibraryProviding
+    private var assets: LibraryAssets?
+    private static let identifier = NSUserInterfaceItemIdentifier("LibraryThumbnail")
+
+    private final class Thumbnail {
+        var request: Int32?
+    }
+    private var pending: [ObjectIdentifier: Thumbnail] = [:]
+
+    @MainActor
+    init(strip: FilmstripView, source: SystemLibraryProviding) {
+        self.strip = strip
+        self.source = source
+        super.init()
+        let collection = strip.collectionView
+        collection.register(FilmstripItem.self, forItemWithIdentifier: Self.identifier)
+        collection.allowsMultipleSelection = false
+        collection.dataSource = self
+        collection.delegate = self
+        collection.onSelectAll = {}
+    }
+
+    @MainActor
+    func replace(with assets: LibraryAssets?) {
+        let previous = pending
+        pending.removeAll()
+        for thumbnail in previous.values {
+            if let request = thumbnail.request { source.cancel(request) }
+        }
+        for case let item as FilmstripItem in strip.collectionView.visibleItems() {
+            item.setThumbnail(nil)
+        }
+        self.assets = assets
+        strip.collectionView.selectionIndexPaths = []
+        strip.collectionView.reloadData()
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        assets?.count ?? 0
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: Self.identifier, for: path)
+        if let cell = item as? FilmstripItem {
+            cell.itemIndex = path.item
+            cell.setThumbnail(nil)
+        }
+        return item
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem,
+                        forRepresentedObjectAt path: IndexPath) {
+        guard let cell = item as? FilmstripItem, let assets, path.item < assets.count else { return }
+        guard source.permission == .allowed else {
+            // Reloading a collection inside its own display delegate would be reentrant.
+            DispatchQueue.main.async { [weak self] in self?.onPermissionChanged?() }
+            return
+        }
+        let key = ObjectIdentifier(cell)
+        cancelThumbnail(key)
+        let thumbnail = Thumbnail()
+        pending[key] = thumbnail
+        let size = FilmstripView.thumbPixel
+        thumbnail.request = source.request(id: assets.item(at: path.item).id, size: CGSize(width: size, height: size),
+                                           network: false, progress: { _ in }) { [weak self, weak cell] result in
+            guard let self, self.pending[key] === thumbnail, let cell, cell.itemIndex == path.item else { return }
+            guard self.source.permission == .allowed else {
+                self.pending.removeValue(forKey: key)
+                self.onPermissionChanged?()
+                return
+            }
+            if case let .image(image, final) = result {
+                cell.setThumbnail(image)
+                if !final { return }
+            }
+            self.pending.removeValue(forKey: key)
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem,
+                        forRepresentedObjectAt path: IndexPath) {
+        cancelThumbnail(ObjectIdentifier(item))
+        (item as? FilmstripItem)?.setThumbnail(nil)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        if let path = indexPaths.first { onSelect?(path.item) }
+    }
+
+    private func cancelThumbnail(_ key: ObjectIdentifier) {
+        if let request = pending.removeValue(forKey: key)?.request { source.cancel(request) }
+    }
+}

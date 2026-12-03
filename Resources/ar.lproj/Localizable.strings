@@ -1555,3 +1555,23 @@ Return  إعادة تسمية الصورة الحالية
 "rawFiles.linked" = "أُوقفت العملية لأن ملفات RAW أو الصور أو ملفات XMP المتطابقة في الاسم قد تنفصل.";
 "rawFiles.unverified" = "تعذّر التحقق من الملفات أو الملفات المرافقة. حدّث المجلد وأعد المحاولة.";
 "rawFiles.restoreCollision" = "الموقع الأصلي مشغول. انقل الملف المتعارض وأعد المحاولة.";
+
+/* System Photo Library */
+"library.open" = "فتح مكتبة صور النظام";
+"library.openHint" = "اختر صورة أو مجلدًا أو مكتبة صور.";
+"library.denied" = "لتصفح مكتبة صور النظام، اسمح لتطبيق epicz بالوصول إلى الصور في إعدادات النظام.";
+"library.restricted" = "الوصول إلى مكتبة صور النظام مقيّد على جهاز Mac هذا.";
+"library.settings" = "فتح إعدادات النظام";
+"library.packageSelection" = "يمكنك فقط فتح المكتبة المعيّنة حاليًا كمكتبة صور النظام على جهاز Mac هذا. مكتبات الصور الأخرى غير مدعومة بعد.";
+"library.packageHint" = "لتصفح مكتبة صور النظام على جهاز Mac هذا، اختر «ملف» ثم «فتح مكتبة صور النظام».";
+"library.busy" = "أكمل عملية الملف أو التعديل الجاري قبل فتح مكتبة صور النظام.";
+"photoLibrary.allPhotos" = "كل الصور";
+"photoLibrary.albums" = "الألبومات";
+"photoLibrary.loading" = "جارٍ التحميل…";
+"photoLibrary.empty" = "لا توجد صور";
+"photoLibrary.cloud" = "هذه الصورة محفوظة في iCloud.";
+"photoLibrary.download" = "تنزيل للعرض";
+"photoLibrary.downloading" = "جارٍ التنزيل… %d%%";
+"photoLibrary.failure" = "تعذّر تحميل هذه الصورة.";
+"photoLibrary.retry" = "إعادة المحاولة";
+"photoLibrary.position" = "%d / %d";

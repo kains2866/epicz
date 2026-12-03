@@ -177,7 +177,7 @@ final class ViewerViewController: NSViewController {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
-    private var folderGeneration = 0
+    private(set) var folderGeneration = 0
     private var photoSearchController: EpiczPhotoSearchController?
     private var photoSearchGeneration = 0
     private var photoSearchSelection: (current: URL?, picked: [URL])?
@@ -1500,6 +1500,10 @@ final class ViewerViewController: NSViewController {
     }
 
     func open(url: URL, preferring explicit: Set<URL> = []) {
+        if ViewerWindowController.isPhotosPackage(url) {
+            (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
+            return
+        }
         closePhotoSearchForTransition()
         exitCompare()
         #if FLIPIC_PRO
@@ -2639,21 +2643,26 @@ final class ViewerViewController: NSViewController {
     // MARK: - 菜单动作
 
     @objc func openFolderPanel(_ sender: Any?) {
-        guard let window = view.window else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder.current?.url.deletingLastPathComponent()
-        panel.message = "选择一个图片文件夹，或其中任意一张图片"
-        panel.beginSheetModal(for: window) { [weak self] resp in
-            guard let self else { return }
-            if resp == .OK, let url = panel.url {
-                self.open(url: url)
-            } else {
-                window.makeFirstResponder(self.imageView)
-            }
+        (view.window?.windowController as? ViewerWindowController)?.openFolderPanel()
+    }
+
+    func prepareToLeaveForLibrary(_ proceed: @escaping () -> Void) {
+        guard !isProcessing, cleanup == nil, border == nil, !imageView.isCropping,
+              !rotationPromptOpen, view.window?.attachedSheet == nil else {
+            flash(L10n.t("library.busy", "请先完成当前文件操作或编辑，再打开系统照片图库。"))
+            return
         }
+        if !holdForUnsavedRotation(proceed) { proceed() }
+    }
+
+    func leaveForLibrary() {
+        clearLUTPreview()
+        lutPanel?.close()
+        lutPanel = nil
+        #if !FLIPIC_PRO
+        beforeAfterComparison.close()
+        #endif
+        showStartPage()
     }
 
     @objc func revealInFinder(_ sender: Any?) {
@@ -5737,6 +5746,13 @@ final class ViewerViewController: NSViewController {
         return true
     }
 
+    private func rotationSource(for photo: URL) -> Straighten.SaveSource? {
+        let partners = imageView.fineDegrees == 0 && imageView.cropSpec == nil
+            ? Straighten.pairedPartners(of: photo, among: folder.allItems.map(\.url))
+            : []
+        return Straighten.SaveSource(photo, pairedPartners: partners)
+    }
+
     /// 翻到别的照片前，这张还有没保存的旋转：问一次。返回 true 表示先拦下来，proceed 在用户选完后接着走
     private func holdForUnsavedRotation(_ proceed: @escaping () -> Void) -> Bool {
         if isStraightening { finishStraighten(apply: true) }
@@ -5754,7 +5770,9 @@ final class ViewerViewController: NSViewController {
             return true
         }
         guard imageView.hasPendingRotation, Straighten.remindUnsaved, !rotationPromptOpen,
-              folder.current != nil, let window = view.window, window.attachedSheet == nil else { return false }
+              let photo = folder.current?.url, let window = view.window, window.attachedSheet == nil else { return false }
+        let generation = folderGeneration
+        let source = rotationSource(for: photo)
         rotationPromptOpen = true
         let a = NSAlert()
         a.messageText = L10n.t("rot.unsaved.title", "这张照片的修改还没保存")
@@ -5764,16 +5782,22 @@ final class ViewerViewController: NSViewController {
         a.addButton(withTitle: L10n.t("rot.bar.cancel", "取消"))
         a.showsSuppressionButton = true
         a.suppressionButton?.title = L10n.t("rot.unsaved.dontAsk", "以后不再提醒")
-        a.beginSheetModal(for: window) { [weak self] r in
+        a.beginSheetModal(for: window) { [weak self, weak window] r in
             guard let self else { return }
             self.rotationPromptOpen = false
+            guard let window, self.view.window === window, window.contentViewController === self,
+                  self.folderGeneration == generation, self.folder.current?.url == photo else { return }
+            guard let source, source.stillMatches else {
+                self.flash(RawFileSafety.unverifiedMessage)
+                return
+            }
             if a.suppressionButton?.state == .on {
                 Straighten.remindUnsaved = false
                 SettingsWindowController.notify("rotation")
             }
             switch r {
             case .alertFirstButtonReturn:
-                self.saveRotation(then: proceed)
+                self.saveRotation(source: source, then: proceed)
             case .alertSecondButtonReturn:
                 self.imageView.resetRotation()
                 proceed()
@@ -5788,7 +5812,7 @@ final class ViewerViewController: NSViewController {
     /// 裁剪过的照片，设置是「覆盖原图」也照样弹框问一次
     @objc func saveRotation(_ sender: Any?) { saveRotation(then: nil) }
 
-    func saveRotation(then: (() -> Void)?) {
+    func saveRotation(source expected: Straighten.SaveSource? = nil, then: (() -> Void)?) {
         if isStraightening { finishStraighten(apply: true) }
         guard let item = folder.current, !isProcessing else { return }
         guard !imageView.isAnimated else {
@@ -5803,9 +5827,13 @@ final class ViewerViewController: NSViewController {
             return
         }
         let url = item.url
+        guard let source = expected ?? rotationSource(for: url), source.url == url else {
+            flash(RawFileSafety.unverifiedMessage)
+            return
+        }
         // edge：另存时缩到的长边（对话框里选的尺寸）；不弹框的保存一律原尺寸
         let go: (Bool, Int?) -> Void = { [weak self] overwrite, edge in
-            self?.performRotationSave(url: url, turns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: overwrite ? nil : edge, then: then)
+            self?.performRotationSave(url: url, turns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: overwrite ? nil : edge, source: source, then: then)
         }
         guard Straighten.canOverwrite(url, degrees: degrees, cropped: crop != nil) else { go(false, nil); return }
         // 裁剪过的不会不问就覆盖原图：记住的是「覆盖原图」时，这一次照样问（「另存一份」不动原图，照记住的办）
@@ -5833,8 +5861,15 @@ final class ViewerViewController: NSViewController {
             // 尺寸：只用于另存一份。选了会缩小的尺寸时覆盖原图点不了、「以后都这样」勾不了
             let size = SaveSizeRow(native: imageView.pixelSize)
             size.attach(to: a, overwrite: a.buttons[0], copy: a.buttons[1])
-            a.beginSheetModal(for: window) { r in
+            let generation = folderGeneration
+            a.beginSheetModal(for: window) { [weak self, weak window] r in
                 guard r == .alertFirstButtonReturn || r == .alertSecondButtonReturn else { return }
+                guard let self, let window, self.view.window === window, window.contentViewController === self,
+                      self.folderGeneration == generation, self.folder.current?.url == url else { return }
+                guard source.stillMatches else {
+                    self.flash(RawFileSafety.unverifiedMessage)
+                    return
+                }
                 let overwrite = r == .alertFirstButtonReturn
                 // 测试直接 endSheet 时不经过按钮：点不了的「覆盖原图」也不能当成覆盖
                 if overwrite && !size.overwriteAllowed { return }
@@ -5851,7 +5886,7 @@ final class ViewerViewController: NSViewController {
     /// 写盘在后台线程（解码、渲染、编码、临时文件换原图），主线程不卡；写的时候屏幕上已经是裁好的样子，
     /// 底部只有一行「保存中…」。写完直接把屏幕上这张图当成新文件的内容，不再重新载入，
     /// 清晰度不够的话再在后台解一张清晰预览原位换上。写的过程中翻页要等写完，退出也等（见 AppDelegate）
-    func performRotationSave(url: URL, turns: Int, degrees: Double, crop: Straighten.CropSpec?, overwrite: Bool, maxLongEdge: Int? = nil, then: (() -> Void)?) {
+    func performRotationSave(url: URL, turns: Int, degrees: Double, crop: Straighten.CropSpec?, overwrite: Bool, maxLongEdge: Int? = nil, source: Straighten.SaveSource? = nil, then: (() -> Void)?) {
         if CommandLine.arguments.contains("--cropspeedtest") { NSLog("STRAIGHTEN save begin url=%@ turns=%d deg=%f crop=%@", url.lastPathComponent, turns, degrees, "\(String(describing: crop))") }
         isProcessing = true
         savingURL = url
@@ -5859,12 +5894,12 @@ final class ViewerViewController: NSViewController {
         Straighten.profile?("at.1saveStart", 0)
         flash(L10n.t("msg.rotSaving", "保存中…"), seconds: 3600)
         let srcIsRaw = CleanupUnit.isRaw(url)
-        let partners = (overwrite && degrees == 0 && crop == nil)
+        let partners = (source == nil && overwrite && degrees == 0 && crop == nil)
             ? Straighten.pairedPartners(of: url, among: folder.allItems.map(\.url))
             : []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             Straighten.profile?("at.2bgStart", 0)
-            let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: maxLongEdge, pairedPartners: partners)
+            let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: maxLongEdge, pairedPartners: partners, source: source)
             Straighten.profile?("file.done", 0)
             DispatchQueue.main.async {
                 guard let self else { return }

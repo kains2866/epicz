@@ -1572,3 +1572,23 @@ Esc  先关掉右上角的照片信息
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 文件可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。无法确认文件或旁车的状态。请刷新文件夹后重试。";
 "rawFiles.restoreCollision" = "无法放回。原位置已有文件。请移走冲突文件后重试。";
+
+/* System Photo Library */
+"library.open" = "打开系统照片图库";
+"library.openHint" = "选择图片、文件夹或照片图库。";
+"library.denied" = "请在「系统设置」中允许 epicz 访问照片，以浏览系统照片图库。";
+"library.restricted" = "这台 Mac 对系统照片图库的访问设有限制。";
+"library.settings" = "打开系统设置";
+"library.packageSelection" = "只打开此 Mac 当前指定的系统照片图库，其他图库暂不支持。";
+"library.packageHint" = "使用「文件→打开系统照片图库」浏览此 Mac 的系统图库。";
+"library.busy" = "请先完成当前文件操作或编辑，再打开系统照片图库。";
+"photoLibrary.allPhotos" = "所有照片";
+"photoLibrary.albums" = "相簿";
+"photoLibrary.loading" = "正在载入…";
+"photoLibrary.empty" = "没有照片";
+"photoLibrary.cloud" = "此照片储存在 iCloud 中。";
+"photoLibrary.download" = "下载以查看";
+"photoLibrary.downloading" = "正在下载… %d%%";
+"photoLibrary.failure" = "无法载入此照片。";
+"photoLibrary.retry" = "重试";
+"photoLibrary.position" = "%d / %d";

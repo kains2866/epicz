@@ -1555,3 +1555,23 @@ Kéo thư mục hoặc ảnh vào để mở";
 "rawFiles.linked" = "Thao tác bị chặn vì tệp RAW, ảnh hoặc tệp XMP cùng tên có thể bị tách rời.";
 "rawFiles.unverified" = "Không thể xác minh tệp hoặc tệp đi kèm. Hãy làm mới thư mục rồi thử lại.";
 "rawFiles.restoreCollision" = "Vị trí ban đầu đã có tệp. Hãy di chuyển tệp bị trùng rồi thử lại.";
+
+/* System Photo Library */
+"library.open" = "Mở Thư viện ảnh hệ thống";
+"library.openHint" = "Chọn một ảnh, thư mục hoặc thư viện ảnh.";
+"library.denied" = "Để duyệt Thư viện ảnh hệ thống, hãy cho phép epicz truy cập ảnh trong Cài đặt hệ thống.";
+"library.restricted" = "Quyền truy cập Thư viện ảnh hệ thống bị hạn chế trên máy Mac này.";
+"library.settings" = "Mở Cài đặt hệ thống";
+"library.packageSelection" = "Bạn chỉ có thể mở thư viện hiện được đặt làm Thư viện ảnh hệ thống trên máy Mac này. Các thư viện khác chưa được hỗ trợ.";
+"library.packageHint" = "Chọn Tệp → Mở Thư viện ảnh hệ thống để duyệt Thư viện ảnh hệ thống trên máy Mac này.";
+"library.busy" = "Hãy hoàn tất thao tác với tệp hoặc việc chỉnh sửa hiện tại trước khi mở Thư viện ảnh hệ thống.";
+"photoLibrary.allPhotos" = "Tất cả ảnh";
+"photoLibrary.albums" = "Album";
+"photoLibrary.loading" = "Đang tải…";
+"photoLibrary.empty" = "Không có ảnh";
+"photoLibrary.cloud" = "Ảnh này được lưu trong iCloud.";
+"photoLibrary.download" = "Tải về để xem";
+"photoLibrary.downloading" = "Đang tải về… %d%%";
+"photoLibrary.failure" = "Không thể tải ảnh này.";
+"photoLibrary.retry" = "Thử lại";
+"photoLibrary.position" = "%d / %d";

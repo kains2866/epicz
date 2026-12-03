@@ -625,7 +625,7 @@ final class ImageLoader {
         writeRotationWithError(url: url, clockwiseTurns: clockwiseTurns).result
     }
 
-    static func writeRotationWithError(url: URL, clockwiseTurns: Int) -> (result: RotationWriteResult, error: String?) {
+    static func writeRotationWithError(url: URL, clockwiseTurns: Int, source: Straighten.SaveSource? = nil) -> (result: RotationWriteResult, error: String?) {
         let fm = FileManager.default
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let typeID = CGImageSourceGetType(src) else { return (.failed, nil) }
@@ -675,7 +675,7 @@ final class ImageLoader {
             }
         }
         do {
-            try Straighten.replaceFile(tmp, at: url)
+            try Straighten.replaceFile(tmp, at: url, source: source)
         } catch {
             try? fm.removeItem(at: tmp)
             return (.failed, error.localizedDescription)
