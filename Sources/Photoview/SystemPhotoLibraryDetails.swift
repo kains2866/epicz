@@ -17,16 +17,19 @@ protocol LibraryDetailsProviding {
 
 typealias DetailsImageHandler = @Sendable (Data?, String?, CGImagePropertyOrientation, [AnyHashable: Any]?) -> Void
 
-protocol LibraryDetailsAccess: Sendable {
+protocol LibraryAssetReading: Sendable {
     var status: PHAuthorizationStatus { get }
     func fetch(_ id: String) -> PHAsset?
+}
+
+protocol LibraryDetailsAccess: LibraryAssetReading {
     func originalFilename(for asset: PHAsset) -> String?
     @MainActor func request(_ asset: PHAsset, options: PHImageRequestOptions,
                             result: @escaping DetailsImageHandler) -> PHImageRequestID
     @MainActor func cancel(_ id: PHImageRequestID)
 }
 
-private struct SystemDetailsAccess: LibraryDetailsAccess {
+struct SystemDetailsAccess: LibraryDetailsAccess {
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
     func fetch(_ id: String) -> PHAsset? {
@@ -48,7 +51,7 @@ private struct SystemDetailsAccess: LibraryDetailsAccess {
     func cancel(_ id: PHImageRequestID) { PHImageManager.default().cancelImageRequest(id) }
 }
 
-private extension LibraryDetailsAccess {
+extension LibraryAssetReading {
     var canRead: Bool { [.authorized, .limited].contains(status) }
 
     func current(_ item: LibraryImageItem) throws -> PHAsset {
@@ -60,7 +63,9 @@ private extension LibraryDetailsAccess {
         else { throw CocoaError(.fileNoSuchFile) }
         return asset
     }
+}
 
+private extension LibraryDetailsAccess {
     func snapshot(_ item: LibraryImageItem) async throws -> (PHAsset, LibraryPhotoDetails) {
         let asset = try current(item)
         let filename = originalFilename(for: asset)

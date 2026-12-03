@@ -1583,3 +1583,8 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.encoding" = "Não foi possível salvar a imagem editada.";
 "photoLibrary.sortOrder" = "Ordem do Fotos";
 "photoLibrary.reverseOrder" = "Inverter ordem";
+
+"photoLibrary.originals.export" = "Exportar arquivos originais…";
+"photoLibrary.originals.folder" = "Escolha onde criar uma pasta para os arquivos originais desta foto.";
+"photoLibrary.originals.companions" = "Incluir fotos alternativas (RAW/JPEG) e o vídeo da Live Photo";
+"photoLibrary.originals.progress" = "Exportando arquivos originais…";

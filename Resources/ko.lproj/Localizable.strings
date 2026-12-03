@@ -1583,3 +1583,8 @@ Return  현재 이미지 이름 변경
 "photoLibrary.edit.encoding" = "편집한 이미지를 저장할 수 없습니다.";
 "photoLibrary.sortOrder" = "사진 앱 순서";
 "photoLibrary.reverseOrder" = "순서 뒤집기";
+
+"photoLibrary.originals.export" = "원본 파일 내보내기…";
+"photoLibrary.originals.folder" = "이 사진의 원본 파일을 담을 폴더를 생성할 위치를 선택하세요.";
+"photoLibrary.originals.companions" = "다른 형식의 사진(RAW/JPEG)과 Live Photo 비디오 포함";
+"photoLibrary.originals.progress" = "원본 파일 내보내는 중…";

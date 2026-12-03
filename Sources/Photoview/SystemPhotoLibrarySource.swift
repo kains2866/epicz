@@ -1,6 +1,15 @@
 import AppKit
 import Photos
 
+enum LibraryPhotoPackage {
+    static func contains(_ url: URL) -> Bool {
+        func containsPackage(_ path: URL) -> Bool {
+            path.pathComponents.contains { ($0 as NSString).pathExtension.lowercased() == "photoslibrary" }
+        }
+        return containsPackage(url.standardizedFileURL) || containsPackage(url.resolvingSymlinksInPath())
+    }
+}
+
 enum LibraryPermission { case unknown, allowed, denied, restricted }
 struct LibraryAlbum { let id: String; let title: String }
 enum LibrarySortKey { case libraryOrder, captureDate, name }

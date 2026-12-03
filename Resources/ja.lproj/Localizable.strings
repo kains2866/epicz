@@ -1583,3 +1583,8 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.encoding" = "編集した画像を保存できませんでした。";
 "photoLibrary.sortOrder" = "「写真」の並び順";
 "photoLibrary.reverseOrder" = "逆順にする";
+
+"photoLibrary.originals.export" = "オリジナルのファイルを書き出す…";
+"photoLibrary.originals.folder" = "この写真のオリジナルファイルをまとめるフォルダの作成先を選んでください。";
+"photoLibrary.originals.companions" = "別形式の写真（RAW/JPEG）とLive Photosのビデオを含める";
+"photoLibrary.originals.progress" = "オリジナルのファイルを書き出し中…";

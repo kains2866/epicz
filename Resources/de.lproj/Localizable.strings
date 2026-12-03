@@ -1583,3 +1583,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
+
+"photoLibrary.originals.export" = "Originaldateien exportieren…";
+"photoLibrary.originals.folder" = "Wähle, wo ein Ordner für die Originaldateien dieses Fotos erstellt werden soll.";
+"photoLibrary.originals.companions" = "Alternative Fotos (RAW/JPEG) und Live Photo-Video einschließen";
+"photoLibrary.originals.progress" = "Originaldateien werden exportiert…";

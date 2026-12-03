@@ -1976,6 +1976,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.close", "关闭窗口"), #selector(AppDelegate.closePhotosOrWindow(_:)), "w")
             m.addItem(.separator())
+            item(m, LibraryOriginalPanel.title, #selector(SystemPhotoLibraryViewController.exportOriginalResources(_:)))
             item(m, L10n.t("menu.exportAs", "导出为…"), #selector(ViewerViewController.exportAs(_:)))
             item(m, L10n.t("menu.resize", "调整尺寸…"), #selector(ViewerViewController.resizeAs(_:)))
             item(m, L10n.t("menu.exportWatermarked", "加水印导出…"), #selector(ViewerViewController.exportWithWatermark(_:)))

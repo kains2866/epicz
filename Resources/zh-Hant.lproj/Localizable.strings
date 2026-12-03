@@ -1588,3 +1588,8 @@ Return  重新命名目前圖片
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.originals.export" = "輸出原始資源⋯";
+"photoLibrary.originals.folder" = "選擇儲存位置。此照片的原始檔案會存入一個新檔案夾。";
+"photoLibrary.originals.companions" = "包含替代照片（RAW/JPEG）與原況照片影片";
+"photoLibrary.originals.progress" = "正在輸出原始資源⋯";

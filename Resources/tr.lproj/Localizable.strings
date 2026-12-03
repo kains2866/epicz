@@ -1583,3 +1583,8 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.encoding" = "Düzenlenen görüntü kaydedilemedi.";
 "photoLibrary.sortOrder" = "Fotoğraflar sırası";
 "photoLibrary.reverseOrder" = "Sıralamayı tersine çevir";
+
+"photoLibrary.originals.export" = "Özgün dosyaları dışa aktar…";
+"photoLibrary.originals.folder" = "Bu fotoğrafın özgün dosyaları için nerede klasör oluşturulacağını seçin.";
+"photoLibrary.originals.companions" = "Alternatif fotoğrafları (RAW/JPEG) ve Live Photo videosunu dahil et";
+"photoLibrary.originals.progress" = "Özgün dosyalar dışa aktarılıyor…";

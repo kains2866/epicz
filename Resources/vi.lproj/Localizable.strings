@@ -1583,3 +1583,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
+
+"photoLibrary.originals.export" = "Xuất tệp gốc…";
+"photoLibrary.originals.folder" = "Chọn nơi tạo thư mục chứa các tệp gốc của ảnh này.";
+"photoLibrary.originals.companions" = "Bao gồm ảnh thay thế (RAW/JPEG) và video Live Photo";
+"photoLibrary.originals.progress" = "Đang xuất tệp gốc…";

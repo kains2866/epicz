@@ -1595,3 +1595,8 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+
+"photoLibrary.originals.export" = "Export Original Resources…";
+"photoLibrary.originals.folder" = "Choose where to create a folder for this photo’s original files.";
+"photoLibrary.originals.companions" = "Include alternate photos (RAW/JPEG) and Live Photo video";
+"photoLibrary.originals.progress" = "Exporting original resources…";

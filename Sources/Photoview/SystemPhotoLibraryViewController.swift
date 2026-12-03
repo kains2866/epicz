@@ -7,6 +7,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var onAccessLost: ((LibraryPermission) -> Void)?
 
     private let editing: LibraryEditingProviding
+    let originals = LibraryOriginalPanel()
     private let details: LibraryDetailsProviding
     private lazy var tools = SystemPhotoLibraryToolsView(target: self)
     private let detailsLabel = NSTextField(wrappingLabelWithString: "")
@@ -178,6 +179,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        originals.cancel()
         cancelSharing()
     }
 
@@ -316,6 +318,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(togglePinned(_:)):
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
+        case #selector(exportOriginalResources(_:)): return available && selected != nil && !originals.isBusy
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
@@ -353,7 +356,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
         cancelImage()
         selected = nil
-        resetToolRequests()
+        resetToolRequests(preservingOriginals: rememberSelection)
         editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
         assets = nil
@@ -417,7 +420,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         editButton.isEnabled = true
         index = next
         if !sameVersion {
-            resetToolRequests()
+            resetToolRequests(preservingOriginals: originals.item == item)
+            originals.resumeConfirmedExport()
             if showsInfo && editor == nil { fetchDetails(item) }
         }
         updateToolButtons()
@@ -666,7 +670,16 @@ extension SystemPhotoLibraryViewController {
         if detailsGeneration == generation { cancelDetails = cancel }
     }
 
-    private func resetToolRequests() {
+    @objc func exportOriginalResources(_ sender: Any?) {
+        guard editor == nil, hasAccess(), let item = selected, let window = view.window else { return }
+        originals.choose(item: item, in: window) { [weak self] in
+            guard let self, self.libraryToolsAvailable else { return false }
+            return self.selected.map { $0 == item }
+        }
+    }
+
+    private func resetToolRequests(preservingOriginals: Bool = false) {
+        if !preservingOriginals { originals.cancel() }
         clearDetails()
         cancelSharing()
     }

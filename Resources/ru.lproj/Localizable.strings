@@ -1583,3 +1583,8 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";
 "photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
 "photoLibrary.reverseOrder" = "Обратный порядок";
+
+"photoLibrary.originals.export" = "Экспортировать оригиналы…";
+"photoLibrary.originals.folder" = "Выберите, где создать папку для исходных файлов этой фотографии.";
+"photoLibrary.originals.companions" = "Включить альтернативные версии (RAW/JPEG) и видео Live Photo";
+"photoLibrary.originals.progress" = "Экспорт исходных файлов…";
