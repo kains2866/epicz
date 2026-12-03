@@ -94,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-video-test") {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(SystemPhotoLibraryVideoSelfTest.run(in: fixtures))
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-test") {
             Theme.apply()
             buildMenu()
@@ -1757,6 +1765,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.togglePinned(_:)): .pinWindow,
         #selector(ViewerViewController.shareCurrent(_:)): .share,
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
+        #selector(SystemPhotoLibraryViewController.toggleVideoPlayback(_:)): .playVideo,
         #selector(ViewerViewController.toggleRawJPEGMerge(_:)): .mergePairs,
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
@@ -2070,6 +2079,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             #endif
             item(m, L10n.t("menu.playLive", "播放实况照片"), #selector(ViewerViewController.playLivePhoto(_:)))
+            item(m, ShortcutAction.playVideo.title, #selector(SystemPhotoLibraryViewController.toggleVideoPlayback(_:)))
             item(m, L10n.t("menu.slideshow", "幻灯片放映"), #selector(ViewerViewController.toggleSlideshow(_:)))
             item(m, L10n.t("menu.fullscreen", "进入全屏"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command])
         }
@@ -2203,7 +2213,7 @@ private final class ViewerMainMenu: NSMenu {
             #if !FLIPIC_PRO
             if action == .beforeAfter { return true }
             #endif
-            if action == .playLive,
+            if action == .playLive || action == .playVideo,
                (NSApp.keyWindow ?? NSApp.mainWindow)?.contentViewController is SystemPhotoLibraryViewController {
                 return true
             }

@@ -36,6 +36,8 @@ final class ZoomableImageView: NSView {
     /// 旋转了视图：显示的图换了，之前识别出的文字位置作废
     var onRotate: (() -> Void)?
 
+    var allowsZoom = true
+
     private enum Mode { case fit, free }
 
     private let imageLayer = CALayer()
@@ -1053,7 +1055,7 @@ final class ZoomableImageView: NSView {
     private var minScale: CGFloat { min(fitScale, 1) / 8 }
 
     private func zoom(to target: CGFloat, anchor p: CGPoint, animated: Bool = false, clamping: Bool = true) {
-        guard image != nil, contentSize.width > 0, !isCropping else { return }
+        guard allowsZoom, image != nil, contentSize.width > 0, !isCropping else { return }
         // 捏合过程中放开钳制（回弹手感），其余路径钳制在 [适应窗口/8, 12倍]
         let s = clamping ? min(max(target, minScale), maxScale) : target
         let imgPoint = CGPoint(x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale)

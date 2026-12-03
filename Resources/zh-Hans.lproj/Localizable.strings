@@ -1594,6 +1594,11 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.liveLoading" = "正在准备实况照片…";
 "photoLibrary.liveCloud" = "实况照片的动态内容储存在 iCloud 中。";
 "photoLibrary.liveFailure" = "无法载入实况照片的动态内容。";
+"photoLibrary.playVideo" = "播放或暂停视频";
+"photoLibrary.videoLoading" = "正在准备视频…";
+"photoLibrary.videoCloud" = "此视频储存在 iCloud 中。";
+"photoLibrary.videoFailure" = "无法播放此视频。";
+"photoLibrary.detailsFailure" = "无法载入信息。";
 "photoLibrary.showSaved" = "显示已保存的照片";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "请在系统设置中允许 epicz 编辑照片。";

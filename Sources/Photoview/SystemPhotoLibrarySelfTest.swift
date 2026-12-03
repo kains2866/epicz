@@ -348,7 +348,7 @@ final class FakeAssets: LibraryAssets {
     }
 }
 
-final class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
+class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
     var pairAccess: LibraryOriginalAccess?
     struct LiveRequest {
         let token: Int32

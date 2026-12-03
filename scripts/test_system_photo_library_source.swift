@@ -1,5 +1,6 @@
 // Compile this file together with Sources/Photoview/SystemPhotoLibrarySource.swift.
 import AppKit
+import AVFoundation
 import Photos
 
 private final class Asset: PHAsset, @unchecked Sendable {
@@ -13,6 +14,8 @@ private final class Asset: PHAsset, @unchecked Sendable {
     override var localIdentifier: String { "asset-\(number)" }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
+    override var mediaType: PHAssetMediaType { number == 8 ? .video : .image }
+    override var duration: TimeInterval { number == 8 ? 8 : 0 }
     override var mediaSubtypes: PHAssetMediaSubtype { number == 7 ? .photoLive : [] }
     override var creationDate: Date? {
         number == 0 ? nil : Date(timeIntervalSinceReferenceDate: Double(number % 4))
@@ -88,6 +91,9 @@ private final class FakePhotos: PhotoKitAccess {
     var result: ((NSImage?, [AnyHashable: Any]?) -> Void)?
     var liveOptions: PHLivePhotoRequestOptions?
     var liveResult: ((PHLivePhoto?, [AnyHashable: Any]?) -> Void)?
+    var videoOptions: PHVideoRequestOptions?
+    var videoResult: ((AVPlayerItem?, [AnyHashable: Any]?) -> Void)?
+    var unavailable: Set<Int> = []
 
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void) {
         prompts += 1
@@ -103,14 +109,15 @@ private final class FakePhotos: PhotoKitAccess {
         }
         return fetch
     }
-    func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> {
+    func assets(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> {
         precondition(!Thread.isMainThread)
         queried.append(album?.localIdentifier)
         dateDescriptors = sortDescriptors
         return sortDescriptors.isEmpty ? assets : dateAssets
     }
-    func image(id: String) -> PHAsset? {
-        Int(id.dropFirst("asset-".count)).map { Asset($0) }
+    func asset(id: String) -> PHAsset? {
+        guard let number = Int(id.dropFirst("asset-".count)), !unavailable.contains(number) else { return nil }
+        return Asset(number, revision: assets.revisions[number] ?? 1)
     }
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
@@ -131,6 +138,15 @@ private final class FakePhotos: PhotoKitAccess {
         imageStarted.signal()
         if delayStart { precondition(releaseStart.wait(timeout: .now() + 3) == .success) }
         return 43
+    }
+    func requestVideo(_ asset: PHAsset, options: PHVideoRequestOptions,
+                      result: @escaping (AVPlayerItem?, [AnyHashable: Any]?) -> Void) -> Int32 {
+        precondition(!Thread.isMainThread && asset.localIdentifier == "asset-8")
+        videoOptions = options
+        videoResult = result
+        imageStarted.signal()
+        if delayStart { precondition(releaseStart.wait(timeout: .now() + 3) == .success) }
+        return 44
     }
     func cancel(_ id: Int32) { cancellations.append(id) }
     func register(_ observer: PHPhotoLibraryChangeObserver) { registrations += 1; self.observer = observer }
@@ -311,9 +327,96 @@ private struct ProviderTests {
         source.stop()
     }
 
+    static func testVideoRequests(file: URL) {
+        let options = LibraryAssetFetch.visible()
+        precondition(!options.includeHiddenAssets)
+        for (type, hidden, expected) in [(PHAssetMediaType.image, false, true), (.video, false, true),
+                                         (.video, true, false), (.image, true, false), (.audio, false, false)] {
+            precondition(options.predicate?.evaluate(with: ["mediaType": type.rawValue, "hidden": hidden]) == expected)
+        }
+        precondition(LibraryPhotoFilename.original(in: [(.pairedVideo, "live.mov"), (.video, "clip.mp4")], mediaType: .video) == "clip.mp4")
+        let photos = FakePhotos()
+        photos.status = .limited
+        photos.assets.albumOrder = [7, 8, 2]
+        let source = SystemPhotoLibrarySource(access: photos)
+        var snapshot: LibraryAssets?
+        for album in [nil, "two"] as [String?] {
+            snapshot = nil
+            source.load(albumID: album) { _, assets in snapshot = assets }
+            wait { snapshot != nil }
+            precondition(snapshot?.item(at: 0).isLivePhoto == true)
+            precondition(snapshot?.item(at: 1).videoDuration == 8 && snapshot?.index(of: "asset-8") == 1,
+                         "independent video is part of all-assets and scoped album enumeration")
+        }
+        guard let provider = (source as Any) as? LibraryVideoProviding, let snapshot else {
+            preconditionFailure("the production source must provide video player items")
+        }
+        let video = snapshot.item(at: 1)
+        let localThumbnail = source.request(id: video.id, size: CGSize(width: 60, height: 40), network: true,
+                                            progress: { _ in }, completion: { _ in })
+        precondition(photos.imageStarted.wait(timeout: .now() + 3) == .success)
+        precondition(photos.options?.isNetworkAccessAllowed == false, "video poster/thumbnail never requests network")
+        source.cancel(localThumbnail)
+        wait { photos.cancellations == [42] }
+        var events: [String] = []
+        let fixture = AVPlayerItem(url: file)
+        func start(_ item: LibraryImageItem, network: Bool) -> Int32 {
+            provider.requestVideo(item, network: network, progress: { value in
+                precondition(Thread.isMainThread && value == 0.25)
+                events.append("progress")
+            }, completion: { result in
+                precondition(Thread.isMainThread)
+                switch result {
+                case .item(let item): precondition(item === fixture); events.append("item")
+                case .cloud: events.append("cloud")
+                case .failure: events.append("failure")
+                }
+            })
+        }
+        func started(network: Bool) {
+            precondition(photos.imageStarted.wait(timeout: .now() + 3) == .success)
+            precondition(photos.videoOptions?.version == .current && photos.videoOptions?.isNetworkAccessAllowed == network)
+        }
+        _ = start(snapshot.item(at: 0), network: false)
+        wait { events == ["failure"] }
+        precondition(photos.videoOptions == nil)
+        photos.unavailable = [8]
+        _ = start(video, network: true)
+        wait { events.count == 2 }
+        precondition(events.last == "failure" && photos.videoOptions == nil)
+        photos.unavailable = []
+        _ = start(video, network: false)
+        started(network: false)
+        precondition(photos.videoOptions?.progressHandler == nil)
+        photos.videoResult?(nil, [PHImageErrorKey: NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkAccessRequired.rawValue)])
+        wait { events.last == "cloud" }
+        _ = start(video, network: true)
+        started(network: true)
+        var stop = ObjCBool(false)
+        photos.videoOptions?.progressHandler?(0.25, nil, &stop, nil)
+        photos.videoResult?(fixture, nil)
+        wait { events.suffix(2) == ["progress", "item"] }
+        _ = start(video, network: false)
+        started(network: false)
+        photos.assets.revisions[8] = 2
+        photos.videoResult?(fixture, nil)
+        wait { events.last == "failure" }
+        photos.assets.revisions[8] = 1
+        photos.delayStart = true
+        let token = start(video, network: true)
+        started(network: true)
+        source.cancel(token)
+        photos.videoResult?(fixture, nil)
+        photos.releaseStart.signal()
+        wait { photos.cancellations == [42, 44] }
+        precondition(events == ["failure", "failure", "cloud", "progress", "item", "failure"])
+        source.stop()
+    }
+
     static func main() {
         testSorting()
         testLiveRequests()
+        if let path = CommandLine.arguments.dropFirst().first { testVideoRequests(file: URL(fileURLWithPath: path)) }
         let photos = FakePhotos()
         let source: SystemLibraryProviding = SystemPhotoLibrarySource(access: photos)
         photos.status = .notDetermined

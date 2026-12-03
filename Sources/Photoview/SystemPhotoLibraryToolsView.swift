@@ -6,6 +6,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
     let info = NSButton()
     let pin = NSButton()
     let share = NSButton()
+    let playVideo = NSButton()
 
     init(target: SystemPhotoLibraryViewController) {
         super.init(frame: .zero)
@@ -18,6 +19,8 @@ final class SystemPhotoLibraryToolsView: NSStackView {
                   target: target, action: #selector(target.togglePinned(_:)))
         configure(share, key: "menu.share", fallback: "分享…", symbol: "square.and.arrow.up",
                   target: target, action: #selector(target.shareCurrent(_:)))
+        configure(playVideo, key: "photoLibrary.playVideo", fallback: "播放或暂停视频", symbol: "playpause",
+                  target: target, action: #selector(target.toggleVideoPlayback(_:)))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

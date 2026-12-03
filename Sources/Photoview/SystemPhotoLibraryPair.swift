@@ -63,6 +63,13 @@ struct LibraryResourcePair: Equatable {
 extension SystemPhotoLibraryViewController {
     func photoMenu(for item: LibraryImageItem) -> NSMenu {
         let menu = NSMenu()
+        if item.isVideo {
+            let play = menu.addItem(withTitle: ShortcutAction.playVideo.title,
+                                    action: #selector(toggleVideoPlayback(_:)), keyEquivalent: "")
+            play.target = self
+            play.representedObject = item
+            return menu
+        }
         if item.isLivePhoto {
             let play = menu.addItem(withTitle: L10n.t("menu.playLive", "播放实况照片"),
                                     action: #selector(playLivePhoto(_:)), keyEquivalent: "")
@@ -99,7 +106,7 @@ final class LibraryPairPreview {
 
     func refresh(_ item: LibraryImageItem, changed: @escaping (_ leftPreview: Bool) -> Void) {
         lookup?.cancel()
-        guard let access else { return }
+        guard !item.isVideo, let access else { return }
         lookup = Task { [weak self] in
             let result = await LibraryResourcePair.discover(item, access: access)
             guard let self, !Task.isCancelled, result != pair else { return }

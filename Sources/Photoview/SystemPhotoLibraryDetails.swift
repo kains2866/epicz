@@ -33,10 +33,7 @@ struct SystemDetailsAccess: LibraryDetailsAccess {
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
     func fetch(_ id: String) -> PHAsset? {
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = false
-        options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
-        return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: options).firstObject
+        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: LibraryAssetFetch.visible()).firstObject
     }
 
     func originalFilename(for asset: PHAsset) -> String? {
@@ -54,10 +51,12 @@ struct SystemDetailsAccess: LibraryDetailsAccess {
 extension LibraryAssetReading {
     var canRead: Bool { [.authorized, .limited].contains(status) }
 
-    func current(_ item: LibraryImageItem) throws -> PHAsset {
+    func current(_ item: LibraryImageItem, allowsVideo: Bool = false) throws -> PHAsset {
         try Task.checkCancellation()
         guard canRead else { throw CocoaError(.fileReadNoPermission) }
-        guard let asset = fetch(item.id), asset.localIdentifier == item.id, !asset.isHidden, asset.mediaType == .image,
+        guard !item.isVideo || allowsVideo else { throw CocoaError(.featureUnsupported) }
+        let mediaType: PHAssetMediaType = item.isVideo ? .video : .image
+        guard let asset = fetch(item.id), asset.localIdentifier == item.id, !asset.isHidden, asset.mediaType == mediaType,
               asset.modificationDate == item.modificationDate,
               CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize
         else { throw CocoaError(.fileNoSuchFile) }
@@ -66,10 +65,10 @@ extension LibraryAssetReading {
 }
 
 private extension LibraryDetailsAccess {
-    func snapshot(_ item: LibraryImageItem) async throws -> (PHAsset, LibraryPhotoDetails) {
-        let asset = try current(item)
+    func snapshot(_ item: LibraryImageItem, allowsVideo: Bool = false) async throws -> (PHAsset, LibraryPhotoDetails) {
+        let asset = try current(item, allowsVideo: allowsVideo)
         let filename = originalFilename(for: asset)
-        let fresh = try current(item)
+        let fresh = try current(item, allowsVideo: allowsVideo)
         return (fresh, LibraryPhotoDetails(filename: filename, pixelSize: item.pixelSize,
                                            captureDate: fresh.creationDate, modificationDate: fresh.modificationDate))
     }
@@ -195,7 +194,7 @@ final class SystemPhotoLibraryDetails: LibraryDetailsProviding {
 
     func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void {
         let task = Task { [access] in
-            let details = try? await access.snapshot(item).1
+            let details = try? await access.snapshot(item, allowsVideo: true).1
             completion(Task.isCancelled || !access.canRead ? nil : details)
         }
         return { @Sendable in task.cancel() }

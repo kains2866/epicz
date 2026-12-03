@@ -12,6 +12,7 @@ HOST_KEYS = ("library.open", "library.openHint", "library.denied", "library.rest
 VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "allPhotos", "albums", "position", "showSaved", "loading", "empty", "cloud",
     "download", "downloading", "failure", "retry", "sortOrder", "reverseOrder",
+    "playVideo", "videoLoading", "videoCloud", "videoFailure", "detailsFailure",
     "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
     "edit.invalidInput", "edit.encoding", "originals.export", "originals.folder", "originals.companions", "originals.progress",
 ))
