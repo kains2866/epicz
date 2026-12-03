@@ -13,6 +13,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     override var localIdentifier: String { "asset-\(number)" }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
+    override var mediaSubtypes: PHAssetMediaSubtype { number == 7 ? .photoLive : [] }
     override var creationDate: Date? {
         number == 0 ? nil : Date(timeIntervalSinceReferenceDate: Double(number % 4))
     }
@@ -85,6 +86,8 @@ private final class FakePhotos: PhotoKitAccess {
     var targetSize: CGSize?
     var options: PHImageRequestOptions?
     var result: ((NSImage?, [AnyHashable: Any]?) -> Void)?
+    var liveOptions: PHLivePhotoRequestOptions?
+    var liveResult: ((PHLivePhoto?, [AnyHashable: Any]?) -> Void)?
 
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void) {
         prompts += 1
@@ -118,6 +121,16 @@ private final class FakePhotos: PhotoKitAccess {
         imageStarted.signal()
         if delayStart { precondition(releaseStart.wait(timeout: .now() + 3) == .success) }
         return 42
+    }
+    func requestLivePhoto(_ asset: PHAsset, size: CGSize, options: PHLivePhotoRequestOptions,
+                          result: @escaping (PHLivePhoto?, [AnyHashable: Any]?) -> Void) -> Int32 {
+        precondition(!Thread.isMainThread && asset.localIdentifier == "asset-7")
+        targetSize = size
+        liveOptions = options
+        liveResult = result
+        imageStarted.signal()
+        if delayStart { precondition(releaseStart.wait(timeout: .now() + 3) == .success) }
+        return 43
     }
     func cancel(_ id: Int32) { cancellations.append(id) }
     func register(_ observer: PHPhotoLibraryChangeObserver) { registrations += 1; self.observer = observer }
@@ -237,8 +250,70 @@ private struct ProviderTests {
         precondition(load(name).count == 50_003 && photos.filenameReads == overLimit + 3)
     }
 
+    static func testLiveRequests() {
+        let photos = FakePhotos()
+        let source = SystemPhotoLibrarySource(access: photos)
+        photos.assets.albumOrder = [7, 2]
+        var snapshot: LibraryAssets?
+        source.load(albumID: nil) { _, assets in snapshot = assets }
+        wait { snapshot != nil }
+        precondition(snapshot?.item(at: 0).isLivePhoto == true && snapshot?.item(at: 1).isLivePhoto == false)
+        precondition(photos.liveOptions == nil && photos.options == nil)
+
+        let size = CGSize(width: 640, height: 420)
+        var events: [String] = []
+        func request(_ id: String, network: Bool) -> Int32 {
+            source.requestLivePhoto(id: id, size: size, network: network, progress: { value in
+                precondition(Thread.isMainThread && value == 0.25)
+                events.append("progress")
+            }, completion: { result in
+                precondition(Thread.isMainThread)
+                switch result {
+                case .cloud: events.append("cloud")
+                case .failure: events.append("failure")
+                case .photo: preconditionFailure("fake should not produce a playable photo")
+                }
+            })
+        }
+        func started(network: Bool) {
+            precondition(photos.imageStarted.wait(timeout: .now() + 3) == .success)
+            precondition(photos.targetSize == size && photos.liveOptions?.version == .current)
+            precondition(photos.liveOptions?.deliveryMode == .highQualityFormat && photos.liveOptions?.isNetworkAccessAllowed == network)
+        }
+        _ = request("asset-2", network: false)
+        wait { events == ["failure"] }
+        precondition(photos.liveOptions == nil)
+        _ = request("asset-7", network: false)
+        started(network: false)
+        precondition(photos.liveOptions?.progressHandler == nil)
+        photos.liveResult?(nil, [PHImageResultIsDegradedKey: true])
+        let needsNetwork = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkAccessRequired.rawValue)
+        photos.liveResult?(nil, [PHImageErrorKey: needsNetwork])
+        photos.liveResult?(nil, [PHImageCancelledKey: true])
+        wait { events == ["failure", "cloud"] }
+
+        _ = request("asset-7", network: true)
+        started(network: true)
+        var stop = ObjCBool(false)
+        photos.liveOptions?.progressHandler?(0.25, nil, &stop, nil)
+        photos.liveResult?(nil, [PHImageResultIsInCloudKey: true])
+        wait { events == ["failure", "cloud", "progress", "failure"] }
+
+        photos.delayStart = true
+        let token = request("asset-7", network: true)
+        started(network: true)
+        source.cancel(token)
+        photos.liveOptions?.progressHandler?(0.25, nil, &stop, nil)
+        photos.liveResult?(nil, [PHImageCancelledKey: true])
+        photos.releaseStart.signal()
+        wait { photos.cancellations == [43] }
+        precondition(events == ["failure", "cloud", "progress", "failure"])
+        source.stop()
+    }
+
     static func main() {
         testSorting()
+        testLiveRequests()
         let photos = FakePhotos()
         let source: SystemLibraryProviding = SystemPhotoLibrarySource(access: photos)
         photos.status = .notDetermined

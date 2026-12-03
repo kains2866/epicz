@@ -67,14 +67,21 @@ enum SystemPhotoLibraryEditSelfTest {
         let input = LibraryEditingInput(image: image)
         let browseCanvas = canvas()
         let strip = visible(FilmstripView.self, in: root) { _ in true }
-        let assets = FakeAssets(count: 3)
+        let assets = FakeAssets(count: 3, liveIDs: ["1"])
         source.loads.last?.finish([], assets)
         viewer.navigateForward(nil)
         check(editor.prepares.isEmpty && editor.saves.isEmpty, "browse has no editing side effects")
         source.mainRequest?.finish(.image(image, final: false))
         source.mainRequest?.finish(.cloud)
         guard let download = source.mainRequest, download.network else { return failures + 1 }
+        let play = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        viewer.playLivePhoto(play)
+        let motion = source.liveRequests.last
         press("menu.edit")
+        motion?.finish(.cloud)
+        viewer.playLivePhoto(play)
+        check(motion.map { source.cancelled.contains($0.token) } == true && source.liveRequests.count == 1 &&
+              !viewer.validateMenuItem(play), "editing cancels motion and blocks new playback")
         check(source.cancelled.contains(download.token) && browseCanvas?.unfilteredDisplayImage == nil,
               "Edit cancels the full browse download and releases its displayed pixels")
         download.finish(.image(image, final: true))

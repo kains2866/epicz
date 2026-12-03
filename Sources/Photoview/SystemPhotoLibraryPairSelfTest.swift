@@ -89,7 +89,7 @@ enum SystemPhotoLibraryPairSelfTest {
         do { dng = try Data(contentsOf: fixture) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { dng = nil }
         catch { NSLog("LIBRARYPAIR cannot read DNG fixture: %@", error.localizedDescription); return 1 }
-        let assets = FakeAssets(count: 2), source = FakeLibrary()
+        let assets = FakeAssets(count: 2, liveIDs: ["0"]), source = FakeLibrary()
         let access = Access(assets.item(at: 0), jpeg: jpeg as Data, dng: dng)
         source.pairAccess = access
         let viewer = SystemPhotoLibraryViewController(source: source)
@@ -119,10 +119,17 @@ enum SystemPhotoLibraryPairSelfTest {
         check(canvas.menu?.items.contains { $0.action == action } == true && strip.collectionView.onContextMenu?(0)?.items.contains { $0.action == action } == true, "canvas and strip pair menus")
         source.mainRequest?.finish(.cloud)
         check(press("alert.cancel"), "pause saved rendition before comparing originals")
+        let liveAction = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        viewer.playLivePhoto(liveAction)
+        let motion = source.liveRequests.last
         if let combo = Shortcuts.combo(for: .switchPair), let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: combo.chars, charactersIgnoringModifiers: combo.chars, isARepeat: false, keyCode: combo.keyCode) {
             window.makeFirstResponder(canvas); window.sendEvent(event)
         }
         check(wait { access.lock.withLock { access.reads.count == 2 && access.pending != nil } }, "keyboard requests local RAW then cloud")
+        motion?.finish(.cloud)
+        viewer.playLivePhoto(liveAction)
+        check(motion.map { source.cancelled.contains($0.token) } == true && source.liveRequests.count == 1 &&
+              !viewer.validateMenuItem(liveAction), "RAW alternate cancels motion and blocks new playback")
         check(press("alert.cancel") && wait { access.lock.withLock { access.cancellations == 1 } }, "cancel interrupts cloud transfer")
         toggle()
         check(wait { canvas.pixelSize.height == 48 }, "compressed photo remains available while RAW is paused")

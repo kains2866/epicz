@@ -21,8 +21,22 @@ struct LibraryImageItem: Equatable {
     let id: String
     let pixelSize: CGSize
     let modificationDate: Date?
+    let isLivePhoto: Bool
+
+    init(id: String, pixelSize: CGSize, modificationDate: Date?, isLivePhoto: Bool = false) {
+        self.id = id
+        self.pixelSize = pixelSize
+        self.modificationDate = modificationDate
+        self.isLivePhoto = isLivePhoto
+    }
 }
 enum LibraryImageResult { case image(CGImage, final: Bool), cloud, failure }
+enum LibraryLivePhotoResult { case photo(PHLivePhoto), cloud, failure }
+
+protocol LibraryLivePhotoProviding {
+    func requestLivePhoto(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                          completion: @escaping (LibraryLivePhotoResult) -> Void) -> Int32
+}
 
 enum LibraryImageStatus {
     case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
@@ -69,6 +83,8 @@ protocol PhotoKitAccess: AnyObject {
     func image(id: String) -> PHAsset?
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32
+    func requestLivePhoto(_ asset: PHAsset, size: CGSize, options: PHLivePhotoRequestOptions,
+                          result: @escaping (PHLivePhoto?, [AnyHashable: Any]?) -> Void) -> Int32
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
@@ -139,6 +155,12 @@ private final class SystemPhotos: PhotoKitAccess {
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
         manager.requestImage(for: asset, targetSize: size, contentMode: size == PHImageManagerMaximumSize ? .default : .aspectFit,
                              options: options, resultHandler: result)
+    }
+
+    func requestLivePhoto(_ asset: PHAsset, size: CGSize, options: PHLivePhotoRequestOptions,
+                          result: @escaping (PHLivePhoto?, [AnyHashable: Any]?) -> Void) -> Int32 {
+        manager.requestLivePhoto(for: asset, targetSize: size, contentMode: .aspectFit,
+                                 options: options, resultHandler: result)
     }
 
     func cancel(_ id: Int32) { manager.cancelImageRequest(id) }
@@ -213,7 +235,8 @@ private struct PhotoSnapshot: LibraryAssets {
         let asset = result!.object(at: sortIndex?.fetchIndices[position] ?? position)
         return LibraryImageItem(id: asset.localIdentifier,
                                 pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                                modificationDate: asset.modificationDate)
+                                modificationDate: asset.modificationDate,
+                                isLivePhoto: asset.mediaSubtypes.contains(.photoLive))
     }
 
     func index(of id: String) -> Int? {
@@ -245,7 +268,7 @@ private final class LibraryChangeObserver: NSObject, PHPhotoLibraryChangeObserve
     }
 }
 
-private final class PendingLibraryImage {
+private final class PendingPhotoKitRequest {
     let operation = BlockOperation()
     // Main-thread state outlives the lookup operation until PhotoKit returns its ID.
     var nativeID: Int32?
@@ -254,7 +277,7 @@ private final class PendingLibraryImage {
 
 // Public entry points and session state belong to the main thread. Each window owns its
 // observer and request IDs. PhotoKit may call back before requestImage returns its ID.
-final class SystemPhotoLibrarySource: SystemLibraryProviding {
+final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoProviding {
     private let access: PhotoKitAccess
     private let queue: OperationQueue = {
         let queue = OperationQueue()
@@ -267,7 +290,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     private var cachedNames: [String: CachedFilename] = [:]
     private var nameCacheGeneration: UInt = 0
     private static let nameCacheLimit = 50_000
-    private var requests: [Int32: PendingLibraryImage] = [:]
+    private var requests: [Int32: PendingPhotoKitRequest] = [:]
     private var nextID: Int32 = 0
     private var generation: UInt = 0
     private var observer: LibraryChangeObserver?
@@ -373,48 +396,82 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
 
     func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        requestAsset(id: id, size: size, failure: .failure, progress: progress, completion: completion,
+                     isFinal: { result in
+                         if case .image(_, final: false) = result { return false }
+                         return true
+                     }) { access, asset, progress, deliver in
+            let options = PHImageRequestOptions()
+            options.version = .current
+            options.deliveryMode = .opportunistic
+            options.resizeMode = .fast
+            options.isNetworkAccessAllowed = network
+            options.progressHandler = { value, _, _, _ in progress(value) }
+            return access.request(asset, size: size, options: options) { image, info in
+                deliver(Self.renditionResults(image, info: info, network: network))
+            }
+        }
+    }
+
+    func requestLivePhoto(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                          completion: @escaping (LibraryLivePhotoResult) -> Void) -> Int32 {
+        requestAsset(id: id, size: size, failure: .failure, progress: progress, completion: completion,
+                     isFinal: { _ in true }) { access, asset, progress, deliver in
+            guard asset.mediaSubtypes.contains(.photoLive) else { return PHInvalidImageRequestID }
+            let options = PHLivePhotoRequestOptions()
+            options.version = .current
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = network
+            if network { options.progressHandler = { value, _, _, _ in progress(value) } }
+            return access.requestLivePhoto(asset, size: size, options: options) { photo, info in
+                if let result = Self.livePhotoResult(photo, info: info, network: network) {
+                    deliver([result])
+                }
+            }
+        }
+    }
+
+    private func requestAsset<Result>(id: String, size: CGSize, failure: Result,
+                                      progress: @escaping (Double) -> Void,
+                                      completion: @escaping (Result) -> Void, isFinal: @escaping (Result) -> Bool,
+                                      start: @escaping (PhotoKitAccess, PHAsset, @escaping (Double) -> Void,
+                                                        @escaping ([Result]) -> Void) -> Int32) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
-        let pending = PendingLibraryImage()
+        let pending = PendingPhotoKitRequest()
         let operation = pending.operation
         requests[token] = pending
-        let deliver: ([LibraryImageResult]) -> Void = { [weak self, weak operation] results in
+        let deliver: ([Result]) -> Void = { [weak self, weak operation] results in
             DispatchQueue.main.async {
                 guard let self, let operation else { return }
                 for result in results {
                     guard self.requests[token]?.operation === operation else { return }
-                    switch result {
-                    case .image(_, final: false): break
-                    case .image(_, final: true), .cloud, .failure: self.requests.removeValue(forKey: token)
-                    }
+                    if isFinal(result) { self.requests.removeValue(forKey: token) }
                     completion(result)
                 }
             }
         }
-        operation.addExecutionBlock { [weak self, weak pending, access] in
+        let reportProgress: (Double) -> Void = { [weak self, weak operation] value in
+            DispatchQueue.main.async {
+                guard let self, let operation, self.requests[token]?.operation === operation else { return }
+                progress(value)
+            }
+        }
+        operation.addExecutionBlock { [weak pending, access] in
             guard let pending, !pending.operation.isCancelled else { return }
             let operation = pending.operation
             let validSize = size == PHImageManagerMaximumSize ||
                 (size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0)
             guard validSize,
                   LibraryPermission(access.status) == .allowed, let asset = access.image(id: id) else {
-                deliver([.failure])
+                deliver([failure])
                 return
             }
-            let options = PHImageRequestOptions()
-            options.version = .current
-            options.deliveryMode = .opportunistic
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = network
-            options.progressHandler = { [weak self, weak operation] value, _, _, _ in
-                DispatchQueue.main.async {
-                    guard let self, let operation, self.requests[token]?.operation === operation else { return }
-                    progress(value)
-                }
-            }
             guard !operation.isCancelled else { return }
-            let nativeID = access.request(asset, size: size, options: options) { image, info in
-                deliver(Self.renditionResults(image, info: info, network: network))
+            let nativeID = start(access, asset, reportProgress, deliver)
+            guard nativeID != PHInvalidImageRequestID else {
+                deliver([failure])
+                return
             }
             DispatchQueue.main.async {
                 if pending.cancelled {
@@ -443,6 +500,20 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             return [.failure]
         }
         return [.image(cgImage, final: !degraded)]
+    }
+
+    private static func livePhotoResult(_ photo: PHLivePhoto?, info: [AnyHashable: Any]?, network: Bool) -> LibraryLivePhotoResult? {
+        if info?[PHImageCancelledKey] as? Bool == true { return .failure }
+        let error = info?[PHImageErrorKey] as? NSError
+        let needsNetwork = error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue
+        let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
+        if !network && (needsNetwork || (info?[PHImageResultIsInCloudKey] as? Bool == true && (photo == nil || degraded))) {
+            return .cloud
+        }
+        if error != nil { return .failure }
+        if degraded { return nil }
+        guard let photo else { return .failure }
+        return .photo(photo)
     }
 
     func cancel(_ request: Int32) {

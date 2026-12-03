@@ -1574,6 +1574,9 @@ Return  Переименовать текущее изображение
 "photoLibrary.downloading" = "Загрузка… %d%%";
 "photoLibrary.failure" = "Не удалось загрузить эту фотографию.";
 "photoLibrary.retry" = "Повторить";
+"photoLibrary.liveLoading" = "Подготовка Live Photo…";
+"photoLibrary.liveCloud" = "Анимированная часть этого Live Photo хранится в iCloud.";
+"photoLibrary.liveFailure" = "Не удалось загрузить анимированную часть этого Live Photo.";
 "photoLibrary.showSaved" = "Показать сохранённое фото";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "Разрешите epicz редактировать фотографии в Системных настройках.";

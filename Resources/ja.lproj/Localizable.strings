@@ -1574,6 +1574,9 @@ Return  表示中の画像を名称変更
 "photoLibrary.downloading" = "ダウンロード中… %d%%";
 "photoLibrary.failure" = "この写真を読み込めませんでした。";
 "photoLibrary.retry" = "再試行";
+"photoLibrary.liveLoading" = "Live Photosを準備中…";
+"photoLibrary.liveCloud" = "このLive Photosの動画部分はiCloudに保存されています。";
+"photoLibrary.liveFailure" = "このLive Photosの動画部分を読み込めませんでした。";
 "photoLibrary.showSaved" = "保存済みの写真を表示";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "システム設定で epicz に写真の編集を許可してください。";

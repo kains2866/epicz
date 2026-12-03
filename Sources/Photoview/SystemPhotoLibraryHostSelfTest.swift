@@ -432,7 +432,7 @@ enum SystemPhotoLibraryHostSelfTest {
         let sort = #selector(ViewerViewController.setSortKey(_:))
         let actions = [#selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:)),
-                       #selector(ViewerViewController.switchRawJPEGMember(_:))]
+                       #selector(ViewerViewController.switchRawJPEGMember(_:)), #selector(ViewerViewController.playLivePhoto(_:))]
         let commands = try actions.map { action -> NSMenuItem in
             guard let command = item(in: mainMenu, action: action, tag: action == sort ? -1 : nil) else {
                 throw Failure("missing application menu command for \(action)")
@@ -461,7 +461,8 @@ enum SystemPhotoLibraryHostSelfTest {
                 let action = command.action!
                 try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
                            "active library did not receive \(action)")
-                let expectedEnabled = action != #selector(ViewerViewController.switchRawJPEGMember(_:))
+                let expectedEnabled = action != #selector(ViewerViewController.switchRawJPEGMember(_:)) &&
+                    action != #selector(ViewerViewController.playLivePhoto(_:))
                 try expect(library.validateMenuItem(command) == expectedEnabled, "unexpected active library availability for \(action)")
             }
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
@@ -626,7 +627,7 @@ enum SystemPhotoLibraryHostSelfTest {
 
     /// Accessory-mode tests cannot take keyboard focus from the user's app.
     /// Override the key-window lookup just for synchronous routing checks.
-    private static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
+    static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
         window.makeKeyAndOrderFront(nil)
         if NSApp.keyWindow === window { try check(); return }
         guard QuietTest.on,

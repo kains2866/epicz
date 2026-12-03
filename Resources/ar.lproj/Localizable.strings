@@ -1574,6 +1574,9 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.downloading" = "جارٍ التنزيل… %d%%";
 "photoLibrary.failure" = "تعذّر تحميل هذه الصورة.";
 "photoLibrary.retry" = "إعادة المحاولة";
+"photoLibrary.liveLoading" = "جارٍ تحضير Live Photo…";
+"photoLibrary.liveCloud" = "الجزء المتحرك من Live Photo هذه مخزّن في iCloud.";
+"photoLibrary.liveFailure" = "تعذّر تحميل الجزء المتحرك من Live Photo هذه.";
 "photoLibrary.showSaved" = "عرض الصورة المحفوظة";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "اسمح لـ epicz بتعديل الصور في إعدادات النظام.";

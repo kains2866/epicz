@@ -49,6 +49,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private var status = LibraryImageStatus.loading
     private var pausedRenditions: [LibraryResourcePair.Member?: LibraryImageStatus] = [:]
+    private var liveScopeReady = false
+    private var liveStatus: LibraryImageStatus?
+    private var liveRequest: Int32?
+    private var liveGeneration = 0
+    private var liveView: LibraryLivePhotoView?
 
     convenience init(source: SystemLibraryProviding) {
         self.init(source: source, editing: SystemPhotoLibraryEditing(), details: SystemPhotoLibraryDetails())
@@ -158,6 +163,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         configureInput()
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: nil)
         guard hasAccess() else { return }
         source.observe { [weak self] in self?.reload() }
         reload()
@@ -171,6 +178,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        stopLivePhoto()
         originals.cancel()
         cancelSharing()
     }
@@ -181,6 +189,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func beginEdit() {
         guard editor == nil, preview.member == nil, let selected, hasAccess() else { return }
+        stopLivePhoto()
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         showsInfo = false
@@ -225,7 +234,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onMouseDown = { [weak self] in self?.focusCanvas() }
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
-            if self?.showsInfo == true { self?.toggleInfoPanel(nil) }
+            if self?.liveStatus != nil { self?.stopLivePhoto() }
+            else if self?.showsInfo == true { self?.toggleInfoPanel(nil) }
             else if self?.preview.member != nil { self?.showSavedPhoto(nil) }
         }
         canvas.onCommand = { [weak self] action in
@@ -233,12 +243,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .pinWindow: self?.togglePinned(nil)
             case .share: self?.shareCurrent(nil)
             case .switchPair: self?.switchRawJPEGMember(nil)
+            case .playLive: self?.playLivePhoto(nil)
             default: break
             }
         }
         canvas.onKeyIntercept = { event in
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
+            case .playLive:
+                return event.isARepeat
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share, .switchPair:
                 return false
             default:
@@ -263,6 +276,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func switchRawJPEGMember(_ sender: Any?) {
         guard editor == nil, hasAccess(), selected != nil, preview.pair != nil, matchesSelection(sender) else { return }
+        stopLivePhoto()
         pausedRenditions[preview.member] = status.awaitingAction
         preview.switchMember()
         showsInfo = false
@@ -292,6 +306,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func didBecomeActive() { refreshScope() }
+
+    @objc private func windowResignedKey(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === view.window { stopLivePhoto() }
+    }
 
     private func refreshScope(restoring pause: (id: String, status: LibraryImageStatus?)? = nil) {
         guard hasAccess() else { return }
@@ -345,6 +363,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(toggleInfoPanel(_:)):
             menuItem.state = showsInfo ? .on : .off
             return available && selected != nil && preview.member == nil
+        case #selector(playLivePhoto(_:)): return available && livePhotoAvailable && matchesSelection(menuItem)
         case #selector(switchRawJPEGMember(_:)): return available && preview.pair != nil && matchesSelection(menuItem)
         case #selector(showSavedPhoto(_:)): return available && preview.member != nil && matchesSelection(menuItem)
         case #selector(togglePinned(_:)):
@@ -385,6 +404,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func clearSnapshot(rememberSelection: Bool = false) {
+        liveScopeReady = false
+        stopLivePhoto()
         if selected != nil { pausedRenditions[preview.member] = status.awaitingAction }
         let previous = selected.map { ($0, index, pausedRenditions[nil]) } ?? restoreSelection
         if !rememberSelection { pausedRenditions.removeAll() }
@@ -409,6 +430,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func reload() {
         guard hasAccess() else { return }
+        // Limited access can change the accessible assets without changing permission.
+        liveScopeReady = false
+        stopLivePhoto()
         editor?.setValidating(true)
         loadGeneration += 1
         let generation = loadGeneration
@@ -439,6 +463,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.assets = snapshot
                 self.thumbnails.replace(with: snapshot)
                 self.select(next, refresh: true)
+                self.liveScopeReady = true
             }
         }
     }
@@ -449,6 +474,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let item = assets.item(at: next)
         let same = selected?.id == item.id
         let sameVersion = selected == item
+        if !sameVersion { stopLivePhoto() }
         let restoredVersion = restoreSelection?.item == item
         let restoredPause = restoredVersion ? restoreSelection?.paused : nil
         let paused = same && preview.member == nil ? status.awaitingAction : restoredPause
@@ -458,7 +484,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !sameVersion {
             if !restoredVersion { pausedRenditions.removeAll() }
             preview.reset()
-            canvas.menu = pairMenu(for: item)
+            canvas.menu = photoMenu(for: item)
             editButton.isEnabled = true
             resetToolRequests(preservingOriginals: originals.item == item)
             originals.resumeConfirmedExport()
@@ -556,6 +582,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func statusAction(_ sender: Any?) {
         guard editor == nil else { return }
+        if let liveStatus {
+            switch liveStatus {
+            case .cloud: requestLivePhoto(network: true)
+            case .failure(let network): requestLivePhoto(network: network)
+            case .loading, .downloading: stopLivePhoto()
+            default: return
+            }
+            focusCanvas()
+            return
+        }
         switch status {
         case .cloud: requestImage(network: true)
         case .failure(let network): requestImage(network: network)
@@ -569,26 +605,110 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func show(_ next: LibraryImageStatus) {
         status = next
+        renderNotice()
+    }
+
+    private func renderNotice() {
+        let isLive = liveStatus != nil
         let text: String
         var action: String?
-        switch next {
+        switch liveStatus ?? status {
         case .ready: text = ""
-        case .loading: text = L10n.t("photoLibrary.loading", "正在载入…")
+        case .loading:
+            text = isLive ? L10n.t("photoLibrary.liveLoading", "正在准备实况照片…") : L10n.t("photoLibrary.loading", "正在载入…")
+            if isLive { action = L10n.t("alert.cancel", "取消") }
         case .empty: text = L10n.t("photoLibrary.empty", "没有照片")
         case .cloud:
-            text = L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")
+            text = isLive ? L10n.t("photoLibrary.liveCloud", "实况照片的动态内容储存在 iCloud 中。") : L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")
             action = L10n.t("photoLibrary.download", "下载以查看")
         case let .downloading(percent):
             text = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
             action = L10n.t("alert.cancel", "取消")
         case .failure:
-            text = L10n.t("photoLibrary.failure", "无法载入此照片。")
+            text = isLive ? L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") : L10n.t("photoLibrary.failure", "无法载入此照片。")
             action = L10n.t("photoLibrary.retry", "重试")
         }
         message.stringValue = text
         button.title = action ?? ""
         button.isHidden = action == nil
         notice.isHidden = text.isEmpty
+    }
+}
+
+extension SystemPhotoLibraryViewController {
+    private var livePhotoAvailable: Bool {
+        liveScopeReady && selected?.isLivePhoto == true && preview.member == nil && source is LibraryLivePhotoProviding
+    }
+
+    @objc func playLivePhoto(_ sender: Any?) {
+        guard editor == nil, hasAccess(), livePhotoAvailable, matchesSelection(sender) else { return }
+        if liveStatus != nil { stopLivePhoto() } else { requestLivePhoto(network: false) }
+        focusCanvas()
+    }
+
+    private func requestLivePhoto(network: Bool) {
+        guard editor == nil, hasAccess(), livePhotoAvailable, let item = selected,
+              let provider = source as? LibraryLivePhotoProviding else { return }
+        stopLivePhoto()
+        let generation = liveGeneration
+        liveStatus = network ? .downloading(0) : .loading
+        renderNotice()
+        let backing = canvas.convertToBacking(canvas.bounds).size
+        let size = CGSize(width: max(1, backing.width.rounded(.up)), height: max(1, backing.height.rounded(.up)))
+        let token = provider.requestLivePhoto(id: item.id, size: size, network: network) { [weak self] value in
+            guard let self, self.isCurrentLiveRequest(generation, item), network, value.isFinite else { return }
+            self.liveStatus = .downloading(Int((min(1, max(0, value)) * 100).rounded()))
+            self.renderNotice()
+        } completion: { [weak self] result in
+            guard let self, self.isCurrentLiveRequest(generation, item) else { return }
+            self.liveGeneration += 1
+            self.liveRequest = nil
+            switch result {
+            case .photo(let photo): self.presentLivePhoto(photo)
+            case .cloud: self.liveStatus = network ? .failure(network: true) : .cloud
+            case .failure: self.liveStatus = .failure(network: network)
+            }
+            self.renderNotice()
+        }
+        if liveGeneration == generation { liveRequest = token } else { source.cancel(token) }
+    }
+
+    private func isCurrentLiveRequest(_ generation: Int, _ item: LibraryImageItem) -> Bool {
+        liveGeneration == generation && selected == item && editor == nil && livePhotoAvailable && hasAccess()
+    }
+
+    private func presentLivePhoto(_ photo: PHLivePhoto) {
+        let player = LibraryLivePhotoView(frame: .zero)
+        player.translatesAutoresizingMaskIntoConstraints = false
+        player.wantsLayer = true
+        player.layer?.backgroundColor = NSColor.black.cgColor
+        browser.addSubview(player, positioned: .above, relativeTo: canvas)
+        NSLayoutConstraint.activate([
+            player.topAnchor.constraint(equalTo: canvas.topAnchor),
+            player.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+            player.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+            player.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
+        ])
+        browser.layoutSubtreeIfNeeded()
+        liveView = player
+        liveStatus = .ready
+        player.play(photo) { [weak self, weak player] in
+            guard let self, let player, self.liveView === player else { return }
+            self.stopLivePhoto()
+        }
+    }
+
+    private func stopLivePhoto() {
+        liveGeneration += 1
+        guard liveStatus != nil else { return }
+        liveStatus = nil
+        let request = liveRequest
+        liveRequest = nil
+        if let request { source.cancel(request) }
+        let player = liveView
+        liveView = nil
+        player?.dismiss()
+        renderNotice()
     }
 }
 

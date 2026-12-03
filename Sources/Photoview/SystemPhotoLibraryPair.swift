@@ -61,8 +61,14 @@ struct LibraryResourcePair: Equatable {
 }
 
 extension SystemPhotoLibraryViewController {
-    func pairMenu(for item: LibraryImageItem) -> NSMenu {
+    func photoMenu(for item: LibraryImageItem) -> NSMenu {
         let menu = NSMenu()
+        if item.isLivePhoto {
+            let play = menu.addItem(withTitle: L10n.t("menu.playLive", "播放实况照片"),
+                                    action: #selector(playLivePhoto(_:)), keyEquivalent: "")
+            play.target = self
+            play.representedObject = item
+        }
         for (title, action) in [(L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(switchRawJPEGMember(_:))),
                                 (L10n.t("photoLibrary.showSaved", "显示已保存的照片"), #selector(showSavedPhoto(_:)))] {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")

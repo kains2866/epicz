@@ -1915,11 +1915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     private func buildMenu() {
-        #if FLIPIC_PRO
-        let main = NSMenu()
-        #else
         let main = ViewerMainMenu()
-        #endif
 
         func addMenu(_ title: String, _ build: (NSMenu) -> Void) {
             let item = NSMenuItem()
@@ -2200,17 +2196,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-#if !FLIPIC_PRO
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true,
-           Shortcuts.action(for: event) == .beforeAfter {
-            return true
+        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true {
+            let action = Shortcuts.action(for: event)
+            #if !FLIPIC_PRO
+            if action == .beforeAfter { return true }
+            #endif
+            if action == .playLive,
+               (NSApp.keyWindow ?? NSApp.mainWindow)?.contentViewController is SystemPhotoLibraryViewController {
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
 }
-#endif
 
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
