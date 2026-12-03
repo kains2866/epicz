@@ -1583,3 +1583,9 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
+
+"photoLibrary.batch.all" = "Alle %2$d Fotos in „%1$@“";
+"photoLibrary.batch.copyNames" = "%d ausgewählte Dateinamen kopieren";
+"photoLibrary.batch.collision" = "Dateien mit gleichem Namen werden nummeriert.";
+"photoLibrary.batch.result" = "%1$d von %2$d abgeschlossen · %3$d fehlgeschlagen";
+"photoLibrary.batch.overLimit" = "%d über dem Größenlimit";

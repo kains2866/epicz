@@ -142,7 +142,7 @@ enum SystemPhotoLibrarySelfTest {
         let copyActions = [#selector(ViewerViewController.copyFileNames(_:)), #selector(ViewerViewController.copyImage(_:))]
             + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
         check(strip.collectionView.dragURLs == nil && [copyMenu, canvas.menu].allSatisfy { menu in
-            Set(menu?.items.compactMap(\.action) ?? []) == Set(copyActions + [#selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:))]) && menu?.items.allSatisfy { $0.target === viewer } == true
+            Set(menu?.items.compactMap(\.action) ?? []) == Set(copyActions + [#selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.shareCurrent(_:))]) && menu?.items.allSatisfy { $0.target === viewer } == true
         }, "filmstrip and canvas expose the library copy and export commands")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
@@ -395,6 +395,7 @@ enum SystemPhotoLibrarySelfTest {
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
         failures += SystemPhotoLibraryToolsSelfTest.run()
+        failures += LibrarySelectionBatchSelfTest.run()
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
         NSLog("LIBRARYTEST summary failures=%d", failures)

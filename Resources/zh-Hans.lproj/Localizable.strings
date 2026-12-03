@@ -1600,3 +1600,9 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.batch.all" = "“%1$@”中的全部 %2$d 张照片";
+"photoLibrary.batch.copyNames" = "复制选中的 %d 个文件名";
+"photoLibrary.batch.collision" = "同名文件将自动编号。";
+"photoLibrary.batch.result" = "已完成 %1$d / %2$d，失败 %3$d";
+"photoLibrary.batch.overLimit" = "%d 张超过大小限制";

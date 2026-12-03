@@ -88,18 +88,10 @@ final class LibraryPhotoExport {
 }
 
 extension SystemPhotoLibraryViewController {
-    @objc func exportAs(_ sender: Any?) { beginExport(.export) }
-    @objc func resizeAs(_ sender: Any?) { beginExport(.resize) }
-    @objc func exportWithWatermark(_ sender: Any?) { beginExport(.watermark) }
-    @objc func addBorder(_ sender: Any?) { beginExport(.border) }
-    @objc func showExportPresets(_ sender: Any?) { beginExport(.presets) }
+    @objc func exportAs(_ sender: Any?) { beginExport(.export, sender: sender) }
+    @objc func resizeAs(_ sender: Any?) { beginExport(.resize, sender: sender) }
+    @objc func exportWithWatermark(_ sender: Any?) { beginExport(.watermark, sender: sender) }
+    @objc func addBorder(_ sender: Any?) { beginExport(.border, sender: sender) }
+    @objc func showExportPresets(_ sender: Any?) { beginExport(.presets, sender: sender) }
 
-    func exportMenu() -> NSMenu {
-        let menu = NSMenu()
-        for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
-                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))] {
-            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
-        }
-        return menu
-    }
 }

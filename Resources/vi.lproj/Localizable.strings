@@ -1583,3 +1583,9 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
+
+"photoLibrary.batch.all" = "Tất cả %2$d ảnh trong “%1$@”";
+"photoLibrary.batch.copyNames" = "Sao chép %d tên tệp đã chọn";
+"photoLibrary.batch.collision" = "Các tệp trùng tên sẽ được đánh số.";
+"photoLibrary.batch.result" = "Hoàn tất %1$d trên %2$d · Thất bại %3$d";
+"photoLibrary.batch.overLimit" = "%d tệp vượt giới hạn kích thước";

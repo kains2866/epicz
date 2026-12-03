@@ -1583,3 +1583,9 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
+
+"photoLibrary.batch.all" = "Les %2$d photos de « %1$@ »";
+"photoLibrary.batch.copyNames" = "Copier les %d noms de fichiers sélectionnés";
+"photoLibrary.batch.collision" = "Les fichiers de même nom sont numérotés.";
+"photoLibrary.batch.result" = "%1$d sur %2$d terminés · %3$d échecs";
+"photoLibrary.batch.overLimit" = "%d dépassent la taille limite";

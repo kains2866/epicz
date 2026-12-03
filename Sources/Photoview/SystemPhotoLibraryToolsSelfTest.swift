@@ -84,6 +84,44 @@ enum SystemPhotoLibraryToolsSelfTest {
         defer { board.releaseGlobally() }
         let initial = SortedAssets(ids: ["one", "two"])
         let updated = SortedAssets(ids: initial.ids, revision: Date())
+        // A strict subset needs only metadata, in visible order, regardless of click order.
+        source.loads.last?.finish([], SortedAssets(ids: ["first", "middle", "last"]))
+        let batchStrip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
+        batchStrip?.collectionView.onClick?(2, .command)
+        viewer.copyFileNames(nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        check(details.info.last?.item.id == "first", "selection names start with the first visible member")
+        details.info.last?.finish(info("first.jpg"))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        check(details.info.last?.item.id == "last", "selection names fetch the next selected member only")
+        details.info.last?.finish(info("last.jpg"))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        check(board.string(forType: .string) == "first.jpg\nlast.jpg", "selected names reach the private board in display order")
+        viewer.copyFileNames(nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        details.info.last?.finish(info("revoked.jpg"))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        let finalName = details.info.last
+        batchStrip?.collectionView.onClick?(2, [])
+        viewer.copyFileNames(nil)
+        finalName?.finish(info("old request.jpg"))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        check(board.string(forType: .string) == "first.jpg\nlast.jpg", "older batch cannot publish after a newer copy starts")
+        details.info.last?.finish(info("new.jpg"))
+        check(board.string(forType: .string) == "new.jpg", "new single-photo copy publishes after superseding the batch")
+        viewer.selectAll(nil)
+        for action in [viewer.shareCurrent, viewer.exportAs] {
+            let count = details.shares.count
+            action(nil)
+            check(window.attachedSheet != nil && details.shares.count == count,
+                  "whole-library commands confirm scope and count before requesting resources")
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        }
+        batchStrip?.collectionView.onClick?(0, [])
+        details.info.removeAll()
+        details.cancelledInfo.removeAll()
+        source.changed?()
         source.loads.last?.finish([], initial)
         func info(_ name: String?) -> LibraryPhotoDetails {
             LibraryPhotoDetails(filename: name, pixelSize: .zero, captureDate: nil, modificationDate: nil)
@@ -103,7 +141,9 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(details.info.last?.item.id == "one", "context filename uses the clicked asset")
             details.info.last?.finish(info("inside.heic"))
             check(board.string(forType: .string) == "inside.heic", "context filename reaches the private pasteboard")
-            viewer.copyFileNames(nil)
+            let canvasCommand = NSMenuItem()
+            canvasCommand.representedObject = viewer.displayedAsset
+            viewer.copyFileNames(canvasCommand)
             let canvasName = details.info.last
             viewer.copyAllText(nil)
             viewer.copyImage(nil)
@@ -256,7 +296,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         defer { window.orderOut(nil) }
 
         let cancelled = try ShareFixture(in: directory)
-        let dismiss = LibrarySharePresentation.present(cancelled.url, from: anchor, completion: cancelled.finish)
+        let dismiss = LibrarySharePresentation.present([cancelled.url], from: anchor, completion: cancelled.finish)
         check(window.isVisible && cancelled.exists && cancelled.completions == 0,
               "native picker keeps the file while awaiting a choice")
         dismiss()
@@ -421,7 +461,7 @@ enum SystemPhotoLibraryToolsSelfTest {
 
         var presentations: [URL] = []
         var finishPresentation: (() -> Void)?
-        viewer.presentShare = { url, _, finish in presentations.append(url); finishPresentation = finish; return {} }
+        viewer.presentShare = { url, _, finish in presentations.append(contentsOf: url); finishPresentation = finish; return {} }
         let manager = FileManager.default
         let scratch = manager.temporaryDirectory.appendingPathComponent("epicz-toolstest-" + UUID().uuidString, isDirectory: true)
         defer { try? manager.removeItem(at: scratch) }

@@ -54,8 +54,8 @@ final class LibrarySharePresentation: NSObject, @preconcurrency NSSharingService
         picker.delegate = self
     }
 
-    static func present(_ url: URL, from anchor: NSView, completion: @escaping () -> Void) -> () -> Void {
-        let presentation = LibrarySharePresentation(picker: NSSharingServicePicker(items: [url]), completion: completion)
+    static func present(_ urls: [URL], from anchor: NSView, completion: @escaping () -> Void) -> () -> Void {
+        let presentation = LibrarySharePresentation(picker: NSSharingServicePicker(items: urls), completion: completion)
         presentation.picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         return presentation.dismissIfUnchosen
     }

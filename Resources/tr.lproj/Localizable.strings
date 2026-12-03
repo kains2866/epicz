@@ -1583,3 +1583,9 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.encoding" = "Düzenlenen görüntü kaydedilemedi.";
 "photoLibrary.sortOrder" = "Fotoğraflar sırası";
 "photoLibrary.reverseOrder" = "Sıralamayı tersine çevir";
+
+"photoLibrary.batch.all" = "“%1$@” içindeki %2$d fotoğrafın tümü";
+"photoLibrary.batch.copyNames" = "Seçili %d dosya adını kopyala";
+"photoLibrary.batch.collision" = "Aynı adlı dosyalar numaralandırılır.";
+"photoLibrary.batch.result" = "%2$d öğeden %1$d tanesi tamamlandı · %3$d başarısız";
+"photoLibrary.batch.overLimit" = "%d öğe boyut sınırını aşıyor";

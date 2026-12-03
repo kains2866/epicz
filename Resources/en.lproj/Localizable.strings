@@ -1595,3 +1595,9 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+
+"photoLibrary.batch.all" = "All %2$d photos in “%1$@”";
+"photoLibrary.batch.copyNames" = "Copy %d Selected File Names";
+"photoLibrary.batch.collision" = "Files with matching names are numbered.";
+"photoLibrary.batch.result" = "Completed %1$d of %2$d · Failed %3$d";
+"photoLibrary.batch.overLimit" = "%d over the size limit";

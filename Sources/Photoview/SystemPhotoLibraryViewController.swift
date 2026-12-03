@@ -19,10 +19,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var exportDirectory: URL?
     private(set) var photoExport: LibraryPhotoExport?
     private var exportMessage: String?
+    private(set) var batch: LibrarySelectionBatch?
+    private var batchMessage: String?
+    private var batchRunning = false
     private var shareGeneration = 0
     private var shareBusy = false
     private var cancelShare: (() -> Void)?
-    var presentShare: (URL, NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
+    var presentShare: ([URL], NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
     private let editButton = NSButton()
     private var editor: SystemPhotoLibraryEditView?
@@ -43,6 +46,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var assets: LibraryAssets?
     private var selected: LibraryImageItem?
     private var selection = LibraryFilmstripSelection()
+    private var scopeGeneration = 0
     private(set) var filmstripMenuTarget: LibraryMenuTarget? {
         didSet { clipboard.invalidate(oldValue) }
     }
@@ -186,6 +190,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self else { return }
             self.filmstripMenuTarget = nil
             self.validatingCopySelection = true
+            // The picker has already received URLs. Close it before the new access scope is known.
+            // Its delegate keeps files alive for a service which has already taken ownership.
+            if self.batch?.validatingHandoff == true { self.batch?.stop() }
+            if self.shareBusy { self.cancelSharing() }
             self.clipboard.cancel()
             self.reload()
         }
@@ -201,6 +209,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         clipboard.cancel()
+        cancelBatch()
         cancelExport()
         cancelSharing()
     }
@@ -263,6 +272,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
             guard let self else { return }
+            if let batch = self.batch { batch.stop(); return }
             if self.photoExport != nil { self.cancelExport(); return }
             if self.selection.members.count > 1 { self.select(self.index) }
             else if self.showsInfo { self.toggleInfoPanel(nil) }
@@ -323,7 +333,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         // PhotoKit can narrow the accessible set without changing the mapped permission.
-        if photoExport != nil && pause == nil {
+        if (photoExport != nil || batch != nil) && pause == nil {
             // Keep the selected version and sheet while the refreshed snapshot is checked by select(_:refresh:).
             reload()
             return
@@ -383,8 +393,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && view.window != nil
         case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
              #selector(showExportPresets(_:)), #selector(addBorder(_:)):
-            return available && selected != nil && photoExport == nil
-        case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
+            return canStartBatch(menuItem) && photoExport == nil
+        case #selector(shareCurrent(_:)): return canStartBatch(menuItem) && !shareBusy
+        case #selector(copySelectedNames(_:)): return canStartBatch(menuItem) && copyItem != nil
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(menuItem.action, sender: menuItem)
         case #selector(closePhotosOrWindow(_:)):
@@ -507,6 +518,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func syncSelection() {
+        refreshCommandMenu()
         strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
     }
 
@@ -522,7 +534,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         index = next
         if !sameVersion {
             resetToolRequests()
-            canvas.menu = copyMenu(for: item)
+            if !selectionChanged { refreshCommandMenu() }
             if showsInfo && editor == nil { fetchDetails(item) }
         }
         updateToolButtons()
@@ -612,6 +624,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func statusAction(_ sender: Any?) {
         guard editor == nil else { return }
+        if let batch { batch.stop(); return }
         if photoExport != nil { cancelExport(); return }
         switch status {
         case .cloud: requestImage(network: true)
@@ -642,6 +655,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             text = L10n.t("photoLibrary.failure", "无法载入此照片。")
             action = L10n.t("photoLibrary.retry", "重试")
         }
+        if let batchMessage {
+            message.stringValue = batchMessage
+            button.title = L10n.t("alert.cancel", "取消")
+            button.isHidden = !batchRunning
+            notice.isHidden = false
+            return
+        }
         if photoExport != nil || exportMessage != nil {
             message.stringValue = exportMessage ?? L10n.t("msg.exporting", "导出中…")
             button.title = L10n.t("alert.cancel", "取消")
@@ -671,7 +691,7 @@ extension SystemPhotoLibraryViewController {
         tools.info.isEnabled = available && selected != nil
         tools.info.state = showsInfo ? .on : .off
         tools.info.contentTintColor = showsInfo ? .controlAccentColor : nil
-        tools.share.isEnabled = available && selected != nil && !shareBusy
+        tools.share.isEnabled = available && selected != nil && !shareBusy && batch == nil && photoExport == nil
         tools.pin.isEnabled = available && view.window != nil
         let pinned = view.window?.level == .floating
         tools.pin.state = pinned ? .on : .off
@@ -805,6 +825,7 @@ extension SystemPhotoLibraryViewController {
 
     private func resetToolRequests() {
         canvas.menu = nil
+        cancelBatch()
         clipboard.reset()
         cancelExport()
         clearDetails()
@@ -821,7 +842,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func shareCurrent(_ sender: Any?) {
-        guard editor == nil, hasAccess(), let item = selected, !shareBusy, view.window != nil else { return }
+        guard canStartBatch(sender), let item = displayedAsset, view.window != nil else { return }
+        if beginBatch(.share, sender: sender) { return }
         shareBusy = true
         updateToolButtons()
         shareGeneration += 1
@@ -839,7 +861,7 @@ extension SystemPhotoLibraryViewController {
             switch result {
             case let .success(url):
                 deliveredURL = url
-                let dismiss = self.presentShare(url, self.tools.share) { [weak self] in
+                let dismiss = self.presentShare([url], self.tools.share) { [weak self] in
                     Self.removeShareDirectory(for: url)
                     guard let self, self.shareGeneration == presentation else { return }
                     self.finishShare()
@@ -871,6 +893,114 @@ extension SystemPhotoLibraryViewController {
 }
 
 extension SystemPhotoLibraryViewController {
+    private func refreshCommandMenu() {
+        scopeGeneration += 1
+        if let selected { canvas.menu = copyMenu(for: selected) }
+    }
+
+    func batchScope(target: LibraryMenuTarget? = nil) -> LibraryBatchScope? {
+        guard let assets, !selection.members.isEmpty else { return nil }
+        return LibraryBatchScope(assets: assets, members: selection.members, generation: scopeGeneration, target: target,
+                                 title: albums.titleOfSelectedItem ?? L10n.t("photoLibrary.allPhotos", "所有照片"))
+    }
+
+    private func canStartBatch(_ sender: Any?) -> Bool {
+        displayedAsset != nil && batch == nil && photoExport == nil && !shareBusy && validCommandScope(sender)
+    }
+
+    private func validCommandScope(_ sender: Any?) -> Bool {
+        guard let scope = (sender as? NSMenuItem)?.representedObject as? LibraryBatchScope else { return true }
+        return scope.generation == scopeGeneration && (scope.target == nil || scope.target === filmstripMenuTarget)
+    }
+
+    private func cancelBatch() {
+        let previous = batch
+        batch = nil
+        batchMessage = nil
+        batchRunning = false
+        previous?.stop()
+    }
+
+    @objc func copySelectedNames(_ sender: Any?) {
+        guard copyItem != nil else { return }
+        _ = beginBatch(.names, sender: sender)
+    }
+
+    /// Single-photo commands retain their native flows. Only explicit multi-selection enters this branch.
+    func beginBatch(_ action: LibraryBatchAction, sender: Any?) -> Bool {
+        guard validCommandScope(sender) else { return true }
+        if case .names = action, batch?.copyingNames == true {
+            cancelBatch()
+            updateToolButtons()
+            show(status)
+        }
+        guard selection.members.count > 1 else { return false }
+        guard canStartBatch(sender) else { return true }
+        guard let window = view.window, window.attachedSheet == nil,
+              let scope = (sender as? NSMenuItem)?.representedObject as? LibraryBatchScope ?? batchScope() else { return true }
+        let currentAlbum = albumID
+        let operation = LibrarySelectionBatch()
+        batch = operation
+        batchMessage = nil
+        exportMessage = nil
+        updateToolButtons()
+        let board = clipboard.pasteboard, change = board.changeCount
+        if case .names = action { clipboard.cancel() }
+        operation.confirm(action, scope: scope, directory: exportDirectory, window: window) { [weak self] choice in
+            guard let self, self.batch === operation else { return }
+            guard let choice, !operation.flag.isSet, self.selectionAvailable, self.albumID == currentAlbum,
+                  let items = scope.items, scope.generation == self.scopeGeneration || self.batchScope()?.items == items else {
+                self.cancelBatch(); self.updateToolButtons(); self.show(self.status); return
+            }
+            self.batchRunning = true
+            let copyToken: Int?
+            if case .names = choice { copyToken = self.clipboard.trackBatch(operation) } else { copyToken = nil }
+            Task { @MainActor [self] in
+                let result = await operation.run(choice, items: items, provider: self.details) { index in
+                    self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
+                    self.show(self.status)
+                }
+                let copyOwnsBoard = copyToken.map(self.clipboard.finishBatch) ?? false
+                guard self.batch === operation else { return }
+                self.batch = nil
+                self.batchRunning = false
+                let stopped = operation.flag.isSet
+                var summary = L10n.f("photoLibrary.batch.result", "已完成 %1$d / %2$d，失败 %3$d", result.completed, items.count, result.failed)
+                if stopped { summary += " · " + L10n.t("bc.sum.cancelled", "已取消，后面的没有处理") }
+                if result.directoryChanged { summary += " · " + L10n.t("bc.sum.outputDirectoryChanged", "输出文件夹发生变化，无法核实输出位置。") }
+                if result.overLimit > 0 { summary += " · " + L10n.f("photoLibrary.batch.overLimit", "%d 张超过大小限制", result.overLimit) }
+                self.batchMessage = summary
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    guard let self, self.batch == nil, self.batchMessage == summary else { return }
+                    self.batchMessage = nil
+                    self.show(self.status)
+                }
+                self.show(self.status)
+                self.updateToolButtons()
+                guard !stopped, self.hasAccess(), self.view.window === window else { return }
+                switch choice {
+                case .names:
+                    guard copyOwnsBoard, self.copyItem != nil, board.changeCount == change, !result.names.isEmpty else { return }
+                    board.clearContents()
+                    board.setString(result.names.map(\.1).joined(separator: "\n"), forType: .string)
+                case .share(let files):
+                    guard !result.files.isEmpty else { return }
+                    self.shareBusy = true
+                    self.updateToolButtons()
+                    let generation = self.shareGeneration
+                    let dismiss = self.presentShare(result.files.map(\.1), self.tools.share) { [weak self, files] in
+                        withExtendedLifetime(files) {}
+                        guard let self, self.shareGeneration == generation else { return }
+                        self.finishShare()
+                    }
+                    if self.shareGeneration == generation { self.cancelShare = dismiss } else { dismiss() }
+                case .export: break
+                }
+            }
+        }
+        return true
+    }
+
     private func cancelExport() {
         let previous = photoExport
         photoExport = nil
@@ -879,9 +1009,11 @@ extension SystemPhotoLibraryViewController {
         show(status)
     }
 
-    func beginExport(_ mode: SinglePhotoExportPanel.Mode) {
-        guard editor == nil, hasAccess(), let item = selected, photoExport == nil,
+    func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any? = nil) {
+        guard canStartBatch(sender), let item = displayedAsset,
               let window = view.window, window.attachedSheet == nil else { return }
+        if beginBatch(.export(mode), sender: sender) { return }
+        batchMessage = nil
         let operation = LibraryPhotoExport()
         photoExport = operation
         exportMessage = nil

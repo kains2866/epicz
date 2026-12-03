@@ -1583,3 +1583,9 @@ Return  현재 이미지 이름 변경
 "photoLibrary.edit.encoding" = "편집한 이미지를 저장할 수 없습니다.";
 "photoLibrary.sortOrder" = "사진 앱 순서";
 "photoLibrary.reverseOrder" = "순서 뒤집기";
+
+"photoLibrary.batch.all" = "“%1$@”의 사진 %2$d장 전체";
+"photoLibrary.batch.copyNames" = "선택한 파일 이름 %d개 복사";
+"photoLibrary.batch.collision" = "같은 이름의 파일에는 번호가 붙습니다.";
+"photoLibrary.batch.result" = "%2$d개 중 %1$d개 완료 · %3$d개 실패";
+"photoLibrary.batch.overLimit" = "%d개가 크기 제한을 초과함";

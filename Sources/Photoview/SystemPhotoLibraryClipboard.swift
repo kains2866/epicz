@@ -65,6 +65,18 @@ final class LibraryPhotoClipboard: NSObject {
         cancel?()
     }
 
+    func trackBatch(_ batch: LibrarySelectionBatch) -> Int {
+        cancel()
+        cancelRequest = { [weak batch] in batch?.stop() }
+        return generation
+    }
+
+    func finishBatch(_ token: Int) -> Bool {
+        guard generation == token else { return false }
+        cancelRequest = nil
+        return true
+    }
+
     /// Metadata and OCR can complete after a later Copy (including one in another app).
     func copyValue<T>(target: LibraryMenuTarget?, whileCurrent: @escaping () -> Bool,
                       request: (@escaping (T?) -> Void) -> (() -> Void)?,
@@ -86,7 +98,22 @@ final class LibraryPhotoClipboard: NSObject {
 
 extension SystemPhotoLibraryViewController {
     func copyMenu(for item: LibraryImageItem, target: LibraryMenuTarget? = nil) -> NSMenu {
-        let menu = exportMenu()
+        let menu = NSMenu()
+        if let scope = batchScope(target: target) {
+            for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
+                                    (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:))),
+                                    (L10n.t("menu.share", "分享…"), #selector(shareCurrent(_:)))] {
+                let command = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                command.target = self
+                command.representedObject = scope
+            }
+            if scope.members.count > 1 {
+                let title = L10n.f("photoLibrary.batch.copyNames", "复制选中的 %d 个文件名", scope.members.count)
+                let command = menu.addItem(withTitle: title, action: #selector(copySelectedNames(_:)), keyEquivalent: "")
+                command.target = self
+                command.representedObject = scope
+            }
+        }
         func add(_ key: String, _ title: String, _ action: Selector) {
             let command = menu.addItem(withTitle: L10n.t(key, title), action: action, keyEquivalent: "")
             command.target = self
@@ -162,6 +189,7 @@ extension SystemPhotoLibraryViewController {
 
     @objc func copyFileNames(_ sender: Any?) {
         guard let item = copyTarget(sender) else { return }
+        if (sender as? NSMenuItem)?.representedObject == nil, beginBatch(.names, sender: sender) { return }
         copyValue(for: item, sender: sender, request: { finish in
             details.details(item: item) { finish($0?.filename) }
         }, write: Self.writeText)

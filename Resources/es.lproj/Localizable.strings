@@ -1583,3 +1583,9 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.edit.encoding" = "No se ha podido guardar la imagen editada.";
 "photoLibrary.sortOrder" = "Orden de Fotos";
 "photoLibrary.reverseOrder" = "Invertir orden";
+
+"photoLibrary.batch.all" = "Las %2$d fotos de «%1$@»";
+"photoLibrary.batch.copyNames" = "Copiar %d nombres de archivo seleccionados";
+"photoLibrary.batch.collision" = "Los archivos con el mismo nombre se numeran.";
+"photoLibrary.batch.result" = "%1$d de %2$d completados · %3$d fallidos";
+"photoLibrary.batch.overLimit" = "%d superan el límite de tamaño";

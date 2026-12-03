@@ -1583,3 +1583,9 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";
 "photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
 "photoLibrary.reverseOrder" = "Обратный порядок";
+
+"photoLibrary.batch.all" = "Все фото в «%1$@» (%2$d)";
+"photoLibrary.batch.copyNames" = "Скопировать имена выбранных файлов (%d)";
+"photoLibrary.batch.collision" = "К именам совпадающих файлов добавляются номера.";
+"photoLibrary.batch.result" = "Готово %1$d из %2$d · Ошибок %3$d";
+"photoLibrary.batch.overLimit" = "Превышен размер у %d файлов";
