@@ -200,17 +200,24 @@ private struct DetailsTests {
         for needle in ["Harbor sunrise", "sea, dawn", "Morning harbor"] {
             precondition(describedLines.contains(where: { $0.contains(needle) }), "details text shows \(needle)")
         }
+        // Automatic caption translation only considers real title and caption text.
+        precondition(LibraryDetailsText.translatableTexts(for: described!) == ["Morning harbor", "Harbor sunrise"],
+                     "translation covers the IPTC title and caption")
         fake.localReply = (describedData(caption: nil), UTType.jpeg.identifier, .up, nil)
         let boiler = await details()
         precondition(boiler?.caption == "OLYMPUS DIGITAL CAMERA" && boiler?.captionIsBoilerplate == true,
                      "camera placeholder captions are marked as boilerplate")
         precondition(!LibraryDetailsText.lines(for: boiler!).contains(where: { $0.contains("OLYMPUS") }),
                      "camera placeholder captions stay out of the details label")
+        precondition(LibraryDetailsText.translatableTexts(for: boiler!) == ["Morning harbor"],
+                     "placeholder captions are never sent to translation")
         fake.localReply = nil
         let withoutData = await details()
         precondition(withoutData?.camera == nil && withoutData?.caption == nil && withoutData?.keywords == nil,
                      "no local data means no image metadata and no download")
         precondition(fake.requests == 0, "image metadata never downloads")
+        precondition(LibraryDetailsText.translatableTexts(for: withoutData!).isEmpty,
+                     "photos without text offer nothing to translate")
 
         func checkFilename(_ names: [(PHAssetResourceType, String?)], _ expected: String) async throws {
             fake.names = names

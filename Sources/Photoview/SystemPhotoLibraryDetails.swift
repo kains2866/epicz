@@ -83,6 +83,14 @@ enum LibraryDetailsText {
         }
         return lines
     }
+
+    /// The texts automatic caption translation may send to the system: real title and caption only.
+    static func translatableTexts(for details: LibraryPhotoDetails) -> [String] {
+        var texts: [String] = []
+        if let title = details.title, !title.isEmpty { texts.append(title) }
+        if let caption = details.caption, !details.captionIsBoilerplate, !caption.isEmpty { texts.append(caption) }
+        return texts
+    }
 }
 
 @MainActor

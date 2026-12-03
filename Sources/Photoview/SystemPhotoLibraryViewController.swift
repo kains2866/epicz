@@ -16,6 +16,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var showsInfo = false
     private var detailsGeneration = 0
     private var cancelDetails: (() -> Void)?
+    private var translationJob: CaptionTranslation.Job?
+    private var translationKey: CaptionTranslation.Key?
     var exportDirectory: URL?
     private(set) var photoExport: LibraryPhotoExport?
     private var exportMessage: String?
@@ -794,6 +796,9 @@ extension SystemPhotoLibraryViewController {
 
     private func clearDetails() {
         detailsGeneration += 1
+        translationJob?.cancel()
+        translationJob = nil
+        translationKey = nil
         let cancel = cancelDetails
         cancelDetails = nil
         cancel?()
@@ -816,8 +821,39 @@ extension SystemPhotoLibraryViewController {
                 return
             }
             self.detailsLabel.stringValue = LibraryDetailsText.lines(for: details).joined(separator: "\n")
+            self.translateDetailsCaptionIfEnabled(details)
         }
         if detailsGeneration == generation { cancelDetails = cancel }
+    }
+
+    /// Automatic translation follows the folder panel setting and never prompts for language
+    /// downloads: only installed languages translate, everything else stays on the original text.
+    private func translateDetailsCaptionIfEnabled(_ details: LibraryPhotoDetails) {
+        guard CaptionTranslation.isAvailable, CaptionTranslation.autoTranslate else { return }
+        let texts = LibraryDetailsText.translatableTexts(for: details)
+        guard !texts.isEmpty else { return }
+        let key = CaptionTranslation.Key(texts: texts, target: CaptionTranslation.targetLanguage)
+        translationKey = key
+        if let translated = CaptionTranslation.cached(key) { appendDetailsTranslation(translated); return }
+        guard let source = CaptionTranslation.detectLanguage(texts),
+              !CaptionTranslation.sameLanguage(source, key.target) else { return }
+        let generation = detailsGeneration
+        CaptionTranslation.readiness(from: source, to: key.target) { [weak self] readiness in
+            guard let self, self.detailsGeneration == generation, self.showsInfo, self.editor == nil else { return }
+            guard readiness == .installed, self.translationKey == key else { return }
+            self.translationJob = CaptionTranslation.translate(key, from: source, installed: true, delay: 0.2,
+                                                               anchor: self.detailsLabel) { [weak self] outcome in
+                guard let self, self.detailsGeneration == generation, self.translationKey == key else { return }
+                self.translationJob = nil
+                if case .success(let translated) = outcome { self.appendDetailsTranslation(translated) }
+            }
+        }
+    }
+
+    private func appendDetailsTranslation(_ translated: [String]) {
+        let body = translated.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        detailsLabel.stringValue += "\n" + L10n.t("info.translationLabel", "译文") + "  " + body
     }
 
     var copyItem: LibraryImageItem? {
