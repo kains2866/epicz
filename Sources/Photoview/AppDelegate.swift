@@ -101,7 +101,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let host = SystemPhotoLibraryHostSelfTest.run()
                 let viewer = SystemPhotoLibrarySelfTest.run()
                 let rotation = SystemPhotoLibraryRotationSelfTest.run()
-                exit(max(host, viewer, rotation))
+                Task { @MainActor in
+                    let translation = await SystemPhotoLibraryToolsSelfTest.runHostedTranslationCancellation()
+                    exit(max(host, viewer, rotation, translation))
+                }
             }
             return
         }

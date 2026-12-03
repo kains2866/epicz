@@ -107,7 +107,7 @@ extension SystemPhotoLibraryViewController {
     @objc func copyFileNames(_ sender: Any?) {
         guard canCopy(#selector(copyFileNames(_:)), sender: sender), let item = copyItem else { return }
         clipboard.copyText(whileCurrent: { [weak self] in self?.copyItem == item }) { finish in
-            details.details(item: item) { finish($0?.filename) }
+            details.filename(item: item, completion: finish)
         }
     }
 

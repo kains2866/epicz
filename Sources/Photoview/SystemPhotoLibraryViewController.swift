@@ -10,14 +10,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let details: LibraryDetailsProviding
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas)
     private lazy var tools = SystemPhotoLibraryToolsView(target: self)
-    private let detailsLabel = NSTextField(wrappingLabelWithString: "")
+    private var detailsPanel: InfoPanelView?
     private var sort = LibrarySortOrder()
     private let nameSortProgress = NSProgressIndicator()
     private var showsInfo = false
+    private var suspendsDetails = false
     private var detailsGeneration = 0
     private var cancelDetails: (() -> Void)?
-    private var translationJob: CaptionTranslation.Job?
-    private var translationKey: CaptionTranslation.Key?
     private var focusGeneration = 0
     private var cancelFocusFile: (() -> Void)?
     private var focusFile: URL?
@@ -46,6 +45,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let message = NSTextField(wrappingLabelWithString: "")
     private let button = NSButton()
     private let notice = NSStackView()
+    private var centeredNotice: NSLayoutConstraint!
+    private var noticeBesideDetails: [NSLayoutConstraint] = []
     private lazy var thumbnails = SystemPhotoLibraryFilmstrip(strip: strip, source: source)
     private var stripHeight: NSLayoutConstraint!
 
@@ -134,18 +135,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         notice.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
         notice.addArrangedSubview(message)
         notice.addArrangedSubview(button)
-        detailsLabel.identifier = NSUserInterfaceItemIdentifier("photoLibrary.details")
-        detailsLabel.textColor = .white
-        detailsLabel.drawsBackground = true
-        detailsLabel.backgroundColor = NSColor.black.withAlphaComponent(0.82)
-        detailsLabel.lineBreakMode = .byTruncatingTail
-        detailsLabel.isHidden = true
         albums.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, detailsLabel, notice] as [NSView] {
+        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
+        centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
         NSLayoutConstraint.activate([
             albums.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             albums.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
@@ -154,9 +150,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             position.trailingAnchor.constraint(equalTo: tools.leadingAnchor, constant: -8),
             tools.trailingAnchor.constraint(equalTo: editButton.leadingAnchor, constant: -8),
             tools.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            detailsLabel.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 8),
-            detailsLabel.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 8),
-            detailsLabel.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
             editButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             editButton.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6),
@@ -169,7 +162,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             stripHeight,
-            notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            centeredNotice,
             notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
             notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
         ])
@@ -191,12 +184,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        suspendsDetails = false
+        if showsInfo, !validatingSelection, detailsPanel?.isHidden != false, let selected { fetchDetails(selected) }
         updateToolButtons()
         focusCanvas()
     }
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        suspendsDetails = true
+        clearDetails()
         cancelExport()
         clipboard.cancel()
         cancelSharing()
@@ -398,6 +395,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func revalidateSelection() {
         validatingSelection = true
         clipboard.cancel()
+        clearDetails()
         reload()
     }
 
@@ -544,7 +542,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
-            defer { self.validatingSelection = false }
+            defer {
+                let needsDetails = self.validatingSelection && self.showsInfo && self.editor == nil
+                self.validatingSelection = false
+                if needsDetails, let selected = self.selected { self.fetchDetails(selected) }
+            }
             if let draft = self.editor {
                 let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
                 if !draft.canContinue(with: current) { self.dismissEdit() }
@@ -579,7 +581,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !sameVersion {
             resetToolRequests()
             canvas.menu = contextMenu(for: item)
-            if showsInfo && editor == nil { fetchDetails(item) }
+            if showsInfo && editor == nil && !validatingSelection { fetchDetails(item) }
         }
         updateToolButtons()
         if !sameVersion { canvas.set(image: nil, resetToFit: true, isNew: false) }
@@ -845,70 +847,85 @@ extension SystemPhotoLibraryViewController {
         guard editor == nil, hasAccess(), let selected else { return }
         showsInfo.toggle()
         clearDetails()
-        if showsInfo { fetchDetails(selected) }
+        if showsInfo && !validatingSelection { fetchDetails(selected) }
         updateToolButtons()
     }
 
     private func clearDetails() {
         detailsGeneration += 1
-        translationJob?.cancel()
-        translationJob = nil
-        translationKey = nil
         let cancel = cancelDetails
         cancelDetails = nil
         cancel?()
-        detailsLabel.isHidden = true
-        detailsLabel.stringValue = ""
+        if let panel = detailsPanel {
+            panel.isHidden = true
+            NSLayoutConstraint.deactivate(noticeBesideDetails)
+            centeredNotice.isActive = true
+            panel.clear(isVideo: false)
+            panel.emptyMessage = nil
+        }
+    }
+
+    private func makeDetailsPanel() -> InfoPanelView {
+        let panel = InfoPanelView(frame: .zero)
+        panel.identifier = NSUserInterfaceItemIdentifier("photoLibrary.details")
+        panel.onReleaseFocus = { [weak self] in self?.focusCanvas() }
+        browser.addSubview(panel, positioned: .below, relativeTo: notice)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 8),
+            panel.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -8),
+            panel.bottomAnchor.constraint(lessThanOrEqualTo: canvas.bottomAnchor, constant: -8),
+        ])
+        let visibleCanvas = NSLayoutGuide()
+        browser.addLayoutGuide(visibleCanvas)
+        NSLayoutConstraint.activate([
+            visibleCanvas.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 8),
+            visibleCanvas.trailingAnchor.constraint(equalTo: panel.leadingAnchor, constant: -8),
+            visibleCanvas.topAnchor.constraint(equalTo: canvas.topAnchor),
+            visibleCanvas.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+        ])
+        noticeBesideDetails = [notice.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
+                               notice.widthAnchor.constraint(lessThanOrEqualTo: visibleCanvas.widthAnchor)]
+        detailsPanel = panel
+        return panel
     }
 
     private func fetchDetails(_ item: LibraryImageItem) {
+        guard !suspendsDetails, hasAccess() else { return }
         detailsGeneration += 1
         let generation = detailsGeneration
-        detailsLabel.stringValue = L10n.t("photoLibrary.loading", "正在载入…")
-        detailsLabel.isHidden = false
-        let cancel = details.details(item: item) { [weak self] details in
-            guard let self, self.detailsGeneration == generation, self.showsInfo,
+        let panel = detailsPanel ?? makeDetailsPanel()
+        panel.emptyMessage = L10n.t("photoLibrary.loading", "正在载入…")
+        centeredNotice.isActive = false
+        NSLayoutConstraint.activate(noticeBesideDetails)
+        panel.isHidden = false
+        let cancel = details.details(item: item) { [weak self, weak panel] details in
+            guard let self, let panel, self.detailsGeneration == generation, self.showsInfo,
                   self.selected == item, self.editor == nil, self.hasAccess() else { return }
             self.detailsGeneration += 1
             self.cancelDetails = nil
             guard let details else {
-                self.detailsLabel.stringValue = L10n.t("photoLibrary.failure", "无法载入此照片。")
+                panel.emptyMessage = L10n.t("photoLibrary.failure", "无法载入此照片。")
                 return
             }
-            self.detailsLabel.stringValue = LibraryDetailsText.lines(for: details).joined(separator: "\n")
-            self.translateDetailsCaptionIfEnabled(details)
+            panel.showLibraryInfo(Self.photoInfo(for: details))
         }
         if detailsGeneration == generation { cancelDetails = cancel }
     }
 
-    /// Automatic translation follows the folder panel setting and never prompts for language
-    /// downloads: only installed languages translate, everything else stays on the original text.
-    private func translateDetailsCaptionIfEnabled(_ details: LibraryPhotoDetails) {
-        guard CaptionTranslation.isAvailable, CaptionTranslation.autoTranslate else { return }
-        let texts = LibraryDetailsText.translatableTexts(for: details)
-        guard !texts.isEmpty else { return }
-        let key = CaptionTranslation.Key(texts: texts, target: CaptionTranslation.targetLanguage)
-        translationKey = key
-        if let translated = CaptionTranslation.cached(key) { appendDetailsTranslation(translated); return }
-        guard let source = CaptionTranslation.detectLanguage(texts),
-              !CaptionTranslation.sameLanguage(source, key.target) else { return }
-        let generation = detailsGeneration
-        CaptionTranslation.readiness(from: source, to: key.target) { [weak self] readiness in
-            guard let self, self.detailsGeneration == generation, self.showsInfo, self.editor == nil else { return }
-            guard readiness == .installed, self.translationKey == key else { return }
-            self.translationJob = CaptionTranslation.translate(key, from: source, installed: true, delay: 0.2,
-                                                               anchor: self.detailsLabel) { [weak self] outcome in
-                guard let self, self.detailsGeneration == generation, self.translationKey == key else { return }
-                self.translationJob = nil
-                if case .success(let translated) = outcome { self.appendDetailsTranslation(translated) }
-            }
+    private static func photoInfo(for details: LibraryPhotoDetails) -> PhotoInfo {
+        var info = PhotoInfo()
+        info.title = details.title
+        info.caption = details.caption
+        info.captionIsBoilerplate = details.captionIsBoilerplate
+        info.isFlat = true
+        info.common = LibraryDetailsText.rows(for: details).map { ExifEntry(label: $0.label, value: $0.value) }
+        if let location = details.location {
+            let lat = location.latitude, lon = location.longitude
+            let value = String(format: "%.4f° %@, %.4f° %@", abs(lat), lat >= 0 ? "N" : "S", abs(lon), lon >= 0 ? "E" : "W")
+            info.common.append(ExifEntry(label: L10n.t("exif.location", "拍摄地点"), value: value,
+                                         link: ChinaCoordinate.mapsURL(latitude: lat, longitude: lon), coordinate: (lat, lon)))
         }
-    }
-
-    private func appendDetailsTranslation(_ translated: [String]) {
-        let body = translated.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return }
-        detailsLabel.stringValue += "\n" + L10n.t("info.translationLabel", "译文") + "  " + body
+        return info
     }
 
     var copyItem: LibraryImageItem? {

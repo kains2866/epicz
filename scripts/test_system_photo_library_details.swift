@@ -1,16 +1,28 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/SystemPhotoLibrary{Source,Details}.swift scripts/test_system_photo_library_details.swift -o /tmp/epicz-details-test && /tmp/epicz-details-test
+// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,CaptionBoilerplate,SystemPhotoLibrarySource,SystemPhotoLibraryDetails}.swift scripts/test_system_photo_library_details.swift -o /tmp/epicz-details-test && /tmp/epicz-details-test
 import AppKit
 import CoreLocation
 import ImageIO
 @preconcurrency import Photos
 import UniformTypeIdentifiers
 
+#if compiler(>=6.4)
+@available(macOS 27, *)
+private final class AssetMetadata: PHAssetExtendedMetadata, @unchecked Sendable {
+    private let text: String?
+    init(_ text: String?) { self.text = text; super.init() }
+    override var caption: String? { text }
+}
+#endif
+
 private final class Asset: PHAsset, @unchecked Sendable {
+    var systemCaption: String?
+    #if compiler(>=6.4)
+    @available(macOS 27, *)
+    override var extendedMetadata: PHAssetExtendedMetadata { AssetMetadata(systemCaption) }
+    #endif
     var hiddenInLibrary = false
     var revision: Date?
-    var added: Date?
-    var size: Int?
     var edited = false
     override var localIdentifier: String { "synthetic" }
     override var isHidden: Bool { hiddenInLibrary }
@@ -35,6 +47,9 @@ private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
     var bytes: Int?
     @MainActor var localReply: (Data?, String?, CGImagePropertyOrientation, [AnyHashable: Any]?)?
     @MainActor var localRequests = 0
+    @MainActor var holdLocalReply = false
+    @MainActor var pendingLocalReply: DetailsImageHandler?
+    @MainActor var cancelledLocalRequests: [PHImageRequestID] = []
     func fetch(_ id: String) -> PHAsset? {
         precondition(!Thread.isMainThread)
         onFetch?()
@@ -58,12 +73,20 @@ private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
             requests += 1
         } else {
             localRequests += 1
-            let reply = localReply
-            result(reply?.0, reply?.1, reply?.2 ?? .up, reply?.3)
+            if holdLocalReply {
+                pendingLocalReply = result
+            } else {
+                let reply = localReply
+                result(reply?.0, reply?.1, reply?.2 ?? .up, reply?.3)
+            }
+            return 22
         }
         return 11
     }
-    @MainActor func cancel(_ id: PHImageRequestID) { cancelled.append(id) }
+    @MainActor func cancel(_ id: PHImageRequestID) {
+        if id == 22 { cancelledLocalRequests.append(id) }
+        else { cancelled.append(id) }
+    }
 }
 
 private func photoData(type: UTType, orientation: UInt32) -> Data {
@@ -150,6 +173,11 @@ private struct DetailsTests {
             if case .success = result { fatalError("unexpected shared file") }
         }
 
+        let nameOnly: String? = await withCheckedContinuation { done in
+            _ = provider.filename(item: item) { done.resume(returning: $0) }
+        }
+        precondition(nameOnly == "camera.heic" && fake.localRequests == 0 && fake.requests == 0,
+                     "filename lookup works with the details panel closed and reads no rendition")
         let metadata = await details()
         precondition(metadata?.filename == "camera.heic", "expected original photo resource filename")
         precondition(metadata?.pixelSize == item.pixelSize && metadata?.captureDate == fake.asset.creationDate)
@@ -172,18 +200,17 @@ private struct DetailsTests {
         precondition(abs((enriched?.location?.latitude ?? 0) - 12.3) < 0.001
                          && abs((enriched?.location?.longitude ?? 0) - 45.6) < 0.001, "asset location is surfaced")
         precondition(fake.requests == 0, "asset fields never download")
-        let enrichedLines = LibraryDetailsText.lines(for: enriched!)
-        precondition(enrichedLines.contains(where: { $0.contains(L10n.t("sort.added", "添加时间")) }),
-                     "the addition date line is labeled separately from capture and modification")
-        precondition(enrichedLines.contains(where: { $0.contains(L10n.t("exif.originalSize", "原图大小")) }),
-                     "the resource size line says which resource it describes")
-        precondition(enrichedLines.contains(where: { $0.contains(L10n.t("exif.location", "位置")) }), "location shown")
+        let enrichedLabels = LibraryDetailsText.rows(for: enriched!).map(\.label)
+        precondition(enrichedLabels.contains(L10n.t("sort.added", "添加时间")),
+                     "the addition date row is labeled separately from capture and modification")
+        precondition(enrichedLabels.contains(L10n.t("exif.originalSize", "原图大小")),
+                     "the resource size row says which resource it describes")
         fake.additionDate = nil
         fake.bytes = nil
         let stripped = await details()
         precondition(stripped?.addedDate == nil && stripped?.resourceSize == nil,
                      "fields the running system cannot provide stay empty")
-        precondition(!LibraryDetailsText.lines(for: stripped!).contains(where: { $0.contains(L10n.t("sort.added", "添加时间")) }),
+        precondition(!LibraryDetailsText.rows(for: stripped!).map(\.label).contains(L10n.t("sort.added", "添加时间")),
                      "older systems omit the addition date line entirely")
 
         // EXIF and IPTC are read only from locally available data; nothing downloads.
@@ -198,28 +225,54 @@ private struct DetailsTests {
         precondition(described?.title == "Morning harbor", "IPTC headline becomes the title")
         precondition(described?.caption == "Harbor sunrise" && described?.captionIsBoilerplate == false, "IPTC caption shown")
         precondition(described?.keywords == ["sea", "dawn"], "IPTC keywords shown")
-        let describedLines = LibraryDetailsText.lines(for: described!)
-        for needle in ["Harbor sunrise", "sea, dawn", "Morning harbor"] {
-            precondition(describedLines.contains(where: { $0.contains(needle) }), "details text shows \(needle)")
-        }
-        // Automatic caption translation only considers real title and caption text.
-        precondition(LibraryDetailsText.translatableTexts(for: described!) == ["Morning harbor", "Harbor sunrise"],
-                     "translation covers the IPTC title and caption")
+        precondition(LibraryDetailsText.rows(for: described!).map(\.value).contains("sea, dawn"),
+                     "the keywords row formats the parsed list")
         fake.localReply = (describedData(caption: nil), UTType.jpeg.identifier, .up, nil)
         let boiler = await details()
         precondition(boiler?.caption == "OLYMPUS DIGITAL CAMERA" && boiler?.captionIsBoilerplate == true,
                      "camera placeholder captions are marked as boilerplate")
-        precondition(!LibraryDetailsText.lines(for: boiler!).contains(where: { $0.contains("OLYMPUS") }),
-                     "camera placeholder captions stay out of the details label")
-        precondition(LibraryDetailsText.translatableTexts(for: boiler!) == ["Morning harbor"],
-                     "placeholder captions are never sent to translation")
         fake.localReply = nil
         let withoutData = await details()
         precondition(withoutData?.camera == nil && withoutData?.caption == nil && withoutData?.keywords == nil,
                      "no local data means no image metadata and no download")
         precondition(fake.requests == 0, "image metadata never downloads")
-        precondition(LibraryDetailsText.translatableTexts(for: withoutData!).isEmpty,
-                     "photos without text offer nothing to translate")
+
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            fake.asset.systemCaption = "  Caption edited in Photos  "
+            let cloudCaption = await details()
+            precondition(cloudCaption?.caption == "Caption edited in Photos", "PhotoKit caption is available even without local rendition bytes")
+            fake.localReply = (describedData(caption: "Embedded caption"), UTType.jpeg.identifier, .up, nil)
+            let preferredCaption = await details()
+            precondition(preferredCaption?.caption == "Caption edited in Photos", "PhotoKit caption takes precedence over embedded caption")
+            fake.asset.systemCaption = " \n "
+            let fallbackCaption = await details()
+            precondition(fallbackCaption?.caption == "Embedded caption", "a blank PhotoKit caption falls back to embedded metadata")
+            precondition(fake.requests == 0, "reading a PhotoKit caption does not download rendition data")
+            fake.asset.systemCaption = nil
+            fake.localReply = nil
+        }
+        #endif
+
+        fake.holdLocalReply = true
+        var localResults: [LibraryPhotoDetails?] = []
+        let cancelLocal = provider.details(item: item) { localResults.append($0) }
+        try await wait { fake.pendingLocalReply != nil }
+        cancelLocal()
+        try await wait { !localResults.isEmpty || fake.cancelledLocalRequests == [22] }
+        try await wait { !localResults.isEmpty }
+        precondition(localResults.count == 1 && localResults[0] == nil && fake.cancelledLocalRequests == [22])
+        fake.pendingLocalReply?(photoData(type: .jpeg, orientation: 1), nil, .up, nil)
+        fake.pendingLocalReply = nil
+        _ = provider.details(item: item) { localResults.append($0) }
+        try await wait { fake.pendingLocalReply != nil }
+        fake.asset.revision = Date()
+        fake.pendingLocalReply?(photoData(type: .jpeg, orientation: 1), nil, .up, nil)
+        try await wait { localResults.count == 2 }
+        precondition(localResults[1] == nil, "metadata from an obsolete asset revision is discarded after the local read")
+        fake.asset.revision = nil
+        fake.holdLocalReply = false
+        fake.pendingLocalReply = nil
 
         // Camera focus boxes are staged from local data only, and only while the recorded
         // coordinates still map onto the displayed rendition (unedited assets).
