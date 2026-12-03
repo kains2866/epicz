@@ -109,6 +109,13 @@ private final class FakePhotos: PhotoKitAccess {
     func image(id: String) -> PHAsset? {
         Int(id.dropFirst("asset-".count)).map { Asset($0, revision: assets.revisions[$0] ?? 1) }
     }
+    var batchFetches = 0
+    func images(ids: [String]) -> PHFetchResult<PHAsset> {
+        batchFetches += 1
+        let result = Assets()
+        result.albumOrder = ids.compactMap { Int($0.dropFirst("asset-".count)) }
+        return result
+    }
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
         precondition(!Thread.isMainThread)
@@ -163,7 +170,12 @@ private struct ProviderTests {
             let reads = photos.assets.reads
             let snapshot = load(LibrarySortOrder(reversed: reversed))
             precondition(photos.assets.reads == reads, "library order must stay lazy")
-            check(snapshot, reversed ? albumOrder.reversed() : albumOrder)
+            let expected = reversed ? Array(albumOrder.reversed()) : albumOrder
+            check(snapshot, expected)
+            let before = photos.batchFetches
+            let positions = snapshot.positions(of: ["asset-2", "asset-7", "asset-99"])
+            precondition(positions == [expected.firstIndex(of: 2)!: "asset-2", expected.firstIndex(of: 7)!: "asset-7"])
+            precondition(photos.batchFetches == before + 1, "one batch resolves selection membership in the album")
         }
         for reversed in [false, true] {
             // Assets 7 and 3 share a date. Preserve the order returned by the fetch.

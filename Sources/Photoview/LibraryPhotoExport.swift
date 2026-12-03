@@ -106,6 +106,14 @@ struct LibraryContextTarget {
     let asset: LibraryImageItem
     let action: Selector
     var application: URL?
+    /// Set for a filmstrip right-click: the clicked member, which may differ from the displayed asset.
+    var menuTarget: LibraryMenuTarget?
+
+    /// The library command wrapped by `item`, whether it is routed through the context dispatcher or direct.
+    static func command(_ action: Selector, in item: NSMenuItem) -> Bool {
+        let origin = item.representedObject as? LibraryContextTarget
+        return origin?.action == action || item.action == action
+    }
 }
 
 extension SystemPhotoLibraryViewController {
@@ -115,7 +123,9 @@ extension SystemPhotoLibraryViewController {
     @objc func addBorder(_ sender: Any?) { beginExport(.border, sender: sender) }
     @objc func showExportPresets(_ sender: Any?) { beginExport(.presets, sender: sender) }
 
-    func contextMenu(for asset: LibraryImageItem) -> NSMenu {
+    /// `target` is set for a filmstrip right-click so copy commands resolve the clicked member,
+    /// which may differ from the displayed asset in a multi-selection.
+    func contextMenu(for asset: LibraryImageItem, target: LibraryMenuTarget? = nil) -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
                                 (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:))),
@@ -131,7 +141,6 @@ extension SystemPhotoLibraryViewController {
         applications.asset = asset
         applications.delegate = self
         openWith.submenu = applications
-        addCopyCommands(to: menu)
         for (command, action) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
                                   (.clipping, #selector(toggleClipping(_:))),
                                   (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
@@ -143,6 +152,7 @@ extension SystemPhotoLibraryViewController {
                 item.action = #selector(performLibraryContextCommand(_:))
             }
         }
+        addCopyCommands(to: menu, item: asset, target: target)
         return menu
     }
 }

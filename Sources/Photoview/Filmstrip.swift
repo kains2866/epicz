@@ -181,10 +181,16 @@ final class FilmstripCollectionView: NSCollectionView {
     private var cancelDragPreparation: (() -> Void)?
 
     func invalidatePendingDrag() {
+        cancelPendingClick()
+    }
+
+    /// Clears any deferred multi-select click and any in-flight file-promise drag preparation.
+    func cancelPendingClick() {
         downEvent = nil
         cancelDragPreparation?()
         cancelDragPreparation = nil
         deferredClick = false
+        downIndex = nil
     }
     /// 点在空白处：多选收回到只选当前这一张
     var onBlankClick: (() -> Void)?
@@ -214,7 +220,7 @@ final class FilmstripCollectionView: NSCollectionView {
     private let dragSource = FileDragSource()
 
     override func mouseDown(with event: NSEvent) {
-        invalidatePendingDrag()
+        cancelPendingClick()
         // 空白处不框选，只把多选收回来
         guard let ip = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { onBlankClick?(); return }
         let mods = event.modifierFlags.intersection([.shift, .command, .control])
@@ -228,6 +234,8 @@ final class FilmstripCollectionView: NSCollectionView {
         guard let down = downEvent, let i = downIndex else { return }
         let a = down.locationInWindow, b = event.locationInWindow
         guard hypot(b.x - a.x, b.y - a.y) > 4 else { return }
+        // A drag drops the deferred collapse but keeps the pressed item for the handoff.
+        deferredClick = false
         if let prepareDrag {
             guard cancelDragPreparation == nil else { return }
             cancelDragPreparation = prepareDrag(i) { [weak self] promise in
@@ -243,8 +251,7 @@ final class FilmstripCollectionView: NSCollectionView {
     private func startDrag(_ writers: [NSPasteboardWriting], at i: Int, event down: NSEvent) {
         let a = down.locationInWindow
         cancelDragPreparation = nil
-        downEvent = nil
-        deferredClick = false
+        cancelPendingClick()
         let origin = item(at: IndexPath(item: i, section: 0))?.view.frame ?? NSRect(origin: convert(a, from: nil), size: .zero)
         let items: [NSDraggingItem] = writers.enumerated().map { n, writer in
             let d = NSDraggingItem(pasteboardWriter: writer)
@@ -260,7 +267,7 @@ final class FilmstripCollectionView: NSCollectionView {
 
     override func mouseUp(with event: NSEvent) {
         if deferredClick, let i = downIndex { onClick?(i, []) }
-        invalidatePendingDrag()
+        cancelPendingClick()
     }
 }
 

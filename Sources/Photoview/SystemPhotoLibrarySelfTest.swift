@@ -66,6 +66,74 @@ enum SystemPhotoLibrarySelfTest {
             data: nil, width: 12, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )?.makeImage() else { return failures + 1 }
+        let cv = strip.collectionView
+        func click(_ index: Int, _ modifiers: NSEvent.ModifierFlags, betweenEvents: () -> Void = {}) {
+            let path = IndexPath(item: index, section: 0)
+            guard let frame = cv.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame else {
+                check(false, "missing thumbnail layout")
+                return
+            }
+            let point = cv.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { return }
+                if type == .leftMouseDown { cv.mouseDown(with: event); betweenEvents() } else { cv.mouseUp(with: event) }
+            }
+        }
+        click(1, .command)
+        check(cv.selectionIndexPaths.map(\.item).sorted() == [0, 1], "Command-click adds the clicked asset to the existing selection")
+        click(3, .shift)
+        check(cv.selectionIndexPaths.map(\.item).sorted() == [1, 2, 3], "Shift-click extends from the command-click anchor")
+        func context(_ index: Int) -> NSMenu? {
+            let path = IndexPath(item: index, section: 0)
+            guard let frame = cv.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame,
+                  let event = NSEvent.mouseEvent(with: .rightMouseDown,
+                    location: cv.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil), modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { return nil }
+            return cv.menu(for: event)
+        }
+        click(5, [.shift, .command])
+        viewer.navigateBackward(nil)
+        check(viewer.orderedSelectionIDs == ["1", "2", "3", "4", "5"] && viewer.displayedAsset?.id == "4",
+              "paging within an additive range preserves its selected IDs")
+        canvas.onEscape?()
+        check(viewer.orderedSelectionIDs == ["4"], "Escape collapses the range to the displayed asset")
+        click(1, [])
+        click(3, .shift)
+        let beforeContext = source.mainRequest?.token
+        click(2, []) {
+            let frame = cv.collectionViewLayout!.layoutAttributesForItem(at: IndexPath(item: 2, section: 0))!.frame
+            let point = cv.convert(CGPoint(x: frame.midX + 12, y: frame.midY), to: nil)
+            if let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+                cv.mouseDragged(with: drag)
+            }
+        }
+        check(viewer.orderedSelectionIDs == ["1", "2", "3"], "dragging an existing selection preserves it on release")
+        let menuInside = context(2)
+        check(menuInside != nil && cv.selectionIndexPaths.map(\.item).sorted() == [1, 2, 3]
+            && source.mainRequest?.token == beforeContext, "inside right-click preserves the selection and rendition request")
+        click(2, []) {
+            source.changed?()
+            source.loads.last?.finish(albums, FakeAssets(count: 10_000, offset: 1))
+        }
+        check(viewer.orderedSelectionIDs == ["1", "2", "3"], "a refresh cancels the deferred plain click on an old position")
+        source.changed?()
+        source.loads.last?.finish(albums, large)
+        check(context(4) != nil && cv.selectionIndexPaths.map(\.item) == [4] && source.mainRequest?.asset == "4",
+              "outside right-click selects and displays only its target")
+        click(2, .command)
+        click(2, .command)
+        check(cv.selectionIndexPaths.map(\.item) == [4] && source.mainRequest?.asset == "4", "toggling off the display picks a survivor")
+        click(5, .shift)
+        check(cv.selectionIndexPaths.map(\.item).sorted() == [2, 3, 4, 5], "range uses the last toggle anchor")
+        cv.onBlankClick?()
+        check(cv.selectionIndexPaths.map(\.item) == [5], "blank click collapses the group to the displayed photo")
+        strip.scrollTo(index: 100)
+        let scrolled = strip.debugScrollX
+        cv.onBlankClick?()
+        check(strip.debugScrollX == scrolled, "blank click preserves the scroll position with a single selection")
+        check(large.reads < 150 && source.requests.allSatisfy { !$0.network }, "ordinary selection keeps the large snapshot lazy and local")
         strip.collectionView.onClick?(20, [])
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
@@ -226,6 +294,11 @@ enum SystemPhotoLibrarySelfTest {
         source.changed?()
         source.loads.last?.finish(albums, FakeAssets(count: 4, offset: 100))
         strip.collectionView.onClick?(2, [])
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) { cv.selectAll(nil) }
+        } catch { check(false, "could not activate the album fixture") }
+        check(cv.selectionIndexPaths.map(\.item).sorted() == [0, 1, 2, 3] && source.mainRequest?.asset == "102",
+              "select all stays within the active album and preserves the display")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         source.loads.last?.finish([], FakeAssets(count: 0))
         check(source.loads.last?.album == nil, "deleted album falls back to All Photos")
@@ -243,8 +316,18 @@ enum SystemPhotoLibrarySelfTest {
         check(fitted?.size == PHImageManagerMaximumSize, "the first canvas request loads the full current rendition")
         check(fitted?.token == source.mainRequest?.token, "resizing reuses the full rendition")
         let nativeSelection: Set<IndexPath> = [IndexPath(item: 2, section: 0)]
+        strip.collectionView.selectionIndexPaths = nativeSelection
         strip.collectionView.delegate?.collectionView?(strip.collectionView, didSelectItemsAt: nativeSelection)
         check(source.mainRequest?.asset == "2", "keyboard or accessibility selection updates the canvas")
+        let added = IndexPath(item: 3, section: 0)
+        cv.selectionIndexPaths.insert(added)
+        cv.delegate?.collectionView?(cv, didSelectItemsAt: [added])
+        check(viewer.orderedSelectionIDs == ["2", "3"], "native additive selection reaches the asset selection model")
+        cv.selectionIndexPaths.remove(added)
+        cv.delegate?.collectionView?(cv, didDeselectItemsAt: [added])
+        check(viewer.orderedSelectionIDs == ["2"] && viewer.displayedAsset?.id == "2", "native deselection chooses a surviving display")
+        click(1, .shift)
+        check(viewer.orderedSelectionIDs == ["1", "2", "3"], "Shift-click uses the last native toggle anchor")
         viewer.goFirst(nil)
         source.mainRequest?.finish(.image(pixel, final: true))
         let networkCount = source.requests.filter(\.network).count
@@ -375,6 +458,8 @@ final class FakeLibrary: SystemLibraryProviding {
     var cancelled: Set<Int32> = []
     var stops = 0
     var authorizations = 0
+    var staleAssetIDs = Set<String>()
+    func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed && !staleAssetIDs.contains(item.id) }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {

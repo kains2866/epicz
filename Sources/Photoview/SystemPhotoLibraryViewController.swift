@@ -31,7 +31,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var editor: SystemPhotoLibraryEditView?
     var isEditingLibraryPhoto: Bool { editor != nil }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
-    private let source: SystemLibraryProviding
+    let source: SystemLibraryProviding
     private let canvas = ZoomableImageView()
     private let lutPreview = EpiczLUTRendering.Preview()
     private var lutPanel: EpiczLUTPanel?
@@ -50,6 +50,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var albumID: String?
     private var assets: LibraryAssets?
     private var selected: LibraryImageItem?
+    private var selection = LibraryFilmstripSelection()
+    private(set) var filmstripMenuTarget: LibraryMenuTarget? {
+        didSet { clipboard.invalidate(oldValue) }
+    }
+    var contextAsset: LibraryImageItem? { selectionAvailable ? filmstripMenuTarget?.item : nil }
+    // Consumers capture these IDs before beginning work, then revalidate the asset when reading it.
+    var orderedSelectionIDs: [String] { selectionAvailable ? selection.orderedIDs : [] }
+    var displayedAsset: LibraryImageItem? { selectionAvailable ? selected : nil }
+    private var selectionAvailable: Bool { libraryToolsAvailable && !validatingSelection && assets != nil }
     private var index = 0
     private var restoreSelection: (id: String, index: Int, paused: Status?)?
     private var loadGeneration = 0
@@ -209,6 +218,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         lutPanel?.close()
+        filmstripMenuTarget = nil
         showsInfo = false
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
@@ -258,8 +268,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                name: NSWindow.didResignKeyNotification, object: nil)
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
-            if self?.exportBusy == true { self?.cancelExport(); return }
-            if self?.showsInfo == true { self?.toggleInfoPanel(nil) }
+            guard let self else { return }
+            if self.exportBusy { self.cancelExport(); return }
+            if self.selection.members.count > 1 { self.select(self.index) }
+            else if self.showsInfo { self.toggleInfoPanel(nil) }
         }
         canvas.onCommand = { [weak self] action in
             switch action {
@@ -309,19 +321,32 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             return { cancelled = true; cancel() }
         }
-        thumbnails.onSelect = { [weak self] index in self?.select(index) }
+        thumbnails.onNativeSelection = { [weak self] paths, preferred in
+            guard let self, self.selectionAvailable, let assets = self.assets else { return }
+            self.filmstripMenuTarget = nil
+            let next = self.selection.adopt(paths, preferred: preferred, displayed: self.index, in: assets)
+            self.display(next, in: assets)
+        }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
         strip.onWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
-        strip.collectionView.onClick = { [weak self] index, _ in
-            self?.select(index)
+        strip.collectionView.onClick = { [weak self] index, modifiers in
+            self?.select(index, modifiers: modifiers)
             self?.focusCanvas()
         }
-        strip.collectionView.onBlankClick = { [weak self] in self?.focusCanvas() }
+        strip.collectionView.onBlankClick = { [weak self] in
+            guard let self else { return }
+            self.filmstripMenuTarget = nil
+            if self.selection.members.count > 1 { self.select(self.index) }
+            self.focusCanvas()
+        }
+        strip.collectionView.onSelectAll = { [weak self] in self?.selectAll(nil) }
         strip.collectionView.onContextMenu = { [weak self] index in
             guard let self, self.libraryToolsAvailable, let assets = self.assets, (0..<assets.count).contains(index) else { return nil }
-            self.select(index)
+            if self.selection.members[index] == nil { self.select(index) }
             self.focusCanvas()
-            return self.contextMenu(for: assets.item(at: index))
+            let target = LibraryMenuTarget(assets.item(at: index))
+            self.filmstripMenuTarget = target
+            return self.contextMenu(for: target.item, target: target)
         }
     }
 
@@ -406,7 +431,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func acceptsContext(_ sender: Any?) -> Bool {
         guard let target = (sender as? NSMenuItem)?.representedObject as? LibraryContextTarget else { return true }
-        return target.viewer === self && libraryToolsAvailable && !validatingSelection && selected == target.asset
+        guard target.viewer === self, libraryToolsAvailable, !validatingSelection else { return false }
+        // A filmstrip right-click acts on its clicked member while that context is current.
+        if let menuTarget = target.menuTarget { return menuTarget === filmstripMenuTarget }
+        return selected == target.asset
     }
 
     // A retained menu item's weak target may disappear. This selector exists only on library viewers.
@@ -420,6 +448,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let available = libraryToolsAvailable
         let action = (menuItem.representedObject as? LibraryContextTarget)?.action ?? menuItem.action
         switch action {
+        case #selector(selectAll(_:)): return canSelectAll
         case #selector(setSortKey(_:)):
             let key = sortKey(tag: menuItem.tag)
             menuItem.state = key == sort.key ? .on : .off
@@ -483,6 +512,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func clearSnapshot(rememberSelection: Bool = false) {
         let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
+        if !rememberSelection { selection = LibraryFilmstripSelection() }
+        filmstripMenuTarget = nil
         cancelImage()
         selected = nil
         resetToolRequests()
@@ -524,22 +555,53 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             let id = self.selected?.id ?? self.restoreSelection?.id
             let previousIndex = self.restoreSelection?.index ?? self.index
-            let next = id.flatMap { snapshot.index(of: $0) } ?? min(previousIndex, snapshot.count - 1)
             self.populateMenu(available)
             if snapshot.count == 0 {
                 self.clearSnapshot()
                 self.show(.empty)
             } else {
+                self.selection.reconcile(in: snapshot)
+                if let target = self.filmstripMenuTarget,
+                   snapshot.index(of: target.item.id).map(snapshot.item(at:)) != target.item {
+                    self.filmstripMenuTarget = nil
+                }
+                let next = id.flatMap(snapshot.index(of:)) ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
+                if self.selection.members.isEmpty { _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot) }
                 self.assets = snapshot
                 self.thumbnails.replace(with: snapshot)
-                self.select(next, refresh: true)
+                self.display(next, in: snapshot)
             }
         }
     }
 
-    private func select(_ next: Int, refresh: Bool = false) {
-        guard refresh || editor == nil else { return }
-        guard let assets, (0..<assets.count).contains(next), refresh || selected == nil || next != index else { return }
+    private func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
+        guard selectionAvailable, let assets, (0..<assets.count).contains(clicked) else { return }
+        filmstripMenuTarget = nil
+        let next = selection.pick(clicked, modifiers: modifiers, displayed: index, in: assets)
+        display(next, in: assets)
+    }
+
+    private var canSelectAll: Bool {
+        selectionAvailable && selected != nil && view.window != nil && view.window === NSApp.keyWindow
+    }
+
+    @objc override func selectAll(_ sender: Any?) {
+        guard canSelectAll, let assets else { return }
+        if let text = view.window?.firstResponder as? NSText { text.selectAll(sender); return }
+        if let text = clipboard.liveText, text.hasTextSelection, let view = text.selectionView {
+            _ = view.tryToPerform(#selector(NSText.selectAll(_:)), with: sender)
+            return
+        }
+        filmstripMenuTarget = nil
+        selection.selectAll(in: assets, displayed: index)
+        syncSelection()
+    }
+
+    private func syncSelection() {
+        strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
+    }
+
+    private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true) {
         let item = assets.item(at: next)
         let same = selected?.id == item.id
         let sameVersion = selected == item
@@ -557,8 +619,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         updateToolButtons()
         if !sameVersion { canvas.set(image: nil, resetToFit: true, isNew: false) }
         position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
-        let collection = strip.collectionView
-        collection.selectionIndexPaths = [IndexPath(item: next, section: 0)]
+        if selectionChanged { syncSelection() }
         strip.scrollTo(index: next)
         // Reordering the same version must preserve its request and any pending user action.
         guard editor == nil, !sameVersion else { return }
@@ -566,7 +627,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func navigate(_ delta: Int, bounce: Bool) {
-        guard editor == nil, let count = assets?.count, count > 0 else { return }
+        guard selectionAvailable, let assets, delta != 0 else { return }
+        let count = assets.count
+        if selection.members.count > 1 {
+            let picked = selection.members.keys
+            var next = delta > 0 ? picked.filter { $0 > index }.min() : picked.filter { $0 < index }.max()
+            if next == nil, ViewerViewController.wrapAround { next = delta > 0 ? picked.min() : picked.max() }
+            if let next {
+                filmstripMenuTarget = nil
+                display(next, in: assets, selectionChanged: false)
+            } else if bounce { canvas.bounce(direction: delta) }
+            return
+        }
         let next = index + delta
         if (0..<count).contains(next) { select(next) }
         else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
@@ -863,7 +935,10 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc private func copyWindowResigned(_ note: Notification) {
-        if note.object as? NSWindow === view.window { clipboard.cancel() }
+        if note.object as? NSWindow === view.window {
+            filmstripMenuTarget = nil
+            clipboard.cancel()
+        }
     }
 
     private func resetToolRequests() {

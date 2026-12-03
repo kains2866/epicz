@@ -97,23 +97,76 @@ enum SystemPhotoLibraryToolsSelfTest {
             LibraryPhotoDetails(filename: name, pixelSize: .zero, captureDate: nil, modificationDate: nil)
         }
         board.setString("keep", forType: .string)
-        let start = board.changeCount
         viewer.copyFileNames(nil)
         let staleName = details.info.last
         let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
+        strip?.collectionView.onClick?(1, .command)
+        let inside = strip?.collectionView.onContextMenu?(0)
+        let group = strip?.collectionView.selectionIndexPaths.map(\.item).sorted()
+        check(group == [0, 1] && source.mainRequest?.asset == "two" && viewer.contextAsset?.id == "one"
+              && viewer.orderedSelectionIDs == ["one", "two"], "right-click inside preserves group and displayed asset")
+        // Filmstrip commands are routed through the context dispatcher; the wrapped action identifies them.
+        if let name = inside?.items.first(where: { LibraryContextTarget.command(#selector(viewer.copyFileNames(_:)), in: $0) }),
+           let copyImage = inside?.items.first(where: { LibraryContextTarget.command(#selector(viewer.copyImage(_:)), in: $0) }) {
+            viewer.copyFileNames(name)
+            check(details.info.last?.item.id == "one", "context filename uses the clicked asset")
+            details.info.last?.finish(info("inside.heic"))
+            check(board.string(forType: .string) == "inside.heic", "context filename reaches the private pasteboard")
+            viewer.copyFileNames(nil)
+            let canvasName = details.info.last
+            viewer.copyAllText(nil)
+            viewer.copyImage(nil)
+            _ = strip?.collectionView.onContextMenu?(0)
+            canvasName?.finish(info("canvas.heic"))
+            check(board.string(forType: .string) == "canvas.heic", "reopening context does not cancel a pending canvas copy")
+            guard let currentCommand = strip?.collectionView.onContextMenu?(0)?.items.first(where: {
+                LibraryContextTarget.command(#selector(viewer.copyImage(_:)), in: $0)
+            }) else {
+                check(false, "missing reopened context command"); return
+            }
+            viewer.copyImage(currentCommand)
+            let target = source.mainRequest
+            check(target?.asset == "one", "explicit context image asks for the clicked rendition")
+            target?.finish(.image(image, final: true))
+            check(board.data(forType: .tiff) != nil, "context Copy Image delivers the clicked pixels")
+            let count = board.changeCount
+            viewer.copyImage(currentCommand)
+            source.staleAssetIDs.insert("one")
+            source.mainRequest?.finish(.image(image, final: true))
+            check(board.changeCount == count, "a changed off-canvas rendition cannot publish before its observer fires")
+            source.staleAssetIDs.removeAll()
+        } else { check(false, "missing context copy commands") }
+        viewer.toggleSortReversed(nil)
+        source.loads.last?.finish([], SortedAssets(ids: ["two", "one", "new"]))
+        check(viewer.orderedSelectionIDs == ["two", "one"] && viewer.displayedAsset?.id == "two"
+              && viewer.contextAsset?.id == "one", "sort updates ordered IDs and preserves display and context")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        check(strip?.collectionView.selectionIndexPaths.isEmpty == true && viewer.orderedSelectionIDs.isEmpty
+              && viewer.displayedAsset == nil && viewer.contextAsset == nil, "scope refresh hides the old selection before validation")
+        source.loads.last?.finish([], SortedAssets(ids: ["new", "one"]))
+        check(strip?.collectionView.selectionIndexPaths.map(\.item) == [1] && source.mainRequest?.asset == "one",
+              "narrowed permission restores a surviving selected ID before an unrelated neighbor")
+        source.changed?()
+        source.loads.last?.finish([], initial)
+        strip?.collectionView.onClick?(0, [])
+        board.clearContents()
+        board.setString("keep", forType: .string)
+        let baselineCount = details.info.count
+        let contextStart = board.changeCount
         let oldMenu = strip?.collectionView.onContextMenu?(0)
         let newMenu = strip?.collectionView.onContextMenu?(1)
         let nameAction = #selector(viewer.copyFileNames(_:))
-        if let oldCommand = oldMenu?.items.first(where: { ($0.representedObject as? LibraryContextTarget)?.action == nameAction }),
-           let newCommand = newMenu?.items.first(where: { ($0.representedObject as? LibraryContextTarget)?.action == nameAction }) {
+        // Filmstrip commands are routed through the context dispatcher; the wrapped action identifies them.
+        if let oldCommand = oldMenu?.items.first(where: { LibraryContextTarget.command(nameAction, in: $0) }),
+           let newCommand = newMenu?.items.first(where: { LibraryContextTarget.command(nameAction, in: $0) }) {
             viewer.copyFileNames(oldCommand)
-            check(!viewer.validateMenuItem(oldCommand) && viewer.validateMenuItem(newCommand) && details.info.count == 1,
+            check(!viewer.validateMenuItem(oldCommand) && viewer.validateMenuItem(newCommand) && details.info.count == baselineCount,
                   "right-click selects its thumbnail and an old context command cannot copy a different asset")
         } else { check(false, "filmstrip copy commands missing") }
         staleName?.finish(info("wrong.png"))
         viewer.copyFileNames(nil)
         details.info.last?.finish(info(nil))
-        check(staleName?.item.id == "one" && details.cancelledInfo.contains(0) && board.changeCount == start,
+        check(staleName?.item.id == "one" && details.cancelledInfo.contains(0) && board.changeCount == contextStart,
               "navigation and an absent resource name preserve the clipboard")
         viewer.copyFileNames(nil)
         details.info.last?.finish(info("original.heic"))
