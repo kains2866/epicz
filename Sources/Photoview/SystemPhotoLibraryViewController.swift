@@ -53,8 +53,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var imageGeneration = 0
     private var request: Int32?
     private var stopped = false
-    private var validatingCopySelection = false {
-        didSet { clipboard.liveText?.suspendSelection(validatingCopySelection) }
+    private var validatingSelection = false {
+        didSet { clipboard.liveText?.suspendSelection(validatingSelection) }
     }
 
     private enum Status {
@@ -340,7 +340,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc private func didBecomeActive() { refreshScope() }
 
     private func revalidateSelection() {
-        validatingCopySelection = true
+        validatingSelection = true
         clipboard.cancel()
         reload()
     }
@@ -487,7 +487,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
-            defer { self.validatingCopySelection = false }
+            defer { self.validatingSelection = false }
             if let draft = self.editor {
                 let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
                 if !draft.canContinue(with: current) { self.dismissEdit() }
@@ -827,7 +827,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     var copyItem: LibraryImageItem? {
-        guard libraryToolsAvailable, !validatingCopySelection, let window = view.window,
+        guard libraryToolsAvailable, !validatingSelection, let window = view.window,
               window === NSApp.keyWindow, !(window.firstResponder is NSText) else { return nil }
         return selected
     }
@@ -924,7 +924,9 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func exportItem(for sender: Any?) -> LibraryImageItem? {
-        if let origin = (sender as? NSMenuItem)?.representedObject as? LibraryImageItem, origin != selected { return nil }
+        if let origin = (sender as? NSMenuItem)?.representedObject as? LibraryImageItem {
+            guard !validatingSelection, origin == selected else { return nil }
+        }
         return selected
     }
 

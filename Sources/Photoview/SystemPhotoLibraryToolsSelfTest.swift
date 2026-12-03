@@ -223,6 +223,12 @@ enum SystemPhotoLibraryToolsSelfTest {
                 }
                 check(viewer.validateMenuItem(command), "current thumbnail command enables \(action)")
                 source.changed?()
+                check(!viewer.validateMenuItem(command), "thumbnail \(action) disabled during revision refresh")
+                _ = NSApp.sendAction(action, to: command.target, from: command)
+                check(details.shares.isEmpty && viewer.photoExport == nil, "unvalidated thumbnail \(action) issued a provider request")
+                source.loads.last?.finish([], initial)
+                check(viewer.validateMenuItem(command), "matching snapshot restores thumbnail \(action)")
+                source.changed?()
                 source.loads.last?.finish([], replacement)
                 check(!viewer.validateMenuItem(command), "obsolete thumbnail command disables \(action) for \(replacement.ids)")
                 _ = NSApp.sendAction(action, to: command.target, from: command)
