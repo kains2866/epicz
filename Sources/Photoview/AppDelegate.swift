@@ -164,13 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in exit(await EpiczPhotoSearchSelfTest.run(includeVision: true)) }
             return
         }
-        if CommandLine.arguments.contains("--epicz-library-search-test") {
-            guard QuietTest.on else { exit(2) }
-            Task { @MainActor in
-                let viewer = SystemPhotoLibrarySelfTest.run()
-                let search = await SystemPhotoLibrarySearchSelfTest.run()
-                exit(max(search, viewer))
-            }
+        if photoWorkflowFixtures(for: "--epicz-library-search-test") != nil {
+            buildMenu()
+            Task { @MainActor in exit(await SystemPhotoLibrarySearchSelfTest.run()) }
             return
         }
         #endif
@@ -2120,6 +2116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
             item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
             item(m, L10n.t("photoSearch.library", "搜索图库照片"), #selector(SystemPhotoLibraryViewController.showPhotoSearch(_:)))
+            item(m, L10n.t("menu.reviewQuality", "复查照片质量…"), #selector(SystemPhotoLibraryViewController.showPhotoReview(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))

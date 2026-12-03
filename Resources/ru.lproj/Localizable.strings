@@ -1585,3 +1585,12 @@ Return  Переименовать текущее изображение
 "photoLibrary.reverseOrder" = "Обратный порядок";
 "photoSearch.library" = "Поиск по фото медиатеки";
 "photoSearch.progress.cloud" = " · %1$@ только в iCloud";
+"menu.reviewQuality" = "Проверить качество фото…";
+"photoLibrary.review.scope" = "Проверка «%@» · фото: %d";
+"photoLibrary.review.progress" = "Проверено %1$@/%2$@ · Проиндексировано %3$@ · Ресурсов подтверждено %4$@";
+"photoLibrary.review.limit" = "Проверены только первые %d фото";
+"photoLibrary.review.category" = "Категория проверки";
+"photoLibrary.review.results" = "Результаты проверки";
+"photoLibrary.review.searchScope" = "Результаты поиска";
+"photoLibrary.review.cancelled" = "Проверка отменена";
+"photoLibrary.review.readOnly" = "Проверка только для чтения: ничего не изменяется, не перемещается и не удаляется";

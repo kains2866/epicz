@@ -1585,3 +1585,12 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.reverseOrder" = "عكس الترتيب";
 "photoSearch.library" = "البحث في صور المكتبة";
 "photoSearch.progress.cloud" = " · ‏%1$@ في iCloud فقط";
+"menu.reviewQuality" = "مراجعة جودة الصور…";
+"photoLibrary.review.scope" = "مراجعة «%@» · %d صور";
+"photoLibrary.review.progress" = "تم فحص %1$@/%2$@ · تمت الفهرسة %3$@ · تم التحقق من %4$@ موارد";
+"photoLibrary.review.limit" = "تم فحص أول %d صور فقط";
+"photoLibrary.review.category" = "فئة المراجعة";
+"photoLibrary.review.results" = "نتائج المراجعة";
+"photoLibrary.review.searchScope" = "نتائج البحث";
+"photoLibrary.review.cancelled" = "تم إلغاء المراجعة";
+"photoLibrary.review.readOnly" = "مراجعة للقراءة فقط: لا يتم تعديل الصور أو نقلها أو حذفها";

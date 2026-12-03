@@ -51,6 +51,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// Selection remembered while a search filter hides the rest of the scope;
     /// clearing the search restores it without reloading the canvas.
     private var searchRemembered: (id: String, index: Int)?
+    /// The projection the filmstrip currently shows: the whole snapshot or a
+    /// search filter. The review scans exactly this explicit subset.
+    private var visibleAssets: LibraryAssets?
 
     private var albumID: String?
     private var assets: LibraryAssets?
@@ -223,6 +226,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func beginEdit() {
         guard editor == nil, let selected, hasAccess() else { return }
+        closeReview()
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         filmstripMenuTarget = nil
@@ -275,6 +279,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
             guard let self else { return }
+            if self.reviewView != nil { self.closeReview(); return }
             if self.searchController.isMounted {
                 if !self.searchController.handleEscape() { self.searchController.close() }
                 return
@@ -354,6 +359,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        closeReview()
+        cancelAnalysisRequests(.search)
         searchController.close()
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
@@ -373,6 +380,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let available = libraryToolsAvailable
         switch menuItem.action {
+        case #selector(showPhotoReview(_:)):
+            return libraryToolsAvailable && (visibleAssets ?? assets)?.count ?? 0 > 0
         case #selector(showPhotoSearch(_:)): return libraryToolsAvailable
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(setSortKey(_:)):
@@ -433,6 +442,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
         assets = nil
+        visibleAssets = nil
+        closeReview()
         index = 0
         position.stringValue = ""
         thumbnails.replace(with: nil)
@@ -481,7 +492,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 let next = id.flatMap(snapshot.index(of:)) ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
                 if self.selection.members.isEmpty { _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot) }
+                self.closeReview()
                 self.assets = snapshot
+                self.visibleAssets = snapshot
                 self.thumbnails.replace(with: snapshot)
                 self.syncSearchScope()
                 self.display(next, in: snapshot)
@@ -582,8 +595,40 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     var searchIsMounted: Bool { searchController.isMounted }
 
-    /// Local renditions only: an asset that is not on this Mac is reported as
-    /// unavailable and stays outside the indexed scope instead of downloading.
+    /// Rendition requests issued by search and review analyzers, by kind, so a
+    /// cancelled scan also cancels its outstanding local reads.
+    private enum AnalysisKind { case search, review }
+    private var analysisRequests: [AnalysisKind: Set<Int32>] = [:]
+
+    /// Local renditions only: an asset that is not on this Mac yields nil and
+    /// stays outside the indexed scope instead of triggering a download.
+    private func localAnalysisRendition(
+        _ item: LibraryImageItem, maxPixel: CGFloat, kind: AnalysisKind
+    ) async -> CGImage? {
+        guard hasAccess() else { return nil }
+        return await withCheckedContinuation { continuation in
+            var settled = false
+            var token: Int32 = 0
+            token = source.request(
+                item: item, size: CGSize(width: maxPixel, height: maxPixel), network: false, progress: { _ in }
+            ) { result in
+                guard !settled else { return }
+                settled = true
+                self.analysisRequests[kind]?.remove(token)
+                switch result {
+                case let .image(image, _): continuation.resume(returning: image)
+                case .cloud, .failure: continuation.resume(returning: nil)
+                }
+            }
+            if !settled { analysisRequests[kind, default: []].insert(token) }
+        }
+    }
+
+    private func cancelAnalysisRequests(_ kind: AnalysisKind) {
+        for token in analysisRequests[kind] ?? [] { source.cancel(token) }
+        analysisRequests[kind] = nil
+    }
+
     private func searchAnalysis(
         _ item: LibraryImageItem, mode: EpiczPhotoSearch.Mode
     ) async -> LibrarySearchAnalysis? {
@@ -592,20 +637,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             source.filename(for: item) { continuation.resume(returning: $0) }
         }
         guard !Task.isCancelled else { return nil }
-        let pixel: CGImage? = await withCheckedContinuation { continuation in
-            var settled = false
-            _ = source.request(
-                item: item, size: CGSize(width: 1024, height: 1024), network: false, progress: { _ in }
-            ) { result in
-                guard !settled else { return }
-                settled = true
-                switch result {
-                case let .image(image, _): continuation.resume(returning: image)
-                case .cloud, .failure: continuation.resume(returning: nil)
-                }
-            }
-        }
-        guard let pixel else {
+        guard let pixel = await localAnalysisRendition(item, maxPixel: 1024, kind: .search) else {
             if let name { return LibrarySearchAnalysis(filename: name) }
             return nil
         }
@@ -615,6 +647,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func applySearchResults(_ results: [LibraryImageItem]) {
         guard let assets, searchController.isMounted else { return }
+        closeReview()
         if searchRemembered == nil {
             searchRemembered = selected.map { ($0.id, index) }
         }
@@ -623,6 +656,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         ordered.sort { (assets.index(of: $0.id) ?? .max) < (assets.index(of: $1.id) ?? .max) }
         let filter = LibrarySearchFilter(ordered)
         guard filter.count > 0 else { return }
+        visibleAssets = filter
         thumbnails.replace(with: filter)
         let displayed = selected.flatMap { filter.index(of: $0.id) } ?? 0
         syncSelection()
@@ -634,8 +668,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// and — because the canvas was never reloaded — the current zoom.
     private func restoreSearchScope() {
         guard let assets else { return }
+        closeReview()
         let remembered = searchRemembered
         searchRemembered = nil
+        visibleAssets = assets
         thumbnails.replace(with: assets)
         syncSelection()
         let target = remembered.flatMap { assets.index(of: $0.id) } ?? index
@@ -649,6 +685,102 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// search.
     private func syncSearchScope() {
         searchController.setScope(assets, scopeID: albumID ?? "", generation: UInt(loadGeneration))
+    }
+
+    // MARK: - Review
+
+    private lazy var reviewScan = LibraryCleanupScan()
+    private(set) var reviewView: SystemPhotoLibraryReviewView?
+
+    /// Read-only review of what the gallery currently shows: the album, or the
+    /// active search results. Only the first `windowLimit` photos are inspected
+    /// and only local renditions are read; nothing is written or downloaded.
+    @objc func showPhotoReview(_ sender: Any?) {
+        guard libraryToolsAvailable, let scope = visibleAssets ?? assets, scope.count > 0 else { return }
+        closeReview()
+        let window = min(scope.count, LibraryCleanupScan.windowLimit)
+        var items: [LibraryImageItem] = []
+        items.reserveCapacity(window)
+        for offset in 0..<window { items.append(scope.item(at: offset)) }
+        let review = SystemPhotoLibraryReviewView(scopeTitle: reviewScopeTitle, total: scope.count)
+        review.onCancel = { [weak self] in self?.cancelReview() }
+        review.onSelect = { [weak self] group in self?.displayReviewCandidate(group) }
+        review.translatesAutoresizingMaskIntoConstraints = false
+        browser.addSubview(review, positioned: .above, relativeTo: canvas)
+        NSLayoutConstraint.activate([
+            review.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            review.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -8),
+            review.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 8),
+            review.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -8),
+        ])
+        reviewView = review
+        reviewScan.run(
+            items: items,
+            sample: { [weak self] item in await self?.reviewSample(item) },
+            identity: { [weak self] item in await self?.source.reviewIdentity(for: item) }
+        ) { [weak self, weak review] event in
+            guard let self, let review, self.reviewView === review else { return }
+            switch event {
+            case let .progress(progress): review.update(progress)
+            case let .finished(results):
+                review.finish(results, limitedTo: LibraryCleanupScan.windowLimit)
+                self.resolveReviewTitles(for: results)
+            }
+        }
+    }
+
+    private var reviewScopeTitle: String {
+        guard searchRemembered == nil, let title = albums.titleOfSelectedItem, !title.isEmpty else {
+            return L10n.t("photoLibrary.review.searchScope", "搜索结果")
+        }
+        return title
+    }
+
+    private func reviewSample(_ item: LibraryImageItem) async -> LibraryQualitySample? {
+        guard let pixel = await localAnalysisRendition(item, maxPixel: CleanupScanner.analysisMaxPixel, kind: .review)
+        else { return nil }
+        guard !Task.isCancelled else { return nil }
+        return await Task.detached(priority: .utility) { () -> LibraryQualitySample? in
+            guard let digest = LibraryPixelDigest.of(pixel) else { return nil }
+            return LibraryQualitySample(metrics: CleanupScanner.analyze(pixel), pixelDigest: digest)
+        }.value
+    }
+
+    private func resolveReviewTitles(for results: LibraryCleanupScan.Results) {
+        let ids = Set(results.groups.values.flatMap { $0 }.flatMap { $0.map(\.id) }).sorted()
+        guard !ids.isEmpty else { return }
+        var titles: [String: String] = [:]
+        for id in ids {
+            guard let scope = visibleAssets, let index = scope.index(of: id) else { continue }
+            source.filename(for: scope.item(at: index)) { [weak self] name in
+                guard let name, !name.isEmpty else { return }
+                titles[id] = name
+                self?.reviewView?.updateTitles(titles)
+            }
+        }
+    }
+
+    /// Choosing a review result only selects and displays that asset.
+    private func displayReviewCandidate(_ group: [LibraryImageItem]) {
+        guard reviewView != nil, let scope = visibleAssets, let first = group.first,
+              let index = scope.index(of: first.id) else { return }
+        focusCanvas()
+        select(index)
+    }
+
+    /// Cancelling keeps the bar so the user sees that the review stopped; the
+    /// in-flight local reads are cancelled and no late result can arrive.
+    private func cancelReview() {
+        reviewScan.cancel()
+        cancelAnalysisRequests(.review)
+        reviewView?.showCancelled()
+    }
+
+    private func closeReview() {
+        reviewScan.cancel()
+        cancelAnalysisRequests(.review)
+        reviewView?.removeFromSuperview()
+        reviewView = nil
     }
 
     @objc func navigateBackward(_ sender: Any?) { navigate(-1, bounce: true) }

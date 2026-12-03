@@ -1,278 +1,270 @@
 import CryptoKit
 import Foundation
-import Photos
 import Vision
 
-/// One read-only resource descriptor of a library asset. Types are stored as
-/// PhotoKit raw values so tests can describe RAW alternates and paired videos
-/// without fetching real assets.
-struct LibraryResourceInfo: Equatable, Sendable {
-    let type: PHAssetResourceType
-    let filename: String?
+/// Content fingerprint of one PhotoKit resource: type, format and SHA-256 of
+/// its bytes, read from local data only.
+struct LibraryResourceFingerprint: Hashable, Sendable {
+    let type: Int
+    let format: String
+    let digest: SHA256.Digest
 
-    /// The resource-group signature used for exact-duplicate identity: two
-    /// assets can only be exact duplicates when every resource (photo, RAW
-    /// alternate, paired video) matches in type, name and content.
-    var signature: String {
-        "\(type.rawValue)|\(filename ?? "")"
+    var key: String {
+        "\(type)|\(format)|" + digest.map { String(format: "%02x", $0) }.joined()
     }
 }
 
-/// Supplies resource descriptors and content fingerprints without mutating
-/// anything. A review scan only reads.
-protocol LibraryResourceProviding: AnyObject {
-    /// nil when the asset's resource group cannot be verified locally (for
-    /// example a cloud-only photo); such assets are never exact candidates.
-    func resources(for item: LibraryImageItem) -> [LibraryResourceInfo]?
-    /// Stable content fingerprint of one resource, or nil when the resource
-    /// cannot be read locally. No implementation may download to answer this.
-    func fingerprint(of resource: LibraryResourceInfo, in item: LibraryImageItem) -> String?
+/// Identity of a whole resource group as a multiset of resource fingerprints.
+/// Two assets are exact duplicates only when every resource — original, RAW
+/// alternate, paired Live Photo video, adjustment data — carries the same
+/// bytes. Assets whose group cannot be verified locally never receive an
+/// identity and therefore never become exact candidates.
+struct LibraryResourceIdentity: Hashable, Sendable {
+    private let resources: [LibraryResourceFingerprint: Int]
+
+    init?(_ fingerprints: [LibraryResourceFingerprint]) {
+        guard !fingerprints.isEmpty else { return nil }
+        resources = Dictionary(grouping: fingerprints, by: { $0 }).mapValues(\.count)
+    }
+
+    static func == (lhs: LibraryResourceIdentity, rhs: LibraryResourceIdentity) -> Bool {
+        lhs.resources == rhs.resources
+    }
+
+    func hash(into hasher: inout Hasher) {
+        for fingerprint in resources.keys.sorted(by: { $0.key < $1.key }) {
+            hasher.combine(fingerprint)
+            hasher.combine(resources[fingerprint] ?? 0)
+        }
+    }
 }
 
-/// PhotoKit-backed provider. Resources are hashed from local data only; cloud
-/// resources fail the read and return nil so the verdict stays conservative.
-final class SystemPhotoLibraryResources: LibraryResourceProviding {
-    private let queue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.name = "epicz.library-resources"
-        queue.qualityOfService = .utility
-        queue.maxConcurrentOperationCount = 2
-        return queue
-    }()
+/// Accumulates a SHA-256 while PhotoKit streams one resource, and settles the
+/// continuation even when the request is cancelled before PhotoKit replies.
+final class LibraryResourceDigest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hasher = SHA256()
+    private var readBytes = false
+    private var continuation: CheckedContinuation<SHA256.Digest?, Never>?
+    private var cancelRequest: (() -> Void)?
+    private var isCancelled = false
 
-    func resources(for item: LibraryImageItem) -> [LibraryResourceInfo]? {
-        let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [item.id], options: options).firstObject
+    /// `start` begins the read and returns a closure that cancels it.
+    func read(start: (@escaping (Data) -> Void, @escaping (Error?) -> Void) -> () -> Void) async -> SHA256.Digest? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let started = lock.withLock {
+                    guard !isCancelled, !Task.isCancelled else { return false }
+                    self.continuation = continuation
+                    return true
+                }
+                guard started else { continuation.resume(returning: nil); return }
+                let cancel = start({ [self] data in append(data) }, { [self] error in finish(error) })
+                let cancelNow = lock.withLock {
+                    if continuation != nil { cancelRequest = cancel }
+                    return isCancelled
+                }
+                if cancelNow { cancel() }
+            }
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    private func append(_ data: Data) {
+        lock.withLock {
+            guard continuation != nil, !data.isEmpty else { return }
+            readBytes = true
+            hasher.update(data: data)
+        }
+    }
+
+    private func finish(_ error: Error?) {
+        let (pending, digest) = lock.withLock {
+            // A read that produced no bytes cannot vouch for the resource.
+            let digest = error == nil && readBytes && continuation != nil ? hasher.finalize() : nil
+            let pending = continuation
+            continuation = nil
+            cancelRequest = nil
+            return (pending, digest)
+        }
+        pending?.resume(returning: digest)
+    }
+
+    private func cancel() {
+        let (pending, cancel) = lock.withLock {
+            isCancelled = true
+            let pending = continuation
+            let cancel = cancelRequest
+            continuation = nil
+            cancelRequest = nil
+            return (pending, cancel)
+        }
+        cancel?()
+        pending?.resume(returning: nil)
+    }
+}
+
+enum LibraryPixelDigest {
+    /// Stable digest of a decoded rendition's pixels. Identical originals
+    /// decode to identical renditions, so this is a cheap prefilter: only
+    /// assets that share a digest have their resource groups read and hashed.
+    static func of(_ image: CGImage) -> String? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .none
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        return SHA256.hash(data: pixels).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Per-asset quality analysis plus the rendition digest used to prefilter
+/// exact-duplicate candidates.
+struct LibraryQualitySample: Sendable {
+    let metrics: CleanupMetrics
+    let pixelDigest: String?
+}
+
+typealias LibraryQualitySampler = @Sendable (LibraryImageItem) async -> LibraryQualitySample?
+typealias LibraryIdentityResolver = @Sendable (LibraryImageItem) async -> LibraryResourceIdentity?
+/// Distance between two archived feature prints, or nil when either cannot be decoded.
+typealias LibraryPrintDistance = @Sendable (Data, Data) -> Float?
+
+enum LibraryPrintDistances {
+    static let vision: LibraryPrintDistance = { a, b in
+        guard let first = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: a),
+              let second = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: b)
         else { return nil }
-        let descriptors = PHAssetResource.assetResources(for: asset).map { resource in
-            LibraryResourceInfo(type: resource.type, filename: Self.filename(of: resource))
-        }
-        return descriptors.isEmpty ? nil : descriptors
-    }
-
-    func fingerprint(of resource: LibraryResourceInfo, in item: LibraryImageItem) -> String? {
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [item.id], options: nil).firstObject
-        else { return nil }
-        let match = PHAssetResource.assetResources(for: asset).first {
-            $0.type == resource.type && Self.filename(of: $0) == resource.filename
-        }
-        guard let match else { return nil }
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = false
-        let box = FingerprintBox()
-        var digest: String?
-        let done = DispatchSemaphore(value: 0)
-        PHAssetResourceManager.default().requestData(
-            for: match, options: options,
-            dataReceivedHandler: { data in
-                box.lock.lock()
-                box.hasher.update(data: data)
-                box.lock.unlock()
-            },
-            completionHandler: { error in
-                box.lock.lock()
-                digest = error == nil ? box.hasher.finalize().map { String(format: "%02x", $0) }.joined() : nil
-                box.lock.unlock()
-                done.signal()
-            }
-        )
-        done.wait()
-        return digest
-    }
-
-    private static func filename(of resource: PHAssetResource) -> String? {
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { return resource.filename }
-        #endif
-        return resource.originalFilename
-    }
-
-    private final class FingerprintBox {
-        let lock = NSLock()
-        var hasher = SHA256()
+        var distance: Float = .greatestFiniteMagnitude
+        guard (try? first.computeDistance(&distance, to: second)) != nil else { return nil }
+        return distance
     }
 }
 
-/// Quality verdicts for one asset, computed from locally readable pixels.
-/// The review stays read-only: candidates are surfaced for the user, never
-/// rated, edited or deleted.
-struct LibraryQualityMetrics: Sendable {
-    let stamp: LibraryImageItem
-    let sharpness: Float
-    let faceCount: Int
-    let closedFaces: Int
-    let featurePrint: Data?
-}
-
-typealias LibraryQualityAnalyzer = @Sendable (LibraryImageItem) async -> LibraryQualityMetrics?
-
-/// Compares stored feature prints. Injectable so tests can describe similar
-/// and dissimilar assets without running Vision.
-typealias LibrarySimilarity = @Sendable (Data, Data) -> Float?
-
-/// Groups exact duplicates only when the full resource groups are equivalent.
-/// Approximate similarity never upgrades to an exact verdict: two assets that
-/// merely show the same frame but differ in RAW alternates or paired video
-/// stay out of the exact groups.
-enum LibraryResourceGroups {
-    static func exactGroups(
-        of items: [LibraryImageItem],
-        resources: (LibraryImageItem) -> [LibraryResourceInfo]?,
-        fingerprint: (LibraryResourceInfo, LibraryImageItem) -> String?
-    ) -> [[LibraryImageItem]] {
-        var bySignature: [String: [LibraryImageItem]] = [:]
-        var order: [String] = []
-        for item in items {
-            guard let descriptors = resources(item), !descriptors.isEmpty else { continue }
-            let signature = descriptors.map(\.signature).sorted().joined(separator: ";")
-            if bySignature[signature] == nil { order.append(signature) }
-            bySignature[signature, default: []].append(item)
-        }
-
-        var groups: [[LibraryImageItem]] = []
-        for signature in order {
-            var byPrints: [[String]: [LibraryImageItem]] = [:]
-            for item in bySignature[signature]! {
-                guard var prints = fingerprints(of: item, resources: resources, fingerprint: fingerprint)
-                else { continue }
-                byPrints[prints, default: []].append(item)
-            }
-            for (_, group) in byPrints where group.count > 1 {
-                groups.append(group)
-            }
-        }
-        return groups
-    }
-
-    private static func fingerprints(
-        of item: LibraryImageItem,
-        resources: (LibraryImageItem) -> [LibraryResourceInfo]?,
-        fingerprint: (LibraryResourceInfo, LibraryImageItem) -> String?
-    ) -> [String]? {
-        guard let descriptors = resources(item)?.sorted(by: { $0.signature < $1.signature }),
-              !descriptors.isEmpty else { return nil }
-        var prints: [String] = []
-        for descriptor in descriptors {
-            guard let print = fingerprint(descriptor, item) else { return nil }
-            prints.append(print)
-        }
-        return prints
-    }
-}
-
-/// Read-only scan of the current library scope: exact duplicates (verified by
-/// equivalent resource groups), approximate similar pairs, and low-quality
-/// candidates. Only the explicit item subset is inspected, progress streams
-/// per item, and every run is tagged so a superseded scan cannot report.
+/// Read-only review of an explicit asset subset. Reports exact duplicate
+/// groups (resource-group identity), similar neighbor pairs, closed-eye and
+/// blurry candidates with the folder cleanup thresholds. Only the first
+/// `windowLimit` assets are inspected so memory and pair comparisons stay
+/// bounded; progress streams per asset and a cancelled or superseded scan
+/// never reports. Nothing here writes, rates, moves or downloads anything.
 @MainActor
 final class LibraryCleanupScan {
+    nonisolated static let windowLimit = 2000
+    /// Similar photos are compared with their nearby neighbors in scope order,
+    /// which keeps the comparisons linear and matches burst sequences.
+    nonisolated static let neighborWindow = 8
+
+    struct Progress: Equatable {
+        var checked = 0
+        var indexed = 0
+        var verified = 0
+        var total = 0
+    }
+
     struct Results {
-        var exactGroups: [[LibraryImageItem]] = []
-        var similarPairs: [(LibraryImageItem, LibraryImageItem)] = []
-        var blurry: [LibraryImageItem] = []
-        var closedEyes: [LibraryImageItem] = []
-        var skipped = 0
+        var groups: [CleanupCategory: [[LibraryImageItem]]] = [:]
+        var progress = Progress()
     }
 
     enum Event {
-        case progress(item: LibraryImageItem, processed: Int, total: Int)
+        case progress(Progress)
         case finished(Results)
     }
 
-    /// Same blur verdict as the folder cleanup mode.
-    static let blurThreshold: Float = CleanupResult.blurThreshold
-
-    private let items: [LibraryImageItem]
-    private let analyzer: LibraryQualityAnalyzer
-    private let resourceProvider: LibraryResourceProviding?
-    private let similarity: LibrarySimilarity
-    private let similarThreshold: Float
     private var active: Task<Void, Never>?
-
-    init(
-        items: [LibraryImageItem], analyzer: @escaping LibraryQualityAnalyzer,
-        resourceProvider: LibraryResourceProviding?, similarity: @escaping LibrarySimilarity,
-        similarThreshold: Float = 20.0
-    ) {
-        self.items = items
-        self.analyzer = analyzer
-        self.resourceProvider = resourceProvider
-        self.similarity = similarity
-        self.similarThreshold = similarThreshold
-    }
 
     deinit { active?.cancel() }
 
-    @discardableResult
-    func run(requestID: UUID = UUID(), onUpdate: @escaping @MainActor (UUID, Event) -> Void) -> UUID {
-        active?.cancel()
-        let items = self.items
-        let analyzer = self.analyzer
-        let resourceProvider = self.resourceProvider
-        let similarity = self.similarity
-        let similarThreshold = self.similarThreshold
+    func run(
+        items: [LibraryImageItem], limit: Int = LibraryCleanupScan.windowLimit,
+        sample: @escaping LibraryQualitySampler, identity: @escaping LibraryIdentityResolver,
+        distance: @escaping LibraryPrintDistance = LibraryPrintDistances.vision,
+        onUpdate: @escaping @MainActor (Event) -> Void
+    ) {
+        cancel()
+        let window = Array(items.prefix(max(0, limit)))
         active = Task(priority: .utility) {
-            var metrics: [String: LibraryQualityMetrics] = [:]
-            var order: [String] = []
-            var skipped = 0
-            for item in items {
-                guard !Task.isCancelled else { return }
-                let value = await analyzer(item)
-                guard !Task.isCancelled else { return }
-                if let value {
-                    metrics[value.stamp.id] = value
-                    order.append(value.stamp.id)
-                } else {
-                    skipped += 1
-                }
-                onUpdate(requestID, .progress(item: item, processed: order.count + skipped, total: items.count))
-            }
-            guard !Task.isCancelled else { return }
-
             var results = Results()
-            results.skipped = skipped
-            if let resourceProvider {
-                results.exactGroups = LibraryResourceGroups.exactGroups(
-                    of: items,
-                    resources: { resourceProvider.resources(for: $0) },
-                    fingerprint: { resourceProvider.fingerprint(of: $0, in: $1) }
-                )
+            results.progress.total = window.count
+            var byPixels: [String: [LibraryImageItem]] = [:]
+            var prints: [(LibraryImageItem, Data)] = []
+            for item in window {
+                guard !Task.isCancelled else { return }
+                let analysis = await sample(item)
+                guard !Task.isCancelled else { return }
+                results.progress.checked += 1
+                if let analysis {
+                    results.progress.indexed += 1
+                    let metrics = analysis.metrics
+                    if CleanupResult.isBlurry(metrics) { results.groups[.blurry, default: []].append([item]) }
+                    if !metrics.closedFaces.isEmpty { results.groups[.closedEyes, default: []].append([item]) }
+                    if let digest = analysis.pixelDigest { byPixels[digest, default: []].append(item) }
+                    if let print = metrics.featurePrint { prints.append((item, print)) }
+                }
+                onUpdate(.progress(results.progress))
             }
-            if !Task.isCancelled {
-                // Exact duplicates already imply identical pixels; approximate
-                // pairs cover the similar-but-not-identical remainder and are
-                // reported separately from exact groups.
-                let exact = Set(results.exactGroups.flatMap { group in group.map { $0.id } })
-                let indexed = order.compactMap { metrics[$0] }.sorted { $0.stamp.id < $1.stamp.id }
-                var pairs: [(LibraryImageItem, LibraryImageItem)] = []
-                for i in 0..<indexed.count {
+
+            // Only assets that share rendition pixels have their resource
+            // groups read; the verdict itself comes from the full group.
+            var exact: [LibraryResourceIdentity: [LibraryImageItem]] = [:]
+            for candidates in byPixels.values where candidates.count > 1 {
+                for item in candidates {
                     guard !Task.isCancelled else { return }
-                    for j in (i + 1)..<indexed.count {
-                        let a = indexed[i], b = indexed[j]
-                        guard !exact.contains(a.stamp.id) || !exact.contains(b.stamp.id) else { continue }
-                        guard let distance = similarity(a.featurePrint ?? Data(), b.featurePrint ?? Data())
-                        else { continue }
-                        if distance <= similarThreshold { pairs.append((a.stamp, b.stamp)) }
+                    if let identity = await identity(item) {
+                        exact[identity, default: []].append(item)
                     }
-                }
-                results.similarPairs = pairs
-            }
-            if !Task.isCancelled {
-                for id in order {
-                    guard let value = metrics[id] else { continue }
-                    if value.faceCount > 0, value.closedFaces > 0 {
-                        results.closedEyes.append(value.stamp)
-                    } else if value.sharpness < Self.blurThreshold {
-                        results.blurry.append(value.stamp)
-                    }
+                    results.progress.verified += 1
+                    onUpdate(.progress(results.progress))
                 }
             }
+            let order = Dictionary(uniqueKeysWithValues: window.enumerated().map { ($1.id, $0) })
+            results.groups[.duplicate] = exact.values.filter { $0.count > 1 }.sorted {
+                order[$0[0].id, default: 0] < order[$1[0].id, default: 0]
+            }
+
+            let exactIDs = Set(exact.values.filter { $0.count > 1 }.flatMap { $0.map(\.id) })
+            results.groups[.similar] = await Self.similarGroups(prints, excluding: exactIDs, distance: distance)
             guard !Task.isCancelled else { return }
-            onUpdate(requestID, .finished(results))
+            onUpdate(.finished(results))
         }
-        return requestID
     }
 
-    func cancel() { active?.cancel() }
+    func cancel() {
+        active?.cancel()
+        active = nil
+    }
+
+    /// Each photo keeps its closest earlier neighbor within the window, so a
+    /// burst yields a chain of adjacent pairs rather than every combination.
+    nonisolated private static func similarGroups(
+        _ prints: [(LibraryImageItem, Data)], excluding exactIDs: Set<String>,
+        distance: @escaping LibraryPrintDistance
+    ) async -> [[LibraryImageItem]] {
+        await Task.detached(priority: .utility) {
+            let threshold = CleanupResult.similarDistance
+            var groups: [[LibraryImageItem]] = []
+            for (index, entry) in prints.enumerated() {
+                guard !Task.isCancelled else { return [] }
+                guard !exactIDs.contains(entry.0.id) else { continue }
+                var best: (LibraryImageItem, Float)?
+                let start = max(0, index - neighborWindow)
+                for (item, print) in prints[start..<index] where !exactIDs.contains(item.id) {
+                    guard let value = distance(entry.1, print), value <= threshold else { continue }
+                    // Ties prefer the most recent neighbor, so a burst chains to the previous shot.
+                    if best.map({ value <= $0.1 }) ?? true { best = (item, value) }
+                }
+                if let best { groups.append([best.0, entry.0]) }
+            }
+            return groups
+        }.value
+    }
 }

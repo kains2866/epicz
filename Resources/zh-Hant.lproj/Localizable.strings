@@ -1590,3 +1590,12 @@ Return  重新命名目前圖片
 "photoLibrary.reverseOrder" = "反向排序";
 "photoSearch.library" = "搜尋圖庫照片";
 "photoSearch.progress.cloud" = " · %1$@ 張僅在 iCloud";
+"menu.reviewQuality" = "複查照片品質…";
+"photoLibrary.review.scope" = "複查「%@」· %d 張";
+"photoLibrary.review.progress" = "已檢查 %1$@/%2$@ · 已索引 %3$@ · 已核對資源 %4$@";
+"photoLibrary.review.limit" = "僅檢查了前 %d 張";
+"photoLibrary.review.category" = "複查類別";
+"photoLibrary.review.results" = "複查結果";
+"photoLibrary.review.searchScope" = "搜尋結果";
+"photoLibrary.review.cancelled" = "複查已取消";
+"photoLibrary.review.readOnly" = "唯讀複查：不會修改、搬移或刪除照片";

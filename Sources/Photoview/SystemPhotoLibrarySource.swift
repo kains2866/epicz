@@ -42,11 +42,14 @@ protocol SystemLibraryProviding: AnyObject {
     /// Read-only original filename of the asset's photo resource, when it can
     /// be read locally. The default reports no name.
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
     func observe(_ changed: @escaping () -> Void)
     func stop()
 }
 
 extension SystemLibraryProviding {
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
+
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         completion(nil)
     }
@@ -408,6 +411,47 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             DispatchQueue.main.async { completion(name) }
         }
         queue.addOperation(operation)
+    }
+
+    /// Exact-duplicate identity for the read-only quality review. The whole
+    /// resource group is hashed from local PhotoKit data (originals, RAW
+    /// alternates, Live Photo video) without network access, so two assets
+    /// only group when every resource carries the same bytes. nil means the
+    /// group could not be verified locally and the asset is left out.
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? {
+        let resources: [PHAssetResource]? = await withCheckedContinuation { continuation in
+            let operation = BlockOperation()
+            operation.addExecutionBlock { [access] in
+                guard LibraryPermission(access.status) == .allowed,
+                      let asset = access.image(id: item.id),
+                      asset.modificationDate == item.modificationDate,
+                      CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize
+                else { continuation.resume(returning: nil); return }
+                let group = PHAssetResource.assetResources(for: asset)
+                continuation.resume(returning: group.isEmpty ? nil : group)
+            }
+            queue.addOperation(operation)
+        }
+        guard let resources else { return nil }
+        var fingerprints: [LibraryResourceFingerprint] = []
+        for resource in resources {
+            guard let fingerprint = await read(resource), !Task.isCancelled else { return nil }
+            fingerprints.append(fingerprint)
+        }
+        return LibraryResourceIdentity(fingerprints)
+    }
+
+    private func read(_ resource: PHAssetResource) async -> LibraryResourceFingerprint? {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        let digest = await LibraryResourceDigest().read { data, completion in
+            let request = PHAssetResourceManager.default().requestData(
+                for: resource, options: options, dataReceivedHandler: data, completionHandler: completion)
+            return { PHAssetResourceManager.default().cancelDataRequest(request) }
+        }
+        guard let digest else { return nil }
+        return LibraryResourceFingerprint(type: resource.type.rawValue,
+                                          format: resource.uniformTypeIdentifier, digest: digest)
     }
 
     func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,

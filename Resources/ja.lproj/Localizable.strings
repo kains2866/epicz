@@ -1585,3 +1585,12 @@ Return  表示中の画像を名称変更
 "photoLibrary.reverseOrder" = "逆順にする";
 "photoSearch.library" = "写真ライブラリを検索";
 "photoSearch.progress.cloud" = " · iCloudにのみある%1$@件";
+"menu.reviewQuality" = "写真の品質をチェック…";
+"photoLibrary.review.scope" = "「%@」をチェック中 · %d枚";
+"photoLibrary.review.progress" = "チェック %1$@/%2$@ · インデックス済み %3$@ · リソース検証済み %4$@";
+"photoLibrary.review.limit" = "最初の%d枚のみチェックしました";
+"photoLibrary.review.category" = "チェックのカテゴリ";
+"photoLibrary.review.results" = "チェック結果";
+"photoLibrary.review.searchScope" = "検索結果";
+"photoLibrary.review.cancelled" = "チェックをキャンセルしました";
+"photoLibrary.review.readOnly" = "読み取り専用のチェック：写真の変更、移動、削除は行いません";

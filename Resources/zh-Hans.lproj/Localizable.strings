@@ -1602,3 +1602,12 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.reverseOrder" = "反向排序";
 "photoSearch.library" = "搜索图库照片";
 "photoSearch.progress.cloud" = " · %1$@ 张仅在 iCloud";
+"menu.reviewQuality" = "复查照片质量…";
+"photoLibrary.review.scope" = "复查「%@」· %d 张";
+"photoLibrary.review.progress" = "已检查 %1$@/%2$@ · 已索引 %3$@ · 已核对资源 %4$@";
+"photoLibrary.review.limit" = "仅检查了前 %d 张";
+"photoLibrary.review.category" = "复查类别";
+"photoLibrary.review.results" = "复查结果";
+"photoLibrary.review.searchScope" = "搜索结果";
+"photoLibrary.review.cancelled" = "复查已取消";
+"photoLibrary.review.readOnly" = "只读复查：不会修改、移动或删除照片";
