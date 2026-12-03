@@ -326,6 +326,7 @@ final class ViewerViewController: NSViewController {
         }
         imageView.onCommand = { [weak self] action in self?.perform(action) }
         imageView.onLUTSourceChange = { [weak self] in self?.refreshLUTPreview() }
+        imageView.onLUTPreviewChange = { [weak self] in self?.refreshInspectOverlays() }
         #if FLIPIC_PRO
         imageView.onKeyUp = { [weak self] event in self?.filmKeyUp(event) ?? false }
         #endif

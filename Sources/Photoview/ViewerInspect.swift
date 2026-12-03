@@ -102,7 +102,7 @@ extension ViewerViewController {
             inspect.refresh(on: imageView, image: nil)
             return
         }
-        inspect.refresh(on: imageView, image: imageView.currentImage, afURL: inspect.showAF ? url : nil, onAF: { [weak self] boxes in
+        inspect.refresh(on: imageView, image: imageView.inspectedImage, afURL: inspect.showAF ? url : nil, onAF: { [weak self] boxes in
             if notifyMissingAF {
                 self?.flash(boxes.isEmpty ? L10n.t("inspect.afNone", "这张照片没有记录对焦框")
                                           : L10n.t("inspect.afOn", "已显示相机对焦框"), seconds: 1.6)

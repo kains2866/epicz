@@ -48,7 +48,8 @@ enum SystemPhotoLibraryLUTSelfTest {
         let store = try EpiczLUTStore.applicationSupport()
         let file = scratch.appendingPathComponent("fixture.cube")
         try ("LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17)).write(to: file, atomically: true, encoding: .utf8)
-        let asset = try store.importCube(from: file).asset
+        let imported = try store.importCube(from: file)
+        let asset = imported.asset
         let preset = try store.savePreset(named: UUID().uuidString, lut: asset, intensity: 0.5)
         defer {
             try? store.removePreset(id: preset.id)
@@ -74,7 +75,7 @@ enum SystemPhotoLibraryLUTSelfTest {
             return Data(bytes: data, count: ctx.bytesPerRow * ctx.height)
         }
         let draft = try image(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), width: 2)
-        let final = try image(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), width: 4)
+        let final = try image(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), width: 4)
         let source = FakeLibrary()
         let details = Details()
         let viewer = SystemPhotoLibraryViewController(source: source, details: details)
@@ -173,6 +174,8 @@ enum SystemPhotoLibraryLUTSelfTest {
         }
         CGImageDestinationAddImage(encoder, final, nil)
         try expect(CGImageDestinationFinalize(encoder), "cannot write the synthetic saved rendition")
+        let folderSource = scratch.appendingPathComponent("Original.png")
+        try FileManager.default.copyItem(at: saved, to: folderSource)
         details.deliver?(.success(saved))
         guard let sheet = viewer.photoExport?.sheet else { throw Failure(description: "library export sheet missing") }
         try wait("export did not inherit the live LUT strength") { sheet.accessory.options.selectedLUT?.intensity == 0.75 }
@@ -188,12 +191,38 @@ enum SystemPhotoLibraryLUTSelfTest {
             throw Failure(description: "confirmed Photos export did not write an image")
         }
         try expect(bytes(decoded) == bytes(presented), "decoded PNG differs from the visible preview")
+
+        let folderWindow = ViewerWindowController()
+        defer { folderWindow.close() }
+        guard let folder = folderWindow.contentViewController as? ViewerViewController else { throw Failure(description: "missing folder viewer") }
+        folderWindow.showWindow(nil)
+        folder.open(url: folderSource)
+        try wait("folder did not load the unfiltered fixture") {
+            folder.imageView.currentImage != nil && !folder.imageView.isShowingDraft
+        }
+        folder.toggleHistogram(nil)
+        folder.toggleClipping(nil)
+        viewer.toggleClipping(nil)
+        let originalHistogram = PhotoHistogram.compute(final)
+        try wait("folder fixture must initially contain clipped highlights") {
+            originalHistogram?.highlightPercent ?? 0 > 0 && folder.inspect.histogramView.histogram == originalHistogram
+        }
+        _ = folder.setViewerLUT(.init(asset: asset, lut: imported.lut, intensity: 0.75))
+        try wait("folder did not display the matching LUT") { bytes(folder.imageView.lutPreviewImage) == bytes(presented) }
+        func inspectionMatches(_ histogram: PhotoHistogram?) -> Bool {
+            histogram != nil && viewer.inspect.histogramView.histogram == histogram && folder.inspect.histogramView.histogram == histogram
+                && canvas.debugInspectMaskBytes != nil && canvas.debugInspectMaskBytes == folder.imageView.debugInspectMaskBytes
+        }
+        let gradedHistogram = presented.flatMap(PhotoHistogram.compute)
+        try expect(gradedHistogram?.highlightPercent == 0, "LUT fixture did not remove clipped highlights")
+        try wait("folder and Photos inspection differ with a visible LUT") { inspectionMatches(gradedHistogram) }
+        let gradedMask = canvas.debugInspectMaskBytes
+        _ = folder.setViewerLUT(nil)
         popup.selectItem(at: 0)
         _ = popup.sendAction(popup.action, to: popup.target)
         try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage === final, "Off did not restore the original")
-        let originalHistogram = PhotoHistogram.compute(final)
-        try wait("turning the LUT off did not restore the original histogram") {
-            originalHistogram != nil && viewer.inspect.histogramView.histogram == originalHistogram
+        try wait("turning the LUT off did not restore both viewers’ histogram and clipping mask") {
+            inspectionMatches(originalHistogram) && canvas.debugInspectMaskBytes != gradedMask
         }
         popup.selectItem(withTitle: preset.name)
         _ = popup.sendAction(popup.action, to: popup.target)

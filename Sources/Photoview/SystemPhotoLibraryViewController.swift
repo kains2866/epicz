@@ -272,6 +272,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
         }
         canvas.onImageSet = { [weak self] in self?.displayedImageChanged() }
+        canvas.onLUTPreviewChange = canvas.onImageSet
         canvas.onKeyIntercept = { [weak self] event in
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
@@ -321,7 +322,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func refreshInspection() {
-        let image = canInspect ? (canvas.lutPreviewImage ?? canvas.currentImage) : nil
+        let image = canInspect ? canvas.inspectedImage : nil
         inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
         inspect.refresh(on: canvas, image: image, canApply: { [weak self] in self?.hasAccess() == true })
     }
@@ -666,18 +667,12 @@ extension SystemPhotoLibraryViewController {
         panel.show(attachedTo: parent, sender: sender)
     }
 
-    private func displayLUTPreview(_ preview: CGImage?, for original: CGImage) {
-        guard preview !== canvas.lutPreviewImage else { return }
-        canvas.setLUTPreview(preview, for: original)
-        displayedImageChanged()
-    }
-
     private func refreshLUTPreview() {
         guard let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
               libraryToolsAvailable, let item = selected else {
             lutPreview.cancel()
             if lutSelection == nil { clearLUTPreviewFailure() }
-            if let original = canvas.unfilteredDisplayImage { displayLUTPreview(nil, for: original) }
+            if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
             return
         }
         lutPreview.request(image: original, selection: selection) { [weak self] result in
@@ -686,9 +681,9 @@ extension SystemPhotoLibraryViewController {
             switch result {
             case .success(let image):
                 self.clearLUTPreviewFailure()
-                self.displayLUTPreview(image, for: original)
+                self.canvas.setLUTPreview(image, for: original)
             case .failure:
-                self.displayLUTPreview(nil, for: original)
+                self.canvas.setLUTPreview(nil, for: original)
                 let reason = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + selection.asset.name
                 self.lutPreviewFailure = (item.id, reason)
                 if self.photoExport == nil { self.showExportMessage(reason) }
