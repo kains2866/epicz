@@ -96,6 +96,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         try expect(canvas.menu?.items.contains { $0.action == action && $0.target === viewer } == true,
                    "canvas menu lacks its window's LUT command")
         request.finish(.image(draft, final: false))
+        viewer.toggleHistogram(nil)
         canvas.keyDown(with: event)
         guard let panel = window.childWindows?.first(where: { $0.windowController is EpiczLUTPanel }), panel.isVisible,
               let content = panel.contentView else { throw Failure(description: "library shortcut did not open the LUT panel") }
@@ -128,6 +129,10 @@ enum SystemPhotoLibraryLUTSelfTest {
             let expected = try bytes(EpiczLUTRendering.renderExport(image: original, token: token, store: store))
             try expect(expected != nil && expected != bytes(original), "fixture LUT did not change the source")
             try wait("preview differs from the export renderer at \(intensity)") { bytes(canvas.lutPreviewImage) == expected }
+            let histogram = canvas.lutPreviewImage.flatMap(PhotoHistogram.compute)
+            try wait("inspection does not match the visible LUT preview") {
+                histogram != nil && viewer.inspect.histogramView.histogram == histogram
+            }
             try expect(canvas.unfilteredDisplayImage === original, "grading replaced the unfiltered source")
         }
         try checkGrade(draft, 0.5)
@@ -148,6 +153,14 @@ enum SystemPhotoLibraryLUTSelfTest {
         defaults.set(png, forKey: "export.format")
         viewer.exportDirectory = scratch
         viewer.exportAs(nil)
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            let copy = NSMenuItem(title: "", action: #selector(viewer.copyImage(_:)), keyEquivalent: "")
+            try expect(viewer.validateMenuItem(copy), "missing copy before export scope refresh")
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            try expect(!viewer.validateMenuItem(copy), "export reactivation permits copy of unvalidated pixels")
+            source.loads.last?.finish([], FakeAssets(count: 2))
+            try expect(viewer.validateMenuItem(copy) && viewer.photoExport != nil, "validated export did not restore Copy")
+        }
         // A cloud-only saved rendition can arrive after the user changes the preview.
         strength(0.75)
         try checkGrade(final, 0.75)
@@ -178,6 +191,10 @@ enum SystemPhotoLibraryLUTSelfTest {
         popup.selectItem(at: 0)
         _ = popup.sendAction(popup.action, to: popup.target)
         try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage === final, "Off did not restore the original")
+        let originalHistogram = PhotoHistogram.compute(final)
+        try wait("turning the LUT off did not restore the original histogram") {
+            originalHistogram != nil && viewer.inspect.histogramView.histogram == originalHistogram
+        }
         popup.selectItem(withTitle: preset.name)
         _ = popup.sendAction(popup.action, to: popup.target)
         viewer.exportAs(nil)

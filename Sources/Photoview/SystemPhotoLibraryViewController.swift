@@ -34,6 +34,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var lutPanel: EpiczLUTPanel?
     private var lutSelection: EpiczLUTPanel.Selection?
     private var lutPreviewFailure: (itemID: String, reason: String)?
+    let inspect = ViewerInspectState()
     private let strip = FilmstripView()
     private let albums = NSPopUpButton()
     private let position = NSTextField(labelWithString: "")
@@ -135,7 +136,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         detailsLabel.lineBreakMode = .byTruncatingTail
         detailsLabel.isHidden = true
         albums.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for child in [canvas, strip, albums, position, tools, editButton, detailsLabel, notice] as [NSView] {
+        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, detailsLabel, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
@@ -157,6 +158,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
+            inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
             strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -177,12 +180,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         guard hasAccess() else { return }
-        source.observe { [weak self] in
-            guard let self else { return }
-            self.validatingCopySelection = true
-            self.clipboard.cancel()
-            self.reload()
-        }
+        source.observe { [weak self] in self?.revalidateSelection() }
         reload()
     }
 
@@ -273,9 +271,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             default: break
             }
         }
-        canvas.onKeyIntercept = { event in
+        canvas.onImageSet = { [weak self] in self?.displayedImageChanged() }
+        canvas.onKeyIntercept = { [weak self] event in
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
+            case .histogram: self?.toggleHistogram(nil); return true
+            case .clipping: self?.toggleClipping(nil); return true
+            case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
                  .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText:
                 return false
@@ -302,17 +304,52 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func contextMenu(for item: LibraryImageItem) -> NSMenu {
         let menu = exportMenu()
         addCopyCommands(to: menu, for: item)
+        for (command, selector) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
+                                    (.clipping, #selector(toggleClipping(_:))),
+                                    (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
+            menu.addItem(withTitle: command.title, action: selector, keyEquivalent: "").target = self
+        }
         return menu
     }
 
+    private var canInspect: Bool { !stopped && editor == nil && canvas.currentImage != nil }
+
+    private func displayedImageChanged() {
+        inspect.histogramView.histogram = nil
+        canvas.setInspectMask(nil)
+        refreshInspection()
+    }
+
+    private func refreshInspection() {
+        let image = canInspect ? (canvas.lutPreviewImage ?? canvas.currentImage) : nil
+        inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
+        inspect.refresh(on: canvas, image: image, canApply: { [weak self] in self?.hasAccess() == true })
+    }
+
+    private func toggleInspection(_ flag: ReferenceWritableKeyPath<ViewerInspectState, Bool>) {
+        guard canInspect, hasAccess() else { return }
+        inspect[keyPath: flag].toggle()
+        refreshInspection()
+    }
+
+    @objc func toggleHistogram(_ sender: Any?) { toggleInspection(\.showHistogram) }
+    @objc func toggleClipping(_ sender: Any?) { toggleInspection(\.showClipping) }
+    @objc func toggleFocusPeaking(_ sender: Any?) { toggleInspection(\.showPeaking) }
+
     @objc private func didBecomeActive() { refreshScope() }
+
+    private func revalidateSelection() {
+        validatingCopySelection = true
+        clipboard.cancel()
+        reload()
+    }
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         // PhotoKit can narrow the accessible set without changing the mapped permission.
         if photoExport != nil && pause == nil {
             // Keep the selected version and sheet while the refreshed snapshot is checked by select(_:refresh:).
-            reload()
+            revalidateSelection()
             return
         }
         clearSnapshot(rememberSelection: true)
@@ -382,8 +419,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return onClose != nil && !protectsEditDraft
         case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
         case #selector(toggleFilmstrip(_:)): return !stopped && editor == nil
+        case #selector(toggleHistogram(_:)): menuItem.state = inspect.showHistogram ? .on : .off
+        case #selector(toggleClipping(_:)): menuItem.state = inspect.showClipping ? .on : .off
+        case #selector(toggleFocusPeaking(_:)): menuItem.state = inspect.showPeaking ? .on : .off
         default: return selected != nil && editor == nil
         }
+        return canInspect && source.permission == .allowed
     }
 
     private func populateMenu(_ available: [LibraryAlbum]) {
@@ -625,12 +666,18 @@ extension SystemPhotoLibraryViewController {
         panel.show(attachedTo: parent, sender: sender)
     }
 
+    private func displayLUTPreview(_ preview: CGImage?, for original: CGImage) {
+        guard preview !== canvas.lutPreviewImage else { return }
+        canvas.setLUTPreview(preview, for: original)
+        displayedImageChanged()
+    }
+
     private func refreshLUTPreview() {
         guard let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
               libraryToolsAvailable, let item = selected else {
             lutPreview.cancel()
             if lutSelection == nil { clearLUTPreviewFailure() }
-            if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
+            if let original = canvas.unfilteredDisplayImage { displayLUTPreview(nil, for: original) }
             return
         }
         lutPreview.request(image: original, selection: selection) { [weak self] result in
@@ -639,9 +686,9 @@ extension SystemPhotoLibraryViewController {
             switch result {
             case .success(let image):
                 self.clearLUTPreviewFailure()
-                self.canvas.setLUTPreview(image, for: original)
+                self.displayLUTPreview(image, for: original)
             case .failure:
-                self.canvas.setLUTPreview(nil, for: original)
+                self.displayLUTPreview(nil, for: original)
                 let reason = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + selection.asset.name
                 self.lutPreviewFailure = (item.id, reason)
                 if self.photoExport == nil { self.showExportMessage(reason) }
