@@ -1555,3 +1555,23 @@ Arraste uma pasta ou imagem para abrir";
 "rawFiles.linked" = "Operação bloqueada. Arquivos RAW, fotos ou arquivos XMP com o mesmo nome podem ser separados.";
 "rawFiles.unverified" = "Não foi possível verificar os arquivos ou seus arquivos auxiliares. Atualize a pasta e tente novamente.";
 "rawFiles.restoreCollision" = "O local original está ocupado. Mova o arquivo em conflito e tente novamente.";
+
+/* System Photo Library */
+"library.open" = "Abrir Fototeca do Sistema";
+"library.openHint" = "Escolha uma imagem, uma pasta ou uma fototeca.";
+"library.denied" = "Para explorar a Fototeca do Sistema, permita que o epicz acesse suas fotos nos Ajustes do Sistema.";
+"library.restricted" = "O acesso à Fototeca do Sistema está restrito neste Mac.";
+"library.settings" = "Abrir Ajustes do Sistema";
+"library.packageSelection" = "Só é possível abrir a fototeca definida atualmente como a Fototeca do Sistema neste Mac. Outras fototecas ainda não são compatíveis.";
+"library.packageHint" = "Escolha Arquivo → Abrir Fototeca do Sistema para explorar a Fototeca do Sistema deste Mac.";
+"library.busy" = "Conclua a operação de arquivo ou a edição em andamento antes de abrir a Fototeca do Sistema.";
+"photoLibrary.allPhotos" = "Todas as Fotos";
+"photoLibrary.albums" = "Álbuns";
+"photoLibrary.loading" = "Carregando…";
+"photoLibrary.empty" = "Nenhuma foto";
+"photoLibrary.cloud" = "Esta foto está no iCloud.";
+"photoLibrary.download" = "Baixar para visualizar";
+"photoLibrary.downloading" = "Baixando… %d%%";
+"photoLibrary.failure" = "Não foi possível carregar esta foto.";
+"photoLibrary.retry" = "Tentar novamente";
+"photoLibrary.position" = "%d / %d";

@@ -1560,3 +1560,23 @@ Return  重新命名目前圖片
 "rawFiles.linked" = "已阻止操作。同名的 RAW、照片或 XMP 檔案可能被拆散。";
 "rawFiles.unverified" = "已阻止操作。無法確認檔案或附屬檔的狀態。請重新整理資料夾後再試。";
 "rawFiles.restoreCollision" = "無法放回。原位置已有檔案。請移走衝突的檔案後再試。";
+
+/* System Photo Library */
+"library.open" = "打開系統照片圖庫";
+"library.openHint" = "選擇圖片、檔案夾或照片圖庫。";
+"library.denied" = "請在「系統設定」中允許 epicz 取用照片，以瀏覽系統照片圖庫。";
+"library.restricted" = "這部 Mac 限制了系統照片圖庫的取用權限。";
+"library.settings" = "打開系統設定";
+"library.packageSelection" = "只能打開這部 Mac 目前指定的系統照片圖庫，暫不支援其他圖庫。";
+"library.packageHint" = "選擇「檔案→打開系統照片圖庫」來瀏覽這部 Mac 的系統照片圖庫。";
+"library.busy" = "請先完成目前的檔案操作或編輯，再打開系統照片圖庫。";
+"photoLibrary.allPhotos" = "所有照片";
+"photoLibrary.albums" = "相簿";
+"photoLibrary.loading" = "正在載入…";
+"photoLibrary.empty" = "沒有照片";
+"photoLibrary.cloud" = "此照片儲存在 iCloud 中。";
+"photoLibrary.download" = "下載以檢視";
+"photoLibrary.downloading" = "正在下載… %d%%";
+"photoLibrary.failure" = "無法載入此照片。";
+"photoLibrary.retry" = "再試一次";
+"photoLibrary.position" = "%d / %d";

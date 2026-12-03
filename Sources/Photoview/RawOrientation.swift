@@ -66,15 +66,17 @@ enum RawOrientation {
     }
 
     /// 带错误原因的无损写回：文件系统/权限报错返回具体 localizedDescription，格式校验不通过返回 nil（供上层兜底另存 JPEG）
-    static func writeWithError(url: URL, clockwiseTurns turns: Int, to out: URL) -> (ok: Bool, error: String?) {
+    static func writeWithError(url: URL, clockwiseTurns turns: Int, to out: URL, source: Straighten.SaveSource? = nil) -> (ok: Bool, error: String?) {
         let turns = ((turns % 4) + 4) % 4
         guard let (current, fromSystem) = currentOrientation(url), cycle[current] != nil else { return (false, nil) }
         var o = current
         for _ in 0..<turns { o = cycle[o]! }
         let fm = FileManager.default
         let tmp = out.deletingLastPathComponent().appendingPathComponent(".flipic-rotate-\(UUID().uuidString).\(url.pathExtension)")
-        do { try fm.copyItem(at: url, to: tmp) } catch { return (false, error.localizedDescription) }   // APFS 上是克隆，不占空间、很快
+        do { try fm.copyItem(at: url.resolvingSymlinksInPath(), to: tmp) } catch { return (false, error.localizedDescription) }   // APFS 上是克隆，不占空间、很快
         func fail(_ err: String? = nil) -> (Bool, String?) { try? fm.removeItem(at: tmp); return (false, err) }
+        // Only patch a regular staging file. A copied symlink would write through to its target.
+        guard RawFileSafety.FileIdentity(at: tmp) != nil else { return fail(RawFileSafety.unverifiedMessage) }
         // 相机卡里设过「保护」的照片拷出来可能是 0444 只读；如果原文件本身没有 Finder 锁定（uchg），先给临时副本加上写权限再改方向字节
         if let attrs = try? fm.attributesOfItem(atPath: tmp.path),
            let perm = attrs[.posixPermissions] as? Int, (perm & 0o200) == 0 {
@@ -109,7 +111,7 @@ enum RawOrientation {
             }
         }
         do {
-            try Straighten.replaceFile(tmp, at: out)
+            try Straighten.replaceFile(tmp, at: out, source: source)
             return (true, nil)
         } catch {
             return fail(error.localizedDescription)

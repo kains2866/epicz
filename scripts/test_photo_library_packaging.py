@@ -1,0 +1,94 @@
+"""Inspect a signed macOS app without launching it or requesting Photos access."""
+import argparse
+import plistlib
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "Resources"
+LOCALES = "ar de en es fr it ja ko pt-BR ru tr vi zh-Hans zh-Hant".split()
+HOST_KEYS = ("library.open", "library.openHint", "library.denied", "library.restricted", "library.settings",
+             "library.packageSelection", "library.packageHint", "library.busy")
+VIEWER_KEYS = tuple("photoLibrary." + key for key in (
+    "allPhotos", "albums", "position", "loading", "empty", "cloud",
+    "download", "downloading", "failure", "retry",
+))
+USAGE = "NSPhotoLibraryUsageDescription"
+PHOTOS = "com.apple.security.personal-information.photos-library"
+
+
+def read_strings(path):
+    xml = subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", path])
+    return plistlib.loads(xml)
+
+
+@unittest.skipUnless(__name__ == "__main__", "run with a signing profile and a signed app")
+class PackagingTests(unittest.TestCase):
+    def test_usage_description(self):
+        with (app / "Contents/Info.plist").open("rb") as stream:
+            self.assertTrue(plistlib.load(stream).get(USAGE, "").strip())
+
+    def test_localizations(self):
+        for table, keys in [("InfoPlist", [USAGE]), ("Localizable", VIEWER_KEYS + HOST_KEYS)]:
+            english = read_strings(ROOT / "en.lproj" / f"{table}.strings")
+            for locale in LOCALES:
+                with self.subTest(locale=locale, table=table):
+                    relative = Path(f"{locale}.lproj") / f"{table}.strings"
+                    packaged = app / "Contents/Resources" / relative
+                    self.assertTrue(packaged.is_file(), str(packaged))
+                    actual = read_strings(packaged)
+                    source = read_strings(ROOT / relative)
+                    missing = [key for key in keys if not actual.get(key, "").strip()]
+                    self.assertEqual(missing, [], f"Missing {missing}")
+                    for key in keys:
+                        self.assertEqual(actual[key], source[key], key)
+                        shared_word = locale == "fr" and key == "photoLibrary.albums"
+                        if locale != "en" and key != "photoLibrary.position" and not shared_word:
+                            self.assertNotEqual(actual[key], english[key], key)
+                    if table == "Localizable":
+                        self.assertIn(actual["menu.file"], actual["library.packageHint"])
+                        self.assertIn(actual["library.open"], actual["library.packageHint"])
+                        self.assertEqual(actual["photoLibrary.position"].count("%d"), 2)
+                        self.assertIn("%d%%", actual["photoLibrary.downloading"])
+
+    def test_host_copy(self):
+        resources = app / "Contents/Resources"
+        english = read_strings(resources / "en.lproj/Localizable.strings")
+        chinese = read_strings(resources / "zh-Hans.lproj/Localizable.strings")
+        self.assertEqual(english["library.open"], "Open System Photo Library")
+        self.assertEqual(english["library.openHint"],
+                         "Choose an image, a folder, or a photo library.")
+        self.assertEqual(english["library.packageSelection"],
+                         "Only this Mac’s current System Photo Library can be opened. "
+                         "Other photo libraries are not yet supported.")
+        self.assertEqual(chinese["library.open"], "打开系统照片图库")
+        self.assertEqual(chinese["library.openHint"], "选择图片、文件夹或照片图库。")
+        self.assertEqual(chinese["library.packageSelection"],
+                         "只打开此 Mac 当前指定的系统照片图库，其他图库暂不支持。")
+        self.assertEqual(chinese["library.packageHint"],
+                         "使用「文件→打开系统照片图库」浏览此 Mac 的系统图库。")
+        self.assertEqual(chinese["library.busy"],
+                         "请先完成当前文件操作或编辑，再打开系统照片图库。")
+
+    def test_signature(self):
+        subprocess.run(["codesign", "--verify", "--strict", app], check=True)
+        xml = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", app])
+        entitlements = plistlib.loads(xml) if xml else {}
+        self.assertIs(entitlements.get(PHOTOS), True, PHOTOS)
+        sandbox = "com.apple.security.app-sandbox"
+        if profile == "xcode":
+            self.assertIs(entitlements.get(sandbox), True, sandbox)
+            self.assertIs(entitlements.get("com.apple.security.files.user-selected.read-write"), True)
+        else:
+            self.assertFalse(entitlements.get(sandbox))
+            flags = subprocess.check_output(["codesign", "-dv", app], stderr=subprocess.STDOUT)
+            self.assertRegex(flags, rb"flags=0x[0-9a-f]+\([^)]*\bruntime\b")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", choices=["xcode", "manual"])
+    parser.add_argument("app", type=Path)
+    args = parser.parse_args()
+    profile, app = args.profile, args.app
+    unittest.main(argv=[__file__])

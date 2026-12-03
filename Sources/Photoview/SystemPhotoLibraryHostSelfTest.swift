@@ -1,0 +1,609 @@
+#if DEBUG
+import AppKit
+import ObjectiveC
+
+/// Exercises the actual window controller, source sheet and AppKit action routing.
+@MainActor
+enum SystemPhotoLibraryHostSelfTest {
+    private struct Failure: Error, CustomStringConvertible {
+        let description: String
+        init(_ message: String) { description = message }
+    }
+
+    static func run() -> Int32 {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("epicz-library-host-\(UUID().uuidString)", isDirectory: true)
+        var failures: Int32 = 0
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let files = ["one.png", "two.png"].map { directory.appendingPathComponent($0) }
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 24, pixelsHigh: 16,
+                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            guard let png = bitmap?.representation(using: .png, properties: [:]) else {
+                throw Failure("cannot encode fixture")
+            }
+            for file in files { try png.write(to: file) }
+
+            let packages = ["Selected.photoslibrary", "Other.photoslibrary"].map {
+                directory.appendingPathComponent($0, isDirectory: true)
+            }
+            for package in packages {
+                try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+            }
+            let originals = packages[0].appendingPathComponent("originals", isDirectory: true)
+            try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: false)
+            let nested = originals.appendingPathComponent("private.png")
+            try png.write(to: nested)
+
+            let cases: [(String, () throws -> Void)] = [
+                ("source panel cancellation preserves folder state", { try panelCancellation(files) }),
+                ("confirming the marked package opens the injected library", { try packageSheet(packages[0], file: files[0], confirm: true) }),
+                ("cancelling a marked package preserves the folder", { try packageSheet(packages[0], file: files[0], confirm: false) }),
+                ("ordinary file clears the package prompt and opens normally", { try ordinaryFile(files[1], after: packages[0]) }),
+                ("package confirmation requires the marked URL and panel", { try mismatchedSelection(packages, nested: nested) }),
+                ("File menu opens the injected system library directly", explicitMenuSource),
+                ("choosing a folder in the sheet bypasses Photos", { try chooseOrdinaryFolder(files) }),
+                ("denied access preserves the original folder selection", { try refused(.denied, files) }),
+                ("restricted access preserves the original folder selection", { try refused(.restricted, files) }),
+                ("direct package open shows guidance without authorization", { try directPackage(packages[0], file: files[0]) }),
+                ("new folder supersedes pending authorization", { try supersededAuthorization(files) }),
+                ("library commands cannot reach a background folder", { try actionIsolation(files[0]) }),
+                ("Open With drops background folder targets", { try refreshOpenWithMenu(files[0]) }),
+                ("Finder opens a new window beside the active library", { try finderOpen([files[1]]) }),
+                ("Finder multi-selection opens together beside the library", { try finderOpen(files) }),
+                ("returning to a folder stops the library", { try leaveLibrary(files[1]) }),
+                ("window close invalidates pending authorization", closeDuringAuthorization),
+                ("window close stops the active source", closeDuringLoad)
+            ]
+            for (name, test) in cases {
+                do {
+                    try test()
+                    NSLog("LIBRARYHOSTTEST ok %@", name)
+                } catch {
+                    failures += 1
+                    NSLog("LIBRARYHOSTTEST FAIL %@: %@", name, String(describing: error))
+                }
+            }
+            NSLog("LIBRARYHOSTTEST summary %d checks, %d failures", cases.count, failures)
+        } catch {
+            NSLog("LIBRARYHOSTTEST fixture failure: %@", String(describing: error))
+            return 1
+        }
+        return failures
+    }
+
+    private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+        if !condition() { throw Failure(message) }
+    }
+
+    private static func wait(_ message: String, until ready: () -> Bool) throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 4
+        while !ready() {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure(message) }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    private static func drainMainQueue() throws {
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        try wait("main queue did not drain") { drained }
+    }
+
+    private static func shows(_ host: ViewerWindowController, _ file: URL) -> Bool {
+        host.currentPhotoURL?.resolvingSymlinksInPath() == file.resolvingSymlinksInPath()
+    }
+
+    private static func panelCancellation(_ files: [URL]) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        host.showWindow(nil)
+        host.open(urls: files)
+        guard let viewer = host.contentViewController as? ViewerViewController,
+              let window = host.window else { throw Failure("missing folder viewer") }
+        try wait("fixture selection never loaded") { viewer.debugHasImage && viewer.stripPicked.count == 2 }
+        viewer.zoomActual(nil)
+        let zoom = viewer.debugZoomState
+        let selection = Set(viewer.stripPicked)
+        let current = host.currentPhotoURL
+        let panel = host.makeSourcePanel()
+        try expect(panel.accessoryView == nil && !panel.treatsFilePackagesAsDirectories,
+                   "source chooser should present packages as items with no accessory")
+        try expect(panel.canChooseDirectories && panel.canChooseFiles, "folder or file selection unavailable")
+
+        let factory = HostFactory(host)
+        let sheet = try openSheet(host)
+        sheet.cancel(nil)
+        try wait("source sheet did not dismiss") { window.attachedSheet == nil }
+        try drainMainQueue()
+        try expect(factory.calls == 0 && host.contentViewController === viewer && host.currentPhotoURL == current
+                   && Set(viewer.stripPicked) == selection && viewer.debugZoomState == zoom,
+                   "cancel changed the folder, selection or zoom")
+    }
+
+    private final class HostFactory {
+        let source = HostLibrary()
+        private(set) var calls = 0
+
+        @MainActor init(_ host: ViewerWindowController) {
+            host.makeSystemLibrarySource = {
+                self.calls += 1
+                return self.source
+            }
+        }
+    }
+
+    private static func openSheet(_ host: ViewerWindowController) throws -> NSOpenPanel {
+        host.openFolderPanel()
+        try wait("source sheet did not open") { host.window?.attachedSheet is NSOpenPanel }
+        guard let panel = host.window?.attachedSheet as? NSOpenPanel else { throw Failure("missing source panel") }
+        try expect(panel.accessoryView == nil, "unexpected accessory on attached open panel")
+        return panel
+    }
+
+    private static func packageSheet(_ package: URL, file: URL, confirm: Bool) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        let factory = HostFactory(host)
+        host.showWindow(nil)
+        host.open(file)
+        try wait("folder fixture did not open") { shows(host, file) }
+        let original = host.contentViewController
+        let sheet = try openSheet(host)
+        let ordinaryPrompt = sheet.prompt
+        try withPanelSelection(package, in: sheet) {
+            sheet.delegate?.panelSelectionDidChange?(sheet)
+            try expect(sheet.prompt != ordinaryPrompt && sheet.prompt == L10n.t("library.open", "打开系统照片图库"),
+                       "selecting a package did not change the native confirmation button")
+            try expect(sheet.message == L10n.t("library.packageSelection", "此操作将打开这台 Mac 指定的系统照片图库。其他图库暂不支持。"),
+                       "package selection did not explain which library will open")
+            try expect(factory.calls == 0 && factory.source.authorizations == 0, "selection requested Photos access")
+            if confirm {
+                host.window?.endSheet(sheet, returnCode: .OK)
+                sheet.orderOut(nil)
+            } else {
+                sheet.cancel(nil)
+            }
+            try wait("package sheet did not dismiss") { host.window?.attachedSheet == nil && !sheet.isVisible }
+            try drainMainQueue()
+        }
+        try expect(host.contentViewController === original && shows(host, file), "folder displaced before authorization")
+        if confirm {
+            try expect(factory.calls == 1 && factory.source.authorizations == 1, "confirmation did not authorize exactly once")
+            try factory.source.reply(.allowed)
+            try wait("confirmed package did not enter the library") {
+                host.contentViewController is SystemPhotoLibraryViewController && factory.source.loadCount > 0
+            }
+        } else {
+            try expect(factory.calls == 0 && factory.source.authorizations == 0, "cancel requested Photos access")
+        }
+    }
+
+    /// AppKit owns the file browser in another process. Substitute its selected
+    /// URL on this panel while exercising the real delegate and sheet completion.
+    private static func withPanelSelection(_ url: URL, in panel: NSOpenPanel, check: () throws -> Void) throws {
+        guard let one = class_getInstanceMethod(NSOpenPanel.self, #selector(getter: NSOpenPanel.url)),
+              let many = class_getInstanceMethod(NSOpenPanel.self, #selector(getter: NSOpenPanel.urls)),
+              let testOne = class_getInstanceMethod(NSOpenPanel.self, #selector(NSOpenPanel.hostFixtureURL)),
+              let testMany = class_getInstanceMethod(NSOpenPanel.self, #selector(NSOpenPanel.hostFixtureURLs))
+        else { throw Failure("cannot simulate the native browser selection") }
+        objc_setAssociatedObject(panel, &hostSelectionKey, url as NSURL, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        method_exchangeImplementations(one, testOne)
+        method_exchangeImplementations(many, testMany)
+        defer {
+            method_exchangeImplementations(many, testMany)
+            method_exchangeImplementations(one, testOne)
+            objc_setAssociatedObject(panel, &hostSelectionKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        try check()
+    }
+
+    private static func ordinaryFile(_ file: URL, after package: URL) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        let factory = HostFactory(host)
+        host.showWindow(nil)
+        let sheet = try openSheet(host)
+        let normalPrompt = sheet.prompt
+        let normalMessage = sheet.message
+        host.updateSourcePrompt(sheet, selection: package)
+        try withPanelSelection(file, in: sheet) {
+            sheet.delegate?.panelSelectionDidChange?(sheet)
+            try expect(sheet.prompt == normalPrompt && sheet.message == normalMessage, "ordinary file retained the package prompt")
+            host.window?.endSheet(sheet, returnCode: .OK)
+            sheet.orderOut(nil)
+            try wait("ordinary file selection did not open") { host.window?.attachedSheet == nil && shows(host, file) }
+        }
+        try expect(factory.calls == 0 && factory.source.authorizations == 0, "ordinary file requested Photos access")
+    }
+
+    private static func mismatchedSelection(_ packages: [URL], nested: URL) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        let factory = HostFactory(host)
+        host.showWindow(nil)
+        let first = host.makeSourcePanel()
+        let second = host.makeSourcePanel()
+        let normalPrompt = first.prompt
+        let normalMessage = first.message
+        func reject(_ url: URL, from panel: NSOpenPanel) throws {
+            host.openPanelSelection(url, from: panel)
+            try expect(factory.calls == 0 && factory.source.authorizations == 0, "unmarked package or descendant authorized Photos")
+            try dismissMessage(packageHint, on: host)
+        }
+        host.updateSourcePrompt(first, selection: packages[0])
+        try reject(packages[1], from: first)
+        host.updateSourcePrompt(first, selection: packages[0])
+        try reject(packages[0], from: second)
+        host.updateSourcePrompt(first, selection: packages[0])
+        host.updateSourcePrompt(first, selection: nested)
+        try expect(first.prompt == normalPrompt && first.message == normalMessage, "nested file offered to open the system library")
+        try reject(nested, from: first)
+        try reject(packages[0], from: first)
+    }
+
+    private static func explicitMenuSource() throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        let factory = HostFactory(host)
+        host.showWindow(nil)
+        let action = #selector(ViewerWindowController.openSystemPhotoLibrary(_:))
+        guard let window = host.window, let delegate = NSApp.delegate as? AppDelegate,
+              let menu = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { submenu in
+                  submenu.items.contains { $0.action == #selector(ViewerViewController.openFolderPanel(_:)) }
+              }),
+              let item = menu.items.first(where: { $0.action == action }) else {
+            throw Failure("File menu lacks an explicit system library action")
+        }
+        let previous = delegate.windowController
+        delegate.windowController = host
+        defer { delegate.windowController = previous }
+        try withKeyWindow(window) {
+            let target = NSApp.target(forAction: action, to: item.target, from: item) as AnyObject?
+            try expect(target === host || target === delegate, "File menu did not resolve to the test host or app delegate")
+            try expect(NSApp.sendAction(action, to: item.target, from: item), "File menu action was not delivered")
+        }
+        try expect(window.attachedSheet == nil && factory.calls == 1 && factory.source.authorizations == 1,
+                   "explicit menu action did not authorize directly")
+        try factory.source.reply(.allowed)
+        try wait("menu action did not enter the library") { host.contentViewController is SystemPhotoLibraryViewController }
+    }
+
+    private static func chooseOrdinaryFolder(_ files: [URL]) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        let factory = HostFactory(host)
+        host.showWindow(nil)
+        let sheet = try openSheet(host)
+        let directory = files[0].deletingLastPathComponent()
+        try withPanelSelection(directory, in: sheet) {
+            sheet.delegate?.panelSelectionDidChange?(sheet)
+            host.window?.endSheet(sheet, returnCode: .OK)
+            sheet.orderOut(nil)
+            try wait("Open did not accept the fixture directory") {
+                host.window?.attachedSheet == nil && files.contains { shows(host, $0) }
+            }
+        }
+        try expect(factory.calls == 0 && host.contentViewController is ViewerViewController,
+                   "ordinary folder selection created a library source")
+    }
+
+    private static func refused(_ permission: LibraryPermission, _ files: [URL]) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        host.showWindow(nil)
+        host.open(urls: files)
+        guard let viewer = host.contentViewController as? ViewerViewController else { throw Failure("missing folder") }
+        try wait("no original multi-selection") { viewer.debugHasImage && viewer.stripPicked.count == 2 }
+        let current = host.currentPhotoURL
+        let selection = Set(viewer.stripPicked)
+        let source = HostLibrary()
+        host.openSystemLibrary(using: source)
+        try source.reply(permission)
+        let message = permission == .restricted
+            ? L10n.t("library.restricted", "照片图库访问受系统限制。")
+            : L10n.t("library.denied", "请在系统设置中允许 epicz 访问照片图库。")
+        try dismissMessage(message, on: host)
+        try expect(host.contentViewController === viewer && host.currentPhotoURL == current
+                   && Set(viewer.stripPicked) == selection && source.loadCount == 0,
+                   "refused access changed the selected photos or began loading the library")
+    }
+
+    private static var packageHint: String {
+        L10n.t("library.packageHint", "请通过「文件 → 打开系统照片图库」浏览这台 Mac 的系统照片图库。")
+    }
+
+    private static func directPackage(_ package: URL, file: URL) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        let factory = HostFactory(host)
+        host.showWindow(nil)
+        host.open(file)
+        try wait("original photo unavailable") { shows(host, file) }
+        let viewer = host.contentViewController
+        host.open(package)
+        try dismissMessage(packageHint, on: host)
+        try expect(host.contentViewController === viewer && shows(host, file) && factory.calls == 0,
+                   "opening a package URL replaced the folder or requested Photos access")
+    }
+
+    private static func dismissMessage(_ text: String, on host: ViewerWindowController) throws {
+        func containsMessage(_ view: NSView) -> Bool {
+            (view as? NSTextField)?.stringValue == text || view.subviews.contains(where: containsMessage)
+        }
+        try wait("expected alert did not appear: \(text)") {
+            host.window?.attachedSheet?.contentView.map(containsMessage) == true
+        }
+        guard let sheet = host.window?.attachedSheet else { throw Failure("missing alert sheet") }
+        host.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        try wait("alert did not dismiss") { host.window?.attachedSheet == nil }
+    }
+
+    private static func supersededAuthorization(_ files: [URL]) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        host.showWindow(nil)
+        host.open(files[0])
+        try wait("first folder image did not load") { shows(host, files[0]) }
+        let original = host.contentViewController
+        let source = HostLibrary()
+        host.openSystemLibrary(using: source)
+        try expect(host.contentViewController === original && shows(host, files[0]), "pending request displaced folder")
+        host.open(files[1])
+        try wait("replacement folder image did not load") { shows(host, files[1]) }
+        try source.reply(.allowed)
+        try drainMainQueue()
+        try expect(host.contentViewController === original && shows(host, files[1]) && source.loadCount == 0,
+                   "late permission replaced the newer folder")
+    }
+
+    private static func enterLibrary(_ host: ViewerWindowController, _ source: HostLibrary) throws {
+        host.openSystemLibrary(using: source)
+        try source.reply(.allowed)
+        try wait("authorized library did not become active and load") {
+            host.contentViewController is SystemPhotoLibraryViewController && source.loadCount > 0
+        }
+    }
+
+    private static func actionIsolation(_ file: URL) throws {
+        let folder = ViewerWindowController()
+        let library = ViewerWindowController()
+        defer { library.close(); folder.close() }
+        folder.showWindow(nil)
+        folder.open(file)
+        try wait("background folder failed to select fixture") { shows(folder, file) }
+        guard let folderViewer = folder.contentViewController as? ViewerViewController,
+              let foreground = library.window else { throw Failure("missing test window") }
+        let original = try Data(contentsOf: file)
+        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.rotateCW(_:)),
+                       #selector(ViewerViewController.setRatingMenu(_:)), #selector(ViewerViewController.renameCurrent(_:))]
+        guard let folderWindow = folder.window, let delegate = NSApp.delegate as? AppDelegate else {
+            throw Failure("missing application delegate or folder window")
+        }
+        let previousFallback = delegate.windowController
+        delegate.windowController = folder
+        defer { delegate.windowController = previousFallback }
+
+        try withKeyWindow(folderWindow) {
+            try expect(delegate.activeViewer === folderViewer, "folder focus did not reach the active viewer")
+            for action in actions {
+                try expect(folder.supplementalTarget(forAction: action, sender: nil) as? ViewerViewController === folderViewer,
+                           "folder does not handle \(action)")
+            }
+        }
+
+        library.showWindow(nil)
+        try enterLibrary(library, HostLibrary())
+        try withKeyWindow(foreground) {
+            try expect(delegate.activeViewer == nil, "library focus fell back to the background folder")
+            guard let responder = foreground.firstResponder else { throw Failure("missing library responder") }
+            for action in actions {
+                let item = NSMenuItem(title: "Fixture", action: action, keyEquivalent: "")
+                item.tag = 4
+                let target = NSApp.target(forAction: action, to: nil, from: item)
+                try expect(!(target is ViewerViewController), "\(action) targets the background folder")
+                try expect(library.supplementalTarget(forAction: action, sender: item) as? ViewerViewController == nil,
+                           "\(action) forwarded to a detached viewer")
+                try expect(!responder.tryToPerform(action, with: item), "library responder handled \(action)")
+            }
+        }
+        let after = try Data(contentsOf: file)
+        try expect(shows(folder, file) && original == after, "background fixture changed")
+    }
+
+    private static func refreshOpenWithMenu(_ file: URL) throws {
+        let folder = ViewerWindowController()
+        let library = ViewerWindowController()
+        defer { library.close(); folder.close() }
+        guard let delegate = NSApp.delegate as? AppDelegate, let folderWindow = folder.window,
+              let libraryWindow = library.window, let viewer = folder.contentViewController as? ViewerViewController
+        else { throw Failure("missing menu test windows") }
+        let previous = delegate.windowController
+        delegate.windowController = folder
+        defer { delegate.windowController = previous }
+        folder.showWindow(nil)
+        folder.open(file)
+        try wait("folder A did not open the menu fixture") { shows(folder, file) }
+        let menu = NSMenu()
+        try withKeyWindow(folderWindow) {
+            viewer.populateOpenWithMenu(menu)
+            try expect(menu.items.contains { $0.action != nil && $0.target === viewer },
+                       "Open With did not produce a command targeting folder A")
+        }
+        let oldItems = menu.items
+        library.showWindow(nil)
+        try enterLibrary(library, HostLibrary())
+        try withKeyWindow(libraryWindow) {
+            delegate.menuNeedsUpdate(menu)
+            try expect(menu.items.allSatisfy { item in !oldItems.contains { $0 === item } && item.target !== viewer },
+                       "Open With retained an item from background folder A")
+        }
+    }
+
+    private static func finderOpen(_ files: [URL]) throws {
+        guard let delegate = NSApp.delegate as? AppDelegate else { throw Failure("missing Finder route") }
+        let library = ViewerWindowController()
+        guard let window = library.window else { throw Failure("missing library window") }
+        let previous = delegate.windowController
+        let previousPreference = UserDefaults.standard.object(forKey: "openInSameWindow")
+        delegate.windowController = library
+        AppDelegate.openInNewWindow = true
+        defer {
+            if let opened = delegate.windowController, opened !== library && opened !== previous { opened.close() }
+            library.close()
+            delegate.windowController = previous
+            UserDefaults.standard.set(previousPreference, forKey: "openInSameWindow")
+        }
+        library.showWindow(nil)
+        let source = HostLibrary()
+        try enterLibrary(library, source)
+        let original = library.contentViewController
+        try withKeyWindow(window) { delegate.application(NSApp, open: files) }
+        guard let opened = delegate.windowController, opened !== library else {
+            throw Failure("Finder reused the active library as an empty folder window")
+        }
+        try wait("new window did not open the Finder selection") {
+            guard let viewer = opened.contentViewController as? ViewerViewController,
+                  let first = files.first, shows(opened, first) else { return false }
+            return files.count == 1 || Set(viewer.stripPicked.map { $0.resolvingSymlinksInPath() })
+                == Set(files.map { $0.resolvingSymlinksInPath() })
+        }
+        try expect(library.contentViewController === original && window.isVisible && source.stops == 0,
+                   "Finder displaced the existing library")
+    }
+
+    /// Accessory-mode tests cannot take keyboard focus from the user's app.
+    /// Override the key-window lookup just for synchronous routing checks.
+    private static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
+        window.makeKeyAndOrderFront(nil)
+        if NSApp.keyWindow === window { try check(); return }
+        guard QuietTest.on,
+              let getter = class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.keyWindow)),
+              let substitute = class_getInstanceMethod(NSApplication.self, #selector(NSApplication.hostTestKeyWindow))
+        else { throw Failure("could not focus test window") }
+        simulatedKeyWindow = window
+        method_exchangeImplementations(getter, substitute)
+        defer {
+            method_exchangeImplementations(getter, substitute)
+            simulatedKeyWindow = nil
+        }
+        try expect(NSApp.keyWindow === window, "key window simulation unavailable")
+        try check()
+    }
+
+    private static func leaveLibrary(_ file: URL) throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        host.showWindow(nil)
+        let source = HostLibrary()
+        try enterLibrary(host, source)
+        let library = host.contentViewController
+        host.open(file)
+        try wait("folder did not replace active library") { shows(host, file) }
+        try checkStopped(source, retaining: library)
+        try expect(host.contentViewController is ViewerViewController && shows(host, file),
+                   "late library callback displaced folder")
+    }
+
+    private static func closeDuringAuthorization() throws {
+        let host = ViewerWindowController()
+        host.showWindow(nil)
+        let source = HostLibrary()
+        host.openSystemLibrary(using: source)
+        host.close()
+        try source.reply(.allowed)
+        try drainMainQueue()
+        try expect(!(host.contentViewController is SystemPhotoLibraryViewController) && source.loadCount == 0
+                   && host.window?.isVisible != true, "late permission reopened a closed session")
+    }
+
+    private static func closeDuringLoad() throws {
+        let host = ViewerWindowController()
+        host.showWindow(nil)
+        defer { if host.window?.isVisible == true { host.close() } }
+        let source = HostLibrary()
+        try enterLibrary(host, source)
+        let library = host.contentViewController
+        host.close()
+        try checkStopped(source, retaining: library)
+        try expect(host.window?.isVisible != true, "late load reopened window")
+    }
+
+    private static func checkStopped(_ source: HostLibrary, retaining library: NSViewController?) throws {
+        try withExtendedLifetime(library) {
+            try wait("host never stopped the source") { source.stops > 0 }
+            let loads = source.loadCount
+            let requests = source.requests
+            guard let lateLoad = source.loadCompletion else { throw Failure("no in-flight load") }
+            lateLoad([], HostAssets())
+            source.lastObserver?()
+            try drainMainQueue()
+            try expect(source.requests == requests && source.loadCount == loads,
+                       "detached library performed work after a late callback")
+        }
+    }
+
+    private final class HostLibrary: SystemLibraryProviding {
+        var permission = LibraryPermission.unknown
+        var authorization: ((LibraryPermission) -> Void)?
+        var loadCompletion: (([LibraryAlbum], LibraryAssets) -> Void)?
+        var lastObserver: (() -> Void)?
+        var loadCount = 0
+        var requests: Int32 = 0
+        var stops = 0
+
+        var authorizations = 0
+        func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
+            authorizations += 1
+            authorization = completion
+        }
+        func reply(_ result: LibraryPermission) throws {
+            guard let completion = authorization else { throw Failure("host did not request permission") }
+            authorization = nil
+            permission = result
+            completion(result)
+        }
+        func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+            loadCount += 1
+            loadCompletion = completion
+        }
+        func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                     completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+            requests += 1
+            return requests
+        }
+        func cancel(_ request: Int32) {}
+        func observe(_ changed: @escaping () -> Void) { lastObserver = changed }
+        func stop() { stops += 1 }
+    }
+
+    private struct HostAssets: LibraryAssets {
+        let count = 1
+        func item(at index: Int) -> LibraryImageItem {
+            LibraryImageItem(id: "fixture", pixelSize: CGSize(width: 24, height: 16))
+        }
+        func index(of id: String) -> Int? { id == "fixture" ? 0 : nil }
+    }
+}
+
+@MainActor private weak var simulatedKeyWindow: NSWindow?
+
+private var hostSelectionKey: UInt8 = 0
+
+private extension NSOpenPanel {
+    @objc func hostFixtureURL() -> URL? {
+        (objc_getAssociatedObject(self, &hostSelectionKey) as? URL) ?? hostFixtureURL()
+    }
+
+    @objc func hostFixtureURLs() -> [URL] {
+        if let url = objc_getAssociatedObject(self, &hostSelectionKey) as? URL { return [url] }
+        return hostFixtureURLs()
+    }
+}
+
+private extension NSApplication {
+    @objc func hostTestKeyWindow() -> NSWindow? { simulatedKeyWindow }
+}
+#endif

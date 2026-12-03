@@ -20,7 +20,7 @@ fi
 LANGS="zh-Hans zh-Hant en ja ko fr de es it pt-BR ru ar tr vi"
 for lang in $LANGS; do
     mkdir -p "$APP/Contents/Resources/$lang.lproj"
-    cp "Resources/$lang.lproj/Localizable.strings" "$APP/Contents/Resources/$lang.lproj/"
+    cp "Resources/$lang.lproj/"{Localizable,InfoPlist}.strings "$APP/Contents/Resources/$lang.lproj/"
 done
-codesign --force --sign - "$APP" >/dev/null 2>&1 || codesign --force --sign - "$APP"
+codesign --force --options runtime --entitlements Flipic-standalone.entitlements --sign - "$APP"
 echo "✔ 构建完成: $APP"

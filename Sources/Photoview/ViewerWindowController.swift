@@ -1,6 +1,6 @@
 import AppKit
 
-final class ViewerWindowController: NSWindowController {
+final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate {
     /// 记窗口大小位置用的名字：沿用改名前的，保留老用户的窗口
     static let frameName = "PixDeckMainWindow"
 
@@ -25,6 +25,8 @@ final class ViewerWindowController: NSWindowController {
         // 自己存，不用系统的自动保存：一个名字同一时间只归一个窗口，关掉的窗口没释放前名字还占着，
         // 后开的窗口（访达里每双击一张就新开一个）改了大小也存不下来，下次双击又是默认大小
         let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(sourceWindowClosing), name: NSWindow.willCloseNotification, object: window)
+        nc.addObserver(self, selector: #selector(retryAfterSettings), name: NSApplication.didBecomeActiveNotification, object: nil)
         for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification] {
             nc.addObserver(self, selector: #selector(rememberFrame(_:)), name: name, object: window)
         }
@@ -61,12 +63,14 @@ final class ViewerWindowController: NSWindowController {
     }
 
     private var viewerVC: ViewerViewController? { contentViewController as? ViewerViewController }
+    var isEmptyFolderViewer: Bool { viewerVC?.isEmpty == true }
+
     /// 正在看的照片，工作台从它所在的文件夹打开
     var currentPhotoURL: URL? { viewerVC?.folder.current?.url }
 
     /// 焦点停在窗口本身（如关闭 sheet / 点击空白区后）时，把 ⌘A、⌘S 等菜单命令继续路由给看图控制器
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-        if let vc = viewerVC, vc.responds(to: action) { return vc }
+        if let vc = contentViewController, vc.responds(to: action) { return vc }
         return super.supplementalTarget(forAction: action, sender: sender)
     }
 
@@ -127,9 +131,209 @@ final class ViewerWindowController: NSWindowController {
                        capture: { vc.debugCapture(to: $0) }, shownLevel: { vc.debugShownLevel })
     }
 
-    func open(_ url: URL) { viewerVC?.open(url: url) }
-    func open(urls: [URL]) { viewerVC?.open(urls: urls) }
-    /// 显示这张：已经在看它所在的文件夹就直接翻过去，否则打开它
-    func show(photo url: URL) { viewerVC?.show(photo: url) }
-    func openFolderPanel() { viewerVC?.openFolderPanel(nil) }
+    var makeSystemLibrarySource: () -> SystemLibraryProviding = { SystemPhotoLibrarySource() }
+
+    private var sourceRevision = 0
+    private weak var sourcePanel: NSOpenPanel?
+    private weak var packagePromptPanel: NSOpenPanel?
+    private var promptedPackage: URL?
+    private var settingsRetry: (() -> Void)?
+
+    @objc private func retryAfterSettings() {
+        let retry = settingsRetry
+        settingsRetry = nil
+        retry?()
+    }
+
+    @objc private func sourceWindowClosing() {
+        sourceRevision += 1
+        libraryVC?.stop()
+    }
+
+    private var libraryVC: SystemPhotoLibraryViewController? {
+        contentViewController as? SystemPhotoLibraryViewController
+    }
+
+    private func display(_ controller: NSViewController) {
+        let frame = window?.frame
+        contentViewController = controller
+        if let frame { window?.setFrame(frame, display: true) }
+    }
+
+    static func isPhotosPackage(_ url: URL) -> Bool {
+        func containsPackage(_ path: URL) -> Bool {
+            path.pathComponents.contains { ($0 as NSString).pathExtension.lowercased() == "photoslibrary" }
+        }
+        return containsPackage(url.standardizedFileURL) || containsPackage(url.resolvingSymlinksInPath())
+    }
+
+    func explainLibraryPackage() {
+        presentMessage(L10n.t("library.packageHint", "请通过「文件 → 打开系统照片图库」浏览这台 Mac 的系统照片图库。"))
+    }
+
+    private func folderViewer(for urls: [URL]) -> ViewerViewController? {
+        sourceRevision += 1
+        guard !urls.isEmpty else { return nil }
+        guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return nil }
+        if let viewerVC { return viewerVC }
+        libraryVC?.stop()
+        let viewer = ViewerViewController()
+        display(viewer)
+        return viewer
+    }
+
+    func open(_ url: URL) { folderViewer(for: [url])?.open(url: url) }
+    func open(urls: [URL]) { folderViewer(for: urls)?.open(urls: urls) }
+    func show(photo url: URL) { folderViewer(for: [url])?.show(photo: url) }
+
+    func makeSourcePanel() -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.directoryURL = currentPhotoURL?.deletingLastPathComponent()
+        panel.delegate = self
+        updateSourcePrompt(panel, selection: nil)
+        return panel
+    }
+
+    func panelSelectionDidChange(_ sender: Any?) {
+        guard let panel = sender as? NSOpenPanel else { return }
+        updateSourcePrompt(panel, selection: panel.urls.first)
+    }
+
+    func panel(_ sender: Any, didChangeToDirectoryURL url: URL?) {
+        guard let panel = sender as? NSOpenPanel else { return }
+        updateSourcePrompt(panel, selection: nil)
+    }
+
+    func updateSourcePrompt(_ panel: NSOpenPanel, selection: URL?) {
+        let package = selection?.standardizedFileURL
+        if let package, package.pathExtension.lowercased() == "photoslibrary",
+           !Self.isPhotosPackage(package.deletingLastPathComponent()) {
+            promptedPackage = package
+            packagePromptPanel = panel
+            panel.prompt = L10n.t("library.open", "打开系统照片图库")
+            panel.message = L10n.t("library.packageSelection", "此操作将打开这台 Mac 指定的系统照片图库。其他图库暂不支持。")
+        } else {
+            promptedPackage = nil
+            packagePromptPanel = nil
+            panel.prompt = ""
+            panel.message = L10n.t("library.openHint", "选择图片、文件夹或照片图库。")
+        }
+    }
+
+    func openPanelSelection(_ url: URL, from panel: NSOpenPanel) {
+        if packagePromptPanel === panel, promptedPackage == url.standardizedFileURL {
+            openSystemPhotoLibrary(nil)
+        } else {
+            open(url)
+        }
+    }
+
+    @objc func openSystemPhotoLibrary(_ sender: Any?) {
+        openSystemLibrary(using: makeSystemLibrarySource())
+    }
+
+    func openFolderPanel() {
+        guard let window, window.attachedSheet == nil else { return }
+        sourceRevision += 1
+        let revision = sourceRevision
+        let panel = makeSourcePanel()
+        sourcePanel = panel
+        weak var previousFocus = window.firstResponder
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.sourcePanel === panel else { return }
+            self.sourcePanel = nil
+            defer {
+                if self.packagePromptPanel === panel {
+                    self.packagePromptPanel = nil
+                    self.promptedPackage = nil
+                }
+            }
+            guard self.sourceRevision == revision else { return }
+            if response == .OK, let url = panel.url {
+                self.openPanelSelection(url, from: panel)
+            } else {
+                window.makeFirstResponder(previousFocus)
+            }
+        }
+    }
+
+    func openSystemLibrary(using source: SystemLibraryProviding) {
+        sourceRevision += 1
+        let revision = sourceRevision
+        let folderRevision = viewerVC?.folderGeneration
+        source.authorize { [weak self] permission in
+            guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision else { return }
+            guard permission == .allowed else {
+                self.explainPermission(permission, using: source)
+                return
+            }
+            let enter = { [weak self] in
+                guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision else { return }
+                let currentPermission = source.permission
+                guard currentPermission == .allowed else {
+                    self.explainPermission(currentPermission, using: source)
+                    return
+                }
+                self.viewerVC?.leaveForLibrary()
+                self.libraryVC?.stop()
+                let library = SystemPhotoLibraryViewController(source: source)
+                library.onOpen = { [weak self] in self?.openFolderPanel() }
+                library.onClose = { [weak self, weak library] in
+                    guard let self, let library, self.libraryVC === library else { return }
+                    self.closeLibrary(library)
+                }
+                library.onAccessLost = { [weak self, weak library] permission in
+                    guard let self, let library, self.libraryVC === library else { return }
+                    self.closeLibrary(library)
+                    self.explainPermission(permission, using: source)
+                }
+                self.display(library)
+                self.window?.isOpaque = true
+                self.window?.backgroundColor = .windowBackgroundColor
+            }
+            if let viewer = self.viewerVC { viewer.prepareToLeaveForLibrary(enter) } else { enter() }
+        }
+    }
+
+    private func closeLibrary(_ library: SystemPhotoLibraryViewController) {
+        sourceRevision += 1
+        library.stop()
+        display(ViewerViewController())
+        window?.title = AppInfo.name
+    }
+
+    private func explainPermission(_ permission: LibraryPermission, using source: SystemLibraryProviding) {
+        if permission == .restricted {
+            presentMessage(L10n.t("library.restricted", "照片图库访问受系统限制。"))
+        } else {
+            let revision = sourceRevision
+            let folderRevision = viewerVC?.folderGeneration
+            presentMessage(L10n.t("library.denied", "请在系统设置中允许 epicz 访问照片图库。")) { [weak self] in
+                self?.settingsRetry = { [weak self] in
+                    guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                          source.permission == .allowed else { return }
+                    // The previous source may have stopped after access was revoked.
+                    self.openSystemLibrary(using: self.makeSystemLibrarySource())
+                }
+                if let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") {
+                    NSWorkspace.shared.open(privacy)
+                }
+            }
+        }
+    }
+
+    private func presentMessage(_ message: String, openSettings: (() -> Void)? = nil) {
+        guard let window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: L10n.t("trashhelp.ok", "好"))
+        if openSettings != nil { alert.addButton(withTitle: L10n.t("library.settings", "系统设置…")) }
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertSecondButtonReturn { openSettings?() }
+        }
+    }
 }

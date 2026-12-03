@@ -1555,3 +1555,23 @@ Açmak için klasör veya resim sürükleyin";
 "rawFiles.linked" = "İşlem engellendi. Aynı adlı RAW, fotoğraf veya XMP dosyaları birbirinden ayrılabilir.";
 "rawFiles.unverified" = "Dosyalar veya eşlikçi dosyalar doğrulanamadı. Klasörü yenileyip tekrar deneyin.";
 "rawFiles.restoreCollision" = "Özgün konumda bir dosya var. Çakışan dosyayı taşıyıp tekrar deneyin.";
+
+/* System Photo Library */
+"library.open" = "Sistem Fotoğraf Arşivini Aç";
+"library.openHint" = "Bir görüntü, klasör veya fotoğraf arşivi seçin.";
+"library.denied" = "Sistem Fotoğraf Arşivinize göz atmak için Sistem Ayarları’nda epicz’in fotoğraflara erişmesine izin verin.";
+"library.restricted" = "Bu Mac’te Sistem Fotoğraf Arşivine erişim kısıtlanmış.";
+"library.settings" = "Sistem Ayarları’nı Aç";
+"library.packageSelection" = "Yalnızca bu Mac’te şu anda Sistem Fotoğraf Arşivi olarak ayarlanan arşivi açabilirsiniz. Diğer arşivler henüz desteklenmiyor.";
+"library.packageHint" = "Bu Mac’in Sistem Fotoğraf Arşivine göz atmak için Dosya → Sistem Fotoğraf Arşivini Aç komutunu seçin.";
+"library.busy" = "Sistem Fotoğraf Arşivini açmadan önce geçerli dosya işlemini veya düzenlemeyi tamamlayın.";
+"photoLibrary.allPhotos" = "Tüm Fotoğraflar";
+"photoLibrary.albums" = "Albümler";
+"photoLibrary.loading" = "Yükleniyor…";
+"photoLibrary.empty" = "Fotoğraf yok";
+"photoLibrary.cloud" = "Bu fotoğraf iCloud’da.";
+"photoLibrary.download" = "Görüntülemek İçin İndir";
+"photoLibrary.downloading" = "İndiriliyor… %d%%";
+"photoLibrary.failure" = "Bu fotoğraf yüklenemedi.";
+"photoLibrary.retry" = "Yeniden Dene";
+"photoLibrary.position" = "%d / %d";

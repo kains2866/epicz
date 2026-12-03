@@ -18,11 +18,13 @@ OUT="build/devid"
 APP="$OUT/$APP_NAME.app"
 DMG="$OUT/$APP_NAME-$VERSION.dmg"
 
-swift build -c release --arch arm64 --arch x86_64
+release_args=(-c release --arch arm64 --arch x86_64)
+swift build "${release_args[@]}"
+bin_dir=$(swift build "${release_args[@]}" --show-bin-path)
 
 rm -rf "$OUT"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp ".build/apple/Products/Release/Flipic" "$APP/Contents/MacOS/Flipic"
+cp "$bin_dir/Flipic" "$APP/Contents/MacOS/Flipic"
 strip -x "$APP/Contents/MacOS/Flipic"
 cp "Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "Resources/Flipic.icns" "$APP/Contents/Resources/"
@@ -31,10 +33,10 @@ cp Resources/ContentLabels.json "$APP/Contents/Resources/"
 LANGS="zh-Hans zh-Hant en ja ko fr de es it pt-BR ru ar tr vi"
 for lang in $LANGS; do
     mkdir -p "$APP/Contents/Resources/$lang.lproj"
-    cp "Resources/$lang.lproj/Localizable.strings" "$APP/Contents/Resources/$lang.lproj/"
+    cp "Resources/$lang.lproj/"{Localizable,InfoPlist}.strings "$APP/Contents/Resources/$lang.lproj/"
 done
 
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+codesign --force --options runtime --entitlements Flipic-standalone.entitlements --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 STAGE="$OUT/dmg-stage"

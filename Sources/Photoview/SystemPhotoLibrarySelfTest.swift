@@ -1,0 +1,305 @@
+#if DEBUG
+import AppKit
+
+/// The host runs this on the main thread. No Photos framework or real assets are involved.
+@MainActor
+enum SystemPhotoLibrarySelfTest {
+    static func run() -> Int32 {
+        var failures: Int32 = 0
+        func check(_ result: Bool, _ description: String) {
+            if !result {
+                failures += 1
+                NSLog("LIBRARYTEST FAIL %@", description)
+            }
+        }
+
+        let source = FakeLibrary()
+        let viewer = SystemPhotoLibraryViewController(source: source)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let match = view as? T { return match }
+            for child in view.subviews {
+                if let match = find(type, in: child) { return match }
+            }
+            return nil
+        }
+        check(source.loads.count == 1 && source.loads.first?.album == nil, "opens All Photos")
+        guard let strip = find(FilmstripView.self, in: root),
+              let canvas = find(ZoomableImageView.self, in: root),
+              let menu = find(NSPopUpButton.self, in: root) else {
+            NSLog("LIBRARYTEST FAIL missing canvas, album menu or filmstrip")
+            return failures + 1
+        }
+        let albums = [LibraryAlbum(id: "a", title: "Trip"), LibraryAlbum(id: "b", title: "Trip")]
+        let large = FakeAssets(count: 10_000)
+        source.loads.last?.finish(albums, large)
+        root.layoutSubtreeIfNeeded()
+        let albumFrame = menu.convert(menu.bounds, to: nil)
+        check(albumFrame.maxY <= window.contentLayoutRect.maxY, "album menu clears the host title bar")
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            window.setContentSize(NSSize(width: 640, height: 420))
+            root.layoutSubtreeIfNeeded()
+            check(!canvas.bounds.isEmpty && !strip.bounds.isEmpty && menu.frame.maxX < root.bounds.maxX,
+                  "controls fit minimum window in " + appearance.rawValue)
+        }
+        check(strip.collectionView.numberOfItems(inSection: 0) == large.count, "large snapshot")
+        check(!source.requests.isEmpty && source.requests.count < 100 && large.reads < 100,
+              "bounded first screen")
+        check(source.requests.allSatisfy { !$0.network }, "all requests start local")
+        guard let first = source.mainRequest, let pixel = CGContext(
+            data: nil, width: 12, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )?.makeImage() else { return failures + 1 }
+        strip.collectionView.onClick?(20, [])
+        guard let selected = source.mainRequest else { return failures + 1 }
+        check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
+        check(window.firstResponder === canvas, "filmstrip click restores canvas focus")
+        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu == nil,
+              "filmstrip cannot dispatch folder actions")
+        first.finish(.image(pixel, final: true))
+        check(canvas.pixelSize == .zero, "late old image ignored")
+        selected.finish(.image(pixel, final: false))
+        check(canvas.pixelSize.width > 0, "degraded local rendition shown")
+        let cell = FilmstripItem()
+        _ = cell.view
+        let path = IndexPath(item: 20, section: 0)
+        cell.itemIndex = path.item
+        let collection = strip.collectionView
+        collection.delegate?.collectionView?(collection, willDisplay: cell, forRepresentedObjectAt: path)
+        let thumbnail = source.requests.last
+        thumbnail?.finish(.image(pixel, final: false))
+        check(thumbnail?.network == false && cell.thumbnailImage != nil, "visible cell receives local preview")
+        collection.delegate?.collectionView?(collection, didEndDisplaying: cell, forRepresentedObjectAt: path)
+        check(cell.thumbnailImage == nil, "offscreen cell releases its pixels")
+        cell.prepareForReuse()
+        thumbnail?.finish(.image(pixel, final: true))
+        check(thumbnail.map { source.cancelled.contains($0.token) } == true && cell.thumbnailImage == nil,
+              "offscreen request is cancelled and cannot populate a recycled cell")
+        selected.finish(.cloud)
+
+        func button(in view: NSView, named title: String) -> NSButton? {
+            if view.isHidden { return nil }
+            if let button = view as? NSButton, button.title == title { return button }
+            for child in view.subviews {
+                if let button = button(in: child, named: title) { return button }
+            }
+            return nil
+        }
+        func press(_ key: String, _ fallback: String) {
+            guard let button = button(in: root, named: L10n.t(key, fallback)) else {
+                check(false, "missing button \(key)")
+                return
+            }
+            _ = button.sendAction(button.action, to: button.target)
+        }
+        press("photoLibrary.download", "下载以查看")
+        guard let download = source.mainRequest else { return failures + 1 }
+        check(download.network && download.asset == selected.asset, "explicit download")
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 25))
+        check(source.mainRequest?.token == download.token && !source.cancelled.contains(download.token),
+              "library refresh preserves an explicit download for the same asset")
+        download.progress(0.4)
+        func hasText(_ view: NSView, _ text: String) -> Bool {
+            if view.isHidden { return false }
+            return (view as? NSTextField)?.stringValue == text || view.subviews.contains { hasText($0, text) }
+        }
+        check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 40)), "download progress is visible")
+        press("alert.cancel", "取消")
+        check(source.cancelled.contains(download.token), "cancel cloud request")
+        download.finish(.image(pixel, final: true))
+        press("photoLibrary.download", "下载以查看")
+        source.mainRequest?.finish(.failure)
+        press("photoLibrary.retry", "重试")
+        check(source.mainRequest?.network == true && source.mainRequest?.token != download.token, "retry download")
+        let beforeEdit = source.mainRequest
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 25, size: CGSize(width: 1600, height: 2400)))
+        check(source.mainRequest?.network == true && source.mainRequest?.token != beforeEdit?.token,
+              "a changed rendition replaces the download with user consent intact")
+        source.mainRequest?.finish(.image(pixel, final: true))
+        beforeEdit?.finish(.image(pixel, final: true))
+        check(canvas.pixelSize == CGSize(width: 1600, height: 2400), "edited dimensions survive a late download")
+
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 30, offset: 10))
+        check(source.mainRequest?.asset == "20", "refresh preserves identity after reorder")
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 3, offset: 100))
+        check(source.mainRequest?.asset == "102", "removal selects nearest surviving index")
+
+        func choose(_ index: Int) {
+            guard menu.numberOfItems > index else { check(false, "missing album \(index)"); return }
+            menu.selectItem(at: index)
+            _ = menu.sendAction(menu.action, to: menu.target)
+        }
+        choose(1)
+        let outdated = source.loads.last
+        choose(2)
+        check(outdated?.album == "a" && source.loads.last?.album == "b", "same-name albums use distinct IDs")
+        source.loads.last?.finish(albums, FakeAssets(count: 0))
+        outdated?.finish(albums, large)
+        check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
+              "empty album stays empty after late load")
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 4, offset: 100))
+        strip.collectionView.onClick?(2, [])
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([], FakeAssets(count: 0))
+        check(source.loads.last?.album == nil, "deleted album falls back to All Photos")
+        source.loads.last?.finish([], FakeAssets(count: 8, offset: 99))
+        check(source.mainRequest?.asset == "102", "deleted album restores accessible ID in All Photos")
+        source.changed?()
+        source.loads.last?.finish([], FakeAssets(count: 5))
+        viewer.goFirst(nil)
+        source.mainRequest?.finish(.image(pixel, final: true))
+
+        root.layoutSubtreeIfNeeded()
+        let fitted = source.mainRequest
+        window.setContentSize(NSSize(width: 850, height: 600))
+        root.layoutSubtreeIfNeeded()
+        check((source.mainRequest?.size.width ?? 0) < 2400, "fit requests stay bounded by viewport")
+        check(fitted?.asset == source.mainRequest?.asset, "detail request stays on this photo")
+        let nativeSelection: Set<IndexPath> = [IndexPath(item: 2, section: 0)]
+        strip.collectionView.delegate?.collectionView?(strip.collectionView, didSelectItemsAt: nativeSelection)
+        check(source.mainRequest?.asset == "2", "keyboard or accessibility selection updates the canvas")
+        viewer.goFirst(nil)
+        source.mainRequest?.finish(.image(pixel, final: true))
+        viewer.zoomActual(nil)
+        let actual = canvas.viewState
+        viewer.zoomIn(nil)
+        check(!actual.fit && canvas.viewState.zoom > actual.zoom, "zoom menu actions use the canvas")
+        viewer.zoomOut(nil)
+        viewer.zoomFit(nil)
+        check(canvas.viewState.fit, "fit menu restores fit")
+        viewer.navigateForward(nil)
+        viewer.navigateBackward(nil)
+        check(source.mainRequest?.asset == "0", "menu navigation returns to first asset")
+        viewer.goFirst(nil)
+        if let combo = Shortcuts.combo(for: .next), let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: combo.modifiers, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: combo.chars,
+            charactersIgnoringModifiers: combo.chars, isARepeat: false, keyCode: combo.keyCode
+        ) {
+            window.makeFirstResponder(canvas)
+            window.sendEvent(event)
+            check(source.mainRequest?.asset == "1", "configured next binding routes to the library")
+        }
+        viewer.goLast(nil)
+        canvas.onMouseWheelNavigate?(1)
+        check(source.mainRequest?.asset == (ViewerViewController.wrapAround ? "0" : "4"), "wheel honors wrap preference")
+        viewer.toggleFilmstrip(nil)
+        check(strip.isHidden, "toggle hides strip")
+        viewer.toggleFilmstrip(nil)
+        check(!strip.isHidden, "toggle shows strip")
+        viewer.goLast(nil)
+        source.mainRequest?.finish(.image(pixel, final: false))
+        let previousPhoto = source.mainRequest
+        let previousLoads = source.loads.count
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        previousPhoto?.finish(.image(pixel, final: true))
+        check(previousPhoto.map { source.cancelled.contains($0.token) } == true, "foreground cancels the old scope request")
+        check(source.loads.count == previousLoads + 1 && canvas.pixelSize == .zero &&
+              strip.collectionView.numberOfItems(inSection: 0) == 0, "foreground clears old access scope before reloading")
+        source.loads.last?.finish([], FakeAssets(count: 3, offset: 3))
+        check(source.mainRequest?.asset == "4", "foreground restores the still-accessible ID")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([], FakeAssets(count: 2, offset: 30))
+        check(source.mainRequest?.asset == "31", "narrower access falls back to nearest authorized photo")
+        var opened = 0
+        viewer.onOpen = { opened += 1 }
+        viewer.openFolderPanel(nil)
+        check(opened == 1, "open routes to owning host")
+        let closeAction = #selector(ViewerViewController.closePhotosOrWindow(_:))
+        check(viewer.responds(to: closeAction), "library owns the File Close menu action")
+        var closed = 0
+        viewer.onClose = { closed += 1 }
+        let closeItem = NSMenuItem(title: "", action: closeAction, keyEquivalent: "w")
+        check(viewer.validateMenuItem(closeItem) && closeItem.title == L10n.t("menu.closePhotos", "关闭照片"),
+              "library close menu describes returning from photos")
+        check(NSApp.sendAction(closeAction, to: viewer, from: closeItem) && closed == 1 && opened == 1,
+              "File Close calls the owning host once")
+        var loss: [LibraryPermission] = []
+        viewer.onAccessLost = { loss.append($0) }
+        cell.itemIndex = 0
+        let revokedPath = IndexPath(item: 0, section: 0)
+        collection.delegate?.collectionView?(collection, willDisplay: cell, forRepresentedObjectAt: revokedPath)
+        let revokedThumbnail = source.requests.last
+        source.permission = .restricted
+        revokedThumbnail?.finish(.image(pixel, final: true))
+        check(cell.thumbnailImage == nil, "revoked thumbnail cannot paint before foreground recheck")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.mainRequest?.finish(.image(pixel, final: true))
+        check(loss == [.restricted] && source.stops == 1, "foreground revocation stops once")
+        check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
+              "revocation clears canvas and strip")
+        check(source.authorizations == 0, "browsing never prompts")
+        viewer.stop()
+        check(source.stops == 1, "stop is idempotent")
+        NSLog("LIBRARYTEST summary failures=%d", failures)
+        return failures
+    }
+}
+
+private final class FakeAssets: LibraryAssets {
+    let count: Int
+    let offset: Int
+    private(set) var reads = 0
+    let size: CGSize
+    init(count: Int, offset: Int = 0, size: CGSize = CGSize(width: 2400, height: 1600)) {
+        self.count = count
+        self.offset = offset
+        self.size = size
+    }
+    func item(at index: Int) -> LibraryImageItem {
+        precondition((0..<count).contains(index))
+        reads += 1
+        return LibraryImageItem(id: String(index + offset), pixelSize: size)
+    }
+    func index(of id: String) -> Int? {
+        guard let n = Int(id), (0..<count).contains(n - offset) else { return nil }
+        return n - offset
+    }
+}
+
+private final class FakeLibrary: SystemLibraryProviding {
+    struct Request {
+        let token: Int32
+        let asset: String
+        let size: CGSize
+        let network: Bool
+        let progress: (Double) -> Void
+        let finish: (LibraryImageResult) -> Void
+    }
+
+    var permission = LibraryPermission.allowed
+    var loads: [(album: String?, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
+    var requests: [Request] = []
+    var mainRequest: Request? { requests.last { $0.size.width > FilmstripView.thumbPixel } }
+    var changed: (() -> Void)?
+    var cancelled: Set<Int32> = []
+    var stops = 0
+    var authorizations = 0
+
+    func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
+    func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        loads.append((albumID, completion))
+    }
+    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                 completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        let token = Int32(requests.count + 1)
+        requests.append(Request(token: token, asset: id, size: size, network: network,
+                                progress: progress, finish: completion))
+        return token
+    }
+    func cancel(_ request: Int32) { cancelled.insert(request) }
+    func observe(_ changed: @escaping () -> Void) { self.changed = changed }
+    func stop() { stops += 1; changed = nil }
+}
+#endif

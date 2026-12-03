@@ -67,6 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
     @objc func openFolderPanel(_ sender: Any?) { newViewerWindow().openFolderPanel() }
 
+    @objc func openSystemPhotoLibrary(_ sender: Any?) {
+        let controller = activeController.flatMap { $0.window?.isVisible == true ? $0 : nil } ?? newViewerWindow()
+        controller.openSystemPhotoLibrary(sender)
+    }
+
     /// 「关于」窗口挂在看图界面上；一个看图窗口都没有时借一个不显示的
     private lazy var aboutHost = ViewerViewController()
     @objc func showAbout(_ sender: Any?) { (activeViewer ?? aboutHost).showAbout(sender) }
@@ -89,6 +94,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                let host = SystemPhotoLibraryHostSelfTest.run()
+                let viewer = SystemPhotoLibrarySelfTest.run()
+                let rotation = SystemPhotoLibraryRotationSelfTest.run()
+                exit(max(host, viewer, rotation))
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-test") {
             Timer.scheduledTimer(withTimeInterval: 0.1, repeats: false) { _ in
                 let model = EpiczExportPresetsSelfTest.run(in: fixtures)
@@ -1576,7 +1592,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if files.count > 1, files.count == urls.count,
            Set(files.map { $0.deletingLastPathComponent().standardizedFileURL.path }).count == 1 {
             let wc: ViewerWindowController
-            if let a = activeController, a.window?.isVisible == true { wc = a } else { wc = newViewerWindow() }
+            if let active = activeController, active.window?.isVisible == true,
+               !Self.openInNewWindow || active.contentViewController is ViewerViewController {
+                wc = active
+            } else {
+                wc = newViewerWindow()
+            }
             wc.showWindow(nil)
             wc.open(urls: files)
             NSApp.activate(ignoringOtherApps: true)
@@ -1585,7 +1606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let batch = urls.count <= 6 ? urls : [first]
         for url in batch {
             if let wc = activeController, wc.window?.isVisible == true,
-               (wc.contentViewController as? ViewerViewController)?.isEmpty ?? true {
+               wc.isEmptyFolderViewer {
                 wc.showWindow(nil)
                 wc.open(url)
             } else if Self.openInNewWindow || activeController?.window?.isVisible != true {
@@ -1602,7 +1623,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 「打开方式」子菜单每次展开时按当前照片现列可用的软件
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
-        activeViewer?.populateOpenWithMenu(menu)
+        guard let viewer = activeViewer else {
+            menu.removeAllItems()
+            return
+        }
+        viewer.populateOpenWithMenu(menu)
     }
 
     // MARK: - 最近打开
@@ -1912,6 +1937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addMenu(L10n.t("menu.file", "文件")) { m in
             item(m, L10n.t("menu.newWindow", "新建窗口"), #selector(AppDelegate.newWindowAction(_:)), "n").target = self
             item(m, L10n.t("menu.open", "打开…"), #selector(ViewerViewController.openFolderPanel(_:)), "o")
+            item(m, L10n.t("library.open", "打开系统照片图库"), #selector(openSystemPhotoLibrary(_:)))
             let recent = NSMenuItem(title: L10n.t("menu.openRecent", "最近打开"), action: nil, keyEquivalent: "")
             recentMenu.title = recent.title
             recentMenu.delegate = self

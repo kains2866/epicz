@@ -53,6 +53,7 @@ targets:
         INFOPLIST_FILE: Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Flipic.entitlements
         ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY: YES
         SWIFT_VERSION: "5.0"
         MACOSX_DEPLOYMENT_TARGET: "13.0"
         LSApplicationCategoryType: public.app-category.photography
