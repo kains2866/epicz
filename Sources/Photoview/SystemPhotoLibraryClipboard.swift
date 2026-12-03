@@ -86,7 +86,7 @@ final class LibraryPhotoClipboard: NSObject {
 
 extension SystemPhotoLibraryViewController {
     func copyMenu(for item: LibraryImageItem, target: LibraryMenuTarget? = nil) -> NSMenu {
-        let menu = NSMenu()
+        let menu = exportMenu()
         func add(_ key: String, _ title: String, _ action: Selector) {
             let command = menu.addItem(withTitle: L10n.t(key, title), action: action, keyEquivalent: "")
             command.target = self

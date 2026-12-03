@@ -89,18 +89,41 @@ enum ImageExporter {
         }
     }
 
-    static func validateDestination(_ destination: URL, source: URL?) throws {
-        if let source {
-            if source.resolvingSymlinksInPath().standardizedFileURL.path
-                == destination.resolvingSymlinksInPath().standardizedFileURL.path {
-                throw DestinationError.originalPhoto
-            }
-            var sourceInfo = stat()
-            guard stat(source.path, &sourceInfo) == 0 else { throw posixError(at: source) }
-            try withDestinationDirectory(destination) { directory, _ in
-                _ = try destinationEntry(destination, directory: directory, source: sourceInfo)
+    struct ConfirmedDestination {
+        fileprivate let directory: stat
+        fileprivate let entry: stat?
+        let url: URL
+
+        fileprivate func matches(_ url: URL, directory: stat, entry: stat?) -> Bool {
+            guard self.url.lastPathComponent == url.lastPathComponent, sameFile(self.directory, directory) else { return false }
+            switch (self.entry, entry) {
+            case (nil, nil): return true
+            case let (old?, new?):
+                return sameFile(old, new) && old.st_ctimespec.tv_sec == new.st_ctimespec.tv_sec &&
+                    old.st_ctimespec.tv_nsec == new.st_ctimespec.tv_nsec
+            default: return false
             }
         }
+    }
+
+    static func confirmDestination(_ destination: URL, source: URL, allowReplacement: Bool = true) throws -> ConfirmedDestination {
+        try checkPhotosPackage(destination)
+        if source.resolvingSymlinksInPath().standardizedFileURL.path == destination.resolvingSymlinksInPath().standardizedFileURL.path {
+            throw DestinationError.originalPhoto
+        }
+        var sourceInfo = stat()
+        guard stat(source.path, &sourceInfo) == 0 else { throw posixError(at: source) }
+        return try withDestinationDirectory(destination) { directory, identity in
+            let entry = try destinationEntry(destination, directory: directory, source: sourceInfo)
+            if !allowReplacement && entry != nil { throw posixError(at: destination, code: EEXIST) }
+            return ConfirmedDestination(directory: identity, entry: entry, url: destination)
+        }
+    }
+
+    private static func checkPhotosPackage(_ destination: URL) throws {
+        guard !ViewerWindowController.isPhotosPackage(destination),
+              !ViewerWindowController.isPhotosPackage(destination.deletingLastPathComponent())
+        else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSURLErrorKey: destination]) }
     }
 
     private static func posixError(at url: URL, code: Int32 = errno) -> Error {
@@ -172,7 +195,7 @@ enum ImageExporter {
 
     private static func publish(_ data: Data, tags: [String], to url: URL, directory: Int32,
                                 directoryIdentity: stat, source: stat, expectedEntry: stat?,
-                                cancelled: () -> Bool) throws {
+                                validateBeforePublishing: () throws -> Void, cancelled: () -> Bool) throws {
         let temporary = ".epicz-export-\(UUID().uuidString)"
         guard mkdirat(directory, temporary, 0o700) == 0 else { throw posixError(at: url) }
         defer { unlinkat(directory, temporary, AT_REMOVEDIR) }
@@ -192,6 +215,8 @@ enum ImageExporter {
             guard fchmod(fd, expectedEntry.st_mode & mode_t(0o777)) == 0 else { throw posixError(at: url) }
         }
         try file.synchronize()
+        try validateBeforePublishing()
+        try checkPhotosPackage(url)
         var currentDirectory = stat()
         guard stat(url.deletingLastPathComponent().path, &currentDirectory) == 0,
               sameFile(directoryIdentity, currentDirectory) else { throw DestinationError.directoryChanged }
@@ -245,9 +270,11 @@ enum ImageExporter {
     static func exportCopy(from source: URL, to url: URL, uti: String, quality: Double, options: ExportOptions,
                            tags: [String] = [], onLUTError: ((Error) -> Void)? = nil,
                            onWriteError: ((Error) -> Void)? = nil, cancelled: () -> Bool = { false },
+                           confirmed: ConfirmedDestination? = nil, validateBeforePublishing: () throws -> Void = {},
                            render: (CGImage) -> CGImage?) -> Outcome? {
         do {
             guard !cancelled() else { return nil }
+            try checkPhotosPackage(url)
             let fd = open(source.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
             guard fd >= 0 else { throw posixError(at: source) }
             defer { close(fd) }
@@ -256,6 +283,9 @@ enum ImageExporter {
             guard sourceIdentity.st_mode & S_IFMT == S_IFREG else { throw posixError(at: source, code: EINVAL) }
             return try withDestinationDirectory(url) { directory, directoryIdentity in
                 let expectedEntry = try destinationEntry(url, directory: directory, source: sourceIdentity)
+                if let confirmed, !confirmed.matches(url, directory: directoryIdentity, entry: expectedEntry) {
+                    throw posixError(at: url, code: EEXIST)
+                }
                 let fm = FileManager.default
                 let scratch = fm.temporaryDirectory.appendingPathComponent("epicz-export-\(UUID().uuidString)", isDirectory: true)
                 try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -273,7 +303,8 @@ enum ImageExporter {
                                                     options: options, onLUTError: onLUTError, cancelled: cancelled),
                       !cancelled() else { return nil }
                 try publish(out.data, tags: tags, to: url, directory: directory, directoryIdentity: directoryIdentity,
-                            source: sourceIdentity, expectedEntry: expectedEntry, cancelled: cancelled)
+                            source: sourceIdentity, expectedEntry: expectedEntry, validateBeforePublishing: validateBeforePublishing,
+                            cancelled: cancelled)
                 return out
             }
         } catch is CancellationError {
@@ -541,13 +572,13 @@ enum ImageExporter {
         if properties[kCGImagePropertyGPSDictionary as String] != nil { return true }
         if let iptc = properties[kCGImagePropertyIPTCDictionary as String] as? [String: Any],
            iptcLocationKeys.contains(where: { iptc[$0 as String] != nil }) { return true }
-        guard let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else { return false }
+        guard let metadata = CGImageSourceCopyMetadataAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) else { return false }
         return containsLocationTags(in: metadata)
     }
 
     private static func carriedProperties(for url: URL, width: Int, height: Int, options: ExportOptions) -> [String: Any]? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              var props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return nil }
+              var props = CGImageSourceCopyPropertiesAtIndex(src, CGImageSourceGetPrimaryImageIndex(src), nil) as? [String: Any] else { return nil }
         props[kCGImagePropertyOrientation as String] = 1
         if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
             tiff[kCGImagePropertyTIFFOrientation as String] = 1
@@ -585,7 +616,7 @@ enum ImageExporter {
 
     /// 裁剪、拉直（Straighten.swift）和导出共用：把原文件的元数据整份拿来，只改方向、像素尺寸和老式 IPTC 日期
     static func fixedMetadata(from src: CGImageSource, width: Int, height: Int) -> CGMutableImageMetadata? {
-        guard let meta = CGImageSourceCopyMetadataAtIndex(src, 0, nil), let fixed = CGImageMetadataCreateMutableCopy(meta) else { return nil }
+        guard let meta = CGImageSourceCopyMetadataAtIndex(src, CGImageSourceGetPrimaryImageIndex(src), nil), let fixed = CGImageMetadataCreateMutableCopy(meta) else { return nil }
         CGImageMetadataSetValueMatchingImageProperty(fixed, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, 1 as CFNumber)
         CGImageMetadataSetValueMatchingImageProperty(fixed, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelXDimension, width as CFNumber)
         CGImageMetadataSetValueMatchingImageProperty(fixed, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelYDimension, height as CFNumber)

@@ -17,7 +17,7 @@ struct BorderExif: Equatable {
 
     static func read(url: URL) -> BorderExif {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return BorderExif() }
+              let props = CGImageSourceCopyPropertiesAtIndex(src, CGImageSourceGetPrimaryImageIndex(src), nil) as? [String: Any] else { return BorderExif() }
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
         func clean(_ v: Any?) -> String? {

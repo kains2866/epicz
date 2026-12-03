@@ -56,7 +56,11 @@ private func photoData(type: UTType, orientation: UInt32) -> Data {
     bitmap.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
     let data = NSMutableData()
     let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(dest, bitmap.makeImage()!, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+    let properties: [CFString: Any] = [kCGImagePropertyOrientation: orientation,
+                                      kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Fixture camera"],
+                                      kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.3, kCGImagePropertyGPSLatitudeRef: "N",
+                                                                      kCGImagePropertyGPSLongitude: 45.6, kCGImagePropertyGPSLongitudeRef: "E"]]
+    CGImageDestinationAddImage(dest, bitmap.makeImage()!, properties as CFDictionary)
     precondition(CGImageDestinationFinalize(dest))
     return data as Data
 }
@@ -86,7 +90,7 @@ private struct DetailsTests {
                    info: [AnyHashable: Any]? = nil, beforeReply: () -> Void = {}) async throws -> Result<URL, Error> {
             var outcome: Result<URL, Error>?
             fake.response = nil
-            _ = provider.share(item: item) { outcome = $0 }
+            _ = provider.prepareCurrentFile(item: item) { outcome = $0 }
             try await wait { fake.response != nil || outcome != nil }
             if let reply = fake.response {
                 beforeReply()
@@ -160,8 +164,20 @@ private struct DetailsTests {
         let adjustedProps = CGImageSourceCopyPropertiesAtIndex(adjustedSource, 0, nil)! as NSDictionary
         precondition(UTType(filenameExtension: adjusted.pathExtension)?.identifier == CGImageSourceGetType(adjustedSource) as String?)
         precondition(adjustedProps[kCGImagePropertyOrientation] as? UInt32 == CGImagePropertyOrientation.leftMirrored.rawValue)
+        let input = CGImageSourceCreateWithData(png as CFData, nil)!
+        let inputProps = CGImageSourceCopyPropertiesAtIndex(input, 0, nil)! as NSDictionary
+        for key in [kCGImagePropertyTIFFDictionary, kCGImagePropertyGPSDictionary] {
+            if let sourceFields = inputProps[key] as? NSDictionary {
+                let outputFields = adjustedProps[key] as? NSDictionary
+                for (field, value) in sourceFields where (field as? String) != kCGImagePropertyTIFFOrientation as String {
+                    precondition(outputFields?[field] as? NSObject == value as? NSObject, "orientation staging lost \(field)")
+                }
+            }
+        }
+        precondition((adjustedProps[kCGImagePropertyProfileName] as? String)?.contains("P3") == true)
         try FileManager.default.removeItem(at: adjusted.deletingLastPathComponent())
 
+        expectFailure(try await share(jpg, orientation: .up, info: [PHImageResultIsDegradedKey: true]))
         expectFailure(try await share(Data([1, 2, 3]), orientation: .up))
         expectFailure(try await share(nil, orientation: .up, info: [PHImageErrorKey: CocoaError(.fileReadUnknown)]))
         let cancelled = try await share(jpg, orientation: .up, info: [PHImageCancelledKey: true])
@@ -186,7 +202,7 @@ private struct DetailsTests {
 
         fake.response = nil
         var results: [Result<URL, Error>] = []
-        let cancel = provider.share(item: item) { results.append($0) }
+        let cancel = provider.prepareCurrentFile(item: item) { results.append($0) }
         try await wait { fake.response != nil }
         cancel()
         cancel()
@@ -205,7 +221,7 @@ private struct DetailsTests {
         }
         fake.response = nil
         var afterWrite: Result<URL, Error>?
-        let cancelExport = provider.share(item: item) { afterWrite = $0 }
+        let cancelExport = provider.prepareCurrentFile(item: item) { afterWrite = $0 }
         try await wait { fake.response != nil }
         fake.response?(jpg, nil, .up, nil)
         try await wait {
