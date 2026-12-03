@@ -1583,3 +1583,8 @@ Return  현재 이미지 이름 변경
 "photoLibrary.edit.encoding" = "편집한 이미지를 저장할 수 없습니다.";
 "photoLibrary.sortOrder" = "사진 앱 순서";
 "photoLibrary.reverseOrder" = "순서 뒤집기";
+
+"photoLibrary.copyFolder" = "사진 사본을 보관할 폴더를 선택하세요.";
+"photoLibrary.revealCopy" = "사본을 내보내고 Finder에서 보기…";
+"photoLibrary.editCopy" = "외부 편집기에서 사본 열기…";
+"photoLibrary.wallpaperCopy" = "사본을 저장하고 배경화면으로 설정…";

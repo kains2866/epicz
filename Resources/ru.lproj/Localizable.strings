@@ -1583,3 +1583,8 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";
 "photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
 "photoLibrary.reverseOrder" = "Обратный порядок";
+
+"photoLibrary.copyFolder" = "Выберите папку для сохранения копии фотографии.";
+"photoLibrary.revealCopy" = "Экспортировать копию и показать в Finder…";
+"photoLibrary.editCopy" = "Открыть копию во внешнем редакторе…";
+"photoLibrary.wallpaperCopy" = "Сохранить копию и установить как обои…";

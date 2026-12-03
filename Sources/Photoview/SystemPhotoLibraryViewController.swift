@@ -15,6 +15,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var showsInfo = false
     private var detailsGeneration = 0
     private var cancelDetails: (() -> Void)?
+    var handoffEndpoints = LibraryHandoffEndpoints()
+    private var handoff: LibraryPhotoHandoff?
+    private var exportBusy: Bool { photoExport != nil || handoff != nil }
     var exportDirectory: URL?
     private(set) var photoExport: LibraryPhotoExport?
     private var exportMessage: String?
@@ -235,13 +238,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onMouseDown = { [weak self] in self?.focusCanvas() }
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
-            if self?.photoExport != nil { self?.cancelExport(); return }
+            if self?.exportBusy == true { self?.cancelExport(); return }
             if self?.showsInfo == true { self?.toggleInfoPanel(nil) }
         }
         canvas.onCommand = { [weak self] action in
             switch action {
             case .pinWindow: self?.togglePinned(nil)
             case .share: self?.shareCurrent(nil)
+            case .edit: self?.openInEditor(nil)
+            case .reveal: self?.revealInFinder(nil)
+            case .wallpaper: self?.setWallpaper(nil)
             case .exportAs: self?.exportAs(nil)
             case .exportWatermarked: self?.exportWithWatermark(nil)
             case .exportPresets: self?.showExportPresets(nil)
@@ -253,17 +259,32 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
-                 .exportAs, .exportWatermarked, .exportPresets, .border:
+                 .exportAs, .exportWatermarked, .exportPresets, .border, .edit, .reveal, .wallpaper:
                 return false
             default:
                 return true
             }
         }
-        canvas.menu = exportMenu()
+        strip.collectionView.prepareDrag = { [weak self] index, ready in
+            guard let self, self.libraryToolsAvailable, let assets = self.assets, (0..<assets.count).contains(index) else { return {} }
+            let item = assets.item(at: index)
+            var cancelled = false
+            let cancel = PreparedLibraryFile.request(item, from: self.details) { [weak self] result in
+                guard !cancelled, let self, self.libraryToolsAvailable else { return }
+                do {
+                    let file = try result.get()
+                    ready(LibraryFilePromise(file: file, item: item, provider: self.details).makeProvider())
+                } catch {
+                    self.finishExport(.failure(error))
+                    ready(nil)
+                }
+            }
+            return { cancelled = true; cancel() }
+        }
         strip.collectionView.onContextMenu = { [weak self] index in
-            guard let self, self.libraryToolsAvailable else { return nil }
+            guard let self, self.libraryToolsAvailable, let assets = self.assets, (0..<assets.count).contains(index) else { return nil }
             self.select(index)
-            return self.exportMenu()
+            return self.exportMenu(for: assets.item(at: index))
         }
         thumbnails.onSelect = { [weak self] index in self?.select(index) }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
@@ -280,7 +301,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         // PhotoKit can narrow the accessible set without changing the mapped permission.
-        if photoExport != nil && pause == nil {
+        if exportBusy && pause == nil {
             // Keep the selected version and sheet while the refreshed snapshot is checked by select(_:refresh:).
             reload()
             return
@@ -321,9 +342,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func closePhotosOrWindow(_ sender: Any?) { if !protectsEditDraft { onClose?() } }
 
+    func acceptsContext(_ sender: Any?) -> Bool {
+        guard let target = (sender as? NSMenuItem)?.representedObject as? LibraryContextTarget else { return true }
+        return target.viewer === self && libraryToolsAvailable && selected == target.asset
+    }
+
+    // A retained menu item's weak target may disappear. This selector exists only on library viewers.
+    @objc func performLibraryContextCommand(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? LibraryContextTarget, acceptsContext(sender) else { return }
+        NSApp.sendAction(target.action, to: self, from: sender)
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard acceptsContext(menuItem) else { return false }
         let available = libraryToolsAvailable
-        switch menuItem.action {
+        let action = (menuItem.representedObject as? LibraryContextTarget)?.action ?? menuItem.action
+        switch action {
         case #selector(setSortKey(_:)):
             let key = sortKey(tag: menuItem.tag)
             menuItem.state = key == sort.key ? .on : .off
@@ -337,9 +371,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(togglePinned(_:)):
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
+        case #selector(revealInFinder(_:)), #selector(openInEditor(_:)), #selector(setWallpaper(_:)):
+            menuItem.title = handoffTitle(for: action)
+            return available && selected != nil && !exportBusy
+        case #selector(openCopyWith(_:)):
+            return available && selected != nil && !exportBusy
         case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
              #selector(showExportPresets(_:)), #selector(addBorder(_:)):
-            return available && selected != nil && photoExport == nil
+            return available && selected != nil && !exportBusy
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
@@ -377,6 +416,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
         cancelImage()
         selected = nil
+        canvas.menu = nil
         resetToolRequests()
         editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
@@ -441,6 +481,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         editButton.isEnabled = true
         index = next
         if !sameVersion {
+            canvas.menu = exportMenu(for: item)
             resetToolRequests()
             if showsInfo && editor == nil { fetchDetails(item) }
         }
@@ -520,7 +561,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func statusAction(_ sender: Any?) {
         guard editor == nil else { return }
-        if photoExport != nil { cancelExport(); return }
+        if exportBusy { cancelExport(); return }
         switch status {
         case .cloud: requestImage(network: true)
         case .failure(let network): requestImage(network: network)
@@ -550,10 +591,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             text = L10n.t("photoLibrary.failure", "无法载入此照片。")
             action = L10n.t("photoLibrary.retry", "重试")
         }
-        if photoExport != nil || exportMessage != nil {
+        if exportBusy || exportMessage != nil {
             message.stringValue = exportMessage ?? L10n.t("msg.exporting", "导出中…")
             button.title = L10n.t("alert.cancel", "取消")
-            button.isHidden = photoExport == nil
+            button.isHidden = !exportBusy
             notice.isHidden = false
             return
         }
@@ -768,12 +809,15 @@ extension SystemPhotoLibraryViewController {
         let previous = photoExport
         photoExport = nil
         exportMessage = nil
+        let previousHandoff = handoff
+        handoff = nil
         previous?.cancel()
+        previousHandoff?.cancel()
         show(status)
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode) {
-        guard editor == nil, hasAccess(), let item = selected, photoExport == nil,
+        guard editor == nil, hasAccess(), let item = selected, !exportBusy,
               let window = view.window, window.attachedSheet == nil else { return }
         let operation = LibraryPhotoExport()
         photoExport = operation
@@ -785,14 +829,59 @@ extension SystemPhotoLibraryViewController {
         }) { [weak self] result in
             guard let self else { return }
             self.photoExport = nil
-            do { self.exportMessage = try result.get() }
-            catch { self.exportMessage = error.localizedDescription }
+            self.finishExport(result)
+        }
+    }
+
+    private func finishExport(_ result: Result<String?, Error>) {
+        do { exportMessage = try result.get() }
+        catch { exportMessage = error.localizedDescription }
+        show(status)
+        if let text = exportMessage {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, self.exportMessage == text else { return }
+                self.exportMessage = nil
+                self.show(self.status)
+            }
+        }
+    }
+
+    func chooseHandoffApp(remember: Bool) {
+        guard libraryToolsAvailable, !exportBusy, let item = selected, let window = view.window,
+              window.attachedSheet == nil else { return }
+        ViewerViewController.pickApplication(in: window) { [weak self] app in
+            guard let self, self.selected == item, self.libraryToolsAvailable else { return }
+            if remember { ViewerViewController.storedEditorAppURL = app }
+            self.beginHandoff(.open(app))
+        }
+    }
+
+    func beginHandoff(_ action: LibraryHandoffEndpoints.Action) {
+        guard libraryToolsAvailable, !exportBusy, let item = selected, let window = view.window,
+              window.attachedSheet == nil else { return }
+        let operation = LibraryPhotoHandoff()
+        handoff = operation
+        exportMessage = nil
+        operation.dismissPanel = handoffEndpoints.chooseFolder(window) { [weak self, weak window, weak operation] folder in
+            guard let self, let operation, self.handoff === operation else { return }
+            operation.dismissPanel = nil
+            guard let folder, let window, self.libraryToolsAvailable, self.selected == item else { self.cancelExport(); return }
             self.show(self.status)
-            if let text = self.exportMessage {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                    guard let self, self.exportMessage == text else { return }
-                    self.exportMessage = nil
-                    self.show(self.status)
+            let access = LibraryPhotoHandoff.FolderAccess(folder)
+            operation.write(item: item, provider: self.details, folder: folder) { [weak self, weak window, weak operation] result in
+                guard let self, let operation, self.handoff === operation else { return }
+                do {
+                    let file = try result.get()
+                    guard let window, self.selected == item, self.hasAccess() else { self.cancelExport(); return }
+                    self.handoffEndpoints.deliver(action, file, window) { [weak self, weak operation] error in
+                        defer { withExtendedLifetime(access) {} }
+                        guard let self, let operation, self.handoff === operation else { return }
+                        self.handoff = nil
+                        self.finishExport(error.map { .failure($0) } ?? .success(nil))
+                    }
+                } catch {
+                    self.handoff = nil
+                    self.finishExport(.failure(error))
                 }
             }
         }

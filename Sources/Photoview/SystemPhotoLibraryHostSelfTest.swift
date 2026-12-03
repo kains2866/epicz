@@ -431,7 +431,8 @@ enum SystemPhotoLibraryHostSelfTest {
         let sort = #selector(ViewerViewController.setSortKey(_:))
         let actions = [#selector(ViewerViewController.exportAs(_:)), #selector(ViewerViewController.resizeAs(_:)),
                        #selector(ViewerViewController.exportWithWatermark(_:)), #selector(ViewerViewController.addBorder(_:)),
-                       #selector(ViewerViewController.showExportPresets(_:)),
+                       #selector(ViewerViewController.showExportPresets(_:)), #selector(ViewerViewController.revealInFinder(_:)),
+                       #selector(ViewerViewController.setWallpaper(_:)), #selector(ViewerViewController.openInEditor(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
         let commands = try actions.map { action -> NSMenuItem in

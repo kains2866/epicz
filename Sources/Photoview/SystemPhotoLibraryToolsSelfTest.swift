@@ -205,6 +205,12 @@ enum SystemPhotoLibraryToolsSelfTest {
               "four visible tools fit in order without overlap at 640 points: root=\(root.bounds), frames=\(frames)")
         let exportAction = #selector(ViewerViewController.exportAs(_:))
         check(viewer.responds(to: exportAction), "active library viewer handles File > Export As")
+        for action in [#selector(ViewerViewController.revealInFinder(_:)), #selector(ViewerViewController.openInEditor(_:)),
+                       #selector(ViewerViewController.setWallpaper(_:))] {
+            check(viewer.responds(to: action), "library handles \(action) in the active window")
+            check(viewer.exportMenu().items.contains { $0.action == action && $0.target === viewer },
+                  "context menu offers \(action) on the library copy")
+        }
         press("menu.info")
         let obsolete = details.info.last
         viewer.navigateForward(nil)

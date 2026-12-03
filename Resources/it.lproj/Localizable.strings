@@ -1583,3 +1583,8 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.edit.encoding" = "Non è stato possibile salvare l’immagine modificata.";
 "photoLibrary.sortOrder" = "Ordine di Foto";
 "photoLibrary.reverseOrder" = "Inverti ordine";
+
+"photoLibrary.copyFolder" = "Scegli una cartella in cui conservare la copia della foto.";
+"photoLibrary.revealCopy" = "Esporta una copia e mostrala nel Finder…";
+"photoLibrary.editCopy" = "Apri una copia in un editor esterno…";
+"photoLibrary.wallpaperCopy" = "Salva una copia e impostala come sfondo…";
