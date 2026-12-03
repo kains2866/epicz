@@ -3,7 +3,11 @@ import Photos
 
 enum LibraryPermission { case unknown, allowed, denied, restricted }
 struct LibraryAlbum { let id: String; let title: String }
-struct LibraryImageItem { let id: String; let pixelSize: CGSize }
+struct LibraryImageItem: Equatable {
+    let id: String
+    let pixelSize: CGSize
+    let modificationDate: Date?
+}
 enum LibraryImageResult { case image(CGImage, final: Bool), cloud, failure }
 
 protocol LibraryAssets {
@@ -92,7 +96,8 @@ private struct PhotoSnapshot: LibraryAssets {
         precondition((0..<count).contains(index))
         let asset = result!.object(at: index)
         return LibraryImageItem(id: asset.localIdentifier,
-                                pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight))
+                                pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
+                                modificationDate: asset.modificationDate)
     }
 
     func index(of id: String) -> Int? {
@@ -216,15 +221,17 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         let pending = PendingLibraryImage()
         let operation = pending.operation
         requests[token] = pending
-        let deliver: (LibraryImageResult) -> Void = { [weak self, weak operation] result in
+        let deliver: ([LibraryImageResult]) -> Void = { [weak self, weak operation] results in
             DispatchQueue.main.async {
-                guard let self, let operation, self.requests[token]?.operation === operation else { return }
-                if case .image(_, final: false) = result {
-                    // Opportunistic delivery keeps the request active for the final image.
-                } else {
-                    self.requests.removeValue(forKey: token)
+                guard let self, let operation else { return }
+                for result in results {
+                    guard self.requests[token]?.operation === operation else { return }
+                    switch result {
+                    case .image(_, final: false): break
+                    case .image(_, final: true), .cloud, .failure: self.requests.removeValue(forKey: token)
+                    }
+                    completion(result)
                 }
-                completion(result)
             }
         }
         operation.addExecutionBlock { [weak self, weak pending, access] in
@@ -232,7 +239,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             let operation = pending.operation
             guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
                   LibraryPermission(access.status) == .allowed, let asset = access.image(id: id) else {
-                deliver(.failure)
+                deliver([.failure])
                 return
             }
             let options = PHImageRequestOptions()
@@ -248,7 +255,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             }
             guard !operation.isCancelled else { return }
             let nativeID = access.request(asset, size: size, options: options) { image, info in
-                deliver(Self.rendition(image, info: info, network: network))
+                deliver(Self.renditionResults(image, info: info, network: network))
             }
             DispatchQueue.main.async {
                 if pending.cancelled {
@@ -262,18 +269,21 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         return token
     }
 
-    private static func rendition(_ image: NSImage?, info: [AnyHashable: Any]?, network: Bool) -> LibraryImageResult {
-        if info?[PHImageCancelledKey] as? Bool == true { return .failure }
+    private static func renditionResults(_ image: NSImage?, info: [AnyHashable: Any]?, network: Bool) -> [LibraryImageResult] {
+        if info?[PHImageCancelledKey] as? Bool == true { return [.failure] }
         let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
         let error = info?[PHImageErrorKey] as? NSError
         let needsNetwork = error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue
         if !network && (needsNetwork || (info?[PHImageResultIsInCloudKey] as? Bool == true && (image == nil || degraded))) {
-            return .cloud
+            if degraded, let preview = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                return [.image(preview, final: false), .cloud]
+            }
+            return [.cloud]
         }
         guard error == nil, let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return .failure
+            return [.failure]
         }
-        return .image(cgImage, final: !degraded)
+        return [.image(cgImage, final: !degraded)]
     }
 
     func cancel(_ request: Int32) {

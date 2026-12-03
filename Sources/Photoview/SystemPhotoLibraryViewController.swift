@@ -20,7 +20,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var assets: LibraryAssets?
     private var selected: LibraryImageItem?
     private var index = 0
-    private var restoreSelection: (id: String, index: Int)?
+    private var restoreSelection: (id: String, index: Int, paused: Status?)?
     private var loadGeneration = 0
     private var imageGeneration = 0
     private var request: Int32?
@@ -29,6 +29,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private enum Status {
         case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
+
+        var awaitingAction: Status? {
+            switch self {
+            case .cloud, .failure: return self
+            default: return nil
+            }
+        }
     }
     private var status = Status.loading
 
@@ -206,7 +213,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func clearSnapshot(rememberSelection: Bool = false) {
-        let previous = selected.map { ($0.id, index) } ?? restoreSelection
+        let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
         cancelImage()
         selected = nil
         restoreSelection = rememberSelection ? previous : nil
@@ -234,7 +241,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             let id = self.selected?.id ?? self.restoreSelection?.id
             let previousIndex = self.restoreSelection?.index ?? self.index
             let next = id.flatMap { snapshot.index(of: $0) } ?? min(previousIndex, snapshot.count - 1)
-            self.restoreSelection = nil
             self.populateMenu(available)
             if snapshot.count == 0 {
                 self.clearSnapshot()
@@ -251,20 +257,20 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard let assets, (0..<assets.count).contains(next), refresh || selected == nil || next != index else { return }
         let item = assets.item(at: next)
         let same = selected?.id == item.id
-        let changedSize = same && selected?.pixelSize != item.pixelSize
+        let sameVersion = selected == item
+        let restoredPause = restoreSelection?.id == item.id ? restoreSelection?.paused : nil
+        let paused = same ? status.awaitingAction : restoredPause
+        restoreSelection = nil
         selected = item
         index = next
-        if !same { canvas.set(image: nil, resetToFit: true, isNew: false) }
+        if !sameVersion { canvas.set(image: nil, resetToFit: true, isNew: false) }
         position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
         let collection = strip.collectionView
         collection.selectionIndexPaths = [IndexPath(item: next, section: 0)]
         strip.scrollTo(index: next)
-        // An unrelated Photos change can reorder this asset during an iCloud download.
-        if same, case .downloading = status, request != nil {
-            if changedSize { requestImage(network: true) }
-            return
-        }
-        requestImage(network: false)
+        // Reordering the same version must preserve its request and any pending user action.
+        guard !sameVersion else { return }
+        requestImage(network: false, restoring: paused)
     }
 
     private func navigate(_ delta: Int, bounce: Bool) {
@@ -318,14 +324,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
     }
 
-    private func requestImage(network: Bool) {
+    private func requestImage(network: Bool, restoring paused: Status? = nil) {
         guard let item = selected, hasAccess() else { return }
         cancelImage()
         let generation = imageGeneration
-        show(network ? .downloading(0) : .loading)
+        show(paused ?? (network ? .downloading(0) : .loading))
         requestedSize = targetSize(for: item)
         request = source.request(id: item.id, size: requestedSize, network: network, progress: { [weak self] value in
-            guard let self, self.imageGeneration == generation, self.request != nil, network, value.isFinite else { return }
+            guard let self, self.imageGeneration == generation, self.request != nil, network, value.isFinite, self.hasAccess() else { return }
             self.show(.downloading(Int((min(1, max(0, value)) * 100).rounded())))
         }) { [weak self] result in
             guard let self, self.imageGeneration == generation, self.request != nil, self.hasAccess() else { return }
@@ -339,10 +345,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: first, isNew: first, draft: !final)
             case .cloud:
                 self.request = nil
-                self.show(network ? .failure(network: true) : .cloud)
+                if let paused {
+                    self.show(paused)
+                } else if network {
+                    self.show(.failure(network: true))
+                } else {
+                    self.requestImage(network: true)
+                }
             case .failure:
                 self.request = nil
-                self.show(.failure(network: network))
+                self.show(paused ?? .failure(network: network))
             }
         }
     }
