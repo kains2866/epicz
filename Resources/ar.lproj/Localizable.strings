@@ -1583,3 +1583,15 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "تصفية";
+"lib.pick.mark" = "وضع علامة / إزالتها";
+"lib.pick.marked" = "مُعلَّمة";
+"lib.filter.all" = "كل الصور";
+"lib.filter.picked" = "المُعلَّمة فقط";
+"lib.filter.rating" = "التقييم ≥ %d";
+"lib.filter.color" = "تصفية حسب الوسم اللوني";
+"menu.favorite" = "المفضلة في Photos";
+"lib.rating.failed" = "تعذّر حفظ التقييم";
+"lib.favorite.failed" = "تعذّر تغيير المفضلة في Photos";

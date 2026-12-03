@@ -1588,3 +1588,15 @@ Return  重新命名目前圖片
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "篩選";
+"lib.pick.mark" = "標記 / 取消標記";
+"lib.pick.marked" = "已標記";
+"lib.filter.all" = "全部照片";
+"lib.filter.picked" = "只看已標記";
+"lib.filter.rating" = "星級 ≥ %d";
+"lib.filter.color" = "依顏色標籤篩選";
+"menu.favorite" = "Photos 收藏";
+"lib.rating.failed" = "無法儲存星級評分";
+"lib.favorite.failed" = "無法修改 Photos 收藏";

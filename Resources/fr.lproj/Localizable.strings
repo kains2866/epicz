@@ -1583,3 +1583,15 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filtrer";
+"lib.pick.mark" = "Marquer / démarquer";
+"lib.pick.marked" = "Marquée";
+"lib.filter.all" = "Toutes les photos";
+"lib.filter.picked" = "Afficher les marquées";
+"lib.filter.rating" = "Étoiles ≥ %d";
+"lib.filter.color" = "Filtrer par mot-clé couleur";
+"menu.favorite" = "Favori Photos";
+"lib.rating.failed" = "Impossible d’enregistrer la note";
+"lib.favorite.failed" = "Impossible de modifier le favori Photos";

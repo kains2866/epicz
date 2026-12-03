@@ -1583,3 +1583,15 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filtern";
+"lib.pick.mark" = "Markieren / Markierung aufheben";
+"lib.pick.marked" = "Markiert";
+"lib.filter.all" = "Alle Fotos";
+"lib.filter.picked" = "Nur markierte anzeigen";
+"lib.filter.rating" = "Sterne ≥ %d";
+"lib.filter.color" = "Nach Farbetag filtern";
+"menu.favorite" = "Photos-Favorit";
+"lib.rating.failed" = "Bewertung konnte nicht gesichert werden";
+"lib.favorite.failed" = "Photos-Favorit konnte nicht geändert werden";

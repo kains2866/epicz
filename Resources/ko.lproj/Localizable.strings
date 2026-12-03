@@ -1583,3 +1583,15 @@ Return  현재 이미지 이름 변경
 "photoLibrary.edit.encoding" = "편집한 이미지를 저장할 수 없습니다.";
 "photoLibrary.sortOrder" = "사진 앱 순서";
 "photoLibrary.reverseOrder" = "순서 뒤집기";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "필터";
+"lib.pick.mark" = "표시 / 표시 해제";
+"lib.pick.marked" = "표시됨";
+"lib.filter.all" = "모든 사진";
+"lib.filter.picked" = "표시한 항목만 보기";
+"lib.filter.rating" = "등급 ≥ %d";
+"lib.filter.color" = "색상 태그로 필터";
+"menu.favorite" = "Photos 즐겨찾기";
+"lib.rating.failed" = "등급을 저장할 수 없습니다";
+"lib.favorite.failed" = "Photos 즐겨찾기를 변경할 수 없습니다";

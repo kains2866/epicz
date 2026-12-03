@@ -1583,3 +1583,15 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.encoding" = "Düzenlenen görüntü kaydedilemedi.";
 "photoLibrary.sortOrder" = "Fotoğraflar sırası";
 "photoLibrary.reverseOrder" = "Sıralamayı tersine çevir";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filtrele";
+"lib.pick.mark" = "İşaretle / işareti kaldır";
+"lib.pick.marked" = "İşaretli";
+"lib.filter.all" = "Tüm fotoğraflar";
+"lib.filter.picked" = "Yalnızca işaretliler";
+"lib.filter.rating" = "Puan ≥ %d";
+"lib.filter.color" = "Renk etiketine göre filtrele";
+"menu.favorite" = "Photos Favorisi";
+"lib.rating.failed" = "Puan kaydedilemedi";
+"lib.favorite.failed" = "Photos favorisi değiştirilemedi";

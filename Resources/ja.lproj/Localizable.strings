@@ -1583,3 +1583,15 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.encoding" = "編集した画像を保存できませんでした。";
 "photoLibrary.sortOrder" = "「写真」の並び順";
 "photoLibrary.reverseOrder" = "逆順にする";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "絞り込み";
+"lib.pick.mark" = "マーク / マーク解除";
+"lib.pick.marked" = "マーク済み";
+"lib.filter.all" = "すべての写真";
+"lib.filter.picked" = "マークのみ表示";
+"lib.filter.rating" = "評価 ≥ %d";
+"lib.filter.color" = "カラータグで絞り込み";
+"menu.favorite" = "Photosのお気に入り";
+"lib.rating.failed" = "評価を保存できませんでした";
+"lib.favorite.failed" = "Photosのお気に入りを変更できませんでした";

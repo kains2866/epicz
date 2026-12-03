@@ -1583,3 +1583,15 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.edit.encoding" = "No se ha podido guardar la imagen editada.";
 "photoLibrary.sortOrder" = "Orden de Fotos";
 "photoLibrary.reverseOrder" = "Invertir orden";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filtrar";
+"lib.pick.mark" = "Marcar / desmarcar";
+"lib.pick.marked" = "Marcada";
+"lib.filter.all" = "Todas las fotos";
+"lib.filter.picked" = "Mostrar solo marcadas";
+"lib.filter.rating" = "Estrellas ≥ %d";
+"lib.filter.color" = "Filtrar por etiqueta de color";
+"menu.favorite" = "Favorito de Fotos";
+"lib.rating.failed" = "No se pudo guardar la valoración";
+"lib.favorite.failed" = "No se pudo cambiar el favorito de Fotos";

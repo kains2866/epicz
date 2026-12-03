@@ -1583,3 +1583,15 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";
 "photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
 "photoLibrary.reverseOrder" = "Обратный порядок";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Фильтр";
+"lib.pick.mark" = "Отметить / снять отметку";
+"lib.pick.marked" = "Отмечено";
+"lib.filter.all" = "Все фото";
+"lib.filter.picked" = "Только отмеченные";
+"lib.filter.rating" = "Рейтинг ≥ %d";
+"lib.filter.color" = "Фильтр по цветной метке";
+"menu.favorite" = "Избранное в Photos";
+"lib.rating.failed" = "Не удалось сохранить оценку";
+"lib.favorite.failed" = "Не удалось изменить избранное в Photos";

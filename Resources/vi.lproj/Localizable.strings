@@ -1583,3 +1583,15 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Lọc";
+"lib.pick.mark" = "Đánh dấu / bỏ đánh dấu";
+"lib.pick.marked" = "Đã đánh dấu";
+"lib.filter.all" = "Tất cả ảnh";
+"lib.filter.picked" = "Chỉ xem đã đánh dấu";
+"lib.filter.rating" = "Xếp hạng ≥ %d";
+"lib.filter.color" = "Lọc theo thẻ màu";
+"menu.favorite" = "Yêu thích trên Photos";
+"lib.rating.failed" = "Không thể lưu xếp hạng";
+"lib.favorite.failed" = "Không thể thay đổi mục yêu thích trên Photos";

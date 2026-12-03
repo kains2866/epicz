@@ -1595,3 +1595,15 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filter";
+"lib.pick.mark" = "Mark / Unmark";
+"lib.pick.marked" = "Marked";
+"lib.filter.all" = "All Photos";
+"lib.filter.picked" = "Show Marked Only";
+"lib.filter.rating" = "Rating ≥ %d";
+"lib.filter.color" = "Filter by Color Tag";
+"menu.favorite" = "Photos Favorite";
+"lib.rating.failed" = "Couldn’t save the rating";
+"lib.favorite.failed" = "Couldn’t change the Photos favorite";
