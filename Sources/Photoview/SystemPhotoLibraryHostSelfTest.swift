@@ -429,7 +429,8 @@ enum SystemPhotoLibraryHostSelfTest {
             return nil
         }
         let sort = #selector(ViewerViewController.setSortKey(_:))
-        let actions = [#selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
+        let actions = [#selector(ViewerViewController.toggleToolbar(_:)), #selector(ViewerViewController.toggleSlideshow(_:)),
+                       #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
         let commands = try actions.map { action -> NSMenuItem in
             guard let command = item(in: mainMenu, action: action, tag: action == sort ? -1 : nil) else {
@@ -461,6 +462,10 @@ enum SystemPhotoLibraryHostSelfTest {
                            "active library did not receive \(action)")
                 try expect(library.validateMenuItem(command), "active library disabled \(action)")
             }
+            let zoomAction = #selector(library.toggleLibraryPagingZoom(_:))
+            guard let zoom = item(in: mainMenu, action: zoomAction) else { throw Failure("missing library paging zoom preference") }
+            try expect(NSApp.target(forAction: zoomAction, to: zoom.target, from: zoom) as? SystemPhotoLibraryViewController === library,
+                       "paging zoom did not reach the active library")
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
             guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
             let backgroundLevel = folderWindow.level

@@ -6,6 +6,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
     let info = NSButton()
     let pin = NSButton()
     let share = NSButton()
+    let slideshow = NSButton()
 
     init(target: SystemPhotoLibraryViewController) {
         super.init(frame: .zero)
@@ -16,6 +17,8 @@ final class SystemPhotoLibraryToolsView: NSStackView {
                   target: target, action: #selector(target.toggleInfoPanel(_:)))
         configure(pin, key: "menu.pin", fallback: "窗口置顶", symbol: "pin",
                   target: target, action: #selector(target.togglePinned(_:)))
+        configure(slideshow, key: "menu.slideshow", fallback: "幻灯片放映", symbol: "play.fill",
+                  target: target, action: #selector(target.toggleSlideshow(_:)))
         configure(share, key: "menu.share", fallback: "分享…", symbol: "square.and.arrow.up",
                   target: target, action: #selector(target.shareCurrent(_:)))
     }
