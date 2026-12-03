@@ -95,6 +95,7 @@ extension SystemPhotoLibraryViewController {
         add("menu.copyImage", "复制图片", #selector(copyImage(_:)))
         add("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:)))
         if TextRecognition.isAvailable { add("menu.copyText", "复制图中全部文字", #selector(copyAllText(_:))) }
+        appendMembershipCommands(to: menu, origin: target.map { $0 as Any } ?? item)
         return menu
     }
 

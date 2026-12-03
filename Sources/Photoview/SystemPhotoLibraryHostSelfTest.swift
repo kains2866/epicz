@@ -14,6 +14,14 @@ enum SystemPhotoLibraryHostSelfTest {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("epicz-library-host-\(UUID().uuidString)", isDirectory: true)
         var failures: Int32 = 0
+        let membershipActions = ["addPhotosToAlbum:", "removePhotosFromAlbum:", "reverseAlbumMembership:"]
+        let fileMenu = NSApp.mainMenu?.items.first { item in
+            item.submenu?.items.contains { $0.action == #selector(AppDelegate.openSystemPhotoLibrary(_:)) } == true
+        }?.submenu
+        for action in membershipActions where fileMenu?.items.contains(where: { $0.action == NSSelectorFromString(action) }) != true {
+            NSLog("LIBRARYHOSTTEST FAIL missing File menu membership command %@", action)
+            failures += 1
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -67,7 +75,7 @@ enum SystemPhotoLibraryHostSelfTest {
                     NSLog("LIBRARYHOSTTEST FAIL %@: %@", name, String(describing: error))
                 }
             }
-            NSLog("LIBRARYHOSTTEST summary %d checks, %d failures", cases.count, failures)
+            NSLog("LIBRARYHOSTTEST summary %d checks, %d failures", cases.count + membershipActions.count, failures)
         } catch {
             NSLog("LIBRARYHOSTTEST fixture failure: %@", String(describing: error))
             return 1

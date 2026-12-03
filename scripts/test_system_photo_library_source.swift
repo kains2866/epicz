@@ -1,4 +1,4 @@
-// Compile this file together with Sources/Photoview/SystemPhotoLibrarySource.swift.
+// Compile this file together with SystemPhotoLibrarySource.swift and SystemPhotoLibraryMembership.swift.
 import AppKit
 import Photos
 

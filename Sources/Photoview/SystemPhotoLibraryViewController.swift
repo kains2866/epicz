@@ -37,6 +37,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var stripHeight: NSLayoutConstraint!
 
     private var albumID: String?
+    private var membershipAlbums: [LibraryAlbum] = []
+    private var membershipSnapshotReady = false
+    private var membershipContext: LibraryMenuTarget?
+    lazy var membershipCommands = LibraryMembershipCommands(provider: source.membershipProvider)
     private var assets: LibraryAssets?
     private var selected: LibraryImageItem?
     private var selection = LibraryFilmstripSelection()
@@ -179,13 +183,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         guard hasAccess() else { return }
-        source.observe { [weak self] in
-            guard let self else { return }
-            self.filmstripMenuTarget = nil
-            self.validatingCopySelection = true
-            self.clipboard.cancel()
-            self.reload()
+        if let provider = membershipCommands.provider {
+            membershipCommands.canPresent = { [weak self] window in
+                guard let self, !self.stopped, self.view.window === window, window.attachedSheet == nil else { return false }
+                return window === NSApp.keyWindow
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(albumMembershipChanged(_:)),
+                                                   name: SystemPhotoLibraryMembership.didChange, object: provider)
         }
+        source.observe { [weak self] in self?.libraryChanged() }
         reload()
     }
 
@@ -197,6 +203,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        membershipCommands.invalidate()
         clipboard.cancel()
         cancelSharing()
     }
@@ -206,7 +213,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func beginEdit() {
-        guard editor == nil, let selected, hasAccess() else { return }
+        guard editor == nil, let selected, hasAccess(), !membershipCommands.isBusy else { return }
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         filmstripMenuTarget = nil
@@ -304,11 +311,24 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.focusCanvas()
             let target = LibraryMenuTarget(assets.item(at: index))
             self.filmstripMenuTarget = target
+            self.membershipContext = target
             return self.copyMenu(for: target.item, target: target)
         }
     }
 
     @objc private func didBecomeActive() { refreshScope() }
+
+    @objc private func albumMembershipChanged(_ notification: Notification) {
+        guard let id = notification.userInfo?["albumID"] as? String, id == albumID else { return }
+        libraryChanged()
+    }
+
+    private func libraryChanged() {
+        filmstripMenuTarget = nil
+        validatingCopySelection = true
+        clipboard.cancel()
+        reload()
+    }
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
@@ -334,6 +354,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        membershipCommands.stop()
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if isViewLoaded {
@@ -353,6 +374,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let available = libraryToolsAvailable
         switch menuItem.action {
         case #selector(selectAll(_:)): return canSelectAll
+        case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
+            return canChangeMembership(menuItem.action, sender: menuItem)
         case #selector(setSortKey(_:)):
             let key = sortKey(tag: menuItem.tag)
             menuItem.state = key == sort.key ? .on : .off
@@ -379,10 +402,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func populateMenu(_ available: [LibraryAlbum]) {
+        membershipAlbums = LibraryAlbum.disambiguate(available)
         let menu = NSMenu()
         menu.addItem(withTitle: L10n.t("photoLibrary.allPhotos", "所有照片"), action: nil, keyEquivalent: "")
-        for album in available {
-            let item = NSMenuItem(title: album.title, action: nil, keyEquivalent: "")
+        for album in membershipAlbums {
+            let item = NSMenuItem(title: album.displayTitle, action: nil, keyEquivalent: "")
             item.representedObject = album.id
             menu.addItem(item)
         }
@@ -423,7 +447,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func reload() {
+        membershipSnapshotReady = false
+        membershipCommands.invalidate()
+        membershipContext = nil
         guard hasAccess() else { return }
+        if !source.canEditAlbumMembership { membershipCommands.stop() }
         editor?.setValidating(true)
         loadGeneration += 1
         let generation = loadGeneration
@@ -439,7 +467,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
-            defer { self.validatingCopySelection = false }
+            defer {
+                self.validatingCopySelection = false
+                self.membershipSnapshotReady = true
+            }
             if let draft = self.editor {
                 let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
                 if !draft.canContinue(with: current) { self.dismissEdit() }
@@ -489,6 +520,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func syncSelection() {
+        membershipCommands.invalidate()
         strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
     }
 
@@ -631,6 +663,75 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 }
 
 extension SystemPhotoLibraryViewController {
+    private var membershipWindow: NSWindow? {
+        guard libraryToolsAvailable, membershipSnapshotReady, !membershipCommands.isBusy,
+              membershipCommands.provider != nil, source.canEditAlbumMembership, let window = view.window,
+              window === NSApp.keyWindow, window.attachedSheet == nil else { return nil }
+        return window
+    }
+
+    private var albumForRemoval: LibraryAlbum? {
+        membershipAlbums.first { $0.id == albumID && $0.membership.contains(.remove) }
+    }
+
+    private func canChangeMembership(_ action: Selector?, sender: Any?) -> Bool {
+        guard membershipWindow != nil else { return false }
+        let origin = (sender as? NSMenuItem)?.representedObject
+        if let target = origin as? LibraryMenuTarget, target !== filmstripMenuTarget || target !== membershipContext { return false }
+        if let item = origin as? LibraryImageItem, item != displayedAsset { return false }
+        switch action {
+        case #selector(reverseAlbumMembership(_:)):
+            guard let reversal = membershipCommands.reversal else { return false }
+            let intent = reversal.intent
+            return membershipAlbums.contains { $0.id == intent.target.id && $0.membership.contains(intent.action.capability) }
+        case #selector(addPhotosToAlbum(_:)):
+            return selectionAvailable && !selection.members.isEmpty && membershipAlbums.contains { $0.id != albumID && $0.membership.contains(.add) }
+        case #selector(removePhotosFromAlbum(_:)):
+            return selectionAvailable && !selection.members.isEmpty && albumForRemoval != nil
+        default: return false
+        }
+    }
+
+    private func selectedVersions() -> [LibraryImageItem] {
+        guard let assets else { return [] }
+        let positions = selection.members.keys.sorted()
+        let items = positions.map(assets.item(at:))
+        return zip(positions, items).allSatisfy { selection.members[$0.0] == $0.1.id } ? items : []
+    }
+
+    @objc func addPhotosToAlbum(_ sender: Any?) {
+        guard hasAccess(), canChangeMembership(#selector(addPhotosToAlbum(_:)), sender: sender), let window = membershipWindow else { return }
+        let destinations = membershipAlbums.filter { $0.id != albumID && $0.membership.contains(.add) }
+        membershipCommands.chooseTarget(from: destinations, sourceAlbumID: albumID, selection: selectedVersions(), in: window)
+    }
+
+    @objc func removePhotosFromAlbum(_ sender: Any?) {
+        guard hasAccess(), canChangeMembership(#selector(removePhotosFromAlbum(_:)), sender: sender),
+              let window = membershipWindow, let target = albumForRemoval else { return }
+        let items = selectedVersions()
+        guard !items.isEmpty else { return }
+        membershipCommands.start(LibraryMembershipIntent(action: .remove, target: target, sourceAlbumID: target.id,
+                                                         selection: items), in: window)
+    }
+
+    @objc func reverseAlbumMembership(_ sender: Any?) {
+        guard hasAccess(), canChangeMembership(#selector(reverseAlbumMembership(_:)), sender: sender),
+              let window = membershipWindow, let reversal = membershipCommands.reversal else { return }
+        membershipCommands.start(reversal.intent, reversing: reversal, in: window)
+    }
+
+    func appendMembershipCommands(to menu: NSMenu, origin: Any) {
+        guard membershipCommands.provider != nil else { return }
+        menu.addItem(.separator())
+        for (title, action) in [(LibraryMembershipText.title(for: .add), #selector(addPhotosToAlbum(_:))),
+                                (LibraryMembershipText.title(for: .remove), #selector(removePhotosFromAlbum(_:))),
+                                (LibraryMembershipText.reverse, #selector(reverseAlbumMembership(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = origin
+        }
+    }
+
     private var libraryToolsAvailable: Bool {
         !stopped && editor == nil && source.permission == .allowed
     }

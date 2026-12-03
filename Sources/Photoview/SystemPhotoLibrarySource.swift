@@ -2,7 +2,32 @@ import AppKit
 import Photos
 
 enum LibraryPermission { case unknown, allowed, denied, restricted }
-struct LibraryAlbum { let id: String; let title: String }
+struct LibraryAlbum {
+    let id: String
+    let title: String
+    let parentIDs: [String]
+    let membership: LibraryMembershipCapabilities
+    let displayTitle: String
+
+    init(id: String, title: String, parentIDs: [String] = [], membership: LibraryMembershipCapabilities = [], ordinal: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.parentIDs = parentIDs
+        self.membership = membership
+        displayTitle = ordinal.map { "\(title) (\($0))" } ?? title
+    }
+
+    static func disambiguate(_ albums: [Self]) -> [Self] {
+        let counts = Dictionary(grouping: albums, by: \.title).mapValues(\.count)
+        var seen: [String: Int] = [:]
+        return albums.map { album in
+            guard counts[album.title, default: 0] > 1 else { return album }
+            seen[album.title, default: 0] += 1
+            return Self(id: album.id, title: album.title, parentIDs: album.parentIDs, membership: album.membership,
+                        ordinal: seen[album.title])
+        }
+    }
+}
 enum LibrarySortKey { case libraryOrder, captureDate, name }
 struct LibrarySortOrder: Equatable {
     var key: LibrarySortKey = .libraryOrder
@@ -32,6 +57,8 @@ extension LibraryAssets {
 
 protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
+    var membershipProvider: SystemPhotoLibraryMembership? { get }
+    var canEditAlbumMembership: Bool { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -44,6 +71,9 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    var membershipProvider: SystemPhotoLibraryMembership? { nil }
+    var canEditAlbumMembership: Bool { false }
+
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -291,11 +321,17 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     private var observer: LibraryChangeObserver?
     private var changed: (() -> Void)?
 
-    convenience init() { self.init(access: SystemPhotos()) }
-    init(access: PhotoKitAccess) { self.access = access }
+    let membershipProvider: SystemPhotoLibraryMembership?
+
+    convenience init() { self.init(access: SystemPhotos(), membershipProvider: .shared) }
+    init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil) {
+        self.access = access
+        self.membershipProvider = membershipProvider
+    }
     deinit { stop() }
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
+    var canEditAlbumMembership: Bool { SystemPhotoLibraryMembership.canEditMembership(access.status) }
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 
@@ -327,17 +363,20 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             var selected: PHAssetCollection?
             var collectionResults: [PHFetchResult<PHCollection>] = []
 
-            func visit(_ folder: PHCollectionList?, prefix: String) {
+            let canEditMembership = SystemPhotoLibraryMembership.canEditMembership(access.status)
+            func visit(_ folder: PHCollectionList?, prefix: String, parentIDs: [String]) {
                 let collections = access.collections(in: folder)
                 collectionResults.append(collections)
                 for index in 0..<collections.count {
                     guard !operation.isCancelled else { return }
                     let collection = collections.object(at: index)
-                    let path = prefix + (collection.localizedTitle ?? collection.localIdentifier)
+                    let name = collection.localizedTitle ?? collection.localIdentifier
+                    let path = prefix + name
                     if let child = collection as? PHCollectionList {
-                        visit(child, prefix: path + " / ")
+                        visit(child, prefix: path + " / ", parentIDs: parentIDs + [child.localIdentifier])
                     } else if let album = collection as? PHAssetCollection {
-                        albums.append(LibraryAlbum(id: album.localIdentifier, title: path))
+                        let membership = canEditMembership ? SystemPhotoLibraryMembership.capabilities(for: album) : []
+                        albums.append(LibraryAlbum(id: album.localIdentifier, title: path, parentIDs: parentIDs, membership: membership))
                         if album.localIdentifier == albumID { selected = album }
                     }
                 }
@@ -346,7 +385,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             var result: PHFetchResult<PHAsset>?
             let hasAccess = LibraryPermission(access.status) == .allowed
             if hasAccess {
-                visit(nil, prefix: "")
+                visit(nil, prefix: "", parentIDs: [])
                 guard !operation.isCancelled else { return }
                 if albumID == nil || selected != nil {
                     let descriptors = sort.key == .captureDate ? [
