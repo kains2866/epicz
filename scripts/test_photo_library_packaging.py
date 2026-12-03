@@ -12,6 +12,8 @@ HOST_KEYS = ("library.open", "library.openHint", "library.denied", "library.rest
 VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "allPhotos", "albums", "position", "loading", "empty", "cloud",
     "download", "downloading", "failure", "retry",
+    "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
+    "edit.invalidInput", "edit.encoding",
 ))
 USAGE = "NSPhotoLibraryUsageDescription"
 PHOTOS = "com.apple.security.personal-information.photos-library"
@@ -26,7 +28,11 @@ def read_strings(path):
 class PackagingTests(unittest.TestCase):
     def test_usage_description(self):
         with (app / "Contents/Info.plist").open("rb") as stream:
-            self.assertTrue(plistlib.load(stream).get(USAGE, "").strip())
+            description = plistlib.load(stream).get(USAGE, "")
+        english = read_strings(ROOT / "en.lproj" / "InfoPlist.strings")[USAGE]
+        self.assertEqual(description, english)
+        self.assertIn("save", english.lower())
+        self.assertIn("edit", english.lower())
 
     def test_localizations(self):
         for table, keys in [("InfoPlist", [USAGE]), ("Localizable", VIEWER_KEYS + HOST_KEYS)]:

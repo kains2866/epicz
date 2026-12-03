@@ -515,6 +515,10 @@ final class ImageLoader {
     static func rotated(_ src: CGImage, quarterTurns: Int) -> CGImage {
         let k = ((quarterTurns % 4) + 4) % 4
         guard k != 0 else { return src }
+        // Keep the source profile and precision for wide-gamut and deep-color edits.
+        if src.bitsPerComponent > 8 || src.colorSpace?.isWideGamutRGB == true {
+            return Straighten.render(src, quarterTurns: k, degrees: 0) ?? src
+        }
         let swap = (k == 1 || k == 3)
         let dw = swap ? src.height : src.width
         let dh = swap ? src.width : src.height

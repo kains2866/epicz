@@ -1580,3 +1580,9 @@ Return  重新命名目前圖片
 "photoLibrary.failure" = "無法載入此照片。";
 "photoLibrary.retry" = "再試一次";
 "photoLibrary.position" = "%d / %d";
+"photoLibrary.edit.permission" = "請在系統設定中允許 epicz 編輯照片。";
+"photoLibrary.edit.changed" = "照片已更改或無法取用。請重新開啟後再編輯。";
+"photoLibrary.edit.notEditable" = "無法編輯這張照片。";
+"photoLibrary.edit.livePhotoUnsupported" = "原況照片僅支援檢視。";
+"photoLibrary.edit.invalidInput" = "無法取得編輯所需的完整解析度照片。";
+"photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";

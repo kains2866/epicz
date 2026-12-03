@@ -53,7 +53,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>epicz uses your System Photo Library to display the photos you choose to browse.</string>
+	<string>epicz uses your System Photo Library to display photos and save the edits you make to them.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

@@ -97,6 +97,7 @@ enum SystemPhotoLibrarySelfTest {
             }
             _ = button.sendAction(button.action, to: button.target)
         }
+        check(button(in: root, named: L10n.t("menu.edit", "编辑")) != nil, "selected photo offers in-app Edit")
         selected.finish(.cloud)
         guard let download = source.mainRequest else { return failures + 1 }
         check(download.network && download.asset == selected.asset && download.size == PHImageManagerMaximumSize && selected.size == download.size &&
@@ -297,12 +298,13 @@ enum SystemPhotoLibrarySelfTest {
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
+        failures += SystemPhotoLibraryEditSelfTest.run()
         NSLog("LIBRARYTEST summary failures=%d", failures)
         return failures
     }
 }
 
-private final class FakeAssets: LibraryAssets {
+final class FakeAssets: LibraryAssets {
     let count: Int
     let offset: Int
     private(set) var reads = 0
@@ -326,7 +328,7 @@ private final class FakeAssets: LibraryAssets {
     }
 }
 
-private final class FakeLibrary: SystemLibraryProviding {
+final class FakeLibrary: SystemLibraryProviding {
     struct Request {
         let token: Int32
         let asset: String

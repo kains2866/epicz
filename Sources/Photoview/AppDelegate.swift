@@ -1669,8 +1669,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.post(name: Recents.didChange, object: nil)
     }
 
+    @MainActor private func canQuitLibraryEditors(_ app: NSApplication) -> Bool {
+        let draftWindow = app.windows.first {
+            ($0.contentViewController as? SystemPhotoLibraryViewController)?.protectsEditDraft == true
+        }
+        draftWindow?.makeKeyAndOrderFront(nil)
+        return draftWindow == nil && !SystemPhotoLibraryEditing.hasActiveSave
+    }
+
     /// 裁剪、拉直的保存正在写盘时，等写完再退出（写的是临时文件，原图不会写一半，但临时文件会留在文件夹里）
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard canQuitLibraryEditors(sender) else { return .terminateCancel }
         let testing = CommandLine.arguments.contains("--cropquittest")
         guard Straighten.hasActiveSave else { return .terminateNow }
         if testing { NSLog("QUITTEST applicationShouldTerminate: save running, terminate later") }
@@ -1678,7 +1687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Straighten.whenSavesDone {
             DispatchQueue.main.async {
                 if testing { NSLog("QUITTEST replying to terminate") }
-                NSApp.reply(toApplicationShouldTerminate: true)
+                sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
             }
         }
         return .terminateLater
