@@ -1600,3 +1600,5 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";
+"photoSearch.library" = "搜索图库照片";
+"photoSearch.progress.cloud" = " · %1$@ 张仅在 iCloud";

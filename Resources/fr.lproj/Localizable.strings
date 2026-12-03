@@ -1583,3 +1583,5 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
+"photoSearch.library" = "Rechercher dans la photothèque";
+"photoSearch.progress.cloud" = " · %1$@ uniquement dans iCloud";

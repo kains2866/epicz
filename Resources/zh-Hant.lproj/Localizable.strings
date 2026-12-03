@@ -1588,3 +1588,5 @@ Return  重新命名目前圖片
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";
+"photoSearch.library" = "搜尋圖庫照片";
+"photoSearch.progress.cloud" = " · %1$@ 張僅在 iCloud";

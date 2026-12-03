@@ -1583,3 +1583,5 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.encoding" = "Não foi possível salvar a imagem editada.";
 "photoLibrary.sortOrder" = "Ordem do Fotos";
 "photoLibrary.reverseOrder" = "Inverter ordem";
+"photoSearch.library" = "Pesquisar fotos da biblioteca";
+"photoSearch.progress.cloud" = " · %1$@ apenas no iCloud";

@@ -38,6 +38,14 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     var onSubmit: ((String, EpiczPhotoSearch.Mode) -> Void)?
     var onClear: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// Extra scope detail appended to the status line (for example the count
+    /// of items that only exist in iCloud and stay outside the indexed scope).
+    var statusSuffix: String = "" {
+        didSet {
+            guard statusSuffix != oldValue, status != .idle else { return }
+            renderStatus(previous: status)
+        }
+    }
     private(set) var status: Status = .idle
 
     private let searchField = NSSearchField()
@@ -89,6 +97,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     func reset() {
         hadQuery = false
+        statusSuffix = ""
         if let fieldEditor {
             fieldEditor.inputContext?.discardMarkedText()
             fieldEditor.string = ""
@@ -246,7 +255,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     }
 
     private func renderStatus(previous: Status) {
-        let message = status.text
+        let message = status.text + statusSuffix
         statusLabel.stringValue = message
         statusLabel.toolTip = message.isEmpty ? nil : message
         if case .failed = status {

@@ -1595,3 +1595,5 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+"photoSearch.library" = "Search Library Photos";
+"photoSearch.progress.cloud" = " · %1$@ only in iCloud";

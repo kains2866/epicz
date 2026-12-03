@@ -15,6 +15,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let nameSortProgress = NSProgressIndicator()
     private var showsInfo = false
     private var detailsGeneration = 0
+    private var flashGeneration = 0
     private var cancelDetails: (() -> Void)?
     private var shareGeneration = 0
     private var shareBusy = false
@@ -35,6 +36,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let notice = NSStackView()
     private lazy var thumbnails = SystemPhotoLibraryFilmstrip(strip: strip, source: source)
     private var stripHeight: NSLayoutConstraint!
+
+    lazy var searchController = LibrarySearchController(
+        engine: LibrarySearchEngine(analyzer: { [weak self] item, mode in
+            await self?.searchAnalysis(item, mode: mode) ?? nil
+        }),
+        onResults: { [weak self] in self?.applySearchResults($0) },
+        onClear: { [weak self] in self?.restoreSearchScope() },
+        onNoResults: { },
+        onError: { [weak self] _ in
+            self?.flashMessage(L10n.t("photoSearch.error", "无法搜索照片"))
+        }
+    )
+    /// Selection remembered while a search filter hides the rest of the scope;
+    /// clearing the search restores it without reloading the canvas.
+    private var searchRemembered: (id: String, index: Int)?
 
     private var albumID: String?
     private var assets: LibraryAssets?
@@ -259,6 +275,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onEscape = { [weak self] in
             guard let self else { return }
+            if self.searchController.isMounted {
+                if !self.searchController.handleEscape() { self.searchController.close() }
+                return
+            }
             if self.selection.members.count > 1 { self.select(self.index) }
             else if self.showsInfo { self.toggleInfoPanel(nil) }
         }
@@ -334,6 +354,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        searchController.close()
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if isViewLoaded {
@@ -352,6 +373,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let available = libraryToolsAvailable
         switch menuItem.action {
+        case #selector(showPhotoSearch(_:)): return libraryToolsAvailable
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(setSortKey(_:)):
             let key = sortKey(tag: menuItem.tag)
@@ -449,6 +471,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.populateMenu(available)
             if snapshot.count == 0 {
                 self.clearSnapshot()
+                self.syncSearchScope()
                 self.show(.empty)
             } else {
                 self.selection.reconcile(in: snapshot)
@@ -460,6 +483,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 if self.selection.members.isEmpty { _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot) }
                 self.assets = snapshot
                 self.thumbnails.replace(with: snapshot)
+                self.syncSearchScope()
                 self.display(next, in: snapshot)
             }
         }
@@ -534,6 +558,97 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if (0..<count).contains(next) { select(next) }
         else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
         else if bounce { canvas.bounce(direction: delta) }
+    }
+
+    private func flashMessage(_ text: String) {
+        flashGeneration += 1
+        let generation = flashGeneration
+        message.stringValue = text
+        button.isHidden = true
+        notice.isHidden = false
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, self.flashGeneration == generation else { return }
+            if case .ready = self.status { self.show(.ready) }
+        }
+    }
+
+    // MARK: - Search
+
+    @objc func showPhotoSearch(_ sender: Any?) {
+        guard libraryToolsAvailable else { return }
+        searchController.mount(in: browser)
+    }
+
+    var searchIsMounted: Bool { searchController.isMounted }
+
+    /// Local renditions only: an asset that is not on this Mac is reported as
+    /// unavailable and stays outside the indexed scope instead of downloading.
+    private func searchAnalysis(
+        _ item: LibraryImageItem, mode: EpiczPhotoSearch.Mode
+    ) async -> LibrarySearchAnalysis? {
+        guard hasAccess() else { return nil }
+        let name: String? = await withCheckedContinuation { continuation in
+            source.filename(for: item) { continuation.resume(returning: $0) }
+        }
+        guard !Task.isCancelled else { return nil }
+        let pixel: CGImage? = await withCheckedContinuation { continuation in
+            var settled = false
+            _ = source.request(
+                item: item, size: CGSize(width: 1024, height: 1024), network: false, progress: { _ in }
+            ) { result in
+                guard !settled else { return }
+                settled = true
+                switch result {
+                case let .image(image, _): continuation.resume(returning: image)
+                case .cloud, .failure: continuation.resume(returning: nil)
+                }
+            }
+        }
+        guard let pixel else {
+            if let name { return LibrarySearchAnalysis(filename: name) }
+            return nil
+        }
+        let vision = try? await PhotoSearchVision.analyze(pixel, mode: mode)
+        return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name)
+    }
+
+    private func applySearchResults(_ results: [LibraryImageItem]) {
+        guard let assets, searchController.isMounted else { return }
+        if searchRemembered == nil {
+            searchRemembered = selected.map { ($0.id, index) }
+        }
+        // Results arrive in completion order; order them by snapshot position.
+        var ordered = results
+        ordered.sort { (assets.index(of: $0.id) ?? .max) < (assets.index(of: $1.id) ?? .max) }
+        let filter = LibrarySearchFilter(ordered)
+        guard filter.count > 0 else { return }
+        thumbnails.replace(with: filter)
+        let displayed = selected.flatMap { filter.index(of: $0.id) } ?? 0
+        syncSelection()
+        position.stringValue = L10n.f("photoLibrary.position", "%d / %d", displayed + 1, filter.count)
+        strip.scrollTo(index: displayed)
+    }
+
+    /// Clearing the search restores the full scope, the remembered selection
+    /// and — because the canvas was never reloaded — the current zoom.
+    private func restoreSearchScope() {
+        guard let assets else { return }
+        let remembered = searchRemembered
+        searchRemembered = nil
+        thumbnails.replace(with: assets)
+        syncSelection()
+        let target = remembered.flatMap { assets.index(of: $0.id) } ?? index
+        position.stringValue = L10n.f("photoLibrary.position", "%d / %d", target + 1, assets.count)
+        strip.scrollTo(index: target)
+    }
+
+    /// Keeps the search aligned with the loaded scope. The snapshot stays lazy:
+    /// its items are only enumerated when a search is actually submitted. A
+    /// change of album, order or snapshot generation invalidates a running
+    /// search.
+    private func syncSearchScope() {
+        searchController.setScope(assets, scopeID: albumID ?? "", generation: UInt(loadGeneration))
     }
 
     @objc func navigateBackward(_ sender: Any?) { navigate(-1, bounce: true) }
@@ -638,6 +753,7 @@ extension SystemPhotoLibraryViewController {
     private func updateToolButtons() {
         let available = libraryToolsAvailable
         tools.sort.isEnabled = available
+        tools.search.isEnabled = available
         let sortDescription = [L10n.t("menu.sort", "排序方式"), sortTitle(sort.key),
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
         tools.sort.toolTip = sortDescription

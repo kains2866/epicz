@@ -1583,3 +1583,5 @@ Return  현재 이미지 이름 변경
 "photoLibrary.edit.encoding" = "편집한 이미지를 저장할 수 없습니다.";
 "photoLibrary.sortOrder" = "사진 앱 순서";
 "photoLibrary.reverseOrder" = "순서 뒤집기";
+"photoSearch.library" = "보관함 사진 검색";
+"photoSearch.progress.cloud" = " · iCloud에만 있는 %1$@장";

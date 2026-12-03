@@ -1583,3 +1583,5 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
+"photoSearch.library" = "Bibliotheksfotos durchsuchen";
+"photoSearch.progress.cloud" = " · %1$@ nur in iCloud";

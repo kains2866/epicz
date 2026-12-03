@@ -1583,3 +1583,5 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
+"photoSearch.library" = "Tìm kiếm ảnh trong thư viện";
+"photoSearch.progress.cloud" = " · %1$@ chỉ có trên iCloud";

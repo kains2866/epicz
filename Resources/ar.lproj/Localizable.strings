@@ -1583,3 +1583,5 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
+"photoSearch.library" = "البحث في صور المكتبة";
+"photoSearch.progress.cloud" = " · ‏%1$@ في iCloud فقط";

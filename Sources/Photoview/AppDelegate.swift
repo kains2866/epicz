@@ -101,7 +101,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let host = SystemPhotoLibraryHostSelfTest.run()
                 let viewer = SystemPhotoLibrarySelfTest.run()
                 let rotation = SystemPhotoLibraryRotationSelfTest.run()
-                exit(max(host, viewer, rotation))
+                Task { @MainActor in
+                    let search = await SystemPhotoLibrarySearchSelfTest.run()
+                    exit(max(host, viewer, rotation, search))
+                }
             }
             return
         }
@@ -159,6 +162,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--epicz-photo-search-test") {
             guard QuietTest.on else { exit(2) }
             Task { @MainActor in exit(await EpiczPhotoSearchSelfTest.run(includeVision: true)) }
+            return
+        }
+        if CommandLine.arguments.contains("--epicz-library-search-test") {
+            guard QuietTest.on else { exit(2) }
+            Task { @MainActor in
+                let viewer = SystemPhotoLibrarySelfTest.run()
+                let search = await SystemPhotoLibrarySearchSelfTest.run()
+                exit(max(search, viewer))
+            }
             return
         }
         #endif
@@ -2107,6 +2119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(tagFilterItem)
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
             item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
+            item(m, L10n.t("photoSearch.library", "搜索图库照片"), #selector(SystemPhotoLibraryViewController.showPhotoSearch(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))

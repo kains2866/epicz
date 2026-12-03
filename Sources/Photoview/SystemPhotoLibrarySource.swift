@@ -39,11 +39,17 @@ protocol SystemLibraryProviding: AnyObject {
     func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
+    /// Read-only original filename of the asset's photo resource, when it can
+    /// be read locally. The default reports no name.
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func observe(_ changed: @escaping () -> Void)
     func stop()
 }
 
 extension SystemLibraryProviding {
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        completion(nil)
+    }
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -387,6 +393,19 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
                 }
                 completion(albums, snapshot)
             }
+        }
+        queue.addOperation(operation)
+    }
+
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        let operation = BlockOperation { [access] in
+            guard LibraryPermission(access.status) == .allowed,
+                  let asset = currentAsset(for: item, using: access) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let name = access.originalFilename(for: asset)
+            DispatchQueue.main.async { completion(name) }
         }
         queue.addOperation(operation)
     }
