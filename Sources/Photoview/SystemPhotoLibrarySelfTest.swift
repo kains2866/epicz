@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import Photos
 
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
@@ -81,8 +82,6 @@ enum SystemPhotoLibrarySelfTest {
         thumbnail?.finish(.image(pixel, final: true))
         check(thumbnail.map { source.cancelled.contains($0.token) } == true && cell.thumbnailImage == nil,
               "offscreen request is cancelled and cannot populate a recycled cell")
-        selected.finish(.cloud)
-
         func button(in view: NSView, named title: String) -> NSButton? {
             if view.isHidden { return nil }
             if let button = view as? NSButton, button.title == title { return button }
@@ -98,13 +97,17 @@ enum SystemPhotoLibrarySelfTest {
             }
             _ = button.sendAction(button.action, to: button.target)
         }
-        press("photoLibrary.download", "下载以查看")
+        selected.finish(.cloud)
         guard let download = source.mainRequest else { return failures + 1 }
-        check(download.network && download.asset == selected.asset, "explicit download")
+        check(download.network && download.asset == selected.asset && download.size == PHImageManagerMaximumSize && selected.size == download.size &&
+              source.requests.filter(\.network).count == 1, "cloud selection automatically requests one rendition")
+        check(canvas.isShowingDraft && canvas.pixelSize.width > 0, "download retains the local preview")
+        selected.finish(.cloud)
+        check(source.mainRequest?.token == download.token, "duplicate cloud callbacks cannot restart the download")
         source.changed?()
-        source.loads.last?.finish(albums, FakeAssets(count: 25))
+        source.loads.last?.finish(albums, FakeAssets(count: 25, offset: 5))
         check(source.mainRequest?.token == download.token && !source.cancelled.contains(download.token),
-              "library refresh preserves an explicit download for the same asset")
+              "reordering preserves the automatic download for the same asset")
         download.progress(0.4)
         func hasText(_ view: NSView, _ text: String) -> Bool {
             if view.isHidden { return false }
@@ -113,20 +116,66 @@ enum SystemPhotoLibrarySelfTest {
         check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 40)), "download progress is visible")
         press("alert.cancel", "取消")
         check(source.cancelled.contains(download.token), "cancel cloud request")
+        check(canvas.isShowingDraft && canvas.pixelSize.width > 0, "cancel keeps the local preview")
         download.finish(.image(pixel, final: true))
+        func refreshAfterPause(_ date: Date? = nil) {
+            source.changed?()
+            source.loads.last?.finish(albums, FakeAssets(count: 25, modificationDate: date))
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            source.loads.last?.finish(albums, FakeAssets(count: 25, modificationDate: date))
+            source.mainRequest?.finish(.image(pixel, final: false))
+            source.mainRequest?.finish(.cloud)
+        }
+        refreshAfterPause()
+        check(source.requests.filter(\.network).count == 1 && canvas.isShowingDraft,
+              "refresh and reactivation preserve cancellation")
+        let updated = Date(timeIntervalSinceReferenceDate: 0)
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 25, modificationDate: updated))
+        check(canvas.pixelSize == .zero, "changed rendition clears the old pixels before receiving a new preview")
+        source.mainRequest?.finish(.cloud)
+        check(source.requests.filter(\.network).count == 1, "a changed modification date respects cancellation")
         press("photoLibrary.download", "下载以查看")
         source.mainRequest?.finish(.failure)
+        refreshAfterPause(updated)
+        check(source.requests.filter(\.network).count == 2, "refresh and reactivation preserve failure")
         press("photoLibrary.retry", "重试")
-        check(source.mainRequest?.network == true && source.mainRequest?.token != download.token, "retry download")
+        check(source.mainRequest?.network == true && source.requests.filter(\.network).count == 3, "retry download")
         let beforeEdit = source.mainRequest
+        let editDate = Date(timeIntervalSinceReferenceDate: 1)
         source.changed?()
-        source.loads.last?.finish(albums, FakeAssets(count: 25, size: CGSize(width: 1600, height: 2400)))
-        check(source.mainRequest?.network == true && source.mainRequest?.token != beforeEdit?.token,
-              "a changed rendition replaces the download with user consent intact")
-        source.mainRequest?.finish(.image(pixel, final: true))
+        source.loads.last?.finish(albums, FakeAssets(count: 25, modificationDate: editDate))
+        guard let edited = source.mainRequest else { return failures + 1 }
+        check(!edited.network && edited.token != beforeEdit?.token &&
+              beforeEdit.map { source.cancelled.contains($0.token) } == true,
+              "a same-size edit replaces the previous download")
         beforeEdit?.finish(.image(pixel, final: true))
+        edited.finish(.cloud)
+        source.mainRequest?.progress(0.5)
+        check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 50)),
+              "the previous rendition cannot finish the replacement download")
+
+        source.changed?()
+        source.loads.last?.finish(albums, FakeAssets(count: 25, size: CGSize(width: 1600, height: 2400),
+                                                   modificationDate: editDate))
+        check(source.mainRequest?.network == false && source.mainRequest?.token != edited.token,
+              "changed dimensions restart local-first loading")
+        source.mainRequest?.finish(.image(pixel, final: true))
+        edited.finish(.image(pixel, final: true))
         check(canvas.pixelSize == CGSize(width: 1600, height: 2400), "edited dimensions survive a late download")
 
+        viewer.navigateForward(nil)
+        viewer.navigateBackward(nil)
+        let revisited = source.mainRequest
+        check(revisited?.asset == selected.asset && revisited?.network == false, "revisiting starts locally")
+        revisited?.finish(.cloud)
+        let departing = source.mainRequest
+        viewer.navigateForward(nil)
+        departing?.progress(0.9)
+        departing?.finish(.image(pixel, final: true))
+        check(departing?.network == true && departing.map { source.cancelled.contains($0.token) } == true &&
+              canvas.pixelSize == .zero, "navigation cancels an automatic download and drops late callbacks")
+        viewer.navigateBackward(nil)
         source.changed?()
         source.loads.last?.finish(albums, FakeAssets(count: 30, offset: 10))
         check(source.mainRequest?.asset == "20", "refresh preserves identity after reorder")
@@ -164,20 +213,24 @@ enum SystemPhotoLibrarySelfTest {
         let fitted = source.mainRequest
         window.setContentSize(NSSize(width: 850, height: 600))
         root.layoutSubtreeIfNeeded()
-        check((source.mainRequest?.size.width ?? 0) < 2400, "fit requests stay bounded by viewport")
-        check(fitted?.asset == source.mainRequest?.asset, "detail request stays on this photo")
+        check(fitted?.size == PHImageManagerMaximumSize, "the first canvas request loads the full current rendition")
+        check(fitted?.token == source.mainRequest?.token, "resizing reuses the full rendition")
         let nativeSelection: Set<IndexPath> = [IndexPath(item: 2, section: 0)]
         strip.collectionView.delegate?.collectionView?(strip.collectionView, didSelectItemsAt: nativeSelection)
         check(source.mainRequest?.asset == "2", "keyboard or accessibility selection updates the canvas")
         viewer.goFirst(nil)
         source.mainRequest?.finish(.image(pixel, final: true))
+        let networkCount = source.requests.filter(\.network).count
+        let fitRequest = source.mainRequest
         viewer.zoomActual(nil)
+        check(source.requests.filter(\.network).count == networkCount, "local final never requests the network")
         let actual = canvas.viewState
         viewer.zoomIn(nil)
         check(!actual.fit && canvas.viewState.zoom > actual.zoom, "zoom menu actions use the canvas")
         viewer.zoomOut(nil)
         viewer.zoomFit(nil)
         check(canvas.viewState.fit, "fit menu restores fit")
+        check(source.mainRequest?.token == fitRequest?.token, "all zoom levels reuse the full rendition")
         viewer.navigateForward(nil)
         viewer.navigateBackward(nil)
         check(source.mainRequest?.asset == "0", "menu navigation returns to first asset")
@@ -240,6 +293,8 @@ enum SystemPhotoLibrarySelfTest {
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "revocation clears canvas and strip")
         check(source.authorizations == 0, "browsing never prompts")
+        check(source.requests.filter { $0.size.width == FilmstripView.thumbPixel }.allSatisfy { !$0.network },
+              "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
         NSLog("LIBRARYTEST summary failures=%d", failures)
@@ -252,15 +307,18 @@ private final class FakeAssets: LibraryAssets {
     let offset: Int
     private(set) var reads = 0
     let size: CGSize
-    init(count: Int, offset: Int = 0, size: CGSize = CGSize(width: 2400, height: 1600)) {
+    let modificationDate: Date?
+    init(count: Int, offset: Int = 0, size: CGSize = CGSize(width: 2400, height: 1600),
+         modificationDate: Date? = nil) {
         self.count = count
         self.offset = offset
         self.size = size
+        self.modificationDate = modificationDate
     }
     func item(at index: Int) -> LibraryImageItem {
         precondition((0..<count).contains(index))
         reads += 1
-        return LibraryImageItem(id: String(index + offset), pixelSize: size)
+        return LibraryImageItem(id: String(index + offset), pixelSize: size, modificationDate: modificationDate)
     }
     func index(of id: String) -> Int? {
         guard let n = Int(id), (0..<count).contains(n - offset) else { return nil }
@@ -281,7 +339,7 @@ private final class FakeLibrary: SystemLibraryProviding {
     var permission = LibraryPermission.allowed
     var loads: [(album: String?, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
-    var mainRequest: Request? { requests.last { $0.size.width > FilmstripView.thumbPixel } }
+    var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }
     var changed: (() -> Void)?
     var cancelled: Set<Int32> = []
     var stops = 0

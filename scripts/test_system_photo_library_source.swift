@@ -8,6 +8,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     override var localIdentifier: String { "asset-\(number)" }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
+    override var modificationDate: Date? { Date(timeIntervalSinceReferenceDate: 1) }
 }
 
 private final class Assets: PHFetchResult<PHAsset>, @unchecked Sendable {
@@ -54,6 +55,7 @@ private final class FakePhotos: PhotoKitAccess {
     let imageStarted = DispatchSemaphore(value: 0)
     let releaseStart = DispatchSemaphore(value: 0)
     var delayStart = false
+    var targetSize: CGSize?
     var options: PHImageRequestOptions?
     var result: ((NSImage?, [AnyHashable: Any]?) -> Void)?
 
@@ -82,6 +84,7 @@ private final class FakePhotos: PhotoKitAccess {
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
         precondition(!Thread.isMainThread)
+        targetSize = size
         self.options = options
         self.result = result
         imageStarted.signal()
@@ -147,6 +150,7 @@ private struct ProviderTests {
         precondition(photos.rootFetch != nil && photos.folderFetch != nil, "watch nested album membership for snapshot lifetime")
         let item = snapshot.item(at: 9_999)
         precondition(item.id == "asset-9999" && item.pixelSize == CGSize(width: 1200, height: 800))
+        precondition(item.modificationDate == Date(timeIntervalSinceReferenceDate: 1))
         precondition(snapshot.index(of: item.id) == 9_999 && snapshot.index(of: "asset-10000") == nil)
         precondition(photos.assets.reads == 1)
         precondition(load("two").1.count == 10_000 && load("removed").1.count == 0)
@@ -168,8 +172,8 @@ private struct ProviderTests {
             return true
         }
         var events: [String] = []
-        func start(_ network: Bool) -> Int32 {
-            source.request(id: item.id, size: size, network: network, progress: {
+        func start(_ network: Bool, target: CGSize = size) -> Int32 {
+            source.request(id: item.id, size: target, network: network, progress: {
                 precondition(Thread.isMainThread && $0 == 0.5)
                 events.append("progress")
             }, completion: {
@@ -186,13 +190,15 @@ private struct ProviderTests {
             precondition(photos.options?.version == .current && photos.options?.isNetworkAccessAllowed == network)
             precondition(photos.options?.isSynchronous == false)
         }
-        _ = start(false)
+        _ = start(false, target: PHImageManagerMaximumSize)
         started(false)
+        precondition(photos.targetSize == PHImageManagerMaximumSize)
         photos.result?(image, [PHImageResultIsDegradedKey: true])
         photos.result?(nil, [PHImageResultIsInCloudKey: true])
         wait { events == ["preview", "cloud"] }
-        _ = start(true)
+        _ = start(true, target: PHImageManagerMaximumSize)
         started(true)
+        precondition(photos.targetSize == PHImageManagerMaximumSize)
         var stop = ObjCBool(false)
         photos.options?.progressHandler?(0.5, nil, &stop, nil)
         photos.result?(image, nil)
@@ -208,6 +214,28 @@ private struct ProviderTests {
         let needsNetwork = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkAccessRequired.rawValue)
         photos.result?(nil, [PHImageErrorKey: needsNetwork])
         wait { events.last == "cloud" }
+
+        for cloudInfo: [AnyHashable: Any] in [
+            [PHImageResultIsDegradedKey: true, PHImageResultIsInCloudKey: true],
+            [PHImageResultIsDegradedKey: true, PHImageErrorKey: needsNetwork]
+        ] {
+            events.removeAll()
+            _ = start(false)
+            started(false)
+            photos.result?(image, cloudInfo)
+            photos.result?(image, nil) // A late final must be ignored after cloud.
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            wait { drained }
+            precondition(events == ["preview", "cloud"], "expected preview then cloud, got \(events)")
+        }
+
+        events.removeAll()
+        _ = start(true)
+        started(true)
+        photos.result?(image, [PHImageResultIsDegradedKey: true, PHImageResultIsInCloudKey: true])
+        photos.result?(image, nil)
+        wait { events == ["preview", "final"] }
         let delivered = events
 
         photos.delayStart = true

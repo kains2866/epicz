@@ -582,7 +582,7 @@ enum SystemPhotoLibraryHostSelfTest {
     private struct HostAssets: LibraryAssets {
         let count = 1
         func item(at index: Int) -> LibraryImageItem {
-            LibraryImageItem(id: "fixture", pixelSize: CGSize(width: 24, height: 16))
+            LibraryImageItem(id: "fixture", pixelSize: CGSize(width: 24, height: 16), modificationDate: nil)
         }
         func index(of id: String) -> Int? { id == "fixture" ? 0 : nil }
     }
