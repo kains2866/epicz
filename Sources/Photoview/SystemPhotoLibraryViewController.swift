@@ -36,7 +36,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var isEditingLibraryPhoto: Bool { editor != nil }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
     let source: SystemLibraryProviding
-    private let canvas = ZoomableImageView()
+    let canvas = ZoomableImageView()
     private let lutPreview = EpiczLUTRendering.Preview()
     private var lutPanel: EpiczLUTPanel?
     private var lutSelection: EpiczLUTPanel.Selection?
@@ -52,7 +52,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var stripHeight: NSLayoutConstraint!
 
     private var albumID: String?
-    private var assets: LibraryAssets?
+    private(set) var assets: LibraryAssets?
+    var comparison: LibraryPhotoComparison?
+    var beforeAfterSubject: LibraryImageItem?
+    private var pausedCanvas: (item: LibraryImageItem, status: Status)?
+    private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
+    private var resumeOnAppearance = false
     private var selected: LibraryImageItem?
     private var selection = LibraryFilmstripSelection()
     private var scopeGeneration = 0
@@ -197,12 +202,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         guard hasAccess() else { return }
-        source.observe { [weak self] in self?.revalidateSelection() }
+        source.observe { [weak self] in self?.revalidateSnapshot() }
         reload()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        if resumeOnAppearance {
+            resumeOnAppearance = false
+            if displayedAsset != nil { resumeCanvas() }
+        }
         updateToolButtons()
         focusCanvas()
     }
@@ -210,6 +219,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         originals.cancel()
+        resumeOnAppearance = comparison != nil
+        endComparison(resume: false)
         clipboard.cancel()
         cancelBatch()
         cancelExport()
@@ -217,11 +228,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func focusCanvas() {
+        if let comparison { comparison.focus(); return }
         if let editor { editor.focus() } else { view.window?.makeFirstResponder(canvas) }
     }
 
     @objc private func beginEdit() {
-        guard editor == nil, let selected, hasAccess() else { return }
+        guard let selected = displayedAsset, hasAccess() else { return }
+        endComparison(resume: false)
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         lutPanel?.close()
@@ -301,6 +314,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onImageSet = { [weak self] in self?.displayedImageChanged() }
         canvas.onLUTPreviewChange = canvas.onImageSet
         canvas.onKeyIntercept = { [weak self] event in
+            if self?.handleComparisonKey(event) == true { return true }
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .histogram: self?.toggleHistogram(nil); return true
@@ -334,6 +348,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, self.selectionAvailable, let assets = self.assets else { return }
             self.filmstripMenuTarget = nil
             let next = self.selection.adopt(paths, preferred: preferred, displayed: self.index, in: assets)
+            if self.comparison?.grid != nil { self.showComparisonItem(next, in: assets); return }
+            self.endComparison(resume: self.selected == assets.item(at: next))
             self.display(next, in: assets)
         }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
@@ -385,7 +401,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func didBecomeActive() { refreshScope() }
 
-    private func revalidateSelection() {
+    func revalidateSnapshot() {
+        editButton.isEnabled = false
+        comparison?.view.isHidden = true
         validatingSelection = true
         filmstripMenuTarget = nil
         strip.collectionView.cancelPendingClick()
@@ -401,17 +419,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // PhotoKit can narrow the accessible set without changing the mapped permission.
         if (exportBusy || batch != nil || originals.isBusy) && pause == nil {
             // Keep the selected version and sheet while the refreshed snapshot is checked by reload().
-            revalidateSelection()
+            revalidateSnapshot()
             return
         }
-        clearSnapshot(rememberSelection: true)
+        if comparison != nil {
+            comparison?.view.isHidden = true
+            validatingSelection = true
+        }
+        clearSnapshot(rememberSelection: true, preservingComparison: comparison != nil)
         if let pause, restoreSelection?.id == pause.id { restoreSelection?.paused = pause.status }
         populateMenu([])
         show(.loading)
         reload()
     }
 
-    private func hasAccess() -> Bool {
+    func hasAccess() -> Bool {
         guard !stopped else { return false }
         let permission = source.permission
         guard permission == .allowed else {
@@ -460,6 +482,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard acceptsContext(menuItem) else { return false }
+        if let valid = validateComparison(menuItem) { return valid }
         let available = libraryToolsAvailable
         let action = (menuItem.representedObject as? LibraryContextTarget)?.action ?? menuItem.action
         switch action {
@@ -527,7 +550,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         reload()
     }
 
-    private func clearSnapshot(rememberSelection: Bool = false) {
+    private func clearSnapshot(rememberSelection: Bool = false, preservingComparison: Bool = false) {
+        if !preservingComparison { endComparison(resume: false) }
         let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
         if !rememberSelection { selection = LibraryFilmstripSelection() }
         filmstripMenuTarget = nil
@@ -593,6 +617,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 if !originalIsCurrent { self.originals.cancel() }
                 self.display(next, in: snapshot, preservingOriginals: originalIsCurrent)
                 if originalIsCurrent { self.originals.resumeConfirmedExport() }
+                self.validatingSelection = false
+                self.reconcileComparison(in: snapshot)
             }
         }
     }
@@ -600,8 +626,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
         guard selectionAvailable, let assets, (0..<assets.count).contains(clicked) else { return }
         filmstripMenuTarget = nil
+        if let comparison, comparison.grid != nil {
+            showComparisonItem(clicked, in: assets); return
+        }
+        let wasComparing = comparison != nil
+        endComparison(resume: false)
         let next = selection.pick(clicked, modifiers: modifiers, displayed: index, in: assets)
+        let resume = wasComparing && selected == assets.item(at: next)
         display(next, in: assets)
+        if resume { resumeCanvas() }
     }
 
     private var canSelectAll: Bool {
@@ -646,12 +679,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if selectionChanged { syncSelection() }
         strip.scrollTo(index: next)
         // Reordering the same version must preserve its request and any pending user action.
-        guard editor == nil, !sameVersion else { return }
+        guard editor == nil, comparison == nil, !sameVersion else { return }
         requestImage(network: false, restoring: paused)
     }
 
-    private func navigate(_ delta: Int, bounce: Bool) {
+    func navigate(_ delta: Int, bounce: Bool) {
         guard selectionAvailable, let assets, delta != 0 else { return }
+        if let comparison {
+            if comparison.grid != nil { navigateComparison(delta, in: assets); return }
+            endComparison(resume: true)
+        }
         let count = assets.count
         if selection.members.count > 1 {
             let picked = selection.members.keys
@@ -673,15 +710,61 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func navigateForward(_ sender: Any?) { navigate(1, bounce: true) }
     @objc func goFirst(_ sender: Any?) { select(0) }
     @objc func goLast(_ sender: Any?) { select((assets?.count ?? 0) - 1) }
-    @objc func zoomIn(_ sender: Any?) { canvas.zoomIn() }
-    @objc func zoomOut(_ sender: Any?) { canvas.zoomOut() }
-    @objc func zoomFit(_ sender: Any?) { canvas.fit(animate: true) }
-    @objc func zoomActual(_ sender: Any?) { canvas.actualSize() }
+    @objc func zoomIn(_ sender: Any?) { zoomTarget.zoomIn() }
+    @objc func zoomOut(_ sender: Any?) { zoomTarget.zoomOut() }
+    @objc func zoomFit(_ sender: Any?) { zoomTarget.fit(animate: true) }
+    @objc func zoomActual(_ sender: Any?) { zoomTarget.actualSize() }
     @objc func toggleFilmstrip(_ sender: Any?) {
         guard editor == nil else { return }
         strip.isHidden.toggle()
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
         if !strip.isHidden { strip.scrollTo(index: index) }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        comparison?.resize()
+    }
+
+    func suspendCanvas(preserveViewport: Bool) {
+        if preserveViewport, let selected, canvas.currentImage != nil { returningViewport = (selected, canvas.viewState) }
+        else { returningViewport = nil }
+        if let selected, let pause = status.awaitingAction { pausedCanvas = (selected, pause) }
+        cancelImage()
+        clipboard.reset()
+        canvas.set(image: nil, resetToFit: true, isNew: false)
+        canvas.isHidden = true
+        show(.ready)
+    }
+
+    func endComparison(resume: Bool) {
+        guard let current = comparison else { return }
+        comparison = nil
+        beforeAfterSubject = nil
+        current.stop()
+        canvas.isHidden = false
+        if resume, !stopped, !validatingSelection {
+            focusCanvas()
+            resumeCanvas()
+        }
+    }
+
+    private func resumeCanvas() {
+        let pause = pausedCanvas?.item == selected ? pausedCanvas?.status : nil
+        pausedCanvas = nil
+        requestImage(network: false, restoring: pause)
+    }
+
+    func displayComparisonItem(_ item: LibraryImageItem, preserveSelection: Bool = false) {
+        guard let assets, let next = assets.index(of: item.id) else { return }
+        filmstripMenuTarget = nil
+        if !preserveSelection { _ = selection.pick(next, modifiers: [], displayed: index, in: assets) }
+        display(next, in: assets)
+    }
+
+    private var zoomTarget: ZoomableImageView {
+        guard let comparison, !comparison.renditions.isEmpty else { return canvas }
+        return comparison.renditions[comparison.active].image
     }
 
     private func cancelImage() {
@@ -708,6 +791,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 let first = self.canvas.pixelSize == .zero
                 self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: first, isNew: first, draft: !final)
+                if let returning = self.returningViewport {
+                    self.returningViewport = nil
+                    if returning.item == item { self.canvas.applyViewState(returning.state) }
+                }
                 if final { self.clipboard.scheduleAnalysis() }
             case .cloud:
                 self.request = nil

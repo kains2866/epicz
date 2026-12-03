@@ -899,9 +899,10 @@ enum SystemPhotoLibraryHostSelfTest {
             loadCount += 1
             loadCompletion = completion
         }
-        func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
-                     completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
-            if size == PHImageManagerMaximumSize { fullImage = completion }
+        func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                     resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                     completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
+            if size == PHImageManagerMaximumSize { fullImage = { completion($0, nil) } }
             requests += 1
             return requests
         }

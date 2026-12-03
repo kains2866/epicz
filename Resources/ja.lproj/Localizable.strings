@@ -1597,3 +1597,4 @@ Return  表示中の画像を名称変更
 "photoLibrary.originals.folder" = "この写真のオリジナルファイルをまとめるフォルダの作成先を選んでください。";
 "photoLibrary.originals.companions" = "別形式の写真（RAW/JPEG）とLive Photosのビデオを含める";
 "photoLibrary.originals.progress" = "オリジナルのファイルを書き出し中…";
+"photoLibrary.compare.noEdits" = "この写真は未編集です。別々の写真を比較するには、比較を閉じて写真を2枚選び、編集前後の比較をもう一度開いてください。";

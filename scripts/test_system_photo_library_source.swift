@@ -11,6 +11,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
         super.init()
     }
     override var localIdentifier: String { "asset-\(number)" }
+    override var hasAdjustments: Bool { number == 9_999 }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
     override var creationDate: Date? {
@@ -64,6 +65,7 @@ private final class FakePhotos: PhotoKitAccess {
     var filenames = [1: "IMG_2.JPG", 2: "IMG_2.JPG", 3: "IMG_1.JPG", 7: "IMG_10.JPG", 4: ""]
     var filenameReads = 0
     var onFilename: (() -> Void)?
+    func originalSize(for asset: PHAsset) -> CGSize? { CGSize(width: 3000, height: 4000) }
     func originalFilename(for asset: PHAsset) -> String? {
         precondition(!Thread.isMainThread)
         filenameReads += 1
@@ -331,12 +333,20 @@ private struct ProviderTests {
             precondition(photos.options?.version == .current && photos.options?.isNetworkAccessAllowed == network)
             precondition(photos.options?.isSynchronous == false)
         }
+        precondition(item.hasAdjustments)
         photos.assets.revisions[9_999] = 2
         _ = start(false, target: PHImageManagerMaximumSize)
         wait { events == ["failure"] }
         precondition(photos.options == nil, "a stale asset revision must be rejected before requesting pixels")
         events.removeAll()
         photos.assets.revisions[9_999] = 1
+        let original = source.request(item: item, size: size, version: .original, resize: .exact,
+                                      network: false, progress: { _ in }, completion: { _, _ in })
+        precondition(photos.imageStarted.wait(timeout: .now() + 3) == .success)
+        precondition(photos.options?.version == .original && photos.options?.resizeMode == .exact && photos.targetSize == size)
+        source.cancel(original)
+        wait { photos.cancellations == [42] }
+        photos.cancellations.removeAll()
         _ = start(false, target: PHImageManagerMaximumSize)
         started(false)
         precondition(photos.targetSize == PHImageManagerMaximumSize)

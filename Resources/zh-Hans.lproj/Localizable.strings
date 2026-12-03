@@ -1614,3 +1614,4 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.originals.folder" = "选择保存位置。此照片的原始资源会存入一个新文件夹。";
 "photoLibrary.originals.companions" = "包括备用照片（RAW/JPEG）和实况照片视频";
 "photoLibrary.originals.progress" = "正在导出原始资源…";
+"photoLibrary.compare.noEdits" = "此照片尚未编辑。要对比两张独立的照片，请关闭对比，选中两张照片，再打开修图前后对比。";

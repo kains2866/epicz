@@ -1597,3 +1597,4 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.originals.folder" = "Wähle, wo ein Ordner für die Originaldateien dieses Fotos erstellt werden soll.";
 "photoLibrary.originals.companions" = "Alternative Fotos (RAW/JPEG) und Live Photo-Video einschließen";
 "photoLibrary.originals.progress" = "Originaldateien werden exportiert…";
+"photoLibrary.compare.noEdits" = "Dieses Foto wurde nicht bearbeitet. Um zwei verschiedene Fotos zu vergleichen, schließe den Vergleich, wähle beide Fotos aus und öffne den Vorher-Nachher-Vergleich erneut.";

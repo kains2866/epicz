@@ -1597,3 +1597,4 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.originals.folder" = "Chọn nơi tạo thư mục chứa các tệp gốc của ảnh này.";
 "photoLibrary.originals.companions" = "Bao gồm ảnh thay thế (RAW/JPEG) và video Live Photo";
 "photoLibrary.originals.progress" = "Đang xuất tệp gốc…";
+"photoLibrary.compare.noEdits" = "Ảnh này chưa được chỉnh sửa. Để so sánh hai ảnh khác nhau, hãy đóng chế độ so sánh, chọn cả hai ảnh rồi mở lại chế độ so sánh trước và sau.";

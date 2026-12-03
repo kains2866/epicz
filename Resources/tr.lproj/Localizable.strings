@@ -1597,3 +1597,4 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.originals.folder" = "Bu fotoğrafın özgün dosyaları için nerede klasör oluşturulacağını seçin.";
 "photoLibrary.originals.companions" = "Alternatif fotoğrafları (RAW/JPEG) ve Live Photo videosunu dahil et";
 "photoLibrary.originals.progress" = "Özgün dosyalar dışa aktarılıyor…";
+"photoLibrary.compare.noEdits" = "Bu fotoğraf düzenlenmemiş. İki farklı fotoğrafı karşılaştırmak için karşılaştırmayı kapatın, iki fotoğrafı seçin ve önce/sonra karşılaştırmasını yeniden açın.";

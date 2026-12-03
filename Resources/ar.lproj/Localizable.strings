@@ -1597,3 +1597,4 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.originals.folder" = "اختر مكان إنشاء مجلد للملفات الأصلية لهذه الصورة.";
 "photoLibrary.originals.companions" = "تضمين الصور البديلة (RAW/JPEG) وفيديو Live Photo";
 "photoLibrary.originals.progress" = "جارٍ تصدير الملفات الأصلية…";
+"photoLibrary.compare.noEdits" = "لم تُعدّل هذه الصورة. لمقارنة صورتين مختلفتين، أغلق المقارنة وحدد الصورتين ثم افتح مقارنة ما قبل التعديل وما بعده مرة أخرى.";

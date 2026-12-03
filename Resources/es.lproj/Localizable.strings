@@ -1597,3 +1597,4 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.originals.folder" = "Elige dónde crear una carpeta para los archivos originales de esta foto.";
 "photoLibrary.originals.companions" = "Incluir fotos alternativas (RAW/JPEG) y el vídeo de la Live Photo";
 "photoLibrary.originals.progress" = "Exportando archivos originales…";
+"photoLibrary.compare.noEdits" = "Esta foto no tiene ediciones. Para comparar dos fotos distintas, cierra la comparación, selecciona ambas fotos y vuelve a abrir la comparación de antes y después.";

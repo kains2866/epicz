@@ -1597,3 +1597,4 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.originals.folder" = "Choisissez où créer un dossier pour les fichiers originaux de cette photo.";
 "photoLibrary.originals.companions" = "Inclure les variantes (RAW/JPEG) et la vidéo de la Live Photo";
 "photoLibrary.originals.progress" = "Exportation des fichiers originaux…";
+"photoLibrary.compare.noEdits" = "Cette photo n’a pas été retouchée. Pour comparer deux photos distinctes, fermez la comparaison, sélectionnez les deux photos, puis rouvrez la comparaison avant/après.";

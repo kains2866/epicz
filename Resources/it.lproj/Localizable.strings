@@ -1597,3 +1597,4 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.originals.folder" = "Scegli dove creare una cartella per i file originali di questa foto.";
 "photoLibrary.originals.companions" = "Includi le versioni alternative (RAW/JPEG) e il video della Live Photo";
 "photoLibrary.originals.progress" = "Esportazione dei file originali…";
+"photoLibrary.compare.noEdits" = "Questa foto non è stata modificata. Per confrontare due foto diverse, chiudi il confronto, seleziona entrambe le foto e riapri il confronto prima e dopo.";

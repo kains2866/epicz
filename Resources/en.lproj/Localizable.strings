@@ -1609,3 +1609,4 @@ Drop a folder or image to open";
 "photoLibrary.originals.folder" = "Choose where to create a folder for this photo’s original files.";
 "photoLibrary.originals.companions" = "Include alternate photos (RAW/JPEG) and Live Photo video";
 "photoLibrary.originals.progress" = "Exporting original resources…";
+"photoLibrary.compare.noEdits" = "This photo has no edits. To compare two separate photos, close the comparison, select both photos, and open Before/After again.";
