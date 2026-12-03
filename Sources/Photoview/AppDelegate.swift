@@ -111,6 +111,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if photoWorkflowFixtures(for: "--system-photo-library-preview-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryPreviewSelfTest.run()) }
+            }
+            return
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -2077,6 +2085,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("wb.menu.hideSidebar", "隐藏边栏"), #selector(WorkbenchViewController.toggleSidebar(_:)), "s", [.control, .command])
             #endif
             item(m, L10n.t("menu.toolbar", "工具条"), #selector(ViewerViewController.toggleToolbar(_:)))
+            item(m, L10n.t("pro.keepZoom", "翻页时保留缩放和位置"), #selector(SystemPhotoLibraryViewController.toggleLibraryPagingZoom(_:)))
             m.addItem(.separator())
             let sortItem = NSMenuItem(title: L10n.t("menu.sort", "排序方式"), action: nil, keyEquivalent: "")
             let sortMenu = NSMenu(title: sortItem.title)
@@ -2238,7 +2247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true,
-           Shortcuts.action(for: event) == .beforeAfter {
+           let action = Shortcuts.action(for: event), [.beforeAfter, .slideshow].contains(action) {
             return true
         }
         return super.performKeyEquivalent(with: event)

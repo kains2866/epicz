@@ -151,7 +151,9 @@ final class ZoomableImageView: NSView {
 
     /// 单击（不是双击、不是拖动）：幻灯片放映时用来暂停 / 继续。
     /// 松开鼠标后等过系统的双击间隔还没有第二下才算，免得双击缩放时先暂停了
-    var onSingleClick: (() -> Void)?
+    var onSingleClick: (() -> Void)? {
+        didSet { pendingSingleClick?.cancel(); pendingSingleClick = nil }
+    }
     private var pendingSingleClick: DispatchWorkItem?
     private var mouseMovedSinceDown = false
 

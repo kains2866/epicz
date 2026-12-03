@@ -1,6 +1,17 @@
 import AppKit
 
-final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate {
+final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate, NSWindowDelegate {
+    private(set) lazy var libraryPresentation = window.map(LibraryPresentationWindow.init)
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        inFullScreenTransition = false
+        libraryPresentation?.failedToEnter()
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        inFullScreenTransition = false
+        libraryPresentation?.failedToExit()
+    }
     /// 记窗口大小位置用的名字：沿用改名前的，保留老用户的窗口
     static let frameName = "PixDeckMainWindow"
 
@@ -16,6 +27,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
         window.isOpaque = true
         window.minSize = NSSize(width: 640, height: 420)
         self.init(window: window)
+        window.delegate = self
         shouldCascadeWindows = false
         contentViewController = ViewerViewController()
         // 用上次的大小，位置每次都放在屏幕正中（左右对称最要紧）。系统的 center() 会偏上三分之一，用户觉得不正。
@@ -58,7 +70,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
     /// 贴合照片比例的预览也不记（进入预览前的大小在那之前已经记过了）
     @objc private func rememberFrame(_ note: Notification) {
         guard let w = window, w.isVisible, !inFullScreenTransition, !w.styleMask.contains(.fullScreen), !w.isMiniaturized,
-              viewerVC?.isPeeking != true else { return }
+              viewerVC?.isPeeking != true, libraryVC?.isPeeking != true else { return }
         w.saveFrame(usingName: Self.frameName)
     }
 

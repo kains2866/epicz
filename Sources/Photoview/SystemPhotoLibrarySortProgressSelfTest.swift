@@ -5,7 +5,10 @@ import AppKit
 enum SystemPhotoLibrarySortProgressSelfTest {
     static func run() -> Int32 {
         let source = FakeLibrary()
-        let viewer = SystemPhotoLibraryViewController(source: source)
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentViewController = viewer

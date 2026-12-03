@@ -414,6 +414,7 @@ enum SystemPhotoLibrarySelfTest {
         failures += LibrarySelectionBatchSelfTest.run()
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
+        failures += SystemPhotoLibraryPreviewSelfTest.run()
         NSLog("LIBRARYTEST summary failures=%d", failures)
         return failures
     }

@@ -796,11 +796,15 @@ final class ViewerViewController: NSViewController {
         guard let window = view.window, let saved = peekSaved,
               !window.styleMask.contains(.fullScreen),
               let screen = window.screen ?? NSScreen.main else { return }
-        let px = imageView.pixelSize
+        let anchor = keepingCurrent ? window.frame : saved.frame
+        Self.fitPreviewWindow(window, pixels: imageView.pixelSize, anchor: anchor, screen: screen, animate: true)
+    }
+
+    static func fitPreviewWindow(_ window: NSWindow, pixels px: CGSize, anchor: NSRect, screen: NSScreen, animate: Bool) {
         guard px.width > 0, px.height > 0 else { return }
         let visible = screen.visibleFrame
-        var w = px.width / window.backingScaleFactor
-        var h = px.height / window.backingScaleFactor
+        var w = px.width / screen.backingScaleFactor
+        var h = px.height / screen.backingScaleFactor
         let k = min(1, visible.width * 0.9 / w, visible.height * 0.9 / h)
         w *= k; h *= k
         let minSide: CGFloat = 360
@@ -809,11 +813,10 @@ final class ViewerViewController: NSViewController {
             w *= g; h *= g
         }
         var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: w, height: h))
-        let anchor = keepingCurrent ? window.frame : saved.frame
         frame.origin = CGPoint(x: anchor.midX - frame.width / 2, y: anchor.midY - frame.height / 2)
         frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
         frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
-        window.setFrame(frame, display: true, animate: true)
+        window.setFrame(frame, display: true, animate: animate)
     }
 
     // MARK: - 顶部：左上文件名、右上置顶和分享

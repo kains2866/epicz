@@ -2,7 +2,7 @@ import AppKit
 
 extension SystemPhotoLibraryViewController {
     private func comparisonTarget(_ sender: Any?) -> LibraryImageItem? {
-        guard let window = view.window, window === NSApp.keyWindow,
+        guard !isPeeking, let window = view.window, window === NSApp.keyWindow,
               window.attachedSheet == nil, !(window.firstResponder is NSText) else { return nil }
         return commandAsset(sender)
     }
@@ -53,6 +53,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func makeComparison(beforeAfter: Bool) -> LibraryPhotoComparison {
+        stopSlideshow()
         endComparison(resume: false)
         suspendCanvas(preserveViewport: beforeAfter)
         let session = LibraryPhotoComparison(beforeAfter: beforeAfter, source: source, canvas: canvas,

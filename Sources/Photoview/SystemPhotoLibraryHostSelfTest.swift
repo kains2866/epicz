@@ -444,6 +444,7 @@ enum SystemPhotoLibraryHostSelfTest {
                        #selector(ViewerViewController.showExportPresets(_:)), #selector(ViewerViewController.toggleLUTPanel(_:)),
                        #selector(ViewerViewController.revealInFinder(_:)), #selector(ViewerViewController.setWallpaper(_:)),
                        #selector(ViewerViewController.openInEditor(_:)),
+                       #selector(ViewerViewController.toggleToolbar(_:)), #selector(ViewerViewController.toggleSlideshow(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
         let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
@@ -504,6 +505,10 @@ enum SystemPhotoLibraryHostSelfTest {
                        && fieldEditor.selectedRange().length == (field.stringValue as NSString).length,
                        "Command-A in the field editor must select its text")
             field.removeFromSuperview()
+            let zoomAction = #selector(library.toggleLibraryPagingZoom(_:))
+            guard let zoom = item(in: mainMenu, action: zoomAction) else { throw Failure("missing library paging zoom preference") }
+            try expect(NSApp.target(forAction: zoomAction, to: zoom.target, from: zoom) as? SystemPhotoLibraryViewController === library,
+                       "paging zoom did not reach the active library")
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
             guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
             let backgroundLevel = folderWindow.level

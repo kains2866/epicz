@@ -10,11 +10,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let originals = LibraryOriginalPanel()
     let details: LibraryDetailsProviding
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas)
-    private lazy var tools = SystemPhotoLibraryToolsView(target: self)
-    private let detailsLabel = NSTextField(wrappingLabelWithString: "")
+    private(set) lazy var tools = SystemPhotoLibraryToolsView(target: self)
+    let detailsLabel = NSTextField(wrappingLabelWithString: "")
     private var sort = LibrarySortOrder()
     private let nameSortProgress = NSProgressIndicator()
-    private var showsInfo = false
+    private(set) var showsInfo = false
     private var detailsGeneration = 0
     private var cancelDetails: (() -> Void)?
     var handoffEndpoints = LibraryHandoffEndpoints()
@@ -31,10 +31,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var cancelShare: (() -> Void)?
     var presentShare: ([URL], NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
-    private let editButton = NSButton()
+    let editButton = NSButton()
     private var editor: SystemPhotoLibraryEditView?
     var isEditingLibraryPhoto: Bool { editor != nil }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
+    let preferences: UserDefaults
     let source: SystemLibraryProviding
     let canvas = ZoomableImageView()
     private let lutPreview = EpiczLUTRendering.Preview()
@@ -42,23 +43,37 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var lutSelection: EpiczLUTPanel.Selection?
     private var lutPreviewFailure: (itemID: String, reason: String)?
     let inspect = ViewerInspectState()
-    private let strip = FilmstripView()
-    private let albums = NSPopUpButton()
-    private let position = NSTextField(labelWithString: "")
+    let strip = FilmstripView()
+    let albums = NSPopUpButton()
+    let position = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let button = NSButton()
     private let notice = NSStackView()
     private lazy var thumbnails = SystemPhotoLibraryFilmstrip(strip: strip, source: source)
-    private var stripHeight: NSLayoutConstraint!
+    private(set) var stripHeight: NSLayoutConstraint!
 
+    private static let recentAlbumKey = "systemLibraryRecentAlbum"
+    static let pagingZoomKey = "systemLibraryKeepPagingZoom"
     private var albumID: String?
+    var toolbarVisible = true
+    private(set) var stripVisible = true
+    private(set) var toolbarBottom: NSLayoutConstraint!
+    private(set) var canvasTop: NSLayoutConstraint!
+    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)?
+    var peekKey: (code: UInt16, time: TimeInterval)?
+    var pendingZoom: ZoomableImageView.ViewState?
+    var restoredPeekZoom: (id: String, zoom: ZoomableImageView.ViewState)?
+    var isPeeking: Bool { peek != nil }
+    var presentation: LibraryPresentationWindow?
+    let slideshow = LibrarySlideshow()
+
     private(set) var assets: LibraryAssets?
     var comparison: LibraryPhotoComparison?
     var beforeAfterSubject: LibraryImageItem?
     private var pausedCanvas: (item: LibraryImageItem, status: Status)?
     private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
     private var resumeOnAppearance = false
-    private var selected: LibraryImageItem?
+    private(set) var selected: LibraryImageItem?
     private var selection = LibraryFilmstripSelection()
     private var scopeGeneration = 0
     private(set) var filmstripMenuTarget: LibraryMenuTarget? {
@@ -69,17 +84,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var orderedSelectionIDs: [String] { selectionAvailable ? selection.orderedIDs : [] }
     var displayedAsset: LibraryImageItem? { selectionAvailable ? selected : nil }
     private var selectionAvailable: Bool { libraryToolsAvailable && !validatingSelection && assets != nil }
-    private var index = 0
-    private var restoreSelection: (id: String, index: Int, paused: Status?)?
+    private(set) var index = 0
+    var restoreSelection: (id: String, index: Int, paused: Status?)?
     private var loadGeneration = 0
     private var imageGeneration = 0
-    private var request: Int32?
-    private var stopped = false
+    private(set) var request: Int32?
+    private(set) var stopped = false
     private var validatingSelection = false {
         didSet { clipboard.liveText?.suspendSelection(validatingSelection) }
     }
 
-    private enum Status {
+    enum Status {
         case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
 
         var awaitingAction: Status? {
@@ -89,10 +104,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
         }
     }
-    private var status = Status.loading
+    private(set) var status = Status.loading
 
-    convenience init(source: SystemLibraryProviding) {
-        self.init(source: source, editing: SystemPhotoLibraryEditing(), details: SystemPhotoLibraryDetails())
+    convenience init(source: SystemLibraryProviding, preferences: UserDefaults = .standard) {
+        self.init(source: source, editing: SystemPhotoLibraryEditing(), details: SystemPhotoLibraryDetails(), preferences: preferences)
     }
 
     convenience init(source: SystemLibraryProviding, editing: LibraryEditingProviding) {
@@ -103,7 +118,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         self.init(source: source, editing: SystemPhotoLibraryEditing(), details: details)
     }
 
-    init(source: SystemLibraryProviding, editing: LibraryEditingProviding, details: LibraryDetailsProviding) {
+    init(source: SystemLibraryProviding, editing: LibraryEditingProviding, details: LibraryDetailsProviding, preferences: UserDefaults = .standard) {
+        self.preferences = preferences
         self.details = details
         self.editing = editing
         self.source = source
@@ -163,6 +179,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             browser.addSubview(child)
         }
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
+        toolbarBottom = canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6)
+        canvasTop = canvas.topAnchor.constraint(equalTo: view.topAnchor)
         NSLayoutConstraint.activate([
             albums.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             albums.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
@@ -176,7 +194,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             detailsLabel.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
             editButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             editButton.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6),
+            toolbarBottom,
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
@@ -202,6 +220,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         guard hasAccess() else { return }
+        albumID = preferences.string(forKey: Self.recentAlbumKey)
         source.observe { [weak self] in self?.revalidateSnapshot() }
         reload()
     }
@@ -218,6 +237,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        finishTemporaryPreview()
+        stopSlideshow()
         originals.cancel()
         resumeOnAppearance = comparison != nil
         endComparison(resume: false)
@@ -227,13 +248,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         cancelSharing()
     }
 
-    private func focusCanvas() {
+    func focusCanvas() {
         if let comparison { comparison.focus(); return }
         if let editor { editor.focus() } else { view.window?.makeFirstResponder(canvas) }
     }
 
     @objc private func beginEdit() {
-        guard let selected = displayedAsset, hasAccess() else { return }
+        guard !isPeeking, let selected = displayedAsset, hasAccess() else { return }
+        stopSlideshow()
         endComparison(resume: false)
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
@@ -287,8 +309,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NotificationCenter.default.addObserver(self, selector: #selector(copyWindowResigned(_:)),
                                                name: NSWindow.didResignKeyNotification, object: nil)
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
+        canvas.onPeekBegin = { [weak self] in self?.beginPeek() ?? false }
+        canvas.onPeekEnd = { [weak self] in self?.endPeek() }
+        canvas.onSlideshow = { [weak self] in self?.toggleSlideshow(nil) }
         canvas.onEscape = { [weak self] in
             guard let self else { return }
+            if self.isPeeking { self.canvas.endPeek(); return }
+            if self.slideshow.active { self.stopSlideshow(); return }
             if let batch = self.batch { batch.stop(); return }
             if self.exportBusy { self.cancelExport(); return }
             if self.originals.isBusy { self.originals.cancel(); return }
@@ -311,10 +338,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             default: break
             }
         }
+        configurePresentationKeys()
         canvas.onImageSet = { [weak self] in self?.displayedImageChanged() }
         canvas.onLUTPreviewChange = canvas.onImageSet
         canvas.onKeyIntercept = { [weak self] event in
-            if self?.handleComparisonKey(event) == true { return true }
+            if self?.handlePresentationKey(event) == true || self?.handleComparisonKey(event) == true { return true }
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .histogram: self?.toggleHistogram(nil); return true
@@ -322,7 +350,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
                  .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText,
-                 .edit, .reveal, .wallpaper:
+                 .edit, .reveal, .wallpaper, .peek, .slideshow:
                 return false
             default:
                 return true
@@ -405,6 +433,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         editButton.isEnabled = false
         comparison?.view.isHidden = true
         validatingSelection = true
+        slideshow.cancelDeadline()
         filmstripMenuTarget = nil
         strip.collectionView.cancelPendingClick()
         // A presented share already holds URLs. Close the picker while the accessible scope is unknown.
@@ -450,6 +479,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         lutPanel?.close()
         lutPanel = nil
         lutSelection = nil
+        if isViewLoaded { finishTemporaryPreview(); stopSlideshow() }
+        if presentation?.viewer === self { presentation?.viewer = nil }
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if isViewLoaded {
@@ -496,7 +527,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available
         case #selector(toggleInfoPanel(_:)):
             menuItem.state = showsInfo ? .on : .off
-            return available && selected != nil
+            return available && selected != nil && !isPeeking
         case #selector(togglePinned(_:)):
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
@@ -518,7 +549,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
             return onClose != nil && !protectsEditDraft
         case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
-        case #selector(toggleFilmstrip(_:)): return !stopped && editor == nil
+        case #selector(toggleToolbar(_:)):
+            menuItem.state = toolbarVisible ? .on : .off
+            return available && !isPeeking
+        case #selector(toggleLibraryPagingZoom(_:)):
+            menuItem.state = preferences.bool(forKey: Self.pagingZoomKey) ? .on : .off
+            return available
+        case #selector(toggleSlideshow(_:)):
+            menuItem.title = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
+            return available && (slideshow.active || (assets?.count ?? 0) > 1)
+        case #selector(toggleFilmstrip(_:)):
+            menuItem.state = stripVisible ? .on : .off
+            return available && !isPeeking
         case #selector(toggleHistogram(_:)): menuItem.state = inspect.showHistogram ? .on : .off
         case #selector(toggleClipping(_:)): menuItem.state = inspect.showClipping ? .on : .off
         case #selector(toggleFocusPeaking(_:)): menuItem.state = inspect.showPeaking ? .on : .off
@@ -542,8 +584,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
         let next = sender.selectedItem?.representedObject as? String
-        guard editor == nil, !stopped, next != albumID else { return }
+        guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
+        stopSlideshow()
         albumID = next
+        preferences.set(next, forKey: Self.recentAlbumKey)
         clearSnapshot()
         show(.loading)
         focusCanvas()
@@ -557,10 +601,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         filmstripMenuTarget = nil
         cancelImage()
         selected = nil
+        assets = nil
+        pendingZoom = nil
+        if !rememberSelection { restoredPeekZoom = nil }
         resetToolRequests(preservingOriginals: rememberSelection)
         editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
-        assets = nil
         index = 0
         position.stringValue = ""
         thumbnails.replace(with: nil)
@@ -583,9 +629,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.showNameSortProgress(false)
             if let id = self.albumID, !available.contains(where: { $0.id == id }) {
                 self.originals.cancel()
+                if self.preferences.string(forKey: Self.recentAlbumKey) == id {
+                    self.preferences.removeObject(forKey: Self.recentAlbumKey)
+                }
                 self.albumID = nil
-                self.populateMenu(available)
                 self.clearSnapshot(rememberSelection: true)
+                self.canvas.endPeek()
+                self.stopSlideshow()
+                self.populateMenu(available)
                 self.show(.loading)
                 self.reload()
                 return
@@ -598,7 +649,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             let id = self.selected?.id ?? self.restoreSelection?.id
             let previousIndex = self.restoreSelection?.index ?? self.index
             self.populateMenu(available)
+            if snapshot.count < 2 { self.stopSlideshow() }
             if snapshot.count == 0 {
+                self.canvas.endPeek()
                 self.clearSnapshot()
                 self.show(.empty)
             } else {
@@ -619,11 +672,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 if originalIsCurrent { self.originals.resumeConfirmedExport() }
                 self.validatingSelection = false
                 self.reconcileComparison(in: snapshot)
+                self.updateSlideshow()
             }
         }
     }
 
-    private func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
+    func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
         guard selectionAvailable, let assets, (0..<assets.count).contains(clicked) else { return }
         filmstripMenuTarget = nil
         if let comparison, comparison.grid != nil {
@@ -635,6 +689,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let resume = wasComparing && selected == assets.item(at: next)
         display(next, in: assets)
         if resume { resumeCanvas() }
+    }
+
+    func restorePreviewItem(_ next: Int) {
+        guard selectionAvailable, let assets else { return }
+        if selection.members[next] != nil { display(next, in: assets, selectionChanged: false) }
+        else { select(next) }
     }
 
     private var canSelectAll: Bool {
@@ -674,7 +734,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if showsInfo && editor == nil { fetchDetails(item) }
         }
         updateToolButtons()
-        if !sameVersion { canvas.set(image: nil, resetToFit: true, isNew: false) }
+        if !sameVersion {
+            if !isPeeking && !slideshow.active && preferences.bool(forKey: Self.pagingZoomKey) {
+                if canvas.debugHasImage { pendingZoom = canvas.viewState }
+            } else { pendingZoom = nil }
+            if restoredPeekZoom?.id == item.id { pendingZoom = restoredPeekZoom?.zoom }
+            restoredPeekZoom = nil
+            canvas.set(image: nil, resetToFit: true, isNew: false)
+        }
         position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
         if selectionChanged { syncSelection() }
         strip.scrollTo(index: next)
@@ -716,8 +783,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func zoomActual(_ sender: Any?) { zoomTarget.actualSize() }
     @objc func toggleFilmstrip(_ sender: Any?) {
         guard editor == nil else { return }
-        strip.isHidden.toggle()
-        stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
+        guard !isPeeking else { return }
+        stripVisible.toggle()
+        updateLayout()
         if !strip.isHidden { strip.scrollTo(index: index) }
     }
 
@@ -767,13 +835,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         return comparison.renditions[comparison.active].image
     }
 
-    private func cancelImage() {
+    func cancelImage() {
         imageGeneration += 1
         if let request { source.cancel(request) }
         request = nil
     }
 
-    private func requestImage(network: Bool, restoring paused: Status? = nil) {
+    func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true) {
         guard let item = selected, hasAccess() else { return }
         cancelImage()
         let generation = imageGeneration
@@ -791,6 +859,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 let first = self.canvas.pixelSize == .zero
                 self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: first, isNew: first, draft: !final)
+                if first {
+                    if self.isPeeking { self.fitPeekWindow() }
+                    else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
+                    self.pendingZoom = nil
+                }
                 if let returning = self.returningViewport {
                     self.returningViewport = nil
                     if returning.item == item { self.canvas.applyViewState(returning.state) }
@@ -802,9 +875,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.show(paused)
                 } else if network {
                     self.show(.failure(network: true))
-                } else {
+                } else if automaticDownload || self.slideshow.active {
                     self.requestImage(network: true)
-                }
+                } else { self.show(.cloud) }
             case .failure:
                 self.request = nil
                 self.show(paused ?? .failure(network: network))
@@ -820,19 +893,20 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case .cloud: requestImage(network: true)
         case .failure(let network): requestImage(network: network)
         case .downloading:
-            cancelImage()
-            show(.cloud)
+            if slideshow.active { stopSlideshow() }
+            else { cancelImage(); show(.cloud) }
         default: return
         }
         focusCanvas()
     }
 
-    private func show(_ next: Status) {
+    func show(_ next: Status) {
         status = next
+        updateSlideshow()
         let text: String
         var action: String?
         switch next {
-        case .ready: text = ""
+        case .ready: text = slideshow.paused ? L10n.t("msg.slidePaused", "已暂停 · 单击继续") : ""
         case .loading: text = L10n.t("photoLibrary.loading", "正在载入…")
         case .empty: text = L10n.t("photoLibrary.empty", "没有照片")
         case .cloud:
@@ -867,7 +941,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 }
 
 extension SystemPhotoLibraryViewController {
-    private var libraryToolsAvailable: Bool {
+    var libraryToolsAvailable: Bool {
         !stopped && editor == nil && source.permission == .allowed
     }
 
@@ -918,8 +992,13 @@ extension SystemPhotoLibraryViewController {
         if exportMessage == reason { showExportMessage(nil) }
     }
 
-    private func updateToolButtons() {
+    func updateToolButtons() {
         let available = libraryToolsAvailable
+        tools.slideshow.isEnabled = available && (slideshow.active || (assets?.count ?? 0) > 1)
+        let slideTitle = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
+        tools.slideshow.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: slideTitle)
+        tools.slideshow.setAccessibilityLabel(slideTitle)
+        tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         tools.sort.isEnabled = available
         let sortDescription = [L10n.t("menu.sort", "排序方式"), sortTitle(sort.key),
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
@@ -928,7 +1007,7 @@ extension SystemPhotoLibraryViewController {
         tools.info.isEnabled = available && selected != nil
         tools.info.state = showsInfo ? .on : .off
         tools.info.contentTintColor = showsInfo ? .controlAccentColor : nil
-        tools.share.isEnabled = available && selected != nil && !shareBusy && batch == nil && photoExport == nil
+        tools.share.isEnabled = canStartBatch(nil)
         tools.pin.isEnabled = available && view.window != nil
         let pinned = view.window?.level == .floating
         tools.pin.state = pinned ? .on : .off
@@ -1003,7 +1082,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func toggleInfoPanel(_ sender: Any?) {
-        guard editor == nil, hasAccess(), let selected else { return }
+        guard editor == nil, !isPeeking, hasAccess(), let selected else { return }
         showsInfo.toggle()
         clearDetails()
         if showsInfo { fetchDetails(selected) }
@@ -1023,7 +1102,7 @@ extension SystemPhotoLibraryViewController {
         detailsGeneration += 1
         let generation = detailsGeneration
         detailsLabel.stringValue = L10n.t("photoLibrary.loading", "正在载入…")
-        detailsLabel.isHidden = false
+        detailsLabel.isHidden = isPeeking
         let cancel = details.details(item: item) { [weak self] details in
             guard let self, self.detailsGeneration == generation, self.showsInfo,
                   self.selected == item, self.editor == nil, self.hasAccess() else { return }
@@ -1083,6 +1162,8 @@ extension SystemPhotoLibraryViewController {
         cancelSharing()
     }
 
+    private var shareAnchor: NSView { tools.share.isHiddenOrHasHiddenAncestor ? canvas : tools.share }
+
     private func cancelSharing() {
         shareGeneration += 1
         shareBusy = false
@@ -1112,7 +1193,7 @@ extension SystemPhotoLibraryViewController {
             switch result {
             case let .success(url):
                 deliveredURL = url
-                let dismiss = self.presentShare([url], self.tools.share) { [weak self] in
+                let dismiss = self.presentShare([url], self.shareAnchor) { [weak self] in
                     Self.removeShareDirectory(for: url)
                     guard let self, self.shareGeneration == presentation else { return }
                     self.finishShare()
@@ -1247,7 +1328,7 @@ extension SystemPhotoLibraryViewController {
                     self.shareBusy = true
                     self.updateToolButtons()
                     let generation = self.shareGeneration
-                    let dismiss = self.presentShare(result.files.map(\.1), self.tools.share) { [weak self, files] in
+                    let dismiss = self.presentShare(result.files.map(\.1), self.shareAnchor) { [weak self, files] in
                         withExtendedLifetime(files) {}
                         guard let self, self.shareGeneration == generation else { return }
                         self.finishShare()
