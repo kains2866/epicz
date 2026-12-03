@@ -30,6 +30,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
 
     @MainActor
     func replace(with assets: LibraryAssets?) {
+        strip.collectionView.invalidatePendingDrag()
         let previous = pending
         pending.removeAll()
         for thumbnail in previous.values {

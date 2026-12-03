@@ -9011,6 +9011,8 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(revealInFinder(_:)) { menuItem.title = L10n.t("menu.reveal", "在 Finder 中显示") }
+        if menuItem.action == #selector(setWallpaper(_:)) { menuItem.title = L10n.t("menu.wallpaper", "设为桌面壁纸") }
         // A right-click inside a multiple selection preserves it. Single-photo tools
         // must not silently act on whichever member happens to be on the canvas.
         if let parent = menuItem.menu?.supermenu, parent === imageView.menu,

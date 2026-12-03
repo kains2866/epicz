@@ -441,6 +441,8 @@ enum SystemPhotoLibraryHostSelfTest {
         let actions = [#selector(ViewerViewController.exportAs(_:)), #selector(ViewerViewController.resizeAs(_:)),
                        #selector(ViewerViewController.exportWithWatermark(_:)), #selector(ViewerViewController.addBorder(_:)),
                        #selector(ViewerViewController.showExportPresets(_:)), #selector(ViewerViewController.toggleLUTPanel(_:)),
+                       #selector(ViewerViewController.revealInFinder(_:)), #selector(ViewerViewController.setWallpaper(_:)),
+                       #selector(ViewerViewController.openInEditor(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
         let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
@@ -597,10 +599,10 @@ enum SystemPhotoLibraryHostSelfTest {
             photos.view.layoutSubtreeIfNeeded()
             try expect(canvas.bounds.contains(canvas.convert(graph.bounds, from: graph)), "histogram extends outside Photos canvas")
         }
-        guard let contextItem = canvas.menu?.items.first(where: { $0.action == histogram }) else {
-            throw Failure("missing canvas inspection menu")
-        }
-        try expect(NSApp.sendAction(histogram, to: contextItem.target, from: contextItem) && graph.isHidden,
+        guard let contextItem = canvas.menu?.items.first(where: {
+            ($0.representedObject as? LibraryContextTarget)?.action == histogram
+        }), let dispatch = contextItem.action else { throw Failure("missing canvas inspection menu") }
+        try expect(NSApp.sendAction(dispatch, to: contextItem.target, from: contextItem) && graph.isHidden,
                    "context menu did not toggle the Photos histogram")
         let previous = Shortcuts.combo(for: .histogram)
         defer { Shortcuts.set(previous, for: .histogram) }
@@ -668,10 +670,21 @@ enum SystemPhotoLibraryHostSelfTest {
         let oldItems = menu.items
         library.showWindow(nil)
         try enterLibrary(library, HostLibrary())
+        guard let photos = library.contentViewController as? SystemPhotoLibraryViewController else {
+            throw Failure("missing library viewer")
+        }
         try withKeyWindow(libraryWindow) {
             delegate.menuNeedsUpdate(menu)
-            try expect(menu.items.allSatisfy { item in !oldItems.contains { $0 === item } && item.target !== viewer },
-                       "Open With retained an item from background folder A")
+            let commands = menu.items.filter { !$0.isSeparatorItem }
+            try expect(!commands.isEmpty && commands.allSatisfy { item in
+                !oldItems.contains { $0 === item } && item.target === photos && item.action == #selector(photos.openCopyWith(_:))
+            }, "Open With must offer copy commands targeting the active Photos window")
+        }
+        try withKeyWindow(folderWindow) {
+            delegate.menuNeedsUpdate(menu)
+            let commands = menu.items.filter { !$0.isSeparatorItem }
+            try expect(!commands.isEmpty && commands.allSatisfy { $0.target === viewer },
+                       "Open With must restore commands targeting the active folder window")
         }
     }
 

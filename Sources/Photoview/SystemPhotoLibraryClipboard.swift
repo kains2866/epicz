@@ -70,11 +70,9 @@ final class LibraryPhotoClipboard: NSObject {
 }
 
 extension SystemPhotoLibraryViewController {
-    func addCopyCommands(to menu: NSMenu, for item: LibraryImageItem) {
+    func addCopyCommands(to menu: NSMenu) {
         func add(_ key: String, _ title: String, _ action: Selector) {
-            let command = menu.addItem(withTitle: L10n.t(key, title), action: action, keyEquivalent: "")
-            command.target = self
-            command.representedObject = item
+            menu.addItem(withTitle: L10n.t(key, title), action: action, keyEquivalent: "").target = self
         }
         add("menu.copyImage", "复制图片", #selector(copyImage(_:)))
         add("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:)))
@@ -82,8 +80,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     func canCopy(_ action: Selector?, sender: Any?) -> Bool {
-        guard let item = copyItem else { return false }
-        if let origin = (sender as? NSMenuItem)?.representedObject as? LibraryImageItem, origin != item { return false }
+        guard acceptsContext(sender), copyItem != nil else { return false }
         if action == #selector(copyFileNames(_:)) { return true }
         if action == #selector(copyAllText(_:)), !TextRecognition.isAvailable { return false }
         return clipboard.image != nil

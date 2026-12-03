@@ -94,6 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }
+            }
+            return
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-readback") {
+            exit(LibraryPhotoHandoffSelfTest.readback(in: fixtures))
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -1636,7 +1645,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
-        guard let viewer = activeViewer else {
+        let window = NSApp.keyWindow ?? NSApp.mainWindow
+        if let library = window?.contentViewController as? SystemPhotoLibraryViewController {
+            library.populateOpenWithMenu(menu)
+            return
+        }
+        guard let viewer = window?.contentViewController as? ViewerViewController else {
             menu.removeAllItems()
             return
         }
@@ -1695,11 +1709,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard canQuitLibraryEditors(sender) else { return .terminateCancel }
         let testing = CommandLine.arguments.contains("--cropquittest")
-        guard Straighten.hasActiveSave else { return .terminateNow }
+        guard Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
         if testing { NSLog("QUITTEST applicationShouldTerminate: save running, terminate later") }
         // 回复放到下一轮主队列：保存刚好这时写完的话，回复不能赶在「稍后退出」之前发出去
         Straighten.whenSavesDone {
-            DispatchQueue.main.async {
+            LibraryFilePromise.writes.notify(queue: .main) {
                 if testing { NSLog("QUITTEST replying to terminate") }
                 sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
             }
@@ -1707,7 +1721,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .terminateLater
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !Self.keepRunning }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        guard !Self.keepRunning else { return false }
+        guard LibraryFilePromise.outstandingDrags.wait(timeout: .now()) == .timedOut else { return true }
+        // The recipient may ask for an accepted drop after the source window has closed.
+        LibraryFilePromise.outstandingDrags.notify(queue: .main) {
+            guard !Self.keepRunning, !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+            sender.terminate(nil)
+        }
+        return false
+    }
 
     /// ⌘W 落到这里说明前面不是看图窗口（设置、关于等），直接关掉那个窗口；看图窗口由 ViewerViewController 先接
     @objc func closePhotosOrWindow(_ sender: Any?) {

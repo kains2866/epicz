@@ -1583,3 +1583,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
+
+"photoLibrary.copyFolder" = "Wähle einen Ordner für die Kopie des Fotos.";
+"photoLibrary.revealCopy" = "Kopie exportieren und im Finder anzeigen…";
+"photoLibrary.editCopy" = "Kopie in externem Editor öffnen…";
+"photoLibrary.wallpaperCopy" = "Kopie sichern und als Hintergrundbild festlegen…";

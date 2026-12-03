@@ -1583,3 +1583,8 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
+
+"photoLibrary.copyFolder" = "اختر مجلدًا للاحتفاظ بنسخة الصورة.";
+"photoLibrary.revealCopy" = "تصدير نسخة وإظهارها في فايندر…";
+"photoLibrary.editCopy" = "فتح نسخة في محرر خارجي…";
+"photoLibrary.wallpaperCopy" = "حفظ نسخة وتعيينها كخلفية لسطح المكتب…";

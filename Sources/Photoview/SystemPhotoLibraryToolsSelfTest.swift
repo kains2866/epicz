@@ -104,8 +104,8 @@ enum SystemPhotoLibraryToolsSelfTest {
         let oldMenu = strip?.collectionView.onContextMenu?(0)
         let newMenu = strip?.collectionView.onContextMenu?(1)
         let nameAction = #selector(viewer.copyFileNames(_:))
-        if let oldCommand = oldMenu?.items.first(where: { $0.action == nameAction }),
-           let newCommand = newMenu?.items.first(where: { $0.action == nameAction }) {
+        if let oldCommand = oldMenu?.items.first(where: { ($0.representedObject as? LibraryContextTarget)?.action == nameAction }),
+           let newCommand = newMenu?.items.first(where: { ($0.representedObject as? LibraryContextTarget)?.action == nameAction }) {
             viewer.copyFileNames(oldCommand)
             check(!viewer.validateMenuItem(oldCommand) && viewer.validateMenuItem(newCommand) && details.info.count == 1,
                   "right-click selects its thumbnail and an old context command cannot copy a different asset")
@@ -218,20 +218,22 @@ enum SystemPhotoLibraryToolsSelfTest {
                 defer { viewer.stop(); window.orderOut(nil) }
                 source.loads.last?.finish([], initial)
                 let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
-                guard let menu = strip?.collectionView.onContextMenu?(0), let command = menu.items.first(where: { $0.action == action }) else {
+                guard let menu = strip?.collectionView.onContextMenu?(0), let command = menu.items.first(where: {
+                    ($0.representedObject as? LibraryContextTarget)?.action == action
+                }), let dispatch = command.action else {
                     check(false, "missing thumbnail export command \(action)"); continue
                 }
                 check(viewer.validateMenuItem(command), "current thumbnail command enables \(action)")
                 source.changed?()
                 check(!viewer.validateMenuItem(command), "thumbnail \(action) disabled during revision refresh")
-                _ = NSApp.sendAction(action, to: command.target, from: command)
+                _ = NSApp.sendAction(dispatch, to: command.target, from: command)
                 check(details.shares.isEmpty && viewer.photoExport == nil, "unvalidated thumbnail \(action) issued a provider request")
                 source.loads.last?.finish([], initial)
                 check(viewer.validateMenuItem(command), "matching snapshot restores thumbnail \(action)")
                 source.changed?()
                 source.loads.last?.finish([], replacement)
                 check(!viewer.validateMenuItem(command), "obsolete thumbnail command disables \(action) for \(replacement.ids)")
-                _ = NSApp.sendAction(action, to: command.target, from: command)
+                _ = NSApp.sendAction(dispatch, to: command.target, from: command)
                 check(details.shares.isEmpty && viewer.photoExport == nil, "obsolete thumbnail \(action) issued a provider request")
                 let main = NSMenuItem(title: "", action: action, keyEquivalent: "")
                 check(viewer.validateMenuItem(main), "main menu enables \(action) for the new selection")
@@ -390,6 +392,13 @@ enum SystemPhotoLibraryToolsSelfTest {
               "four visible tools fit in order without overlap at 640 points: root=\(root.bounds), frames=\(frames)")
         let exportAction = #selector(ViewerViewController.exportAs(_:))
         check(viewer.responds(to: exportAction), "active library viewer handles File > Export As")
+        let menu = viewer.contextMenu(for: shifted.item(at: 1))
+        for action in [#selector(ViewerViewController.revealInFinder(_:)), #selector(ViewerViewController.openInEditor(_:)),
+                       #selector(ViewerViewController.setWallpaper(_:))] {
+            check(viewer.responds(to: action), "library handles \(action) in the active window")
+            check(menu.items.contains { ($0.representedObject as? LibraryContextTarget)?.action == action && $0.target === viewer },
+                  "context menu offers \(action) on the library copy")
+        }
         press("menu.info")
         let obsolete = details.info.last
         viewer.navigateForward(nil)

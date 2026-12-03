@@ -1583,3 +1583,8 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.edit.encoding" = "No se ha podido guardar la imagen editada.";
 "photoLibrary.sortOrder" = "Orden de Fotos";
 "photoLibrary.reverseOrder" = "Invertir orden";
+
+"photoLibrary.copyFolder" = "Elige una carpeta para guardar la copia de la foto.";
+"photoLibrary.revealCopy" = "Exportar una copia y mostrarla en el Finder…";
+"photoLibrary.editCopy" = "Abrir una copia en un editor externo…";
+"photoLibrary.wallpaperCopy" = "Guardar una copia y usarla como fondo de pantalla…";

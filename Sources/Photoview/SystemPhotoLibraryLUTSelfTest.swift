@@ -94,8 +94,9 @@ enum SystemPhotoLibraryLUTSelfTest {
                                            charactersIgnoringModifiers: "F", isARepeat: false, keyCode: 3) else {
             throw Failure(description: "missing canvas, request or key event")
         }
-        try expect(canvas.menu?.items.contains { $0.action == action && $0.target === viewer } == true,
-                   "canvas menu lacks its window's LUT command")
+        try expect(canvas.menu?.items.contains {
+            ($0.representedObject as? LibraryContextTarget)?.action == action && $0.target === viewer
+        } == true, "canvas menu lacks its window's LUT command")
         request.finish(.image(draft, final: false))
         viewer.toggleHistogram(nil)
         canvas.keyDown(with: event)

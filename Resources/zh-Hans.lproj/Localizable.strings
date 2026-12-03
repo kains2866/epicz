@@ -1600,3 +1600,8 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.copyFolder" = "选择保存照片副本的文件夹。";
+"photoLibrary.revealCopy" = "导出副本并在 Finder 中显示…";
+"photoLibrary.editCopy" = "在外部编辑器中打开副本…";
+"photoLibrary.wallpaperCopy" = "保存副本并设为桌面壁纸…";

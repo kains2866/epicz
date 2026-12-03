@@ -1,13 +1,28 @@
 import AppKit
 
-/// One explicitly requested saved rendition. Keep the source alive through the last background read.
+/// Owns the private directory returned by prepareCurrentFile through the last background read.
+final class PreparedLibraryFile: Sendable {
+    let url: URL
+    init(_ url: URL) { self.url = url }
+    deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+    @MainActor static func request(_ item: LibraryImageItem, from provider: LibraryDetailsProviding,
+                                   completion: @escaping (Result<PreparedLibraryFile, Error>) -> Void) -> () -> Void {
+        var replied = false
+        var firstURL: URL?
+        return provider.prepareCurrentFile(item: item) { result in
+            if replied {
+                if case let .success(url) = result, url != firstURL { _ = PreparedLibraryFile(url) }
+                return
+            }
+            replied = true
+            completion(result.map { url in firstURL = url; return PreparedLibraryFile(url) })
+        }
+    }
+}
+
 @MainActor
 final class LibraryPhotoExport {
-    private final class PreparedFile: Sendable {
-        let url: URL
-        init(_ url: URL) { self.url = url }
-        deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    }
 
     private let cancelled = AtomicFlag()
     private var cancelDownload: (() -> Void)?
@@ -26,15 +41,9 @@ final class LibraryPhotoExport {
                isCurrent: @escaping () -> Bool,
                completion: @escaping (Result<String?, Error>) -> Void) {
         var replied = false
-        var deliveredURL: URL?
-        let cancel = provider.prepareCurrentFile(item: item) { [weak self, weak window] result in
-            if replied {
-                if case let .success(url) = result, url != deliveredURL { _ = PreparedFile(url) }
-                return
-            }
+        let cancel = PreparedLibraryFile.request(item, from: provider) { [weak self, weak window] file in
             replied = true
             self?.cancelDownload = nil
-            let file = result.map { url in deliveredURL = url; return PreparedFile(url) }
             guard let self, !self.cancelled.isSet, let window, isCurrent() else { return }
             do {
                 let prepared = try file.get()
@@ -88,6 +97,17 @@ final class LibraryPhotoExport {
     }
 }
 
+final class LibraryOpenWithMenu: NSMenu {
+    var asset: LibraryImageItem?
+}
+
+struct LibraryContextTarget {
+    weak var viewer: SystemPhotoLibraryViewController?
+    let asset: LibraryImageItem
+    let action: Selector
+    var application: URL?
+}
+
 extension SystemPhotoLibraryViewController {
     @objc func exportAs(_ sender: Any?) { beginExport(.export, sender: sender) }
     @objc func resizeAs(_ sender: Any?) { beginExport(.resize, sender: sender) }
@@ -95,15 +115,34 @@ extension SystemPhotoLibraryViewController {
     @objc func addBorder(_ sender: Any?) { beginExport(.border, sender: sender) }
     @objc func showExportPresets(_ sender: Any?) { beginExport(.presets, sender: sender) }
 
-    func exportMenu(for item: LibraryImageItem) -> NSMenu {
+    func contextMenu(for asset: LibraryImageItem) -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
-                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))] {
-            let command = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            command.target = self
-            command.representedObject = item
+                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:))),
+                                (L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
-        menu.addItem(withTitle: L10n.t("lut.panel.title", "LUT 滤镜"), action: #selector(toggleLUTPanel(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        for action in [#selector(revealInFinder(_:)), #selector(openInEditor(_:)), #selector(setWallpaper(_:))] {
+            menu.addItem(withTitle: handoffTitle(for: action), action: action, keyEquivalent: "").target = self
+        }
+        let openWith = menu.addItem(withTitle: L10n.t("menu.openWith", "打开方式"), action: nil, keyEquivalent: "")
+        let applications = LibraryOpenWithMenu()
+        applications.asset = asset
+        applications.delegate = self
+        openWith.submenu = applications
+        addCopyCommands(to: menu)
+        for (command, action) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
+                                  (.clipping, #selector(toggleClipping(_:))),
+                                  (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
+            menu.addItem(withTitle: command.title, action: action, keyEquivalent: "").target = self
+        }
+        for item in menu.items where !item.isSeparatorItem && item.submenu == nil {
+            if let action = item.action {
+                item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action)
+                item.action = #selector(performLibraryContextCommand(_:))
+            }
+        }
         return menu
     }
 }

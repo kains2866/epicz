@@ -1583,3 +1583,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
+
+"photoLibrary.copyFolder" = "Chọn thư mục để lưu bản sao của ảnh.";
+"photoLibrary.revealCopy" = "Xuất bản sao và hiển thị trong Finder…";
+"photoLibrary.editCopy" = "Mở bản sao bằng trình chỉnh sửa bên ngoài…";
+"photoLibrary.wallpaperCopy" = "Lưu bản sao và đặt làm hình nền…";

@@ -1583,3 +1583,8 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
+
+"photoLibrary.copyFolder" = "Choisissez un dossier où conserver la copie de la photo.";
+"photoLibrary.revealCopy" = "Exporter une copie et l’afficher dans le Finder…";
+"photoLibrary.editCopy" = "Ouvrir une copie dans un éditeur externe…";
+"photoLibrary.wallpaperCopy" = "Enregistrer une copie et la définir comme fond d’écran…";

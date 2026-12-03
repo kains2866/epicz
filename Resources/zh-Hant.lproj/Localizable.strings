@@ -1588,3 +1588,8 @@ Return  重新命名目前圖片
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.copyFolder" = "選擇儲存照片副本的檔案夾。";
+"photoLibrary.revealCopy" = "輸出副本並在 Finder 中顯示…";
+"photoLibrary.editCopy" = "在外部編輯器中打開副本…";
+"photoLibrary.wallpaperCopy" = "儲存副本並設為桌布…";

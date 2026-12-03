@@ -73,13 +73,22 @@ enum SystemPhotoLibrarySelfTest {
         let thumbnailMenu = strip.collectionView.onContextMenu?(20)
         let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
                        #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.toggleLUTPanel(_:)),
-                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:))]
+                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)),
+                       #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
-        check(strip.collectionView.dragURLs == nil && [thumbnailMenu, canvas.menu].allSatisfy { menu in
+        check(strip.collectionView.dragURLs == nil && strip.collectionView.prepareDrag != nil,
+              "library filmstrip prepares file promises for dragging")
+        check([thumbnailMenu, canvas.menu].allSatisfy { menu in
             guard let items = menu?.items else { return false }
-            return items.count == actions.count && Set(items.compactMap(\.action)) == Set(actions)
-                && items.allSatisfy { $0.target === viewer }
-        }, "filmstrip and canvas expose each library command once and target the library viewer")
+            let commands = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+            let submenus = items.compactMap(\.submenu)
+            let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
+            return commands.count == actions.count && Set(origins.map(\.action)) == Set(actions)
+                && origins.allSatisfy { $0.viewer === viewer && $0.asset.id == "20" }
+                && commands.allSatisfy { $0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)) }
+                && submenus.count == 1 && submenus.first?.delegate === viewer
+                && (submenus.first as? LibraryOpenWithMenu)?.asset?.id == "20"
+        }, "filmstrip and canvas expose each library command once and target the library viewer and revision")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
