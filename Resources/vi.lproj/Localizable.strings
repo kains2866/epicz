@@ -1597,3 +1597,5 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.review.close" = "Đóng kiểm tra";
 "photoLibrary.review.similar" = "Ảnh tương tự";
 "photoLibrary.review.noSimilar" = "Không tìm thấy ảnh tương tự";
+"photoSearch.nextBatch" = "Tìm trong nhóm tiếp theo";
+"photoSearch.batchRange" = "Ảnh %1$@–%2$@ trên %3$@ · Đã lập chỉ mục %4$@";

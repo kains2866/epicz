@@ -1597,3 +1597,5 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.review.close" = "Fermer la vérification";
 "photoLibrary.review.similar" = "Photos similaires";
 "photoLibrary.review.noSimilar" = "Aucune photo similaire trouvée";
+"photoSearch.nextBatch" = "Rechercher dans le lot suivant";
+"photoSearch.batchRange" = "Photos %1$@–%2$@ sur %3$@ · Indexées %4$@";

@@ -33,6 +33,8 @@ final class LibrarySearchController {
     private var matchedItems: [LibraryImageItem] = []
     private var positions: [String: Int] = [:]
     private var scopeTotal = 0
+    private var batchStart = 0
+    private var currentQuery: (text: String, mode: EpiczPhotoSearch.Mode)?
     private static let indexLimit = 2000
     private var published: Int?
     private var skipped = 0
@@ -56,6 +58,7 @@ final class LibrarySearchController {
         bar.onSubmit = { [weak self] query, mode in self?.submit(query: query, mode: mode) }
         bar.onClear = { [weak self] in self?.reset() }
         bar.onCancel = { [weak self] in self?.cancel() }
+        bar.onNextBatch = { [weak self] in self?.searchNextBatch() }
     }
 
     func mount(in host: NSView, focus: Bool = true) {
@@ -123,26 +126,36 @@ final class LibrarySearchController {
 
         let shouldRestore = published != nil
         invalidateRequest()
-        let id = UUID()
-        requestID = id
+        if shouldRestore { onClear() }
+        currentQuery = (trimmed, mode)
+        runBatch(start: 0)
+    }
 
-        guard let assets = scope.assets, assets.count > 0 else {
+    private func searchNextBatch() {
+        let start = batchStart + Self.indexLimit
+        guard isMounted, progress == nil, start < scopeTotal, let currentQuery else { return }
+        invalidateRequest()
+        self.currentQuery = currentQuery
+        onResults([])
+        runBatch(start: start)
+    }
+
+    private func runBatch(start: Int) {
+        guard let currentQuery, let assets = scope.assets, assets.count > start else {
             bar.updateStatus(.failed())
             onError(.noScope)
             return
         }
-        // Capture a bounded prefix once. Offsets order progressive results
-        // without fetching PhotoKit assets during each publication.
+        let id = UUID()
+        requestID = id
         scopeTotal = assets.count
-        let items = (0..<min(scopeTotal, Self.indexLimit)).map(assets.item(at:))
+        batchStart = start
+        let items = (start..<min(scopeTotal, start + Self.indexLimit)).map(assets.item(at:))
         positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
         progress = (0, items.count)
-        skipped = 0
-        bar.updateStatus(.searching(processed: 0, total: items.count, matches: 0))
-        if shouldRestore { onClear() }
-        bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@", "0", scopeTotal.formatted())
-        guard requestID == id, progress != nil else { return }
-        engine.search(query: trimmed, mode: mode, items: items, requestID: id) { [weak self] id, event in
+        bar.showNextBatch(false)
+        publish(counts: progress) { .searching(processed: 0, total: items.count, matches: $0) }
+        engine.search(query: currentQuery.text, mode: currentQuery.mode, items: items, requestID: id) { [weak self] id, event in
             self?.receive(event, for: id)
         }
     }
@@ -185,7 +198,10 @@ final class LibrarySearchController {
             let counts = progress
             endProgress()
             publish(includeEmpty: true, counts: counts) { .finished(matches: $0) }
-            if requestID == id, matches.isEmpty { onNoResults() }
+            if requestID == id {
+                bar.showNextBatch(batchStart + Self.indexLimit < scopeTotal)
+                if matches.isEmpty { onNoResults() }
+            }
         }
     }
 
@@ -210,9 +226,15 @@ final class LibrarySearchController {
         } : nil
         if results != nil { published = matches.count }
         if let counts {
-            let total = scopeTotal.formatted()
-            bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@",
-                                               (counts.processed - skipped).formatted(), total)
+            let indexed = (counts.processed - skipped).formatted()
+            if counts.total == scopeTotal {
+                bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@",
+                                                   indexed, scopeTotal.formatted())
+            } else {
+                bar.statusSuffix = " · " + L10n.f("photoSearch.batchRange", "第 %1$@–%2$@ 张，共 %3$@ 张 · 已索引 %4$@",
+                                                   (batchStart + 1).formatted(), (batchStart + counts.total).formatted(),
+                                                   scopeTotal.formatted(), indexed)
+            }
         }
         bar.updateStatus(status(published ?? 0))
         if let results { onResults(results) }
@@ -232,6 +254,9 @@ final class LibrarySearchController {
         matchedItems = []
         positions = [:]
         scopeTotal = 0
+        batchStart = 0
+        currentQuery = nil
+        bar.showNextBatch(false)
         bar.statusSuffix = ""
         skipped = 0
         published = nil

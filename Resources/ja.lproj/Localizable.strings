@@ -1597,3 +1597,5 @@ Return  表示中の画像を名称変更
 "photoLibrary.review.close" = "チェックを閉じる";
 "photoLibrary.review.similar" = "似ている写真";
 "photoLibrary.review.noSimilar" = "似ている写真は見つかりませんでした";
+"photoSearch.nextBatch" = "次の範囲を検索";
+"photoSearch.batchRange" = "写真 %1$@〜%2$@（全 %3$@ 枚） · インデックス済み %4$@";

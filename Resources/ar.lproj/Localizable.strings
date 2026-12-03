@@ -1597,3 +1597,5 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.review.close" = "إغلاق المراجعة";
 "photoLibrary.review.similar" = "صور متشابهة";
 "photoLibrary.review.noSimilar" = "لم يتم العثور على صور متشابهة";
+"photoSearch.nextBatch" = "بحث في الدفعة التالية";
+"photoSearch.batchRange" = "الصور %1$@–%2$@ من %3$@ · المفهرسة %4$@";

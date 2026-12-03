@@ -103,4 +103,3 @@ final class LibraryResourceDigest: @unchecked Sendable {
         pending?.resume(returning: nil)
     }
 }
-

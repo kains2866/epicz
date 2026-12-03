@@ -24,6 +24,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         await testCleanup(check)
         await testController(check)
         await testReviewCommand(check)
+        await testSearchBatches(check)
 
         NSLog("LIBSEARCH summary checks=%d failures=%d", checks, failures)
         return failures
@@ -257,6 +258,24 @@ enum SystemPhotoLibrarySearchSelfTest {
               && source.requests.dropFirst(before).allSatisfy { !$0.network },
               "review reads only the current album and only requests local pixels")
 
+        let candidate = source.requests.last { $0.asset == "14" && $0.size == PHImageManagerMaximumSize }
+        candidate?.finish(.failure)
+        canvasEscape(viewer)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 3, offset: 13))
+        func retryButton(_ view: NSView) -> NSButton? {
+            if let button = view as? NSButton, !button.isHiddenOrHasHiddenAncestor,
+               button.title == L10n.t("photoLibrary.retry", "重试") { return button }
+            return view.subviews.lazy.compactMap(retryButton).first
+        }
+        let retry = retryButton(root)
+        let beforeRetry = source.requests.last { $0.asset == "14" && $0.size == PHImageManagerMaximumSize }
+        if let retry { _ = retry.sendAction(retry.action, to: retry.target) }
+        let retried = source.requests.last { $0.asset == "14" && $0.size == PHImageManagerMaximumSize }
+        retried?.finish(.cloud)
+        check(retry != nil && retried?.token != beforeRetry?.token && !source.requests.contains(where: \.network),
+              "a failed review result stays local after closing the panel and refreshing")
+
         // Cancelling stops the scan and no late result can populate the pickers.
         let reviewCommand = command
         do {
@@ -300,6 +319,36 @@ enum SystemPhotoLibrarySearchSelfTest {
         small.finish(LibraryCleanupScan.Results(), limitedTo: LibraryCleanupScan.windowLimit)
         check(small.debugNoteText == CleanupCategory.duplicate.emptyText,
               "a scope inside the window shows the category's empty text instead")
+    }
+
+    private static func testSearchBatches(_ check: (Bool, String) -> Void) async {
+        let source = SearchFakeLibrary()
+        source.analysisResult = .failure
+        let viewer = SystemPhotoLibraryViewController(source: source)
+        defer { viewer.stop() }
+        let root = viewer.view
+        let assets = FakeAssets(count: 2_001, offset: 10_000)
+        source.loads.last?.finish([], assets)
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "IMG_0012000", mode: .text)
+        await eventually {
+            if case .finished = viewer.searchController.status { return true }
+            return false
+        }
+        func nextButton(_ view: NSView) -> NSButton? {
+            if view.identifier?.rawValue == "photoSearch.nextBatch" { return view as? NSButton }
+            return view.subviews.lazy.compactMap(nextButton).first
+        }
+        let next = nextButton(root)
+        check(next?.isHiddenOrHasHiddenAncestor == false && viewer.displayedAsset == nil,
+              "a completed first batch with no matches offers to search the rest of the album")
+        guard let next else { return }
+        _ = next.sendAction(next.action, to: next.target)
+        await eventually { viewer.displayedAsset?.id == "12000" }
+        check(viewer.displayedAsset?.id == "12000" && viewer.orderedSelectionIDs == ["12000"],
+              "the next search batch finds a match outside the first 2,000 photos")
+        check(next.isHidden && source.requests.filter { $0.size.width == 1024 }.count == 2001,
+              "the final batch finishes without revisiting the first batch")
     }
 
     private static func canvasEscape(_ viewer: SystemPhotoLibraryViewController) {
@@ -443,8 +492,10 @@ enum SystemPhotoLibrarySearchSelfTest {
     }
 
     private static func testCleanup(_ check: (Bool, String) -> Void) async {
-        let items = [item("dup-a"), item("dup-b"), item("dup-raw"), item("sim-a"), item("sim-b"),
-                     item("blur-1"), item("eye-1"), item("cloud-1")]
+        let items = [item("dup-a"), item("dup-b"), item("dup-raw"),
+                     item("sim-a", size: CGSize(width: 110, height: 100)), item("sim-b", size: CGSize(width: 120, height: 100)),
+                     item("blur-1", size: CGSize(width: 130, height: 100)), item("eye-1", size: CGSize(width: 140, height: 100)),
+                     item("cloud-1")]
         let photo = 1, rawAlternate = 2, pairedVideo = 3
         let baseGroup = [fingerprint(photo, "frame"), fingerprint(rawAlternate, "raw"), fingerprint(pairedVideo, "video")]
         check(LibraryResourceIdentity(baseGroup) == LibraryResourceIdentity(baseGroup.reversed()),
@@ -486,18 +537,16 @@ enum SystemPhotoLibrarySearchSelfTest {
 
         let identityCalls = CallRecorder()
         let sample: LibraryQualitySampler = { analyzed in
-            // cloud-1 has no local rendition; the rest share pixels only where noted.
-            let pixels = ["dup-a": "px-1", "dup-b": "px-1", "dup-raw": "px-1"]
+            // Group identity is independent of local rendition availability.
             switch analyzed.id {
-            case "cloud-1": return nil
-            case "blur-1": return LibraryQualitySample(metrics: reviewMetrics(1, print: Data([2])), pixelDigest: "px-\(analyzed.id)")
+            case "cloud-1", "dup-b": return nil
+            case "blur-1": return LibraryQualitySample(metrics: reviewMetrics(1, print: Data([2])))
             case "eye-1": return LibraryQualitySample(
-                metrics: reviewMetrics(1, print: Data([3]), faces: 1, closed: 1), pixelDigest: "px-\(analyzed.id)")
+                metrics: reviewMetrics(1, print: Data([3]), faces: 1, closed: 1))
             default:
                 let prints = ["dup-a": Data([1]), "dup-b": Data([1]), "dup-raw": Data([1]),
                               "sim-a": Data([9, 9]), "sim-b": Data([9, 1])]
-                return LibraryQualitySample(metrics: reviewMetrics(100, print: prints[analyzed.id]!),
-                                            pixelDigest: pixels[analyzed.id] ?? "px-\(analyzed.id)")
+                return LibraryQualitySample(metrics: reviewMetrics(100, print: prints[analyzed.id]!))
             }
         }
         let identity: LibraryIdentityResolver = { analyzed in
@@ -518,7 +567,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         })
 
         check(results.groups[.duplicate]?.map { $0.map(\.id) } == [["dup-a", "dup-b"]],
-              "exact duplicates require an equivalent resource group")
+              "exact duplicates require an equivalent resource group even without a local rendition")
         check(results.groups[.similar]?.map { $0.map(\.id) } == [["dup-a", "dup-raw"], ["sim-a", "sim-b"]],
               "similar photos surface as approximate neighbor candidates")
         check(results.groups[.blurry]?.map { $0.map(\.id) } == [["blur-1"], ["eye-1"]],
@@ -526,9 +575,9 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(results.groups[.closedEyes]?.map { $0.map(\.id) } == [["eye-1"]], "closed eyes are flagged read-only")
         let final = results.progress
         let identityIDs = await identityCalls.calls
-        check(final.total == 8 && final.checked == 8 && final.indexed == 7, "progress reports the checked and indexed scope")
-        check(final.verified == 3 && Set(identityIDs) == ["dup-a", "dup-b", "dup-raw"],
-              "resource groups are only read for assets that share rendition pixels")
+        check(final.total == 8 && final.checked == 8 && final.indexed == 6, "progress reports the checked and indexed scope")
+        check(final.verified == 3 && identityIDs == items.map(\.id),
+              "complete local resource groups are verified independently of rendition availability")
         check(progress.count >= 8 && progress.last == final, "progress streams per inspected asset and ends at the totals")
 
         // The folder entry point still carries file stamps through the shared pixel analysis.
@@ -573,7 +622,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         let slowCounter = RunCounter()
         let slow: LibraryQualitySampler = { analyzed in
             await slowCounter.start(analyzed.id)
-            return LibraryQualitySample(metrics: reviewMetrics(50, print: Data([1])), pixelDigest: analyzed.id)
+            return LibraryQualitySample(metrics: reviewMetrics(50, print: Data([1])))
         }
         let scan = LibraryCleanupScan()
         var superseded = false
@@ -655,6 +704,7 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var settled = Set<Int32>()
+    var analysisResult: LibraryImageResult?
     var identity: (LibraryImageItem) -> LibraryResourceIdentity? = { _ in nil }
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { identity(item) }
     var stops = 0
@@ -675,6 +725,13 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     }
     var cancelled = Set<Int32>()
     func cancel(_ request: Int32) { cancelled.insert(request) }
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        let token = request(item: item, size: size, network: false, progress: { _ in }, completion: completion)
+        if let analysisResult { completion(analysisResult) }
+        return token
+    }
+
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         completion(item.id == "3" || item.id == "5" ? "IMG_0003.JPG" : "IMG_00\(item.id).JPG")
     }

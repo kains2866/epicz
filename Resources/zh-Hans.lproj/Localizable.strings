@@ -1614,3 +1614,5 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.review.close" = "关闭复查";
 "photoLibrary.review.similar" = "相似照片";
 "photoLibrary.review.noSimilar" = "没有发现相似照片";
+"photoSearch.nextBatch" = "搜索下一批";
+"photoSearch.batchRange" = "第 %1$@–%2$@ 张，共 %3$@ 张 · 已索引 %4$@";

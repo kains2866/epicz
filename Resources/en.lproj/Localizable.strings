@@ -1609,3 +1609,5 @@ Drop a folder or image to open";
 "photoLibrary.review.close" = "Close Review";
 "photoLibrary.review.similar" = "Similar Photos";
 "photoLibrary.review.noSimilar" = "No similar photos found";
+"photoSearch.nextBatch" = "Search Next Batch";
+"photoSearch.batchRange" = "Photos %1$@–%2$@ of %3$@ · Indexed %4$@";

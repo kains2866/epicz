@@ -72,11 +72,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var displayedAsset: LibraryImageItem? { selectionAvailable ? selected : nil }
     private var selectionAvailable: Bool { libraryToolsAvailable && !validatingCopySelection && assets != nil }
     private var index = 0
-    private var restoreSelection: (id: String, index: Int, paused: Status?)?
+    private var restoreSelection: (id: String, index: Int, paused: Status?, localOnly: Bool)?
     private var loadGeneration = 0
     private var scopeLoadPending = false
     private var imageGeneration = 0
     private var request: Int32?
+    private var keepsDisplayLocal = false
     private var stopped = false
     private var validatingCopySelection = false {
         didSet { clipboard.liveText?.suspendSelection(validatingCopySelection) }
@@ -440,8 +441,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func clearSnapshot(rememberSelection: Bool = false) {
         let original = searchRemembered
         searchRemembered = nil
-        let previous = original?.selected.map { ($0.id, original?.index ?? index, original?.paused) }
-            ?? selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
+        let previous = original.flatMap { saved in saved.selected.map { ($0.id, saved.index, saved.paused, true) } }
+            ?? selected.map { ($0.id, index, status.awaitingAction, keepsDisplayLocal) } ?? restoreSelection
         if rememberSelection, let original { selection = original.selection }
         pendingViewState = nil
         searchController.setScope(nil, scopeID: albumID ?? "", generation: UInt(loadGeneration))
@@ -547,8 +548,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if pendingViewState?.item != item { pendingViewState = nil }
         let same = selected?.id == item.id
         let sameVersion = selected == item
-        let restoredPause = restoreSelection?.id == item.id ? restoreSelection?.paused : nil
-        let paused = same ? status.awaitingAction : restoredPause
+        let restored = restoreSelection?.id == item.id ? restoreSelection : nil
+        let paused = same ? status.awaitingAction : restored?.paused
         restoreSelection = nil
         selected = item
         editButton.isEnabled = true
@@ -563,9 +564,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
         if selectionChanged { syncSelection() }
         strip.scrollTo(index: next)
-        // Reordering the same version must preserve its request and any pending user action.
+        // Reordering the same version preserves its current rendition and request.
+        let keepLocal = localOnly || restored?.localOnly == true || (same && keepsDisplayLocal)
+            || searchRemembered != nil || reviewView != nil
+        if sameVersion, keepLocal { keepsDisplayLocal = true }
         guard editor == nil, !sameVersion else { return }
-        requestImage(network: false, restoring: paused, localOnly: localOnly || searchRemembered != nil || reviewView != nil)
+        requestImage(network: false, restoring: paused, localOnly: keepLocal)
     }
 
     private func navigate(_ delta: Int, bounce: Bool) {
@@ -670,7 +674,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 canvas.applyViewState(remembered.viewState)
             } else {
                 pendingViewState = (item, remembered.viewState)
-                restoreSelection = (item.id, target, remembered.paused)
+                restoreSelection = (item.id, target, remembered.paused, true)
             }
         }
         if base.count > target { display(target, in: base, localOnly: true) }
@@ -795,6 +799,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func requestImage(network: Bool, restoring paused: Status? = nil, localOnly: Bool = false) {
         guard let item = selected, hasAccess() else { return }
         cancelImage()
+        keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         let generation = imageGeneration
         show(paused ?? (network ? .downloading(0) : .loading))
         request = source.request(item: item, size: PHImageManagerMaximumSize, network: network, progress: { [weak self] value in
@@ -819,7 +824,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.request = nil
                 if let paused {
                     self.show(paused)
-                } else if !network && (localOnly || self.searchRemembered != nil || self.reviewView != nil) {
+                } else if !network && (self.keepsDisplayLocal || self.searchRemembered != nil || self.reviewView != nil) {
+                    self.keepsDisplayLocal = true
                     self.show(.cloud)
                 } else if network {
                     self.show(.failure(network: true))
@@ -828,6 +834,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
             case .failure:
                 self.request = nil
+                self.keepsDisplayLocal = self.keepsDisplayLocal || (!network && (self.searchRemembered != nil || self.reviewView != nil))
                 self.show(paused ?? .failure(network: network))
             }
         }
@@ -837,7 +844,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard editor == nil else { return }
         switch status {
         case .cloud: requestImage(network: true)
-        case .failure(let network): requestImage(network: network)
+        case .failure(let network): requestImage(network: network && !keepsDisplayLocal, localOnly: keepsDisplayLocal)
         case .downloading:
             cancelImage()
             show(.cloud)

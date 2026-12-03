@@ -1602,3 +1602,5 @@ Return  重新命名目前圖片
 "photoLibrary.review.close" = "關閉複查";
 "photoLibrary.review.similar" = "相似照片";
 "photoLibrary.review.noSimilar" = "未找到相似照片";
+"photoSearch.nextBatch" = "搜尋下一批";
+"photoSearch.batchRange" = "第 %1$@–%2$@ 張，共 %3$@ 張 · 已索引 %4$@";
