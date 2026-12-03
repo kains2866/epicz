@@ -46,7 +46,11 @@ enum LibrarySelectionBatchSelfTest {
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent("epicz-batch-test-" + UUID().uuidString, isDirectory: true)
         let source = FakeLibrary(), provider = Provider()
-        let viewer = SystemPhotoLibraryViewController(source: source, details: provider)
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: provider, preferences: preferences)
         let window = NSWindow(contentViewController: viewer)
         let board = NSPasteboard.withUniqueName()
         viewer.clipboard.pasteboard = board
