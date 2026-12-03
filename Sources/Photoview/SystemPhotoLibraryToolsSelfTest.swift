@@ -198,6 +198,35 @@ enum SystemPhotoLibraryToolsSelfTest {
         check(board.changeCount == previous, "closing the library drops pending copy")
     }
 
+    private static func retainedExportMenus(check: (Bool, String) -> Void) {
+        let initial = SortedAssets(ids: ["A", "B"], revision: Date(timeIntervalSinceReferenceDate: 1))
+        let replacements = [SortedAssets(ids: ["B"], revision: initial.revision),
+                            SortedAssets(ids: initial.ids, revision: Date(timeIntervalSinceReferenceDate: 2))]
+        for replacement in replacements {
+            for action in [#selector(ViewerViewController.exportAs(_:)), #selector(ViewerViewController.showExportPresets(_:))] {
+                let source = FakeLibrary(), details = Details()
+                let viewer = SystemPhotoLibraryViewController(source: source, details: details)
+                let window = NSWindow(contentViewController: viewer)
+                defer { viewer.stop(); window.orderOut(nil) }
+                source.loads.last?.finish([], initial)
+                let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
+                guard let menu = strip?.collectionView.onContextMenu?(0), let command = menu.items.first(where: { $0.action == action }) else {
+                    check(false, "missing thumbnail export command \(action)"); continue
+                }
+                check(viewer.validateMenuItem(command), "current thumbnail command enables \(action)")
+                source.changed?()
+                source.loads.last?.finish([], replacement)
+                check(!viewer.validateMenuItem(command), "obsolete thumbnail command disables \(action) for \(replacement.ids)")
+                _ = NSApp.sendAction(action, to: command.target, from: command)
+                check(details.shares.isEmpty && viewer.photoExport == nil, "obsolete thumbnail \(action) issued a provider request")
+                let main = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                check(viewer.validateMenuItem(main), "main menu enables \(action) for the new selection")
+                _ = NSApp.sendAction(action, to: viewer, from: main)
+                check(details.shares.map(\.item) == [replacement.item(at: 0)], "main menu requests the current revision")
+            }
+        }
+    }
+
     private static func nativeShareLifecycle(in directory: URL, check: (Bool, String) -> Void) throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 160), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -263,6 +292,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         guard let image = CGContext(data: nil, width: 24, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
         else { return 1 }
+        retainedExportMenus(check: check)
         clipboardActions(image: image, check: check)
         let source = FakeLibrary(), details = Details(), editor = Editor(image: image)
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editor, details: details)

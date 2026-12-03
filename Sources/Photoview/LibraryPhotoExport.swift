@@ -89,19 +89,21 @@ final class LibraryPhotoExport {
 }
 
 extension SystemPhotoLibraryViewController {
-    @objc func exportAs(_ sender: Any?) { beginExport(.export) }
-    @objc func resizeAs(_ sender: Any?) { beginExport(.resize) }
-    @objc func exportWithWatermark(_ sender: Any?) { beginExport(.watermark) }
-    @objc func addBorder(_ sender: Any?) { beginExport(.border) }
-    @objc func showExportPresets(_ sender: Any?) { beginExport(.presets) }
+    @objc func exportAs(_ sender: Any?) { beginExport(.export, sender: sender) }
+    @objc func resizeAs(_ sender: Any?) { beginExport(.resize, sender: sender) }
+    @objc func exportWithWatermark(_ sender: Any?) { beginExport(.watermark, sender: sender) }
+    @objc func addBorder(_ sender: Any?) { beginExport(.border, sender: sender) }
+    @objc func showExportPresets(_ sender: Any?) { beginExport(.presets, sender: sender) }
 
-    func exportMenu() -> NSMenu {
+    func exportMenu(for item: LibraryImageItem) -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:))),
-                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:))),
-                                (L10n.t("lut.panel.title", "LUT 滤镜"), #selector(toggleLUTPanel(_:)))] {
-            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+                                (L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))] {
+            let command = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            command.target = self
+            command.representedObject = item
         }
+        menu.addItem(withTitle: L10n.t("lut.panel.title", "LUT 滤镜"), action: #selector(toggleLUTPanel(_:)), keyEquivalent: "").target = self
         return menu
     }
 }

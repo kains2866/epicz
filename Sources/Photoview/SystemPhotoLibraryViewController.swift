@@ -302,7 +302,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func contextMenu(for item: LibraryImageItem) -> NSMenu {
-        let menu = exportMenu()
+        let menu = exportMenu(for: item)
         addCopyCommands(to: menu, for: item)
         for (command, selector) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
                                     (.clipping, #selector(toggleClipping(_:))),
@@ -409,7 +409,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && view.window != nil
         case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
              #selector(showExportPresets(_:)), #selector(addBorder(_:)):
-            return available && selected != nil && photoExport == nil
+            return available && exportItem(for: menuItem) != nil && photoExport == nil
         case #selector(toggleLUTPanel(_:)): return available && (selected != nil || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return available && selected != nil && !shareBusy
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
@@ -928,8 +928,13 @@ extension SystemPhotoLibraryViewController {
         return lutSelection?.exportReference
     }
 
-    func beginExport(_ mode: SinglePhotoExportPanel.Mode) {
-        guard editor == nil, hasAccess(), let item = selected, photoExport == nil,
+    private func exportItem(for sender: Any?) -> LibraryImageItem? {
+        if let origin = (sender as? NSMenuItem)?.representedObject as? LibraryImageItem, origin != selected { return nil }
+        return selected
+    }
+
+    func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {
+        guard editor == nil, hasAccess(), let item = exportItem(for: sender), photoExport == nil,
               let window = view.window, window.attachedSheet == nil else { return }
         do { _ = try validatedExportLUT() }
         catch {
