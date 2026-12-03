@@ -1575,3 +1575,9 @@ Return  Переименовать текущее изображение
 "photoLibrary.failure" = "Не удалось загрузить эту фотографию.";
 "photoLibrary.retry" = "Повторить";
 "photoLibrary.position" = "%d / %d";
+"photoLibrary.edit.permission" = "Разрешите epicz редактировать фотографии в Системных настройках.";
+"photoLibrary.edit.changed" = "Фотография изменилась или больше недоступна. Откройте её заново перед редактированием.";
+"photoLibrary.edit.notEditable" = "Эту фотографию нельзя редактировать.";
+"photoLibrary.edit.livePhotoUnsupported" = "Здесь Live Photos доступны только для просмотра.";
+"photoLibrary.edit.invalidInput" = "Фотография в полном разрешении недоступна для редактирования.";
+"photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";

@@ -6,6 +6,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var onClose: (() -> Void)?
     var onAccessLost: ((LibraryPermission) -> Void)?
 
+    private let editing: LibraryEditingProviding
+    private let browser = NSView()
+    private let editButton = NSButton()
+    private var editor: SystemPhotoLibraryEditView?
+    var isEditingLibraryPhoto: Bool { editor != nil }
+    var protectsEditDraft: Bool { editor?.protectsDraft == true }
     private let source: SystemLibraryProviding
     private let canvas = ZoomableImageView()
     private let strip = FilmstripView()
@@ -39,7 +45,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     private var status = Status.loading
 
-    init(source: SystemLibraryProviding) {
+    convenience init(source: SystemLibraryProviding) {
+        self.init(source: source, editing: SystemPhotoLibraryEditing())
+    }
+
+    init(source: SystemLibraryProviding, editing: LibraryEditingProviding) {
+        self.editing = editing
         self.source = source
         super.init(nibName: nil, bundle: nil)
     }
@@ -48,6 +59,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 850, height: 600))
+        browser.frame = view.bounds
+        browser.autoresizingMask = [.width, .height]
+        view.addSubview(browser)
+        editButton.identifier = NSUserInterfaceItemIdentifier("menu.edit")
+        editButton.title = L10n.t("menu.edit", "编辑")
+        editButton.bezelStyle = .rounded
+        editButton.target = self
+        editButton.action = #selector(beginEdit)
+        editButton.isEnabled = false
         albums.target = self
         albums.action = #selector(changeAlbum(_:))
         albums.setAccessibilityLabel(L10n.t("photoLibrary.albums", "相簿"))
@@ -69,9 +89,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         notice.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.75).cgColor
         notice.addArrangedSubview(message)
         notice.addArrangedSubview(button)
-        for child in [canvas, strip, albums, position, notice] as [NSView] {
+        for child in [canvas, strip, albums, position, editButton, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(child)
+            browser.addSubview(child)
         }
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         NSLayoutConstraint.activate([
@@ -79,7 +99,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             albums.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             albums.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
             position.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            position.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            position.trailingAnchor.constraint(equalTo: editButton.leadingAnchor, constant: -8),
+            editButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            editButton.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6),
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -112,7 +134,43 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         focusCanvas()
     }
 
-    private func focusCanvas() { view.window?.makeFirstResponder(canvas) }
+    private func focusCanvas() {
+        if let editor { editor.focus() } else { view.window?.makeFirstResponder(canvas) }
+    }
+
+    @objc private func beginEdit() {
+        guard editor == nil, let selected, hasAccess() else { return }
+        let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
+        editor = draft
+        draft.checkAccess = { [weak self] in self?.hasAccess() == true }
+        let paused = status.awaitingAction
+        draft.onFinish = { [weak self] in
+            guard let self else { return }
+            self.dismissEdit()
+            self.refreshScope(restoring: (selected.id, paused))
+        }
+        cancelImage()
+        canvas.set(image: nil, resetToFit: true, isNew: true)
+        browser.isHidden = true
+        draft.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(draft)
+        NSLayoutConstraint.activate([
+            draft.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            draft.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            draft.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            draft.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        draft.prepare()
+    }
+
+    private func dismissEdit() {
+        guard let draft = editor else { return }
+        editor = nil
+        draft.stop()
+        draft.removeFromSuperview()
+        browser.isHidden = false
+        focusCanvas()
+    }
 
     private func configureInput() {
         canvas.onNavigate = { [weak self] in self?.navigate($0, bounce: true) }
@@ -141,10 +199,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         strip.collectionView.onBlankClick = { [weak self] in self?.focusCanvas() }
     }
 
-    @objc private func didBecomeActive() {
+    @objc private func didBecomeActive() { refreshScope() }
+
+    private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         // PhotoKit can narrow the accessible set without changing the mapped permission.
         clearSnapshot(rememberSelection: true)
+        if let pause, restoreSelection?.id == pause.id { restoreSelection?.paused = pause.status }
         populateMenu([])
         show(.loading)
         reload()
@@ -164,6 +225,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if isViewLoaded {
             clearSnapshot()
@@ -173,18 +235,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         source.stop()
     }
 
-    @objc func openFolderPanel(_ sender: Any?) { onOpen?() }
+    @objc func openFolderPanel(_ sender: Any?) { if editor == nil { onOpen?() } }
 
-    @objc func closePhotosOrWindow(_ sender: Any?) { onClose?() }
+    @objc func closePhotosOrWindow(_ sender: Any?) { if !protectsEditDraft { onClose?() } }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
-            return onClose != nil
-        case #selector(openFolderPanel(_:)): return onOpen != nil
-        case #selector(toggleFilmstrip(_:)): return !stopped
-        default: return selected != nil
+            return onClose != nil && !protectsEditDraft
+        case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
+        case #selector(toggleFilmstrip(_:)): return !stopped && editor == nil
+        default: return selected != nil && editor == nil
         }
     }
 
@@ -203,7 +265,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
         let next = sender.selectedItem?.representedObject as? String
-        guard !stopped, next != albumID else { return }
+        guard editor == nil, !stopped, next != albumID else { return }
         albumID = next
         clearSnapshot()
         show(.loading)
@@ -215,6 +277,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
         cancelImage()
         selected = nil
+        editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
         assets = nil
         index = 0
@@ -225,6 +288,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func reload() {
         guard hasAccess() else { return }
+        editor?.setValidating(true)
         loadGeneration += 1
         let generation = loadGeneration
         source.load(albumID: albumID) { [weak self] available, snapshot in
@@ -236,6 +300,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.show(.loading)
                 self.reload()
                 return
+            }
+            if let draft = self.editor {
+                let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
+                if !draft.canContinue(with: current) { self.dismissEdit() }
             }
             let id = self.selected?.id ?? self.restoreSelection?.id
             let previousIndex = self.restoreSelection?.index ?? self.index
@@ -253,6 +321,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func select(_ next: Int, refresh: Bool = false) {
+        guard refresh || editor == nil else { return }
         guard let assets, (0..<assets.count).contains(next), refresh || selected == nil || next != index else { return }
         let item = assets.item(at: next)
         let same = selected?.id == item.id
@@ -261,6 +330,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let paused = same ? status.awaitingAction : restoredPause
         restoreSelection = nil
         selected = item
+        editButton.isEnabled = true
         index = next
         if !sameVersion { canvas.set(image: nil, resetToFit: true, isNew: false) }
         position.stringValue = L10n.f("photoLibrary.position", "%d / %d", next + 1, assets.count)
@@ -268,12 +338,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         collection.selectionIndexPaths = [IndexPath(item: next, section: 0)]
         strip.scrollTo(index: next)
         // Reordering the same version must preserve its request and any pending user action.
-        guard !sameVersion else { return }
+        guard editor == nil, !sameVersion else { return }
         requestImage(network: false, restoring: paused)
     }
 
     private func navigate(_ delta: Int, bounce: Bool) {
-        guard let count = assets?.count, count > 0 else { return }
+        guard editor == nil, let count = assets?.count, count > 0 else { return }
         let next = index + delta
         if (0..<count).contains(next) { select(next) }
         else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
@@ -289,6 +359,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func zoomFit(_ sender: Any?) { canvas.fit(animate: true) }
     @objc func zoomActual(_ sender: Any?) { canvas.actualSize() }
     @objc func toggleFilmstrip(_ sender: Any?) {
+        guard editor == nil else { return }
         strip.isHidden.toggle()
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
         if !strip.isHidden { strip.scrollTo(index: index) }
@@ -335,6 +406,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func statusAction(_ sender: Any?) {
+        guard editor == nil else { return }
         switch status {
         case .cloud: requestImage(network: true)
         case .failure(let network): requestImage(network: network)

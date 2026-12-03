@@ -172,8 +172,8 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
     }
 
     private func folderViewer(for urls: [URL]) -> ViewerViewController? {
+        guard !urls.isEmpty, libraryVC?.isEditingLibraryPhoto != true else { return nil }
         sourceRevision += 1
-        guard !urls.isEmpty else { return nil }
         guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return nil }
         if let viewerVC { return viewerVC }
         libraryVC?.stop()
@@ -237,7 +237,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
     }
 
     func openFolderPanel() {
-        guard let window, window.attachedSheet == nil else { return }
+        guard libraryVC?.isEditingLibraryPhoto != true, let window, window.attachedSheet == nil else { return }
         sourceRevision += 1
         let revision = sourceRevision
         let panel = makeSourcePanel()
@@ -262,17 +262,20 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate 
     }
 
     func openSystemLibrary(using source: SystemLibraryProviding) {
+        guard libraryVC?.isEditingLibraryPhoto != true else { return }
         sourceRevision += 1
         let revision = sourceRevision
         let folderRevision = viewerVC?.folderGeneration
         source.authorize { [weak self] permission in
-            guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision else { return }
+            guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                  self.libraryVC?.isEditingLibraryPhoto != true else { return }
             guard permission == .allowed else {
                 self.explainPermission(permission, using: source)
                 return
             }
             let enter = { [weak self] in
-                guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision else { return }
+                guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                      self.libraryVC?.isEditingLibraryPhoto != true else { return }
                 let currentPermission = source.permission
                 guard currentPermission == .allowed else {
                     self.explainPermission(currentPermission, using: source)

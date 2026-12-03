@@ -1592,3 +1592,9 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.failure" = "无法载入此照片。";
 "photoLibrary.retry" = "重试";
 "photoLibrary.position" = "%d / %d";
+"photoLibrary.edit.permission" = "请在系统设置中允许 epicz 编辑照片。";
+"photoLibrary.edit.changed" = "照片已更改或无法访问。请重新打开后再编辑。";
+"photoLibrary.edit.notEditable" = "这张照片无法编辑。";
+"photoLibrary.edit.livePhotoUnsupported" = "实况照片仅支持查看。";
+"photoLibrary.edit.invalidInput" = "无法获取编辑所需的全分辨率照片。";
+"photoLibrary.edit.encoding" = "无法保存编辑后的图像。";

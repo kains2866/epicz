@@ -1575,3 +1575,9 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.failure" = "تعذّر تحميل هذه الصورة.";
 "photoLibrary.retry" = "إعادة المحاولة";
 "photoLibrary.position" = "%d / %d";
+"photoLibrary.edit.permission" = "اسمح لـ epicz بتعديل الصور في إعدادات النظام.";
+"photoLibrary.edit.changed" = "تغيّرت هذه الصورة أو لم تعد متاحة. أعد فتحها قبل تعديلها.";
+"photoLibrary.edit.notEditable" = "لا يمكن تعديل هذه الصورة.";
+"photoLibrary.edit.livePhotoUnsupported" = "يمكن عرض صور Live Photos هنا فقط.";
+"photoLibrary.edit.invalidInput" = "الصورة ذات الدقة الكاملة غير متاحة للتعديل.";
+"photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";

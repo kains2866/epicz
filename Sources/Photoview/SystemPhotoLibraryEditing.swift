@@ -1,0 +1,263 @@
+import CoreImage
+import ImageIO
+@preconcurrency import Photos
+import UniformTypeIdentifiers
+
+@MainActor
+protocol LibraryEditingProviding {
+    func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
+                 completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void
+    func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void)
+}
+
+struct LibraryEditingInput {
+    let image: CGImage
+    fileprivate let source: (item: LibraryImageItem, input: PHContentEditingInput)?
+
+    init(image: CGImage) {
+        self.image = image
+        source = nil
+    }
+
+    fileprivate init(image: CGImage, item: LibraryImageItem, input: PHContentEditingInput) {
+        self.image = image
+        source = (item, input)
+    }
+}
+
+enum LibraryEditingError: LocalizedError {
+    case permission, changed, notEditable, livePhotoUnsupported, invalidInput, encoding
+
+    var errorDescription: String? {
+        switch self {
+        case .permission: return L10n.t("photoLibrary.edit.permission", "Photo library editing permission is required.")
+        case .changed: return L10n.t("photoLibrary.edit.changed", "The photo changed or is no longer available. Open it again to edit.")
+        case .notEditable: return L10n.t("photoLibrary.edit.notEditable", "This photo does not support still-image editing.")
+        case .livePhotoUnsupported: return L10n.t("photoLibrary.edit.livePhotoUnsupported", "Editing Live Photos with motion is unsupported.")
+        case .invalidInput: return L10n.t("photoLibrary.edit.invalidInput", "The full-size edit input is unavailable.")
+        case .encoding: return L10n.t("photoLibrary.edit.encoding", "The edited photo could not be rendered.")
+        }
+    }
+}
+
+protocol LibraryEditingAccess: Sendable {
+    var status: PHAuthorizationStatus { get }
+    func fetch(_ id: String) -> PHAsset?
+    func hasPairedVideo(_ asset: PHAsset) -> Bool
+    func makeOutput(for input: PHContentEditingInput) -> PHContentEditingOutput
+    func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws
+}
+
+private struct SystemEditingAccess: LibraryEditingAccess {
+    var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+
+    func fetch(_ id: String) -> PHAsset? {
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = false
+        options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
+        return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: options).firstObject
+    }
+
+    func hasPairedVideo(_ asset: PHAsset) -> Bool {
+        // A prior still-only adjustment can hide the Live Photo playback style.
+        PHAssetResource.assetResources(for: asset).contains {
+            [.pairedVideo, .fullSizePairedVideo, .adjustmentBasePairedVideo].contains($0.type)
+        }
+    }
+
+    func makeOutput(for input: PHContentEditingInput) -> PHContentEditingOutput {
+        PHContentEditingOutput(contentEditingInput: input)
+    }
+
+    func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws {
+        var validationError: Error?
+        try PHPhotoLibrary.shared().performChangesAndWait {
+            do {
+                let current = try asset()
+                PHAssetChangeRequest(for: current).contentEditingOutput = output
+            } catch {
+                validationError = error
+            }
+        }
+        if let validationError { throw validationError }
+    }
+}
+
+private extension LibraryEditingAccess {
+    func editableAsset(_ item: LibraryImageItem) throws -> PHAsset {
+        let permission = status
+        guard permission == .authorized || permission == .limited else { throw LibraryEditingError.permission }
+        guard let asset = fetch(item.id), asset.localIdentifier == item.id, !asset.isHidden,
+              asset.modificationDate == item.modificationDate,
+              CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize
+        else { throw LibraryEditingError.changed }
+        if asset.mediaSubtypes.contains(.photoLive) || asset.playbackStyle == .livePhoto || hasPairedVideo(asset) {
+            throw LibraryEditingError.livePhotoUnsupported
+        }
+        guard asset.mediaType == .image, asset.playbackStyle == .image, asset.canPerform(.content)
+        else { throw LibraryEditingError.notEditable }
+        return asset
+    }
+}
+
+private enum EditRaster {
+    static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func read(_ input: PHContentEditingInput) throws -> CGImage {
+        guard !input.mediaSubtypes.contains(.photoLive), input.playbackStyle != .livePhoto, input.livePhoto == nil
+        else { throw LibraryEditingError.livePhotoUnsupported }
+        guard input.mediaType == .image, input.playbackStyle == .image, let url = input.fullSizeImageURL,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw LibraryEditingError.invalidInput }
+
+        let primary = CGImageSourceGetPrimaryImageIndex(source)
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, primary, nil) as? [CFString: Any]
+        let exif = input.fullSizeImageOrientation == 0
+            ? properties?[kCGImagePropertyOrientation] as? UInt32 ?? 1
+            : UInt32(bitPattern: input.fullSizeImageOrientation)
+        guard let orientation = CGImagePropertyOrientation(rawValue: exif) else { throw LibraryEditingError.invalidInput }
+
+        let image: CIImage
+        let color: CGColorSpace
+        let format: CIFormat
+        if let uti = CGImageSourceGetType(source), UTType(uti as String)?.conforms(to: .rawImage) == true {
+            // Decode the sensor data at native resolution. ImageIO may return an embedded JPEG.
+            guard let raw = CIRAWFilter(imageURL: url) else { throw LibraryEditingError.invalidInput }
+            raw.orientation = .up
+            guard let pixels = raw.outputImage else { throw LibraryEditingError.invalidInput }
+            image = pixels
+            color = CGColorSpace(name: CGColorSpace.displayP3)!
+            format = .RGBA16
+        } else {
+            let options = [kCGImageSourceShouldAllowFloat: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            guard let pixels = CGImageSourceCreateImageAtIndex(source, primary, options) else { throw LibraryEditingError.invalidInput }
+            if orientation == .up { return pixels }
+            image = CIImage(cgImage: pixels)
+            color = pixels.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            format = pixels.bitsPerComponent > 8 ? .RGBAh : .RGBA8
+        }
+        let upright = image.oriented(orientation)
+        guard let result = context.createCGImage(upright, from: upright.extent, format: format, colorSpace: color)
+        else { throw LibraryEditingError.invalidInput }
+        return result
+    }
+
+    static func write(_ image: CGImage, to output: PHContentEditingOutput) throws {
+        let type: UTType
+        if #available(macOS 14, *) {
+            type = output.defaultRenderedContentType ?? .jpeg
+        } else {
+            type = .jpeg
+        }
+        guard let destination = CGImageDestinationCreateWithURL(output.renderedContentURL as CFURL,
+                type.identifier as CFString, 1, nil) else { throw LibraryEditingError.encoding }
+        let options: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 1.0]
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw LibraryEditingError.encoding }
+        output.adjustmentData = PHAdjustmentData(formatIdentifier: "io.github.kains2866.epicz.render",
+                                                 formatVersion: "1", data: Data("baked-render".utf8))
+    }
+}
+
+@MainActor
+private final class PendingEdit {
+    var cancelRequest: (() -> Void)?
+    private var completion: ((Result<LibraryEditingInput, Error>) -> Void)?
+    var active: Bool { completion != nil }
+
+    init(_ completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) { self.completion = completion }
+
+    func finish(_ result: Result<LibraryEditingInput, Error>) {
+        let callback = completion
+        completion = nil
+        cancelRequest = nil
+        callback?(result)
+    }
+
+    func receive(_ input: PHContentEditingInput?, info: [AnyHashable: Any],
+                 item: LibraryImageItem, access: LibraryEditingAccess) {
+        guard active else { return }
+        cancelRequest = nil
+        if info[PHContentEditingInputCancelledKey] as? Bool == true {
+            finish(.failure(CancellationError()))
+            return
+        }
+        if let error = info[PHContentEditingInputErrorKey] as? Error {
+            finish(.failure(error))
+            return
+        }
+        guard let input else { finish(.failure(LibraryEditingError.invalidInput)); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result {
+                let image = try EditRaster.read(input)
+                _ = try access.editableAsset(item)
+                return LibraryEditingInput(image: image, item: item, input: input)
+            }
+            DispatchQueue.main.async { self.finish(result) }
+        }
+    }
+
+    func cancel() {
+        let cancel = cancelRequest
+        finish(.failure(CancellationError()))
+        cancel?()
+    }
+}
+
+final class SystemPhotoLibraryEditing: LibraryEditingProviding {
+    @MainActor private static var activeSaves = 0
+    @MainActor static var hasActiveSave: Bool { activeSaves > 0 }
+
+    private let access: LibraryEditingAccess
+    // Serialize this app's saves through transaction completion, including saves from different windows.
+    private static let saves = DispatchQueue(label: "epicz.library-edit.save", qos: .userInitiated)
+
+    convenience init() { self.init(access: SystemEditingAccess()) }
+    init(access: LibraryEditingAccess) { self.access = access }
+
+    func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
+                 completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void {
+        let pending = PendingEdit(completion)
+        Task { [access] in
+            guard pending.active else { return }
+            do {
+                let asset = try await Task.detached(priority: .userInitiated) { try access.editableAsset(item) }.value
+                guard pending.active else { return }
+                let options = PHContentEditingInputRequestOptions()
+                options.isNetworkAccessAllowed = true
+                options.canHandleAdjustmentData = { @Sendable _ in false } // Request the current baked version, including our own edits.
+                options.progressHandler = { @Sendable value, _ in
+                    DispatchQueue.main.async { if pending.active { progress(value) } }
+                }
+                let id = asset.requestContentEditingInput(with: options) { @Sendable input, info in
+                    DispatchQueue.main.async {
+                        pending.receive(input, info: info, item: item, access: access)
+                    }
+                }
+                pending.cancelRequest = { asset.cancelContentEditingInputRequest(id) }
+            } catch {
+                pending.finish(.failure(error))
+            }
+        }
+        return { @Sendable in
+            if Thread.isMainThread { MainActor.assumeIsolated { pending.cancel() } }
+            else { DispatchQueue.main.async { pending.cancel() } }
+        }
+    }
+
+    func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let source = input.source else { completion(.failure(LibraryEditingError.invalidInput)); return }
+        Self.activeSaves += 1
+        Self.saves.async { [access] in
+            let result = Result {
+                _ = try access.editableAsset(source.item)
+                let output = access.makeOutput(for: source.input)
+                try EditRaster.write(image, to: output)
+                try access.commit(output) { try access.editableAsset(source.item) }
+            }
+            DispatchQueue.main.async {
+                Self.activeSaves -= 1
+                completion(result)
+            }
+        }
+    }
+}
