@@ -16,7 +16,7 @@ enum SystemPhotoLibrarySelfTest {
         other.setContentSize(photos.view.bounds.size)
         root.layoutSubtreeIfNeeded()
         photos.view.layoutSubtreeIfNeeded()
-        let folderHUDs = root.subviews.compactMap { $0 as? NSVisualEffectView }
+        let folderHUDs = descendants(root).compactMap { $0 as? NSVisualEffectView }
         let tools = [photos.tools.search, photos.tools.pickFilter, photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
         func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
         guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
@@ -55,10 +55,14 @@ enum SystemPhotoLibrarySelfTest {
                   "Photos slideshow and name-sort progress stay outside the shared six-button HUD")
             let starMenu = photos.buildPickFilterMenu()
             let commands = starMenu.items + starMenu.items.flatMap { $0.submenu?.items ?? [] }
-            check([#selector(photos.togglePickMenu(_:)), #selector(photos.setLibraryRatingMenu(_:)),
-                   #selector(photos.toggleFavoriteMenu(_:)), #selector(photos.setPickFilter(_:))].allSatisfy { action in
+            check([#selector(photos.setLibraryRatingMenu(_:)), #selector(photos.toggleFavoriteMenu(_:)),
+                   #selector(photos.setPickFilter(_:))].allSatisfy { action in
                       commands.contains { $0.action == action && $0.target === photos }
-                  } && starMenu.autoenablesItems, "the star exposes selection-bound pick, rating, favorite and filter commands")
+                  } && starMenu.autoenablesItems, "the star exposes selection-bound native rating, favorite and filter commands")
+            for key in ["lib.pick.mark", "menu.tags"] {
+                check(commands.contains { $0.identifier?.rawValue == key && $0.action == nil && !$0.isEnabled },
+                      "Photos shows the unsupported \(key) command disabled")
+            }
         } else { check(false, "Photos mounts the shared six-button HUD") }
         if let hud = photos.titleMetadata.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
            let background = hud.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) {
@@ -84,7 +88,7 @@ enum SystemPhotoLibrarySelfTest {
             check(type(of: hud) == type(of: chip) && hud.material == chip.material && hud.layer?.cornerRadius == 7 && frame.height == 22
                   && text.minX == 8 && hud.bounds.maxX - text.maxX == 8
                   && photos.filename.font == label.font && photos.filename.lineBreakMode == label.lineBreakMode
-                  && abs(frame.midY - chip.frame.midY) <= 1,
+                  && abs(frame.midY - chip.convert(chip.bounds, to: root).midY) <= 1,
                   "filename HUDs share material, padding, font and centerline (Photos \(frame), text \(text), folder \(chip.frame))")
         } else { check(false, "Photos mounts the folder's filename HUD") }
     }
