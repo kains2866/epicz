@@ -25,6 +25,18 @@ enum SystemPhotoLibrarySelfTest {
               let label = chip.subviews.compactMap({ $0 as? NSTextField }).first else {
             check(false, "folder reference HUDs exist in its native window"); return
         }
+        if let folderInfo = descendants(original).compactMap({ $0 as? NSButton }).first(where: { $0.action == #selector(folder.toggleInfoPanel(_:)) }) {
+            let saved = Shortcuts.combo(for: .info)
+            defer { Shortcuts.set(saved, for: .info) }
+            let title = L10n.t("menu.info", "照片信息")
+            for binding in [KeyCombo(keyCode: 40, mods: [.option], chars: "k"), nil] {
+                Shortcuts.set(binding, for: .info)
+                for button in [folderInfo, photos.tools.info] {
+                    check(button.accessibilityLabel() == title, "Info accessibility label contains only the localized command name")
+                    check(button.toolTip == Shortcuts.tooltip(title, .info), "Info tooltip follows a rebound or cleared shortcut in each viewer")
+                }
+            }
+        } else { check(false, "folder Info button is available for shortcut updates") }
         let corner = descendants(photos.view).compactMap { $0 as? NSVisualEffectView }.first { hud in
             tools.allSatisfy { $0.isDescendant(of: hud) }
         }

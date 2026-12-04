@@ -46,9 +46,9 @@ extension SystemPhotoLibraryViewController {
         let position = ViewerTitleLayout.leadingPosition(in: view)
         albumLeading.constant = position.inset
         titleCenter.constant = position.centerY
-        let textWidth = filename.isHidden ? 0 : filename.intrinsicContentSize.width
-        filenameWidth.constant = min(max(0, titleMiddleWidth), textWidth + 2 * ViewerFilenameHUD.padding,
-                                     searchIsMounted ? 100 : 260)
+        filenameLeading.constant = filenameHUD.isHidden ? 0 : 8
+        filenameWidth.constant = filenameHUD.isHidden ? 0 : min(max(0, titleMiddleWidth),
+            filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding, searchIsMounted ? 100 : 260)
     }
 
     /// Available space between the album and count after reserving the trailing icon cluster and gaps.
@@ -56,7 +56,7 @@ extension SystemPhotoLibraryViewController {
         let albumWidth = min(albums.intrinsicContentSize.width, 160)
         let countWidth = max(searchPositionMinimumWidth, position.intrinsicContentSize.width)
         return view.bounds.width - albumLeading.constant - albumWidth - countWidth - tools.fittingSize.width
-            - ViewerTitleLayout.trailingInset - 3 * 8
+            - ViewerTitleLayout.trailingInset - filenameLeading.constant - 2 * 8
     }
 
     func updateLayout() {

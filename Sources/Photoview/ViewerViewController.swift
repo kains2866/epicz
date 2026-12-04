@@ -821,7 +821,6 @@ final class ViewerViewController: NSViewController {
 
     private func buildTopCorners() {
         cornerBar.isHidden = true
-        if let tip = cornerBar.info.toolTip { shortcutTips.append((cornerBar.info, tip, .info)) }
         #if FLIPIC_PRO
         let filmTip = L10n.t("film.title", "胶片滤镜")
         let filmButton = cornerBar.insertFilmControl(target: self, tip: Shortcuts.tooltip(filmTip, .filmPanel),
@@ -6098,7 +6097,7 @@ final class ViewerViewController: NSViewController {
                   edit?.keyEquivalentModifierMask == [.command, .option] ? 1 : 0)
             NSLog("SET 7-owner of R=%@ reserved cmdW=%d", Shortcuts.owner(of: KeyCombo(keyCode: 15, chars: "r"))?.rawValue ?? "-",
                   Shortcuts.isReserved(KeyCombo(keyCode: 13, mods: .command, chars: "w")) ? 1 : 0)
-            NSLog("SET 8-info tooltip=%@", shortcutTips.first { $0.action == .info }?.button.toolTip ?? "-")
+            NSLog("SET 8-info tooltip=%@", cornerBar.info.toolTip ?? "-")
             settings.show(.general)
         }
         at(0.8) { shot(settings.window, "general") }
