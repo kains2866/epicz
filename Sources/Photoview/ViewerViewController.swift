@@ -6292,7 +6292,7 @@ final class ViewerViewController: NSViewController {
         func name(_ i: Int) -> String { folder.items.indices.contains(i) ? folder.items[i].url.lastPathComponent : "-" }
         func sel() -> String { cv.selectionIndexPaths.map(\.item).sorted().map { "\($0)" }.joined(separator: ",") }
         func click(_ i: Int, _ mods: NSEvent.ModifierFlags = []) {
-            cv.scrollToItems(at: [IndexPath(item: i, section: 0)], scrollPosition: .centeredHorizontally)
+            filmstrip.scrollTo(index: i)
             let r = cv.frameForItem(at: i)
             let p = cv.convert(NSPoint(x: r.midX, y: r.midY), to: nil)
             func ev(_ type: NSEvent.EventType, _ at: NSPoint) -> NSEvent? {
