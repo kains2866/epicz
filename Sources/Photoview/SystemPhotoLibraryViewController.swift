@@ -72,10 +72,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let titleBar = LibraryTitleBar()
     lazy var titleBarWidth = titleBar.widthAnchor.constraint(equalToConstant: 850)
     let albums = NSPopUpButton()
-    let filename = NSTextField(labelWithString: "")
+    let filenameHUD = ViewerFilenameHUD()
+    var filename: NSTextField { filenameHUD.label }
     lazy var albumLeading = albums.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 78)
     lazy var titleCenter = albums.centerYAnchor.constraint(equalTo: titleBar.topAnchor, constant: 16)
-    lazy var filenameWidth = filename.widthAnchor.constraint(equalToConstant: 0)
+    lazy var filenameWidth = filenameHUD.widthAnchor.constraint(equalToConstant: 0)
     private var filenameGeneration = 0
     private var filenameLookup: Int?
     let position = NSTextField(labelWithString: "")
@@ -186,6 +187,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func setFilename(_ name: String?) {
         filename.stringValue = name ?? ""
         filename.isHidden = filename.stringValue.isEmpty
+        filenameHUD.isHidden = filename.isHidden
         filename.toolTip = filename.isHidden ? nil : name
         view.needsLayout = true
     }
@@ -262,18 +264,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         albums.cell?.lineBreakMode = .byTruncatingTail
         albums.controlSize = .small
         filename.identifier = NSUserInterfaceItemIdentifier("library.filename")
-        filename.font = .systemFont(ofSize: 12, weight: .medium)
-        filename.lineBreakMode = .byTruncatingMiddle
-        filename.cell?.truncatesLastVisibleLine = true
         filename.isHidden = true
-        filename.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        filenameHUD.isHidden = true
         nameSortProgress.identifier = NSUserInterfaceItemIdentifier("photoLibrary.nameSortProgress")
         nameSortProgress.style = .spinning
         nameSortProgress.controlSize = .small
         nameSortProgress.isIndeterminate = true
         nameSortProgress.isHidden = true
         nameSortProgress.setAccessibilityLabel(SortKey.name.title + " · " + L10n.t("photoLibrary.loading", "正在载入…"))
-        tools.insertArrangedSubview(nameSortProgress, at: 0)
+        tools.auxiliary.insertArrangedSubview(nameSortProgress, at: 0)
         position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         position.textColor = .secondaryLabelColor
         canvas.wantsLayer = true
@@ -300,7 +299,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             toggleVideoPlayback(video.bar)
         }
         video.bar.focusFallback = canvas
-        for child in [albums, filename, position, tools] as [NSView] {
+        for child in [albums, filenameHUD, position, tools] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleBar.addSubview(child)
         }
@@ -322,14 +321,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             titleBar.bottomAnchor.constraint(equalTo: tools.bottomAnchor, constant: 3),
             albumLeading, titleCenter,
             albums.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
-            filename.leadingAnchor.constraint(equalTo: albums.trailingAnchor, constant: 8),
-            filename.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            filename.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
+            filenameHUD.leadingAnchor.constraint(equalTo: albums.trailingAnchor, constant: 8),
+            filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
+            filenameHUD.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
             filenameWidth,
             position.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             position.trailingAnchor.constraint(equalTo: tools.leadingAnchor, constant: -8),
-            tools.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -8),
-            tools.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             toolbarBottom,
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -347,7 +344,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             centeredNotice,
             notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
             notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
-        ])
+        ] + ViewerTitleLayout.cornerConstraints(for: tools, in: titleBar))
         updateToolButtons()
         populateMenu([])
         show(.loading)
@@ -2263,14 +2260,10 @@ extension SystemPhotoLibraryViewController {
         tools.sort.toolTip = sortDescription
         tools.sort.setAccessibilityLabel(sortDescription)
         tools.info.isEnabled = available && canShowDetails
-        tools.info.state = showsInfo ? .on : .off
-        tools.info.contentTintColor = showsInfo ? .controlAccentColor : nil
+        tools.corner.showInfo(showsInfo)
         tools.share.isEnabled = canStartBatch(nil)
         tools.pin.isEnabled = available && view.window != nil
-        let pinned = view.window?.level == .floating
-        tools.pin.state = pinned ? .on : .off
-        tools.pin.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: nil)
-        tools.pin.contentTintColor = pinned ? .controlAccentColor : nil
+        tools.corner.showPinned(view.window?.level == .floating)
     }
 
     private func sortKey(tag: Int) -> LibrarySortKey? {

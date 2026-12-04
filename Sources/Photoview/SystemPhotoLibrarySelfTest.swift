@@ -5,6 +5,64 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
+    private static func checkTitleChrome(_ photos: SystemPhotoLibraryViewController, window: NSWindow,
+                                         check: (Bool, String) -> Void) {
+        let folder = ViewerViewController()
+        let root = folder.view
+        let other = NSWindow(contentRect: photos.view.bounds, styleMask: window.styleMask, backing: .buffered, defer: false)
+        other.titlebarAppearsTransparent = true
+        other.contentViewController = folder
+        defer { other.orderOut(nil) }
+        other.setContentSize(photos.view.bounds.size)
+        root.layoutSubtreeIfNeeded()
+        photos.view.layoutSubtreeIfNeeded()
+        let folderHUDs = root.subviews.compactMap { $0 as? NSVisualEffectView }
+        let tools = [photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
+        func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
+        guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
+            ($0 as? NSButton)?.action == #selector(folder.showSortMenu(_:))
+        } }), let chip = folderHUDs.first(where: { $0.subviews.contains { ($0 as? NSTextField)?.lineBreakMode == .byTruncatingMiddle } }),
+              let label = chip.subviews.compactMap({ $0 as? NSTextField }).first else {
+            check(false, "folder reference HUDs exist in its native window"); return
+        }
+        let corner = descendants(photos.view).compactMap { $0 as? NSVisualEffectView }.first { hud in
+            tools.allSatisfy { $0.isDescendant(of: hud) }
+        }
+        if let corner {
+            let frame = corner.convert(corner.bounds, to: photos.view)
+            let rtl = root.userInterfaceLayoutDirection == .rightToLeft
+            let edge = rtl ? frame.minX : photos.view.bounds.maxX - frame.maxX
+            let folderEdge = rtl ? original.frame.minX : root.bounds.maxX - original.frame.maxX
+            check(type(of: corner) == type(of: original) && edge == folderEdge && edge == 10
+                  && frame.maxY == original.frame.maxY && root.bounds.maxY - frame.maxY == 6
+                  && frame.size == NSSize(width: 142, height: 34) && corner.layer?.cornerRadius == 10,
+                  "both viewers mount the same corner HUD at the folder position")
+            check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
+                  "shared controls use the folder hit areas and inactive tint")
+            check([photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { !$0.isDescendant(of: corner) }
+                  && !descendants(corner).contains { $0 is NSProgressIndicator },
+                  "Photos-specific controls live outside the four-button HUD")
+        } else { check(false, "Photos mounts the folder's four-button HUD") }
+        for button in [photos.tools.info, photos.tools.pin] {
+            let inactive = button.image?.tiffRepresentation
+            button.performClick(nil)
+            check(button.state == .on && button.contentTintColor == .controlAccentColor && button.image?.tiffRepresentation != inactive,
+                  "activating \(button.identifier!.rawValue) fills and accents its symbol")
+            button.performClick(nil)
+            check(button.state == .off && button.contentTintColor == .labelColor && button.image?.tiffRepresentation == inactive,
+                  "deactivating \(button.identifier!.rawValue) restores its outline and label tint")
+        }
+        if let hud = photos.filename.superview as? NSVisualEffectView {
+            let text = photos.filename.alignmentRect(forFrame: photos.filename.frame)
+            let frame = hud.convert(hud.bounds, to: photos.view)
+            check(type(of: hud) == type(of: chip) && hud.material == chip.material && hud.layer?.cornerRadius == 7 && frame.height == 22
+                  && text.minX == 8 && hud.bounds.maxX - text.maxX == 8
+                  && photos.filename.font == label.font && photos.filename.lineBreakMode == label.lineBreakMode
+                  && abs(frame.midY - chip.frame.midY) <= 1,
+                  "filename HUDs share material, padding, font and centerline (Photos \(frame), text \(text), folder \(chip.frame))")
+        } else { check(false, "Photos mounts the folder's filename HUD") }
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -76,6 +134,7 @@ enum SystemPhotoLibrarySelfTest {
         source.filenameRequests.last?.1(name)
         check(filename?.stringValue == name && filename?.toolTip == name && filename?.lineBreakMode == .byTruncatingMiddle,
               "the current filename has a full tooltip and truncates in the middle")
+        checkTitleChrome(viewer, window: window, check: check)
         preferences.set(false, forKey: "showFileName")
         SettingsWindowController.notify("fileName")
         check(filename?.isHiddenOrHasHiddenAncestor == true, "changing Show Filename hides the title immediately")
