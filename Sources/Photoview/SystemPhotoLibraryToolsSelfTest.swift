@@ -1,9 +1,49 @@
 #if DEBUG
 import AppKit
+import ImageIO
 import os
+import UniformTypeIdentifiers
 
 @MainActor
 enum SystemPhotoLibraryToolsSelfTest {
+    static func runHostedTranslationCancellation() async -> Int32 {
+        #if canImport(Translation)
+        if #available(macOS 15, *) {
+            // A detached host cannot supply a system session. Cancellation must still release it immediately.
+            let anchor = NSView()
+            let host = TranslationHost.host(in: anchor)
+            var cancelled: Set<Int> = []
+            func start(_ index: Int) -> Task<Void, Never> {
+                Task { @MainActor in
+                    do {
+                        let _: Void = try await host.run(source: .init(identifier: "fr"), target: .init(identifier: "en")) { _ in }
+                    } catch is CancellationError { cancelled.insert(index) }
+                    catch { }
+                }
+            }
+            let active = start(1)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            let queued = start(2)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            queued.cancel()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let queuedReleased = cancelled == [2]
+            active.cancel()
+            let next = start(3)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            next.cancel()
+            let deadline = Date(timeIntervalSinceNow: 1)
+            while cancelled.count < 3 && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            let passed = queuedReleased && cancelled == [1, 2, 3]
+            NSLog("LIBRARYTRANSLATIONHOSTTEST %@", passed ? "passed" : "FAIL: canceled work blocked the host")
+            return passed ? 0 : 1
+        }
+        #endif
+        return 0
+    }
+
     private struct SortedAssets: LibraryAssets {
         let ids: [String]
         var revision: Date? = nil
@@ -27,6 +67,14 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
         var cancelledInfo: Set<Int> = []
         var cancelledShares: Set<Int> = []
+        var focus: [(item: LibraryImageItem, finish: (LibraryFocusFile?) -> Void)] = []
+        var cancelledFocus: Set<Int> = []
+
+        func prepareFocusFile(item: LibraryImageItem, completion: @escaping (LibraryFocusFile?) -> Void) -> () -> Void {
+            let index = focus.count
+            focus.append((item, completion))
+            return { self.cancelledFocus.insert(index) }
+        }
 
         func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void {
             let index = info.count
@@ -439,6 +487,8 @@ enum SystemPhotoLibraryToolsSelfTest {
         sort(SortKey.name.rawValue)
         check(source.loads.last?.sort == LibrarySortOrder(key: .name), "name sort passed to the source")
         let oldSort = source.loads.last
+        sort(SortKey.modified.rawValue)
+        check(source.loads.last?.sort == LibrarySortOrder(key: .modificationDate), "modification date sort passed to the source")
         sort(SortKey.captureDate.rawValue)
         check(source.loads.last?.sort == LibrarySortOrder(key: .captureDate), "capture date sort passed to the source")
         let shifted = SortedAssets(ids: ["2", "3", "4", "0", "1"])
@@ -503,18 +553,273 @@ enum SystemPhotoLibraryToolsSelfTest {
                                 captureDate: nil, modificationDate: nil)
         }
         func text() -> String {
-            control(NSTextField.self, "photoLibrary.details", in: root)?.stringValue ?? ""
+            control(InfoPanelView.self, "photoLibrary.details", in: root)?.debugText ?? ""
         }
-        current.finish(info("Current-fixture.png"))
+        let previousMapProvider = LocationMap.provider
+        let previousMapAuto = LocationMap.autoShow
+        let previousMapSession = LocationMap.sessionAuto
+        let previousAutoTranslate = CaptionTranslation.autoTranslate
+        CaptionTranslation.autoTranslate = true
+        LocationMap.autoShow = false
+        // Opening a map in a folder must not opt Photos assets into automatic network use.
+        LocationMap.sessionAuto = true
+        var mapRequests: [(LocationMap.Request, (NSImage?) -> Void)] = []
+        var mapCancellations = 0
+        LocationMap.provider = { request, finish in
+            mapRequests.append((request, finish))
+            return { mapCancellations += 1 }
+        }
+        defer {
+            CaptionTranslation.autoTranslate = previousAutoTranslate
+            LocationMap.provider = previousMapProvider
+            LocationMap.sessionAuto = previousMapSession
+            LocationMap.autoShow = previousMapAuto
+        }
+        func descendants(in view: NSView) -> [NSView] {
+            guard !view.isHidden else { return [] }
+            return [view] + view.subviews.flatMap { descendants(in: $0) }
+        }
+        func visibleMap() -> LocationMapView? {
+            descendants(in: root).compactMap { $0 as? LocationMapView }.first
+        }
+        func visibleButton(_ title: String) -> NSButton? {
+            descendants(in: root).compactMap { $0 as? NSButton }.first { $0.title == title }
+        }
+        var readiness: [(CaptionTranslation.Readiness) -> Void] = []
+        var translationRequests: [(installed: Bool, finish: (CaptionTranslation.Outcome) -> Void)] = []
+        var translationCancellations = 0
+        if let panel = control(InfoPanelView.self, "photoLibrary.details", in: root) {
+            panel.captionReadiness = { _, _, finish in readiness.append(finish) }
+            panel.requestCaptionTranslation = { _, _, installed, _, _, finish in
+                translationRequests.append((installed, finish))
+                return { translationCancellations += 1 }
+            }
+        }
+        let translateTitle = L10n.t("info.translate", "翻译")
+        func clickTranslate() { visibleButton(translateTitle)?.performClick(nil) }
+        check(visibleMap() == nil && mapRequests.isEmpty, "pending details do not add or request a map")
+        var located = info("Current-fixture.png")
+        located.location = (27.3471, -82.4975)
+        let frenchTarget = CaptionTranslation.sameLanguage("fr", CaptionTranslation.targetLanguage)
+        let captionSentence = frenchTarget ? "The harbor wakes just before the sun rises. " : "Le port se réveille au lever du soleil. "
+        located.caption = String(repeating: captionSentence, count: 18)
+        current.finish(located)
         obsolete?.finish(info("Obsolete-fixture.png"))
+        check(visibleMap()?.state == .placeholder && mapRequests.isEmpty,
+              "a located photo shows the folder map placeholder without starting a request")
+        source.mainRequest?.finish(.cloud)
+        source.mainRequest?.progress(0.4)
+        let progressText = L10n.f("photoLibrary.downloading", "正在下载… %d%%", 40)
+        let previousAppearance = window.appearance
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: name)
+            root.layoutSubtreeIfNeeded()
+            if let panel = control(InfoPanelView.self, "photoLibrary.details", in: root),
+               let map = visibleMap(), let caption = panel.debugFirstText {
+                let frame = panel.convert(panel.bounds, to: root)
+                let overflow = panel.debugOverflow
+                let noticeFrame = descendants(in: root).compactMap { $0 as? NSTextField }
+                    .first { $0.stringValue == progressText }?.superview.map { $0.convert($0.bounds, to: root) }
+                check(noticeFrame.map { !frame.intersects($0) } == true,
+                      "the download notice leaves the \(name.rawValue) info panel unobstructed")
+                panel.debugScrollToBottom()
+                let scroll = descendants(in: panel).compactMap { $0 as? NSScrollView }.first
+                let mapFits = scroll.map { scroll in
+                    let clip = scroll.contentView
+                    return clip.bounds.contains(map.convert(map.bounds, to: clip))
+                } ?? false
+                check(root.bounds.width == 640 && root.bounds.contains(frame) && !frame.isEmpty
+                      && overflow.visible > 0 && overflow.content > overflow.visible
+                      && caption.bounds.width > 0 && caption.bounds.width <= panel.bounds.width
+                      && mapFits
+                      && map.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name,
+                      "at 640 points the caption and map fit a scrollable \(name.rawValue) panel")
+            } else { check(false, "missing caption or map in \(name.rawValue)") }
+        }
+        window.appearance = previousAppearance
+        if let show = visibleButton(L10n.t("info.map.show", "显示地图")) {
+            show.performClick(nil)
+        }
+        check(mapRequests.count == 1 && mapRequests.first?.0.latitude == located.location?.latitude,
+              "the Show Map button requests the selected photo’s coordinates")
+        if CaptionTranslation.isAvailable {
+            readiness.first?(.needsDownload)
+            check(visibleButton(translateTitle)?.toolTip != nil && translationRequests.isEmpty,
+                  "the Photos caption offers Translate with download disclosure and waits for a click")
+            clickTranslate()
+            check(translationRequests.count == 1 && translationRequests.first?.installed == false,
+                  "the manual Translate action allows a language download")
+        }
         check(text().contains("Current-fixture.png") && !text().contains("Obsolete-fixture.png") && !details.cancelledInfo.isEmpty,
               "late info cannot replace current metadata")
         viewer.navigateBackward(nil)
         let closing = details.info.last
-        press("menu.info")
-        closing?.finish(info("Closed-fixture.png"))
-        check(closing?.item.id == "3" && text().isEmpty, "late metadata cannot reopen dismissed info")
+        closing?.finish(info("No-location.png"))
+        mapRequests.first?.1(NSImage(size: NSSize(width: 16, height: 16)))
+        check(visibleMap() == nil && mapRequests.count <= 1 && mapCancellations == 1,
+              "a photo without coordinates removes the map and rejects the previous map result")
+        if CaptionTranslation.isAvailable {
+            translationRequests.first?.finish(.success(["Obsolete translation"]))
+            check(translationCancellations == 1 && !text().contains("Obsolete translation") && visibleButton(translateTitle) == nil,
+                  "navigation cancels manual translation and ignores its late result")
+        }
         viewer.navigateForward(nil)
+        CaptionTranslation.autoTranslate = false
+        if CaptionTranslation.isAvailable {
+            var next = located
+            next.location = nil
+            next.caption = captionSentence + "42"
+            details.info.last?.finish(next)
+            readiness.last?(.installed)
+            clickTranslate()
+            check(translationRequests.count == 2 && translationRequests.last?.installed == true,
+                  "manual translation of an installed language bypasses download")
+            translationRequests.last?.finish(.interrupted)
+            check(visibleButton(translateTitle) != nil, "a system-interrupted translation can be retried")
+            clickTranslate()
+            translationRequests.last?.finish(.success(["Current translation"]))
+            check(text().contains("Current translation") && text().contains(captionSentence.trimmingCharacters(in: .whitespaces)),
+                  "translation renders below the original caption")
+            visibleButton(L10n.t("info.hideTranslation", "隐藏译文"))?.performClick(nil)
+            check(!text().contains("Current translation") && visibleButton(translateTitle) != nil,
+                  "Hide Translation restores the original caption and Translate action")
+            viewer.navigateBackward(nil)
+            next.caption = captionSentence + "2026"
+            details.info.last?.finish(next)
+            readiness.last?(.needsDownload)
+            clickTranslate()
+        }
+        let detailCount = details.info.count
+        press("menu.info")
+        if CaptionTranslation.isAvailable {
+            translationRequests.last?.finish(.success(["Dismissed translation"]))
+            check(translationCancellations == 2 && translationRequests.count == 4 && text().isEmpty,
+                  "dismissing the panel cancels a running manual translation and ignores its late result")
+        }
+        viewer.navigateForward(nil)
+        press("menu.info")
+        let pendingDismissal = details.info.last
+        press("menu.info")
+        pendingDismissal?.finish(located)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: LocationMap.debounce + 0.05))
+        check(pendingDismissal?.item.id == "4" && text().isEmpty && visibleMap() == nil && mapRequests.count == 1,
+              "a first metadata callback after dismissal cannot reopen info or request a map")
+        viewer.navigateBackward(nil)
+        viewer.navigateForward(nil)
+        check(details.info.count == detailCount + 1 && mapRequests.count == 1,
+              "navigation with a hidden info panel makes no metadata or map requests")
+        press("menu.info")
+        let beforeDisappearing = details.info.count
+        source.changed?()
+        viewer.viewWillDisappear()
+        source.loads.last?.finish([], shifted)
+        check(details.info.count == beforeDisappearing && visibleMap() == nil,
+              "an in-flight library refresh cannot reopen or read details while the viewer disappears")
+        viewer.viewDidAppear()
+        check(details.info.count == beforeDisappearing + 1, "the reopened viewer refreshes details once")
+        details.info.last?.finish(info("Peek-details.png"))
+        source.mainRequest?.finish(.image(image, final: true))
+        let beforePeek = details.info.count
+        check(viewer.beginPeek() && text().isEmpty, "temporary preview hides the open details panel")
+        viewer.endPeek()
+        check(text().contains("Peek-details.png") && details.info.count == beforePeek,
+              "leaving temporary preview restores the current details without another request")
+        press("menu.info")
+
+        if CaptionTranslation.isAvailable {
+            CaptionTranslation.autoTranslate = true
+            press("menu.info")
+            var peekInfo = located
+            peekInfo.caption = captionSentence + "2759"
+            details.info.last?.finish(peekInfo)
+            let pendingReadiness = readiness.last
+            let beforeTranslation = translationRequests.count
+            let beforeReadiness = readiness.count
+            check(viewer.beginPeek(), "preview hides Info while translation readiness is pending")
+            pendingReadiness?(.installed)
+            check(translationRequests.count == beforeTranslation, "a hidden Photos Info panel cannot start automatic translation")
+            viewer.endPeek()
+            check(readiness.count == beforeReadiness + 1 && text().contains("2759"),
+                  "returning from preview restores translation eligibility for the visible caption")
+            press("menu.info")
+            CaptionTranslation.autoTranslate = false
+        }
+
+        do {
+            let requests = mapRequests.count
+            LocationMap.autoShow = true
+            press("menu.info")
+            var newLocation = located
+            newLocation.location = (51.1523, -73.8376)
+            details.info.last?.finish(newLocation)
+            check(visibleMap()?.state == .loading, "automatic Maps waits before sending the new coordinates")
+            LocationMap.autoShow = false
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: LocationMap.debounce + 0.05))
+            check(mapRequests.count == requests && visibleMap()?.state == .placeholder,
+                  "turning off automatic Maps cancels a queued Photos coordinate request")
+            press("menu.info")
+        }
+
+        let af = #selector(viewer.toggleAFPoint(_:))
+        let afCommand = viewer.canvas.menu?.items.first { LibraryContextTarget.command(af, in: $0) }
+        if let afCommand {
+            viewer.toggleHistogram(nil)
+            viewer.performLibraryContextCommand(afCommand)
+            let obsolete = details.focus.last
+            let token = details.focus.count - 1
+            source.changed?()
+            check(obsolete?.item.id == "4" && details.cancelledFocus.contains(token) && !viewer.validateMenuItem(afCommand),
+                  "Photos scope revalidation cancels the pending AF read and disables its retained command")
+            let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: fixture) }
+            func focusFile(in directory: URL) throws -> URL {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let file = directory.appendingPathComponent("synthetic.jpg")
+                guard let writer = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+                else { throw CocoaError(.fileWriteUnknown) }
+                let props = [kCGImagePropertyExifDictionary: [kCGImagePropertyExifSubjectArea: [6, 4, 4, 4]]] as CFDictionary
+                CGImageDestinationAddImage(writer, image, props)
+                guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
+                return file
+            }
+            do {
+                let stale = try focusFile(in: fixture.appendingPathComponent("stale", isDirectory: true))
+                obsolete?.finish(LibraryFocusFile(url: stale, orientation: .up))
+                check(!FileManager.default.fileExists(atPath: stale.path) && !viewer.canvas.debugAFVisible,
+                      "a staged AF result arriving while scope is unknown is discarded")
+                source.loads.last?.finish([], shifted)
+                let current = try focusFile(in: fixture.appendingPathComponent("current", isDirectory: true))
+                details.focus.last?.finish(LibraryFocusFile(url: current, orientation: .right))
+                let histogram = descendants(in: root).compactMap { $0 as? ViewerHistogramView }.first
+                let deadline = Date(timeIntervalSinceNow: 2)
+                while (!viewer.canvas.debugAFVisible || histogram?.histogram == nil) && Date() < deadline {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                }
+                let afBounds = viewer.canvas.debugAFBounds
+                let imageBounds = viewer.canvas.debugImageFrame
+                let appliesOrientation = abs(afBounds.midX - imageBounds.width * 0.75) < 1
+                    && abs(afBounds.midY - imageBounds.height * 0.25) < 1
+                check(details.focus.count == token + 2 && viewer.canvas.debugAFVisible && histogram?.histogram != nil && appliesOrientation,
+                      "a matching revision resumes oriented AF alongside the visible rendition histogram")
+                if let original = viewer.canvas.unfilteredDisplayImage, let tinted = image.copy() {
+                    let boxes = viewer.canvas.debugAFBounds
+                    viewer.canvas.setLUTPreview(tinted, for: original)
+                    check(details.focus.count == token + 2 && viewer.canvas.debugAFVisible && viewer.canvas.debugAFBounds == boxes,
+                          "a changed LUT keeps the same AF boxes without rereading photo data")
+                    viewer.canvas.setLUTPreview(nil, for: original)
+                } else { check(false, "missing canvas source for the LUT and AF regression") }
+                viewer.toggleAFPoint(nil)
+                viewer.toggleHistogram(nil)
+                let focusCount = details.focus.count
+                viewer.requestImage(network: false)
+                source.mainRequest?.finish(.image(image, final: false))
+                viewer.toggleAFPoint(nil)
+                check(details.focus.count == focusCount, "AF waits while Photos displays a degraded preview")
+                source.mainRequest?.finish(.image(image, final: true))
+                check(details.focus.count == focusCount + 1, "final rendition requests local focus data for the same asset")
+                viewer.toggleAFPoint(nil)
+            } catch { check(false, "stage synthetic AF source: \(error)") }
+        } else { check(false, "missing revision-scoped AF command") }
 
         var presentations: [URL] = []
         var finishPresentation: (() -> Void)?
@@ -551,7 +856,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(!viewer.validateMenuItem(shareMenu), "unsaved draft disables Share")
             _ = NSApp.sendAction(shareAction, to: viewer, from: shareMenu)
             check(details.shares.count == beforeSave, "direct share action cannot export an unsaved draft")
-            press("exp.preset.saveName")
+            press("photoLibrary.edit.save")
             guard let saved = editor.finishSave else { check(false, "edit must reach explicit save"); return failures }
             saved(.success(()))
             let version = Date(timeIntervalSinceReferenceDate: 3000)
@@ -599,6 +904,10 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(sheet.panel.directoryURL?.standardizedFileURL != parent.standardizedFileURL && sheet.accessory.options.options.maxLongEdge != nil,
                   "resize opens a destination separate from the staged rendition with resize enabled")
             NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            do {
+                try sheet.accessory.panel(sheet.panel, validate: output)
+                check(false, "a pending scope refresh cannot confirm a saved-rendition export")
+            } catch { check(true, "a pending scope refresh blocks saved-rendition confirmation") }
             source.loads.last?.finish([], SortedAssets(ids: shifted.ids, revision: version))
             check(viewer.photoExport?.sheet === sheet, "reactivation preserves the sheet for the same revision")
             let library = scratch.appendingPathComponent("Synthetic.photoslibrary")

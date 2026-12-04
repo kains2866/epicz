@@ -12,15 +12,18 @@ protocol LibraryEditingProviding {
 
 struct LibraryEditingInput {
     let image: CGImage
+    let metadataURL: URL?
     fileprivate let source: (item: LibraryImageItem, input: PHContentEditingInput)?
 
-    init(image: CGImage) {
+    init(image: CGImage, metadataURL: URL? = nil) {
         self.image = image
+        self.metadataURL = metadataURL
         source = nil
     }
 
     fileprivate init(image: CGImage, item: LibraryImageItem, input: PHContentEditingInput) {
         self.image = image
+        metadataURL = input.fullSizeImageURL
         source = (item, input)
     }
 }

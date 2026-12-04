@@ -64,8 +64,9 @@ enum SystemPhotoLibraryVideoSelfTest {
         let suite = "epicz.library.media-test.\(UUID())"
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
         defer { preferences.removePersistentDomain(forName: suite) }
+        let details = SystemPhotoLibraryToolsSelfTest.Details()
         let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
-                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
+                                                      details: details, preferences: preferences)
         let host = ViewerWindowController()
         let other = ViewerWindowController()
         guard let window = host.window, let folderWindow = other.window else { return 1 }
@@ -130,6 +131,12 @@ enum SystemPhotoLibraryVideoSelfTest {
               !viewer.validateMenuItem(originals) && !viewer.validateMenuItem(zoom) && button("menu.edit")?.isEnabled == false,
               "a video disables Live Photo controls and still-only edit, pair, share, original export and zoom")
         check(viewer.validateMenuItem(info), "a video supports basic information")
+        viewer.toggleInfoPanel(nil)
+        check(details.info.last?.item == clip, "opening video Info requests the displayed video revision")
+        details.info.last?.finish(LibraryPhotoDetails(filename: "fixture.mp4", pixelSize: size, captureDate: nil, modificationDate: nil))
+        check(find(InfoPanelView.self, in: root) != nil && shows(L10n.t("ui.videoInfoTitle", "视频信息")) &&
+              shows("fixture.mp4") && shows(Video.timeText(8)), "video Info keeps the filename, duration and video title")
+        viewer.toggleInfoPanel(nil)
         check(source.videoRequests.isEmpty && latestPoster().map { !$0.network && $0.size.width < 2000 } == true,
               "a selected video requests a bounded local poster and waits for Play")
         source.staleAssetIDs.insert(clip.id)

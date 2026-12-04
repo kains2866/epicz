@@ -942,6 +942,7 @@ Return  Переименовать текущее изображение
 "exif.dpi" = "Разрешение";
 "exif.redEye" = "Подавление красных глаз";
 "exif.fileName" = "Имя";
+"exif.originalSize" = "Размер исходного фото";
 "exif.fileSize" = "Размер";
 "exif.created" = "Создан";
 "exif.modified" = "Изменён";
@@ -1589,6 +1590,8 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.notEditable" = "Эту фотографию нельзя редактировать.";
 "photoLibrary.edit.livePhotoUnsupported" = "Здесь Live Photos доступны только для просмотра.";
 "photoLibrary.edit.invalidInput" = "Фотография в полном разрешении недоступна для редактирования.";
+"photoLibrary.edit.save" = "Сохранить в Фото";
+"photoLibrary.edit.exportDraft" = "Экспортировать копию черновика…";
 "photoLibrary.edit.encoding" = "Не удалось сохранить отредактированное изображение.";
 "photoLibrary.sortOrder" = "Порядок в приложении «Фото»";
 "photoLibrary.reverseOrder" = "Обратный порядок";

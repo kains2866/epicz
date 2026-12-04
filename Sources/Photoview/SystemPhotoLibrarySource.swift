@@ -13,7 +13,7 @@ enum LibraryPhotoPackage {
 
 enum LibraryPermission { case unknown, allowed, denied, restricted }
 struct LibraryAlbum { let id: String; let title: String }
-enum LibrarySortKey { case libraryOrder, captureDate, name }
+enum LibrarySortKey { case libraryOrder, captureDate, modificationDate, name }
 struct LibrarySortOrder: Equatable {
     var key: LibrarySortKey = .libraryOrder
     var reversed = false
@@ -447,9 +447,12 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 visit(nil, prefix: "")
                 guard !operation.isCancelled else { return }
                 if albumID == nil || selected != nil {
-                    let descriptors = sort.key == .captureDate ? [
-                        NSSortDescriptor(key: "creationDate", ascending: sort.reversed)
-                    ] : []
+                    let descriptors: [NSSortDescriptor]
+                    switch sort.key {
+                    case .captureDate: descriptors = [NSSortDescriptor(key: "creationDate", ascending: sort.reversed)]
+                    case .modificationDate: descriptors = [NSSortDescriptor(key: "modificationDate", ascending: sort.reversed)]
+                    default: descriptors = []
+                    }
                     result = access.assets(in: selected, sortDescriptors: descriptors)
                 }
             }

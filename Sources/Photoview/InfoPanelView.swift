@@ -45,6 +45,9 @@ final class InfoPanelView: NSVisualEffectView {
     private var captionExpanded = false
     /// 面板里现在排的是哪个文件的信息；nil 是空的
     private(set) var shownURL: URL?
+    private var showsLibraryInfo = false
+    private var hasInfo: Bool { shownURL != nil || showsLibraryInfo }
+    private var hasFileHistogram: Bool { shownURL != nil && !isVideo }
 
     /// 说明的翻译走到哪一步了。none = 不出现「翻译」按钮（系统不支持、认不出语言、已经是界面语言、这对语言翻不了）
     private enum TranslationPhase {
@@ -58,7 +61,13 @@ final class InfoPanelView: NSVisualEffectView {
     private var translationKey: CaptionTranslation.Key?
     private var translationSource: String?
     private var translationPhase = TranslationPhase.none
-    private var translationJob: CaptionTranslation.Job?
+    private var cancelTranslation: (() -> Void)?
+    var captionReadiness: (String, String, @escaping (CaptionTranslation.Readiness) -> Void) -> Void = CaptionTranslation.readiness
+    var requestCaptionTranslation: (CaptionTranslation.Key, String, Bool, TimeInterval, NSView,
+                                    @escaping (CaptionTranslation.Outcome) -> Void) -> (() -> Void) = { key, source, installed, delay, anchor, finish in
+        let job = CaptionTranslation.translate(key, from: source, installed: installed, delay: delay, anchor: anchor, completion: finish)
+        return { job.cancel() }
+    }
     /// 每换一段说明加一：晚回来的结果对不上号就丢掉，译文不会排到别的照片下面
     private var translationToken = 0
 
@@ -89,7 +98,7 @@ final class InfoPanelView: NSVisualEffectView {
     /// 未选中任何照片时显示的占位提示（工作台用；看图窗口保持 nil，连翻时不闪占位字）
     var emptyMessage: String? {
         didSet {
-            if shownURL == nil { rebuild() }
+            if !hasInfo { rebuild() }
         }
     }
     private var titleTop: NSLayoutConstraint?
@@ -217,7 +226,20 @@ final class InfoPanelView: NSVisualEffectView {
 
     // MARK: - 内容
 
+    func showLibraryInfo(_ info: PhotoInfo, isVideo: Bool) {
+        clear(isVideo: isVideo)
+        self.info = info
+        showsLibraryInfo = true
+        mapView.usesFolderSessionPreference = false
+        self.isVideo = isVideo
+        syncTranslation()
+        rebuild()
+        syncMap()
+    }
+
     func show(_ info: PhotoInfo, url: URL, rating: Int, tags: [(name: String, color: TagColor?)] = [], isVideo: Bool) {
+        if showsLibraryInfo { clear(isVideo: isVideo) }
+        mapView.usesFolderSessionPreference = true
         let sameFile = shownURL == url
         if !sameFile { captionExpanded = false }
         self.info = info
@@ -235,12 +257,23 @@ final class InfoPanelView: NSVisualEffectView {
     override func viewDidHide() {
         super.viewDidHide()
         mapView.reset()
+        if showsLibraryInfo { syncTranslation() }
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if showsLibraryInfo {
+            syncTranslation()
+            rebuild(keepScroll: true)
+            syncMap()
+        }
     }
 
     /// 这张照片有位置才让地图工作（要在排进面板之后，深浅色和屏幕倍数才对）；没有就取消
     private func syncMap() {
         let entries = info.common + info.sections.flatMap(\.rows)
-        if shownURL != nil, !isHidden, let e = entries.first(where: { $0.coordinate != nil }), let c = e.coordinate {
+        if hasInfo, !isHiddenOrHasHiddenAncestor,
+           let e = entries.first(where: { $0.coordinate != nil }), let c = e.coordinate {
             mapView.show(latitude: c.lat, longitude: c.lon, link: e.link)
         } else {
             mapView.reset()
@@ -267,7 +300,8 @@ final class InfoPanelView: NSVisualEffectView {
 
     /// 换了一张、新的信息还没读出来：先清空，不留着上一张的字
     func clear(isVideo: Bool) {
-        guard shownURL != nil else { return }
+        guard hasInfo else { return }
+        showsLibraryInfo = false
         info = PhotoInfo()
         rating = 0
         tags = []
@@ -346,9 +380,9 @@ final class InfoPanelView: NSVisualEffectView {
         titleLabel.stringValue = isVideo ? L10n.t("ui.videoInfoTitle", "视频信息") : L10n.t("ui.exifTitle", "照片信息")
         let level = InfoLevel.current
         levelControl.selectedSegment = level == .all ? 1 : 0
-        levelControl.isHidden = shownURL == nil || isVideo || info.isFlat
+        levelControl.isHidden = !hasInfo || isVideo || info.isFlat
 
-        if shownURL != nil {
+        if hasInfo {
             if info.isFlat || level == .common { buildCommon() } else { buildAll() }
         } else if let msg = emptyMessage {
             let empty = NSTextField(labelWithString: msg)
@@ -399,7 +433,7 @@ final class InfoPanelView: NSVisualEffectView {
         }
         // 直方图排在「拍摄」那组参数的上面；没有拍摄参数的文件（截图、扫描件）自己成一组，排在各组前面
         let shooting = info.sections.contains { $0.isShooting }
-        if !shooting, !isVideo {
+        if !shooting, hasFileHistogram {
             addSectionHeader(L10n.t("info.histogram", "直方图"))
             addHistogram()
         }
@@ -536,15 +570,16 @@ final class InfoPanelView: NSVisualEffectView {
     /// 现在排的这段说明该不该有「翻译」：换了说明就重新判断；缓存里有的直接显示
     private func syncTranslation() {
         var texts: [String] = []
-        if shownURL != nil, CaptionTranslation.isAvailable {
+        if hasInfo, CaptionTranslation.isAvailable, !showsLibraryInfo || !isHiddenOrHasHiddenAncestor {
             if let t = info.title { texts.append(t) }
             if let c = info.caption, !info.captionIsBoilerplate { texts.append(c) }
         }
         let key = texts.isEmpty ? nil : CaptionTranslation.Key(texts: texts, target: CaptionTranslation.targetLanguage)
         guard key != translationKey else { return }
-        translationJob?.cancel()
-        translationJob = nil
         translationToken += 1
+        let cancel = cancelTranslation
+        cancelTranslation = nil
+        cancel?()
         translationKey = key
         translationSource = nil
         translationPhase = .none
@@ -556,7 +591,7 @@ final class InfoPanelView: NSVisualEffectView {
         guard let source = CaptionTranslation.detectLanguage(texts), !CaptionTranslation.sameLanguage(source, key.target) else { return }
         translationSource = source
         let token = translationToken
-        CaptionTranslation.readiness(from: source, to: key.target) { [weak self] r in
+        captionReadiness(source, key.target) { [weak self] r in
             guard let self, self.translationToken == token else { return }
             switch r {
             case .unavailable: return
@@ -572,19 +607,24 @@ final class InfoPanelView: NSVisualEffectView {
 
     private func startTranslation(installed: Bool, delay: TimeInterval = 0) {
         guard let key = translationKey, let source = translationSource else { return }
+        translationToken += 1
         let token = translationToken
         translationPhase = .running
-        translationJob?.cancel()
-        translationJob = CaptionTranslation.translate(key, from: source, installed: installed, delay: delay, anchor: self) { [weak self] outcome in
+        cancelTranslation?()
+        cancelTranslation = nil
+        let cancel = requestCaptionTranslation(key, source, installed, delay, self) { [weak self] outcome in
             guard let self, self.translationToken == token, self.translationKey == key else { return }
-            self.translationJob = nil
+            self.translationToken += 1
+            self.cancelTranslation = nil
             switch outcome {
             case .success(let texts): self.translationPhase = .shown(texts)
             case .declined: self.translationPhase = .idle(installed: false)
+            case .interrupted: self.translationPhase = .idle(installed: installed)
             case .failed(let reason): self.translationPhase = .failed(reason, installed: installed)
             }
             self.rebuild(keepScroll: true)
         }
+        if translationToken == token { cancelTranslation = cancel }
     }
 
     @objc private func translateClicked(_ sender: Any?) {
@@ -672,7 +712,7 @@ final class InfoPanelView: NSVisualEffectView {
 
     /// 直方图占满面板宽度，和下面的参数隔开一点。视频没有
     private func addHistogram() {
-        guard !isVideo else { return }
+        guard hasFileHistogram else { return }
         stack.addArrangedSubview(histogramView)
         stack.setCustomSpacing(10, after: histogramView)
     }

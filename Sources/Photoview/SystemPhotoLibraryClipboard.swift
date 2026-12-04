@@ -191,7 +191,7 @@ extension SystemPhotoLibraryViewController {
         guard let item = copyTarget(sender) else { return }
         if (sender as? NSMenuItem)?.representedObject == nil, beginBatch(.names, sender: sender) { return }
         copyValue(for: item, sender: sender, action: #selector(copyFileNames(_:)), request: { finish in
-            details.details(item: item) { finish($0?.filename) }
+            details.filename(item: item, completion: finish)
         }, write: Self.writeText)
     }
 

@@ -1,6 +1,8 @@
 #if DEBUG
 import AppKit
+import ImageIO
 import PhotosUI
+import UniformTypeIdentifiers
 
 @MainActor
 enum SystemPhotoLibraryLiveSelfTest {
@@ -32,7 +34,9 @@ enum SystemPhotoLibraryLiveSelfTest {
         let suite = "epicz.library.media-test.\(UUID())"
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
         defer { preferences.removePersistentDomain(forName: suite) }
-        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let details = SystemPhotoLibraryToolsSelfTest.Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: details, preferences: preferences)
         let host = ViewerWindowController()
         guard let window = host.window else { return 1 }
         window.contentViewController = viewer
@@ -155,12 +159,31 @@ enum SystemPhotoLibraryLiveSelfTest {
             canvas.actualSize()
             let saved = canvas.debugImage
             let zoom = canvas.displayedScale
+            let focus = NSMenuItem(title: "", action: #selector(viewer.toggleAFPoint(_:)), keyEquivalent: "")
+            let afDirectory = fixtures.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try? FileManager.default.createDirectory(at: afDirectory, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: afDirectory) }
+            let afFile = afDirectory.appendingPathComponent("synthetic-af.jpg")
+            if let writer = CGImageDestinationCreateWithURL(afFile as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+                let properties = [kCGImagePropertyExifDictionary: [kCGImagePropertyExifSubjectArea: [96, 72, 24, 24]]]
+                CGImageDestinationAddImage(writer, image, properties as CFDictionary)
+                check(CGImageDestinationFinalize(writer), "write synthetic Live still focus metadata")
+            } else { check(false, "create synthetic Live still focus fixture") }
+            viewer.toggleAFPoint(nil)
+            details.focus.last?.finish(LibraryFocusFile(url: afFile, orientation: .up))
+            check(wait { canvas.debugAFVisible }, "the Live Photo still shows focus boxes before playback")
+            let focusRequests = details.focus.count
             source.liveRequests.last?.finish(.photo(live))
             check(player()?.livePhoto === live && player()?.frame == canvas.frame && window.firstResponder === canvas,
                   "native playback fits the canvas while the still keeps keyboard focus")
+            check(!canvas.debugAFVisible && !viewer.validateMenuItem(focus) && focus.state == .on,
+                  "Live playback clears still focus boxes and preserves the user's AF setting")
             if let escape = keyEvent(KeyCombo(keyCode: 53, chars: "\u{1B}")) { window.sendEvent(escape) }
             check(player() == nil && saved === canvas.debugImage && zoom == canvas.displayedScale,
                   "Escape removes playback and restores the original still and zoom")
+            check(details.focus.count == focusRequests + 1 && viewer.validateMenuItem(focus) && focus.state == .on,
+                  "returning from playback restores local focus inspection for the saved still")
+            viewer.toggleAFPoint(nil)
             viewer.playLivePhoto(command)
             source.liveRequests.last?.finish(.photo(live))
             check(player() != nil && wait { player() == nil } && saved === canvas.debugImage,

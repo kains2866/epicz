@@ -388,8 +388,8 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let folderViewer = folder.contentViewController as? ViewerViewController,
               let foreground = library.window else { throw Failure("missing test window") }
         let original = try Data(contentsOf: file)
-        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.rotateCW(_:)),
-                       #selector(ViewerViewController.setRatingMenu(_:)), #selector(ViewerViewController.renameCurrent(_:))]
+        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.setRatingMenu(_:)),
+                       #selector(ViewerViewController.renameCurrent(_:))]
         guard let folderWindow = folder.window, let delegate = NSApp.delegate as? AppDelegate else {
             throw Failure("missing application delegate or folder window")
         }
@@ -471,7 +471,8 @@ enum SystemPhotoLibraryHostSelfTest {
             menu.delegate?.menuNeedsUpdate?(menu)
             try expect(order.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "Sort submenu did not replace Finder order with library order")
             for key in SortKey.allCases {
-                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == (key != .name && key != .captureDate),
+                let visible = [SortKey.name, .captureDate, .modified].contains(key)
+                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == !visible,
                            "wrong library sort visibility for \(key)")
             }
             for command in commands {

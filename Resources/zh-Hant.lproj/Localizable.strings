@@ -947,6 +947,7 @@ Return  重新命名目前圖片
 "exif.dpi" = "解析度";
 "exif.redEye" = "防紅眼";
 "exif.fileName" = "名稱";
+"exif.originalSize" = "原圖大小";
 "exif.fileSize" = "大小";
 "exif.created" = "製作時間";
 "exif.modified" = "修改時間";
@@ -1594,6 +1595,8 @@ Return  重新命名目前圖片
 "photoLibrary.edit.notEditable" = "無法編輯這張照片。";
 "photoLibrary.edit.livePhotoUnsupported" = "原況照片僅支援檢視。";
 "photoLibrary.edit.invalidInput" = "無法取得編輯所需的完整解析度照片。";
+"photoLibrary.edit.save" = "儲存至照片";
+"photoLibrary.edit.exportDraft" = "輸出草稿副本…";
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";

@@ -95,7 +95,9 @@ enum SystemPhotoLibraryPairSelfTest {
         let suite = "epicz.library.media-test.\(UUID())"
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
         defer { preferences.removePersistentDomain(forName: suite) }
-        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let details = SystemPhotoLibraryToolsSelfTest.Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: details, preferences: preferences)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
@@ -149,6 +151,10 @@ enum SystemPhotoLibraryPairSelfTest {
         check(wait { canvas.debugImage?.width == 24 && canvas.pixelSize.height == 48 }, "compressed alternate uses its own upright full size")
         check(access.lock.withLock { access.reads.last?.0 == .jpeg && access.reads.last?.1 == false && access.cancellations == 2 }, "switch cancels RAW and reads only local JPEG")
         check(!viewer.validateMenuItem(share), "resource viewing cannot share a different saved rendition")
+        let focusCommand = NSMenuItem(title: "", action: #selector(viewer.toggleAFPoint(_:)), keyEquivalent: "")
+        viewer.toggleAFPoint(nil)
+        check(!viewer.validateMenuItem(focusCommand) && focusCommand.state == .off && details.focus.isEmpty,
+              "the compressed alternate cannot use focus coordinates read for the saved rendition")
         access.lock.withLock { access.pause = false; access.cloud = false }
         toggle()
         if dng != nil {
@@ -178,7 +184,14 @@ enum SystemPhotoLibraryPairSelfTest {
         }
         source.changed?(); source.loads.last?.finish([], assets)
         check(wait(enabled), "compressed primary and alternate RAW also form a pair")
+        viewer.requestImage(network: false)
+        source.mainRequest?.finish(.image(image, final: true))
+        if !viewer.validateMenuItem(focusCommand) || focusCommand.state == .off { viewer.toggleAFPoint(nil) }
+        let savedFocus = details.focus.count - 1
+        check(savedFocus >= 0 && details.focus.last?.item == assets.item(at: 0), "the saved still requests its local focus metadata")
         toggle()
+        check(details.cancelledFocus.contains(savedFocus) && !viewer.validateMenuItem(focusCommand) && focusCommand.state == .on,
+              "switching to RAW cancels the saved focus request and preserves the user's AF setting")
         check(wait { access.lock.withLock { access.pending != nil } }, "second pair starts cloud RAW transfer")
         let afterRevoke = access.lock.withLock {
             access.allowed = false

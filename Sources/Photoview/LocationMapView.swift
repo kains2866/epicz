@@ -79,6 +79,11 @@ final class LocationMapView: NSView {
 
     enum State { case idle, placeholder, loading, loaded, failed }
     private(set) var state = State.idle
+    var usesFolderSessionPreference = true
+    private var manuallyRequested = false
+    private var shouldLoad: Bool {
+        manuallyRequested || (usesFolderSessionPreference ? LocationMap.shouldLoad : LocationMap.autoShow)
+    }
 
     private let size: CGSize
     private var targetKey: String?
@@ -193,15 +198,16 @@ final class LocationMapView: NSView {
         self.link = link
         guard key != targetKey || state == .idle else {
             // 别的窗口里点过「显示地图」：这里还在占位的也跟着加载
-            if state == .placeholder, LocationMap.shouldLoad { startLoading(after: 0) }
+            if state == .placeholder, shouldLoad { startLoading(after: 0) }
             return
         }
         cancelWork()
+        manuallyRequested = false
         targetKey = key
         shownCoordinateKey = nil
         self.latitude = latitude
         self.longitude = longitude
-        if LocationMap.shouldLoad {
+        if shouldLoad {
             // 看过的地方直接用缓存，不再请求；没有再等一会儿发请求
             if let cached = LocationMap.cache.object(forKey: cacheKey() as NSString) {
                 display(cached)
@@ -218,6 +224,7 @@ final class LocationMapView: NSView {
     func reset() {
         cancelWork()
         targetKey = nil
+        manuallyRequested = false
         link = nil
         shownCoordinateKey = nil
         imageView.image = nil
@@ -256,6 +263,7 @@ final class LocationMapView: NSView {
 
     private func fire(_ t: Int) {
         guard t == token, let key = targetKey else { return }
+        guard shouldLoad else { settingChanged(); return }
         debounceItem = nil
         let cacheKey = cacheKey()
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -294,8 +302,9 @@ final class LocationMapView: NSView {
     // MARK: - 操作
 
     @objc private func showClicked() {
-        LocationMap.sessionAuto = true
         guard state == .placeholder else { return }
+        manuallyRequested = true
+        if usesFolderSessionPreference { LocationMap.sessionAuto = true }
         startLoading(after: 0)
     }
 
@@ -306,7 +315,13 @@ final class LocationMapView: NSView {
     }
 
     @objc private func settingChanged() {
-        if state == .placeholder, LocationMap.shouldLoad { startLoading(after: 0) }
+        if state == .placeholder, shouldLoad {
+            startLoading(after: 0)
+        } else if state == .loading, !shouldLoad {
+            cancelWork()
+            state = .placeholder
+            applyState()
+        }
     }
 
     private func open() {
@@ -336,7 +351,8 @@ final class LocationMapView: NSView {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
         // 深浅色换了：地图也要换一张；还在占位的不用管
-        guard window != nil, targetKey != nil, state == .loaded || state == .loading || state == .failed else { return }
+        guard window != nil, targetKey != nil, shouldLoad,
+              state == .loaded || state == .loading || state == .failed else { return }
         if let cached = LocationMap.cache.object(forKey: cacheKey() as NSString) {
             cancelWork()
             display(cached)

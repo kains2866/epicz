@@ -327,6 +327,7 @@ enum ExifReader {
         return fixed
     }
 
+    /// 同模块共用的清洗：库信息面板读取本地元数据时复用
     private static func clean(_ v: Any?) -> String? {
         guard let s = v as? String else { return nil }
         let t = s.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.controlCharacters))
@@ -375,23 +376,8 @@ enum ExifReader {
         return clean(v).map { [$0] } ?? []
     }
 
-    /// 相机固件自己填进「说明」的占位文字，不是拍摄者写的。只认整段完全相同的（不分大小写）
-    private static let boilerplate: Set<String> = [
-        "olympus digital camera", "sony dsc", "samsung camera pictures", "exif_jpeg_picture",
-        "pentax image", "digital camera", "default",
-        // 华为 / 荣耀手机按拍照模式写的缩写
-        "cof", "sdr", "dav", "oznor", "oznorwo", "ozedf", "mde", "btf", "bsh", "rhdr", "edf", "nor", "ptr", "fbt", "qrf", "bdr",
-    ]
-
-    static func isCameraBoilerplate(_ text: String) -> Bool {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if boilerplate.contains(t) { return true }
-        // KONICA MINOLTA DIGITAL CAMERA、KODAK Digital Still Camera 这类「品牌 + DIGITAL CAMERA」
-        if t.range(of: "^[a-z][a-z .-]{0,24} digital (still )?camera$", options: .regularExpression) != nil { return true }
-        // 无人机、运动相机把存储卡路径写进来：DCIM\100MEDIA\DJI_0001.JPG
-        if t.range(of: "^dcim[\\\\/][^\\s]*$", options: .regularExpression) != nil { return true }
-        return false
-    }
+    /// 相机固件占位说明的判定已抽到 CaptionBoilerplate，供文件夹与图库共用
+    static func isCameraBoilerplate(_ text: String) -> Bool { CaptionBoilerplate.matches(text) }
 
     /// 每个颜色通道的位数；带 HDR 增益图的照片标出 HDR
     private static func depthText(src: CGImageSource, props: [String: Any]) -> String? {
