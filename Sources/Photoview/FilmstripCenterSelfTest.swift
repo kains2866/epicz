@@ -177,6 +177,8 @@ enum FilmstripCenterSelfTest {
             spin(0.12)
             let native = strip.subviews.compactMap { $0 as? NSScroller }
             check(!strip.hasHorizontalScroller && native.isEmpty, "\(label) has native scrollers: \(native.map(\.frame))")
+            check(abs(strip.bounds.height - (FilmstripView.thumbSize + 12)) < 1,
+                  "\(label) preserves the original six-point margins")
             let start = NSPoint(x: 15, y: bar.bounds.midY)
             func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
                 let location = bar.convert(point, to: nil)
@@ -202,7 +204,7 @@ enum FilmstripCenterSelfTest {
                 continue
             }
             check(idle.count == 4 && idle.rangeView.count == 1, "\(label) draws a single idle knob")
-            check(hit(start) === bar && bar.frame.height >= 12, "\(label) has a reachable scrollbar lane")
+            check(hit(start) === bar && bar.frame.height == 6, "\(label) uses the existing bottom margin for dragging")
             if let frame = strip.collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame {
                 let bottom = strip.collectionView.convert(NSPoint(x: frame.midX, y: frame.maxY - 1), to: strip.superview)
                 check(strip.hitTest(bottom)?.isDescendant(of: strip.collectionView) == true, "\(label) thumbnail owns its bottom edge")
@@ -214,7 +216,7 @@ enum FilmstripCenterSelfTest {
                 samples.append(inkRows(in: bar, at: start.x))
             }
             let expanded = samples.last!
-            check(expanded.count == 8 && samples.allSatisfy { rows in
+            check(expanded.count == 6 && samples.allSatisfy { rows in
                 rows.rangeView.count == 1 && rows.isSuperset(of: idle) && (rows.first == idle.first || rows.last == idle.last)
             }, "\(label) keeps one anchored knob throughout expansion")
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

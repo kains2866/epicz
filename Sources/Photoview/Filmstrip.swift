@@ -28,7 +28,7 @@ final class FilmstripView: NSScrollView {
         scrollBar.isAccessibilityElement() ? scrollBar : nil
     }
 
-    private static let scrollBarHeight: CGFloat = 14
+    private static let scrollBarHeight: CGFloat = 6
     /// 缩略图大小（点），设置里可选；格子是正方形。
     static let thumbSizes: [CGFloat] = [48, 64, 96, 128]
     static var thumbSize: CGFloat {
@@ -590,7 +590,7 @@ final class FilmstripScrollBar: NSView {
         let maxOffset = total - visible
         let travel = bounds.width - w
         let x = travel * min(max(sv.contentView.bounds.minX / maxOffset, 0), 1)
-        return Metrics(knob: NSRect(x: x, y: 2, width: w, height: 4 + 4 * emphasis),
+        return Metrics(knob: NSRect(x: x, y: 0, width: w, height: 4 + (bounds.height - 4) * emphasis),
                        maxOffset: maxOffset, travel: travel)
     }
 
