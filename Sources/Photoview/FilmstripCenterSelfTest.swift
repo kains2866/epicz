@@ -30,6 +30,21 @@ enum FilmstripCenterSelfTest {
             folder.showImage(resetToFit: false)
         }, navigate: { folder.goFirst(nil) }, check: check)
 
+        // Move twice within one run-loop turn to trigger the production fast-scroll threshold.
+        let folderStrip = folder.filmstrip
+        let settle = folderStrip.onScrollSettled
+        var settled = 0
+        folderStrip.onScrollSettled = { settled += 1; settle?() }
+        folderStrip.contentView.scroll(to: NSPoint(x: 720, y: 0))
+        folderStrip.contentView.scroll(to: NSPoint(x: 600, y: 0))
+        folderStrip.collectionView.layoutSubtreeIfNeeded()
+        check(folderStrip.isFastScrolling, "a fast scroll has deferred visible thumbnail loading")
+        click(15, in: folderStrip)
+        spin(0.4)
+        check(folder.folder.index == 15 && settled == 1 && !folderStrip.isFastScrolling,
+              "click takeover delivers the pending visible thumbnail reload exactly once (\(settled))")
+        folderStrip.onScrollSettled = settle
+
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)
         let photosWindow = host(photos)
@@ -41,6 +56,51 @@ enum FilmstripCenterSelfTest {
             source.changed?()
             source.loads.last?.finish([], snapshot)
         }, navigate: { photos.goFirst(nil) }, check: check)
+        let strip = photos.strip
+        func refreshPhotos() {
+            source.changed?()
+            spin(0.12) // Allow the temporary empty snapshot to lay out before PhotoKit answers.
+            source.loads.last?.finish([], FakeAssets(count: 32))
+            spin(0.3)
+        }
+        for useWheel in [true, false] {
+            photos.goFirst(nil)
+            spin(0.08)
+            click(7, in: strip)
+            spin(0.04)
+            let before = strip.debugScrollX
+            if useWheel, let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -2, wheel2: 0, wheel3: 0),
+               let wheel = NSEvent(cgEvent: cg) {
+                strip.scrollWheel(with: wheel)
+            } else if let bar = strip.subviews.compactMap({ $0 as? FilmstripScrollBar }).first {
+                let p = bar.convert(NSPoint(x: bar.bounds.width * 0.8, y: bar.bounds.midY), to: nil)
+                if let press = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                    windowNumber: photosWindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+                    bar.mouseDown(with: press)
+                    bar.mouseUp(with: press)
+                }
+            }
+            let manual = strip.debugScrollX
+            check(abs(manual - before) > 10, "manual \(useWheel ? "wheel" : "scrollbar") changes the viewport")
+            refreshPhotos()
+            check(photos.displayedAsset?.id == "7" && abs(manual - strip.debugScrollX) <= 1,
+                  "Photos refresh preserves \(useWheel ? "wheel" : "scrollbar") offset \(manual), actual \(strip.debugScrollX)")
+        }
+        let beforeActivation = strip.debugScrollX
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        spin(0.12)
+        source.loads.last?.finish([], FakeAssets(count: 32))
+        spin(0.1)
+        check(photos.displayedAsset?.id == "7" && abs(beforeActivation - strip.debugScrollX) <= 1,
+              "activation refresh of the same album preserves the manual viewport")
+        source.changed?()
+        source.loads.last?.finish([], FakeAssets(count: 32, offset: -11))
+        spin(0.3)
+        let reordered = strip.collectionView.layoutAttributesForItem(at: IndexPath(item: 18, section: 0))?.frame
+        check(photos.displayedAsset?.id == "7" && abs((reordered?.midX ?? 0) - strip.contentView.bounds.midX) <= 1,
+              "refresh moving the current photo follows its new index")
+        photos.goFirst(nil)
+        check(strip.debugScrollX == 0, "explicit navigation still reveals its destination")
         source.changed?()
         source.loads.last?.finish([], FakeAssets(count: 3))
         photos.view.layoutSubtreeIfNeeded()
@@ -55,7 +115,8 @@ enum FilmstripCenterSelfTest {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    private static func click(_ index: Int, in strip: FilmstripView, modifiers: NSEvent.ModifierFlags = [], drag: Bool = false) {
+    private static func click(_ index: Int, in strip: FilmstripView, modifiers: NSEvent.ModifierFlags = [],
+                              drag: Bool = false, whilePressed: () -> Void = {}) {
         let cv = strip.collectionView
         guard let frame = cv.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame,
               let window = cv.window else { return }
@@ -66,7 +127,9 @@ enum FilmstripCenterSelfTest {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { return }
             switch type {
-            case .leftMouseDown: cv.mouseDown(with: event)
+            case .leftMouseDown:
+                cv.mouseDown(with: event)
+                whilePressed()
             case .leftMouseDragged: cv.mouseDragged(with: event)
             default: cv.mouseUp(with: event)
             }
@@ -95,9 +158,23 @@ enum FilmstripCenterSelfTest {
             check(false, "\(name) fixture is missing the target's layout attributes"); return
         }
         check(cv.visibleRect.contains(frame), "\(name) target starts fully visible and off-center")
-        click(index, in: strip)
-        check(displayed() == index && cv.selectionIndexPaths == [IndexPath(item: index, section: 0)],
-              "\(name) selects and displays synchronously")
+        let prepareSingle = cv.prepareDrag
+        var dragged: Int?
+        cv.prepareDrag = { index, _ in dragged = index; return {} }
+        click(index, in: strip, drag: true) {
+            check(displayed() == index && cv.selectionIndexPaths == [IndexPath(item: index, section: 0)],
+                  "\(name) selects and displays synchronously on mouse-down")
+            spin(0.35)
+            check(abs(strip.debugScrollX - start) <= 1, "\(name) long press keeps the thumbnail under the pointer")
+        }
+        cv.prepareDrag = prepareSingle
+        spin(0.3)
+        check(dragged == index && abs(strip.debugScrollX - start) <= 1, "\(name) single drag never centers on release")
+        position(start)
+        click(index, in: strip) {
+            refresh()
+            check(abs(strip.debugScrollX - start) <= 1, "\(name) same-selection refresh while pressed preserves the viewport")
+        }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if reduced {
             check(abs(strip.debugScrollX - end) <= 1, "\(name) centers immediately under Reduce Motion")

@@ -8,6 +8,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
     private let strip: FilmstripView
     private let source: SystemLibraryProviding
     private var assets: LibraryAssets?
+    private var viewportBeforeValidation: CGFloat?
     private static let identifier = NSUserInterfaceItemIdentifier("LibraryThumbnail")
 
     private final class Thumbnail {
@@ -26,9 +27,14 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         collection.delegate = self
     }
 
-    @MainActor
-    func replace(with assets: LibraryAssets?) {
-        strip.collectionView.invalidatePendingDrag()
+    @MainActor @discardableResult
+    func replace(with assets: LibraryAssets?, preservingViewportAt index: Int? = nil) -> Bool {
+        if index != nil, self.assets != nil {
+            viewportBeforeValidation = strip.contentView.bounds.minX
+        } else if index == nil {
+            viewportBeforeValidation = nil
+        }
+        strip.collectionView.invalidatePendingDrag(keepingPlainClickAt: index)
         let previous = pending
         pending.removeAll()
         for thumbnail in previous.values {
@@ -37,10 +43,15 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         for case let item as FilmstripItem in strip.collectionView.visibleItems() {
             item.setThumbnail(nil)
         }
-        strip.collectionView.cancelPendingClick()
         self.assets = assets
         strip.collectionView.selectionIndexPaths = []
         strip.collectionView.reloadData()
+        if assets != nil, let index, let offset = viewportBeforeValidation {
+            strip.restoreViewport(offset, for: index)
+            viewportBeforeValidation = nil
+            return true
+        }
+        return false
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {

@@ -12,6 +12,7 @@ final class FilmstripView: NSScrollView {
     private(set) var isFastScrolling = false
     private var lastScrollX: CGFloat = 0
     private var lastScrollTime: CFTimeInterval = 0
+    // Even when programmatic scrolling resumes decoding, deliver the pending reload for skipped cells.
     private var scrollSettleWork: DispatchWorkItem?
     private var programmaticScroll = false
     private var centering: FilmstripCenterAnimation?
@@ -121,7 +122,7 @@ final class FilmstripView: NSScrollView {
            centerOffset(for: index) == centering.end { return }
         cancelCentering()
         guard index >= 0, index < collectionView.numberOfItems(inSection: 0) else { return }
-        resetScrollVelocity()
+        isFastScrolling = false
         programmaticScroll = true
         defer {
             programmaticScroll = false
@@ -147,7 +148,7 @@ final class FilmstripView: NSScrollView {
         guard let end = centerOffset(for: index) else { return }
         let start = contentView.bounds.minX
         guard abs(end - start) > 0.5 else { return }
-        resetScrollVelocity()
+        isFastScrolling = false
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             scrollClip(to: end)
         } else {
@@ -159,17 +160,19 @@ final class FilmstripView: NSScrollView {
         }
     }
 
+    func restoreViewport(_ offset: CGFloat, for index: Int) {
+        collectionView.layoutSubtreeIfNeeded()
+        // Animation time can advance while PhotoKit's temporary empty strip has no scroll range.
+        let x = centering.flatMap { $0.index == index ? $0.offset : nil } ?? offset
+        let constrained = min(max(x, 0), debugMaxScrollX)
+        if abs(contentView.bounds.minX - constrained) > 0.5 { scrollClip(to: constrained) }
+    }
+
     private func scrollClip(to x: CGFloat) {
         programmaticScroll = true
         contentView.scroll(to: NSPoint(x: x, y: contentView.bounds.minY))
         reflectScrolledClipView(contentView)
         programmaticScroll = false
-    }
-
-    private func resetScrollVelocity() {
-        scrollSettleWork?.cancel()
-        scrollSettleWork = nil
-        isFastScrolling = false
     }
 
     /// 悬停在底部缩略图栏上滚动：一律只自由横向滚动缩略图条，不切换上方大图，点到某张时再切。
@@ -234,8 +237,10 @@ private final class FilmstripCenterAnimation: NSAnimation {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    var offset: CGFloat { startX + (end - startX) * CGFloat(currentValue) }
+
     override var currentProgress: NSAnimation.Progress {
-        didSet { update(startX + (end - startX) * CGFloat(currentValue)) }
+        didSet { update(offset) }
     }
 }
 
@@ -249,7 +254,10 @@ final class FilmstripCollectionView: NSCollectionView {
     var prepareDrag: ((Int, @escaping (NSFilePromiseProvider?) -> Void) -> () -> Void)?
     private var cancelDragPreparation: (() -> Void)?
 
-    func invalidatePendingDrag() {
+    func invalidatePendingDrag(keepingPlainClickAt index: Int?) {
+        // A stable refresh can span mouse-down and mouse-up. An existing group collapse
+        // or a drag preparation still belongs to the old snapshot.
+        if let index, plainClickIndex == index, !deferredClick { return }
         cancelPendingClick()
     }
 
@@ -259,6 +267,7 @@ final class FilmstripCollectionView: NSCollectionView {
         cancelDragPreparation?()
         cancelDragPreparation = nil
         deferredClick = false
+        plainClickIndex = nil
         downIndex = nil
     }
     /// 点在空白处：多选收回到只选当前这一张
@@ -276,8 +285,7 @@ final class FilmstripCollectionView: NSCollectionView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         // 右键不开始拖动、不翻页：只在这里定选区、给菜单
-        downEvent = nil
-        deferredClick = false
+        cancelPendingClick()
         guard let ip = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { return nil }
         return onContextMenu?(ip.item)
     }
@@ -289,16 +297,6 @@ final class FilmstripCollectionView: NSCollectionView {
     private let dragSource = FileDragSource()
     fileprivate private(set) var plainClickIndex: Int?
 
-    private func click(_ index: Int, modifiers: NSEvent.ModifierFlags) {
-        let strip = enclosingScrollView as? FilmstripView
-        plainClickIndex = modifiers.isEmpty ? index : nil
-        defer { plainClickIndex = nil }
-        onClick?(index, modifiers)
-        if plainClickIndex != nil, selectionIndexPaths.contains(IndexPath(item: index, section: 0)) {
-            strip?.centerClickedItem(index)
-        }
-    }
-
     override func mouseDown(with event: NSEvent) {
         cancelPendingClick()
         (enclosingScrollView as? FilmstripView)?.cancelCentering()
@@ -307,16 +305,17 @@ final class FilmstripCollectionView: NSCollectionView {
         let mods = event.modifierFlags.intersection([.shift, .command, .control])
         downEvent = event
         downIndex = ip.item
+        plainClickIndex = mods.isEmpty ? ip.item : nil
         deferredClick = mods.isEmpty && selectionIndexPaths.count > 1 && selectionIndexPaths.contains(ip)
-        if !deferredClick { click(ip.item, modifiers: mods) }
+        if !deferredClick { onClick?(ip.item, mods) }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let down = downEvent, let i = downIndex else { return }
         let a = down.locationInWindow, b = event.locationInWindow
         guard hypot(b.x - a.x, b.y - a.y) > 4 else { return }
-        (enclosingScrollView as? FilmstripView)?.cancelCentering()
-        // A drag drops the deferred collapse but keeps the pressed item for the handoff.
+        // Keep the pressed item for the drag handoff and discard all release actions.
+        plainClickIndex = nil
         deferredClick = false
         if let prepareDrag {
             guard cancelDragPreparation == nil else { return }
@@ -348,7 +347,10 @@ final class FilmstripCollectionView: NSCollectionView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if deferredClick, let i = downIndex { click(i, modifiers: []) }
+        if deferredClick, let i = downIndex { onClick?(i, []) }
+        if let i = plainClickIndex, selectionIndexPaths.contains(IndexPath(item: i, section: 0)) {
+            (enclosingScrollView as? FilmstripView)?.centerClickedItem(i)
+        }
         cancelPendingClick()
     }
 }
