@@ -55,14 +55,11 @@ final class ViewerViewController: NSViewController {
     private let toolbarView = NSVisualEffectView()
     /// 右上角：照片信息、置顶、分享（和「照片」「预览」一样：信息按钮和它打开的面板在同一个角，分享在最右），
     /// 跟工具条一起出现和淡出
-    private let cornerBar = NSVisualEffectView()
-    private var sortButton: NSButton?
-    private var infoButton: NSButton?
+    private lazy var cornerBar = ViewerCornerBar(target: self)
     private var infoPanelObservation: NSKeyValueObservation?
     /// 左上角文件名，紧挨窗口的红黄绿按钮，和工具条一起出现和淡出；
     /// 衬一块和右上角同样的半透明底，亮色照片上也看得清
-    private let fileNameLabel = NSTextField(labelWithString: "")
-    private let fileNameBar = NSVisualEffectView()
+    private let fileNameBar = ViewerFilenameHUD()
     /// 实况照片：文件名下面的「实况」标签，鼠标移上去在照片上播放同名的 .MOV
     private let liveBadge = LiveBadge()
     private var liveMovie: URL?
@@ -89,7 +86,6 @@ final class ViewerViewController: NSViewController {
     private var liveBadgeLeading: NSLayoutConstraint!
     private var topLeftCenterY: [NSLayoutConstraint] = []
     private var slideshowButton: NSButton?
-    private var pinButton: NSButton?
     /// 「磨砂玻璃」背景：系统材质，透出窗口后面的内容再模糊
     private let glassView = NSVisualEffectView()
     /// 叠在磨砂上的细颗粒，看起来才像毛玻璃；全屏时没东西可透，全靠它出质感
@@ -116,7 +112,6 @@ final class ViewerViewController: NSViewController {
         image.addRepresentation(rep)
         return NSColor(patternImage: image).cgColor
     }()
-    private var shareButton: NSButton?
     private var prevArrowContainer: NSView!
     private var nextArrowContainer: NSView!
     private var prevArrowButton: ToolbarButton!
@@ -502,7 +497,7 @@ final class ViewerViewController: NSViewController {
             ("chevron.right", L10n.t("tip.next", "下一张（→）"), #selector(navigateForward(_:))),
         ]
         for (i, d) in defs.enumerated() {
-            let (container, button) = iconButton(symbol: d.symbol, tip: d.tip, action: d.action,
+            let (container, button) = ToolbarButton.iconButton(target: self, symbol: d.symbol, tip: d.tip, action: d.action,
                                                  size: NSSize(width: 44, height: 56), cornerRadius: 11,
                                                  symbolSize: 20, symbolWeight: .semibold)
             if let a = Self.shortcutAction(for: d.action) { shortcutTips.append((button, d.tip, a)) }
@@ -825,75 +820,24 @@ final class ViewerViewController: NSViewController {
     }
 
     private func buildTopCorners() {
-        cornerBar.material = .hudWindow
-        cornerBar.blendingMode = .withinWindow
-        cornerBar.state = .active
-        cornerBar.wantsLayer = true
-        cornerBar.layer?.cornerRadius = 10
-        cornerBar.layer?.masksToBounds = true
-        cornerBar.translatesAutoresizingMaskIntoConstraints = false
         cornerBar.isHidden = true
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        // 快捷排序：放在右上角最左端，点一下原地弹出排序菜单（悬停显示当前排序方式）
-        let (sortContainer, sortBtn) = iconButton(symbol: "arrow.up.arrow.down", tip: L10n.t("menu.sort", "排序方式"),
-                                                  action: #selector(showSortMenu(_:)),
-                                                  size: NSSize(width: 32, height: 28), cornerRadius: 7, tint: .labelColor)
-        sortButton = sortBtn
-        stack.addArrangedSubview(sortContainer)
+        if let tip = cornerBar.info.toolTip { shortcutTips.append((cornerBar.info, tip, .info)) }
         #if FLIPIC_PRO
-        // 胶片滤镜：开着时按钮高亮
         let filmTip = L10n.t("film.title", "胶片滤镜")
-        let (filmContainer, filmButton) = iconButton(symbol: "film", tip: Shortcuts.tooltip(filmTip, .filmPanel),
-                                                     action: #selector(toggleFilmPanel(_:)),
-                                                     size: NSSize(width: 32, height: 28), cornerRadius: 7, tint: .labelColor)
+        let filmButton = cornerBar.insertFilmControl(target: self, tip: Shortcuts.tooltip(filmTip, .filmPanel),
+                                                    action: #selector(toggleFilmPanel(_:)))
         shortcutTips.append((filmButton, filmTip, .filmPanel))
         filmUI.button = filmButton
-        stack.addArrangedSubview(filmContainer)
         #endif
-        for (symbol, tip, action) in [("info.circle", L10n.t("tip.info", "照片信息（I）"), #selector(toggleInfoPanel(_:))),
-                                      ("pin", L10n.t("tip.pin", "窗口置顶：浮在其他软件上面"), #selector(togglePinned(_:))),
-                                      ("square.and.arrow.up", L10n.t("tip.share", "分享"), #selector(shareCurrent(_:)))] {
-            let (container, button) = iconButton(symbol: symbol, tip: tip, action: action,
-                                                 size: NSSize(width: 32, height: 28), cornerRadius: 7, tint: .labelColor)
-            switch symbol {
-            case "info.circle": infoButton = button
-            case "pin": pinButton = button
-            default: shareButton = button
-            }
-            if let a = Self.shortcutAction(for: action) { shortcutTips.append((button, tip, a)) }
-            stack.addArrangedSubview(container)
-        }
-        cornerBar.addSubview(stack)
         view.addSubview(cornerBar)
         updateSortButtonTip()
         // 信息面板开着时 i 按钮高亮，和置顶的图钉一样；面板在很多地方开关，直接观察它的显示状态
         infoPanelObservation = exifPanel.observe(\.isHidden, options: [.initial, .new]) { [weak self] panel, _ in
-            let on = !panel.isHidden
-            self?.infoButton?.image = NSImage(systemSymbolName: on ? "info.circle.fill" : "info.circle", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
-            self?.infoButton?.contentTintColor = on ? .controlAccentColor : .labelColor
+            self?.cornerBar.showInfo(!panel.isHidden)
             self?.updateInfoDock()
         }
 
-        fileNameLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        fileNameLabel.textColor = .labelColor
-        fileNameLabel.lineBreakMode = .byTruncatingMiddle
-        fileNameLabel.cell?.truncatesLastVisibleLine = true
-        fileNameLabel.translatesAutoresizingMaskIntoConstraints = false
-        fileNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        fileNameBar.material = .hudWindow
-        fileNameBar.blendingMode = .withinWindow
-        fileNameBar.state = .active
-        fileNameBar.wantsLayer = true
-        fileNameBar.layer?.cornerRadius = 7
-        fileNameBar.layer?.masksToBounds = true
-        fileNameBar.translatesAutoresizingMaskIntoConstraints = false
         fileNameBar.isHidden = true
-        fileNameBar.addSubview(fileNameLabel)
         view.addSubview(fileNameBar)
         fileNameLeading = fileNameBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
         liveBadge.isHidden = true
@@ -905,19 +849,9 @@ final class ViewerViewController: NSViewController {
         let fileNameCenterY = fileNameBar.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 14)
         topLeftCenterY = [fileNameCenterY]
 
-        var constraints: [NSLayoutConstraint] = [
-            stack.topAnchor.constraint(equalTo: cornerBar.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: cornerBar.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: cornerBar.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: cornerBar.trailingAnchor),
-            cornerBar.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-            cornerBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+        var constraints: [NSLayoutConstraint] = ViewerTitleLayout.cornerConstraints(for: cornerBar, in: view) + [
             fileNameCenterY,
-            fileNameBar.heightAnchor.constraint(equalToConstant: 22),
             fileNameBar.trailingAnchor.constraint(lessThanOrEqualTo: cornerBar.leadingAnchor, constant: -12),
-            fileNameLabel.leadingAnchor.constraint(equalTo: fileNameBar.leadingAnchor, constant: 8),
-            fileNameLabel.trailingAnchor.constraint(equalTo: fileNameBar.trailingAnchor, constant: -8),
-            fileNameLabel.centerYAnchor.constraint(equalTo: fileNameBar.centerYAnchor),
             liveBadgeLeading,
             liveBadge.topAnchor.constraint(equalTo: fileNameBar.bottomAnchor, constant: 6),
         ]
@@ -976,19 +910,8 @@ final class ViewerViewController: NSViewController {
 
     /// 工作台胶囊与文件名紧跟在红绿灯右侧并精确垂直居中对齐；全屏时贴左边
     private func placeFileName() {
-        guard let window = view.window else { return }
-        let lead: CGFloat
-        let cy: CGFloat
-        if !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton),
-           let sv = zoom.superview, !zoom.isHidden, view.bounds.height > 0 {
-            let local = view.convert(sv.convert(zoom.frame, to: nil), from: nil)
-            let inset = view.userInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - local.minX : local.maxX
-            lead = (inset + 12).rounded()
-            cy = (view.bounds.height - local.midY).rounded()
-        } else {
-            lead = 16
-            cy = 14
-        }
+        guard view.window != nil else { return }
+        let (lead, cy) = ViewerTitleLayout.leadingPosition(in: view)
         fileNameLeading.constant = lead
         liveBadgeLeading.constant = lead
         for c in topLeftCenterY { c.constant = cy }
@@ -1097,12 +1020,10 @@ final class ViewerViewController: NSViewController {
                 stack.setCustomSpacing(9, after: separator)
             }
             for d in group {
-                let (container, button) = iconButton(symbol: d.symbol, tip: d.tip, action: d.action,
+                let (container, button) = ToolbarButton.iconButton(target: self, symbol: d.symbol, tip: d.tip, action: d.action,
                                                      size: NSSize(width: 36, height: 32), cornerRadius: 7,
                                                      tint: d.symbol == "trash" ? .systemRed : .labelColor)
                 if d.symbol == "play.fill" { slideshowButton = button }
-                if d.symbol == "pin" { pinButton = button }
-                if d.symbol == "square.and.arrow.up" { shareButton = button }
                 if let a = Self.shortcutAction(for: d.action) { shortcutTips.append((button, d.tip, a)) }
                 stack.addArrangedSubview(container)
             }
@@ -1126,40 +1047,6 @@ final class ViewerViewController: NSViewController {
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
         return view
-    }
-
-    /// 图标按钮包在固定尺寸容器里：按钮用 frame + autoresizing 定位（NSButton 的内部
-    /// 尺寸约束会干扰 Auto Layout），容器负责进入 Auto Layout 体系
-    private func iconButton(symbol: String, tip: String, action: Selector,
-                            size: NSSize, cornerRadius: CGFloat,
-                            symbolSize: CGFloat = 15,
-                            symbolWeight: NSFont.Weight = .medium,
-                            tint: NSColor = .labelColor) -> (container: NSView, button: ToolbarButton) {
-        let container = NSView(frame: NSRect(origin: .zero, size: size))
-        container.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: size.width),
-            container.heightAnchor.constraint(equalToConstant: size.height),
-        ])
-
-        let button = ToolbarButton(frame: container.bounds)
-        button.target = self
-        button.action = action
-        if var image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) {
-            image = image.withSymbolConfiguration(.init(pointSize: symbolSize, weight: symbolWeight)) ?? image
-            button.image = image
-        } else {
-            button.title = tip
-        }
-        button.isBordered = false
-        button.imagePosition = .imageOnly
-        button.contentTintColor = tint
-        button.toolTip = tip
-        button.wantsLayer = true
-        button.layer?.cornerRadius = cornerRadius
-        button.autoresizingMask = [.width, .height]
-        container.addSubview(button)
-        return (container, button)
     }
 
     private func updateSlideshowButton() {
@@ -1616,7 +1503,7 @@ final class ViewerViewController: NSViewController {
         rotationBar.showPending(false)
         // 「窗口」菜单里按文件名区分多个窗口（标题栏本身是隐藏的）；左上角也显示
         view.window?.title = url.lastPathComponent
-        fileNameLabel.stringValue = url.lastPathComponent
+        fileNameBar.label.stringValue = url.lastPathComponent
         updateLivePhoto(for: url)
         video.show(mainViewerActive && cleanup == nil ? url : nil)
         if currentIsVideo { refreshInspectOverlays() }
@@ -2249,7 +2136,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func updateSortButtonTip() {
-        sortButton?.toolTip = "\(L10n.t("menu.sort", "排序方式")): \(currentSortSummary())"
+        cornerBar.sort.toolTip = "\(L10n.t("menu.sort", "排序方式")): \(currentSortSummary())"
     }
 
     /// 供右上角 ⇅ 按钮与图片右键菜单共用的排序子菜单，和顶部菜单栏「显示 › 排序方式」一致
@@ -4840,7 +4727,7 @@ final class ViewerViewController: NSViewController {
         filmstrip.scrollTo(index: folder.index)
         if let url = folder.current?.url {
             view.window?.title = url.lastPathComponent
-            fileNameLabel.stringValue = url.lastPathComponent
+            fileNameBar.label.stringValue = url.lastPathComponent
             loadRating(for: url)
         }
         updateExifPanel()
@@ -5122,10 +5009,8 @@ final class ViewerViewController: NSViewController {
 
     private func refreshPinButton() {
         let on = isPinned
-        pinButton?.image = NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
-        pinButton?.contentTintColor = on ? .controlAccentColor : .labelColor
-        pinButton?.toolTip = on ? L10n.t("tip.unpin", "取消置顶") : L10n.t("tip.pin", "窗口置顶：浮在其他软件上面")
+        cornerBar.showPinned(on)
+        cornerBar.pin.toolTip = on ? L10n.t("tip.unpin", "取消置顶") : L10n.t("tip.pin", "窗口置顶：浮在其他软件上面")
     }
 
     /// --pintest <输出文件夹>：置顶开关、工具条截图
@@ -5161,7 +5046,8 @@ final class ViewerViewController: NSViewController {
         let urls = actionURLs
         guard cleanup == nil, !urls.isEmpty else { return }
         let picker = NSSharingServicePicker(items: urls)
-        if let b = shareButton, !cornerBar.isHidden, cornerBar.alphaValue > 0, b.window != nil {
+        let b = cornerBar.share
+        if !cornerBar.isHidden, cornerBar.alphaValue > 0, b.window != nil {
             cancelControlsHide()
             picker.show(relativeTo: b.bounds, of: b, preferredEdge: .maxY)
         } else {
@@ -8708,7 +8594,7 @@ final class ViewerViewController: NSViewController {
             if folder.current?.url == info.url {
                 folder.renameCurrent(to: newName)
                 refreshPhotoSearchScope()
-                fileNameLabel.stringValue = newName
+                fileNameBar.label.stringValue = newName
                 view.window?.title = newName
             } else {
                 closePhotoSearchForTransition()

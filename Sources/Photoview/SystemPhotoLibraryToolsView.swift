@@ -8,42 +8,30 @@ final class LibraryTitleBar: NSView {
 
 @MainActor
 final class SystemPhotoLibraryToolsView: NSStackView {
-    let sort = ToolbarButton(frame: .zero)
+    let corner: ViewerCornerBar
+    let auxiliary = NSStackView()
+    var sort: ToolbarButton { corner.sort }
+    var info: ToolbarButton { corner.info }
+    var pin: ToolbarButton { corner.pin }
+    var share: ToolbarButton { corner.share }
     let pickFilter = ToolbarButton(frame: .zero)
     let search = ToolbarButton(frame: .zero)
-    let info = ToolbarButton(frame: .zero)
-    let pin = ToolbarButton(frame: .zero)
-    let share = ToolbarButton(frame: .zero)
     let slideshow = ToolbarButton(frame: .zero)
 
     init(target: SystemPhotoLibraryViewController) {
+        corner = ViewerCornerBar(target: target)
         super.init(frame: .zero)
-        spacing = 2
-        edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
-        let material = NSVisualEffectView()
-        material.material = .hudWindow
-        material.blendingMode = .withinWindow
-        material.state = .active
-        material.wantsLayer = true
-        material.layer?.cornerRadius = 8
-        material.layer?.masksToBounds = true
-        material.frame = bounds
-        material.autoresizingMask = [.width, .height]
-        addSubview(material, positioned: .below, relativeTo: nil)
-        configure(sort, key: "menu.sort", fallback: "排序方式", symbol: "arrow.up.arrow.down",
-                  target: target, action: #selector(target.showSortMenu(_:)))
+        alignment = .centerY
+        spacing = 6
+        auxiliary.spacing = 2
+        addArrangedSubview(auxiliary)
+        addArrangedSubview(corner)
         configure(pickFilter, key: "menu.pickFilter", fallback: "筛选", symbol: "line.3.horizontal.decrease.circle",
                   target: target, action: #selector(target.showPickFilterMenu(_:)))
         configure(search, key: "photoSearch.field", fallback: "搜索照片", symbol: "magnifyingglass",
                   target: target, action: #selector(target.showLibraryPhotoSearch(_:)))
-        configure(info, key: "menu.info", fallback: "照片信息", symbol: "info.circle",
-                  target: target, action: #selector(target.toggleInfoPanel(_:)))
-        configure(pin, key: "menu.pin", fallback: "窗口置顶", symbol: "pin",
-                  target: target, action: #selector(target.togglePinned(_:)))
         configure(slideshow, key: "menu.slideshow", fallback: "幻灯片放映", symbol: "play.fill",
                   target: target, action: #selector(target.toggleSlideshow(_:)))
-        configure(share, key: "menu.share", fallback: "分享…", symbol: "square.and.arrow.up",
-                  target: target, action: #selector(target.shareCurrent(_:)))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -66,7 +54,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         button.setAccessibilityLabel(title)
         button.target = target
         button.action = action
-        addArrangedSubview(button)
+        auxiliary.addArrangedSubview(button)
     }
 }
 
