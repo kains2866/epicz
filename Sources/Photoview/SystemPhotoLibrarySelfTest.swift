@@ -36,6 +36,15 @@ enum SystemPhotoLibrarySelfTest {
             NSLog("LIBRARYTEST FAIL missing canvas, album menu or filmstrip")
             return failures + 1
         }
+        func toolButtons(in view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { toolButtons(in: $0) }
+        }
+        for key in ["menu.info", "menu.share", "menu.sort", "menu.pin"] {
+            let matches = toolButtons(in: root).filter { $0.identifier?.rawValue == key }
+            check(matches.count == 1 && matches.first?.isHiddenOrHasHiddenAncestor == false,
+                  "library toolbar exposes \(key)")
+            check(matches.first?.accessibilityLabel()?.isEmpty == false, "toolbar supplies an accessibility label for \(key)")
+        }
         let albums = [LibraryAlbum(id: "a", title: "Trip"), LibraryAlbum(id: "b", title: "Trip")]
         let large = FakeAssets(count: 10_000)
         source.loads.last?.finish(albums, large)
@@ -61,8 +70,16 @@ enum SystemPhotoLibrarySelfTest {
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
         check(window.firstResponder === canvas, "filmstrip click restores canvas focus")
-        check(strip.collectionView.dragURLs == nil && strip.collectionView.onContextMenu == nil,
-              "filmstrip cannot dispatch folder actions")
+        let thumbnailMenu = strip.collectionView.onContextMenu?(20)
+        let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
+                       #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.toggleLUTPanel(_:)),
+                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:))]
+            + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
+        check(strip.collectionView.dragURLs == nil && [thumbnailMenu, canvas.menu].allSatisfy { menu in
+            guard let items = menu?.items else { return false }
+            return items.count == actions.count && Set(items.compactMap(\.action)) == Set(actions)
+                && items.allSatisfy { $0.target === viewer }
+        }, "filmstrip and canvas expose each library command once and target the library viewer")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -298,6 +315,9 @@ enum SystemPhotoLibrarySelfTest {
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
         check(source.stops == 1, "stop is idempotent")
+        failures += SystemPhotoLibraryLUTSelfTest.run()
+        failures += SystemPhotoLibraryToolsSelfTest.run()
+        failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
         NSLog("LIBRARYTEST summary failures=%d", failures)
         return failures
@@ -339,7 +359,7 @@ final class FakeLibrary: SystemLibraryProviding {
     }
 
     var permission = LibraryPermission.allowed
-    var loads: [(album: String?, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
+    var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }
     var changed: (() -> Void)?
@@ -349,12 +369,15 @@ final class FakeLibrary: SystemLibraryProviding {
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
-        loads.append((albumID, completion))
+        load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)
     }
-    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+    func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        loads.append((albumID, sort, completion))
+    }
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         let token = Int32(requests.count + 1)
-        requests.append(Request(token: token, asset: id, size: size, network: network,
+        requests.append(Request(token: token, asset: item.id, size: size, network: network,
                                 progress: progress, finish: completion))
         return token
     }

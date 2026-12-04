@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import ObjectiveC
+import Photos
 
 /// Exercises the actual window controller, source sheet and AppKit action routing.
 @MainActor
@@ -21,6 +22,12 @@ enum SystemPhotoLibraryHostSelfTest {
             let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 24, pixelsHigh: 16,
                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                           colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            // Include clipped regions and a sharp edge for the inspection masks.
+            let black = NSColor(deviceRed: 0, green: 0, blue: 0, alpha: 1)
+            let white = NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)
+            for y in 0..<16 {
+                for x in 0..<24 { bitmap?.setColor(x < 12 ? black : white, atX: x, y: y) }
+            }
             guard let png = bitmap?.representation(using: .png, properties: [:]) else {
                 throw Failure("cannot encode fixture")
             }
@@ -50,6 +57,9 @@ enum SystemPhotoLibraryHostSelfTest {
                 ("direct package open shows guidance without authorization", { try directPackage(packages[0], file: files[0]) }),
                 ("new folder supersedes pending authorization", { try supersededAuthorization(files) }),
                 ("library commands cannot reach a background folder", { try actionIsolation(files[0]) }),
+                ("photo tool commands follow the active window", { try toolsInActiveWindow(files[0]) }),
+                ("superseded queued inspection releases its rendition", releaseQueuedInspection),
+                ("inspection follows the displayed Photos rendition and active window", { try inspection(files[0]) }),
                 ("Open With drops background folder targets", { try refreshOpenWithMenu(files[0]) }),
                 ("Finder opens a new window beside the active library", { try finderOpen([files[1]]) }),
                 ("Finder multi-selection opens together beside the library", { try finderOpen(files) }),
@@ -413,6 +423,229 @@ enum SystemPhotoLibraryHostSelfTest {
         try expect(shows(folder, file) && original == after, "background fixture changed")
     }
 
+    private static func toolsInActiveWindow(_ file: URL) throws {
+        let folder = ViewerWindowController()
+        let photos = ViewerWindowController()
+        defer { photos.close(); folder.close() }
+        guard let folderWindow = folder.window, let photosWindow = photos.window,
+              let viewer = folder.contentViewController as? ViewerViewController,
+              let mainMenu = NSApp.mainMenu else { throw Failure("missing folder or application menu") }
+        func item(in menu: NSMenu, action: Selector, tag: Int? = nil) -> NSMenuItem? {
+            for candidate in menu.items {
+                if candidate.action == action && (tag == nil || candidate.tag == tag) { return candidate }
+                if let submenu = candidate.submenu, let match = item(in: submenu, action: action, tag: tag) { return match }
+            }
+            return nil
+        }
+        let sort = #selector(ViewerViewController.setSortKey(_:))
+        let actions = [#selector(ViewerViewController.exportAs(_:)), #selector(ViewerViewController.resizeAs(_:)),
+                       #selector(ViewerViewController.exportWithWatermark(_:)), #selector(ViewerViewController.addBorder(_:)),
+                       #selector(ViewerViewController.showExportPresets(_:)), #selector(ViewerViewController.toggleLUTPanel(_:)),
+                       #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
+                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
+        let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
+            + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
+        let commands = try (actions + copyActions).map { action -> NSMenuItem in
+            guard let command = item(in: mainMenu, action: action, tag: action == sort ? -1 : nil) else {
+                throw Failure("missing application menu command for \(action)")
+            }
+            return command
+        }
+        folder.showWindow(nil)
+        folder.open(file)
+        try wait("folder fixture did not load") { viewer.debugHasImage }
+        let source = HostLibrary()
+        photos.showWindow(nil)
+        try enterLibrary(photos, source)
+        source.loadCompletion?([], FakeAssets(count: 3))
+        guard let library = photos.contentViewController as? SystemPhotoLibraryViewController,
+              let order = commands.first(where: { $0.action == sort }) else { throw Failure("missing library or sort menu") }
+        let finderTitle = L10n.t("sort.finder", "跟随访达")
+        try withKeyWindow(photosWindow) {
+            guard let menu = order.menu else { throw Failure("missing Sort submenu") }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            try expect(order.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "Sort submenu did not replace Finder order with library order")
+            for key in SortKey.allCases {
+                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == (key != .name && key != .captureDate),
+                           "wrong library sort visibility for \(key)")
+            }
+            for command in commands {
+                let action = command.action!
+                try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
+                           "active library did not receive \(action)")
+                if action != #selector(NSText.copy(_:)) && action != #selector(ViewerViewController.copyAllText(_:)) {
+                    try expect(library.validateMenuItem(command), "active library disabled \(action)")
+                }
+            }
+            let field = NSTextField(string: "Selected field text")
+            library.view.addSubview(field)
+            field.selectText(nil)
+            guard let fieldEditor = photosWindow.firstResponder as? NSTextView else { throw Failure("missing field editor") }
+            let selection = NSRange(location: 0, length: 8)
+            fieldEditor.setSelectedRange(selection)
+            try expect(NSApp.target(forAction: #selector(NSText.copy(_:))) as? NSTextView === fieldEditor &&
+                       fieldEditor.selectedRange() == selection, "standard Copy must reach the focused text selection")
+            field.removeFromSuperview()
+            let pinAction = #selector(ViewerViewController.togglePinned(_:))
+            guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
+            let backgroundLevel = folderWindow.level
+            // QuietTest places top-level windows below desktop icons. Exercise real levels
+            // synchronously on a transparent fixture, then restore its quiet configuration.
+            let quietLevel = photosWindow.level, alpha = photosWindow.alphaValue
+            photosWindow.alphaValue = 0
+            photosWindow.level = .normal
+            defer { photosWindow.level = quietLevel; photosWindow.alphaValue = alpha }
+            for level in [NSWindow.Level.floating, .normal] {
+                try expect(NSApp.sendAction(pinAction, to: pin.target, from: pin), "pin menu did not dispatch")
+                try expect(photosWindow.level == level && folderWindow.level == backgroundLevel,
+                           "pin changed the wrong window or left the wrong window level")
+                try expect(library.validateMenuItem(pin) && pin.state == (level == .floating ? .on : .off),
+                           "pin checkmark did not follow active window level")
+            }
+        }
+        try withKeyWindow(folderWindow) {
+            for action in copyActions {
+                let command = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                try expect(!library.validateMenuItem(command), "background library accepts \(action)")
+            }
+            guard let menu = order.menu else { throw Failure("lost Sort submenu") }
+            menu.delegate?.menuNeedsUpdate?(menu)
+            for key in SortKey.allCases {
+                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == false,
+                           "folder sort key remained hidden: \(key)")
+            }
+            for command in commands {
+                try expect(NSApp.target(forAction: command.action!, to: command.target, from: command) as? ViewerViewController === viewer,
+                           "switching focus did not restore folder target")
+                _ = viewer.validateMenuItem(command)
+            }
+            try expect(order.title == finderTitle, "switching back to the folder did not restore its sort title")
+        }
+    }
+
+    private static func releaseQueuedInspection() throws {
+        let inspect = ViewerInspectState()
+        let canvas = ZoomableImageView()
+        inspect.showHistogram = true
+        inspect.queue.suspend()
+        defer { inspect.queue.resume() }
+        weak var discarded: CGImage?
+        try autoreleasepool {
+            guard let image = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+            else { throw Failure("missing queued rendition") }
+            discarded = image
+            inspect.refresh(on: canvas, image: image)
+        }
+        try expect(discarded != nil, "fixture did not queue its pixels")
+        inspect.refresh(on: canvas, image: nil)
+        try expect(discarded == nil, "invalidated work retained its queued image")
+    }
+
+    private static func inspection(_ file: URL) throws {
+        let folder = ViewerWindowController()
+        let library = ViewerWindowController()
+        defer { library.close(); folder.close() }
+        folder.showWindow(nil)
+        folder.open(file)
+        guard let viewer = folder.contentViewController as? ViewerViewController,
+              let window = library.window else { throw Failure("missing inspection windows") }
+        try wait("folder pixels unavailable") { viewer.imageView.currentImage != nil }
+        guard let pixels = viewer.imageView.currentImage else { throw Failure("missing fixture pixels") }
+        viewer.toggleHistogram(nil)
+        viewer.toggleClipping(nil)
+        viewer.toggleFocusPeaking(nil)
+        try wait("folder analysis unavailable") { viewer.inspect.histogramView.histogram != nil && viewer.imageView.debugInspectHasMask }
+        let expected = viewer.inspect.histogramView.histogram
+        let mask = viewer.imageView.debugInspectMaskBytes
+        viewer.toggleClipping(nil)
+        viewer.toggleFocusPeaking(nil)
+        let source = HostLibrary()
+        library.showWindow(nil)
+        try enterLibrary(library, source)
+        source.loadCompletion?([], FakeAssets(count: 2))
+        guard let photos = library.contentViewController as? SystemPhotoLibraryViewController else {
+            throw Failure("missing library viewer")
+        }
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let match = view as? T { return match }
+            return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+        }
+        guard let canvas = find(ZoomableImageView.self, in: photos.view) else { throw Failure("missing canvas") }
+        let histogram = #selector(ViewerViewController.toggleHistogram(_:))
+        let clipping = #selector(ViewerViewController.toggleClipping(_:))
+        let peaking = #selector(ViewerViewController.toggleFocusPeaking(_:))
+        source.fullImage?(.image(pixels, final: false))
+        try withKeyWindow(window) {
+            for action in [histogram, clipping, peaking] {
+                guard let item = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first(where: { $0.action == action })
+                else { throw Failure("missing inspection menu action \(action)") }
+                try expect(NSApp.target(forAction: action, to: item.target, from: item) as? SystemPhotoLibraryViewController === photos,
+                           "Photos must own \(action) in the foreground")
+                try expect(NSApp.sendAction(action, to: item.target, from: item), "could not toggle \(action)")
+                try expect(photos.validateMenuItem(item) && item.state == .on, "missing checkmark for \(action)")
+            }
+        }
+        guard let graph = find(ViewerHistogramView.self, in: photos.view) else { throw Failure("missing Photos histogram") }
+        try wait("same pixels produced different inspection results") {
+            !graph.isHidden && graph.histogram == expected && mask != nil && canvas.debugInspectMaskBytes == mask
+        }
+        for (appearance, size) in [(NSAppearance.Name.aqua, NSSize(width: 640, height: 420)),
+                                    (.darkAqua, NSSize(width: 960, height: 680))] {
+            window.appearance = NSAppearance(named: appearance)
+            window.setContentSize(size)
+            photos.view.layoutSubtreeIfNeeded()
+            try expect(canvas.bounds.contains(canvas.convert(graph.bounds, from: graph)), "histogram extends outside Photos canvas")
+        }
+        guard let contextItem = canvas.menu?.items.first(where: { $0.action == histogram }) else {
+            throw Failure("missing canvas inspection menu")
+        }
+        try expect(NSApp.sendAction(histogram, to: contextItem.target, from: contextItem) && graph.isHidden,
+                   "context menu did not toggle the Photos histogram")
+        let previous = Shortcuts.combo(for: .histogram)
+        defer { Shortcuts.set(previous, for: .histogram) }
+        let binding = KeyCombo(keyCode: 32, chars: "u")
+        Shortcuts.set(binding, for: .histogram)
+        func press(_ combo: KeyCombo) throws {
+            guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers, timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, characters: combo.chars,
+                                             charactersIgnoringModifiers: combo.chars, isARepeat: false, keyCode: combo.keyCode)
+            else { throw Failure("missing shortcut event") }
+            canvas.keyDown(with: key)
+        }
+        try press(KeyCombo(keyCode: 4, chars: "h"))
+        try expect(graph.isHidden, "old shortcut still toggles the histogram")
+        try press(binding)
+        try expect(!graph.isHidden, "configured shortcut did not toggle inspection")
+        guard let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw Failure("cannot construct inspection fixtures") }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        guard let final = context.makeImage() else { throw Failure("missing final rendition") }
+        source.fullImage?(.image(final, final: true))
+        try wait("final rendition did not replace preview analysis") { graph.histogram?.highlightPercent == 100 }
+        // Finish analysis while its callback is still waiting for this main-thread turn.
+        try press(binding)
+        try press(binding)
+        photos.inspect.queue.sync {}
+        photos.navigateForward(nil)
+        try drainMainQueue()
+        try expect(graph.histogram == nil && graph.isHidden && !canvas.debugInspectHasMask, "selection restored obsolete inspection")
+        source.fullImage?(.image(final, final: false))
+        photos.inspect.queue.sync {}
+        source.lastObserver?()
+        source.loadCompletion?([], FakeAssets(count: 2, modificationDate: Date()))
+        try drainMainQueue()
+        try expect(graph.histogram == nil && !canvas.debugInspectHasMask, "asset edit restored obsolete inspection")
+        source.fullImage?(.image(pixels, final: false))
+        source.permission = .denied
+        try wait("inspection completion did not discard pixels after revocation") { source.stops == 1 }
+        try expect(graph.histogram == nil && !canvas.debugInspectHasMask, "revoked pixels still inspected")
+        try expect(viewer.inspect.showHistogram && !viewer.inspect.showClipping && !viewer.inspect.showPeaking &&
+                   viewer.inspect.histogramView.histogram == expected, "Photos changed the background folder inspection")
+    }
+
     private static func refreshOpenWithMenu(_ file: URL) throws {
         let folder = ViewerWindowController()
         let library = ViewerWindowController()
@@ -476,7 +709,7 @@ enum SystemPhotoLibraryHostSelfTest {
 
     /// Accessory-mode tests cannot take keyboard focus from the user's app.
     /// Override the key-window lookup just for synchronous routing checks.
-    private static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
+    static func withKeyWindow(_ window: NSWindow, check: () throws -> Void) throws {
         window.makeKeyAndOrderFront(nil)
         if NSApp.keyWindow === window { try check(); return }
         guard QuietTest.on,
@@ -550,6 +783,7 @@ enum SystemPhotoLibraryHostSelfTest {
         var authorization: ((LibraryPermission) -> Void)?
         var loadCompletion: (([LibraryAlbum], LibraryAssets) -> Void)?
         var lastObserver: (() -> Void)?
+        var fullImage: ((LibraryImageResult) -> Void)?
         var loadCount = 0
         var requests: Int32 = 0
         var stops = 0
@@ -569,8 +803,9 @@ enum SystemPhotoLibraryHostSelfTest {
             loadCount += 1
             loadCompletion = completion
         }
-        func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+        func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                      completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+            if size == PHImageManagerMaximumSize { fullImage = completion }
             requests += 1
             return requests
         }

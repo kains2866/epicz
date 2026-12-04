@@ -158,17 +158,12 @@ final class ViewerViewController: NSViewController {
     var isProcessing = false
     private var flashItem: DispatchWorkItem?
     private var isFlashing = false
-    private var exportEstimateWork: DispatchWorkItem?
-    private var exportEstimateCancellation: AtomicFlag?
-    private var exportEstimateCache: [String: (bytes: Int64, quality: Int, edge: Int, met: Bool)] = [:]
-    var exportAccessory: ExportAccessory?
+    private var singleExport: SinglePhotoExportPanel?
+    var exportAccessory: ExportAccessory? { singleExport?.accessory }
     var exportEstimateLabel: NSTextField? { exportAccessory?.estimateLabel }
-    weak var exportSavePanel: NSSavePanel?
+    var exportSavePanel: NSSavePanel? { singleExport?.panel }
     private var aboutWindowController: NSWindowController?
 
-    private static let exportFormats: [(name: String, uti: UTType, ext: String)] = [
-        ("JPEG", .jpeg, "jpg"), ("PNG", .png, "png"), ("HEIC", .heic, "heic"),
-    ]
     private var warmupGeneration = 0
     /// 当前文件夹是否位于外接慢速存储（机械硬盘 / 存储卡 / 网络卷）：切单通道顺序读、延迟后台预热
     private var currentFolderSlow = false
@@ -331,6 +326,7 @@ final class ViewerViewController: NSViewController {
         }
         imageView.onCommand = { [weak self] action in self?.perform(action) }
         imageView.onLUTSourceChange = { [weak self] in self?.refreshLUTPreview() }
+        imageView.onLUTPreviewChange = { [weak self] in self?.refreshInspectOverlays() }
         #if FLIPIC_PRO
         imageView.onKeyUp = { [weak self] event in self?.filmKeyUp(event) ?? false }
         #endif
@@ -2053,10 +2049,7 @@ final class ViewerViewController: NSViewController {
         let panel = lutPanel ?? EpiczLUTPanel()
         panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
         lutPanel = panel
-        if let window = panel.window, window.parent !== parent {
-            parent.addChildWindow(window, ordered: .above)
-        }
-        panel.showWindow(sender)
+        panel.show(attachedTo: parent, sender: sender)
     }
 
     @discardableResult
@@ -2066,8 +2059,7 @@ final class ViewerViewController: NSViewController {
     }
 
     private var activeExportLUT: EpiczLUTReference? {
-        guard mainViewerActive, let selection = lutSelection else { return nil }
-        return .init(assetID: selection.asset.id, assetName: selection.asset.name, intensity: selection.intensity)
+        mainViewerActive ? lutSelection?.exportReference : nil
     }
 
     private func clearLUTPreview() {
@@ -5354,7 +5346,8 @@ final class ViewerViewController: NSViewController {
     /// 后台把当前图按视图上看到的样子（90° 旋转、拉直、裁剪）编码写入目标位置，完成后回主线程提示。
     /// quality 是 40–100 的滑杆值（旧调用给的 0–1 也认）；options 默认用上次记下的
     func runExport(sourceURL: URL, turns: Int, degrees: Double = 0, crop: Straighten.CropSpec? = nil, destURL: URL, uti: String, quality: Double,
-                   options: ExportOptions = .saved, currentBytes: Int64, tags: [String] = [], completion: @escaping (String) -> Void) {
+                   options: ExportOptions = .saved, currentBytes: Int64, tags: [String] = [],
+                   confirmed: ImageExporter.ConfirmedDestination? = nil, completion: @escaping (String) -> Void) {
         isProcessing = true
         flash(L10n.t("msg.exporting", "导出中…"), seconds: 3600)
         let q = quality <= 1 ? quality * 100 : quality
@@ -5363,7 +5356,7 @@ final class ViewerViewController: NSViewController {
             var lutError: Error?
             var writeError: Error?
             let exported = ImageExporter.exportCopy(from: sourceURL, to: destURL, uti: uti, quality: q, options: options,
-                                                     tags: tags, onLUTError: { lutError = $0 }, onWriteError: { writeError = $0 }) {
+                                                     tags: tags, onLUTError: { lutError = $0 }, onWriteError: { writeError = $0 }, confirmed: confirmed) {
                 Straighten.applied(to: $0, turns: turns, degrees: degrees, crop: crop)
             }
             if let out = exported {
@@ -5432,149 +5425,22 @@ final class ViewerViewController: NSViewController {
         let turns = useViewEdits ? imageView.rotationTurns : 0
         let degrees = useViewEdits ? imageView.fineDegrees : 0
         let crop = useViewEdits ? imageView.cropSpec : nil
-        let panel = NSSavePanel()
-        panel.title = L10n.t("exp.title", "导出压缩图片")
-        panel.message = L10n.t("exp.message", "选择保存位置、文件名与格式")
-        panel.directoryURL = sourceURL.deletingLastPathComponent()
-        panel.nameFieldStringValue = sourceURL.deletingPathExtension().lastPathComponent + "-compressed.jpg"
-
-        let d = UserDefaults.standard
-        let acc = ExportAccessory(formats: Self.exportFormats.map { $0.name }, formatIndex: d.integer(forKey: "export.format"),
-                                  quality: d.object(forKey: "export.quality") as? Double ?? 85,
-                                  initialLUT: loader.cachedInfo(for: sourceURL)?.isAnimated == true ? nil : activeExportLUT) { [weak self] in
-            self?.syncExportOptions()
-            self?.scheduleExportEstimate()
-        }
-        panel.accessoryView = acc.view
-        panel.delegate = acc
-        panel.nameFieldStringValue = sourceURL.deletingPathExtension().lastPathComponent + "-compressed.jpg"
-        acc.setPhoto(url: sourceURL, turns: turns, degrees: degrees, crop: crop)
-        exportAccessory = acc
-        exportSavePanel = panel
-        if forResize {
-            panel.title = L10n.t("exp.resizeTitle", "调整尺寸")
-            panel.message = L10n.t("exp.resizeMessage", "填长边的像素数，导出一份缩小后的副本，原图不变")
-            panel.nameFieldStringValue = sourceURL.deletingPathExtension().lastPathComponent + "-resized.jpg"
-            acc.options.focusLongEdge()
-        }
-
-        syncExportOptions()
-        scheduleExportEstimate()
-
-        panel.beginSheetModal(for: window) { [weak self] resp in
-            acc.preview.cancel()
-            guard let self, self.exportAccessory === acc else { return }
-            self.cancelExportEstimate()
-            defer {
-                self.exportAccessory = nil
-                self.exportSavePanel = nil
-            }
-            guard resp == .OK, let url = panel.url else { return }
+        let mode: SinglePhotoExportPanel.Mode = forResize ? .resize : (focusPresets ? .presets : .export)
+        let sheet = SinglePhotoExportPanel(source: sourceURL, directory: sourceURL.deletingLastPathComponent(), mode: mode,
+                                          initialLUT: loader.cachedInfo(for: sourceURL)?.isAnimated == true ? nil : activeExportLUT,
+                                          turns: turns, degrees: degrees, crop: crop, useViewerCache: true)
+        singleExport = sheet
+        sheet.begin(in: window) { [weak self, weak sheet] result in
+            guard let self, self.singleExport === sheet else { return }
+            self.singleExport = nil
             do {
-                try acc.validateConfirmation()
-            } catch {
-                self.flash(error.localizedDescription, seconds: 4)
-                return
-            }
-            let f = Self.exportFormats[acc.popup.indexOfSelectedItem]
-            let options = acc.options.options
-            ExportOptions.saved = options
-            acc.options.watermarkRow.rememberChoice()
-            UserDefaults.standard.set(acc.popup.indexOfSelectedItem, forKey: "export.format")
-            UserDefaults.standard.set(acc.slider.doubleValue, forKey: "export.quality")
-            let currentBytes = ((try? FileManager.default.attributesOfItem(atPath: sourceURL.path))?[.size] as? Int64) ?? 0
-            let tags = panel.tagNames ?? []
-            self.runExport(sourceURL: sourceURL, turns: turns, degrees: degrees,
-                           crop: crop, destURL: url,
-                           uti: f.uti.identifier, quality: acc.slider.doubleValue, options: options,
-                           currentBytes: currentBytes, tags: tags) { msg in
-                self.flash(msg, seconds: 4)
-            }
+                guard let choice = try result.get() else { return }
+                let bytes = ((try? FileManager.default.attributesOfItem(atPath: sourceURL.path))?[.size] as? Int64) ?? 0
+                self.runExport(sourceURL: sourceURL, turns: turns, degrees: degrees, crop: crop, destURL: choice.destination,
+                               uti: choice.uti, quality: choice.quality, options: choice.options, currentBytes: bytes,
+                               tags: choice.tags, confirmed: choice.confirmed) { message in self.flash(message, seconds: 4) }
+            } catch { self.flash(error.localizedDescription, seconds: 4) }
         }
-        if focusPresets {
-            DispatchQueue.main.async { [weak self, weak acc] in
-                guard let acc, self?.exportAccessory === acc else { return }
-                acc.focusPresetMenu()
-            }
-        }
-    }
-
-    // MARK: - 导出面板：格式联动 + 大小预估
-
-    /// 格式变了：保存面板的扩展名、质量滑杆、「文件不超过」跟着变
-    private func syncExportOptions() {
-        guard let acc = exportAccessory, let panel = exportSavePanel,
-              Self.exportFormats.indices.contains(acc.popup.indexOfSelectedItem) else { return }
-        let f = Self.exportFormats[acc.popup.indexOfSelectedItem]
-        if panel.allowedContentTypes != [f.uti] {
-            panel.allowedContentTypes = [f.uti]
-            let base = (panel.nameFieldStringValue as NSString).deletingPathExtension
-            panel.nameFieldStringValue = base + "." + f.ext
-        }
-        acc.slider.isEnabled = f.uti != .png
-        acc.options.isPNG = f.uti == .png
-    }
-
-    private func cancelExportEstimate() {
-        exportEstimateCancellation?.set()
-        exportEstimateCancellation = nil
-        exportEstimateWork?.cancel()
-        exportEstimateWork = nil
-    }
-
-    /// 防抖 0.3s 后在后台真实编码一次（按现在的全部选项），给出预估文件大小（带缓存）
-    private func scheduleExportEstimate() {
-        cancelExportEstimate()
-        guard let acc = exportAccessory, let item = folder.current,
-              Self.exportFormats.indices.contains(acc.popup.indexOfSelectedItem) else { return }
-        let label = acc.estimateLabel
-        let f = Self.exportFormats[acc.popup.indexOfSelectedItem]
-        let options = acc.options.options
-        let quality = acc.slider.doubleValue
-        let degrees = imageView.fineDegrees, crop = imageView.cropSpec
-        let key = "\(item.url.path)#\(imageView.rotationTurns)#\(degrees)#\(crop.map { "\($0.crop)" } ?? "-")#\(f.uti.identifier)#\(Int(quality.rounded()))#\(options)"
-        let fmt = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        func show(_ r: (bytes: Int64, quality: Int, edge: Int, met: Bool)) {
-            if let limit = options.maxBytes, ImageExporter.isLossy(f.uti.identifier), !r.met {
-                label.stringValue = L10n.f("exp.estimateOver", "预计大小： %1$@，仍超过 %2$@ 的限制", fmt(r.bytes), fmt(limit))
-            } else if options.maxBytes != nil, ImageExporter.isLossy(f.uti.identifier), r.quality < Int(quality.rounded()) || options.maxLongEdge != nil {
-                label.stringValue = L10n.f("exp.estimateTuned", "预计大小： %1$@（质量 %2$d，长边 %3$d 像素）", fmt(r.bytes), r.quality, r.edge)
-            } else {
-                label.stringValue = L10n.f("exp.estimate", "预计大小： %@", fmt(r.bytes))
-            }
-        }
-        if let cached = exportEstimateCache[key] {
-            show(cached)
-            return
-        }
-        label.stringValue = L10n.f("exp.estimating", "预计大小：计算中…")
-        let turns = imageView.rotationTurns
-        let loader = self.loader
-        let cancellation = AtomicFlag()
-        exportEstimateCancellation = cancellation
-        let work = DispatchWorkItem { [weak self] in
-            guard !cancellation.isSet else { return }
-            // 要限制大小或长边时必须用全分辨率；否则用看图缓存的那张
-            let full = options.maxBytes != nil || options.maxLongEdge != nil ? ImageLoader.decodedFull(url: item.url) : loader.fullImage(for: item.url)
-            guard !cancellation.isSet else { return }
-            let image = full.flatMap { Straighten.applied(to: $0, turns: turns, degrees: degrees, crop: crop) }
-            var result: (bytes: Int64, quality: Int, edge: Int, met: Bool)?
-            if let image, let out = ImageExporter.encode(image, source: item.url, uti: f.uti.identifier, quality: quality, options: options,
-                                                         preview: true, cancelled: { cancellation.isSet }) {
-                result = (Int64(out.data.count), out.quality, max(out.width, out.height), out.limitMet)
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !cancellation.isSet else { return }
-                if let result {
-                    self.exportEstimateCache[key] = result
-                    show(result)
-                } else {
-                    self.exportEstimateLabel?.stringValue = L10n.f("exp.estimate", "预计大小： %@", "--")
-                }
-            }
-        }
-        exportEstimateWork = work
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     // MARK: - 旋转、拉直与保存

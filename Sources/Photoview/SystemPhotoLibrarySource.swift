@@ -3,6 +3,11 @@ import Photos
 
 enum LibraryPermission { case unknown, allowed, denied, restricted }
 struct LibraryAlbum { let id: String; let title: String }
+enum LibrarySortKey { case libraryOrder, captureDate, name }
+struct LibrarySortOrder: Equatable {
+    var key: LibrarySortKey = .libraryOrder
+    var reversed = false
+}
 struct LibraryImageItem: Equatable {
     let id: String
     let pixelSize: CGSize
@@ -20,11 +25,18 @@ protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
-    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+    func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
     func observe(_ changed: @escaping () -> Void)
     func stop()
+}
+
+extension SystemLibraryProviding {
+    func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        load(albumID: albumID, completion: completion)
+    }
 }
 
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
@@ -32,13 +44,35 @@ protocol PhotoKitAccess: AnyObject {
     var status: PHAuthorizationStatus { get }
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
-    func images(in album: PHAssetCollection?) -> PHFetchResult<PHAsset>
+    func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
+    func originalFilename(for asset: PHAsset) -> String?
     func image(id: String) -> PHAsset?
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+}
+
+enum LibraryPhotoFilename {
+    static func original(for asset: PHAsset) -> String? {
+        let names = PHAssetResource.assetResources(for: asset).map { resource -> (PHAssetResourceType, String?) in
+            #if compiler(>=6.4)
+            if #available(macOS 27, *) { return (resource.type, resource.filename) }
+            #endif
+            return (resource.type, resource.originalFilename)
+        }
+        return original(in: names)
+    }
+
+    static func original(in resources: [(type: PHAssetResourceType, filename: String?)]) -> String? {
+        for type in [PHAssetResourceType.photo, .fullSizePhoto, .alternatePhoto] {
+            if let name = resources.first(where: { $0.type == type && $0.filename?.isEmpty == false })?.filename {
+                return (name as NSString).lastPathComponent
+            }
+        }
+        return nil
+    }
 }
 
 private final class SystemPhotos: PhotoKitAccess {
@@ -62,15 +96,23 @@ private final class SystemPhotos: PhotoKitAccess {
         return options
     }
 
-    func images(in album: PHAssetCollection?) -> PHFetchResult<PHAsset> {
+    func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> {
         let options = visibleImages()
+        if !sortDescriptors.isEmpty {
+            options.sortDescriptors = sortDescriptors
+        } else if album == nil {
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        }
         if let album { return PHAsset.fetchAssets(in: album, options: options) }
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         return PHAsset.fetchAssets(with: options)
     }
 
     func image(id: String) -> PHAsset? {
         PHAsset.fetchAssets(withLocalIdentifiers: [id], options: visibleImages()).firstObject
+    }
+
+    func originalFilename(for asset: PHAsset) -> String? {
+        LibraryPhotoFilename.original(for: asset)
     }
 
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
@@ -84,26 +126,81 @@ private final class SystemPhotos: PhotoKitAccess {
     func unregister(_ observer: PHPhotoLibraryChangeObserver) { PHPhotoLibrary.shared().unregisterChangeObserver(observer) }
 }
 
+private struct CachedFilename {
+    let modificationDate: Date?
+    let name: String?
+}
+
+private struct PhotoSortIndex {
+    let fetchIndices: [Int]
+    let positions: [String: Int]
+
+    init?(result: PHFetchResult<PHAsset>, operation: Operation, reversed: Bool,
+          filename: (PHAsset) -> String?) {
+        var entries: [(fetchIndex: Int, id: String, name: String?)] = []
+        entries.reserveCapacity(result.count)
+        for index in 0..<result.count {
+            guard !operation.isCancelled else { return nil }
+            entries.append(autoreleasepool {
+                let asset = result.object(at: index)
+                return (index, asset.localIdentifier, filename(asset))
+            })
+        }
+        do {
+            try entries.sort {
+                guard !operation.isCancelled else { throw CancellationError() }
+                switch ($0.name, $1.name) {
+                case let (a?, b?):
+                    let order = a.localizedStandardCompare(b)
+                    if order != .orderedSame { return order == (reversed ? .orderedDescending : .orderedAscending) }
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): break
+                }
+                return reversed ? $1.id < $0.id : $0.id < $1.id
+            }
+        } catch { return nil }
+
+        var indices: [Int] = []
+        var positions: [String: Int] = [:]
+        indices.reserveCapacity(entries.count)
+        positions.reserveCapacity(entries.count)
+        for entry in entries {
+            guard !operation.isCancelled else { return nil }
+            positions[entry.id] = indices.count
+            indices.append(entry.fetchIndex)
+        }
+        self.fetchIndices = indices
+        self.positions = positions
+    }
+}
+
 private struct PhotoSnapshot: LibraryAssets {
     let result: PHFetchResult<PHAsset>?
     let access: PhotoKitAccess
     let count: Int
+    let sortIndex: PhotoSortIndex?
+    let reversed: Bool
     // PhotoKit tracks changes to outstanding fetches. Retain folder membership fetches
     // too, so an album-only change can invalidate the visible album menu.
     let collections: [PHFetchResult<PHCollection>]
 
+    private func oriented(_ index: Int) -> Int { reversed ? count - 1 - index : index }
+
     func item(at index: Int) -> LibraryImageItem {
         precondition((0..<count).contains(index))
-        let asset = result!.object(at: index)
+        let position = oriented(index)
+        let asset = result!.object(at: sortIndex?.fetchIndices[position] ?? position)
         return LibraryImageItem(id: asset.localIdentifier,
                                 pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
                                 modificationDate: asset.modificationDate)
     }
 
     func index(of id: String) -> Int? {
+        if let sortIndex { return sortIndex.positions[id].map(oriented) }
         guard let result, let asset = access.image(id: id) else { return nil }
         let index = result.index(of: asset)
-        return index == NSNotFound ? nil : index
+        return index == NSNotFound ? nil : oriented(index)
     }
 }
 
@@ -146,6 +243,10 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         return queue
     }()
     private var loadOperation: BlockOperation?
+    // Main-thread cache from the most recent completed name index in this window.
+    private var cachedNames: [String: CachedFilename] = [:]
+    private var nameCacheGeneration: UInt = 0
+    private static let nameCacheLimit = 50_000
     private var requests: [Int32: PendingLibraryImage] = [:]
     private var nextID: Int32 = 0
     private var generation: UInt = 0
@@ -172,10 +273,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     }
 
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)
+    }
+
+    func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         loadOperation?.cancel()
         let operation = BlockOperation()
         loadOperation = operation
-        operation.addExecutionBlock { [weak self, weak operation, access] in
+        let previousNames = sort.key == .name ? cachedNames : [:]
+        operation.addExecutionBlock { [weak self, weak operation, access, nameCacheGeneration] in
             guard let operation, !operation.isCancelled else { return }
             var albums: [LibraryAlbum] = []
             var selected: PHAssetCollection?
@@ -198,23 +304,54 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             }
 
             var result: PHFetchResult<PHAsset>?
-            if LibraryPermission(access.status) == .allowed {
+            let hasAccess = LibraryPermission(access.status) == .allowed
+            if hasAccess {
                 visit(nil, prefix: "")
                 guard !operation.isCancelled else { return }
-                if albumID == nil || selected != nil { result = access.images(in: selected) }
+                if albumID == nil || selected != nil {
+                    let descriptors = sort.key == .captureDate ? [
+                        NSSortDescriptor(key: "creationDate", ascending: sort.reversed)
+                    ] : []
+                    result = access.images(in: selected, sortDescriptors: descriptors)
+                }
             }
+            var sortIndex: PhotoSortIndex?
+            var nextNames: [String: CachedFilename] = [:]
+            if sort.key == .name, let result {
+                nextNames.reserveCapacity(min(result.count, Self.nameCacheLimit))
+                sortIndex = PhotoSortIndex(result: result, operation: operation, reversed: sort.reversed) { asset in
+                    let id = asset.localIdentifier
+                    let date = asset.modificationDate
+                    let entry: CachedFilename
+                    if let cached = previousNames[id], cached.modificationDate == date {
+                        entry = cached
+                    } else {
+                        let name = access.originalFilename(for: asset)
+                        entry = CachedFilename(modificationDate: date, name: name == "" ? nil : name)
+                    }
+                    if nextNames.count < Self.nameCacheLimit { nextNames[id] = entry }
+                    return entry.name
+                }
+            }
+            guard !operation.isCancelled else { return }
             let snapshot = PhotoSnapshot(result: result, access: access, count: result?.count ?? 0,
+                                         sortIndex: sortIndex, reversed: sort.key == .libraryOrder && sort.reversed,
                                          collections: collectionResults)
-            DispatchQueue.main.async { [weak self, albums] in
+            DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
+                if !hasAccess {
+                    self.invalidateCachedNames()
+                } else if sort.key == .name, self.nameCacheGeneration == nameCacheGeneration {
+                    self.cachedNames = nextNames
+                }
                 completion(albums, snapshot)
             }
         }
         queue.addOperation(operation)
     }
 
-    func request(id: String, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
@@ -240,7 +377,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             let validSize = size == PHImageManagerMaximumSize ||
                 (size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0)
             guard validSize,
-                  LibraryPermission(access.status) == .allowed, let asset = access.image(id: id) else {
+                  LibraryPermission(access.status) == .allowed, let asset = access.image(id: item.id),
+                  asset.localIdentifier == item.id, asset.modificationDate == item.modificationDate,
+                  CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize else {
                 deliver([.failure])
                 return
             }
@@ -304,13 +443,20 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         guard changed != nil, observer == nil, permission == .allowed else { return }
         let observer = LibraryChangeObserver { [weak self, generation] in
             guard let self, self.generation == generation else { return }
+            self.invalidateCachedNames()
             self.changed?()
         }
         self.observer = observer
         access.register(observer)
     }
 
+    private func invalidateCachedNames() {
+        cachedNames.removeAll()
+        nameCacheGeneration &+= 1
+    }
+
     func stop() {
+        invalidateCachedNames()
         generation &+= 1
         loadOperation?.cancel()
         loadOperation = nil

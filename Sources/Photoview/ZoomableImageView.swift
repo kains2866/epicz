@@ -65,6 +65,7 @@ final class ZoomableImageView: NSView {
     }
     private var baseImage: CGImage?      // 未旋转原图
     var onLUTSourceChange: (() -> Void)?
+    var onLUTPreviewChange: (() -> Void)?
     private(set) var lutPreviewImage: CGImage?
     private var quarterTurns = 0
     /// 拉直的角度（顺时针为正，±45°），在 90° 旋转之后再转；转完居中裁成同比例的正矩形
@@ -443,11 +444,12 @@ final class ZoomableImageView: NSView {
         if #available(macOS 14, *) { layer.wantsExtendedDynamicRangeContent = on }
     }
 
+    var inspectedImage: CGImage? { lutPreviewImage ?? image }
     var unfilteredDisplayImage: CGImage? { image }
     var debugImage: CGImage? { unfilteredDisplayImage }
 
     func setLUTPreview(_ preview: CGImage?, for source: CGImage) {
-        guard image === source, preview != nil || lutPreviewImage != nil else { return }
+        guard image === source, preview !== lutPreviewImage else { return }
         lutPreviewImage = preview
         let displayed = preview ?? source
         CATransaction.begin()
@@ -455,6 +457,7 @@ final class ZoomableImageView: NSView {
         imageLayer.contents = ImageLoader.surface(for: displayed) ?? displayed
         setEDR(imageLayer, ImageLoader.isHDR(displayed))
         CATransaction.commit()
+        onLUTPreviewChange?()
     }
 
     /// 未旋转的底图和它是不是草图（胶片滤镜在开关时用它当原图）
@@ -943,6 +946,12 @@ final class ZoomableImageView: NSView {
     var debugImageFrame: CGRect { imageLayer.frame }
     /// 照片在视图里的位置（翻转坐标，左上原点）
     var imageFrame: CGRect { imageLayer.frame }
+    #if DEBUG
+    var debugInspectMaskBytes: Data? {
+        guard let contents = inspectLayer.contents else { return nil }
+        return (contents as! CGImage).dataProvider?.data as Data?
+    }
+    #endif
     var debugInspectHasMask: Bool { !inspectLayer.isHidden && inspectLayer.contents != nil }
     var debugAFVisible: Bool { !afLayer.isHidden && !afBoxes.isEmpty }
     var debugAFBounds: CGRect { afLayer.path?.boundingBoxOfPath ?? .zero }

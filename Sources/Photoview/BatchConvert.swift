@@ -337,7 +337,7 @@ enum BatchConvert {
 }
 
 /// 主线程设、后台线程读的取消标志
-final class AtomicFlag {
+final class AtomicFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
     func set() { lock.lock(); value = true; lock.unlock() }

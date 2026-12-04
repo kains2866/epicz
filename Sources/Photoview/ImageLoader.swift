@@ -374,7 +374,8 @@ final class ImageLoader {
     static let debugIgnoreSystemRAW = UserDefaults.standard.bool(forKey: "debugIgnoreSystemRAW")
 
     private static func systemDecodedFull(_ src: CGImageSource, maxPixel: CGFloat?, hdr: Bool) -> CGImage? {
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
+        let index = CGImageSourceGetPrimaryImageIndex(src)
+        let props = CGImageSourceCopyPropertiesAtIndex(src, index, nil) as? [String: Any]
         var maxSide = max(props?["PixelWidth"] as? Int ?? 0, props?["PixelHeight"] as? Int ?? 0)
         if let maxPixel { maxSide = min(maxSide, Int(maxPixel)) }
         if maxSide > 0 {
@@ -385,9 +386,9 @@ final class ImageLoader {
                 kCGImageSourceShouldCacheImmediately: true,
             ]
             if hdr { addHDRRequest(&options) }
-            return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+            return CGImageSourceCreateThumbnailAtIndex(src, index, options as CFDictionary)
         }
-        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        return CGImageSourceCreateImageAtIndex(src, index, nil)
     }
 
     /// 全分辨率图（带 EXIF 方向校正），供放大查看；只在预览分辨率不够时才解码

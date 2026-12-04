@@ -23,6 +23,10 @@ final class EpiczLUTPanel: NSWindowController {
         let lut: EpiczLUT
         let intensity: Double
 
+        var exportReference: EpiczLUTReference {
+            .init(assetID: asset.id, assetName: asset.name, intensity: intensity)
+        }
+
         /// Renders off the main actor. Cancel the previous render when the selection or image changes.
         func render(_ image: CGImage) async throws -> CGImage {
             try await Renderer.shared.render(image, with: self)
@@ -111,6 +115,11 @@ final class EpiczLUTPanel: NSWindowController {
 
     deinit {
         selectionTask?.cancel()
+    }
+
+    func show(attachedTo parent: NSWindow, sender: Any?) {
+        if let window, window.parent !== parent { parent.addChildWindow(window, ordered: .above) }
+        showWindow(sender)
     }
 
     override func showWindow(_ sender: Any?) {

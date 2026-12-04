@@ -1,0 +1,97 @@
+import AppKit
+
+@MainActor
+final class SystemPhotoLibraryToolsView: NSStackView {
+    let sort = NSButton()
+    let info = NSButton()
+    let pin = NSButton()
+    let share = NSButton()
+
+    init(target: SystemPhotoLibraryViewController) {
+        super.init(frame: .zero)
+        spacing = 3
+        configure(sort, key: "menu.sort", fallback: "排序方式", symbol: "arrow.up.arrow.down",
+                  target: target, action: #selector(target.showSortMenu(_:)))
+        configure(info, key: "menu.info", fallback: "照片信息", symbol: "info.circle",
+                  target: target, action: #selector(target.toggleInfoPanel(_:)))
+        configure(pin, key: "menu.pin", fallback: "窗口置顶", symbol: "pin",
+                  target: target, action: #selector(target.togglePinned(_:)))
+        configure(share, key: "menu.share", fallback: "分享…", symbol: "square.and.arrow.up",
+                  target: target, action: #selector(target.shareCurrent(_:)))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func configure(_ button: NSButton, key: String, fallback: String, symbol: String,
+                           target: AnyObject, action: Selector) {
+        let title = L10n.t(key, fallback)
+        button.identifier = NSUserInterfaceItemIdentifier(key)
+        button.bezelStyle = .rounded
+        button.title = title
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        button.imagePosition = .imageOnly
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
+        button.target = target
+        button.action = action
+        addArrangedSubview(button)
+    }
+}
+
+/// Keep the delegate and temporary file alive after the user picks a service, even if
+/// the viewer closes before Mail, AirDrop, or another service finishes with the file.
+@MainActor
+final class LibrarySharePresentation: NSObject, @preconcurrency NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+    private let picker: NSSharingServicePicker
+    private var service: NSSharingService?
+    private var completion: (() -> Void)?
+    private var activeDelegate: LibrarySharePresentation?
+
+    init(picker: NSSharingServicePicker, completion: @escaping () -> Void) {
+        self.picker = picker
+        self.completion = completion
+        super.init()
+        picker.delegate = self
+    }
+
+    static func present(_ url: URL, from anchor: NSView, completion: @escaping () -> Void) -> () -> Void {
+        let presentation = LibrarySharePresentation(picker: NSSharingServicePicker(items: [url]), completion: completion)
+        presentation.picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        return presentation.dismissIfUnchosen
+    }
+
+    func dismissIfUnchosen() {
+        guard completion != nil, service == nil else { return }
+        picker.close()
+        if service == nil { finish() }
+    }
+
+    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        self.service = service
+        if service == nil { finish() } else { activeDelegate = self }
+    }
+
+    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker,
+                              delegateFor sharingService: NSSharingService) -> NSSharingServiceDelegate? {
+        service = sharingService
+        activeDelegate = self
+        return self
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
+
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
+
+    deinit {
+        // The owner can disappear before AppKit ever shows the picker.
+        if let completion { DispatchQueue.main.async { completion() } }
+    }
+
+    private func finish() {
+        let done = completion
+        completion = nil
+        done?()
+        service = nil
+        activeDelegate = nil
+    }
+}

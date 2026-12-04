@@ -269,6 +269,11 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         onChange?()
     }
 
+    func enableBorder() {
+        borderCheck.state = .on
+        sync()
+    }
+
     /// 「调整尺寸…」进来：勾上长边限制，光标放在像素数上，直接改数字
     func focusLongEdge() {
         longCheck.state = .on
@@ -417,9 +422,15 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         try options.validateByteLimit()
     }
 
+    var allowsReplacement = true
+    var checkDestination: ((URL) throws -> Void)?
+    private(set) var confirmedDestination: ImageExporter.ConfirmedDestination?
+
     func panel(_ sender: Any, validate url: URL) throws {
-        try ImageExporter.validateDestination(url, source: sourceURL)
+        confirmedDestination = nil
+        try checkDestination?(url)
         try validateConfirmation()
+        if let sourceURL { confirmedDestination = try ImageExporter.confirmDestination(url, source: sourceURL, allowReplacement: allowsReplacement) }
     }
 
     /// 预览用哪张照片：和导出时一样带上旋转、拉直、裁剪
