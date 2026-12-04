@@ -17,8 +17,22 @@ final class LibraryVideoPlayback {
     private var playbackError: NSObjectProtocol?
     private var keyMonitor: Any?
     private var playerView: LibraryVideoPlayerView?
-    private(set) var status: LibraryImageStatus? { didSet { refreshTransport(); onChange?() } }
-    var onChange: (() -> Void)?
+    private(set) var status: LibraryImageStatus? {
+        didSet {
+            switch status {
+            case .loading:
+                bar.showStatus((L10n.t("photoLibrary.videoLoading", "正在准备视频…"), L10n.t("alert.cancel", "取消")))
+            case .cloud:
+                bar.showStatus((L10n.t("photoLibrary.videoCloud", "此视频储存在 iCloud 中。"), L10n.t("photoLibrary.download", "下载以查看")))
+            case .downloading(let progress):
+                bar.showStatus((L10n.f("photoLibrary.downloading", "正在下载… %d%%", progress), L10n.t("alert.cancel", "取消")))
+            case .failure:
+                bar.showStatus((L10n.t("photoLibrary.videoFailure", "无法播放此视频。"), L10n.t("photoLibrary.retry", "重试")))
+            default: bar.showStatus(nil)
+            }
+            refreshTransport()
+        }
+    }
     var onPlayerKey: ((NSEvent) -> Bool)?
 
     init(source: SystemLibraryProviding, canvas: ZoomableImageView) {
@@ -59,12 +73,6 @@ final class LibraryVideoPlayback {
         let duration = player?.currentItem?.duration.seconds ?? .nan
         let total = duration.isFinite ? duration : posterDuration
         let time = player?.currentTime().seconds ?? total * posterPosition
-        let available: Bool
-        switch status {
-        case nil, .ready: available = true
-        default: available = false
-        }
-        bar.setPlaybackAvailable(available, canSeek: available && total > 0)
         bar.update(time: time.isFinite ? time : 0, duration: total, playing: (player?.rate ?? 0) != 0,
                    muted: player?.isMuted ?? VideoPlayback.muted, volume: volume)
     }
@@ -77,7 +85,7 @@ final class LibraryVideoPlayback {
 
     var isSupported: Bool { source is LibraryVideoProviding }
 
-    func toggle(_ item: LibraryImageItem, isCurrent: @escaping () -> Bool) {
+    func toggle(_ item: LibraryImageItem, fromTransport: Bool, isCurrent: @escaping () -> Bool) {
         if let player = playerView?.player {
             if player.timeControlStatus == .paused {
                 let duration = player.currentItem?.duration.seconds ?? 0
@@ -88,13 +96,14 @@ final class LibraryVideoPlayback {
             }
             refreshTransport()
         } else if status != nil {
-            stop()
+            if fromTransport { performStatusAction(for: item, isCurrent: isCurrent) }
+            else { stop() }
         } else {
             prepare(item, network: false, isCurrent: isCurrent)
         }
     }
 
-    func performStatusAction(for item: LibraryImageItem, isCurrent: @escaping () -> Bool) {
+    private func performStatusAction(for item: LibraryImageItem, isCurrent: @escaping () -> Bool) {
         switch status {
         case .cloud: prepare(item, network: true, isCurrent: isCurrent)
         case .failure(let network): prepare(item, network: network, isCurrent: isCurrent)
@@ -177,8 +186,10 @@ final class LibraryVideoPlayback {
             }
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self, weak player] _ in
-            guard let self, let player, self.playerView?.player === player else { return }
-            self.refreshTransport()
+            MainActor.assumeIsolated {
+                guard let self, let player, self.playerView?.player === player else { return }
+                self.refreshTransport()
+            }
         }
         if posterPosition > 0 { seek(player, fraction: posterPosition) }
         status = .ready

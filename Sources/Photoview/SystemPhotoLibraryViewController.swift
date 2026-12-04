@@ -12,6 +12,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas, canAnalyze: { [weak self] in self?.canUseCanvasPhoto == true })
     private(set) lazy var tools = SystemPhotoLibraryToolsView(target: self)
     private var detailsPanel: InfoPanelView?
+    private var detailsAboveVideoBar: NSLayoutConstraint?
     /// Flipic-local picks, color labels and fallback ratings (issue #39); tests inject an isolated store.
     var picksStore: LibraryPicksStore
     private var filter = LibraryFilter()
@@ -284,7 +285,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         albums.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         strip.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(strip)
-        video.bar.onToggle = { [weak self] in self?.toggleVideoPlayback(nil) }
+        video.bar.onToggle = { [weak self] in
+            guard let self else { return }
+            if view.window?.firstResponder is NSText { focusCanvas() }
+            toggleVideoPlayback(video.bar)
+        }
+        video.bar.focusFallback = canvas
         for child in [albums, filename, position, tools] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleBar.addSubview(child)
@@ -489,7 +495,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             else if self.showsInfo { self.toggleInfoPanel(nil) }
             else if self.preview.member != nil { self.showSavedPhoto(nil) }
         }
-        video.onChange = { [weak self] in self?.renderNotice() }
         video.onPlayerKey = { [weak self] event in
             guard let self, KeyCombo(event: event)?.isMenuCombo == false else { return false }
             if self.handleVideoKey(event) { return true }
@@ -1824,12 +1829,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard editor == nil else { return }
         if let batch { batch.stop(); return }
         if exportBusy { cancelExport(preservingPublishedResult: true); return }
-        if video.status != nil {
-            guard hasAccess(), videoAvailable, let item = selected else { return }
-            video.performStatusAction(for: item, isCurrent: videoValidator(for: item))
-            focusCanvas()
-            return
-        }
         if let liveStatus {
             switch liveStatus {
             case .cloud: requestLivePhoto(network: true)
@@ -1860,28 +1859,24 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func renderNotice() {
         updateBrowseBar()
         let isLive = liveStatus != nil
-        let isVideo = video.status != nil
         let text: String
         var action: String?
-        switch video.status ?? liveStatus ?? status {
+        switch liveStatus ?? status {
         case .ready: text = slideshow.paused ? L10n.t("msg.slidePaused", "已暂停 · 单击继续") : ""
         case .loading:
-            if isVideo { text = L10n.t("photoLibrary.videoLoading", "正在准备视频…") }
-            else if isLive { text = L10n.t("photoLibrary.liveLoading", "正在准备实况照片…") }
+            if isLive { text = L10n.t("photoLibrary.liveLoading", "正在准备实况照片…") }
             else { text = L10n.t("photoLibrary.loading", "正在载入…") }
-            if isLive || isVideo { action = L10n.t("alert.cancel", "取消") }
+            if isLive { action = L10n.t("alert.cancel", "取消") }
         case .empty: text = L10n.t("photoLibrary.empty", "没有照片")
         case .cloud:
-            if isVideo { text = L10n.t("photoLibrary.videoCloud", "此视频储存在 iCloud 中。") }
-            else if isLive { text = L10n.t("photoLibrary.liveCloud", "实况照片的动态内容储存在 iCloud 中。") }
+            if isLive { text = L10n.t("photoLibrary.liveCloud", "实况照片的动态内容储存在 iCloud 中。") }
             else { text = L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。") }
             action = L10n.t("photoLibrary.download", "下载以查看")
         case let .downloading(percent):
             text = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
             action = L10n.t("alert.cancel", "取消")
         case .failure:
-            if isVideo { text = L10n.t("photoLibrary.videoFailure", "无法播放此视频。") }
-            else if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
+            if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
             else { text = L10n.t("photoLibrary.failure", "无法载入此照片。") }
             action = L10n.t("photoLibrary.retry", "重试")
         }
@@ -1892,7 +1887,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             notice.isHidden = false
             return
         }
-        let motionNeedsAction = (isLive || isVideo) && action != nil
+        let motionNeedsAction = isLive && action != nil
         if exportBusy || (exportMessage != nil && !motionNeedsAction) {
             message.stringValue = exportMessage ?? L10n.t("msg.exporting", "导出中…")
             button.title = L10n.t("alert.cancel", "取消")
@@ -1908,8 +1903,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 }
 
 extension SystemPhotoLibraryViewController {
-    private var videoAvailable: Bool { videoTarget(nil) != nil }
-
     private func videoTarget(_ sender: Any?) -> LibraryImageItem? {
         guard mediaScopeReady, video.isSupported, let window = view.window, window === NSApp.keyWindow,
               window.attachedSheet == nil, !(window.firstResponder is NSText),
@@ -1924,8 +1917,9 @@ extension SystemPhotoLibraryViewController {
             endComparison(resume: false)
             display(next, in: assets, selectionChanged: false)
         }
-        video.toggle(item, isCurrent: videoValidator(for: item))
-        focusCanvas()
+        let fromTransport = sender is VideoBar
+        video.toggle(item, fromTransport: fromTransport, isCurrent: videoValidator(for: item))
+        if !fromTransport { focusCanvas() }
     }
 
     @objc private func stopVideo() { video.stop() }
@@ -1938,7 +1932,7 @@ extension SystemPhotoLibraryViewController {
     private func videoValidator(for item: LibraryImageItem) -> () -> Bool {
         { [weak self] in
             guard let self else { return false }
-            return self.hasAccess() && self.videoAvailable && self.selected == item
+            return self.hasAccess() && self.mediaScopeReady && self.displayedAsset == item
         }
     }
 
@@ -2216,6 +2210,7 @@ extension SystemPhotoLibraryViewController {
         tools.slideshow.setAccessibilityLabel(slideTitle)
         tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         video.showTransport(duration: mediaScopeReady ? displayedAsset?.videoDuration : nil)
+        detailsAboveVideoBar?.isActive = !video.bar.isHidden
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
         tools.pickFilter.state = filter.isActive ? .on : .off
@@ -2352,6 +2347,8 @@ extension SystemPhotoLibraryViewController {
             panel.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -8),
             panel.bottomAnchor.constraint(lessThanOrEqualTo: canvas.bottomAnchor, constant: -8),
         ])
+        detailsAboveVideoBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: video.bar.topAnchor, constant: -8)
+        detailsAboveVideoBar?.isActive = !video.bar.isHidden
         let visibleCanvas = NSLayoutGuide()
         browser.addLayoutGuide(visibleCanvas)
         NSLayoutConstraint.activate([
