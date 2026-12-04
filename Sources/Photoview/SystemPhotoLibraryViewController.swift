@@ -102,6 +102,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var thumbnails = SystemPhotoLibraryFilmstrip(strip: strip, source: source)
     private(set) var stripHeight: NSLayoutConstraint!
 
+    var recognizeSearchImage: @Sendable (CGImage, EpiczPhotoSearch.Mode) async throws -> EpiczPhotoSearch.Analysis = { image, mode in
+        try await PhotoSearchVision.analyze(image, mode: mode)
+    }
+
     private static let recentAlbumKey = "systemLibraryRecentAlbum"
     static let pagingZoomKey = "systemLibraryKeepPagingZoom"
     lazy var searchController: LibrarySearchController = {
@@ -1572,7 +1576,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if let name { return LibrarySearchAnalysis(filename: name) }
             return nil
         }
-        let vision = try? await PhotoSearchVision.analyze(pixel, mode: mode)
+        let vision = try? await recognizeSearchImage(pixel, mode)
         return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name)
     }
 

@@ -429,12 +429,9 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(false, "missing filmstrip")
             return
         }
-        do {
-            // First Vision invocation warms the recognition model, which can
-            // take tens of seconds cold; the search below reuses warm models.
-            let vision = try? await PhotoSearchVision.analyze(Self.dummyPixel!, mode: .text)
-            check(vision != nil, "local Vision recognition answers a synthetic rendition")
-        }
+        // These blank test renditions have no text. Return a successful recognition so the
+        // cache, refresh and cancellation checks are independent of installed Vision models.
+        viewer.recognizeSearchImage = { _, _ in .init(text: "") }
         func finishRenditions() {
             for request in source.requests where !source.settled.contains(request.token) {
                 source.settled.insert(request.token)
@@ -448,8 +445,11 @@ enum SystemPhotoLibrarySearchSelfTest {
               "opening the library triggers no search-sized or network scans")
         viewer.goLast(nil)
         finishRenditions()
+        root.layoutSubtreeIfNeeded()
+        check(!viewer.canvas.bounds.isEmpty, "the original photo has a laid-out viewport before setting zoom")
         viewer.zoomActual(nil)
         let canvasStateBefore = viewer.canvas.viewState
+        let canvasFrameBefore = viewer.canvas.frame
         let displayedBefore = viewer.displayedAsset?.id
         let selectedBefore = viewer.orderedSelectionIDs
 
@@ -549,7 +549,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(canvasStateAfter.fit == canvasStateBefore.fit && abs(canvasStateAfter.zoom - canvasStateBefore.zoom) < 1e-9
               && abs(canvasStateAfter.center.x - canvasStateBefore.center.x) < 1e-9
               && abs(canvasStateAfter.center.y - canvasStateBefore.center.y) < 1e-9,
-              "clearing the search preserves the canvas zoom and center")
+              "clearing the search preserves the canvas zoom and center (\(canvasStateBefore) in \(canvasFrameBefore), restored \(canvasStateAfter) in \(viewer.canvas.frame))")
 
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         await eventually { viewer.searchController.status == .finished(matches: 2) }
