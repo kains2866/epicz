@@ -164,7 +164,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         if useIcons != compactActions {
             compactActions = useIcons
             controlsRow.spacing = useIcons ? 4 : 8
-            actionWidth.constant = useIcons ? 28 : libraryActionWidth
+            actionWidth.constant = useIcons ? 36 : libraryActionWidth
             exitButton.image = useIcons ? NSImage(systemSymbolName: "xmark", accessibilityDescription: nil) : nil
             exitButton.imagePosition = useIcons ? .imageOnly : .noImage
             exitButton.toolTip = exitButton.title
