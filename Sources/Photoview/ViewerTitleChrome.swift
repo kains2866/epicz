@@ -22,6 +22,15 @@ enum ViewerTitleLayout {
 final class ViewerFilenameHUD: NSVisualEffectView {
     let label = NSTextField(labelWithString: "")
     static let padding: CGFloat = 8
+    private lazy var labelWidth = label.widthAnchor.constraint(equalTo: widthAnchor, constant: -2 * Self.padding)
+
+    func setDisplayedName(_ name: String?) {
+        label.stringValue = name ?? ""
+        isHidden = label.stringValue.isEmpty
+        label.isHidden = isHidden
+        label.toolTip = isHidden ? nil : name
+        labelWidth.constant = isHidden ? 0 : -2 * Self.padding
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -41,8 +50,8 @@ final class ViewerFilenameHUD: NSVisualEffectView {
         addSubview(label)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 22),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            labelWidth,
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -66,7 +75,7 @@ final class ViewerCornerBar: NSVisualEffectView {
             return (container, button)
         }
         let sortItem = control("arrow.up.arrow.down", L10n.t("menu.sort", "排序方式"), "menu.sort", #selector(ViewerViewController.showSortMenu(_:)))
-        let infoItem = control("info.circle", L10n.t("tip.info", "照片信息（I）"), "menu.info", #selector(ViewerViewController.toggleInfoPanel(_:)))
+        let infoItem = control("info.circle", ShortcutAction.info.title, "menu.info", #selector(ViewerViewController.toggleInfoPanel(_:)))
         let pinItem = control("pin", L10n.t("tip.pin", "窗口置顶：浮在其他软件上面"), "menu.pin", #selector(ViewerViewController.togglePinned(_:)))
         let shareItem = control("square.and.arrow.up", L10n.t("tip.share", "分享"), "menu.share", #selector(ViewerViewController.shareCurrent(_:)))
         (sort, info, pin, share) = (sortItem.1, infoItem.1, pinItem.1, shareItem.1)
@@ -88,6 +97,12 @@ final class ViewerCornerBar: NSVisualEffectView {
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+        refreshInfoTooltip()
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshInfoTooltip), name: Shortcuts.didChange, object: nil)
+    }
+
+    @objc private func refreshInfoTooltip() {
+        info.toolTip = Shortcuts.tooltip(ShortcutAction.info.title, .info)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

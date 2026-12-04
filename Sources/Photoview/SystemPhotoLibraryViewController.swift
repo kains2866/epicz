@@ -76,6 +76,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var filename: NSTextField { filenameHUD.label }
     lazy var albumLeading = albums.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 78)
     lazy var titleCenter = albums.centerYAnchor.constraint(equalTo: titleBar.topAnchor, constant: 16)
+    lazy var filenameLeading = filenameHUD.leadingAnchor.constraint(equalTo: albums.trailingAnchor)
     lazy var filenameWidth = filenameHUD.widthAnchor.constraint(equalToConstant: 0)
     private var filenameGeneration = 0
     private var filenameLookup: Int?
@@ -185,10 +186,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func setFilename(_ name: String?) {
-        filename.stringValue = name ?? ""
-        filename.isHidden = filename.stringValue.isEmpty
-        filenameHUD.isHidden = filename.isHidden
-        filename.toolTip = filename.isHidden ? nil : name
+        filenameHUD.setDisplayedName(name)
         view.needsLayout = true
     }
     private var membershipAlbums: [LibraryAlbum] = []
@@ -264,8 +262,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         albums.cell?.lineBreakMode = .byTruncatingTail
         albums.controlSize = .small
         filename.identifier = NSUserInterfaceItemIdentifier("library.filename")
-        filename.isHidden = true
-        filenameHUD.isHidden = true
+        filenameHUD.setDisplayedName(nil)
         nameSortProgress.identifier = NSUserInterfaceItemIdentifier("photoLibrary.nameSortProgress")
         nameSortProgress.style = .spinning
         nameSortProgress.controlSize = .small
@@ -321,7 +318,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             titleBar.bottomAnchor.constraint(equalTo: tools.bottomAnchor, constant: 3),
             albumLeading, titleCenter,
             albums.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
-            filenameHUD.leadingAnchor.constraint(equalTo: albums.trailingAnchor, constant: 8),
+            filenameLeading,
             filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             filenameHUD.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
             filenameWidth,

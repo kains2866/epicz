@@ -234,6 +234,24 @@ enum SystemPhotoLibrarySearchSelfTest {
               "the position label can return from zero results without moving an inline search row")
         window.setContentSize(NSSize(width: 1500, height: 600))
         root.layoutSubtreeIfNeeded()
+        preferences.set(false, forKey: "showFileName")
+        SettingsWindowController.notify("fileName")
+        root.layoutSubtreeIfNeeded()
+        check(viewer.filenameHUD.isHidden && rect(viewer.filenameHUD).width == 0, "a hidden filename HUD consumes zero title width")
+        let neighbors = [rect(viewer.albums), rect(viewer.position)].sorted { $0.minX < $1.minX }
+        let gap = neighbors[1].minX - neighbors[0].maxX
+        let tightWidth = ceil(root.bounds.width - gap + viewer.searchController.inlineMinimumWidth + 2 * 8) + 1
+        window.setContentSize(NSSize(width: tightWidth, height: 600))
+        root.layoutSubtreeIfNeeded()
+        check(abs(rect(bar).midY - rect(viewer.albums).midY) < 2,
+              "search stays inline when the album and count have just enough room for it without a filename")
+        preferences.set(true, forKey: "showFileName")
+        SettingsWindowController.notify("fileName")
+        root.layoutSubtreeIfNeeded()
+        check(!viewer.filenameHUD.isHidden && rect(viewer.filenameHUD).width > 16 && rect(bar).maxY < rect(viewer.albums).minY,
+              "restoring the filename restores its padding and wraps search at the same width")
+        window.setContentSize(NSSize(width: 1500, height: 600))
+        root.layoutSubtreeIfNeeded()
         let originalViewport = viewer.canvas.viewState
         if viewer.beginPeek() {
             check(bar.isHiddenOrHasHiddenAncestor && viewer.searchIsMounted, "preview hides the mounted search group")
