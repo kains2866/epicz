@@ -84,6 +84,13 @@ enum SystemPhotoLibraryEditSelfTest {
         motion?.finish(.cloud)
         check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
               "navigation to the editable still cancels pending Live Photo playback")
+        source.readOnly[.content] = ["1"]
+        viewer.updateToolButtons()
+        viewer.beginEdit()
+        check(button("photoLibrary.browse.edit")?.isEnabled == false && editor.prepares.isEmpty,
+              "read-only stills cannot start a native edit from the toolbar or directly")
+        source.readOnly[.content] = []
+        viewer.updateToolButtons()
         check(editor.prepares.isEmpty && editor.saves.isEmpty, "browse has no editing side effects")
         func capture(_ name: String) {
             guard let captures else { return }
@@ -533,6 +540,13 @@ enum SystemPhotoLibraryEditSelfTest {
                                            windowNumber: window.windowNumber, context: nil, characters: shortcut.chars,
                                            charactersIgnoringModifiers: shortcut.chars, isARepeat: false, keyCode: shortcut.keyCode)
         else { return failures + 1 }
+        if let editor = root.subviews.compactMap({ $0 as? SystemPhotoLibraryEditView }).first {
+            source.readOnly[.content] = [editor.item.id]
+            editor.saveEdit()
+            check(!editor.canSaveDraft && editor.canSubmitDraft && editing.saves.isEmpty,
+                  "losing content permission blocks native save while keeping draft-copy export")
+        } else { check(false, "missing current editor") }
+        source.readOnly[.content] = []
         draft.keyDown(with: event)
         check(editing.saves.count == 1 && editing.saves.last?.image === repaired,
               "configured Save sends the complete crop and straighten to the prepared edit")

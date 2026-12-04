@@ -284,9 +284,7 @@ enum SystemPhotoLibrarySelfTest {
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:)),
                        #selector(viewer.toggleCompare(_:)), #selector(viewer.toggleCompare4(_:)), #selector(viewer.toggleBeforeAfter(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
-        // Issue #39 appends the pick, rating, color, favorite and filter sections as direct items.
-        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(SystemPhotoLibraryViewController.togglePickMenu(_:))),
-                                               NSStringFromSelector(#selector(SystemPhotoLibraryViewController.toggleFavoriteMenu(_:)))]
+        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(viewer.toggleFavoriteMenu(_:)))]
         check(strip.collectionView.dragURLs == nil && strip.collectionView.prepareDrag != nil,
               "library filmstrip prepares file promises for dragging")
         check([thumbnailMenu, canvas.menu].allSatisfy { (menu: NSMenu?) in
@@ -302,7 +300,7 @@ enum SystemPhotoLibrarySelfTest {
                 && commands.allSatisfy { ($0.representedObject as? LibraryContextTarget) != nil
                     ? ($0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)))
                     : ($0.target === viewer) }
-                && submenus.count == 4
+                && submenus.count == 3
                 && submenus.compactMap { $0 as? LibraryOpenWithMenu }.first?.asset?.id == "20"
         }, "filmstrip and canvas expose each library and culling command once and target the library viewer and revision")
         first.finish(.image(pixel, final: true))
@@ -678,13 +676,20 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     func cancel(_ request: Int32) { cancelled.insert(request) }
     func observe(_ changed: @escaping () -> Void) { self.changed = changed }
     func stop() { stops += 1; changed = nil }
-    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+    var readOnly: [PHAssetEditOperation: Set<String>] = [:]
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
+        !items.isEmpty && items.allSatisfy { isCurrent($0) && readOnly[operation]?.contains($0.id) != true }
+    }
+
+    func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) {
+        let ids = items.map(\.id)
         guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
         favoriteWrites.append((favorite, ids))
         if favorite { favorites.formUnion(ids) } else { favorites.subtract(ids) }
         completion(true)
     }
-    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+    func setNativeRatings(_ rating: Int, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) {
+        let ids = items.map(\.id)
         guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
         ratingWrites.append((rating, ids))
         for id in ids { nativeRatings[id] = rating }

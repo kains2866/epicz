@@ -112,6 +112,8 @@ enum SystemPhotoLibraryPicksSelfTest {
             ("bulk commands cover the ordered selection", bulkSelection),
             ("a filmstrip context command targets only the clicked asset", contextTargeting),
             ("picks stay distinct from the Photos favorite", favoriteDistinction),
+            ("the app menu dispatches only writable Photos commands", appMenu),
+            ("inactive viewers reject retained actions and shortcuts", inactiveViewer),
             ("filters narrow the visible assets and reconcile the selection", filtering),
             ("pick changes reapply an active filter", pickNotification),
             ("a change from another window refreshes an active filter", crossWindow),
@@ -164,6 +166,12 @@ enum SystemPhotoLibraryPicksSelfTest {
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = false
         viewer.picksStore.setLocalRating(3, ids: ["a"])
+        try KeyWindowShim.withKey(window) {
+            viewer.setRatingSelection(5)
+            _ = viewer.applyShortcut(.rate0)
+        }
+        try expect(source.ratingWrites.isEmpty && viewer.picksStore.localRating(of: "a") == 3,
+                   "unsupported rating commands preserve legacy data")
         try expect(viewer.effectiveRating(for: viewer.displayedAsset!) == 3,
                    "without native ratings the local rating is shown")
         try expect(viewer.effectiveRating(for: viewer.assets?.item(at: 1)) == nil,
@@ -186,7 +194,7 @@ enum SystemPhotoLibraryPicksSelfTest {
         source.loads.last?.finish([], Assets(["a", "b", "c"], natives: ["b": 5]))
         try drainMainQueue()
         try drainMainQueue()
-        viewer.setRatingSelection(2)
+        try KeyWindowShim.withKey(window) { viewer.setRatingSelection(2) }
         try drainMainQueue()
         try expect(source.ratingWrites.map(\.rating) == [2] && source.ratingWrites[0].ids == ["a"],
                    "rewriting moves the rating to the native store")
@@ -205,12 +213,12 @@ enum SystemPhotoLibraryPicksSelfTest {
             viewer.selectAll(nil)
             try expect(viewer.orderedSelectionIDs == ["a", "b", "c"], "bulk fixture selects all assets")
             viewer.setRatingSelection(5)
-            viewer.setBulkColor(.green)
-            viewer.setBulkPicked(true)
+            _ = viewer.applyShortcut(.tagGreen)
+            _ = viewer.applyShortcut(.mark)
             try expect(source.ratingWrites.map(\.ids) == [["a", "b", "c"]], "the rating write covers the selection")
             let store = viewer.picksStore
-            try expect(["a", "b", "c"].allSatisfy { store.isPicked($0) && store.color(of: $0) == .green },
-                       "picks and colors cover the selection")
+            try expect(["a", "b", "c"].allSatisfy { !store.isPicked($0) && store.color(of: $0) == nil },
+                       "local picks and colors are disabled for the whole selection")
             viewer.setRatingSelection(0)
             try expect(source.ratingWrites.last?.rating == 0, "rating zero clears the native rating")
         }
@@ -233,6 +241,13 @@ enum SystemPhotoLibraryPicksSelfTest {
             try expect(source.ratingWrites.last?.ids == ["c"], "a context rating writes only the clicked asset")
             try expect(viewer.picksStore.localRating(of: "a") == nil && viewer.picksStore.localRating(of: "b") == nil,
                        "neighbours stay untouched")
+            source.readOnly[.properties] = ["c"]
+            try expect(!viewer.validateMenuItem(rating!), "a retained thumbnail command rechecks property access")
+            viewer.setLibraryRatingMenu(rating!)
+            source.readOnly[.properties] = []
+            strip.collectionView.onClick?(0, [])
+            viewer.setLibraryRatingMenu(rating!)
+            try expect(source.ratingWrites.count == 1, "a stale thumbnail command cannot mutate a new selection")
         }
     }
 
@@ -241,16 +256,80 @@ enum SystemPhotoLibraryPicksSelfTest {
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let (viewer, source, window) = try makeViewer(library: "distinct", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
-        viewer.setBulkPicked(true)
+        _ = viewer.applyShortcut(.mark)
         viewer.setRatingSelection(4)
-        viewer.setBulkColor(.blue)
+        _ = viewer.applyShortcut(.tagBlue)
         try expect(source.favoriteWrites.isEmpty, "pick, rating and color commands never write the favorite flag")
-        viewer.toggleFavoriteSelection()
+        try KeyWindowShim.withKey(window) { viewer.toggleFavoriteSelection() }
         try drainMainQueue()
         try expect(source.favoriteWrites.count == 1 && source.favoriteWrites[0].favorite
                    && source.favoriteWrites[0].ids == ["a"], "the favorite command writes the favorite flag")
-        viewer.setBulkPicked(false)
+        _ = viewer.applyShortcut(.mark)
         try expect(source.favoriteWrites.count == 1, "unmarking still never touches favorites")
+    }
+
+    private static func inactiveViewer() throws {
+        let (defaults, suite) = try isolatedDefaults()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let (viewer, source, window) = try makeViewer(library: "inactive", defaults: defaults)
+        let other = NSWindow(contentViewController: NSViewController())
+        defer { viewer.stop(); window.orderOut(nil); other.orderOut(nil) }
+        source.supportsNativeRatings = true
+        try KeyWindowShim.withKey(other) {
+            _ = viewer.applyShortcut(.rate5)
+            viewer.toggleFavoriteSelection()
+            try expect(source.ratingWrites.isEmpty && source.favoriteWrites.isEmpty, "a background Photos viewer accepted a write")
+        }
+    }
+
+    private static func appMenu() throws {
+        let (defaults, suite) = try isolatedDefaults()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let (viewer, source, window) = try makeViewer(library: "app-menu", defaults: defaults)
+        defer { viewer.stop(); window.orderOut(nil) }
+        try KeyWindowShim.withKey(window) {
+            viewer.focusCanvas()
+            guard let main = NSApp.mainMenu,
+                  let rating = findItem(main, action: #selector(ViewerViewController.setRatingMenu(_:)), tag: 4),
+                  let favorite = findItem(main, action: #selector(viewer.toggleFavoriteMenu(_:)), tag: 0)
+            else { throw Failure("the installed application menu must contain ratings and favorite") }
+            func enabled(_ item: NSMenuItem) -> Bool {
+                item.menu?.update()
+                return item.isEnabled
+            }
+            try expect(!enabled(rating) && enabled(favorite), "older runtimes offer only the native favorite")
+            viewer.picksStore.setColor(.orange, ids: ["c"])
+            guard let filter = findItem(main, action: #selector(ViewerViewController.setTagFilter(_:)), tag: TagColor.orange.index),
+                  let filterMenu = filter.menu, enabled(filter) else { throw Failure("the legacy color filter must stay available") }
+            filterMenu.performActionForItem(at: filterMenu.index(of: filter))
+            try expect(viewer.debugVisibleIDs == ["c"], "the app menu filters preserved labels")
+            filterMenu.performActionForItem(at: filterMenu.index(of: filter))
+            viewer.strip.collectionView.onClick?(0, [])
+            source.supportsNativeRatings = true
+            try expect(enabled(rating), "the real star menu resolves to an enabled Photos target")
+            guard let ratings = rating.menu else { throw Failure("missing rating submenu") }
+            ratings.performActionForItem(at: ratings.index(of: rating))
+            try expect(source.ratingWrites.last?.ids == ["a"], "app menu dispatch reached the Photos source")
+            guard let photoMenu = favorite.menu else { throw Failure("missing Photos menu") }
+            photoMenu.performActionForItem(at: photoMenu.index(of: favorite))
+            try expect(source.favoriteWrites.map(\.ids) == [["a"]], "the actual favorite item reached the Photos source")
+            viewer.selectAll(nil)
+            source.readOnly[.properties] = ["b"]
+            try expect(!enabled(rating) && !enabled(favorite), "one unavailable asset disables the whole selection")
+            viewer.setRatingSelection(2)
+            viewer.toggleFavoriteSelection()
+            try expect(source.ratingWrites.count == 1 && source.favoriteWrites.count == 1, "dispatch rechecks every selected asset")
+            guard let label = findItem(main, action: #selector(ViewerViewController.setTagColorMenu(_:)), tag: TagColor.orange.index) else {
+                throw Failure("missing app color command")
+            }
+            try expect(!enabled(label) && viewer.picksStore.color(of: "c") == .orange, "legacy labels remain read-only")
+            for action in [#selector(ViewerViewController.toggleMark(_:)), #selector(ViewerViewController.clearTagColors(_:)),
+                           #selector(ViewerViewController.renameCurrent(_:)), #selector(ViewerViewController.trashCurrent(_:)),
+                           #selector(ViewerViewController.saveRotation(_:))] {
+                guard let item = findItem(main, action: action, tag: 0) else { throw Failure("missing app command \(action)") }
+                try expect(!enabled(item), "unavailable Photos command enabled: \(action)")
+            }
+        }
     }
 
     private static func filtering() throws {
@@ -320,7 +399,7 @@ enum SystemPhotoLibraryPicksSelfTest {
             viewer.selectAll(nil)
             try expect(viewer.orderedSelectionIDs.isEmpty, "denied access clears the working selection")
             viewer.setRatingSelection(3)
-            viewer.setBulkPicked(true)
+            _ = viewer.applyShortcut(.mark)
             viewer.toggleFavoriteSelection()
             try expect(source.ratingWrites.isEmpty && source.favoriteWrites.isEmpty,
                        "denied access performs no writes")
@@ -339,7 +418,7 @@ enum SystemPhotoLibraryPicksSelfTest {
         viewer.picksStore.setLocalRating(4, ids: ["a"])
         source.supportsNativeRatings = true
         source.failAllWrites = true
-        viewer.setRatingSelection(2)
+        try KeyWindowShim.withKey(window) { viewer.setRatingSelection(2) }
         try drainMainQueue()
         try expect(viewer.lastWriteFailure != nil, "a failed native write is reported to the user")
         try expect(viewer.picksStore.localRating(of: "a") == 4,
@@ -352,17 +431,18 @@ enum SystemPhotoLibraryPicksSelfTest {
         let (viewer, source, window) = try makeViewer(library: "shortcut", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = true
-        _ = viewer.applyShortcut(.rate3)
+        try KeyWindowShim.withKey(window) { _ = viewer.applyShortcut(.rate3) }
         try drainMainQueue()
         try expect(source.ratingWrites.first?.rating == 3, "a rating shortcut writes the current selection")
         _ = viewer.applyShortcut(.mark)
-        try expect(viewer.picksStore.isPicked("a"), "the mark shortcut toggles the pick flag")
+        try expect(!viewer.picksStore.isPicked("a"), "the mark shortcut cannot change a pick")
+        viewer.picksStore.setPicked(true, ids: ["a"]) // Legacy data remains filterable.
         _ = viewer.applyShortcut(.markedOnly)
         try drainMainQueue()
         try expect(viewer.debugVisibleIDs == ["a"], "the marked-only shortcut applies the pick filter")
         _ = viewer.applyShortcut(.tagRed)
-        try expect(viewer.picksStore.color(of: "a") == .red, "a color shortcut writes the color label")
-        _ = viewer.applyShortcut(.rate0)
+        try expect(viewer.picksStore.color(of: "a") == nil, "color shortcuts cannot write local labels")
+        try KeyWindowShim.withKey(window) { _ = viewer.applyShortcut(.rate0) }
         try expect(source.ratingWrites.last?.rating == 0, "the no-rating shortcut clears the rating")
     }
 

@@ -151,6 +151,7 @@ protocol SystemLibraryProviding: AnyObject {
     var libraryIdentifier: String { get }
     /// True when this runtime exposes the native per-asset rating (macOS 27).
     var supportsNativeRatings: Bool { get }
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool
     var deletionProvider: LibraryDeletionProviding? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
@@ -169,8 +170,8 @@ protocol SystemLibraryProviding: AnyObject {
     func observe(_ changed: @escaping () -> Void)
     func stop()
     /// Production-only PhotoKit writes; tests must inject synthetic results instead.
-    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void)
-    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void)
+    func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void)
+    func setNativeRatings(_ rating: Int, items: [LibraryImageItem], completion: @escaping (Bool) -> Void)
     var membershipProvider: SystemPhotoLibraryMembership? { get }
     var canEditAlbumMembership: Bool { get }
 }
@@ -201,8 +202,9 @@ extension SystemLibraryProviding {
     }
     var libraryIdentifier: String { "system" }
     var supportsNativeRatings: Bool { false }
-    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) { completion(false) }
-    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) { completion(false) }
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool { false }
+    func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) { completion(false) }
+    func setNativeRatings(_ rating: Int, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) { completion(false) }
 }
 
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
@@ -225,6 +227,7 @@ protocol PhotoKitAccess: AnyObject, Sendable {
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+    func transact(_ changes: @escaping () throws -> Void) throws
 }
 
 extension PhotoKitAccess {
@@ -252,7 +255,7 @@ enum PhotoKitRating {
     static func apply(_ rating: Int, to assets: [PHAsset]) throws {
         #if compiler(>=6.4)
         if #available(macOS 27, *) {
-            let value = PHAsset.Rating(rawValue: min(max(rating, 0), 5)) ?? .unset
+            guard let value = PHAsset.Rating(rawValue: rating) else { throw CocoaError(.featureUnsupported) }
             for asset in assets {
                 PHAssetChangeRequest(for: asset).rating = value
             }
@@ -294,6 +297,13 @@ enum LibraryPhotoFilename {
 
 private final class SystemPhotos: PhotoKitAccess {
     private let manager = PHCachingImageManager()
+
+    func transact(_ changes: @escaping () throws -> Void) throws {
+        var validation: Result<Void, Error>?
+        try PHPhotoLibrary.shared().performChangesAndWait { validation = Result { try changes() } }
+        guard let validation else { throw CocoaError(.userCancelled) }
+        try validation.get()
+    }
 
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
@@ -873,34 +883,64 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     var supportsNativeRatings: Bool { PhotoKitRating.isSupported }
 
-    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
-        performProductionWrite(ids: ids, completion: completion) { assets in
+    func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) {
+        performProductionWrite(items: items, completion: completion) { assets in
             for asset in assets {
                 PHAssetChangeRequest(for: asset).isFavorite = favorite
             }
         }
     }
 
-    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
-        guard PhotoKitRating.isSupported else { completion(false); return }
-        performProductionWrite(ids: ids, completion: completion) { assets in
+    func setNativeRatings(_ rating: Int, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) {
+        guard PhotoKitRating.isSupported, (0...5).contains(rating) else { completion(false); return }
+        performProductionWrite(items: items, completion: completion) { assets in
             try PhotoKitRating.apply(rating, to: assets)
         }
     }
 
-    /// PhotoKit writes run here and only here: permission is checked first and
-    /// the change batch is applied through performChanges on the shared library.
-    private func performProductionWrite(ids: [String], completion: @escaping (Bool) -> Void,
-                                        changes: @escaping ([PHAsset]) throws -> Void) {
-        guard !ids.isEmpty, LibraryPermission(access.status) == .allowed else { completion(false); return }
-        let result = access.assets(ids: ids)
-        let assets = result.objects(at: IndexSet(integersIn: 0..<result.count))
-        PHPhotoLibrary.shared().performChanges {
-            // A thrown change aborts the batch; the completion handler below
-            // still delivers the outcome, so failures are reported exactly once.
-            _ = try? changes(assets)
-        } completionHandler: { success, _ in
-            DispatchQueue.main.async { completion(success) }
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
+        checkedAssets(items, operation: operation) != nil
+    }
+
+    private func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation) -> [PHAsset]? {
+        guard permission == .allowed, !items.isEmpty else { return nil }
+        let ids = items.map(\.id)
+        guard !ids.contains(""), Set(ids).count == ids.count else { return nil }
+        let fetched = access.assets(ids: ids)
+        guard fetched.count == items.count else { return nil }
+        var byID = [String: PHAsset]()
+        for index in 0..<fetched.count {
+            let asset = fetched.object(at: index)
+            guard !asset.isHidden, asset.canPerform(operation) else { return nil }
+            if operation == .content {
+                guard asset.mediaType == .image, asset.playbackStyle == .image, !asset.mediaSubtypes.contains(.photoLive) else { return nil }
+            }
+            byID[asset.localIdentifier] = asset
+        }
+        var ordered = [PHAsset]()
+        for item in items {
+            guard let asset = byID[item.id], LibraryImageItem(asset: asset) == item else { return nil }
+            ordered.append(asset)
+        }
+        return permission == .allowed ? ordered : nil
+    }
+
+    func performProductionWrite(items: [LibraryImageItem], completion: @escaping (Bool) -> Void,
+                                changes: @escaping ([PHAsset]) throws -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let result = Result {
+                guard canPerform(.properties, on: items) else { throw CocoaError(.fileWriteNoPermission) }
+                try access.transact { [self] in
+                    guard let assets = checkedAssets(items, operation: .properties) else { throw CocoaError(.fileWriteNoPermission) }
+                    try changes(assets)
+                }
+            }
+            DispatchQueue.main.async {
+                switch result {
+                case .success: completion(true)
+                case .failure: completion(false)
+                }
+            }
         }
     }
 

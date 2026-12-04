@@ -6,6 +6,7 @@ final class SystemPhotoLibraryEditView: NSView {
     let item: LibraryImageItem
     private let albumID: String?
     var checkAccess: () -> Bool = { false }
+    var canWriteContent: () -> Bool = { false }
     var onFinish: (() -> Void)?
     var exportDirectory: URL?
 
@@ -136,6 +137,7 @@ final class SystemPhotoLibraryEditView: NSView {
 
     var canAdjust: Bool { editableInput != nil && !validating && !invalidated && draftExport == nil }
     var canSubmitDraft: Bool { canAdjust && canvas.hasPendingRotation && canvas.completedEditImage != nil }
+    var canSaveDraft: Bool { canSubmitDraft && canWriteContent() }
     var canStartCrop: Bool { canAdjust && !canvas.isCropping }
 
     private func updateControls() {
@@ -149,8 +151,9 @@ final class SystemPhotoLibraryEditView: NSView {
         crop.isHidden = !ready || cropping
         for button in [save, export] {
             button.isHidden = !ready || cropping
-            button.isEnabled = canSubmitDraft
         }
+        save.isEnabled = canSaveDraft
+        export.isEnabled = canSubmitDraft
         statusBar.isHidden = status.stringValue.isEmpty
         if case .unavailable = phase {
             dismiss.isHidden = false
@@ -398,7 +401,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     @objc func saveEdit() {
-        guard canSubmitDraft, let input = editableInput, let output = canvas.completedEditImage,
+        guard canSaveDraft, let input = editableInput, let output = canvas.completedEditImage,
               window?.attachedSheet == nil, checkAccess() else { return }
         phase = .saving
         generation += 1
