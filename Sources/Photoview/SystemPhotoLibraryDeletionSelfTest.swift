@@ -85,6 +85,11 @@ enum SystemPhotoLibraryDeletionSelfTest {
                 let filmstrip = strip.onContextMenu?(0)?.items.first { $0.action == action }
                 check(filmstrip?.title == command.title && filmstrip?.target === viewer && filmstrip?.keyEquivalent.isEmpty == true,
                       "the filmstrip exposes the dedicated command for its own viewer")
+                source.readOnly[.delete] = ["0"]
+                check(!delegate.validateMenuItem(command) && !viewer.canDeleteFromPhotosLibrary(filmstrip),
+                      "one read-only member disables bulk deletion in both menus")
+                check(viewer.canDeleteFromPhotosLibrary(canvasDeletion), "the canvas only targets the writable displayed asset")
+                source.readOnly[.delete] = []
                 if let canvasDeletion {
                     check(NSApp.sendAction(action, to: canvasDeletion.target, from: canvasDeletion),
                           "the retained canvas command dispatches through AppKit after a filmstrip right-click")

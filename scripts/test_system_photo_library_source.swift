@@ -14,6 +14,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     override var localIdentifier: String { "asset-\(number)" }
     override var hasAdjustments: Bool { number == 9_999 }
     override var isFavorite: Bool { false }
+    override func canPerform(_ operation: PHAssetEditOperation) -> Bool { number != 2 && operation != .delete }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
     override var mediaType: PHAssetMediaType { number == 8 ? .video : .image }
@@ -123,11 +124,19 @@ private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
         guard let number = Int(id.dropFirst("asset-".count)), !unavailable.contains(number) else { return nil }
         return Asset(number, revision: assets.revisions[number] ?? 1)
     }
+    var beforeTransaction: (() throws -> Void)?
+    var transactions = 0
+    func transact(_ changes: @escaping () throws -> Void) throws {
+        transactions += 1
+        try beforeTransaction?()
+        try changes()
+    }
     var batchFetches = 0
     func assets(ids: [String]) -> PHFetchResult<PHAsset> {
         batchFetches += 1
         let result = Assets()
-        result.albumOrder = ids.compactMap { Int($0.dropFirst("asset-".count)) }
+        result.albumOrder = ids.compactMap { Int($0.dropFirst("asset-".count)) }.filter { !unavailable.contains($0) }
+        result.revisions = assets.revisions
         return result
     }
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
@@ -443,7 +452,48 @@ private struct ProviderTests {
         source.stop()
     }
 
+    static func testPropertyTransactions() {
+        let photos = FakePhotos()
+        let source = SystemPhotoLibrarySource(access: photos)
+        let items = [3, 1].map { LibraryImageItem(asset: Asset($0)) }
+        let mixed = items + [LibraryImageItem(asset: Asset(2))]
+        precondition(source.canPerform(.properties, on: items) && !source.canPerform(.properties, on: mixed))
+        precondition(!source.canPerform(.delete, on: items) && !source.canPerform(.properties, on: []))
+        precondition(source.canPerform(.content, on: items))
+        for number in [6, 7, 8] {
+            precondition(!source.canPerform(.content, on: [LibraryImageItem(asset: Asset(number))]),
+                         "the still editor must reject live and video assets even when PhotoKit permits content changes")
+        }
+        func run(_ expected: [LibraryImageItem], change: @escaping ([PHAsset]) throws -> Void) -> Bool {
+            var result: Bool?
+            source.performProductionWrite(items: expected, completion: {
+                precondition(Thread.isMainThread && result == nil)
+                result = $0
+            }, changes: change)
+            wait { result != nil }
+            return result!
+        }
+        let unexpected: ([PHAsset]) -> Void = { _ in preconditionFailure("invalid targets reached the transaction") }
+        precondition(!run(mixed, change: unexpected) && photos.transactions == 0)
+        photos.status = .limited
+        precondition(run(items) { assets in precondition(assets.map(\.localIdentifier) == items.map(\.id)) })
+        photos.beforeTransaction = { photos.unavailable.insert(1) }
+        precondition(!run(items, change: unexpected))
+        photos.unavailable = []
+        photos.beforeTransaction = { photos.assets.revisions[3] = 2 }
+        precondition(!run(items, change: unexpected))
+        photos.assets.revisions = [:]
+        photos.beforeTransaction = { photos.status = .denied }
+        precondition(!run(items, change: unexpected))
+        photos.status = .authorized
+        photos.beforeTransaction = { throw CocoaError(.userCancelled) }
+        precondition(!run(items, change: unexpected))
+        photos.beforeTransaction = nil
+        precondition(!run(items) { _ in throw CocoaError(.featureUnsupported) })
+    }
+
     static func main() {
+        testPropertyTransactions()
         testSorting()
         testLiveRequests()
         if let path = CommandLine.arguments.dropFirst().first { testVideoRequests(file: URL(fileURLWithPath: path)) }

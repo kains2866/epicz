@@ -460,6 +460,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         showsInfo = false
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
+        draft.canWriteContent = { [weak self] in self?.source.canPerform(.content, on: [selected]) == true }
         let paused = status.awaitingAction
         let viewport = canvas.viewState
         draft.onFinish = { [weak self] in
@@ -908,8 +909,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return editCommandsAvailable && editor?.canAdjust == true
         case #selector(straighten(_:)):
             return editCommandsAvailable && editor?.canStartCrop == true
-        case #selector(saveRotation(_:)), #selector(exportDraftCopy(_:)):
-            return editCommandsAvailable && editor?.canSubmitDraft == true
+        case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.canSaveDraft == true
+        case #selector(exportDraftCopy(_:)): return editCommandsAvailable && editor?.canSubmitDraft == true
         case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
             return canChangeMembership(menuItem.action, sender: menuItem)
         case #selector(setSortKey(_:)):
@@ -949,31 +950,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(action, sender: menuItem)
         case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
-        case #selector(setLibraryRatingMenu(_:)):
-            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
-            guard let stars = ratingValue(tag: menuItem.tag) else { return false }
-            menuItem.state = pickedMenuState { effectiveRating(for: $0) == stars }
-            return picksCommandsAvailable
-        case #selector(togglePickMenu(_:)):
-            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
-            menuItem.state = pickedMenuState { picksStore.isPicked($0.id) }
-            return picksCommandsAvailable
-        case #selector(setPicksColorMenu(_:)):
-            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
-            guard let color = TagColor(rawValue: menuItem.tag) else { return false }
-            menuItem.state = pickedMenuState { picksStore.color(of: $0.id) == color }
-            return picksCommandsAvailable
-        case #selector(clearPicksColors(_:)):
-            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
-            return picksCommandsAvailable && pickedIDs.contains { picksStore.color(of: $0) != nil }
+        case #selector(setLibraryRatingMenu(_:)), #selector(ViewerViewController.setRatingMenu(_:)):
+            guard source.supportsNativeRatings, let stars = ratingValue(tag: menuItem.tag),
+                  let items = writableProperties(menuItem) else { return false }
+            let state = picksStore.state()
+            let matches = items.lazy.filter { item in
+                LibraryRatingResolver.effective(local: state.rating(of: item.id), native: item.nativeRating) == stars
+            }.count
+            menuItem.state = matches == 0 ? .off : (matches == items.count ? .on : .mixed)
+            return true
         case #selector(toggleFavoriteMenu(_:)):
-            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
-            guard let target = menuTargetItem else { menuItem.state = .off; return false }
-            menuItem.state = target.isFavorite ? .on : .off
-            return picksCommandsAvailable
-        case #selector(setPickFilter(_:)):
-            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
-            menuItem.state = filterMatchesTag(menuItem.tag) ? .on : .off
+            guard writableProperties(menuItem) != nil else { return false }
+            menuItem.state = menuTargetItem?.isFavorite == true ? .on : .off
+            return true
+        case #selector(setPickFilter(_:)), #selector(setRatingFilter(_:)), #selector(setTagFilter(_:)), #selector(toggleMarkedOnly(_:)):
+            guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem), let tag = libraryFilterTag(menuItem) else { return false }
+            menuItem.state = filterMatchesTag(tag) ? .on : .off
             return libraryToolsAvailable
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
@@ -1027,12 +1019,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard selectionAvailable, let selected, let window = view.window, window === NSApp.keyWindow,
               window.attachedSheet == nil, deletionOperation == nil, !membershipCommands.isBusy,
               source.deletionProvider != nil else { return false }
-        guard let origin = sender?.representedObject else { return true }
-        guard let context = origin as? DeletionContext, context.viewer === self, context.albumID == albumID else { return false }
-        if let scope = context.filmstripScope {
-            return scope.generation == scopeGeneration && scope.target === filmstripMenuTarget
+        var currentOnly = false
+        if let origin = sender?.representedObject {
+            guard let context = origin as? DeletionContext, context.viewer === self, context.albumID == albumID else { return false }
+            if let scope = context.filmstripScope {
+                guard scope.generation == scopeGeneration, scope.target === filmstripMenuTarget else { return false }
+            } else {
+                guard context.item == selected else { return false }
+                currentOnly = true
+            }
         }
-        return context.item == selected
+        guard let items = deletionItems(currentOnly: currentOnly) else { return false }
+        return source.canPerform(.delete, on: items)
     }
 
     private func deletionItems(currentOnly: Bool) -> [LibraryImageItem]? {
@@ -1073,6 +1071,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard self.source.permission == .allowed else { self.showDeletionFailure(.permission, in: window); return }
             guard self.albumID == confirmedAlbum, self.deletionItems(currentOnly: currentOnly) == items else {
                 self.showDeletionFailure(.changed, in: window)
+                return
+            }
+            guard self.source.canPerform(.delete, on: items) else {
+                self.showDeletionFailure(.unsupported, in: window)
                 return
             }
             let transaction = UUID()
@@ -2110,8 +2112,9 @@ extension SystemPhotoLibraryViewController {
     var canUseSavedStill: Bool { displayedAsset.map(canUseSavedPhoto) == true }
 
     private var canEditSavedStill: Bool {
-        canUseSavedStill && selected?.isLivePhoto == false && !isPeeking && view.window?.attachedSheet == nil &&
-            !membershipCommands.isBusy && deletionOperation == nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
+        guard canUseSavedStill, let selected, !selected.isLivePhoto, !isPeeking, view.window?.attachedSheet == nil,
+              !membershipCommands.isBusy, deletionOperation == nil, !exportBusy, batch == nil, !shareBusy, !originals.isBusy else { return false }
+        return source.canPerform(.content, on: [selected])
     }
 
     func canUseSavedPhoto(_ item: LibraryImageItem) -> Bool {
@@ -2259,10 +2262,11 @@ extension SystemPhotoLibraryViewController {
         histogramAboveBar.isActive = visible
         detailsAboveBar?.isActive = visible
         guard visible else { return }
+        let editable = canEditSavedStill
         for button in browseBar.browseButtons {
             switch button.action {
             case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
-                button.isEnabled = canEditSavedStill
+                button.isEnabled = editable
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
             case #selector(exportAs(_:)): button.isEnabled = canStartBatch(nil)
             case #selector(toggleSlideshow(_:)): button.isEnabled = tools.slideshow.isEnabled
@@ -2837,16 +2841,11 @@ extension SystemPhotoLibraryViewController {
 // MARK: - Picks, local ratings, color labels and filters (issue #39)
 
 extension SystemPhotoLibraryViewController {
-    var picksCommandsAvailable: Bool { libraryToolsAvailable && !pickedIDs.isEmpty }
-
-    /// Bulk targets: the ordered selection when several assets are selected,
-    /// otherwise the context asset or the displayed asset alone.
-    private var pickedIDs: [String] {
-        guard selectionAvailable else { return [] }
-        if orderedSelectionIDs.count > 1 { return orderedSelectionIDs }
-        if let id = filmstripMenuTarget?.item.id, selection.members.count <= 1 { return [id] }
-        if let selected { return [selected.id] }
-        return []
+    private func writableProperties(_ sender: Any?) -> [LibraryImageItem]? {
+        guard selectionAvailable, !scopeLoadPending, let window = view.window, window === NSApp.keyWindow,
+              window.attachedSheet == nil, validCommandScope(sender) else { return nil }
+        let items = selectedVersions()
+        return source.canPerform(.properties, on: items) ? items : nil
     }
 
     private var menuTargetItem: LibraryImageItem? {
@@ -2860,16 +2859,6 @@ extension SystemPhotoLibraryViewController {
         // so ratings set before native ratings existed survive an upgrade.
         return LibraryRatingResolver.effective(local: picksStore.localRating(of: item.id),
                                                native: item.nativeRating)
-    }
-
-    private func pickedMenuState(_ test: (LibraryImageItem) -> Bool) -> NSControl.StateValue {
-        let ids = pickedIDs
-        guard let assets, !ids.isEmpty else { return .off }
-        let matches = ids.filter { id in
-            assets.index(of: id).map { test(assets.item(at: $0)) } == true
-        }
-        if matches.isEmpty { return .off }
-        return matches.count == ids.count ? .on : .mixed
     }
 
     private func ratingValue(tag: Int) -> Int? { (0...5).contains(tag) ? tag : nil }
@@ -2891,19 +2880,14 @@ extension SystemPhotoLibraryViewController {
         contextMenu(for: item, target: target)
     }
 
-    /// Appends the pick, rating, color, favorite and filter sections to a built context menu.
+    /// Adds native Photos properties and read-only filters to a snapshot-bound menu.
     func addPicksCommands(to menu: NSMenu, target: LibraryMenuTarget?) {
-        let scope = batchScope(target: target)
+        guard let scope = batchScope(target: target) else { return }
         func bind(_ command: NSMenuItem) {
             command.target = self
             command.representedObject = scope
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-
-        let pick = NSMenuItem(title: L10n.t("lib.pick.mark", "标记 / 取消标记"),
-                              action: #selector(togglePickMenu(_:)), keyEquivalent: "")
-        bind(pick)
-        menu.addItem(pick)
 
         let ratings = NSMenu(title: L10n.t("menu.rating", "星级"))
         for stars in (0...5).reversed() {
@@ -2915,22 +2899,6 @@ extension SystemPhotoLibraryViewController {
         }
         let ratingEntry = menu.addItem(withTitle: L10n.t("menu.rating", "星级"), action: nil, keyEquivalent: "")
         ratingEntry.submenu = ratings
-
-        let colors = NSMenu(title: L10n.t("menu.tags", "颜色标签"))
-        for color in TagColor.allCases {
-            let entry = NSMenuItem(title: color.title, action: #selector(setPicksColorMenu(_:)), keyEquivalent: "")
-            entry.tag = color.index
-            entry.image = color.swatch
-            bind(entry)
-            colors.addItem(entry)
-        }
-        colors.addItem(.separator())
-        let clearColors = NSMenuItem(title: L10n.t("menu.tagsClear", "清除颜色标签"),
-                                     action: #selector(clearPicksColors(_:)), keyEquivalent: "")
-        bind(clearColors)
-        colors.addItem(clearColors)
-        let colorEntry = menu.addItem(withTitle: L10n.t("menu.tags", "颜色标签"), action: nil, keyEquivalent: "")
-        colorEntry.submenu = colors
 
         let favorite = NSMenuItem(title: L10n.t("menu.favorite", "Photos 收藏"),
                                   action: #selector(toggleFavoriteMenu(_:)), keyEquivalent: "")
@@ -2984,94 +2952,55 @@ extension SystemPhotoLibraryViewController {
 
     // MARK: Commands
 
-    @objc func setLibraryRatingMenu(_ sender: NSMenuItem) {
-        guard acceptsLibraryMenu(sender), validCommandScope(sender) else { return }
-        applyRating(sender.tag)
-    }
+    @objc func setLibraryRatingMenu(_ sender: NSMenuItem) { applyRating(sender.tag, sender: sender) }
 
-    /// Applies a rating to the current bulk targets. Native systems write through
-    /// PhotoKit and clear the local fallback once the write succeeds; older
-    /// systems write the local store only.
     func setRatingSelection(_ stars: Int) { applyRating(stars) }
 
-    private func applyRating(_ stars: Int) {
-        guard libraryToolsAvailable else { return }
-        let ids = pickedIDs
-        guard !ids.isEmpty else { return }
-        let rating = min(max(stars, 0), 5)
-        if source.supportsNativeRatings {
-            source.setNativeRatings(rating, ids: ids) { [weak self] ok in
-                guard let self else { return }
-                guard ok else { self.reportWriteFailure(L10n.t("lib.rating.failed", "无法保存星级评分")) ; return }
-                // The native value now owns the rating; retire the fallback entries.
-                self.picksStore.setLocalRating(nil, ids: ids)
-                self.refreshPickViews()
+    private func applyRating(_ stars: Int, sender: Any? = nil) {
+        guard source.supportsNativeRatings, ratingValue(tag: stars) != nil,
+              let items = writableProperties(sender) else { return }
+        source.setNativeRatings(stars, items: items) { [weak self, picksStore] ok in
+            if ok {
+                picksStore.setLocalRating(nil, ids: items.map(\.id))
+                self?.refreshPickViews()
+            } else {
+                self?.reportWriteFailure(L10n.t("lib.rating.failed", "无法保存星级评分"))
             }
-        } else {
-            picksStore.setLocalRating(rating == 0 ? nil : rating, ids: ids)
-            refreshPickViews()
         }
     }
 
-    func setBulkPicked(_ picked: Bool) {
-        guard libraryToolsAvailable else { return }
-        let ids = pickedIDs
-        guard !ids.isEmpty else { return }
-        picksStore.setPicked(picked, ids: ids)
-        refreshPickViews()
-    }
-
-    @objc func togglePickMenu(_ sender: Any?) {
-        guard acceptsLibraryMenu(sender), validCommandScope(sender), let target = menuTargetItem else { return }
-        setBulkPicked(!picksStore.isPicked(target.id))
-    }
-
-    func togglePickSelection() {
-        guard let target = menuTargetItem else { return }
-        setBulkPicked(!picksStore.isPicked(target.id))
-    }
-
-    func setBulkColor(_ color: TagColor?) {
-        guard libraryToolsAvailable else { return }
-        let ids = pickedIDs
-        guard !ids.isEmpty else { return }
-        picksStore.setColor(color, ids: ids)
-        refreshPickViews()
-    }
-
-    @objc func setPicksColorMenu(_ sender: NSMenuItem) {
-        guard acceptsLibraryMenu(sender), validCommandScope(sender), let color = TagColor(rawValue: sender.tag) else { return }
-        setBulkColor(color)
-    }
-
-    @objc func clearPicksColors(_ sender: Any?) {
-        guard acceptsLibraryMenu(sender), validCommandScope(sender) else { return }
-        setBulkColor(nil)
-    }
-
-    func setColorSelection(_ color: TagColor?) { setBulkColor(color) }
-
     /// The Photos favorite flag is the system's own data and is written only
     /// through PhotoKit; it never changes the local picks above.
-    func toggleFavoriteSelection() {
-        guard libraryToolsAvailable else { return }
-        let ids = pickedIDs
-        guard !ids.isEmpty else { return }
-        let target = !(menuTargetItem?.isFavorite ?? false)
-        source.setFavorites(target, ids: ids) { [weak self] ok in
+    func toggleFavoriteSelection(_ sender: Any? = nil) {
+        guard let items = writableProperties(sender), let item = menuTargetItem else { return }
+        source.setFavorites(!item.isFavorite, items: items) { [weak self] ok in
             guard let self, !ok else { return }
             self.reportWriteFailure(L10n.t("lib.favorite.failed", "无法修改 Photos 收藏"))
         }
     }
 
     @objc func toggleFavoriteMenu(_ sender: Any?) {
-        guard acceptsLibraryMenu(sender), validCommandScope(sender) else { return }
-        toggleFavoriteSelection()
+        toggleFavoriteSelection(sender)
     }
 
+    private func libraryFilterTag(_ sender: NSMenuItem) -> Int? {
+        switch sender.action {
+        case #selector(setRatingFilter(_:)):
+            return sender.tag == 0 ? LibraryPickFilterTag.all : ratingValue(tag: sender.tag).map(LibraryPickFilterTag.rating)
+        case #selector(setTagFilter(_:)):
+            return sender.tag == 0 ? LibraryPickFilterTag.all : TagColor(rawValue: sender.tag).map { LibraryPickFilterTag.color($0.index) }
+        case #selector(toggleMarkedOnly(_:)): return LibraryPickFilterTag.picked
+        default: return sender.tag
+        }
+    }
+
+    @objc func setRatingFilter(_ sender: NSMenuItem) { setPickFilter(sender) }
+    @objc func setTagFilter(_ sender: NSMenuItem) { setPickFilter(sender) }
+    @objc func toggleMarkedOnly(_ sender: NSMenuItem) { setPickFilter(sender) }
+
     @objc func setPickFilter(_ sender: NSMenuItem) {
-        guard libraryToolsAvailable, validCommandScope(sender), sender.menu == nil || acceptsLibraryMenu(sender) else { return }
-        let tag = sender.tag
+        guard libraryToolsAvailable, validCommandScope(sender), sender.menu == nil || acceptsLibraryMenu(sender),
+              let tag = libraryFilterTag(sender) else { return }
         // The menu items are mutually exclusive: choosing one replaces the
         // active criterion, choosing it again clears the filter entirely.
         if tag == LibraryPickFilterTag.all {
@@ -3126,14 +3055,11 @@ extension SystemPhotoLibraryViewController {
         case .rate0, .rate1, .rate2, .rate3, .rate4, .rate5:
             applyRating(action.stars ?? 0)
             return true
-        case .mark:
-            togglePickSelection()
+        case .mark, .tagRed, .tagYellow, .tagGreen, .tagBlue:
+            // Consume folder-only shortcuts while Photos owns the canvas.
             return true
         case .markedOnly:
             setPickFilter(filterMenuItem(tag: LibraryPickFilterTag.picked))
-            return true
-        case .tagRed, .tagYellow, .tagGreen, .tagBlue:
-            setBulkColor(action.tagColor)
             return true
         default:
             return false

@@ -1266,6 +1266,9 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     var stops = 0
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
+        operation == .content && !items.isEmpty && items.allSatisfy(isCurrent)
+    }
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {}
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)
