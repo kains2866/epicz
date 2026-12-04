@@ -78,7 +78,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var filename: NSTextField { filenameHUD.label }
     lazy var albumLeading = albums.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 78)
     lazy var titleCenter = albums.centerYAnchor.constraint(equalTo: titleBar.topAnchor, constant: 16)
-    lazy var filenameLeading = filenameHUD.leadingAnchor.constraint(equalTo: albums.trailingAnchor)
+    lazy var filenameLeading = filenameHUD.leadingAnchor.constraint(equalTo: positionHUD.trailingAnchor)
     lazy var filenameWidth = filenameHUD.widthAnchor.constraint(equalToConstant: 0)
     private var filenameGeneration = 0
     private var filenameLookup: Int?
@@ -86,11 +86,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var position: NSTextField { positionHUD.label }
     lazy var searchPositionWidth = position.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     var searchPositionMinimumWidth: CGFloat {
-        guard let scope = searchRemembered?.assets ?? assets, scope.count > 0,
-              let cell = position.cell?.copy() as? NSCell else { return 0 }
-        // Monospaced digits keep this width valid for every position in the album.
-        cell.stringValue = preview.position(scope.count - 1, of: scope.count)
-        return cell.cellSize.width
+        guard let scope = searchRemembered?.assets ?? assets, scope.count > 0 else { return 0 }
+        return positionHUD.textWidth(for: preview.position(scope.count - 1, of: scope.count))
     }
     private lazy var preview = LibraryPairPreview(source: source)
     private lazy var video = LibraryVideoPlayback(source: source, canvas: canvas, titleBar: titleBar)
@@ -304,7 +301,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             toggleVideoPlayback(video.bar)
         }
         video.bar.focusFallback = canvas
-        for child in [albums, filenameHUD, positionHUD, tools.auxiliary] as [NSView] {
+        for child in [albums, positionHUD, filenameHUD, tools.auxiliary] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleMetadata.addSubview(child)
         }
@@ -337,10 +334,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             albums.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
             filenameLeading,
             filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            filenameHUD.trailingAnchor.constraint(equalTo: positionHUD.leadingAnchor, constant: -4),
+            positionHUD.leadingAnchor.constraint(equalTo: albums.trailingAnchor, constant: 8),
             filenameWidth, searchPositionWidth,
             positionHUD.centerYAnchor.constraint(equalTo: filenameHUD.centerYAnchor),
-            tools.auxiliary.leadingAnchor.constraint(equalTo: positionHUD.trailingAnchor, constant: 4),
+            tools.auxiliary.leadingAnchor.constraint(equalTo: filenameHUD.trailingAnchor, constant: 4),
             tools.auxiliary.centerYAnchor.constraint(equalTo: position.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: view.topAnchor),
             preferredTop, overlaysBelowToolbar,

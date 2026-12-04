@@ -61,6 +61,7 @@ final class ViewerViewController: NSViewController {
     /// 衬一块和右上角同样的半透明底，亮色照片上也看得清
     private let fileNameBar = ViewerFilenameHUD()
     private let positionBar = ViewerFilenameHUD()
+    private lazy var positionTextWidth = positionBar.label.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     private let titleGroup = NSStackView()
     private var folderSearchOpen: Bool { photoSearchController?.isMounted == true }
     private var showingFolderSearch: Bool { folderSearchOpen && peekSaved == nil && mainViewerActive && cleanup == nil }
@@ -840,6 +841,7 @@ final class ViewerViewController: NSViewController {
             self?.updateInfoDock()
         }
 
+        fileNameBar.identifier = NSUserInterfaceItemIdentifier("folder.filenameHUD")
         positionBar.label.identifier = NSUserInterfaceItemIdentifier("folder.position")
         positionBar.label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         positionBar.label.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -849,8 +851,9 @@ final class ViewerViewController: NSViewController {
         titleGroup.spacing = 4
         titleGroup.translatesAutoresizingMaskIntoConstraints = false
         titleGroup.isHidden = true
-        titleGroup.addArrangedSubview(fileNameBar)
+        positionTextWidth.isActive = true
         titleGroup.addArrangedSubview(positionBar)
+        titleGroup.addArrangedSubview(fileNameBar)
         view.addSubview(titleGroup)
         fileNameLeading = titleGroup.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
         liveBadge.isHidden = true
@@ -923,7 +926,11 @@ final class ViewerViewController: NSViewController {
 
     private func updateTitlePosition() {
         let position = folder.current == nil ? "" : L10n.f("photoLibrary.position", "%d / %d", folder.index + 1, folder.count)
-        if positionBar.label.stringValue != position { positionBar.label.stringValue = position }
+        if positionBar.label.stringValue != position {
+            positionBar.label.stringValue = position
+            let widest = L10n.f("photoLibrary.position", "%d / %d", folder.count, folder.count)
+            positionTextWidth.constant = position.isEmpty ? 0 : positionBar.textWidth(for: widest)
+        }
         fileNameBar.label.toolTip = folder.current?.url.lastPathComponent
     }
 
@@ -948,8 +955,8 @@ final class ViewerViewController: NSViewController {
         #endif
         var wraps = false
         if let controller = photoSearchController, let content = searchContent ?? controller.mountedContent, peekSaved == nil {
-            let nameWidth = Self.showFileName ? min(fileNameBar.label.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding, 80) + titleGroup.spacing : 0
-            let countWidth = positionBar.label.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding
+            let nameWidth = Self.showFileName ? 80 + titleGroup.spacing : 0
+            let countWidth = positionTextWidth.constant + 2 * ViewerFilenameHUD.padding
             let fixed = Self.showToolbar ? cornerBar.fixedControlsWidth : 8
             let available = view.bounds.width - ViewerTitleLayout.trailingInset - fixed
             let inline = available - metadataLeading - nameWidth - countWidth - 12

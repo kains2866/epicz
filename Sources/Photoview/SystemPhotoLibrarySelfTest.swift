@@ -21,7 +21,7 @@ enum SystemPhotoLibrarySelfTest {
         func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
         guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
             ($0 as? NSButton)?.action == #selector(folder.showSortMenu(_:))
-        } }), let chip = folderHUDs.first(where: { $0.subviews.contains { ($0 as? NSTextField)?.lineBreakMode == .byTruncatingMiddle } }),
+        } }), let chip = folderHUDs.first(where: { $0.identifier?.rawValue == "folder.filenameHUD" }),
               let label = chip.subviews.compactMap({ $0 as? NSTextField }).first else {
             check(false, "folder reference HUDs exist in its native window"); return
         }

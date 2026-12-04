@@ -131,8 +131,8 @@ struct PhotoSearchIntegrationTests {
         check(fields.count == 1 && fields.first?.isDescendant(of: corner) == true && corner.alphaValue > 0.99,
               "keyboard and mouse focus one embedded search field that survives the hover timeout")
         check(fixed.map(rect) == fixedFrames, "expanding the folder search leaves five hit targets fixed")
-        if let count, let filename = views.compactMap({ $0 as? ViewerFilenameHUD }).first {
-            let inOrder = viewer.view.userInterfaceLayoutDirection == .rightToLeft ? rect(count).maxX <= rect(filename).minX : rect(filename).maxX <= rect(count).minX
+        if let count, let filename = views.first(where: { $0.identifier?.rawValue == "folder.filenameHUD" }) {
+            let inOrder = viewer.view.userInterfaceLayoutDirection == .rightToLeft ? rect(filename).maxX <= rect(count).minX : rect(count).maxX <= rect(filename).minX
             check(!count.isHiddenOrHasHiddenAncestor && !filename.isHiddenOrHasHiddenAncestor && rect(filename).width > 16 &&
                   inOrder && !rect(count).intersects(rect(corner)) && !rect(filename).intersects(rect(corner)),
                   "filename and count stay together clear of expanded search at 640 points")
