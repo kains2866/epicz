@@ -20,6 +20,7 @@ struct PhotoSearchIntegrationTests {
             "showVideos": true,
             "toolbarMode": "edges",
             "showFileName": true,
+            "infoPanelDocked": false,
             "showRecents": false,
             "openInPeek": false,
             "extDiskCacheEnabled": false,
@@ -96,6 +97,9 @@ struct PhotoSearchIntegrationTests {
         defer { window.close() }
         let viewer = ViewerViewController()
         window.contentViewController = viewer
+        if CommandLine.arguments.contains("-NSForceRightToLeftWritingDirection") {
+            check(viewer.view.userInterfaceLayoutDirection == .rightToLeft, "the Arabic fixture exercises native right-to-left layout")
+        }
         window.setContentSize(NSSize(width: 640, height: 420))
         viewer.open(url: first)
         await eventually("folder toolbar photo opens") { viewer.debugHasImage }
@@ -117,6 +121,13 @@ struct PhotoSearchIntegrationTests {
         let fixed = buttons.filter { $0 !== searchButton }
         func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: viewer.view) }
         let fixedFrames = fixed.map(rect)
+        let filename = views.first { $0.identifier?.rawValue == "folder.filenameHUD" }
+        let metadata = [count as NSView?, filename].compactMap { $0 }
+        let metadataFrames = metadata.map(rect)
+        viewer.toggleInfoPanel(nil)
+        viewer.view.layoutSubtreeIfNeeded()
+        let canvas = rect(viewer.imageView)
+        let restingSearch = searchButton.map(rect)
         if let searchButton {
             let center = searchButton.convert(NSPoint(x: searchButton.bounds.midX, y: searchButton.bounds.midY), to: nil)
             let hit = viewer.view.superview?.hitTest(center)
@@ -128,20 +139,53 @@ struct PhotoSearchIntegrationTests {
         try? await Task.sleep(for: .milliseconds(450))
         viewer.view.layoutSubtreeIfNeeded()
         let fields = children(viewer.view).compactMap { $0 as? NSSearchField }.filter { !$0.isHiddenOrHasHiddenAncestor }
-        check(fields.count == 1 && fields.first?.isDescendant(of: corner) == true && corner.alphaValue > 0.99,
-              "keyboard and mouse focus one embedded search field that survives the hover timeout")
-        check(fixed.map(rect) == fixedFrames, "expanding the folder search leaves five hit targets fixed")
-        if let count, let filename = views.first(where: { $0.identifier?.rawValue == "folder.filenameHUD" }) {
+        guard fields.count == 1, let field = fields.first, let bar = children(viewer.view).compactMap({ $0 as? EpiczPhotoSearchBar }).first,
+              let searchButton, let editor = field.currentEditor() as? NSTextView else {
+            check(false, "keyboard and mouse focus one search field that survives the hover timeout")
+            return
+        }
+        check(corner.alphaValue > 0.99 && !rect(corner).intersects(rect(bar)) && rect(bar).maxY < rect(corner).minY
+              && abs(rect(bar).midX - viewer.view.bounds.midX) <= 1,
+              "narrow search stays centered below the visible header")
+        check(!searchButton.isHiddenOrHasHiddenAncestor && searchButton.state == .on && rect(searchButton) == restingSearch,
+              "narrow search keeps the magnifier active and stationary")
+        let info = views.compactMap { $0 as? InfoPanelView }.first
+        let live = views.compactMap { $0 as? LiveBadge }.first
+        check(info.map { !$0.isHidden && rect($0).maxY + 6 <= rect(bar).minY } == true,
+              "floating folder Info stays below search")
+        check(live.map { rect($0).maxY + 6 <= rect(bar).minY } == true,
+              "the folder Live badge has clear space below search")
+        check(fixed.map(rect) == fixedFrames && metadata.map(rect) == metadataFrames && rect(viewer.imageView) == canvas,
+              "opening narrow search fixes the metadata, canvas and five trailing hit targets in place")
+        if let count, let filename {
             let inOrder = viewer.view.userInterfaceLayoutDirection == .rightToLeft ? rect(filename).maxX <= rect(count).minX : rect(count).maxX <= rect(filename).minX
             check(!count.isHiddenOrHasHiddenAncestor && !filename.isHiddenOrHasHiddenAncestor && rect(filename).width > 16 &&
                   inOrder && !rect(count).intersects(rect(corner)) && !rect(filename).intersects(rect(corner)),
                   "filename and count stay together clear of expanded search at 640 points")
         }
-        let exitButton = children(corner).first { $0.identifier?.rawValue == "photoSearch.exit" } as? NSButton
+        bar.restoreQuery("fixture", mode: .text)
+        let selection = NSRange(location: 2, length: 3)
+        editor.setSelectedRange(selection)
+        func trailingOffset(_ frame: NSRect) -> CGFloat {
+            viewer.view.userInterfaceLayoutDirection == .rightToLeft ? frame.minX : viewer.view.bounds.maxX - frame.maxX
+        }
+        let fixedOffsets = fixedFrames.map(trailingOffset)
+        for (width, inline) in [(1400, true), (640, false)] {
+            window.setContentSize(NSSize(width: width, height: 420))
+            viewer.view.layoutSubtreeIfNeeded()
+            check(rect(corner).contains(rect(bar)) == inline && searchButton.isHiddenOrHasHiddenAncestor == inline,
+                  "resizing to \(width) moves the same field to the expected search row")
+            check(window.firstResponder === editor && field.currentEditor() === editor && editor.string == "fixture"
+                  && editor.selectedRange() == selection && children(bar).compactMap { $0 as? NSSegmentedControl }.first?.selectedSegment == 2,
+                  "resizing to \(width) preserves the field editor, selection, query and scope")
+            check(fixed.map(rect).map(trailingOffset) == fixedOffsets && metadata.map(rect).map(\.midY) == metadataFrames.map(\.midY),
+                  "resizing to \(width) preserves toolbar anchors and metadata heights")
+        }
+        let exitButton = children(bar).first { $0.identifier?.rawValue == "photoSearch.exit" } as? NSButton
         check(exitButton?.isHiddenOrHasHiddenAncestor == false, "narrow folder toolbar exposes Exit Search")
         exitButton?.performClick(nil)
-        check(children(corner).allSatisfy { !($0 is NSSearchField) } && viewer.folder.current?.url == first,
-              "Exit Search collapses the field and preserves the current photo")
+        check(bar.superview == nil && viewer.folder.current?.url == first && metadata.map(rect) == metadataFrames,
+              "Exit Search collapses the field, preserves the photo and keeps the header in place")
         viewer.filmstrip.collectionView.selectionIndexPaths = [IndexPath(item: 0, section: 0), IndexPath(item: 1, section: 0)]
         let ratingMenu = buttons.compactMap(\.menu).first { $0.items.contains(where: { $0.tag == 5 }) }
         let rate = ratingMenu?.items.first { $0.tag == 4 }
@@ -162,7 +206,7 @@ struct PhotoSearchIntegrationTests {
         viewer.toggleMarkedOnly(nil)
         check(viewer.folder.filter == .marked && viewer.folder.current?.url == first, "existing pick filter applies")
         viewer.showPhotoSearch(nil)
-        let activeExit = children(corner).first { $0.identifier?.rawValue == "photoSearch.exit" } as? NSButton
+        let activeExit = children(viewer.view).first { $0.identifier?.rawValue == "photoSearch.exit" } as? NSButton
         activeExit?.performClick(nil)
         check(viewer.folder.filter == .marked && viewer.folder.count == 1 && viewer.folder.current?.url == first,
               "exiting search leaves the pick filter and current photo intact")
@@ -200,11 +244,22 @@ struct PhotoSearchIntegrationTests {
         let field = active.first { $0 is NSSearchField }
         let stop = active.first { $0.identifier?.rawValue == "photoSearch.stop" }
         let exit = active.first { $0.identifier?.rawValue == "photoSearch.exit" }
-        check((field?.bounds.width ?? 0) >= 96 && stop != nil && exit != nil && active.contains { $0 is NSPopUpButton },
-              "running search fits the field, mode menu, Stop, and Exit at minimum width")
+        check((field?.bounds.width ?? 0) >= 96 && stop != nil && exit != nil
+              && active.contains { $0 is NSPopUpButton || $0 is NSSegmentedControl },
+              "running search fits the field, mode, Stop, and Exit at minimum width")
         await probe.release(first, text: "bird")
         await eventually("viewer applies the partial projection while another image is running") {
             viewer.folder.items.map(\.url) == [first] && viewer.folder.current?.url == first
+        }
+        let editorBeforeResize = (field as? NSSearchField)?.currentEditor()
+        let statusBeforeResize = controller.status
+        let mountedParent = controller.bar.superview
+        for width in [1400, 640] {
+            window.setContentSize(NSSize(width: width, height: 420))
+            viewer.view.layoutSubtreeIfNeeded()
+            check(controller.isMounted && controller.bar.superview === mountedParent && controller.status == statusBeforeResize
+                  && viewer.folder.items.map(\.url) == [first] && (field as? NSSearchField)?.currentEditor() === editorBeforeResize,
+                  "resizing to \(width) preserves the mounted search and its partial results")
         }
         controller.reset()
         check(viewer.folder.items.map(\.url) == baseline && viewer.folder.current?.url == second,

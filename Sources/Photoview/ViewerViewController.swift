@@ -89,6 +89,10 @@ final class ViewerViewController: NSViewController {
     private var fileNameLeading: NSLayoutConstraint!
     private var titleBeforeCorner: NSLayoutConstraint!
     private var liveBadgeLeading: NSLayoutConstraint!
+    private var liveBadgeTop: NSLayoutConstraint!
+    private var liveBadgeBelowSearch: NSLayoutConstraint!
+    private var floatingInfoTop: NSLayoutConstraint!
+    private var dockedInfoTop: NSLayoutConstraint!
     private var topLeftCenterY: [NSLayoutConstraint] = []
     private var slideshowButton: NSButton?
     /// 「磨砂玻璃」背景：系统材质，透出窗口后面的内容再模糊
@@ -175,7 +179,7 @@ final class ViewerViewController: NSViewController {
     private(set) var folderGeneration = 0
     private var photoSearchController: EpiczPhotoSearchController?
     private var photoSearchGeneration = 0
-    private var photoSearchSelection: (current: URL?, picked: [URL])?
+    private var photoSearchSelection: (current: URL?, picked: [URL], count: Int)?
     private var deferredPhotoSearchResults: [URL]?
     private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
     /// 别的软件（Photoshop 等）存了文件夹里的照片，自动换成新的
@@ -441,16 +445,17 @@ final class ViewerViewController: NSViewController {
         // 照片信息贴在右边时，照片区让出面板的宽度
         imageTrailing = imageView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         // 浮动：卡片在右上角，叠在照片上
+        floatingInfoTop = exifPanel.topAnchor.constraint(equalTo: view.topAnchor, constant: 46)
         infoFloatingConstraints = [
-            // 让开右上角的置顶、分享
-            exifPanel.topAnchor.constraint(equalTo: view.topAnchor, constant: 46),
+            floatingInfoTop,
             exifPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             // 「全部」里内容比窗口高：面板最多到缩略图栏上方，里面滚动
             exifPanel.bottomAnchor.constraint(lessThanOrEqualTo: filmstrip.topAnchor, constant: -12),
         ]
         // 贴边：从窗口顶到缩略图栏，靠右，不挡照片
+        dockedInfoTop = exifPanel.topAnchor.constraint(equalTo: view.topAnchor)
         infoDockedConstraints = [
-            exifPanel.topAnchor.constraint(equalTo: view.topAnchor),
+            dockedInfoTop,
             exifPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             exifPanel.bottomAnchor.constraint(equalTo: filmstrip.topAnchor),
         ]
@@ -717,6 +722,7 @@ final class ViewerViewController: NSViewController {
         let showCorner = showingFolderSearch || (present && Self.showToolbar && shownZones.contains(.top))
         cornerBar.isHidden = !showCorner
         cornerBar.alphaValue = showCorner ? 1 : 0
+        cornerBar.setSearchVisible(showingFolderSearch)
         #if FLIPIC_PRO
         workbenchBar.isHidden = true; workbenchBar.alphaValue = 0
         #endif
@@ -858,6 +864,9 @@ final class ViewerViewController: NSViewController {
         liveBadge.onClick = { [weak self] in self?.playLivePhoto(nil) }
         view.addSubview(liveBadge)
         liveBadgeLeading = liveBadge.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
+        liveBadgeTop = liveBadge.topAnchor.constraint(equalTo: titleGroup.bottomAnchor, constant: 6)
+        liveBadgeBelowSearch = liveBadge.topAnchor.constraint(equalTo: view.topAnchor, constant: ViewerTitleLayout.floatingSearchBottom + 6)
+        cornerBar.installSearchOverlay(in: view) { [weak self] in self?.placeFileName() }
 
         let fileNameCenterY = titleGroup.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 14)
         topLeftCenterY = [fileNameCenterY]
@@ -866,8 +875,7 @@ final class ViewerViewController: NSViewController {
         var constraints: [NSLayoutConstraint] = ViewerTitleLayout.cornerConstraints(for: cornerBar, in: view) + [
             fileNameCenterY, titleBeforeCorner,
             titleGroup.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -ViewerTitleLayout.trailingInset),
-            liveBadgeLeading,
-            liveBadge.topAnchor.constraint(equalTo: titleGroup.bottomAnchor, constant: 6),
+            liveBadgeLeading, liveBadgeTop,
         ]
         #if FLIPIC_PRO
         if WorkbenchFeature.isEnabled {
@@ -925,9 +933,10 @@ final class ViewerViewController: NSViewController {
         let position = folder.current == nil ? "" : L10n.f("photoLibrary.position", "%d / %d", folder.index + 1, folder.count)
         if positionBar.label.stringValue != position {
             positionBar.label.stringValue = position
-            let widest = L10n.f("photoLibrary.position", "%d / %d", folder.count, folder.count)
-            positionTextWidth.constant = position.isEmpty ? 0 : positionBar.textWidth(for: widest)
         }
+        let count = max(folder.count, photoSearchSelection?.count ?? 0)
+        let widest = L10n.f("photoLibrary.position", "%d / %d", count, count)
+        positionTextWidth.constant = count == 0 ? 0 : positionBar.textWidth(for: widest)
         fileNameBar.label.toolTip = folder.current?.url.lastPathComponent
     }
 
@@ -950,22 +959,30 @@ final class ViewerViewController: NSViewController {
             fileNameLeading.isActive = true
         }
         #endif
-        var wraps = false
         if let controller = photoSearchController, let content = searchContent ?? controller.mountedContent, peekSaved == nil {
-            let nameWidth = Self.showFileName ? 80 + titleGroup.spacing : 0
+            let nameWidth = Self.showFileName ? ViewerTitleLayout.filenameBudget + titleGroup.spacing : 0
             let countWidth = positionTextWidth.constant + 2 * ViewerFilenameHUD.padding
-            let fixed = Self.showToolbar ? cornerBar.fixedControlsWidth : 8
-            let available = view.bounds.width - ViewerTitleLayout.trailingInset - fixed
-            let inline = available - metadataLeading - nameWidth - countWidth - 12
-            wraps = inline < controller.bar.libraryMinimumWidth(compactMode: true)
-            let budget = wraps ? available - lead - 8 : inline
-            let width = max(32, min(max(520, controller.bar.libraryMinimumWidth(compactMode: false)), floor(budget)))
-            let changed = controller.bar.fitLibraryToolbar(width: width)
-            cornerBar.setSearchContent(content, width: width, animated: animated)
+            let inline = view.bounds.width - ViewerTitleLayout.trailingInset - cornerBar.fixedControlsWidth
+                - metadataLeading - nameWidth - countWidth - 12
+            let matchCapacity = folder.totalCount
+            let layout = cornerBar.searchLayout(for: controller.bar, inlineSpace: inline, windowWidth: view.bounds.width,
+                                               matchCapacity: matchCapacity)
+            let changed = controller.bar.fitLibraryToolbar(width: layout.width, floating: layout.floating, matchCapacity: matchCapacity)
+            cornerBar.setSearchContent(content, width: layout.width, floating: layout.floating, animated: animated)
             if changed || animated { view.window?.recalculateKeyViewLoop() }
         }
-        titleBeforeCorner.isActive = !wraps && peekSaved == nil
-        for c in topLeftCenterY { c.constant = wraps ? 54 : cy }
+        let showSearch = (searchContent != nil || showingFolderSearch) && peekSaved == nil
+        cornerBar.setSearchVisible(showSearch)
+        let floats = peekSaved == nil && cornerBar.isFloatingSearchVisible
+        if liveBadgeBelowSearch.isActive != floats {
+            (floats ? liveBadgeTop : liveBadgeBelowSearch).isActive = false
+            (floats ? liveBadgeBelowSearch : liveBadgeTop).isActive = true
+        }
+        let searchClearance = ViewerTitleLayout.floatingSearchBottom + 6
+        floatingInfoTop?.constant = floats ? searchClearance : 46
+        dockedInfoTop?.constant = floats ? searchClearance : 0
+        titleBeforeCorner.isActive = peekSaved == nil
+        for c in topLeftCenterY { c.constant = cy }
     }
 
     // MARK: - 实况照片
@@ -1229,7 +1246,7 @@ final class ViewerViewController: NSViewController {
         let opening = !controller.isMounted
         controller.onClose = { [weak self] in
             guard let self else { return }
-            cornerBar.setSearchContent(nil, width: 0, animated: true)
+            cornerBar.setSearchContent(nil, animated: true)
             placeFileName()
             syncControls()
             updateMarkedOnlyPill()
@@ -1275,7 +1292,7 @@ final class ViewerViewController: NSViewController {
         }
         deferredPhotoSearchResults = nil
         let picked = stripPicked
-        if photoSearchSelection == nil { photoSearchSelection = (current, picked) }
+        if photoSearchSelection == nil { photoSearchSelection = (current, picked, folder.count) }
         folder.setPhotoSearchMatches(urls, keeping: current)
         reloadPhotoSearchProjection(previous: current, picked: picked)
     }
@@ -2841,8 +2858,8 @@ final class ViewerViewController: NSViewController {
             #if FLIPIC_PRO
             workbenchBar.isHidden = hideTools || !WorkbenchFeature.isEnabled || !shownZones.contains(.top)
             workbenchBar.alphaValue = workbenchBar.isHidden ? 0 : 1
-            placeFileName()
             #endif
+            placeFileName()
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
         case "videos":
             // 重新列一遍文件夹；正在看的视频被关掉了就回到文件夹开头
@@ -5375,9 +5392,13 @@ final class ViewerViewController: NSViewController {
         imageView.cropBottomInset = inset
     }
 
+    override func viewWillLayout() {
+        super.viewWillLayout()
+        placeFileName()
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
-        placeFileName()
         // 窗口拖窄到放不下面板旁边的照片时改回浮动，拖宽了再贴回去
         updateInfoDock(layoutNow: false)
         updateCropInset(layout: false)

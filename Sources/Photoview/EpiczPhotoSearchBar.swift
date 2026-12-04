@@ -151,18 +151,23 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     // Reserve space for the running and completed states before selecting a row, so
     // progress and the transition from Stop to Next Batch cannot relocate the bar.
-    func libraryMinimumWidth(compactMode: Bool) -> CGFloat {
-        let running = Status.searching(processed: 1_000, total: 2_000, matches: 2_000)
-        let withAction = libraryWidth(for: running.toolbarText, compactMode: compactMode, action: true, spinning: true)
-        let withoutAction = [Status.stopped(matches: 2_000), .cancelled, .failed()]
-            .map { libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: false, spinning: false) }
-        return max(withAction, withoutAction.max() ?? 0)
+    func libraryMinimumWidth(compactMode: Bool, matchCapacity: Int) -> CGFloat {
+        let running = [Status.searching(processed: 0, total: 0, matches: 0),
+                       .searching(processed: 0, total: matchCapacity, matches: matchCapacity)]
+        let runningWidth = running.map {
+            libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: true, spinning: true)
+        }.max() ?? 0
+        let finishedWidth = libraryWidth(for: Status.finished(matches: matchCapacity).toolbarText,
+                                         compactMode: compactMode, action: true, spinning: false)
+        let restingWidth = [Status.stopped(matches: matchCapacity), .cancelled, .failed()]
+            .map { libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: false, spinning: false) }.max() ?? 0
+        return ceil(max(runningWidth, finishedWidth, restingWidth))
     }
 
-    func fitLibraryToolbar(width: CGFloat) -> Bool {
+    func fitLibraryToolbar(width: CGFloat, floating: Bool, matchCapacity: Int) -> Bool {
         libraryToolbarWidth = width
-        let useMenu = width < libraryMinimumWidth(compactMode: false)
-        let useIcons = width < libraryMinimumWidth(compactMode: true)
+        let useMenu = floating || width < libraryMinimumWidth(compactMode: false, matchCapacity: matchCapacity)
+        let useIcons = floating || width < libraryMinimumWidth(compactMode: true, matchCapacity: matchCapacity)
         if useIcons != compactActions {
             compactActions = useIcons
             controlsRow.spacing = useIcons ? 4 : 8
@@ -186,15 +191,16 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         return modeControlChanged
     }
 
-    private func libraryWidth(for text: String, compactMode: Bool, action: Bool, spinning: Bool) -> CGFloat {
+    private func libraryWidth(for text: String, compactMode: Bool, action: Bool, spinning: Bool,
+                              iconActions: Bool = false) -> CGFloat {
         let modeWidth = compactMode ? Self.compactModeWidth : modeControl.intrinsicContentSize.width
-        var widths = [Self.libraryFieldMinimum, modeWidth, libraryExitWidth]
+        var widths = [Self.libraryFieldMinimum, modeWidth, iconActions ? exitButton.intrinsicContentSize.width : libraryExitWidth]
         if !text.isEmpty {
             widths.append(ceil((text as NSString).size(withAttributes: [.font: statusLabel.font as Any]).width) + 5)
         }
-        if action { widths.append(libraryActionWidth) }
+        if action { widths.append(iconActions ? actionWidth.constant : libraryActionWidth) }
         if spinning { widths.append(16) }
-        return widths.reduce(0, +) + CGFloat(widths.count - 1) * 8 + 12
+        return widths.reduce(0, +) + CGFloat(widths.count - 1) * (iconActions ? 4 : 8) + 12
     }
     /// Index coverage for scopes with unavailable or unexamined items.
     var statusSuffix: String = "" {
@@ -405,7 +411,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private func updateLibraryStatusText() {
         let full = status.text
         let width = libraryWidth(for: full, compactMode: modeControl.isHidden,
-                                 action: !cancelButton.isHidden, spinning: status.isSearching)
+                                 action: !cancelButton.isHidden, spinning: status.isSearching, iconActions: compactActions)
         let text = libraryToolbarWidth >= width ? full : status.toolbarText
         if statusLabel.stringValue != text { statusLabel.stringValue = text }
     }
