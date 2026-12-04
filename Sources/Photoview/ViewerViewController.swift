@@ -1478,6 +1478,7 @@ final class ViewerViewController: NSViewController {
         beforeAfterComparison.close()
         #endif
         generation += 1
+        imageView.stopAnimation()
         pendingPairZoom = pairZoom
         let gen = generation
         fullRequested = false
@@ -3408,6 +3409,9 @@ final class ViewerViewController: NSViewController {
 
     @objc private func windowWillClose(_ note: Notification) {
         guard (note.object as? NSWindow) === view.window else { return }
+        generation += 1
+        endRapidPaging()
+        imageView.stopAnimation()
         clearLUTPreview()
         lutSelection = nil
         lutPanel?.close()
