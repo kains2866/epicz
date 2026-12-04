@@ -43,17 +43,44 @@ extension SystemPhotoLibraryViewController {
     func updateLayout() {
         let hideToolbar = isPeeking || !toolbarVisible
         for control in [albums, position, tools, editButton] as [NSView] { control.isHidden = hideToolbar }
-        toolbarBottom.isActive = false
-        canvasTop.isActive = false
-        let searchTop = hideToolbar ? view.safeAreaLayoutGuide.topAnchor : albums.bottomAnchor
-        if !searchController.place(below: searchTop, above: canvas.topAnchor, visible: !isPeeking) {
-            if hideToolbar { canvasTop.isActive = true }
-            else { toolbarBottom.isActive = true }
-        }
+        updateSearchPlacement()
         strip.isHidden = isPeeking || !stripVisible
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
         updateDetailsPresentation()
         view.layoutSubtreeIfNeeded()
+    }
+
+    func updateSearchPlacement() {
+        let showsToolbar = toolbarVisible && !isPeeking
+        let fullWidth = view.bounds.width - 16
+        var searchWidth = fullWidth
+        let placement: LibrarySearchController.Placement
+        if !searchController.isMounted || isPeeking {
+            placement = .hidden
+            searchWidth = max(fullWidth, 624)
+        } else if !showsToolbar {
+            placement = .belowTitleBar
+        } else {
+            // The two window margins and the four gaps between toolbar groups
+            // each reserve 8 points when search joins the main row.
+            let positionWidth = max(searchPositionMinimumWidth, position.intrinsicContentSize.width)
+            let middleWidth = fullWidth - 32 - albums.intrinsicContentSize.width
+                - positionWidth - tools.fittingSize.width - editButton.intrinsicContentSize.width
+            placement = middleWidth >= searchController.inlineMinimumWidth ? .inline : .belowToolbar
+            if placement == .inline {
+                searchWidth = middleWidth
+                searchPositionWidth.constant = positionWidth
+            }
+        }
+
+        let usesToolbarBottom = placement == .inline || (placement == .hidden && showsToolbar)
+        let usesCanvasTop = placement == .hidden && !showsToolbar
+        if !usesToolbarBottom { toolbarBottom.isActive = false }
+        if !usesCanvasTop { canvasTop.isActive = false }
+        searchPositionWidth.isActive = placement == .inline
+        searchController.place(placement, width: searchWidth, albums: albums, position: position, canvas: canvas)
+        if usesToolbarBottom { toolbarBottom.isActive = true }
+        if usesCanvasTop { canvasTop.isActive = true }
     }
 
     @objc func toggleLibraryPagingZoom(_ sender: Any?) {

@@ -1544,6 +1544,7 @@ Return  表示中の画像を名称変更
 "photoSearch.progress" = "一致：%1$@ 枚 · 確認済み：%2$@/%3$@";
 "photoSearch.noResults" = "一致する写真が見つかりません";
 "photoSearch.results" = "一致する写真：%1$@ 枚";
+"photoSearch.toolbar.matches" = "一致：%1$@件";
 "photoSearch.cancelled" = "検索がキャンセルされました";
 "photoSearch.stop" = "検索を停止";
 "photoSearch.exit" = "検索を終了";

@@ -1544,6 +1544,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoSearch.progress" = "Khớp: %1$@ · Đã kiểm tra: %2$@/%3$@";
 "photoSearch.noResults" = "Không tìm thấy ảnh phù hợp";
 "photoSearch.results" = "Số ảnh phù hợp: %1$@";
+"photoSearch.toolbar.matches" = "Kết quả: %1$@";
 "photoSearch.cancelled" = "Đã huỷ tìm kiếm";
 "photoSearch.stop" = "Dừng tìm kiếm";
 "photoSearch.exit" = "Thoát tìm kiếm";

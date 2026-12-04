@@ -1556,6 +1556,7 @@ Drop a folder or image to open";
 "photoSearch.progress" = "Matches: %1$@ · Checked: %2$@/%3$@";
 "photoSearch.noResults" = "No matching photos found";
 "photoSearch.results" = "Matching photos: %1$@";
+"photoSearch.toolbar.matches" = "Matches: %1$@";
 "photoSearch.cancelled" = "Search canceled";
 "photoSearch.stop" = "Stop Search";
 "photoSearch.exit" = "Exit Search";

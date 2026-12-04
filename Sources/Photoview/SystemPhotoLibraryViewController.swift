@@ -68,6 +68,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let strip = FilmstripView()
     let albums = NSPopUpButton()
     let position = NSTextField(labelWithString: "")
+    lazy var searchPositionWidth = position.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    var searchPositionMinimumWidth: CGFloat {
+        guard let scope = searchRemembered?.assets ?? assets, scope.count > 0,
+              let cell = position.cell?.copy() as? NSCell else { return 0 }
+        // Monospaced digits keep this width valid for every position in the album.
+        cell.stringValue = preview.position(scope.count - 1, of: scope.count)
+        return cell.cellSize.width
+    }
     private lazy var preview = LibraryPairPreview(source: source)
     private lazy var video = LibraryVideoPlayback(source: source, canvas: canvas)
     private let message = NSTextField(wrappingLabelWithString: "")
@@ -1612,6 +1620,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stripVisible.toggle()
         updateLayout()
         if !strip.isHidden { strip.scrollTo(index: index) }
+    }
+
+    override func viewWillLayout() {
+        super.viewWillLayout()
+        if searchIsMounted { updateSearchPlacement() }
     }
 
     override func viewDidLayout() {

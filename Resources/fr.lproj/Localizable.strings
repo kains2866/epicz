@@ -1544,6 +1544,7 @@ Déposez un dossier ou une image pour ouvrir";
 "photoSearch.progress" = "Résultats : %1$@ · Photos vérifiées : %2$@/%3$@";
 "photoSearch.noResults" = "Aucune photo correspondante";
 "photoSearch.results" = "Photos correspondantes : %1$@";
+"photoSearch.toolbar.matches" = "Résultats : %1$@";
 "photoSearch.cancelled" = "Recherche annulée";
 "photoSearch.stop" = "Arrêter la recherche";
 "photoSearch.exit" = "Quitter la recherche";
