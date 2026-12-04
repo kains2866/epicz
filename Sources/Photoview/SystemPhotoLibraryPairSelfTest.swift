@@ -198,6 +198,22 @@ enum SystemPhotoLibraryPairSelfTest {
         viewer.searchController.close()
         check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 24 && canvas.viewState == compressedViewport },
               "clearing a replacement search preserves the pending alternate viewport")
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "unpaired-fixture", mode: .text)
+        check(searchShows(["1"]), "the search leaves the alternate before testing an explicit rendition change")
+        access.lock.withLock { access.holdNextJPEG = true }
+        viewer.searchController.reset()
+        check(wait { access.lock.withLock { access.pending != nil } }, "the restored JPEG stays in flight")
+        viewer.showSavedPhoto(nil)
+        viewer.searchController.submit(query: "no-matching-fixture", mode: .text)
+        check(searchShows([]), "the next search publishes before the saved rendition arrives")
+        viewer.searchController.close()
+        source.mainRequest?.finish(.image(image, final: true))
+        check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 48 && viewer.validateMenuItem(share) },
+              "clearing the search respects the explicit return to the saved rendition")
+        toggle()
+        toggle()
+        check(wait { canvas.debugImage?.width == 24 }, "the compressed alternate can be selected again")
         access.lock.withLock { access.pause = false; access.cloud = false }
         toggle()
         if dng != nil {

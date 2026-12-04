@@ -520,6 +520,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func switchRawJPEGMember(_ sender: Any?) {
         guard hasAccess(), canChangePair, preview.pair != nil, matchesSelection(sender) else { return }
         stopLivePhoto()
+        pendingSearchViewport = nil
         pausedRenditions[preview.member] = status.awaitingAction
         preview.switchMember()
         showsInfo = false
@@ -530,6 +531,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func showSavedPhoto(_ sender: Any?) {
         guard hasAccess(), canChangePair, preview.member != nil, matchesSelection(sender) else { return }
+        pendingSearchViewport = nil
         pausedRenditions[preview.member] = status.awaitingAction
         preview.showCurrent()
         refreshDisplayedMember()
