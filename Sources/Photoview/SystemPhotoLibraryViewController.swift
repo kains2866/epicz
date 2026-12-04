@@ -1376,9 +1376,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         closeReview()
         let wasComparing = comparison != nil
         if searchRemembered == nil {
-            let viewport = returningViewport.flatMap { $0.item == selected ? $0.state : nil } ?? canvas.viewState
-            searchRemembered = SearchRestore(assets: assets, selection: selection, selected: selected,
-                                             index: index, paused: status.awaitingAction, viewState: viewport, member: preview.member)
+            let pending = pendingSearchViewport.flatMap { $0.item == selected ? $0 : nil }
+            let viewport = pending?.state ?? returningViewport.flatMap { $0.item == selected ? $0.state : nil } ?? canvas.viewState
+            searchRemembered = SearchRestore(assets: assets, selection: selection, selected: selected, index: index,
+                                             paused: pending == nil ? status.awaitingAction : pending?.paused,
+                                             viewState: viewport, member: pending == nil ? preview.member : pending?.member)
         }
         endComparison(resume: false)
         returningViewport = nil

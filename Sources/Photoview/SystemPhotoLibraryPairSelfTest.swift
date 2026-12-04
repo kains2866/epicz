@@ -26,6 +26,7 @@ enum SystemPhotoLibraryPairSelfTest {
         var reads: [(UTType, Bool)] = [], cancellations = 0
         var pending: (@Sendable (Error?) -> Void)?
         var allowed = true, pause = true, cloud = true
+        var holdNextJPEG = false
         var status: PHAuthorizationStatus { lock.withLock { allowed ? .limited : .denied } }
         init(_ item: LibraryImageItem, jpeg: Data, dng: Data?) {
             self.item = item; self.jpeg = jpeg; self.dng = dng
@@ -42,11 +43,16 @@ enum SystemPhotoLibraryPairSelfTest {
             let type = (resource as! Resource).format, network = options.isNetworkAccessAllowed
             let shouldPause = lock.withLock {
                 reads.append((type, network))
+                if type == .jpeg && holdNextJPEG {
+                    holdNextJPEG = false
+                    pending = finish
+                    return true
+                }
                 if type != .jpeg && network && pause { pending = finish; return true }
                 return false
             }
             if shouldPause {
-                receive(dng ?? jpeg)
+                receive(type == .jpeg ? jpeg : dng ?? jpeg)
                 return 17
             }
             if type != .jpeg && !network && lock.withLock({ cloud }) {
@@ -166,13 +172,15 @@ enum SystemPhotoLibraryPairSelfTest {
         viewer.showLibraryPhotoSearch(nil)
         viewer.searchController.submit(query: "unpaired-fixture", mode: .text)
         var settledAnalysis = Set<Int32>()
-        let foundIndependent = wait {
-            for request in source.requests where request.size.width == 1024 && settledAnalysis.insert(request.token).inserted {
-                request.finish(.cloud)
+        func searchShows(_ ids: [String]) -> Bool {
+            wait {
+                for request in source.requests where request.size.width == 1024 && settledAnalysis.insert(request.token).inserted {
+                    request.finish(.cloud)
+                }
+                return viewer.debugVisibleIDs == ids
             }
-            return viewer.debugVisibleIDs == ["1"]
         }
-        check(foundIndependent, "search switches from the compressed alternate to an independent asset")
+        check(searchShows(["1"]), "search switches from the compressed alternate to an independent asset")
         let readsBeforeRestore = access.lock.withLock { access.reads.count }
         viewer.searchController.close()
         source.changed?()
@@ -180,6 +188,16 @@ enum SystemPhotoLibraryPairSelfTest {
         check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 24 && canvas.viewState == compressedViewport } &&
               access.lock.withLock { access.reads.dropFirst(readsBeforeRestore).last?.0 == .jpeg },
               "clearing search restores the local compressed member and its viewport through a snapshot refresh")
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "unpaired-fixture", mode: .text)
+        check(searchShows(["1"]), "the first search selects the independent photo")
+        access.lock.withLock { access.holdNextJPEG = true }
+        viewer.searchController.submit(query: "no-matching-fixture", mode: .text)
+        check(searchShows([]), "the replacement search publishes while the alternate is still blank")
+        access.lock.withLock { access.holdNextJPEG = false }
+        viewer.searchController.close()
+        check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 24 && canvas.viewState == compressedViewport },
+              "clearing a replacement search preserves the pending alternate viewport")
         access.lock.withLock { access.pause = false; access.cloud = false }
         toggle()
         if dng != nil {
