@@ -242,6 +242,19 @@ private struct ProviderTests {
         let cold = photos.filenameReads
         precondition(load(LibrarySortOrder(key: .captureDate)).count == 40_000)
         precondition(photos.assets.reads + photos.dateAssets.reads == assetReads && photos.filenameReads == cold)
+        for reversed in [false, true] {
+            photos.dateDescriptors = []
+            let expected = reversed ? [4, 2, 3, 1, 7, 0] : [0, 7, 1, 3, 2, 4]
+            photos.dateAssets.albumOrder = expected
+            let reads = photos.assets.reads + photos.dateAssets.reads
+            let snapshot = load(LibrarySortOrder(key: .modificationDate, reversed: reversed))
+            precondition(photos.assets.reads + photos.dateAssets.reads == reads, "modification sort enumerated assets")
+            let descriptors = photos.dateDescriptors
+            precondition(descriptors.count == 1 && descriptors[0].key == "modificationDate"
+                             && descriptors[0].ascending == reversed,
+                         "PhotoKit must order by modification date: \(descriptors.map { ($0.key as Any, $0.ascending) })")
+            check(snapshot, expected)
+        }
         let name = LibrarySortOrder(key: .name)
         precondition(load(name).count == 40_000 && photos.filenameReads == cold + 40_000)
         precondition(load(name).count == 40_000 && photos.filenameReads == cold + 40_000)

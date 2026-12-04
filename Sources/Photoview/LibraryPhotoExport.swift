@@ -157,7 +157,8 @@ extension SystemPhotoLibraryViewController {
         openWith.submenu = applications
         for (command, action) in [(ShortcutAction.histogram, #selector(toggleHistogram(_:))),
                                   (.clipping, #selector(toggleClipping(_:))),
-                                  (.focusPeaking, #selector(toggleFocusPeaking(_:)))] {
+                                  (.focusPeaking, #selector(toggleFocusPeaking(_:))),
+                                  (.afPoint, #selector(toggleAFPoint(_:)))] {
             add(command.title, action)
         }
         addCopyCommands(to: menu, item: asset, target: target)

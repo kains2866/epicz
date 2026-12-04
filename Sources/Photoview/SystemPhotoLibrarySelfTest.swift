@@ -141,7 +141,7 @@ enum SystemPhotoLibrarySelfTest {
         let thumbnailMenu = strip.collectionView.onContextMenu?(20)
         let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
                        #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.shareCurrent(_:)), #selector(viewer.toggleLUTPanel(_:)), #selector(viewer.exportOriginalResources(_:)),
-                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)),
+                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)), #selector(viewer.toggleAFPoint(_:)),
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:)),
                        #selector(viewer.toggleCompare(_:)), #selector(viewer.toggleCompare4(_:)), #selector(viewer.toggleBeforeAfter(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
@@ -404,6 +404,10 @@ enum SystemPhotoLibrarySelfTest {
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "revocation clears canvas and strip")
         check(source.authorizations == 0, "browsing never prompts")
+        let sortItems = viewer.buildSortMenu().items.filter { $0.action == #selector(viewer.setSortKey(_:)) }
+        check(sortItems.map(\.tag) == [-1, SortKey.captureDate.rawValue, SortKey.modified.rawValue, SortKey.name.rawValue]
+                  && sortItems.allSatisfy { !$0.title.isEmpty },
+              "sort menu offers library order, capture date, modification date and name once each")
         check(source.requests.filter { $0.size.width == FilmstripView.thumbPixel }.allSatisfy { !$0.network },
               "filmstrip requests stay local throughout navigation")
         viewer.stop()

@@ -13,7 +13,7 @@ final class ViewerInspectState {
     private var pending: DispatchWorkItem?
 
     @MainActor func refresh(on canvas: ZoomableImageView, image: CGImage?, afURL: URL? = nil,
-                            canApply: @escaping @MainActor () -> Bool = { true },
+                            preservesAF: Bool = false, canApply: @escaping @MainActor () -> Bool = { true },
                             onAF: (@MainActor ([CGRect]) -> Void)? = nil) {
         generation += 1
         let current = generation
@@ -24,13 +24,13 @@ final class ViewerInspectState {
         let peaking = showPeaking && image != nil
         if !histogram { histogramView.histogram = nil }
         if !clipping && !peaking { canvas.setInspectMask(nil) }
-        if afURL == nil { canvas.setAFBoxes([]) }
+        if afURL == nil && !preservesAF { canvas.setAFBoxes([]) }
         guard histogram || clipping || peaking || afURL != nil else { return }
 
         let work = DispatchWorkItem { [weak self, weak canvas] in
             let bins = histogram ? image.flatMap(PhotoHistogram.compute) : nil
             let mask = (clipping || peaking) ? image.flatMap { InspectMask.render($0, clipping: clipping, peaking: peaking) } : nil
-            let boxes = afURL.map(AFPointReader.read(url:))
+            let boxes = afURL.map { AFPointReader.read(url: $0) }
             DispatchQueue.main.async {
                 guard let self, let canvas, self.generation == current, canApply() else { return }
                 self.pending = nil

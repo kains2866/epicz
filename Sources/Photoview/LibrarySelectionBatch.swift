@@ -108,8 +108,8 @@ final class LibrarySelectionBatch {
             do {
                 if case .names = operation {
                     let name: String = try await request { reply in
-                        provider.details(item: item) { detail in
-                            if let name = detail?.filename, !name.isEmpty { reply(.success(name)) }
+                        provider.filename(item: item) { name in
+                            if let name, !name.isEmpty { reply(.success(name)) }
                             else { reply(.failure(CocoaError(.fileReadUnknown))) }
                         }
                     }

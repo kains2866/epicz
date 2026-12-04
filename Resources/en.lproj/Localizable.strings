@@ -954,6 +954,7 @@ Drop a folder or image to open";
 "exif.dpi" = "Resolution";
 "exif.redEye" = "Red-eye reduction";
 "exif.fileName" = "Name";
+"exif.originalSize" = "Original photo size";
 "exif.fileSize" = "Size";
 "exif.created" = "Created";
 "exif.modified" = "Modified";

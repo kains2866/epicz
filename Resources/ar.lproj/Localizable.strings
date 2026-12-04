@@ -942,6 +942,7 @@ Return  إعادة تسمية الصورة الحالية
 "exif.dpi" = "الدقة";
 "exif.redEye" = "تقليل العين الحمراء";
 "exif.fileName" = "الاسم";
+"exif.originalSize" = "حجم الصورة الأصلية";
 "exif.fileSize" = "الحجم";
 "exif.created" = "تاريخ الإنشاء";
 "exif.modified" = "تاريخ التعديل";

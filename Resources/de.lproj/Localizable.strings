@@ -942,6 +942,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "exif.dpi" = "Auflösung";
 "exif.redEye" = "Rote-Augen-Reduzierung";
 "exif.fileName" = "Name";
+"exif.originalSize" = "Größe des Originalfotos";
 "exif.fileSize" = "Größe";
 "exif.created" = "Erstellt";
 "exif.modified" = "Geändert";

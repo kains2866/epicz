@@ -942,6 +942,7 @@ Déposez un dossier ou une image pour ouvrir";
 "exif.dpi" = "Résolution";
 "exif.redEye" = "Anti-yeux rouges";
 "exif.fileName" = "Nom";
+"exif.originalSize" = "Taille de la photo d’origine";
 "exif.fileSize" = "Taille";
 "exif.created" = "Création";
 "exif.modified" = "Modification";

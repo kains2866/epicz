@@ -52,7 +52,7 @@ extension SystemPhotoLibraryViewController {
         }
         strip.isHidden = isPeeking || !stripVisible
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
-        detailsLabel.isHidden = isPeeking || !showsInfo
+        updateDetailsPresentation()
         view.layoutSubtreeIfNeeded()
     }
 

@@ -942,6 +942,7 @@ Return  현재 이미지 이름 변경
 "exif.dpi" = "해상도";
 "exif.redEye" = "적목 감소";
 "exif.fileName" = "이름";
+"exif.originalSize" = "원본 사진 크기";
 "exif.fileSize" = "크기";
 "exif.created" = "생성일";
 "exif.modified" = "수정일";

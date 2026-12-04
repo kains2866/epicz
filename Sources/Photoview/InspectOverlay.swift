@@ -235,12 +235,12 @@ enum InspectMask {
 
 enum AFPointReader {
     /// 读取照片的对焦区域（归一化坐标 [0, 1]，左上原点，已按文件自身的 EXIF 方向转正）。没有记录时返回空数组
-    static func read(url: URL) -> [CGRect] {
+    static func read(url: URL, orientation override: CGImagePropertyOrientation? = nil) -> [CGRect] {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return [] }
         let rawW = CGFloat(props[kCGImagePropertyPixelWidth as String] as? Int ?? 0)
         let rawH = CGFloat(props[kCGImagePropertyPixelHeight as String] as? Int ?? 0)
-        let orientation = props[kCGImagePropertyOrientation as String] as? Int ?? 1
+        let orientation = override.map { Int($0.rawValue) } ?? (props[kCGImagePropertyOrientation as String] as? Int ?? 1)
         var rawBoxes: [CGRect] = []
 
         // 1. 标准 EXIF SubjectArea (0x9214)：iPhone、徕卡、松下、部分相机

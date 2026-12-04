@@ -942,6 +942,7 @@ Açmak için klasör veya resim sürükleyin";
 "exif.dpi" = "Çözünürlük";
 "exif.redEye" = "Kırmızı göz azaltma";
 "exif.fileName" = "Ad";
+"exif.originalSize" = "Özgün fotoğraf boyutu";
 "exif.fileSize" = "Boyut";
 "exif.created" = "Oluşturulma";
 "exif.modified" = "Değiştirilme";
