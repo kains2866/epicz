@@ -106,11 +106,6 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
     }
 
-    private final class ShareServiceFixture: NSSharingService {
-        var received: [URL] = []
-        override func perform(withItems items: [Any]) { received = items as? [URL] ?? [] }
-    }
-
     private static func clipboardActions(image: CGImage, check: @escaping (Bool, String) -> Void) {
         let source = FakeLibrary(), details = Details()
         let viewer = SystemPhotoLibraryViewController(source: source, details: details)
@@ -414,35 +409,18 @@ enum SystemPhotoLibraryToolsSelfTest {
             return LibraryShareFiles(urls: try urls.map(batch.collect), owner: batch)
         }
         func exists(_ url: URL) -> Bool { manager.fileExists(atPath: url.path) }
-        // Drive one real menu tracking session with process-local key events only.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 140, height: 60),
                               styleMask: .titled, backing: .buffered, defer: false)
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        func selectFirstItem(_ menu: NSMenu) -> Bool {
-            let select = Timer(timeInterval: 0.2, repeats: false) { _ in
-                for (text, code) in [("\u{f701}", UInt16(125)), ("\r", UInt16(36))] {
-                    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                  context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) {
-                        NSApp.postEvent(key, atStart: false)
-                    }
-                }
-            }
-            let timeout = Timer(timeInterval: 3, target: menu, selector: #selector(NSMenu.cancelTracking), userInfo: nil, repeats: false)
-            for timer in [select, timeout] { RunLoop.main.add(timer, forMode: .common) }
-            defer { select.invalidate(); timeout.invalidate() }
-            return menu.popUp(positioning: nil, at: .zero, in: window.contentView)
-        }
         var copied: [URL] = []
         for count in [1, 2] {
             var files: LibraryShareFiles? = try fixture(count: count)
             let urls = files!.urls
             var completions = 0
-            var presentation: LibrarySharePresentation? = LibrarySharePresentation(files: files!, services: [], pasteboard: board) { completions += 1 }
+            var presentation: LibrarySharePresentation? = LibrarySharePresentation(files: files!, anchor: window.contentView!, pasteboard: board) { completions += 1 }
             files = nil
-            if count == 1 { check(selectFirstItem(presentation!.menu), "select Copy in the presented sharing menu") }
-            else { presentation?.menu.performActionForItem(at: 0) }
+            presentation?.menu.performActionForItem(at: 0)
             presentation?.dismissIfUnchosen()
             presentation = nil
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.2))
@@ -467,29 +445,83 @@ enum SystemPhotoLibraryToolsSelfTest {
         var cancelled: LibraryShareFiles? = try fixture()
         let cancelledURL = cancelled!.urls[0]
         var cancellations = 0
-        let unchosen = LibrarySharePresentation(files: cancelled!, services: [], pasteboard: board) { cancellations += 1 }
+        let unchosen = LibrarySharePresentation(files: cancelled!, anchor: window.contentView!, pasteboard: board) { cancellations += 1 }
         cancelled = nil
         unchosen.dismissIfUnchosen(); unchosen.dismissIfUnchosen()
         unchosen.menu.performActionForItem(at: 0)
         check(cancellations == 1 && !exists(cancelledURL) && board.changeCount == change,
               "dismissal cleans up once and prevents a retained menu from copying")
         for succeeds in [true, false] {
-            let service = ShareServiceFixture(title: "Fixture", image: NSImage(size: .zero), alternateImage: nil) {}
+            let service = NSSharingService(title: "Fixture", image: NSImage(size: .zero), alternateImage: nil) {}
             var files: LibraryShareFiles? = try fixture()
             let urls = files!.urls
             var completions = 0
-            var presentation: LibrarySharePresentation? = LibrarySharePresentation(files: files!, services: [service], pasteboard: board) { completions += 1 }
+            var presentation: LibrarySharePresentation? = LibrarySharePresentation(files: files!, anchor: window.contentView!, pasteboard: board) { completions += 1 }
             files = nil
-            presentation?.menu.performActionForItem(at: 2)
+            presentation?.menu.performActionForItem(at: 1)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            guard let picker = presentation?.picker,
+                  let callbacks = picker.delegate?.sharingServicePicker?(picker, delegateFor: service) else {
+                check(false, "Share opens the native picker with a service delegate"); continue
+            }
+            picker.delegate?.sharingServicePicker?(picker, didChoose: service)
             presentation?.dismissIfUnchosen()
             presentation = nil
-            check(service.received == urls && urls.allSatisfy(exists) && completions == 0, "selected service owns its files after menu dismissal")
-            guard let callbacks = service.delegate else { check(false, "service lost its delegate"); continue }
+            check(urls.allSatisfy(exists) && completions == 0, "selected service owns its files after menu dismissal")
             if succeeds { callbacks.sharingService?(service, didShareItems: urls) }
             else { callbacks.sharingService?(service, didFailToShareItems: urls, error: CocoaError(.userCancelled)) }
             callbacks.sharingService?(service, didShareItems: urls)
+            picker.close()
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while exists(urls[0]), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
             check(completions == 1 && !exists(urls[0]) && board.changeCount == change, "terminal callback cleans up once and preserves pasteboard")
         }
+
+        for count in [1, 2] {
+            var files: LibraryShareFiles? = try fixture(count: count)
+            let urls = files!.urls
+            let presentation = LibrarySharePresentation(files: files!, anchor: window.contentView!, pasteboard: board) {}
+            files = nil
+            presentation.menu.performActionForItem(at: 1)
+            guard presentation.picker != nil else { check(false, "missing native picker"); continue }
+            // Simulate the picker's URL-only clipboard payload on a private pasteboard, including a late publication.
+            func publish() {
+                let items = urls.map { url in
+                    let item = NSPasteboardItem()
+                    item.setString(url.absoluteString, forType: .URL)
+                    return item
+                }
+                board.clearContents()
+                board.writeObjects(items)
+            }
+            if count == 1 { publish() }
+            else {
+                presentation.dismissIfUnchosen()
+                publish()
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+            let read = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            check(read == urls && read.allSatisfy { ExportSelfTest.size($0).0 > 0 }, "native Copy's URL payload becomes readable Finder files")
+            check(board.pasteboardItems?.allSatisfy { $0.types.contains(.fileURL) && !$0.types.contains(.URL) } == true,
+                  "native clipboard handoff removes the bookmark representation")
+            board.clearContents()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.2))
+            check(urls.allSatisfy { !exists($0) }, "native clipboard backing files cleaned after replacement")
+        }
+
+        var abandoned: LibraryShareFiles? = try fixture()
+        let source = abandoned!.urls[0]
+        let pickerOwner = LibrarySharePresentation(files: abandoned!, anchor: window.contentView!, pasteboard: board) {}
+        abandoned = nil
+        pickerOwner.menu.performActionForItem(at: 1)
+        board.clearContents()
+        let other = directory.appendingPathComponent("unrelated.jpg").absoluteString
+        board.setString(other, forType: .URL)
+        let otherChange = board.changeCount
+        pickerOwner.dismissIfUnchosen()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 2.3))
+        check(board.changeCount == otherChange && board.string(forType: .URL) == other && !exists(source),
+              "native picker cancellation preserves an unrelated URL and releases the staged export")
     }
 
     static func run() -> Int32 {
