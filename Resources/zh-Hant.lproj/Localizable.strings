@@ -1550,6 +1550,9 @@ Return  重新命名目前圖片
 "photoSearch.noResults" = "找不到相符的照片";
 "photoSearch.results" = "相符的照片：%1$@ 張";
 "photoSearch.cancelled" = "已取消搜尋";
+"photoSearch.stop" = "停止搜尋";
+"photoSearch.exit" = "退出搜尋";
+"photoSearch.stoppedMatches" = "已停止 · %1$@ 張相符";
 "photoSearch.error" = "無法搜尋照片";
 "photoSearch.field" = "搜尋照片";
 "photoSearch.mode.all" = "全部";

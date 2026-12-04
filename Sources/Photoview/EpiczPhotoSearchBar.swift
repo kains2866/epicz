@@ -7,6 +7,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         case searching(processed: Int, total: Int, matches: Int)
         case finished(matches: Int)
         case cancelled
+        case stopped(matches: Int)
         case failed(message: String? = nil)
 
         fileprivate var isSearching: Bool {
@@ -29,6 +30,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
                 return L10n.f("photoSearch.results", "匹配照片数：%1$@", matches.formatted())
             case .cancelled:
                 return L10n.t("photoSearch.cancelled", "搜索已取消")
+            case .stopped(let matches):
+                return L10n.f("photoSearch.stoppedMatches", "已停止 · %1$@ 张匹配", matches.formatted())
             case .failed(let message):
                 return message ?? L10n.t("photoSearch.error", "无法搜索照片")
             }
@@ -41,6 +44,31 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     var onNextBatch: (() -> Void)?
 
     func showNextBatch(_ visible: Bool) { nextBatchButton.isHidden = !visible }
+
+    var hasEnteredQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    func configureForLibrary(onExit: @escaping () -> Void, onEscape: @escaping () -> Void) {
+        onLibraryEscape = onEscape
+        onLibraryExit = onExit
+        cancelButton.title = L10n.t("photoSearch.stop", "停止搜索")
+        cancelButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.stop")
+        exitButton.title = L10n.t("photoSearch.exit", "退出搜索")
+        exitButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.exit")
+        exitButton.bezelStyle = .rounded
+        exitButton.controlSize = .small
+        exitButton.target = self
+        exitButton.action = #selector(exitLibrarySearch)
+        statusRow.addArrangedSubview(exitButton)
+        statusLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        searchField.controlSize = .regular
+        modeControl.controlSize = .regular
+        modeControl.target = self
+        modeControl.action = #selector(changeLibrarySearchMode)
+        layer?.cornerRadius = 10
+        controlsRow.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 0, right: 4)
+        statusRow.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 3, right: 4)
+        renderStatus(previous: status)
+    }
     /// Index coverage for scopes with unavailable or unexamined items.
     var statusSuffix: String = "" {
         didSet {
@@ -57,6 +85,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private let statusLabel = NSTextField(labelWithString: "")
     private let cancelButton = NSButton(title: L10n.t("alert.cancel", "取消"), target: nil, action: nil)
     private let nextBatchButton = NSButton()
+    private let exitButton = NSButton()
+    private var onLibraryEscape: (() -> Void)?
+    private var onLibraryExit: (() -> Void)?
     private let controlsRow = NSStackView()
     private let statusRow = NSStackView()
     private var hadQuery = false
@@ -79,7 +110,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
         didSet {
-            for view in [controlsRow, statusRow, searchField, modeControl, statusLabel, cancelButton, nextBatchButton] as [NSView] {
+            for view in [controlsRow, statusRow, searchField, modeControl, statusLabel, cancelButton, nextBatchButton, exitButton] as [NSView] {
                 view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
             }
         }
@@ -114,6 +145,10 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     @discardableResult
     func handleEscape() -> Bool {
         guard !isComposing, !isHiddenOrHasHiddenAncestor else { return false }
+        if let onLibraryEscape {
+            onLibraryEscape()
+            return true
+        }
         if status.isSearching {
             cancelSearch()
         } else if !query.isEmpty || status != .idle {
@@ -130,6 +165,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
         if !query.isEmpty { hadQuery = true }
+        else if onLibraryExit != nil && hadQuery && !isComposing { clearSearch() }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -174,8 +210,14 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     @objc private func cancelSearch() {
         guard status.isSearching else { return }
-        updateStatus(.cancelled)
+        if onLibraryExit == nil { updateStatus(.cancelled) }
         onCancel?()
+    }
+
+    @objc private func exitLibrarySearch() { onLibraryExit?() }
+
+    @objc private func changeLibrarySearchMode() {
+        if status != .idle && !isComposing { submitSearch() }
     }
 
     private func configureControls() {
@@ -270,8 +312,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     private func renderStatus(previous: Status) {
         let message = status.text + statusSuffix
-        statusLabel.stringValue = message
+        statusLabel.stringValue = onLibraryExit == nil ? message : status.text
         statusLabel.toolTip = message.isEmpty ? nil : message
+        if onLibraryExit != nil { statusLabel.setAccessibilityLabel(message.isEmpty ? nil : message) }
         if case .failed = status {
             statusLabel.textColor = .systemRed
         } else {
@@ -288,11 +331,12 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         if !isSearching && previous.isSearching { spinner.stopAnimation(nil) }
 
         let hasStatus = status != .idle
-        statusRow.isHidden = !hasStatus
-        if hasStatus && !expandedBottom.isActive {
+        let showsStatusRow = hasStatus || onLibraryExit != nil
+        statusRow.isHidden = !showsStatusRow
+        if showsStatusRow && !expandedBottom.isActive {
             compactBottom.isActive = false
             expandedBottom.isActive = true
-        } else if !hasStatus && !compactBottom.isActive {
+        } else if !showsStatusRow && !compactBottom.isActive {
             expandedBottom.isActive = false
             compactBottom.isActive = true
         }

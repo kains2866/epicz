@@ -1545,6 +1545,9 @@ Return  إعادة تسمية الصورة الحالية
 "photoSearch.noResults" = "لم يتم العثور على صور مطابقة";
 "photoSearch.results" = "الصور المطابقة: %1$@";
 "photoSearch.cancelled" = "أُلغي البحث";
+"photoSearch.stop" = "إيقاف البحث";
+"photoSearch.exit" = "إنهاء البحث";
+"photoSearch.stoppedMatches" = "توقف البحث · %1$@ نتيجة";
 "photoSearch.error" = "تعذّر البحث عن الصور";
 "photoSearch.field" = "البحث عن صور";
 "photoSearch.mode.all" = "الكل";

@@ -43,12 +43,12 @@ extension SystemPhotoLibraryViewController {
     func updateLayout() {
         let hideToolbar = isPeeking || !toolbarVisible
         for control in [albums, position, tools, editButton] as [NSView] { control.isHidden = hideToolbar }
-        if hideToolbar {
-            toolbarBottom.isActive = false
-            canvasTop.isActive = true
-        } else {
-            canvasTop.isActive = false
-            toolbarBottom.isActive = true
+        toolbarBottom.isActive = false
+        canvasTop.isActive = false
+        let searchTop = hideToolbar ? view.safeAreaLayoutGuide.topAnchor : albums.bottomAnchor
+        if !searchController.place(below: searchTop, above: canvas.topAnchor, visible: !isPeeking) {
+            if hideToolbar { canvasTop.isActive = true }
+            else { toolbarBottom.isActive = true }
         }
         strip.isHidden = isPeeking || !stripVisible
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight

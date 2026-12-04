@@ -80,7 +80,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         viewer.goLast(nil)
         finishRenditions()
         viewer.zoomActual(nil)
-        let canvasStateBefore = find(ZoomableImageView.self, in: root)?.viewState
+        let canvasStateBefore = viewer.canvas.viewState
         let displayedBefore = viewer.displayedAsset?.id
         let selectedBefore = viewer.orderedSelectionIDs
 
@@ -96,6 +96,14 @@ enum SystemPhotoLibrarySearchSelfTest {
             } catch { check(false, "could not activate the search fixture") }
         } else { check(false, "library search has a dedicated menu command") }
         check(viewer.searchIsMounted, "the viewer mounts the library search bar")
+        root.layoutSubtreeIfNeeded()
+        if let bar = find(EpiczPhotoSearchBar.self, in: root), let canvas = find(ZoomableImageView.self, in: root) {
+            let searchFrame = bar.convert(bar.bounds, to: nil)
+            let albumFrame = viewer.albums.convert(viewer.albums.bounds, to: nil)
+            let canvasFrame = canvas.convert(canvas.bounds, to: nil)
+            check(searchFrame.maxY < albumFrame.minY && canvasFrame.maxY <= searchFrame.minY,
+                  "the search bar has its own space between the toolbar and canvas")
+        } else { check(false, "missing search bar or canvas") }
         // Two assets share one filename; both must surface as distinct IDs.
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         let deadline = Date().addingTimeInterval(40)
@@ -116,6 +124,25 @@ enum SystemPhotoLibrarySearchSelfTest {
         strip.collectionView.onClick?(1, [])
         check(viewer.displayedAsset?.id == "5" && viewer.orderedSelectionIDs == ["5"],
               "filtered row 2 selects asset 5 instead of album row 2")
+        await eventually {
+            finishRenditions()
+            return viewer.searchController.status == .finished(matches: 2)
+        }
+        let readsBeforeActivation = source.requests.filter { $0.size.width == 1024 }.count
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 8))
+        check(viewer.debugVisibleIDs == ["3", "5"] && viewer.displayedAsset?.id == "5"
+              && viewer.searchController.status == .finished(matches: 2), "activation keeps the search results and current photo")
+        viewer.searchController.submit(query: "IMG_0003.JPG", mode: .text)
+        await eventually {
+            finishRenditions()
+            return viewer.searchController.status == .finished(matches: 2)
+        }
+        check(viewer.searchController.status == .finished(matches: 2)
+              && source.requests.filter { $0.size.width == 1024 }.count == readsBeforeActivation,
+              "a new query after activation reuses asset analyses")
+        strip.collectionView.onClick?(1, [])
+
         // A preview can be local while Photos requires a download for the full rendition.
         let hit = source.requests.last { $0.asset == "5" && $0.size == PHImageManagerMaximumSize }
         if let hit {
@@ -156,8 +183,88 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(viewer.displayedAsset?.id == displayedBefore, "clearing the search restores the displayed photo")
         finishRenditions()
         check(viewer.orderedSelectionIDs == selectedBefore, "clearing search restores the original picked IDs")
-        check(find(ZoomableImageView.self, in: root)?.viewState == canvasStateBefore,
-              "clearing the search preserves the canvas zoom")
+        let canvasStateAfter = viewer.canvas.viewState
+        check(canvasStateAfter.fit == canvasStateBefore.fit && abs(canvasStateAfter.zoom - canvasStateBefore.zoom) < 1e-9
+              && abs(canvasStateAfter.center.x - canvasStateBefore.center.x) < 1e-9
+              && abs(canvasStateAfter.center.y - canvasStateBefore.center.y) < 1e-9,
+              "clearing the search preserves the canvas zoom and center")
+
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.searchController.status == .finished(matches: 2) }
+        viewer.select(1)
+        viewer.showLibraryPhotoSearch(nil)
+        if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),
+           let editor = field.currentEditor() as? NSTextView {
+            let handled = bar.control(field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+            check(handled && window.firstResponder === viewer.canvas && viewer.debugVisibleIDs == ["3", "5"],
+                  "Escape moves focus to the canvas without changing the search results")
+        } else { check(false, "could not focus the search field") }
+
+        func actionButton(_ id: String, in view: NSView) -> NSButton? {
+            if view.identifier?.rawValue == id { return view as? NSButton }
+            return view.subviews.lazy.compactMap { actionButton(id, in: $0) }.first
+        }
+        let exit = actionButton("photoSearch.exit", in: root)
+        let originalAppearance = window.appearance
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            window.setContentSize(NSSize(width: 640, height: 420))
+            root.layoutSubtreeIfNeeded()
+            if let bar = find(EpiczPhotoSearchBar.self, in: root), let exit {
+                check(bar.bounds.contains(exit.convert(exit.bounds, to: bar)) && !exit.isHiddenOrHasHiddenAncestor,
+                      "the exit control stays within the search row at minimum width in \(appearance.rawValue)")
+            } else { check(false, "the narrow gallery has no exit control") }
+        }
+        window.appearance = originalAppearance
+        exit?.performClick(nil)
+        check(exit != nil && !viewer.searchIsMounted && viewer.debugVisibleIDs.count == 8 && viewer.displayedAsset?.id == "5",
+              "Exit Search restores the album around the currently viewed photo")
+        viewer.showLibraryPhotoSearch(nil)
+        check(find(NSSearchField.self, in: root)?.stringValue.isEmpty == true, "a new search starts with an empty field")
+        if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),
+           let editor = field.currentEditor() as? NSTextView,
+           let mode = find(NSSegmentedControl.self, in: bar) {
+            mode.selectedSegment = 2
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            editor.string = "IMG_0003"
+            bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            _ = bar.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 8))
+            await eventually { viewer.searchController.status == .finished(matches: 2) }
+            check(viewer.debugVisibleIDs == ["3", "5"] && editor.string == "IMG_0003" && mode.selectedSegment == 2,
+                  "a query submitted during refresh runs after validating the scope")
+            editor.string = ""
+            bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            check(viewer.searchController.status == .idle && viewer.debugVisibleIDs.count == 8,
+                  "deleting the last character clears the search filter")
+        } else { check(false, "could not exercise a query submitted while validating the scope") }
+
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.searchController.status == .finished(matches: 2) }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 5))
+        await eventually { viewer.searchController.status == .finished(matches: 1) }
+        check(viewer.debugVisibleIDs == ["3"] && viewer.displayedAsset?.id == "3",
+              "revalidation removes a match that is no longer accessible")
+
+        let analysisStart = source.requests.count
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 6, editedID: "0"))
+        await eventually { viewer.debugVisibleIDs == ["3", "5"] }
+        let reanalysis = source.requests.dropFirst(analysisStart).filter { $0.size.width == 1024 }
+        check(reanalysis.map(\.asset) == ["0"], "a refreshed batch analyzes only the changed version")
+        let stop = actionButton("photoSearch.stop", in: root)
+        stop?.performClick(nil)
+        check(stop != nil && viewer.searchController.status == .stopped(matches: 2) && viewer.debugVisibleIDs == ["3", "5"],
+              "Stop Search leaves the matches already found in the filmstrip")
+        finishRenditions()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 5, editedID: "0"))
+        check(viewer.searchController.status == .stopped(matches: 1) && viewer.debugVisibleIDs == ["3"],
+              "refreshing a stopped search removes inaccessible matches without starting another scan")
+        source.permission = .denied
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        check(!viewer.searchIsMounted && viewer.debugVisibleIDs.isEmpty, "revoked access clears the active search")
     }
 
     private static func testPickFilteredSearch(_ check: (Bool, String) -> Void) async {
@@ -745,13 +852,18 @@ private actor RunCounter {
 
 final class SearchFakeAssets: LibraryAssets {
     let count: Int
+    private let editedID: String?
     private(set) var reads = 0
-    init(count: Int) { self.count = count }
+    init(count: Int, editedID: String? = nil) {
+        self.count = count
+        self.editedID = editedID
+    }
     func item(at index: Int) -> LibraryImageItem {
         precondition((0..<count).contains(index))
         reads += 1
-        return LibraryImageItem(id: String(index), pixelSize: CGSize(width: 100, height: 100),
-                                modificationDate: nil)
+        let id = String(index)
+        return LibraryImageItem(id: id, pixelSize: CGSize(width: 100, height: 100),
+                                modificationDate: id == editedID ? Date(timeIntervalSince1970: 100) : nil)
     }
     func index(of id: String) -> Int? {
         guard let n = Int(id), (0..<count).contains(n) else { return nil }
