@@ -110,8 +110,8 @@ final class ZoomableImageView: NSView {
     /// 正在显示快速连翻时的低清草图：清晰预览马上就来，这时不按草图的分辨率去要原图
     private var showingDraft = false
     private var spacePeeking = false
-    private var animationActive = false
-    private var animationStopped = false
+    private var animationID: UUID?
+    private var animationActive: Bool { animationID != nil }
     private var mode: Mode = .fit
     private var scale: CGFloat = 1
     private var origin: CGPoint = .zero
@@ -498,12 +498,12 @@ final class ZoomableImageView: NSView {
     /// （支持 GIF / APNG；缩放、平移、旋转在播放期间全部可用）。
     /// 注意：调用本身可能阻塞直至动画停止，必须放在后台队列，帧回调仍走主队列
     func startAnimatedPlayback(url: URL) {
-        animationActive = true
-        animationStopped = false
+        let playback = UUID()
+        animationID = playback
         var gotFirst = false
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let status = CGAnimateImageAtURLWithBlock(url as CFURL, nil as CFDictionary?) { [weak self] _, frame, stop in
-                guard let self, self.animationActive, !self.animationStopped else {
+                guard let self, self.animationID == playback else {
                     stop.pointee = true
                     return
                 }
@@ -523,9 +523,10 @@ final class ZoomableImageView: NSView {
                     self.apply()
                 }
             }
-            if status != noErr, self?.animationActive == true {
+            if status != noErr {
                 DispatchQueue.main.async { [weak self] in
-                    self?.animationActive = false
+                    guard let self, self.animationID == playback else { return }
+                    self.stopAnimation()
                 }
             }
         }
@@ -533,9 +534,8 @@ final class ZoomableImageView: NSView {
 
     var isAnimated: Bool { animationActive }
 
-    private func stopAnimation() {
-        animationStopped = true
-        animationActive = false
+    func stopAnimation() {
+        animationID = nil
     }
 
     /// 顺时针旋转 turns 个 90°（turns 为负即逆时针），旋转后回到适应窗口
