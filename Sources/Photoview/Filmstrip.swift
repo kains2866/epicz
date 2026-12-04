@@ -24,6 +24,10 @@ final class FilmstripView: NSScrollView {
         set { if !newValue { super.hasHorizontalScroller = false } }
     }
 
+    override func accessibilityHorizontalScrollBar() -> Any? {
+        scrollBar.isAccessibilityElement() ? scrollBar : nil
+    }
+
     private static let scrollBarHeight: CGFloat = 14
     /// 缩略图大小（点），设置里可选；格子是正方形。
     static let thumbSizes: [CGFloat] = [48, 64, 96, 128]
@@ -66,14 +70,22 @@ final class FilmstripView: NSScrollView {
         documentView = collectionView
 
         scrollBar.scrollView = self
+        scrollBar.setAccessibilityRole(.scrollBar)
+        scrollBar.setAccessibilityOrientation(.horizontal)
+        scrollBar.setAccessibilityMinValue(0)
+        scrollBar.setAccessibilityMaxValue(1)
         addSubview(scrollBar)
         contentView.postsBoundsChangedNotifications = true
         collectionView.postsFrameChangedNotifications = true
         for (name, obj) in [(NSView.boundsDidChangeNotification, contentView as NSView),
                             (NSView.frameDidChangeNotification, collectionView as NSView)] {
             NotificationCenter.default.addObserver(forName: name, object: obj, queue: .main) { [weak self] _ in
-                self?.scrollBar.needsDisplay = true
-                if name == NSView.boundsDidChangeNotification { self?.noteScrollBoundsChanged() }
+                guard let self else { return }
+                self.scrollBar.needsDisplay = true
+                if self.scrollBar.isAccessibilityElement() {
+                    NSAccessibility.post(element: self.scrollBar, notification: .valueChanged)
+                }
+                if name == NSView.boundsDidChangeNotification { self.noteScrollBoundsChanged() }
             }
         }
     }
@@ -537,6 +549,32 @@ final class FilmstripScrollBar: NSView {
         metrics == nil ? nil : super.hitTest(point)
     }
 
+    override func isAccessibilityElement() -> Bool { metrics != nil }
+
+    override func accessibilityValue() -> Any? {
+        guard let m = metrics, let scrollView else { return nil }
+        return min(max(scrollView.contentView.bounds.minX / m.maxOffset, 0), 1)
+    }
+
+    override func setAccessibilityValue(_ value: Any?) {
+        guard let value = value as? NSNumber, value.doubleValue.isFinite, let m = metrics else { return }
+        scroll(to: CGFloat(value.doubleValue) * m.maxOffset)
+    }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(setAccessibilityValue(_:)) { return isAccessibilityElement() }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    override func accessibilityPerformIncrement() -> Bool { step(by: FilmstripView.thumbSize + 8) }
+    override func accessibilityPerformDecrement() -> Bool { step(by: -(FilmstripView.thumbSize + 8)) }
+
+    private func step(by distance: CGFloat) -> Bool {
+        guard let scrollView, metrics != nil else { return false }
+        scroll(to: scrollView.contentView.bounds.minX + distance)
+        return true
+    }
+
     private struct Metrics {
         let knob: NSRect
         let maxOffset: CGFloat
@@ -565,6 +603,7 @@ final class FilmstripScrollBar: NSView {
 
     private func scroll(to offset: CGFloat) {
         guard let sv = scrollView, let m = metrics else { return }
+        (sv as? FilmstripView)?.cancelCentering()
         let x = min(max(offset, 0), m.maxOffset)
         sv.contentView.scroll(to: NSPoint(x: x, y: sv.contentView.bounds.minY))
         sv.reflectScrolledClipView(sv.contentView)

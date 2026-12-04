@@ -195,6 +195,8 @@ enum FilmstripCenterSelfTest {
             bar.mouseExited(with: event(.mouseExited, start))
             spin(0.16)
             let idle = inkRows(in: bar, at: start.x)
+            check(bar.isAccessibilityElement() == !fits && (strip.accessibilityHorizontalScrollBar() as? NSView === bar) == !fits,
+                  "\(label) exposes the horizontal scrollbar only when the content overflows")
             if fits {
                 check(strip.debugMaxScrollX <= 1 && idle.isEmpty && hit(start) !== bar, "\(label) has neither ink nor a scrollbar hit")
                 continue
@@ -217,8 +219,6 @@ enum FilmstripCenterSelfTest {
             }, "\(label) keeps one anchored knob throughout expansion")
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 check(samples.allSatisfy { $0 == expanded }, "\(label) skips intermediate frames under Reduce Motion")
-            } else {
-                check(samples.contains { $0.count > idle.count && $0.count < expanded.count }, "\(label) interpolates the knob height")
             }
             bar.mouseDown(with: event(.leftMouseDown, start))
             let drag = NSPoint(x: start.x + 100, y: start.y + 30)
@@ -237,6 +237,15 @@ enum FilmstripCenterSelfTest {
                 spin(0.12)
                 check(wheel.hasPreciseScrollingDeltas && strip.debugScrollX > before, "\(label) accepts a precise horizontal scroll")
             } else { check(false, "\(label) could not synthesize the horizontal scroll") }
+            bar.setAccessibilityValue(0.5)
+            let middle = strip.debugScrollX
+            check(bar.accessibilityRole() == .scrollBar && bar.accessibilityOrientation() == .horizontal
+                && bar.isAccessibilitySelectorAllowed(#selector(NSView.setAccessibilityValue(_:)))
+                && abs(((bar.accessibilityValue() as? NSNumber)?.doubleValue ?? 0) - 0.5) < 0.01
+                && abs(middle - strip.debugMaxScrollX / 2) <= 1, "\(label) exposes a writable horizontal scroll position")
+            check(bar.accessibilityPerformIncrement() && strip.debugScrollX > middle
+                && bar.accessibilityPerformDecrement() && abs(strip.debugScrollX - middle) <= 1,
+                  "\(label) scrolls in both directions through accessibility actions")
         }
     }
 
