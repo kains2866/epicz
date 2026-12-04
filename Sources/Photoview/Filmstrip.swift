@@ -17,7 +17,15 @@ final class FilmstripView: NSScrollView {
     private var programmaticScroll = false
     private var centering: FilmstripCenterAnimation?
 
-    /// 缩略图大小（点），设置里可选；格子是正方形，缩略图栏高度 = 格子 + 上下各 6
+    // NSCollectionView asks its enclosing scroll view to enable a native scroller on layout.
+    // The filmstrip already supplies the horizontal control, including in Always mode.
+    override var hasHorizontalScroller: Bool {
+        get { super.hasHorizontalScroller }
+        set { if !newValue { super.hasHorizontalScroller = false } }
+    }
+
+    private static let scrollBarHeight: CGFloat = 14
+    /// 缩略图大小（点），设置里可选；格子是正方形。
     static let thumbSizes: [CGFloat] = [48, 64, 96, 128]
     static var thumbSize: CGFloat {
         get {
@@ -26,7 +34,7 @@ final class FilmstripView: NSScrollView {
         }
         set { UserDefaults.standard.set(Double(newValue), forKey: "thumbSize") }
     }
-    static var stripHeight: CGFloat { thumbSize + 12 }
+    static var stripHeight: CGFloat { thumbSize + 6 + scrollBarHeight }
     /// 解码缩略图用的像素尺寸：Retina 两倍，最少 128
     static var thumbPixel: CGFloat { max(128, thumbSize * 2) }
 
@@ -43,7 +51,7 @@ final class FilmstripView: NSScrollView {
         layout.scrollDirection = .horizontal
         layout.itemSize = NSSize(width: Self.thumbSize, height: Self.thumbSize)
         layout.minimumLineSpacing = 8
-        layout.sectionInset = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        layout.sectionInset = NSEdgeInsets(top: 6, left: 10, bottom: Self.scrollBarHeight, right: 10)
 
         collectionView.collectionViewLayout = layout
         collectionView.isSelectable = true
@@ -105,10 +113,10 @@ final class FilmstripView: NSScrollView {
         max(0, (documentView?.bounds.width ?? 0) - contentView.bounds.width)
     }
 
-    /// 滚动条放在缩略图下面留的那 6 点里，不压在缩略图上
     override func tile() {
         super.tile()
-        scrollBar.frame = NSRect(x: 10, y: isFlipped ? bounds.height - 6 : 0, width: max(bounds.width - 20, 0), height: 6)
+        let height = Self.scrollBarHeight
+        scrollBar.frame = NSRect(x: 10, y: isFlipped ? bounds.height - height : 0, width: max(bounds.width - 20, 0), height: height)
         scrollBar.needsDisplay = true
     }
 
@@ -123,14 +131,11 @@ final class FilmstripView: NSScrollView {
         cancelCentering()
         guard index >= 0, index < collectionView.numberOfItems(inSection: 0) else { return }
         isFastScrolling = false
-        programmaticScroll = true
-        defer {
-            programmaticScroll = false
-            lastScrollX = contentView.bounds.origin.x
-            lastScrollTime = CFAbsoluteTimeGetCurrent()
-        }
-        collectionView.scrollToItems(at: Set([IndexPath(item: index, section: 0)]),
-                                     scrollPosition: .centeredHorizontally)
+        collectionView.layoutSubtreeIfNeeded()
+        // AppKit's scrollToItems skips the horizontal axis when it has no system scroller.
+        if let x = centerOffset(for: index) { scrollClip(to: x) }
+        lastScrollX = contentView.bounds.origin.x
+        lastScrollTime = CFAbsoluteTimeGetCurrent()
     }
 
     fileprivate func cancelCentering() {
@@ -510,6 +515,27 @@ final class FilmstripScrollBar: NSView {
     weak var scrollView: NSScrollView?
     private var dragStart: (mouse: CGFloat, offset: CGFloat)?
     private var hovering = false
+    private var expanded = false
+    @objc dynamic private var emphasis: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        key == #keyPath(emphasis) ? CABasicAnimation() : super.defaultAnimation(forKey: key)
+    }
+
+    private func updateEmphasis() {
+        let active = hovering || dragStart != nil
+        guard active != expanded else { return }
+        expanded = active
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().emphasis = active ? 1 : 0
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        metrics == nil ? nil : super.hitTest(point)
+    }
 
     private struct Metrics {
         let knob: NSRect
@@ -522,19 +548,19 @@ final class FilmstripScrollBar: NSView {
         let visible = sv.contentView.bounds.width
         let total = doc.frame.width
         guard total > visible + 1 else { return nil }
-        let w = max(bounds.width * visible / total, 28)
+        let w = min(max(bounds.width * visible / total, 28), bounds.width)
         let maxOffset = total - visible
         let travel = bounds.width - w
         let x = travel * min(max(sv.contentView.bounds.minX / maxOffset, 0), 1)
-        return Metrics(knob: NSRect(x: x, y: (bounds.height - 4) / 2, width: w, height: 4),
+        return Metrics(knob: NSRect(x: x, y: 2, width: w, height: 4 + 4 * emphasis),
                        maxOffset: maxOffset, travel: travel)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let m = metrics else { return }
-        let active = hovering || dragStart != nil
-        NSColor.labelColor.withAlphaComponent(active ? 0.6 : 0.4).setFill()
-        NSBezierPath(roundedRect: m.knob, xRadius: 2, yRadius: 2).fill()
+        NSColor.labelColor.withAlphaComponent(0.4 + 0.2 * emphasis).setFill()
+        let radius = m.knob.height / 2
+        NSBezierPath(roundedRect: m.knob, xRadius: radius, yRadius: radius).fill()
     }
 
     private func scroll(to offset: CGFloat) {
@@ -545,17 +571,15 @@ final class FilmstripScrollBar: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let sv = scrollView, var m = metrics else { return }
+        guard let sv = scrollView, let m = metrics else { return }
         (sv as? FilmstripView)?.cancelCentering()
         let p = convert(event.locationInWindow, from: nil)
         // 点在空处：滑块中心移到点的位置，接着可以拖
-        if !m.knob.insetBy(dx: 0, dy: -3).contains(p), m.travel > 0 {
+        if !(m.knob.minX...m.knob.maxX).contains(p.x), m.travel > 0 {
             scroll(to: (p.x - m.knob.width / 2) / m.travel * m.maxOffset)
-            guard let n = metrics else { return }
-            m = n
         }
         dragStart = (p.x, sv.contentView.bounds.minX)
-        needsDisplay = true
+        updateEmphasis()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -566,7 +590,8 @@ final class FilmstripScrollBar: NSView {
 
     override func mouseUp(with event: NSEvent) {
         dragStart = nil
-        needsDisplay = true
+        hovering = bounds.contains(convert(event.locationInWindow, from: nil))
+        updateEmphasis()
     }
 
     override func updateTrackingAreas() {
@@ -576,8 +601,8 @@ final class FilmstripScrollBar: NSView {
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { hovering = true; updateEmphasis() }
+    override func mouseExited(with event: NSEvent) { hovering = false; updateEmphasis() }
 }
 
 /// 颜色标签的圆点：几种颜色几个点，像访达那样互相叠一点。每个点外面压一圈半透明的深边，白底、黑底的照片上都分得清
