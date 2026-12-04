@@ -6,6 +6,7 @@ import AppKit
 final class LibrarySlideshow {
     private(set) var active = false
     private(set) var paused = false
+    var trackingMenu: NSMenu?
     private var timer: Timer?
     private(set) var consecutiveFailures = 0
 
@@ -16,6 +17,7 @@ final class LibrarySlideshow {
         cancelDeadline()
         active = false
         paused = false
+        trackingMenu = nil
         consecutiveFailures = 0
     }
 
@@ -24,8 +26,7 @@ final class LibrarySlideshow {
         timer = nil
     }
 
-    func schedule(failed: Bool, interval preference: Int, advance: @escaping () -> Void) {
-        let interval = ViewerViewController.slideshowIntervals.contains(preference) ? preference : 3
+    func schedule(failed: Bool, interval: Int, advance: @escaping () -> Void) {
         let deadline = Timer(timeInterval: Double(interval), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.active, !self.paused else { return }

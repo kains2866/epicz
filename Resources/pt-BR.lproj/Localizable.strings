@@ -1592,6 +1592,7 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.retry" = "Tentar novamente";
 "photoLibrary.liveLoading" = "Preparando Live Photo…";
 "photoLibrary.liveCloud" = "A parte animada desta Live Photo está armazenada no iCloud.";
+"photoLibrary.liveMissingResource" = "Falta na fototeca um recurso necessário para reproduzir esta Live Photo.";
 "photoLibrary.liveFailure" = "Não foi possível carregar a parte animada desta Live Photo.";
 "photoLibrary.playVideo" = "Reproduzir ou pausar o vídeo";
 "photoLibrary.videoLoading" = "Preparando o vídeo…";

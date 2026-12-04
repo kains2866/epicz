@@ -44,6 +44,17 @@ enum FilmstripCenterSelfTest {
         check(folder.folder.index == 15 && settled == 1 && !folderStrip.isFastScrolling,
               "click takeover delivers the pending visible thumbnail reload exactly once (\(settled))")
         folderStrip.onScrollSettled = settle
+        let smallFolder = dir.appendingPathComponent("small")
+        do {
+            try FileManager.default.createDirectory(at: smallFolder, withIntermediateDirectories: true)
+            if let photo = folder.folder.items.first?.url {
+                let copy = smallFolder.appendingPathComponent(photo.lastPathComponent)
+                try FileManager.default.copyItem(at: photo, to: copy)
+                folder.open(url: copy)
+                spin(0.2)
+                exerciseBar("fitting folder", folderStrip, fits: true, check: check)
+            } else { check(false, "Missing folder fixture photo") }
+        } catch { check(false, "Could not create the fitting folder fixture: \(error)") }
 
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)
@@ -107,6 +118,7 @@ enum FilmstripCenterSelfTest {
         click(2, in: photos.strip)
         spin(0.35)
         check(photos.displayedAsset?.id == "2" && photos.strip.debugScrollX == 0, "a fitting strip stays in place")
+        exerciseBar("fitting Photos", strip, fits: true, check: check)
         NSLog("FILMSTRIPCENTER summary %d checks, %d failures", checks, failures)
         return failures
     }
@@ -136,6 +148,109 @@ enum FilmstripCenterSelfTest {
         }
     }
 
+    /// Sample the actual drawing at a column inside the knob. A transparent background makes
+    /// separate rows of ink distinguishable in either appearance and at any backing scale.
+    private static func inkRows(in bar: FilmstripScrollBar, at x: CGFloat) -> IndexSet {
+        let width = Int(bar.bounds.width), height = Int(bar.bounds.height)
+        guard width > 0, height > 0, let image = NSBitmapImageRep(bitmapDataPlanes: nil,
+            pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: image) else { return [] }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        bar.draw(bar.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        return IndexSet((0..<height).filter { (image.colorAt(x: Int(x), y: $0)?.alphaComponent ?? 0) > 0.05 })
+    }
+
+    private static func exerciseBar(_ name: String, _ strip: FilmstripView, fits: Bool, check: (Bool, String) -> Void) {
+        guard let bar = strip.subviews.compactMap({ $0 as? FilmstripScrollBar }).first,
+              let window = strip.window else { check(false, "\(name) missing the scrollbar"); return }
+        let original = strip.scrollerStyle
+        defer { strip.scrollerStyle = original }
+        for style in [NSScroller.Style.overlay, .legacy] {
+            let label = "\(name) \(style == .legacy ? "always" : "overlay")"
+            strip.scrollerStyle = style
+            strip.contentView.scroll(to: .zero)
+            strip.layoutSubtreeIfNeeded()
+            strip.flashScrollers()
+            spin(0.12)
+            let native = strip.subviews.compactMap { $0 as? NSScroller }
+            check(!strip.hasHorizontalScroller && native.isEmpty, "\(label) has native scrollers: \(native.map(\.frame))")
+            check(abs(strip.bounds.height - (FilmstripView.thumbSize + 12)) < 1,
+                  "\(label) preserves the original six-point margins")
+            let start = NSPoint(x: 15, y: bar.bounds.midY)
+            func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+                let location = bar.convert(point, to: nil)
+                if type == .mouseEntered || type == .mouseExited {
+                    return NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [], timestamp: 0,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 1, userData: nil)!
+                }
+                return NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            func hit(_ p: NSPoint) -> NSView? {
+                guard let root = window.contentView else { return nil }
+                return root.hitTest(bar.convert(p, to: root.superview))
+            }
+            check(strip.scrollerStyle == style, "\(label) uses the requested AppKit scroller style")
+            bar.mouseExited(with: event(.mouseExited, start))
+            spin(0.16)
+            let idle = inkRows(in: bar, at: start.x)
+            check(bar.isAccessibilityElement() == !fits && (strip.accessibilityHorizontalScrollBar() as? NSView === bar) == !fits,
+                  "\(label) exposes the horizontal scrollbar only when the content overflows")
+            if fits {
+                check(strip.debugMaxScrollX <= 1 && idle.isEmpty && hit(start) !== bar, "\(label) has neither ink nor a scrollbar hit")
+                continue
+            }
+            check(idle.count == 4 && idle.rangeView.count == 1, "\(label) draws a single idle knob")
+            check(hit(start) === bar && bar.frame.height == 6, "\(label) uses the existing bottom margin for dragging")
+            if let frame = strip.collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame {
+                let bottom = strip.collectionView.convert(NSPoint(x: frame.midX, y: frame.maxY - 1), to: strip.superview)
+                check(strip.hitTest(bottom)?.isDescendant(of: strip.collectionView) == true, "\(label) thumbnail owns its bottom edge")
+            }
+            bar.mouseEntered(with: event(.mouseEntered, start))
+            var samples = [IndexSet]()
+            for _ in 0..<10 {
+                spin(0.016)
+                samples.append(inkRows(in: bar, at: start.x))
+            }
+            let expanded = samples.last!
+            check(expanded.count == 6 && samples.allSatisfy { rows in
+                rows.rangeView.count == 1 && rows.isSuperset(of: idle) && (rows.first == idle.first || rows.last == idle.last)
+            }, "\(label) keeps one anchored knob throughout expansion")
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                check(samples.allSatisfy { $0 == expanded }, "\(label) skips intermediate frames under Reduce Motion")
+            }
+            bar.mouseDown(with: event(.leftMouseDown, start))
+            let drag = NSPoint(x: start.x + 100, y: start.y + 30)
+            bar.mouseExited(with: event(.mouseExited, drag))
+            bar.mouseDragged(with: event(.leftMouseDragged, drag))
+            spin(0.16)
+            check(strip.debugScrollX > 0 && inkRows(in: bar, at: drag.x) == expanded && inkRows(in: bar, at: start.x).isEmpty
+                && strip.subviews.allSatisfy { !($0 is NSScroller) }, "\(label) drags one expanded knob outside the lane")
+            bar.mouseUp(with: event(.leftMouseUp, drag))
+            spin(0.16)
+            check(inkRows(in: bar, at: drag.x) == idle, "\(label) contracts after release outside")
+            if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -60, wheel3: 0),
+               let wheel = NSEvent(cgEvent: cg) {
+                let before = strip.debugScrollX
+                strip.scrollWheel(with: wheel)
+                spin(0.12)
+                check(wheel.hasPreciseScrollingDeltas && strip.debugScrollX > before, "\(label) accepts a precise horizontal scroll")
+            } else { check(false, "\(label) could not synthesize the horizontal scroll") }
+            bar.setAccessibilityValue(0.5)
+            let middle = strip.debugScrollX
+            check(bar.accessibilityRole() == .scrollBar && bar.accessibilityOrientation() == .horizontal
+                && bar.isAccessibilitySelectorAllowed(#selector(NSView.setAccessibilityValue(_:)))
+                && abs(((bar.accessibilityValue() as? NSNumber)?.doubleValue ?? 0) - 0.5) < 0.01
+                && abs(middle - strip.debugMaxScrollX / 2) <= 1, "\(label) exposes a writable horizontal scroll position")
+            check(bar.accessibilityPerformIncrement() && strip.debugScrollX > middle
+                && bar.accessibilityPerformDecrement() && abs(strip.debugScrollX - middle) <= 1,
+                  "\(label) scrolls in both directions through accessibility actions")
+        }
+    }
+
     private static func exercise(_ name: String, _ strip: FilmstripView, displayed: () -> Int,
                                  refresh: () -> Void, navigate: () -> Void, check: (Bool, String) -> Void) {
         let cv = strip.collectionView
@@ -152,6 +267,7 @@ enum FilmstripCenterSelfTest {
             cv.layoutSubtreeIfNeeded()
             spin(0.05)
         }
+        exerciseBar(name, strip, fits: false, check: check)
         let index = 15, end = target(index), start = end - 190
         position(start)
         guard let frame = cv.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else {

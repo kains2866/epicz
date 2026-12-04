@@ -52,7 +52,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             DispatchQueue.main.async { finish(response) }
         }
     }
-    var presentShare: ([URL], NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
+    var presentShare: (LibraryShareFiles, NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
     private lazy var browseBar = buildBrowseBar()
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
@@ -155,6 +155,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var isPeeking: Bool { peek != nil }
     var presentation: LibraryPresentationWindow?
     let slideshow = LibrarySlideshow()
+    let slideHint = ViewerMessageHUD()
+    var hideSlideHint: DispatchWorkItem?
+    var slideTracking: NSTrackingArea?
+    var hideSlideControls: DispatchWorkItem?
+    var slideControlsVisible = false
+    lazy var canvasAboveStrip = canvas.bottomAnchor.constraint(equalTo: strip.topAnchor)
+    lazy var canvasToBottom = canvas.bottomAnchor.constraint(equalTo: view.bottomAnchor)
 
     private(set) var assets: LibraryAssets?
     var comparison: LibraryPhotoComparison? { didSet { updateBrowseBar() } }
@@ -227,6 +234,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var status = LibraryImageStatus.loading
     private var pausedRenditions: [LibraryResourcePair.Member?: LibraryImageStatus] = [:]
     private var mediaScopeReady = false
+    private lazy var liveButton: NSButton = {
+        let button = NSButton(title: L10n.t("live.badge", "实况"),
+                              image: NSImage(systemSymbolName: "livephoto", accessibilityDescription: nil) ?? NSImage(),
+                              target: self, action: #selector(playLivePhoto(_:)))
+        button.bezelStyle = .rounded
+        button.imagePosition = .imageLeading
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        button.toolTip = ShortcutAction.playLive.title
+        button.setAccessibilityLabel(ShortcutAction.playLive.title)
+        return button
+    }()
     private var liveStatus: LibraryImageStatus?
     private var liveRequest: Int32?
     private var liveGeneration = 0
@@ -309,10 +327,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             child.translatesAutoresizingMaskIntoConstraints = false
             titleBar.addSubview(child)
         }
-        for child in [canvas, inspect.histogramView, titleBar, video.bar, browseBar, notice] as [NSView] {
+        for child in [canvas, inspect.histogramView, titleBar, liveButton, video.bar, browseBar, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
+        slideHint.install(in: browser)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
         let preferredTop = overlayArea.topAnchor.constraint(equalTo: canvas.topAnchor)
@@ -341,13 +360,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             tools.auxiliary.centerYAnchor.constraint(equalTo: position.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: view.topAnchor),
             preferredTop, overlaysBelowToolbar,
+            liveButton.leadingAnchor.constraint(equalTo: overlayArea.leadingAnchor, constant: 16),
+            liveButton.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 6),
             overlayArea.topAnchor.constraint(greaterThanOrEqualTo: browser.safeAreaLayoutGuide.topAnchor),
             overlayArea.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
             overlayArea.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
             overlayArea.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            canvasAboveStrip,
             video.bar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             video.bar.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
             inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
@@ -665,7 +686,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                      automaticDownload: !localOnly, localOnly: localOnly || keepsDisplayLocal)
     }
 
-    private var canInspect: Bool { !suspendsOverlays && canUseCanvasPhoto && canvas.currentImage != nil }
+    private var canInspect: Bool { !suspendsOverlays && !slideshow.active && canUseCanvasPhoto && canvas.currentImage != nil }
     private var canInspectFocus: Bool { canInspect && preview.member == nil }
 
     private func displayedImageChanged() {
@@ -675,7 +696,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         refreshInspection()
     }
 
-    private func refreshInspection(notifyMissingFocus: Bool = false) {
+    func refreshInspection(notifyMissingFocus: Bool = false) {
         let image = canInspect ? canvas.inspectedImage : nil
         inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
         inspect.refresh(on: canvas, image: image, preservesAF: true, canApply: { [weak self] in
@@ -1538,6 +1559,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func showLibraryPhotoSearch(_ sender: Any?) {
         guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
+        stopSlideshow()
         let wasMounted = searchController.isMounted
         searchController.mount(in: tools.corner, width: placeTitleBar(searching: true))
         if !wasMounted { updateSearchLayout() }
@@ -1665,6 +1687,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// and only local renditions are read; nothing is written or downloaded.
     @objc func showPhotoReview(_ sender: Any?) {
         guard libraryToolsAvailable, acceptsLibraryMenu(sender), !scopeLoadPending, let scope = assets, scope.count > 0 else { return }
+        stopSlideshow()
         closeReview()
         let window = min(scope.count, LibraryCleanupScan.windowLimit)
         var items: [LibraryImageItem] = []
@@ -1898,7 +1921,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             switch liveStatus {
             case .cloud: requestLivePhoto(network: true)
             case .failure(let network): requestLivePhoto(network: network)
-            case .loading, .downloading: stopLivePhoto()
+            case .loading, .downloading, .missingLiveResource: stopLivePhoto()
             default: return
             }
             focusCanvas()
@@ -1927,7 +1950,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let text: String
         var action: String?
         switch liveStatus ?? status {
-        case .ready: text = slideshow.paused ? L10n.t("msg.slidePaused", "已暂停 · 单击继续") : ""
+        case .ready: text = ""
         case .loading:
             if isLive { text = L10n.t("photoLibrary.liveLoading", "正在准备实况照片…") }
             else { text = L10n.t("photoLibrary.loading", "正在载入…") }
@@ -1940,6 +1963,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case let .downloading(percent):
             text = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
             action = L10n.t("alert.cancel", "取消")
+        case .missingLiveResource:
+            text = L10n.t("photoLibrary.liveMissingResource", "照片图库缺少播放此实况照片所需的资源。")
+            action = L10n.t("dp.close", "关闭")
         case .failure:
             if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
             else { text = L10n.t("photoLibrary.failure", "无法载入此照片。") }
@@ -2046,6 +2072,7 @@ extension SystemPhotoLibraryViewController {
                 if self.source.isCurrent(item) { self.presentLivePhoto(photo) }
                 else { self.stopLivePhoto() }
             case .cloud: self.liveStatus = network ? .failure(network: true) : .cloud
+            case .missingResource: self.liveStatus = .missingLiveResource
             case .failure: self.liveStatus = .failure(network: network)
             }
             self.renderNotice()
@@ -2246,9 +2273,15 @@ extension SystemPhotoLibraryViewController {
         if exportMessage == reason { showExportMessage(nil) }
     }
 
-    private func updateBrowseBar() {
-        let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && !slideshow.active &&
+    func isOverSlideControls(_ point: CGPoint) -> Bool {
+        [browseBar, strip].contains { !$0.isHidden && $0.bounds.contains($0.convert(point, from: view)) }
+    }
+
+    func updateBrowseBar() {
+        let showDuringPlayback = slideControlsVisible && ViewerViewController.showToolbar
+        let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && (!slideshow.active || showDuringPlayback) &&
             comparison == nil && reviewView == nil && liveStatus == nil && liveView == nil
+        liveButton.isHidden = !(visible && livePhotoAvailable)
         browseBar.isHidden = !visible
         histogramAboveBar.isActive = visible
         detailsAboveBar?.isActive = visible
@@ -2260,7 +2293,12 @@ extension SystemPhotoLibraryViewController {
                 button.isEnabled = editable
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
             case #selector(exportAs(_:)): button.isEnabled = canStartBatch(nil)
-            case #selector(toggleSlideshow(_:)): button.isEnabled = tools.slideshow.isEnabled
+            case #selector(toggleSlideshow(_:)):
+                button.isEnabled = slideshow.active || canStartSlideshow
+                let title = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : ShortcutAction.slideshow.title
+                button.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: title)
+                button.setAccessibilityLabel(title)
+                button.toolTip = slideshow.active ? title + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : title
             case #selector(toggleFilmstrip(_:)): button.state = stripVisible ? .on : .off
             default: button.isEnabled = canZoom && canvas.currentImage != nil
             }
@@ -2269,13 +2307,7 @@ extension SystemPhotoLibraryViewController {
 
     func updateToolButtons() {
         let available = libraryToolsAvailable
-        tools.slideshow.isHidden = !slideshow.active
-        tools.slideshow.isEnabled = slideshow.active || canStartSlideshow
         updateBrowseBar()
-        let slideTitle = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
-        tools.slideshow.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: slideTitle)
-        tools.slideshow.setAccessibilityLabel(slideTitle)
-        tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         video.showTransport(duration: mediaScopeReady ? displayedAsset?.videoDuration : nil)
         detailsAboveVideoBar?.isActive = !video.bar.isHidden
         reviewAboveTransport?.isActive = !video.bar.isHidden
@@ -2385,7 +2417,7 @@ extension SystemPhotoLibraryViewController {
 
     func updateDetailsPresentation() {
         guard let panel = detailsPanel else { return }
-        setDetailsVisible(showsInfo && canShowDetails && !suspendsOverlays && !isPeeking, panel: panel)
+        setDetailsVisible(showsInfo && canShowDetails && !suspendsOverlays && !isPeeking && !slideshow.active, panel: panel)
     }
 
     private func setDetailsVisible(_ visible: Bool, panel: InfoPanelView) {
@@ -2526,27 +2558,20 @@ extension SystemPhotoLibraryViewController {
         updateToolButtons()
         shareGeneration += 1
         let generation = shareGeneration
-        var deliveredURL: URL?
-        let cancel = details.prepareCurrentFile(item: item) { [weak self] result in
+        let cancel = PreparedLibraryFile.request(item, from: details) { [weak self] result in
             guard let self, self.shareGeneration == generation, self.selected == item,
-                  self.editor == nil, self.hasAccess(), self.view.window != nil else {
-                if case let .success(url) = result, url != deliveredURL { Self.removeShareDirectory(for: url) }
-                return
-            }
+                  self.editor == nil, self.hasAccess(), self.view.window != nil else { return }
             self.cancelShare = nil
             self.shareGeneration += 1
             let presentation = self.shareGeneration
             switch result {
-            case let .success(url):
-                deliveredURL = url
+            case let .success(file):
                 guard self.displayedAsset == item, self.albumID == albumID,
                       (try? self.details.validateCurrent(item, albumID: albumID)) != nil else {
-                    Self.removeShareDirectory(for: url)
                     self.finishShare()
                     return
                 }
-                let dismiss = self.presentShare([url], self.shareAnchor) { [weak self] in
-                    Self.removeShareDirectory(for: url)
+                let dismiss = self.presentShare(LibraryShareFiles(urls: [file.url], owner: file), self.shareAnchor) { [weak self] in
                     guard let self, self.shareGeneration == presentation else { return }
                     self.finishShare()
                 }
@@ -2566,13 +2591,6 @@ extension SystemPhotoLibraryViewController {
         shareBusy = false
         cancelShare = nil
         updateToolButtons()
-    }
-
-    private static func removeShareDirectory(for url: URL) {
-        // Each successful provider result transfers ownership of its own temporary directory.
-        do { try FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile { }
-        catch { NSLog("Library share cleanup failed: %@", error.localizedDescription) }
     }
 }
 
@@ -2697,8 +2715,8 @@ extension SystemPhotoLibraryViewController {
                     self.shareBusy = true
                     self.updateToolButtons()
                     let generation = self.shareGeneration
-                    let dismiss = self.presentShare(result.files.map(\.1), self.shareAnchor) { [weak self, files] in
-                        withExtendedLifetime(files) {}
+                    let shareFiles = LibraryShareFiles(urls: result.files.map(\.1), owner: files)
+                    let dismiss = self.presentShare(shareFiles, self.shareAnchor) { [weak self] in
                         guard let self, self.shareGeneration == generation else { return }
                         self.finishShare()
                     }

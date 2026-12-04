@@ -19,7 +19,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     func handlePresentationKey(_ event: NSEvent) -> Bool {
-        if slideshow.active, event.keyCode == 36,
+        if slideshow.active, [36, 76].contains(event.keyCode),
            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             if !event.isARepeat { toggleSlideshowPause() }
             return true
@@ -68,11 +68,11 @@ extension SystemPhotoLibraryViewController {
     }
 
     func updateLayout() {
-        titleBar.isHidden = isPeeking || (!toolbarVisible && !searchIsMounted)
+        titleBar.isHidden = isPeeking || slideshow.active || (!toolbarVisible && !searchIsMounted)
         titleMetadata.isHidden = !toolbarVisible
         tools.corner.showBrowsingControls(toolbarVisible)
         updateSearchPlacement()
-        strip.isHidden = isPeeking || !stripVisible
+        strip.isHidden = isPeeking || !stripVisible || (slideshow.active && !slideControlsVisible)
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
         updateDetailsPresentation()
         view.layoutSubtreeIfNeeded()
@@ -136,7 +136,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     var canStartSlideshow: Bool {
-        guard canUseSavedStill, let assets, assets.count > 1 else { return false }
+        guard canUseSavedStill, reviewView == nil, let assets, assets.count > 1 else { return false }
         return nextSlideshowPhoto(in: assets) != nil
     }
 
@@ -148,11 +148,22 @@ extension SystemPhotoLibraryViewController {
 
     @objc func toggleSlideshow(_ sender: Any?) {
         if slideshow.active { stopSlideshow(); return }
-        guard canStartSlideshow, let window = view.window, window.attachedSheet == nil else { return }
+        guard canStartSlideshow, let window = view.window, window.attachedSheet == nil, !presentation(in: window).exiting else { return }
         stopMotion()
         canvas.endPeek()
         endComparison(resume: true)
         slideshow.start()
+        canvasAboveStrip.isActive = false
+        canvasToBottom.isActive = true
+        updateLayout()
+        canvas.fit()
+        refreshInspection()
+        let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited], owner: self)
+        slideTracking = tracking
+        view.addTrackingArea(tracking)
+        NotificationCenter.default.addObserver(self, selector: #selector(slideMenuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(slideMenuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
+        flashSlideshowHint(.started(slideshowInterval))
         canvas.onSingleClick = { [weak self] in self?.toggleSlideshowPause() }
         presentation(in: window).startSlideshow()
         updateToolButtons()
@@ -161,17 +172,89 @@ extension SystemPhotoLibraryViewController {
         updateSlideshow()
     }
 
+    private var slideshowInterval: Int {
+        let interval = preferences.integer(forKey: "slideshowInterval")
+        return ViewerViewController.slideshowIntervals.contains(interval) ? interval : 3
+    }
+
+    private func flashSlideshowHint(_ hint: SlideshowHint) {
+        hideSlideHint?.cancel()
+        slideHint.message.stringValue = hint.text
+        slideHint.isHidden = false
+        NSAccessibility.post(element: view, notification: .announcementRequested,
+                             userInfo: [.announcement: hint.text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        let hide = DispatchWorkItem { [weak self] in self?.slideHint.isHidden = true }
+        hideSlideHint = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + hint.duration, execute: hide)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard slideshow.active else { super.mouseMoved(with: event); return }
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        let point = view.convert(event.locationInWindow, from: nil)
+        let mode = ViewerViewController.toolbarMode
+        let inZone = ViewerViewController.controlZones(at: point, in: view.bounds).contains(.bottom)
+        hideSlideControls?.cancel()
+        if mode == .mouseMove || inZone { setSlideControlsVisible(true) }
+        guard slideControlsVisible else { return }
+        if mode != .mouseMove, isOverSlideControls(point) { return }
+        scheduleSlideControlsHide(after: mode == .mouseMove || inZone ? 3 : 1)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard slideshow.active, event.trackingArea === slideTracking else { super.mouseExited(with: event); return }
+        scheduleSlideControlsHide(after: 1)
+    }
+
+    private func scheduleSlideControlsHide(after seconds: Double) {
+        hideSlideControls?.cancel()
+        let hide = DispatchWorkItem { [weak self] in self?.setSlideControlsVisible(false) }
+        hideSlideControls = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: hide)
+    }
+
+    private func setSlideControlsVisible(_ visible: Bool) {
+        guard slideControlsVisible != visible else { return }
+        slideControlsVisible = visible
+        updateLayout()
+        updateBrowseBar()
+    }
+
+    @objc private func slideMenuOpened(_ note: Notification) {
+        guard let menu = note.object as? NSMenu, menu.supermenu == nil,
+              menu === canvas.menu || menu.items.contains(where: { $0.target === self && $0.action == #selector(performLibraryContextCommand(_:)) }) else { return }
+        slideshow.trackingMenu = menu
+        slideshow.cancelDeadline()
+    }
+
+    @objc private func slideMenuClosed(_ note: Notification) {
+        guard let menu = note.object as? NSMenu, menu === slideshow.trackingMenu else { return }
+        slideshow.trackingMenu = nil
+        updateSlideshow()
+    }
+
     private func toggleSlideshowPause() {
         guard slideshow.active else { return }
         slideshow.togglePause()
-        updateToolButtons()
-        show(status)
+        flashSlideshowHint(slideshow.paused ? .paused : .resumed)
+        updateSlideshow()
     }
 
     func stopSlideshow() {
         guard slideshow.active else { return }
         slideshow.stop()
+        if let slideTracking { view.removeTrackingArea(slideTracking) }
+        slideTracking = nil
+        hideSlideControls?.cancel()
+        slideControlsVisible = false
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didEndTrackingNotification, object: nil)
+        canvasToBottom.isActive = false
+        canvasAboveStrip.isActive = true
         canvas.onSingleClick = nil
+        updateLayout()
+        refreshInspection()
+        flashSlideshowHint(.stopped)
         switch status {
         case .downloading: cancelImage(); show(.cloud)
         case .loading where request != nil && !stopped:
@@ -185,14 +268,14 @@ extension SystemPhotoLibraryViewController {
 
     func updateSlideshow() {
         slideshow.cancelDeadline()
-        guard slideshow.active, !slideshow.paused, displayedAsset != nil else { return }
+        guard slideshow.active, !slideshow.paused, slideshow.trackingMenu == nil, displayedAsset != nil else { return }
         let failed: Bool
         switch status {
         case .ready: failed = false
         case .failure: failed = true
         default: return
         }
-        slideshow.schedule(failed: failed, interval: preferences.integer(forKey: "slideshowInterval")) { [weak self] in
+        slideshow.schedule(failed: failed, interval: slideshowInterval) { [weak self] in
             guard let self, self.hasAccess(), let assets = self.assets else { return }
             guard let next = self.nextSlideshowPhoto(in: assets), self.slideshow.consecutiveFailures < assets.count else {
                 self.stopSlideshow()

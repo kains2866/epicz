@@ -1592,6 +1592,7 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.retry" = "Reintentar";
 "photoLibrary.liveLoading" = "Preparando Live Photo…";
 "photoLibrary.liveCloud" = "La parte animada de esta Live Photo está guardada en iCloud.";
+"photoLibrary.liveMissingResource" = "Falta un recurso en la fototeca para reproducir esta Live Photo.";
 "photoLibrary.liveFailure" = "No se ha podido cargar la parte animada de esta Live Photo.";
 "photoLibrary.playVideo" = "Reproducir o pausar el vídeo";
 "photoLibrary.videoLoading" = "Preparando el vídeo…";

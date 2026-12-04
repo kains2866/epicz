@@ -1609,6 +1609,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.retry" = "重试";
 "photoLibrary.liveLoading" = "正在准备实况照片…";
 "photoLibrary.liveCloud" = "实况照片的动态内容储存在 iCloud 中。";
+"photoLibrary.liveMissingResource" = "照片图库缺少播放此实况照片所需的资源。";
 "photoLibrary.liveFailure" = "无法载入实况照片的动态内容。";
 "photoLibrary.playVideo" = "播放或暂停视频";
 "photoLibrary.videoLoading" = "正在准备视频…";

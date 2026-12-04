@@ -1592,6 +1592,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.retry" = "إعادة المحاولة";
 "photoLibrary.liveLoading" = "جارٍ تحضير Live Photo…";
 "photoLibrary.liveCloud" = "الجزء المتحرك من Live Photo هذه مخزّن في iCloud.";
+"photoLibrary.liveMissingResource" = "تفتقد مكتبة الصور موردًا مطلوبًا لتشغيل صورة Live Photo هذه.";
 "photoLibrary.liveFailure" = "تعذّر تحميل الجزء المتحرك من Live Photo هذه.";
 "photoLibrary.playVideo" = "تشغيل الفيديو أو إيقافه مؤقتًا";
 "photoLibrary.videoLoading" = "جارٍ تحضير الفيديو…";

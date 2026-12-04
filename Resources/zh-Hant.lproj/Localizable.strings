@@ -1597,6 +1597,7 @@ Return  重新命名目前圖片
 "photoLibrary.retry" = "再試一次";
 "photoLibrary.liveLoading" = "正在準備原況照片…";
 "photoLibrary.liveCloud" = "原況照片的動態內容儲存在 iCloud 中。";
+"photoLibrary.liveMissingResource" = "照片圖庫缺少播放此原況照片所需的資源。";
 "photoLibrary.liveFailure" = "無法載入原況照片的動態內容。";
 "photoLibrary.playVideo" = "播放或暫停影片";
 "photoLibrary.videoLoading" = "正在準備影片…";
