@@ -122,9 +122,11 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
         modeControl.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         cancelButton.title = stopTitle
+        libraryExitWidth = exitButton.intrinsicContentSize.width
         libraryActionWidth = max(cancelButton.intrinsicContentSize.width, nextBatchButton.intrinsicContentSize.width)
+        actionWidth.constant = libraryActionWidth
         NSLayoutConstraint.activate([
-            cancelButton.widthAnchor.constraint(equalToConstant: libraryActionWidth),
+            actionWidth,
             compactMode.widthAnchor.constraint(equalToConstant: Self.compactModeWidth),
         ])
         Theme.paint(self, background: .clear, border: .clear)
@@ -133,9 +135,12 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         statusLabel.wantsLayer = true
         statusLabel.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
         statusLabel.layer?.cornerRadius = 4
-        controlsRowInsets.forEach { $0.constant = 0 }
-        controlsTop.constant = 0
-        compactBottom.constant = 0
+        // Auto Layout aligns the bezel, while the AppKit control frame also includes
+        // the focus ring. Keep that entire frame inside the clipped search slot.
+        controlsRowInsets[0].constant = 6
+        controlsRowInsets[1].constant = -6
+        controlsTop.constant = 3
+        compactBottom.constant = 6
         let fieldMinimum = searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.libraryFieldMinimum)
         fieldMinimum.priority = .required - 1
         fieldMinimum.isActive = true
@@ -155,6 +160,17 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     func fitLibraryToolbar(width: CGFloat) -> Bool {
         libraryToolbarWidth = width
         let useMenu = width < libraryMinimumWidth(compactMode: false)
+        let useIcons = width < libraryMinimumWidth(compactMode: true)
+        if useIcons != compactActions {
+            compactActions = useIcons
+            controlsRow.spacing = useIcons ? 4 : 8
+            actionWidth.constant = useIcons ? 28 : libraryActionWidth
+            exitButton.image = useIcons ? NSImage(systemSymbolName: "xmark", accessibilityDescription: nil) : nil
+            exitButton.imagePosition = useIcons ? .imageOnly : .noImage
+            exitButton.toolTip = exitButton.title
+            exitButton.setAccessibilityLabel(exitButton.title)
+            updateLibraryAction()
+        }
         let modeControlChanged = useMenu != modeControl.isHidden
         if modeControlChanged {
             let oldControl = useMenu ? modeControl as NSControl : compactMode
@@ -170,13 +186,13 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     private func libraryWidth(for text: String, compactMode: Bool, action: Bool, spinning: Bool) -> CGFloat {
         let modeWidth = compactMode ? Self.compactModeWidth : modeControl.intrinsicContentSize.width
-        var widths = [Self.libraryFieldMinimum, modeWidth, exitButton.intrinsicContentSize.width]
+        var widths = [Self.libraryFieldMinimum, modeWidth, libraryExitWidth]
         if !text.isEmpty {
             widths.append(ceil((text as NSString).size(withAttributes: [.font: statusLabel.font as Any]).width) + 5)
         }
         if action { widths.append(libraryActionWidth) }
         if spinning { widths.append(16) }
-        return widths.reduce(0, +) + CGFloat(widths.count - 1) * controlsRow.spacing
+        return widths.reduce(0, +) + CGFloat(widths.count - 1) * 8 + 12
     }
     /// Index coverage for scopes with unavailable or unexamined items.
     var statusSuffix: String = "" {
@@ -203,6 +219,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private var hadQuery = false
     private var libraryToolbarWidth: CGFloat = 0
     private var libraryActionWidth: CGFloat = 0
+    private var libraryExitWidth: CGFloat = 0
+    private lazy var actionWidth = cancelButton.widthAnchor.constraint(equalToConstant: 0)
+    private var compactActions = false
     private static let libraryFieldMinimum: CGFloat = 96
     private static let compactModeWidth: CGFloat = 36
     private lazy var stopTitle = L10n.t("photoSearch.stop", "停止搜索")
@@ -361,6 +380,10 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
             focusSearchField()
         }
         cancelButton.title = isNext ? nextBatchButton.title : stopTitle
+        cancelButton.image = compactActions ? NSImage(systemSymbolName: isNext ? "forward.end" : "stop.fill", accessibilityDescription: nil) : nil
+        cancelButton.imagePosition = compactActions ? .imageOnly : .noImage
+        cancelButton.toolTip = cancelButton.title
+        cancelButton.setAccessibilityLabel(cancelButton.title)
         cancelButton.identifier = isNext ? nextBatchButton.identifier : NSUserInterfaceItemIdentifier("photoSearch.stop")
         cancelButton.action = action
         cancelButton.isHidden = !visible
