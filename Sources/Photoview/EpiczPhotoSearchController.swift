@@ -14,13 +14,14 @@ final class EpiczPhotoSearchController {
         static let empty = Self(folderID: nil, generation: 0, urls: [])
     }
 
-    private let bar = EpiczPhotoSearchBar()
+    let bar = EpiczPhotoSearchBar()
     private let engine: EpiczPhotoSearch
     private let onResults: @MainActor ([URL]) -> Void
     private let onClear: @MainActor () -> Void
     private let onNoResults: @MainActor () -> Void
     private let onError: @MainActor (SearchError) -> Void
 
+    var onClose: (() -> Void)?
     private var mountView: MountView?
     private var candidates = Candidates.empty
     private weak var indexSource: PhotoSearchIndex.OpenSource?
@@ -31,7 +32,8 @@ final class EpiczPhotoSearchController {
     private var published: (uniqueCount: Int, resultCount: Int)?
     private var pendingUpdate: Task<Void, Never>?
 
-    var isMounted: Bool { mountView?.superview != nil }
+    var mountedContent: NSView? { mountView?.superview == nil ? nil : mountView }
+    var isMounted: Bool { mountedContent != nil }
     var status: EpiczPhotoSearchBar.Status { bar.status }
 
     init(
@@ -49,16 +51,20 @@ final class EpiczPhotoSearchController {
         bar.onSubmit = { [weak self] query, mode in self?.submit(query: query, mode: mode) }
         bar.onClear = { [weak self] in self?.reset() }
         bar.onCancel = { [weak self] in self?.cancel() }
+        bar.configureForLibrary(onExit: { [weak self] in self?.close() }, onEscape: { [weak self] in
+            guard let self else { return }
+            if progress != nil { cancel() }
+            else if bar.hasEnteredQuery || status != .idle { reset() }
+            else { close() }
+        })
     }
 
-    func mount(in host: NSView, focus: Bool = true) {
-        if mountView?.superview === host {
+    func mount(focus: Bool = true, place: (NSView) -> Void) {
+        if let mountView, isMounted {
+            place(mountView)
             if focus { bar.focusSearchField() }
             return
         }
-
-        let shouldRestore = discardSearch()
-        unmount()
 
         let overlay = MountView()
         overlay.onWindowChange = { [weak self] in
@@ -72,26 +78,16 @@ final class EpiczPhotoSearchController {
         mountView = overlay
         overlay.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(overlay, positioned: .above, relativeTo: nil)
         overlay.addSubview(bar)
-
-        let safeArea = host.safeAreaLayoutGuide
-        let preferredWidth = overlay.widthAnchor.constraint(equalToConstant: 520)
-        preferredWidth.priority = .defaultLow + 2
         NSLayoutConstraint.activate([
-            overlay.topAnchor.constraint(equalTo: safeArea.topAnchor, constant: 8),
-            overlay.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 8),
-            overlay.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -8),
-            overlay.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
-            preferredWidth,
             bar.topAnchor.constraint(equalTo: overlay.topAnchor),
             bar.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
             bar.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
         ])
 
+        place(overlay)
         if focus { bar.focusSearchField() }
-        if shouldRestore { onClear() }
     }
 
     func setCandidates(_ urls: [URL], folderID: URL?, generation: Int, indexSource: PhotoSearchIndex.OpenSource? = nil) {
@@ -223,6 +219,7 @@ final class EpiczPhotoSearchController {
         mountView = nil
         overlay.onWindowChange = nil
         overlay.onWindowClose = nil
+        onClose?()
         bar.removeFromSuperview()
         overlay.removeFromSuperview()
     }

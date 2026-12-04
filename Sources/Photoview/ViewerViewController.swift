@@ -60,6 +60,10 @@ final class ViewerViewController: NSViewController {
     /// 左上角文件名，紧挨窗口的红黄绿按钮，和工具条一起出现和淡出；
     /// 衬一块和右上角同样的半透明底，亮色照片上也看得清
     private let fileNameBar = ViewerFilenameHUD()
+    private let positionBar = ViewerFilenameHUD()
+    private let titleGroup = NSStackView()
+    private var folderSearchOpen: Bool { photoSearchController?.isMounted == true }
+    private var showingFolderSearch: Bool { folderSearchOpen && peekSaved == nil && mainViewerActive && cleanup == nil }
     /// 实况照片：文件名下面的「实况」标签，鼠标移上去在照片上播放同名的 .MOV
     private let liveBadge = LiveBadge()
     private var liveMovie: URL?
@@ -83,6 +87,7 @@ final class ViewerViewController: NSViewController {
     private var fileNameAfterWorkbench: NSLayoutConstraint?
     #endif
     private var fileNameLeading: NSLayoutConstraint!
+    private var titleBeforeCorner: NSLayoutConstraint!
     private var liveBadgeLeading: NSLayoutConstraint!
     private var topLeftCenterY: [NSLayoutConstraint] = []
     private var slideshowButton: NSButton?
@@ -333,13 +338,7 @@ final class ViewerViewController: NSViewController {
         imageView.onPeekEnd = { [weak self] in self?.endPeek() }
         imageView.onEscape = { [weak self] in
             guard let self, let window = self.view.window else { return }
-            if let search = self.photoSearchController, search.isMounted {
-                if !search.handleEscape() {
-                    search.close()
-                    self.updateMarkedOnlyPill()
-                }
-                return
-            }
+            if self.showingFolderSearch, self.photoSearchController?.handleEscape() == true { return }
             if self.imageView.isPeeking {
                 if self.peekFromOpen && Self.escCloses {
                     window.performClose(nil)   // 当快速查看用：打开就是贴合预览，Esc 直接回访达
@@ -565,11 +564,11 @@ final class ViewerViewController: NSViewController {
             return t
         case .top:
             var t: [NSView] = []
-            if Self.showToolbar { t.append(cornerBar) }
+            if Self.showToolbar || folderSearchOpen { t.append(cornerBar) }
             #if FLIPIC_PRO
             if Self.showToolbar && WorkbenchFeature.isEnabled { t.append(workbenchBar) }
             #endif
-            if Self.showFileName { t.append(fileNameBar) }
+            t.append(titleGroup)
             if liveMovie != nil { t.append(liveBadge) }
             return t
         case .left: return [prevArrowContainer]
@@ -594,9 +593,9 @@ final class ViewerViewController: NSViewController {
         case .bottom: return [toolbarView]
         case .top:
             #if FLIPIC_PRO
-            return WorkbenchFeature.isEnabled ? [cornerBar, fileNameBar, workbenchBar] : [cornerBar, fileNameBar]
+            return WorkbenchFeature.isEnabled ? [cornerBar, titleGroup, workbenchBar] : [cornerBar, titleGroup]
             #else
-            return [cornerBar, fileNameBar]
+            return [cornerBar, titleGroup]
             #endif
         case .left: return [prevArrowContainer]
         case .right: return [nextArrowContainer]
@@ -681,7 +680,8 @@ final class ViewerViewController: NSViewController {
     }
 
     /// 换成这几组出来：新出来的淡入，收起的淡出，动画和时长同原来一样
-    private func setZones(_ zones: Set<ControlZone>) {
+    private func setZones(_ requested: Set<ControlZone>) {
+        let zones = showingFolderSearch ? requested.union([.top]) : requested
         let showing = zones.subtracting(shownZones), hiding = shownZones.subtracting(zones)
         guard !showing.isEmpty || !hiding.isEmpty else { return }
         shownZones = zones
@@ -713,16 +713,20 @@ final class ViewerViewController: NSViewController {
     /// 控件按现在该不该出来直接摆好（不叫出任何一组）：开了 / 关了照片、换了设置、开始放映时用
     private func syncControls() {
         let present = folder.current != nil
-        for t in [toolbarView, cornerBar, fileNameBar, prevArrowContainer!, nextArrowContainer!] as [NSView] {
+        fileNameBar.isHidden = !Self.showFileName || !present
+        for t in [toolbarView, titleGroup, prevArrowContainer!, nextArrowContainer!] as [NSView] {
             t.isHidden = true; t.alphaValue = 0
         }
+        let showCorner = showingFolderSearch || (present && Self.showToolbar && shownZones.contains(.top))
+        cornerBar.isHidden = !showCorner
+        cornerBar.alphaValue = showCorner ? 1 : 0
         #if FLIPIC_PRO
         workbenchBar.isHidden = true; workbenchBar.alphaValue = 0
         #endif
         if liveMovie == nil { liveBadge.isHidden = true }
         for z in ControlZone.allCases {
-            let on = present && shownZones.contains(z)
-            for t in zoneTargets(z) {
+            for t in zoneTargets(z) where t !== cornerBar {
+                let on = present && shownZones.contains(z)
                 t.isHidden = !on
                 t.alphaValue = on ? 1 : 0
             }
@@ -733,7 +737,7 @@ final class ViewerViewController: NSViewController {
     func updateControlsPresence() {
         if folder.current == nil {
             cancelControlsHide()
-            shownZones = []
+            shownZones = folderSearchOpen ? [.top] : []
         }
         syncControls()
     }
@@ -777,6 +781,7 @@ final class ViewerViewController: NSViewController {
         filmstripHeight.constant = saved.filmstripHidden ? 0 : FilmstripView.stripHeight
         exifPanel.isHidden = saved.infoHidden
         if !saved.infoHidden { updateExifPanel() }
+        if showingFolderSearch { setZones(shownZones.union([.top])) }
         updateHUD()
         updateRatingLabel()
         imageView.fit()
@@ -821,13 +826,12 @@ final class ViewerViewController: NSViewController {
 
     private func buildTopCorners() {
         cornerBar.isHidden = true
-        #if FLIPIC_PRO
-        let filmTip = L10n.t("film.title", "胶片滤镜")
-        let filmButton = cornerBar.insertFilmControl(target: self, tip: Shortcuts.tooltip(filmTip, .filmPanel),
-                                                    action: #selector(toggleFilmPanel(_:)))
-        shortcutTips.append((filmButton, filmTip, .filmPanel))
-        filmUI.button = filmButton
-        #endif
+        cornerBar.search.target = self
+        cornerBar.search.action = #selector(showPhotoSearch(_:))
+        shortcutTips.append((cornerBar.search, ShortcutAction.photoSearch.title, .photoSearch))
+        cornerBar.rating.target = self
+        cornerBar.rating.action = #selector(showFolderRatingMenu(_:))
+        cornerBar.rating.menu = buildFolderRatingMenu()
         view.addSubview(cornerBar)
         updateSortButtonTip()
         // 信息面板开着时 i 按钮高亮，和置顶的图钉一样；面板在很多地方开关，直接观察它的显示状态
@@ -836,23 +840,34 @@ final class ViewerViewController: NSViewController {
             self?.updateInfoDock()
         }
 
-        fileNameBar.isHidden = true
-        view.addSubview(fileNameBar)
-        fileNameLeading = fileNameBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
+        positionBar.label.identifier = NSUserInterfaceItemIdentifier("folder.position")
+        positionBar.label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        positionBar.label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleGroup.detachesHiddenViews = true
+        titleGroup.orientation = .horizontal
+        titleGroup.alignment = .centerY
+        titleGroup.spacing = 4
+        titleGroup.translatesAutoresizingMaskIntoConstraints = false
+        titleGroup.isHidden = true
+        titleGroup.addArrangedSubview(fileNameBar)
+        titleGroup.addArrangedSubview(positionBar)
+        view.addSubview(titleGroup)
+        fileNameLeading = titleGroup.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
         liveBadge.isHidden = true
         liveBadge.onHover = { [weak self] inside in inside ? self?.playLivePhoto(nil) : self?.stopLivePhoto() }
         liveBadge.onClick = { [weak self] in self?.playLivePhoto(nil) }
         view.addSubview(liveBadge)
         liveBadgeLeading = liveBadge.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
 
-        let fileNameCenterY = fileNameBar.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 14)
+        let fileNameCenterY = titleGroup.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 14)
         topLeftCenterY = [fileNameCenterY]
 
+        titleBeforeCorner = titleGroup.trailingAnchor.constraint(lessThanOrEqualTo: cornerBar.leadingAnchor, constant: -12)
         var constraints: [NSLayoutConstraint] = ViewerTitleLayout.cornerConstraints(for: cornerBar, in: view) + [
-            fileNameCenterY,
-            fileNameBar.trailingAnchor.constraint(lessThanOrEqualTo: cornerBar.leadingAnchor, constant: -12),
+            fileNameCenterY, titleBeforeCorner,
+            titleGroup.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -ViewerTitleLayout.trailingInset),
             liveBadgeLeading,
-            liveBadge.topAnchor.constraint(equalTo: fileNameBar.bottomAnchor, constant: 6),
+            liveBadge.topAnchor.constraint(equalTo: titleGroup.bottomAnchor, constant: 6),
         ]
         #if FLIPIC_PRO
         if WorkbenchFeature.isEnabled {
@@ -879,7 +894,7 @@ final class ViewerViewController: NSViewController {
 
             let wbLeading = workbenchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 78)
             let wbCenterY = workbenchBar.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 14)
-            let fnAfter = fileNameBar.leadingAnchor.constraint(equalTo: workbenchBar.trailingAnchor, constant: 8)
+            let fnAfter = titleGroup.leadingAnchor.constraint(equalTo: workbenchBar.trailingAnchor, constant: 8)
             workbenchLeading = wbLeading
             fileNameAfterWorkbench = fnAfter
             topLeftCenterY.append(wbCenterY)
@@ -891,7 +906,6 @@ final class ViewerViewController: NSViewController {
                 wbLeading,
                 wbCenterY,
                 workbenchBar.heightAnchor.constraint(equalToConstant: 22),
-                workbenchBar.trailingAnchor.constraint(lessThanOrEqualTo: cornerBar.leadingAnchor, constant: -12),
             ]
             if Self.showToolbar {
                 constraints.append(fnAfter)
@@ -907,19 +921,47 @@ final class ViewerViewController: NSViewController {
         NSLayoutConstraint.activate(constraints)
     }
 
+    private func updateTitlePosition() {
+        let position = folder.current == nil ? "" : L10n.f("photoLibrary.position", "%d / %d", folder.index + 1, folder.count)
+        if positionBar.label.stringValue != position { positionBar.label.stringValue = position }
+        fileNameBar.label.toolTip = folder.current?.url.lastPathComponent
+    }
+
     /// 工作台胶囊与文件名紧跟在红绿灯右侧并精确垂直居中对齐；全屏时贴左边
-    private func placeFileName() {
-        guard view.window != nil else { return }
+    private func placeFileName(searchContent: NSView? = nil, animated: Bool = false) {
+        guard fileNameLeading != nil else { return }
         let (lead, cy) = ViewerTitleLayout.leadingPosition(in: view)
         fileNameLeading.constant = lead
         liveBadgeLeading.constant = lead
-        for c in topLeftCenterY { c.constant = cy }
+        var metadataLeading = lead
         #if FLIPIC_PRO
         workbenchLeading?.constant = lead
         let showWB = Self.showToolbar && WorkbenchFeature.isEnabled
-        fileNameLeading.isActive = !showWB
-        fileNameAfterWorkbench?.isActive = showWB
+        if showWB {
+            metadataLeading += workbenchBar.fittingSize.width + 8
+            fileNameLeading.isActive = false
+            fileNameAfterWorkbench?.isActive = true
+        } else {
+            fileNameAfterWorkbench?.isActive = false
+            fileNameLeading.isActive = true
+        }
         #endif
+        var wraps = false
+        if let controller = photoSearchController, let content = searchContent ?? controller.mountedContent, peekSaved == nil {
+            let nameWidth = Self.showFileName ? min(fileNameBar.label.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding, 80) + titleGroup.spacing : 0
+            let countWidth = positionBar.label.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding
+            let fixed = Self.showToolbar ? cornerBar.fixedControlsWidth : 8
+            let available = view.bounds.width - ViewerTitleLayout.trailingInset - fixed
+            let inline = available - metadataLeading - nameWidth - countWidth - 12
+            wraps = inline < controller.bar.libraryMinimumWidth(compactMode: true)
+            let budget = wraps ? available - lead - 8 : inline
+            let width = max(32, min(max(520, controller.bar.libraryMinimumWidth(compactMode: false)), floor(budget)))
+            let changed = controller.bar.fitLibraryToolbar(width: width)
+            cornerBar.setSearchContent(content, width: width, animated: animated)
+            if changed || animated { view.window?.recalculateKeyViewLoop() }
+        }
+        titleBeforeCorner.isActive = !wraps && peekSaved == nil
+        for c in topLeftCenterY { c.constant = wraps ? 54 : cy }
     }
 
     // MARK: - 实况照片
@@ -1206,7 +1248,22 @@ final class ViewerViewController: NSViewController {
             }
         )
         photoSearchController = controller
-        controller.mount(in: view)
+        let opening = !controller.isMounted
+        controller.onClose = { [weak self] in
+            guard let self else { return }
+            cornerBar.setSearchContent(nil, width: 0, animated: true)
+            placeFileName()
+            syncControls()
+            updateMarkedOnlyPill()
+            view.window?.makeFirstResponder(imageView)
+            scheduleZoneHide(.top, after: 1)
+        }
+        cornerBar.showBrowsingControls(Self.showToolbar)
+        controller.mount { content in
+            placeFileName(searchContent: content, animated: opening)
+            setZones(shownZones.union([.top]))
+            syncControls()
+        }
         refreshPhotoSearchScope()
         updateMarkedOnlyPill()
         return controller
@@ -2326,6 +2383,7 @@ final class ViewerViewController: NSViewController {
 
     /// 左上角只用来显示几秒就消失的临时提示；照片信息统一在右上角面板（I）里看
     func updateHUD() {
+        updateTitlePosition()
         updateMismatchBannerVisibility()
         guard !isFlashing else { return }
         hudView.isHidden = true
@@ -2799,7 +2857,8 @@ final class ViewerViewController: NSViewController {
             let hideTools = !Self.showToolbar || folder.current == nil
             toolbarView.isHidden = hideTools || video.isActive || !bottomShown
             toolbarView.alphaValue = toolbarView.isHidden ? 0 : 1
-            cornerBar.isHidden = hideTools || !shownZones.contains(.top)
+            cornerBar.showBrowsingControls(Self.showToolbar)
+            cornerBar.isHidden = !folderSearchOpen && (hideTools || !shownZones.contains(.top))
             cornerBar.alphaValue = cornerBar.isHidden ? 0 : 1
             #if FLIPIC_PRO
             workbenchBar.isHidden = hideTools || !WorkbenchFeature.isEnabled || !shownZones.contains(.top)
@@ -2813,8 +2872,8 @@ final class ViewerViewController: NSViewController {
             let cur = folder.current?.url
             open(url: cur.map { Video.isVideo($0) && !Video.enabled ? dir : $0 } ?? dir)
         case "fileName":
-            fileNameBar.isHidden = !Self.showFileName || folder.current == nil || !shownZones.contains(.top)
-            fileNameBar.alphaValue = fileNameBar.isHidden ? 0 : 1
+            fileNameBar.isHidden = !Self.showFileName || folder.current == nil
+            view.needsLayout = true
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
         case "thumbs":
             // 缩略图大小变了：格子、栏高一起改，按新尺寸重新取缩略图
@@ -3681,9 +3740,9 @@ final class ViewerViewController: NSViewController {
         [url] + (folder.ratingPartner(of: url).map { [$0] } ?? [])
     }
 
-    func setRating(_ stars: Int) {
+    func setRating(_ stars: Int, for selection: [URL]? = nil) {
         guard cleanup == nil, !isProcessing, folder.current != nil else { return }
-        let selection = actionURLs
+        let selection = selection ?? actionURLs
         var targets: [URL] = []
         for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
         let expectedPartners = Dictionary(uniqueKeysWithValues: selection.compactMap { url in
@@ -3734,7 +3793,38 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    @objc func setRatingMenu(_ sender: NSMenuItem) { setRating(sender.tag) }
+    @objc func setRatingMenu(_ sender: NSMenuItem) {
+        let currentOnly = sender.menu === cornerBar.rating.menu
+        setRating(sender.tag, for: currentOnly ? folder.current.map { [$0.url] } : nil)
+    }
+
+    @objc private func showFolderRatingMenu(_ sender: NSButton) {
+        sender.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    private func buildFolderRatingMenu() -> NSMenu {
+        let menu = buildRatingMenu()
+        for item in menu.items { item.target = self }
+        func add(_ title: String, _ action: Selector, to parent: NSMenu) -> NSMenuItem {
+            let item = parent.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            return item
+        }
+        menu.addItem(.separator())
+        _ = add(Self.markMenuTitle(false), #selector(toggleMark(_:)), to: menu)
+        menu.addItem(.separator())
+        _ = add(L10n.t("menu.markedOnly", "只看已标记"), #selector(toggleMarkedOnly(_:)), to: menu)
+        let filter = menu.addItem(withTitle: L10n.t("menu.ratingFilter", "只看星级"), action: nil, keyEquivalent: "")
+        let levels = NSMenu(title: filter.title)
+        filter.submenu = levels
+        _ = add(L10n.t("menu.ratingFilterAll", "全部照片"), #selector(setRatingFilter(_:)), to: levels)
+        levels.addItem(.separator())
+        for n in (1...5).reversed() {
+            let title = L10n.f("menu.ratingAtLeast", "%@及以上", String(repeating: "★", count: n))
+            add(title, #selector(setRatingFilter(_:)), to: levels).tag = n
+        }
+        return menu
+    }
 
     /// 工具条左侧的星星：随控件一起出现，没评分不显示
     private let ratingLabel = NSTextField(labelWithString: "")
@@ -3933,10 +4023,12 @@ final class ViewerViewController: NSViewController {
     /// 标记 / 取消标记当前照片；多选时选中的几张有没标的就全标上，都标过就全取消；同名的 RAW 和 JPG 一起标
     @objc func toggleMark(_ sender: Any?) {
         guard cleanup == nil, let item = folder.current else { return }
-        let picked = stripPicked
+        let currentOnly = (sender as? NSMenuItem).map { $0.menu === cornerBar.rating.menu } ?? false
+        let picked = currentOnly ? [] : stripPicked
         let on = picked.isEmpty ? !item.marked : !pickedAllMarked(picked)
+        let selection = picked.isEmpty ? [item.url] : picked
         var targets: [URL] = []
-        for u in actionURLs { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
+        for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
         for t in targets { folder.setMarked(on, url: t) }
         refreshMarks()
         let count = folder.markedCount
@@ -4103,7 +4195,7 @@ final class ViewerViewController: NSViewController {
             stack.topAnchor.constraint(equalTo: markedOnlyPill.topAnchor, constant: 5),
             stack.bottomAnchor.constraint(equalTo: markedOnlyPill.bottomAnchor, constant: -5),
             markedOnlyPill.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
-            markedOnlyPill.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            markedOnlyPill.topAnchor.constraint(equalTo: cornerBar.bottomAnchor, constant: 6),
         ])
     }
 
@@ -4602,6 +4694,7 @@ final class ViewerViewController: NSViewController {
         imageView.isHidden = false
         showImage(resetToFit: true)
         view.window?.makeFirstResponder(imageView)
+        if showingFolderSearch { setZones(shownZones.union([.top])) }
         updateRatingLabel()
         refreshInspectOverlays()
     }
@@ -4679,6 +4772,7 @@ final class ViewerViewController: NSViewController {
         for (j, p) in cv.panes.enumerated() { p.isActive = j == i }
         view.window?.makeFirstResponder(cv.panes[i].imageView)
         folder.jump(to: cv.panes[i].photoIndex)
+        updateTitlePosition()
         syncFilmstripSelection()
         filmstrip.scrollTo(index: folder.index)
         if let url = folder.current?.url {
@@ -8941,11 +9035,11 @@ extension ViewerViewController: NSMenuItemValidation {
         } else if menuItem.action == #selector(copyMarkedFileNames(_:)) {
             return folder.markedCount > 0 && cleanup == nil
         } else if menuItem.action == #selector(toggleMark(_:)) {
-            menuItem.title = markMenuTitle
+            menuItem.title = menuItem.menu === cornerBar.rating.menu ? Self.markMenuTitle(folder.current?.marked ?? false) : markMenuTitle
             return folder.current != nil
         } else if menuItem.action == #selector(toggleMarkedOnly(_:)) {
             menuItem.state = folder.markedOnly ? .on : .off
-            return folder.current != nil
+            return folder.totalCount > 0
         } else if menuItem.action == #selector(copy(_:)) {
             return liveText?.hasTextSelection == true || (cleanup == nil && folder.current != nil)
         } else if menuItem.action == #selector(copyImage(_:)) {

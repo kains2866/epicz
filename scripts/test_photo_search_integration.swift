@@ -18,6 +18,8 @@ struct PhotoSearchIntegrationTests {
             "sortFollowsFinder": false,
             "sortReversed": true,
             "showVideos": true,
+            "toolbarMode": "edges",
+            "showFileName": true,
             "showRecents": false,
             "openInPeek": false,
             "extDiskCacheEnabled": false,
@@ -29,6 +31,7 @@ struct PhotoSearchIntegrationTests {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: root) }
             try checkProjection(in: makeFolder("projection", under: root))
+            try await checkFolderToolbar(in: makeFolder("toolbar", under: root))
             try await checkViewerLifecycle(in: root)
         } catch {
             check(false, "integration fixtures: \(error)")
@@ -78,6 +81,93 @@ struct PhotoSearchIntegrationTests {
               "restoring a search never resurrects a removed file")
     }
 
+    private static func children(_ root: NSView) -> [NSView] {
+        root.subviews.flatMap { [$0] + children($0) }
+    }
+
+    private static func checkFolderToolbar(in directory: URL) async throws {
+        let first = try makePhoto("a-long-filename-for-truncation-in-a-narrow-window.png", in: directory)
+        let second = try makePhoto("b.png", in: directory)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        defer { window.close() }
+        let viewer = ViewerViewController()
+        window.contentViewController = viewer
+        window.setContentSize(NSSize(width: 640, height: 420))
+        viewer.open(url: first)
+        await eventually("folder toolbar photo opens") { viewer.debugHasImage }
+        viewer.setControlsVisible(true)
+        try? await Task.sleep(for: .milliseconds(200))
+        viewer.view.layoutSubtreeIfNeeded()
+        let views = children(viewer.view)
+        guard let corner = views.compactMap({ $0 as? ViewerCornerBar }).first else { check(false, "folder corner exists"); return }
+        let buttons = children(corner).compactMap { $0 as? ToolbarButton }
+        check(buttons.count == 6, "folder uses six title controls")
+        let count = views.compactMap { $0 as? NSTextField }.first { $0.stringValue == L10n.f("photoLibrary.position", "%d / %d", 2, 2) }
+        check(count != nil, "left title shows the current position in the filtered order")
+        check(ShortcutAction.photoSearch.defaultCombo == KeyCombo(keyCode: 3, mods: .command, chars: "f") && ShortcutAction.searchContent.defaultCombo == nil,
+              "Command-F opens the shared search command in both editions")
+        let searchAction = #selector(ViewerViewController.showPhotoSearch(_:))
+        let searchButton = buttons.first { $0.action == searchAction }
+        check(searchButton?.target === viewer && searchButton?.toolTip == Shortcuts.tooltip(ShortcutAction.photoSearch.title, .photoSearch),
+              "search button follows the folder keyboard action and its configured shortcut")
+        let fixed = buttons.filter { $0 !== searchButton }
+        func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: viewer.view) }
+        let fixedFrames = fixed.map(rect)
+        if let searchButton {
+            let center = searchButton.convert(NSPoint(x: searchButton.bounds.midX, y: searchButton.bounds.midY), to: nil)
+            let hit = viewer.view.superview?.hitTest(center)
+            check(hit === searchButton || hit?.isDescendant(of: searchButton) == true, "mouse hit testing reaches the folder search button")
+        }
+        searchButton?.performClick(nil)
+        viewer.perform(.photoSearch)
+        viewer.setControlsVisible(false)
+        try? await Task.sleep(for: .milliseconds(450))
+        viewer.view.layoutSubtreeIfNeeded()
+        let fields = children(viewer.view).compactMap { $0 as? NSSearchField }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        check(fields.count == 1 && fields.first?.isDescendant(of: corner) == true && corner.alphaValue > 0.99,
+              "keyboard and mouse focus one embedded search field that survives the hover timeout")
+        check(fixed.map(rect) == fixedFrames, "expanding the folder search leaves five hit targets fixed")
+        if let count, let filename = views.compactMap({ $0 as? ViewerFilenameHUD }).first {
+            let inOrder = viewer.view.userInterfaceLayoutDirection == .rightToLeft ? rect(count).maxX <= rect(filename).minX : rect(filename).maxX <= rect(count).minX
+            check(!count.isHiddenOrHasHiddenAncestor && !filename.isHiddenOrHasHiddenAncestor && rect(filename).width > 16 &&
+                  inOrder && !rect(count).intersects(rect(corner)) && !rect(filename).intersects(rect(corner)),
+                  "filename and count stay together clear of expanded search at 640 points")
+        }
+        let exitButton = children(corner).first { $0.identifier?.rawValue == "photoSearch.exit" } as? NSButton
+        check(exitButton?.isHiddenOrHasHiddenAncestor == false, "narrow folder toolbar exposes Exit Search")
+        exitButton?.performClick(nil)
+        check(children(corner).allSatisfy { !($0 is NSSearchField) } && viewer.folder.current?.url == first,
+              "Exit Search collapses the field and preserves the current photo")
+        viewer.filmstrip.collectionView.selectionIndexPaths = [IndexPath(item: 0, section: 0), IndexPath(item: 1, section: 0)]
+        let ratingMenu = buttons.compactMap(\.menu).first { $0.items.contains(where: { $0.tag == 5 }) }
+        let rate = ratingMenu?.items.first { $0.tag == 4 }
+        check(rate != nil, "star offers ratings for the current photo")
+        if let rate, let action = rate.action { _ = NSApp.sendAction(action, to: rate.target, from: rate) }
+        check(viewer.folder.items.first { $0.url == first }?.rating == 4 && viewer.folder.items.first { $0.url == second }?.rating != 4,
+              "star affects the current photo even during a filmstrip multiselection")
+        check(viewer.filmstrip.collectionView.selectionIndexPaths.count == 2, "star preserves the filmstrip selection")
+        check(ratingMenu?.items.contains(where: { $0.action == #selector(ViewerViewController.toggleMarkedOnly(_:)) }) == true &&
+              ratingMenu?.items.contains(where: { $0.submenu?.items.contains(where: { $0.action == #selector(ViewerViewController.setRatingFilter(_:)) }) == true }) == true,
+              "star offers picked and minimum-rating filters")
+        let pick = ratingMenu?.items.first { $0.action == #selector(ViewerViewController.toggleMark(_:)) }
+        if let pick, let action = pick.action { _ = NSApp.sendAction(action, to: pick.target, from: pick) }
+        check(viewer.folder.items.filter(\.marked).map(\.url) == [first] && viewer.filmstrip.collectionView.selectionIndexPaths.count == 2,
+              "star marks just the current synthetic photo and keeps the multiselection")
+        viewer.show(photo: second)
+        check(count?.stringValue == L10n.f("photoLibrary.position", "%d / %d", 1, 2), "position updates on navigation")
+        viewer.toggleMarkedOnly(nil)
+        check(viewer.folder.filter == .marked && viewer.folder.current?.url == first, "existing pick filter applies")
+        viewer.showPhotoSearch(nil)
+        let activeExit = children(corner).first { $0.identifier?.rawValue == "photoSearch.exit" } as? NSButton
+        activeExit?.performClick(nil)
+        check(viewer.folder.filter == .marked && viewer.folder.count == 1 && viewer.folder.current?.url == first,
+              "exiting search leaves the pick filter and current photo intact")
+    }
+
     private static func checkViewerLifecycle(in root: URL) async throws {
         let firstFolder = try makeFolder("viewer-first", under: root)
         let secondFolder = try makeFolder("viewer-second", under: root)
@@ -96,6 +186,7 @@ struct PhotoSearchIntegrationTests {
         let viewer = ViewerViewController()
         window.contentViewController = viewer
         viewer.open(url: second)
+        window.setContentSize(NSSize(width: 640, height: 420))
         await eventually("viewer displays the original photo") { viewer.debugHasImage }
         guard let controller = viewer.mountPhotoSearch(engine: engine) else {
             check(false, "viewer mounts a search controller for an open folder")
@@ -104,6 +195,13 @@ struct PhotoSearchIntegrationTests {
         let baseline = viewer.folder.items.map(\.url)
         controller.submit(query: "bird", mode: .text)
         await eventually("viewer submits both images") { await probe.hasStarted([first, second]) }
+        viewer.view.layoutSubtreeIfNeeded()
+        let active = children(controller.bar).compactMap { $0 as? NSControl }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        let field = active.first { $0 is NSSearchField }
+        let stop = active.first { $0.identifier?.rawValue == "photoSearch.stop" }
+        let exit = active.first { $0.identifier?.rawValue == "photoSearch.exit" }
+        check((field?.bounds.width ?? 0) >= 96 && stop != nil && exit != nil && active.contains { $0 is NSPopUpButton },
+              "running search fits the field, mode menu, Stop, and Exit at minimum width")
         await probe.release(first, text: "bird")
         await eventually("viewer applies the partial projection while another image is running") {
             viewer.folder.items.map(\.url) == [first] && viewer.folder.current?.url == first
@@ -120,6 +218,11 @@ struct PhotoSearchIntegrationTests {
         }
         check(viewer.folder.folderURL == firstFolder && !viewer.isEmpty && !viewer.emptyState.isHidden && !viewer.debugHasImage,
               "zero-match state keeps the folder open and replaces the previous image with the empty view")
+        let filterItem = NSMenuItem(title: "", action: #selector(ViewerViewController.toggleMarkedOnly(_:)), keyEquivalent: "")
+        check(viewer.validateMenuItem(filterItem), "folder filter remains available when search finds no photo")
+        let editor = window.firstResponder as? NSTextView
+        check(!controller.bar.isHiddenOrHasHiddenAncestor && editor?.delegate is NSSearchField,
+              "zero matches leave the search field visible and focused")
 
         viewer.open(url: next)
         guard let nextController = viewer.mountPhotoSearch(engine: engine) else {

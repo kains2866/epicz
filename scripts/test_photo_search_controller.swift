@@ -1,5 +1,23 @@
 import AppKit
 
+// Host the controller in a window without constructing a folder viewer.
+private extension EpiczPhotoSearchController {
+    func mount(in host: NSView, focus: Bool = true) {
+        let width = min(520, max(32, host.bounds.width - 16))
+        _ = bar.fitLibraryToolbar(width: width)
+        mount(focus: focus) { content in
+            if content.superview !== host {
+                host.addSubview(content)
+                NSLayoutConstraint.activate([
+                    content.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                    content.topAnchor.constraint(equalTo: host.topAnchor),
+                    content.widthAnchor.constraint(equalToConstant: width),
+                ])
+            }
+        }
+    }
+}
+
 @main
 @MainActor
 struct PhotoSearchControllerTests {
@@ -118,13 +136,8 @@ struct PhotoSearchControllerTests {
             controller.mount(in: host, focus: false)
             host.layoutSubtreeIfNeeded()
             let overlay = host.subviews.first
-            let overlayWidth = overlay?.frame.width ?? 0
-            let safeWidth = host.safeAreaRect.width
             check(host.subviews.count == 1 && controller.isMounted, "mount is idempotent at width \(width)")
-            check(overlay?.hasAmbiguousLayout == false && abs(overlayWidth - min(width - 16, 520)) < 1,
-                  "bar fits the host at width \(width) (bar \(overlayWidth), safe area \(safeWidth))")
-            check(abs((overlay?.frame.midX ?? 0) - host.bounds.midX) < 1 &&
-                  abs((overlay?.frame.maxY ?? 0) - (host.bounds.maxY - 8)) < 1, "bar is centered at the top")
+            check(controller.bar.superview === overlay, "the host places the controller's search surface")
         }
         expectMarkedTextIsHandledByEditor(controller, host: host)
         controller.submit(query: "photo", mode: .text)
@@ -143,8 +156,8 @@ struct PhotoSearchControllerTests {
 
         controller.mount(in: replacementHost, focus: false)
         replacementHost.layoutSubtreeIfNeeded()
-        check((replacementHost.subviews.first?.frame.height ?? searchingHeight) < searchingHeight,
-              "idle layout collapses the status row")
+        check(abs((replacementHost.subviews.first?.frame.height ?? 0) - searchingHeight) <= 2,
+              "running and idle states fit the same toolbar row")
         window.close()
         check(!controller.isMounted && replacementHost.subviews.isEmpty, "window close unmounts the bar")
 
