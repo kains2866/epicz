@@ -111,7 +111,7 @@ final class LibrarySearchController {
         if shouldRestore { onClear() }
     }
 
-    func place(_ placement: Placement, width: CGFloat, albums: NSView, position: NSView, canvas: NSView) {
+    func place(_ placement: Placement, width: CGFloat, filename: NSView, titleBar: NSView, position: NSView, canvas: NSView) {
         guard let overlay = mountView, let host = overlay.superview else { return }
         if bar.fitLibraryToolbar(width: width) { needsKeyLoopUpdate = true }
         guard self.placement != placement else { return }
@@ -122,12 +122,12 @@ final class LibrarySearchController {
         switch placement {
         case .inline:
             placementConstraints = [
-                overlay.leadingAnchor.constraint(equalTo: albums.trailingAnchor, constant: 8),
+                overlay.leadingAnchor.constraint(equalTo: filename.trailingAnchor, constant: 8),
                 overlay.trailingAnchor.constraint(equalTo: position.leadingAnchor, constant: -8),
-                overlay.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
+                overlay.centerYAnchor.constraint(equalTo: filename.centerYAnchor),
             ]
         case .belowToolbar, .belowTitleBar:
-            let top = placement == .belowToolbar ? albums.bottomAnchor : host.safeAreaLayoutGuide.topAnchor
+            let top = placement == .belowToolbar ? titleBar.bottomAnchor : host.safeAreaLayoutGuide.topAnchor
             placementConstraints = [
                 overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8),
                 overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),

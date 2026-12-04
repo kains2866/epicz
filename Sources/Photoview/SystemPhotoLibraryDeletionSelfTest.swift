@@ -55,13 +55,9 @@ enum SystemPhotoLibraryDeletionSelfTest {
             var switchedWindow: ((NSApplication.ModalResponse) -> Void)?
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 source.loads.last?.finish([], initial)
-                let controls = viewer.view.subviews.flatMap(\.subviews)
-                guard let strip = controls.compactMap({ $0 as? FilmstripView }).first?.collectionView,
-                      let canvas = controls.compactMap({ $0 as? ZoomableImageView }).first,
-                      let edit = controls.first(where: { $0.identifier?.rawValue == "menu.edit" }) as? NSButton else {
-                    check(false, "the fixture has a canvas, filmstrip and edit button")
-                    return
-                }
+                let strip = viewer.strip.collectionView
+                let canvas = viewer.canvas
+                let edit = viewer.editButton
                 check(delegate.validateMenuItem(command), "the Photo menu enables deletion in the active Photos viewer")
                 delegate.deleteFromPhotosLibrary(command)
                 let alert = sheets.last?.alert

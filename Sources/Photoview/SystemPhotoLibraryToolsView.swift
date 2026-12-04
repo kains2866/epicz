@@ -1,18 +1,35 @@
 import AppKit
 
+/// Unoccupied space in the full-size content view acts as the window title bar.
+final class LibraryTitleBar: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+}
+
 @MainActor
 final class SystemPhotoLibraryToolsView: NSStackView {
-    let sort = NSButton()
-    let pickFilter = NSButton()
-    let search = NSButton()
-    let info = NSButton()
-    let pin = NSButton()
-    let share = NSButton()
-    let slideshow = NSButton()
+    let sort = ToolbarButton(frame: .zero)
+    let pickFilter = ToolbarButton(frame: .zero)
+    let search = ToolbarButton(frame: .zero)
+    let info = ToolbarButton(frame: .zero)
+    let pin = ToolbarButton(frame: .zero)
+    let share = ToolbarButton(frame: .zero)
+    let slideshow = ToolbarButton(frame: .zero)
 
     init(target: SystemPhotoLibraryViewController) {
         super.init(frame: .zero)
-        spacing = 3
+        spacing = 2
+        edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+        let material = NSVisualEffectView()
+        material.material = .hudWindow
+        material.blendingMode = .withinWindow
+        material.state = .active
+        material.wantsLayer = true
+        material.layer?.cornerRadius = 8
+        material.layer?.masksToBounds = true
+        material.frame = bounds
+        material.autoresizingMask = [.width, .height]
+        addSubview(material, positioned: .below, relativeTo: nil)
         configure(sort, key: "menu.sort", fallback: "排序方式", symbol: "arrow.up.arrow.down",
                   target: target, action: #selector(target.showSortMenu(_:)))
         configure(pickFilter, key: "menu.pickFilter", fallback: "筛选", symbol: "line.3.horizontal.decrease.circle",
@@ -35,7 +52,13 @@ final class SystemPhotoLibraryToolsView: NSStackView {
                            target: AnyObject, action: Selector) {
         let title = L10n.t(key, fallback)
         button.identifier = NSUserInterfaceItemIdentifier(key)
-        button.bezelStyle = .rounded
+        button.isBordered = false
+        button.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+        button.contentTintColor = .labelColor
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 30),
+            button.heightAnchor.constraint(equalToConstant: 24),
+        ])
         button.title = title
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         button.imagePosition = .imageOnly

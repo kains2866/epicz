@@ -14,8 +14,18 @@ enum SystemPhotoLibrarySelfTest {
             }
         }
 
-        let source = FakeLibrary()
-        let viewer = SystemPhotoLibraryViewController(source: source)
+        final class FilenameLibrary: FakeLibrary {
+            var filenameRequests: [(String, (String?) -> Void)] = []
+            override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+                filenameRequests.append((item.id, completion))
+            }
+        }
+        let source = FilenameLibrary()
+        let suite = UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(true, forKey: "showFileName")
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
               "Photos viewer receives the active window's RAW/JPEG command")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
@@ -51,8 +61,43 @@ enum SystemPhotoLibrarySelfTest {
         let large = FakeAssets(count: 10_000)
         source.loads.last?.finish(albums, large)
         root.layoutSubtreeIfNeeded()
-        let albumFrame = menu.convert(menu.bounds, to: nil)
-        check(albumFrame.maxY <= window.contentLayoutRect.maxY, "album menu clears the host title bar")
+        let albumFrame = menu.superview!.convert(menu.alignmentRect(forFrame: menu.frame), to: nil)
+        if let zoom = window.standardWindowButton(.zoomButton) {
+            let light = zoom.convert(zoom.bounds, to: nil)
+            check(abs(albumFrame.minX - light.maxX - 12) <= 1 && abs(albumFrame.midY - light.midY) <= 1,
+                  "album menu follows the actual traffic lights on their centerline")
+        } else { check(false, "missing native traffic lights") }
+        let name = "Estuary at sunset – the long original filename from the camera.JPG"
+        func filenameLabel(_ view: NSView) -> NSTextField? {
+            if view.identifier?.rawValue == "library.filename" { return view as? NSTextField }
+            return view.subviews.lazy.compactMap(filenameLabel).first
+        }
+        let filename = filenameLabel(root)
+        source.filenameRequests.last?.1(name)
+        check(filename?.stringValue == name && filename?.toolTip == name && filename?.lineBreakMode == .byTruncatingMiddle,
+              "the current filename has a full tooltip and truncates in the middle")
+        preferences.set(false, forKey: "showFileName")
+        SettingsWindowController.notify("fileName")
+        check(filename?.isHiddenOrHasHiddenAncestor == true, "changing Show Filename hides the title immediately")
+        preferences.set(true, forKey: "showFileName")
+        SettingsWindowController.notify("fileName")
+        let earlierName = source.filenameRequests.last?.1
+        viewer.navigateForward(nil)
+        source.filenameRequests.last?.1("next.JPG")
+        earlierName?(name)
+        check(filename?.stringValue == "next.JPG" && filename?.isHiddenOrHasHiddenAncestor == false,
+              "an older filename callback cannot replace the newly displayed asset")
+        let clip = LibraryImageItem(id: "clip", pixelSize: CGSize(width: 1920, height: 1080), modificationDate: nil,
+                                    media: .video(duration: 2))
+        source.changed?()
+        source.loads.last?.finish(albums, LibrarySearchFilter([clip]))
+        let clipName = LibraryPhotoFilename.original(in: [(.pairedVideo, "Live.mov"), (.video, "Estuary.mov")], mediaType: .video)
+        source.filenameRequests.last?.1(clipName)
+        check(source.filenameRequests.last?.0 == clip.id && filename?.stringValue == "Estuary.mov",
+              "video title uses the original movie resource")
+        source.changed?()
+        source.loads.last?.finish(albums, large)
+        viewer.goFirst(nil)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             window.setContentSize(NSSize(width: 640, height: 420))
@@ -304,6 +349,7 @@ enum SystemPhotoLibrarySelfTest {
         check(outdated?.album == "a" && source.loads.last?.album == "b", "same-name albums use distinct IDs")
         source.loads.last?.finish(albums, FakeAssets(count: 0))
         outdated?.finish(albums, large)
+        check(filename?.isHiddenOrHasHiddenAncestor == true && filename?.toolTip == nil, "empty album clears filename and tooltip")
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "empty album stays empty after late load")
         source.changed?()
