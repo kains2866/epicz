@@ -64,60 +64,99 @@ final class SystemPhotoLibraryToolsView: NSStackView {
     }
 }
 
-/// Keep the delegate and temporary file alive after the user picks a service, even if
-/// the viewer closes before Mail, AirDrop, or another service finishes with the file.
-@MainActor
-final class LibrarySharePresentation: NSObject, @preconcurrency NSSharingServicePickerDelegate, NSSharingServiceDelegate {
-    private let picker: NSSharingServicePicker
-    private var service: NSSharingService?
-    private var completion: (() -> Void)?
-    private var activeDelegate: LibrarySharePresentation?
+/// Both a single rendition and a batch own their staging directory until the last consumer releases it.
+struct LibraryShareFiles {
+    let urls: [URL]
+    let owner: AnyObject
 
-    init(picker: NSSharingServicePicker, completion: @escaping () -> Void) {
-        self.picker = picker
-        self.completion = completion
-        super.init()
-        picker.delegate = self
+    @MainActor func copy(to board: NSPasteboard) -> Bool {
+        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL && FileManager.default.isReadableFile(atPath: $0.path) }) else { return false }
+        let change = board.clearContents()
+        guard board.writeObjects(urls.map { $0 as NSURL }) else { return false }
+        retainUntilReplaced(on: board, change: change)
+        return true
     }
 
-    static func present(_ urls: [URL], from anchor: NSView, completion: @escaping () -> Void) -> () -> Void {
-        let presentation = LibrarySharePresentation(picker: NSSharingServicePicker(items: urls), completion: completion)
-        presentation.picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    // Finder reads these URLs on Paste, potentially long after the viewer closes.
+    @MainActor private func retainUntilReplaced(on board: NSPasteboard, change: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            withExtendedLifetime(owner) {
+                if board.changeCount == change { retainUntilReplaced(on: board, change: change) }
+            }
+        }
+    }
+}
+
+@MainActor
+final class LibrarySharePresentation: NSObject, NSSharingServiceDelegate {
+    let menu = NSMenu()
+    private var files: LibraryShareFiles?
+    private let pasteboard: NSPasteboard
+    private var completion: (() -> Void)?
+    private var service: NSSharingService?
+    private var activeDelegate: LibrarySharePresentation?
+
+    init(files: LibraryShareFiles, services: [NSSharingService], pasteboard: NSPasteboard, completion: @escaping () -> Void) {
+        self.files = files
+        self.pasteboard = pasteboard
+        self.completion = completion
+        super.init()
+        let copy = menu.addItem(withTitle: L10n.t("menu.copy", "拷贝"), action: #selector(copyFiles), keyEquivalent: "")
+        copy.target = self
+        copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        if !services.isEmpty { menu.addItem(.separator()) }
+        for service in services {
+            let item = menu.addItem(withTitle: service.menuItemTitle, action: #selector(share(_:)), keyEquivalent: "")
+            item.target = self
+            item.image = service.image
+            item.representedObject = service
+        }
+    }
+
+    static func present(_ files: LibraryShareFiles, from anchor: NSView, completion: @escaping () -> Void) -> () -> Void {
+        // Copy in the standard picker is a built-in action outside its proposed sharing services.
+        let presentation = LibrarySharePresentation(files: files, services: NSSharingService.sharingServices(forItems: files.urls),
+                                                     pasteboard: .general, completion: completion)
+        // Install the caller's cancellation handler before AppKit enters menu tracking.
+        DispatchQueue.main.async { [weak anchor, weak presentation] in
+            guard let presentation, presentation.files != nil else { return }
+            if let anchor, anchor.window != nil {
+                presentation.menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: anchor.bounds.minY), in: anchor)
+            }
+            presentation.dismissIfUnchosen()
+        }
         return presentation.dismissIfUnchosen
     }
 
     func dismissIfUnchosen() {
-        guard completion != nil, service == nil else { return }
-        picker.close()
-        if service == nil { finish() }
+        guard files != nil, service == nil else { return }
+        menu.cancelTracking()
+        finish()
     }
 
-    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
-        self.service = service
-        if service == nil { finish() } else { activeDelegate = self }
+    @objc private func copyFiles() {
+        guard let files, service == nil else { return }
+        if !files.copy(to: pasteboard) { NSSound.beep() }
+        finish()
     }
 
-    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker,
-                              delegateFor sharingService: NSSharingService) -> NSSharingServiceDelegate? {
-        service = sharingService
+    @objc private func share(_ item: NSMenuItem) {
+        guard let files, service == nil, let chosen = item.representedObject as? NSSharingService else { return }
+        service = chosen
         activeDelegate = self
-        return self
+        chosen.delegate = self
+        chosen.perform(withItems: files.urls)
     }
 
     func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
-
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
-
-    deinit {
-        // The owner can disappear before AppKit ever shows the picker.
-        if let completion { DispatchQueue.main.async { completion() } }
-    }
 
     private func finish() {
         let done = completion
         completion = nil
-        done?()
+        files = nil
         service = nil
         activeDelegate = nil
+        done?()
     }
 }

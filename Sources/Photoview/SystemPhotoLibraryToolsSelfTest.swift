@@ -106,18 +106,9 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
     }
 
-    private final class ShareFixture {
-        let url: URL
-        private(set) var completions = 0
-        init(in directory: URL) throws {
-            url = directory.appendingPathComponent(UUID().uuidString + ".txt")
-            try Data("Synthetic share fixture".utf8).write(to: url)
-        }
-        var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
-        func finish() {
-            completions += 1
-            try? FileManager.default.removeItem(at: url)
-        }
+    private final class ShareServiceFixture: NSSharingService {
+        var received: [URL] = []
+        override func perform(withItems items: [Any]) { received = items as? [URL] ?? [] }
     }
 
     private static func clipboardActions(image: CGImage, check: @escaping (Bool, String) -> Void) {
@@ -397,60 +388,108 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
     }
 
+    static func runShareTest(in directory: URL) -> Int32 {
+        var checks = 0, failures: Int32 = 0
+        do {
+            try nativeShareLifecycle(in: directory) { passed, message in
+                checks += 1
+                if !passed { failures += 1; NSLog("SHARETEST FAIL %@", message) }
+            }
+        } catch { failures += 1; NSLog("SHARETEST FAIL %@", error.localizedDescription) }
+        NSLog("SHARETEST summary %d checks, %d failures", checks, failures)
+        return failures
+    }
+
     private static func nativeShareLifecycle(in directory: URL, check: (Bool, String) -> Void) throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 160), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        let anchor = NSButton(title: "Share fixture", target: nil, action: nil)
-        window.contentView = anchor
+        let board = NSPasteboard.withUniqueName(), manager = FileManager.default
+        defer { board.releaseGlobally() }
+        func fixture(count: Int = 1) throws -> LibraryShareFiles {
+            let stage = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+            let urls = (1...count).map { stage.appendingPathComponent("Test photo \($0).jpg") }
+            for url in urls { ExportSelfTest.makeSource(url) }
+            if count == 1 { return LibraryShareFiles(urls: urls, owner: PreparedLibraryFile(urls[0])) }
+            let batch = try LibraryBatchShareFiles()
+            defer { try? manager.removeItem(at: stage) }
+            return LibraryShareFiles(urls: try urls.map(batch.collect), owner: batch)
+        }
+        func exists(_ url: URL) -> Bool { manager.fileExists(atPath: url.path) }
+        // Drive one real menu tracking session with process-local key events only.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 140, height: 60),
+                              styleMask: .titled, backing: .buffered, defer: false)
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-
-        let cancelled = try ShareFixture(in: directory)
-        let dismiss = LibrarySharePresentation.present([cancelled.url], from: anchor, completion: cancelled.finish)
-        check(window.isVisible && cancelled.exists && cancelled.completions == 0,
-              "native picker keeps the file while awaiting a choice")
-        dismiss()
-        dismiss()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-        check(!cancelled.exists && cancelled.completions == 1, "closing the unchosen native picker cleans up exactly once")
-
-        var serviceInvocations = 0
-        let service = NSSharingService(title: "Local fixture", image: NSImage(size: NSSize(width: 16, height: 16)),
-                                       alternateImage: nil) { serviceInvocations += 1 }
-        for succeeds in [true, false] {
-            let export = try ShareFixture(in: directory)
-            let picker = NSSharingServicePicker(items: [export.url])
-            var owner: LibrarySharePresentation? = LibrarySharePresentation(picker: picker, completion: export.finish)
-            let currentDelegate = { [weak owner] in owner }
-            check(picker.delegate === owner, "native picker is connected to the presentation delegate")
-            if succeeds {
-                check(picker.delegate?.sharingServicePicker?(picker, delegateFor: service) === owner, "service requests its completion delegate")
-                owner?.dismissIfUnchosen()
-                check(export.exists && export.completions == 0, "delegate handoff protects the file before didChoose")
-            }
-            picker.delegate?.sharingServicePicker?(picker, didChoose: service)
-            owner?.dismissIfUnchosen()
-            owner = nil
-            check(currentDelegate() != nil && export.exists && export.completions == 0,
-                  "selected service retains its delegate and file after viewer dismissal")
-            autoreleasepool {
-                guard let callbacks = picker.delegate?.sharingServicePicker?(picker, delegateFor: service) else {
-                    check(false, "selected service has no completion delegate"); return
+        func selectFirstItem(_ menu: NSMenu) -> Bool {
+            let select = Timer(timeInterval: 0.2, repeats: false) { _ in
+                for (text, code) in [("\u{f701}", UInt16(125)), ("\r", UInt16(36))] {
+                    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                  context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) {
+                        NSApp.postEvent(key, atStart: false)
+                    }
                 }
-                let error = CocoaError(.userCancelled)
-                if succeeds {
-                    callbacks.sharingService?(service, didShareItems: [export.url])
-                } else {
-                    callbacks.sharingService?(service, didFailToShareItems: [export.url], error: error)
-                }
-                check(!export.exists && export.completions == 1, "service terminal callback releases its file")
-                callbacks.sharingService?(service, didShareItems: [export.url])
-                callbacks.sharingService?(service, didFailToShareItems: [export.url], error: error)
             }
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-            check(currentDelegate() == nil && export.completions == 1, "duplicate callbacks and deinit cannot repeat cleanup")
+            let timeout = Timer(timeInterval: 3, target: menu, selector: #selector(NSMenu.cancelTracking), userInfo: nil, repeats: false)
+            for timer in [select, timeout] { RunLoop.main.add(timer, forMode: .common) }
+            defer { select.invalidate(); timeout.invalidate() }
+            return menu.popUp(positioning: nil, at: .zero, in: window.contentView)
         }
-        check(serviceInvocations == 0, "no sharing service was performed")
+        var copied: [URL] = []
+        for count in [1, 2] {
+            var files: LibraryShareFiles? = try fixture(count: count)
+            let urls = files!.urls
+            var completions = 0
+            var presentation: LibrarySharePresentation? = LibrarySharePresentation(files: files!, services: [], pasteboard: board) { completions += 1 }
+            files = nil
+            if count == 1 { check(selectFirstItem(presentation!.menu), "select Copy in the presented sharing menu") }
+            else { presentation?.menu.performActionForItem(at: 0) }
+            presentation?.dismissIfUnchosen()
+            presentation = nil
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.2))
+            check(completions == 1, "Copy completes immediately and exactly once")
+            let types = board.pasteboardItems?.map(\.types) ?? []
+            check(types.count == count && types.allSatisfy { $0.contains(.fileURL) && !$0.contains(.URL) }, "one file URL per photo")
+            let read = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            check(read.map(\.standardizedFileURL) == urls.map(\.standardizedFileURL), "file-only reader sees names and selection order")
+            for url in read {
+                let output = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg")
+                try manager.copyItem(at: url, to: output)
+                check(ExportSelfTest.size(output).0 > 0, "consumer copies a decodable JPEG after closing the menu")
+            }
+            copied += urls
+        }
+        board.clearContents()
+        board.setString("replacement", forType: .string)
+        let change = board.changeCount, deadline = Date(timeIntervalSinceNow: 4)
+        while copied.contains(where: exists), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        check(copied.allSatisfy { !exists($0) }, "replacing the clipboard releases all staged files")
+
+        var cancelled: LibraryShareFiles? = try fixture()
+        let cancelledURL = cancelled!.urls[0]
+        var cancellations = 0
+        let unchosen = LibrarySharePresentation(files: cancelled!, services: [], pasteboard: board) { cancellations += 1 }
+        cancelled = nil
+        unchosen.dismissIfUnchosen(); unchosen.dismissIfUnchosen()
+        unchosen.menu.performActionForItem(at: 0)
+        check(cancellations == 1 && !exists(cancelledURL) && board.changeCount == change,
+              "dismissal cleans up once and prevents a retained menu from copying")
+        for succeeds in [true, false] {
+            let service = ShareServiceFixture(title: "Fixture", image: NSImage(size: .zero), alternateImage: nil) {}
+            var files: LibraryShareFiles? = try fixture()
+            let urls = files!.urls
+            var completions = 0
+            var presentation: LibrarySharePresentation? = LibrarySharePresentation(files: files!, services: [service], pasteboard: board) { completions += 1 }
+            files = nil
+            presentation?.menu.performActionForItem(at: 2)
+            presentation?.dismissIfUnchosen()
+            presentation = nil
+            check(service.received == urls && urls.allSatisfy(exists) && completions == 0, "selected service owns its files after menu dismissal")
+            guard let callbacks = service.delegate else { check(false, "service lost its delegate"); continue }
+            if succeeds { callbacks.sharingService?(service, didShareItems: urls) }
+            else { callbacks.sharingService?(service, didFailToShareItems: urls, error: CocoaError(.userCancelled)) }
+            callbacks.sharingService?(service, didShareItems: urls)
+            check(completions == 1 && !exists(urls[0]) && board.changeCount == change, "terminal callback cleans up once and preserves pasteboard")
+        }
     }
 
     static func run() -> Int32 {
@@ -838,7 +877,11 @@ enum SystemPhotoLibraryToolsSelfTest {
 
         var presentations: [URL] = []
         var finishPresentation: (() -> Void)?
-        viewer.presentShare = { url, _, finish in presentations.append(contentsOf: url); finishPresentation = finish; return {} }
+        viewer.presentShare = { files, _, finish in
+            presentations.append(contentsOf: files.urls)
+            finishPresentation = { withExtendedLifetime(files) { finish() } }
+            return {}
+        }
         let manager = FileManager.default
         let scratch = manager.temporaryDirectory.appendingPathComponent("epicz-toolstest-" + UUID().uuidString, isDirectory: true)
         defer { try? manager.removeItem(at: scratch) }
@@ -888,7 +931,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             share.finish(.success(currentURL))
             check(presentations == [currentURL] && manager.fileExists(atPath: currentURL.path),
                   "a duplicate completion cannot remove the export while the service still owns it")
-            finishPresentation?()
+            finishPresentation?(); finishPresentation = nil
             check(!manager.fileExists(atPath: currentURL.deletingLastPathComponent().path),
                   "picker completion removes the exported file and its private directory")
             func wait(_ condition: () -> Bool) -> Bool {
