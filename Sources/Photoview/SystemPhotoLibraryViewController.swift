@@ -107,6 +107,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let member: LibraryResourcePair.Member?
     }
     private var searchRemembered: SearchRestore?
+    private var pendingSearchExit: Bool?
     private var searchScopeGeneration: UInt = 0
     private struct SearchViewport {
         let item: LibraryImageItem
@@ -357,9 +358,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
         let paused = status.awaitingAction
+        let viewport = canvas.viewState
         draft.onFinish = { [weak self] in
             guard let self else { return }
             self.dismissEdit()
+            if self.searchController.isMounted {
+                self.pendingSearchViewport = SearchViewport(item: selected, state: viewport, member: nil, paused: paused)
+            }
             self.refreshScope(restoring: (selected.id, paused))
         }
         cancelImage()
@@ -678,7 +683,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
-        if pause == nil && searchController.isMounted {
+        if searchController.isMounted {
+            if let pause, let selected, selected.id == pause.id {
+                restoreSelection = (selected, index, pause.status)
+            }
             if scopeLoadPending { pendingScopeReload = true }
             else { revalidateSnapshot() }
             return
@@ -1027,7 +1035,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stopLivePhoto()
         stopVideo()
         let original = preservingSearch ? nil : searchRemembered
-        if !preservingSearch { searchRemembered = nil }
+        if !preservingSearch {
+            searchRemembered = nil
+            pendingSearchExit = nil
+        }
         let previous = original.flatMap { saved in saved.selected.map { ($0, saved.index, saved.paused) } }
             ?? selected.map { ($0, index, preview.member == nil ? status.awaitingAction : pausedRenditions[nil]) } ?? restoreSelection
         if rememberSelection, selected != nil { pausedRenditions[preview.member] = status.awaitingAction }
@@ -1117,17 +1128,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.populateMenu(available)
             self.baseAssets = snapshot
             let visible = self.visible(from: snapshot)
+            let searchSnapshot: LibraryAssets?
             if preservingSearch {
                 self.searchScopeGeneration &+= 1
                 let results = self.searchController.refreshScope(visible, scopeID: self.albumID ?? "",
                                                                 generation: self.searchScopeGeneration)
-                let searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
-                if searchSnapshot != nil { self.rememberSearchScope(visible) }
-                self.searchRemembered?.assets = visible
-                self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: true)
+                searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
             } else {
-                self.integrate(visible, refreshed: true)
+                searchSnapshot = nil
             }
+            if searchSnapshot != nil { self.rememberSearchScope(visible) }
+            self.searchRemembered?.assets = visible
+            if let keepingCurrentPhoto = self.pendingSearchExit {
+                self.pendingSearchExit = nil
+                self.restoreSearchScope(keepingCurrentPhoto: keepingCurrentPhoto, beforeIntegration: true)
+            }
+            self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
             if pendingScopeReload {
                 pendingScopeReload = false
                 self.reload(preservingSearch: preservingSearch)
@@ -1450,10 +1466,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if resumeStill { requestImage(network: false, localOnly: true) }
     }
 
-    private func restoreSearchScope(keepingCurrentPhoto: Bool = false) {
-        guard let remembered = searchRemembered else { return }
+    private func restoreSearchScope(keepingCurrentPhoto: Bool = false, beforeIntegration: Bool = false) {
+        guard !stopped, source.permission == .allowed, let remembered = searchRemembered else { return }
+        if scopeLoadPending {
+            pendingSearchExit = keepingCurrentPhoto
+            return
+        }
         searchRemembered = nil
-        guard !stopped, source.permission == .allowed else { return }
         closeReview()
         let base = remembered.assets
         let currentIndex = keepingCurrentPhoto ? selected.flatMap { base.index(of: $0.id) } : nil
@@ -1461,12 +1480,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         selection.reconcile(in: base)
         assets = base
         filmstripMenuTarget = nil
-        if !scopeLoadPending { thumbnails.replace(with: base) }
+        if !beforeIntegration { thumbnails.replace(with: base) }
         let target = currentIndex ?? remembered.selected.flatMap { base.index(of: $0.id) }
             ?? min(remembered.index, base.count - 1)
-        if scopeLoadPending, target >= 0 {
-            let intended = currentIndex == nil ? remembered.selected ?? base.item(at: target) : base.item(at: target)
-            restoreSelection = (intended, target, currentIndex == nil ? remembered.paused : status.awaitingAction)
+        if beforeIntegration, target >= 0 {
+            restoreSelection = (base.item(at: target), target, currentIndex == nil ? remembered.paused : status.awaitingAction)
         }
         // Reuse the current rendition when possible. Otherwise apply the saved view
         // state when the original asset's first frame returns.
@@ -1478,7 +1496,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 restoreSelection = (item, target, remembered.paused)
             }
         }
-        if target >= 0, !scopeLoadPending {
+        if target >= 0, !beforeIntegration {
             if selection.members.isEmpty { _ = selection.pick(target, modifiers: [], displayed: target, in: base) }
             display(target, in: base, localOnly: true)
         }

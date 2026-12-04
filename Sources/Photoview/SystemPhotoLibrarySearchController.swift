@@ -239,6 +239,7 @@ final class LibrarySearchController {
 
     func cancel() {
         guard progress != nil else { return }
+        if let currentQuery { bar.restoreQuery(currentQuery.text, mode: currentQuery.mode) }
         deferredQuery = nil
         engine.cancel()
         let counts = progress

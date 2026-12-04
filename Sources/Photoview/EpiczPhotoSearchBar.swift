@@ -47,6 +47,17 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     var hasEnteredQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    func restoreQuery(_ text: String, mode: EpiczPhotoSearch.Mode) {
+        if let editor = fieldEditor {
+            editor.inputContext?.discardMarkedText()
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+        }
+        searchField.stringValue = text
+        if let index = modes.firstIndex(of: mode) { modeControl.selectedSegment = index }
+        hadQuery = !text.isEmpty
+    }
+
     func configureForLibrary(onExit: @escaping () -> Void, onEscape: @escaping () -> Void) {
         onLibraryEscape = onEscape
         onLibraryExit = onExit

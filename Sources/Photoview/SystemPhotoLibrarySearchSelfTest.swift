@@ -254,14 +254,29 @@ enum SystemPhotoLibrarySearchSelfTest {
         let reanalysis = source.requests.dropFirst(analysisStart).filter { $0.size.width == 1024 }
         check(reanalysis.map(\.asset) == ["0"], "a refreshed batch analyzes only the changed version")
         let stop = actionButton("photoSearch.stop", in: root)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        viewer.searchController.submit(query: "different query", mode: .content)
         stop?.performClick(nil)
         check(stop != nil && viewer.searchController.status == .stopped(matches: 2) && viewer.debugVisibleIDs == ["3", "5"],
-              "Stop Search leaves the matches already found in the filmstrip")
+              "Stop Search during revalidation leaves the matches already found")
+        check(find(NSSearchField.self, in: root)?.stringValue == "IMG_0003"
+              && find(NSSegmentedControl.self, in: root)?.selectedSegment == 2,
+              "Stop restores the query and mode that produced the partial results")
         finishRenditions()
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 5, editedID: "0"))
         check(viewer.searchController.status == .stopped(matches: 1) && viewer.debugVisibleIDs == ["3"],
               "refreshing a stopped search removes inaccessible matches without starting another scan")
+
+        viewer.searchController.reset()
+        viewer.goFirst(nil)
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.searchController.status == .finished(matches: 1) }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        actionButton("photoSearch.exit", in: root)?.performClick(nil)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 3, editedID: "0"))
+        check(!viewer.searchIsMounted && viewer.debugVisibleIDs == ["0", "1", "2"] && viewer.displayedAsset?.id == "0",
+              "exiting during refresh restores the original photo when the current result disappeared")
+        viewer.showLibraryPhotoSearch(nil)
         source.permission = .denied
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         check(!viewer.searchIsMounted && viewer.debugVisibleIDs.isEmpty, "revoked access clears the active search")
