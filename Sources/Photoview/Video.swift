@@ -76,6 +76,8 @@ final class VideoBar: NSVisualEffectView {
     var onToggle: (() -> Void)?
     var onSeek: ((Double) -> Void)?
     var onMute: (() -> Void)?
+    var onVolume: ((Float) -> Void)?
+    private let volumeSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
 
     private let playButton = NSButton()
     private let slider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
@@ -104,6 +106,19 @@ final class VideoBar: NSVisualEffectView {
         muteButton.action = #selector(mutePressed)
         playButton.toolTip = L10n.t("video.playTip", "播放 / 暂停（回车）")
         muteButton.toolTip = L10n.t("video.muteTip", "静音")
+        playButton.identifier = NSUserInterfaceItemIdentifier("video.play")
+        playButton.setAccessibilityLabel(playButton.toolTip)
+        muteButton.setAccessibilityLabel(muteButton.toolTip)
+        slider.identifier = NSUserInterfaceItemIdentifier("video.position")
+        slider.setAccessibilityLabel(L10n.t("video.position", "播放位置"))
+        volumeSlider.identifier = NSUserInterfaceItemIdentifier("video.volume")
+        volumeSlider.toolTip = L10n.t("video.volume", "音量")
+        volumeSlider.setAccessibilityLabel(volumeSlider.toolTip)
+        volumeSlider.controlSize = .small
+        volumeSlider.isContinuous = true
+        volumeSlider.refusesFirstResponder = true
+        volumeSlider.target = self
+        volumeSlider.action = #selector(volumeMoved)
         slider.target = self
         slider.action = #selector(sliderMoved)
         slider.isContinuous = true
@@ -112,7 +127,7 @@ final class VideoBar: NSVisualEffectView {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         timeLabel.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [playButton, slider, timeLabel, muteButton])
+        let stack = NSStackView(views: [playButton, slider, timeLabel, muteButton, volumeSlider])
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -126,6 +141,7 @@ final class VideoBar: NSVisualEffectView {
             widthAnchor.constraint(equalToConstant: 420),
             playButton.widthAnchor.constraint(equalToConstant: 22),
             muteButton.widthAnchor.constraint(equalToConstant: 22),
+            volumeSlider.widthAnchor.constraint(equalToConstant: 64),
         ])
         update(time: 0, duration: 0, playing: false, muted: false)
     }
@@ -136,7 +152,13 @@ final class VideoBar: NSVisualEffectView {
 
     private var shownIcons: (Bool, Bool)?
 
-    func update(time: Double, duration: Double, playing: Bool, muted: Bool) {
+    func setPlaybackAvailable(_ enabled: Bool, canSeek: Bool) {
+        playButton.isEnabled = enabled
+        slider.isEnabled = canSeek
+    }
+
+    func update(time: Double, duration: Double, playing: Bool, muted: Bool, volume: Float = 1) {
+        volumeSlider.floatValue = muted ? 0 : volume
         if shownIcons.map({ $0 != (playing, muted) }) ?? true {
             shownIcons = (playing, muted)
             playButton.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: nil)
@@ -149,6 +171,7 @@ final class VideoBar: NSVisualEffectView {
 
     @objc private func togglePressed() { onToggle?() }
     @objc private func mutePressed() { onMute?() }
+    @objc private func volumeMoved() { onVolume?(volumeSlider.floatValue) }
 
     @objc private func sliderMoved() {
         let type = NSApp.currentEvent?.type
@@ -188,6 +211,14 @@ final class VideoPlayback {
         bar.onToggle = { [weak self] in self?.toggle() }
         bar.onSeek = { [weak self] f in self?.seek(fraction: f) }
         bar.onMute = { [weak self] in self?.toggleMute() }
+        bar.onVolume = { [weak self] volume in
+            guard let self, let player else { return }
+            Self.muted = false
+            player.isMuted = false
+            player.volume = volume
+            lastBarState = nil
+            refresh()
+        }
     }
 
     /// 有视频正在播放（任何一个看图窗口）：后台的缩略图预热据此先停一停，不和视频抢盘、抢解码器。哪个线程都能读
@@ -346,7 +377,7 @@ final class VideoPlayback {
         let state = (Int(time.rounded(.down)), Int(dur), dur > 0 ? Int(time / dur * 1000) : 0, isPlaying, p.isMuted)
         if let last = lastBarState, last == state { return }
         lastBarState = state
-        bar.update(time: time, duration: dur, playing: isPlaying, muted: p.isMuted)
+        bar.update(time: time, duration: dur, playing: isPlaying, muted: p.isMuted, volume: p.volume)
     }
 
     /// 测试用：当前播放位置（秒）

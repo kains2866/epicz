@@ -825,6 +825,8 @@ Esc  先关掉右上角的照片信息
 "trashbrowse.originalMissing" = "不知道这几张原来在哪，用「放回到…」挑个文件夹";
 "trashbrowse.choose" = "放回到哪个文件夹";
 "trashbrowse.failed" = "%d 张没能放回";
+"video.position" = "播放位置";
+"video.volume" = "音量";
 "video.playTip" = "播放 / 暂停（回车）";
 "video.muteTip" = "静音";
 "video.unplayable" = "这台 Mac 播放不了这个视频，可以在访达里用别的软件打开";

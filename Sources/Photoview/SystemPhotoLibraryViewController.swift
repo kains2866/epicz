@@ -248,7 +248,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         notice.addArrangedSubview(message)
         notice.addArrangedSubview(button)
         albums.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, notice] as [NSView] {
+        video.bar.onToggle = { [weak self] in self?.toggleVideoPlayback(nil) }
+        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, video.bar, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
@@ -270,6 +271,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            video.bar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            video.bar.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
             inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
             inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
             strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -2121,8 +2124,7 @@ extension SystemPhotoLibraryViewController {
         tools.slideshow.setAccessibilityLabel(slideTitle)
         tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         editButton.isEnabled = canEditSavedStill
-        tools.playVideo.isHidden = selected?.isVideo != true || !video.isSupported
-        tools.playVideo.isEnabled = videoAvailable
+        video.showTransport(duration: mediaScopeReady ? displayedAsset?.videoDuration : nil)
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
         tools.pickFilter.state = filter.isActive ? .on : .off

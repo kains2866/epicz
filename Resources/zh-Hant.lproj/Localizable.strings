@@ -813,6 +813,8 @@ Return  重新命名目前圖片
 "trashbrowse.originalMissing" = "不知道這幾張原本在哪裡，用「放回到…」挑一個資料夾";
 "trashbrowse.choose" = "放回到哪個資料夾";
 "trashbrowse.failed" = "%d 張沒能放回";
+"video.position" = "播放位置";
+"video.volume" = "音量";
 "video.playTip" = "播放 / 暫停（Return 鍵）";
 "video.muteTip" = "靜音";
 "video.unplayable" = "這台 Mac 無法播放這段影片，可以在 Finder 裡用其他 App 開啟";

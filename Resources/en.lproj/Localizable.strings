@@ -820,6 +820,8 @@ Drop a folder or image to open";
 "trashbrowse.originalMissing" = "Flipic does not know where these came from; use “Move Back to…” to pick a folder.";
 "trashbrowse.choose" = "Choose a folder to move them back into";
 "trashbrowse.failed" = "%d could not be moved back";
+"video.position" = "Playback position";
+"video.volume" = "Volume";
 "video.playTip" = "Play / Pause (Return)";
 "video.muteTip" = "Mute";
 "video.unplayable" = "This Mac can’t play this video. You can open it in another app from Finder.";

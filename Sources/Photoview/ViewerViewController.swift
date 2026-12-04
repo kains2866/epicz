@@ -186,8 +186,6 @@ final class ViewerViewController: NSViewController {
     }()
     /// 翻到视频时的播放器和底部控制条
     private(set) lazy var video = VideoPlayback(imageView: imageView)
-    /// 翻到视频时自动收起了缩略图栏
-    private var filmstripHiddenForVideo = false
     var currentIsVideo: Bool { folder.current.map { Video.isVideo($0.url) } ?? false }
     /// 看到有文件不见了，过一会儿再对一次才从列表拿掉
     private var pendingRemovalCheck: DispatchWorkItem?
@@ -1848,17 +1846,6 @@ final class ViewerViewController: NSViewController {
     private func videoActiveChanged() {
         // 开始播放：还没解完的前后预取先撤掉，别和视频抢盘（翻页时会重新排）
         if video.isPlaying { prefetchQueue.cancelAllOperations() }
-        // 播放时画面占满：缩略图栏收起；暂停、播完或回到照片时放回来
-        if video.isActive, video.isPlaying, !filmstrip.isHidden {
-            filmstripHiddenForVideo = true
-            filmstrip.isHidden = true
-            filmstripHeight.constant = 0
-        } else if !(video.isActive && video.isPlaying), filmstripHiddenForVideo {
-            filmstripHiddenForVideo = false
-            filmstrip.isHidden = false
-            filmstripHeight.constant = FilmstripView.stripHeight
-            filmstrip.scrollTo(index: folder.index)
-        }
         let showTools = bottomShown && Self.showToolbar
         toolbarView.isHidden = video.isActive || !showTools
         toolbarView.alphaValue = toolbarView.isHidden ? 0 : 1
@@ -2853,8 +2840,6 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc func toggleFilmstrip(_ sender: Any?) {
-        // 看视频时自己按了 T：以用户为准，离开视频时不再自动放回来
-        filmstripHiddenForVideo = false
         let show = filmstrip.isHidden
         filmstrip.isHidden = !show
         filmstripHeight.constant = show ? FilmstripView.stripHeight : 0

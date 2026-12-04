@@ -808,6 +808,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "trashbrowse.originalMissing" = "Flipic weiß nicht, woher diese Fotos kommen; wählen Sie mit „In einen anderen Ordner zurücklegen …“ einen Ordner.";
 "trashbrowse.choose" = "Ordner zum Zurücklegen auswählen";
 "trashbrowse.failed" = "%d konnten nicht zurückgelegt werden";
+"video.position" = "Wiedergabeposition";
+"video.volume" = "Lautstärke";
 "video.playTip" = "Wiedergabe / Pause (Return)";
 "video.muteTip" = "Ton aus";
 "video.unplayable" = "Dieser Mac kann dieses Video nicht abspielen. Du kannst es im Finder mit einer anderen App öffnen.";

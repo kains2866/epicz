@@ -13,6 +13,7 @@ enum SystemPhotoLibraryVideoSelfTest {
             let progress: (Double) -> Void
             let finish: (LibraryVideoResult) -> Void
         }
+        override func authorize(_ completion: @escaping (LibraryPermission) -> Void) { completion(permission) }
         var videoRequests: [VideoRequest] = []
         var immediateVideoResult: LibraryVideoResult?
 
@@ -61,6 +62,133 @@ enum SystemPhotoLibraryVideoSelfTest {
             check(false, "a dedicated, decodable independent-video.mp4 fixture is required")
             return failures
         }
+        let transportHost = ViewerWindowController()
+        transportHost.showWindow(nil)
+        do {
+            guard let transportWindow = transportHost.window else { return 1 }
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(transportWindow) {
+                let dir = fixtures.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+                let first = dir.appendingPathComponent("a.mp4"), second = dir.appendingPathComponent("b.mp4")
+                try FileManager.default.copyItem(at: file, to: first)
+                try FileManager.default.copyItem(at: file, to: second)
+                transportHost.open(first)
+                guard let folder = transportHost.contentViewController as? ViewerViewController,
+                      wait({ folder.video.isActive }), let player = folder.video.debugPlayer else {
+                    check(false, "opening the folder fixture attaches its player"); return
+                }
+                @MainActor func frame(_ view: NSView) -> NSRect {
+                    view.window?.contentView?.layoutSubtreeIfNeeded()
+                    return view.convert(view.bounds, to: nil)
+                }
+                @MainActor func clickable(_ control: NSControl) -> Bool {
+                    guard let root = control.window?.contentView, !control.isHiddenOrHasHiddenAncestor, control.isEnabled else { return false }
+                    let rect = control.convert(control.bounds, to: root)
+                    let point = root.convert(NSPoint(x: rect.midX, y: rect.midY), to: root.superview)
+                    return root.hitTest(point)?.isDescendant(of: control) == true
+                }
+                @MainActor func clickThumbnail(_ strip: FilmstripView, at index: Int) -> Bool {
+                    let list = strip.collectionView
+                    guard let cell = list.item(at: IndexPath(item: index, section: 0))?.view,
+                          let root = transportWindow.contentView else { return false }
+                    let point = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
+                    guard root.hitTest(root.superview?.convert(point, from: nil) ?? point)?.isDescendant(of: list) == true else { return false }
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                            windowNumber: transportWindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { return false }
+                        if type == .leftMouseDown { list.mouseDown(with: event) } else { list.mouseUp(with: event) }
+                    }
+                    return true
+                }
+                @MainActor func clickPlay(_ bar: VideoBar) -> Bool {
+                    guard let button = find(NSButton.self, in: bar, where: { $0.toolTip == L10n.t("video.playTip", "播放 / 暂停（回车）") }),
+                          clickable(button) else { return false }
+                    return button.sendAction(button.action, to: button.target)
+                }
+                for hidden in [false, true] {
+                    if folder.filmstrip.isHidden != hidden { folder.toggleFilmstrip(nil) }
+                    folder.setControlsVisible(true)
+                    folder.cancelControlsHide()
+                    let stripFrame = frame(folder.filmstrip), barFrame = frame(folder.video.bar)
+                    @MainActor func stable() -> Bool {
+                        folder.filmstrip.isHidden == hidden && frame(folder.filmstrip) == stripFrame && frame(folder.video.bar) == barFrame
+                    }
+                    check(clickPlay(folder.video.bar) && wait { player.rate > 0 && player.currentTime().seconds > 0.1 }, "folder Play advances the real AV clock")
+                    check(stable(), "folder playback preserves strip visibility and strip/transport frames (hidden=\(hidden))")
+                    check(clickPlay(folder.video.bar) && player.rate == 0 && stable(), "folder Pause retains the selected geometry")
+                    player.seek(to: CMTime(seconds: 7.7, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    check(clickPlay(folder.video.bar) && wait { player.rate == 0 && player.currentTime().seconds > 7.5 } && stable(), "folder end retains the selected geometry")
+                }
+                folder.toggleFilmstrip(nil)
+                _ = clickPlay(folder.video.bar)
+                folder.view.layoutSubtreeIfNeeded()
+                check(clickThumbnail(folder.filmstrip, at: 1), "folder thumbnail receives the click")
+                check(wait { folder.video.url == second && folder.video.isActive } && !folder.filmstrip.isHidden, "folder strip selects another clip during playback")
+
+                let provider = VideoLibrary()
+                transportHost.makeSystemLibrarySource = { provider }
+                transportHost.openSystemPhotoLibrary(nil)
+                guard let library = transportHost.contentViewController as? SystemPhotoLibraryViewController else { check(false, "Photos source opens"); return }
+                let clip = LibraryImageItem(id: "transport", pixelSize: CGSize(width: 320, height: 180), modificationDate: nil, media: .video(duration: 8))
+                let still = LibraryImageItem(id: "next", pixelSize: clip.pixelSize, modificationDate: nil)
+                provider.loads.last?.finish([], Assets(items: [clip, still]))
+                provider.mainRequest?.finish(.image(poster, final: true))
+                guard let bar = find(VideoBar.self, in: library.view) else { check(false, "Photos poster has a persistent video transport"); return }
+                guard let scrub = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.position" }),
+                      let volume = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.volume" }) else { check(false, "transport has position and volume sliders"); return }
+                @MainActor func snapshot(_ name: String) throws {
+                    guard CommandLine.arguments.contains("--capture-transport") else { return }
+                    transportWindow.displayIfNeeded()
+                    CATransaction.flush()
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+                    guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(transportWindow.windowNumber), [.bestResolution, .boundsIgnoreFraming]),
+                          let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { check(false, "window capture failed"); return }
+                    try png.write(to: fixtures.appendingPathComponent("transport-\(name).png"))
+                }
+                for hidden in [false, true] {
+                    transportWindow.appearance = NSAppearance(named: hidden ? .aqua : .darkAqua)
+                    transportWindow.setContentSize(hidden ? NSSize(width: 640, height: 420) : NSSize(width: 960, height: 640))
+                    if library.strip.isHidden != hidden { library.toggleFilmstrip(nil) }
+                    library.view.layoutSubtreeIfNeeded()
+                    for thumb in provider.requests where thumb.size.width == FilmstripView.thumbPixel { thumb.finish(.image(poster, final: true)) }
+                    let barFrame = frame(bar), stripFrame = frame(library.strip)
+                    @MainActor func stable() -> Bool { !bar.isHidden && frame(bar) == barFrame && library.strip.isHidden == hidden && frame(library.strip) == stripFrame }
+                    if !hidden {
+                        try snapshot("poster")
+                        scrub.doubleValue = 0.5
+                        check(scrub.sendAction(scrub.action, to: scrub.target) && provider.videoRequests.isEmpty &&
+                              find(NSTextField.self, in: bar, where: { $0.stringValue == "0:04 / 0:08" }) != nil,
+                              "poster scrubbing sets the starting time without fetching video")
+                    }
+                    check(clickPlay(bar), "Photos Play is reachable from the poster or finished frame")
+                    if find(AVPlayerView.self, in: library.view) == nil {
+                        guard let request = provider.videoRequests.last, !request.network else { check(false, "poster Play requests local video"); return }
+                        request.finish(.item(AVPlayerItem(url: file)))
+                    }
+                    guard let playing = find(AVPlayerView.self, in: library.view)?.player else { check(false, "Photos player attaches"); return }
+                    let start = hidden ? 0.0 : 4.0
+                    check(wait { playing.timeControlStatus == .playing && (start + 0.15 ..< start + 2).contains(playing.currentTime().seconds) } && stable(), "Photos AV clock advances from the selected position with unchanged geometry")
+                    if !hidden { try snapshot("playing") }
+                    check(clickPlay(bar) && playing.rate == 0 && stable(), "Photos pause stays clickable and preserves geometry")
+                    volume.doubleValue = 0.35
+                    check(clickable(volume) && volume.sendAction(volume.action, to: volume.target) && abs(playing.volume - 0.35) < 0.001, "Photos volume reaches AVPlayer")
+                    scrub.doubleValue = 0.96
+                    check(clickable(scrub) && scrub.sendAction(scrub.action, to: scrub.target) && wait { playing.currentTime().seconds > 7.5 }, "Photos scrubber seeks the paused AVPlayer")
+                    check(clickPlay(bar) && wait { playing.rate == 0 && playing.currentTime().seconds >= 7.99 } && stable(), "Photos end keeps its transport clickable and stationary")
+                    let playIcon = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+                    check(wait {
+                        find(NSButton.self, in: bar) { $0.identifier?.rawValue == "video.play" }?.image?.tiffRepresentation == playIcon?.tiffRepresentation &&
+                        find(NSTextField.self, in: bar) { $0.stringValue == "0:08 / 0:08" } != nil
+                    }, "the finished transport displays Play and the final timestamp")
+                }
+                library.toggleFilmstrip(nil)
+                check(clickPlay(bar), "the finished clip can replay from the transport")
+                library.view.layoutSubtreeIfNeeded()
+                check(clickThumbnail(library.strip, at: 1), "Photos thumbnail receives the click")
+                check(library.displayedAsset == still && find(VideoBar.self, in: library.view) == nil && find(AVPlayerView.self, in: library.view) == nil, "Photos strip navigation releases the player and video controls")
+            }
+        } catch { check(false, "transport window fixture failed: \(error)") }
+        transportHost.close()
         let source = VideoLibrary()
         let suite = "epicz.library.media-test.\(UUID())"
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
@@ -170,7 +298,7 @@ enum SystemPhotoLibraryVideoSelfTest {
         source.staleAssetIDs.removeAll()
         check(source.requests.filter { $0.asset == clip.id }.allSatisfy { !$0.network }, "neither a poster nor a filmstrip starts a video download")
         check(canvas.menu?.items.count == 1 && canvas.menu?.items.first.map { LibraryContextTarget.command(playAction, in: $0) } == true, "video context offers only playback")
-        check(playCommand != nil && button("photoLibrary.playVideo") != nil, "video exposes matching menu and toolbar playback actions")
+        check(playCommand != nil && button("video.play") != nil, "video exposes matching menu and transport playback actions")
         guard let playCommand else { return failures }
 
         do {
@@ -238,8 +366,14 @@ enum SystemPhotoLibraryVideoSelfTest {
                 cloud.progress(0.42)
                 check(cloud.network && cloud.token != local.token && shows(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 42)),
                       "user-initiated download reports progress for the selected video")
-                check(click(cancel) && source.cancelled.contains(cloud.token), "Cancel releases video preparation")
-                cloud.finish(.item(AVPlayerItem(url: file)))
+                cloud.finish(.failure)
+                check(click(L10n.t("photoLibrary.retry", "重试")), "a failed cloud download can retry")
+                guard let retry = source.videoRequests.last else { return }
+                check(retry.network && retry.token != cloud.token, "Retry keeps the explicit cloud intent")
+                cloud.progress(0.99)
+                check(shows(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 0)), "late progress from the failed request cannot replace retry progress")
+                check(click(cancel) && source.cancelled.contains(retry.token), "Cancel releases video preparation")
+                retry.finish(.item(AVPlayerItem(url: file)))
                 check(player() == nil, "an item delivered after cancellation cannot play")
 
                 let count = source.videoRequests.count
@@ -272,9 +406,9 @@ enum SystemPhotoLibraryVideoSelfTest {
                 press(53, "\u{1B}")
                 check(player() == nil && playing?.currentItem == nil && playing?.rate == 0, "Escape detaches the player and releases its item")
                 source.immediateVideoResult = .item(AVPlayerItem(url: fixtures.appendingPathComponent("absent.mp4")))
-                if let toolbar = button("photoLibrary.playVideo") {
-                    check(toolbar.sendAction(toolbar.action, to: toolbar.target), "toolbar dispatches the same playback command")
-                } else { check(false, "the video toolbar button is unavailable") }
+                if let transport = button("video.play") {
+                    check(transport.sendAction(transport.action, to: transport.target), "transport dispatches the same playback command")
+                } else { check(false, "the video transport button is unavailable") }
                 check(wait { player() == nil && shows(L10n.t("photoLibrary.videoFailure", "无法播放此视频。")) },
                       "a synchronously returned item that fails to decode releases the player and displays Retry")
                 press(53, "\u{1B}")

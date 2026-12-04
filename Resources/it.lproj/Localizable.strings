@@ -808,6 +808,8 @@ Trascina una cartella o un'immagine per aprire";
 "trashbrowse.originalMissing" = "Flipic non sa da dove arrivano; usa «Riporta in…» per scegliere una cartella.";
 "trashbrowse.choose" = "Scegli una cartella in cui rimetterle";
 "trashbrowse.failed" = "%d foto non rimesse a posto";
+"video.position" = "Posizione di riproduzione";
+"video.volume" = "Volume";
 "video.playTip" = "Riproduci / Pausa (Invio)";
 "video.muteTip" = "Silenzia";
 "video.unplayable" = "Questo Mac non può riprodurre questo video. Puoi aprirlo con un’altra app dal Finder.";
