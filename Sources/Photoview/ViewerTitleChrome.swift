@@ -95,7 +95,7 @@ final class ViewerCornerBar: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .active
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 13
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .horizontal
@@ -144,7 +144,8 @@ final class ViewerCornerBar: NSVisualEffectView {
                 searchSlot.addSubview(content)
                 let width = content.widthAnchor.constraint(equalToConstant: nextWidth)
                 contentWidth = width
-                NSLayoutConstraint.activate([width, content.trailingAnchor.constraint(equalTo: searchSlot.trailingAnchor),
+                // Reveal the field and magnifier first while the row keeps its final layout width.
+                NSLayoutConstraint.activate([width, content.leadingAnchor.constraint(equalTo: searchSlot.leadingAnchor),
                                              content.centerYAnchor.constraint(equalTo: searchSlot.centerYAnchor)])
             }
             searchItem.isHidden = content != nil

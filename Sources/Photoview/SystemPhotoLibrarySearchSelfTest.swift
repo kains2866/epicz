@@ -315,26 +315,47 @@ enum SystemPhotoLibrarySearchSelfTest {
         var widths: [CGFloat] = []
         var collisions = false
         var moved = false
+        var fieldInsets: [CGFloat] = []
+        var fieldFollowsEdge = true
+        var editorKeptFocus = true
+        var buttonsKeptHits = true
         func sampleTransition() {
             let end = Date(timeIntervalSinceNow: 0.28)
             repeat {
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.008))
                 root.layoutSubtreeIfNeeded()
                 let surface = rect(viewer.tools.corner)
                 widths.append(surface.width)
+                if viewer.searchIsMounted {
+                    let rtl = root.userInterfaceLayoutDirection == .rightToLeft
+                    let fieldRect = rect(field)
+                    fieldInsets.append(rtl ? surface.maxX - fieldRect.maxX : fieldRect.minX - surface.minX)
+                    let x = rtl ? surface.maxX - 20 : surface.minX + 20
+                    let point = field.convert(NSPoint(x: x, y: surface.midY), from: nil)
+                    fieldFollowsEdge = fieldFollowsEdge && field.visibleRect.contains(point)
+                    editorKeptFocus = editorKeptFocus && field.currentEditor() != nil && field.currentEditor() === window.firstResponder
+                }
                 collisions = collisions || [viewer.filenameHUD, viewer.position, viewer.albums].contains { surface.intersects(rect($0)) }
                 moved = moved || fixed != trailingControls.map(rect)
+                buttonsKeptHits = buttonsKeptHits && trailingControls.allSatisfy { button in
+                    let frame = rect(button)
+                    let hit = root.superview?.hitTest(NSPoint(x: frame.midX, y: frame.midY))
+                    return hit === button || hit?.isDescendant(of: button) == true
+                }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.008))
             } while Date() < end
         }
-        viewer.tools.search.performClick(nil)
+        let search = viewer.tools.search
+        check(search.sendAction(search.action, to: search.target), "the magnifier opens the animated search row")
         sampleTransition()
+        check(fieldFollowsEdge && editorKeptFocus && fieldInsets.allSatisfy { abs($0 - (fieldInsets.last ?? 0)) <= 1 },
+              "the focused field follows the moving leading edge throughout opening (insets=\(fieldInsets), visible=\(fieldFollowsEdge), focus=\(editorKeptFocus))")
         let expandedWidth = rect(viewer.tools.corner).width
         let openingWidths = widths
         widths.removeAll()
         viewer.searchController.close()
         sampleTransition()
-        check(!moved && !collisions && expandedWidth > restingWidth && widths.last == restingWidth,
-              "both transitions keep metadata clear and all five targets fixed (moved=\(moved), collisions=\(collisions))")
+        check(!moved && !collisions && buttonsKeptHits && expandedWidth > restingWidth && widths.last == restingWidth,
+              "both transitions keep metadata clear and all five targets fixed and clickable (moved=\(moved), collisions=\(collisions), hits=\(buttonsKeptHits))")
         for samples in [openingWidths, widths] {
             let intermediate = samples.contains { restingWidth < $0 && $0 < expandedWidth }
             check(intermediate != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
