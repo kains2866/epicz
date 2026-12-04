@@ -1635,6 +1635,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private lazy var reviewScan = LibraryCleanupScan()
     private let reviewPermits = PhotoSearchPermits(limit: 1)
+    private var reviewAboveTransport: NSLayoutConstraint?
     private(set) var reviewView: SystemPhotoLibraryReviewView? { didSet { updateBrowseBar() } }
 
     /// Read-only review of what the gallery currently shows: the album, or the
@@ -1653,9 +1654,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         review.onClose = { [weak self] in self?.closeReview(); self?.focusCanvas() }
         review.translatesAutoresizingMaskIntoConstraints = false
         browser.addSubview(review, positioned: .above, relativeTo: canvas)
+        let bottom = review.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -8)
+        bottom.priority = .defaultHigh
+        reviewAboveTransport = review.bottomAnchor.constraint(lessThanOrEqualTo: video.bar.topAnchor, constant: -6)
+        reviewAboveTransport?.isActive = !video.bar.isHidden
         NSLayoutConstraint.activate([
             review.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
-            review.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -8),
+            bottom,
             review.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 8),
             review.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -8),
         ])
@@ -1714,6 +1719,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func closeReview() {
         reviewScan.cancel()
+        reviewAboveTransport = nil
         reviewView?.removeFromSuperview()
         reviewView = nil
     }
@@ -2247,6 +2253,7 @@ extension SystemPhotoLibraryViewController {
         tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         video.showTransport(duration: mediaScopeReady ? displayedAsset?.videoDuration : nil)
         detailsAboveVideoBar?.isActive = !video.bar.isHidden
+        reviewAboveTransport?.isActive = !video.bar.isHidden
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
         tools.pickFilter.state = filter.isActive ? .on : .off
