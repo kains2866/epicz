@@ -47,7 +47,7 @@ enum SystemPhotoLibrarySelfTest {
             let folderEdge = rtl ? original.frame.minX : root.bounds.maxX - original.frame.maxX
             check(type(of: corner) == type(of: original) && edge == folderEdge && edge == 10
                   && frame.maxY == original.frame.maxY && root.bounds.maxY - frame.maxY == 6
-                  && frame.size == NSSize(width: 210, height: 34) && corner.layer?.cornerRadius == 10,
+                  && frame.size == NSSize(width: 210, height: 34) && corner.layer?.cornerRadius == 13,
                   "both viewers mount the same corner HUD at the folder position (Photos \(frame), folder \(original.frame), edge \(edge), folder edge \(folderEdge))")
             check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
                   "shared controls use the folder hit areas and inactive tint")
