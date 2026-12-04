@@ -24,8 +24,12 @@ final class LibrarySearchController {
     private let onClear: () -> Void
     private let onNoResults: () -> Void
     private let onError: (SearchError) -> Void
+    var onExit: (() -> Void)?
+    var onEscapeFromField: (() -> Void)?
+    var onUnmount: (() -> Void)?
 
     private var mountView: MountView?
+    private var verticalPlacement: [NSLayoutConstraint] = []
     private var scope = Scope.empty
     private var requestID: UUID?
     private var progress: (processed: Int, total: Int)?
@@ -34,10 +38,14 @@ final class LibrarySearchController {
     private var positions: [String: Int] = [:]
     private var scopeTotal = 0
     private var batchStart = 0
+    private var batchItems: [LibraryImageItem] = []
+    private var scopeRefreshPending = false
+    private var deferredQuery: (text: String, mode: EpiczPhotoSearch.Mode)?
     private var currentQuery: (text: String, mode: EpiczPhotoSearch.Mode)?
     private static let indexLimit = 2000
     private var published: Int?
     private var skipped = 0
+    private var coverage: (processed: Int, total: Int)?
     private var pendingUpdate: Task<Void, Never>?
 
     var isMounted: Bool { mountView?.superview != nil }
@@ -59,6 +67,10 @@ final class LibrarySearchController {
         bar.onClear = { [weak self] in self?.reset() }
         bar.onCancel = { [weak self] in self?.cancel() }
         bar.onNextBatch = { [weak self] in self?.searchNextBatch() }
+        bar.configureForLibrary(
+            onExit: { [weak self] in self?.exitSearch() },
+            onEscape: { [weak self] in self?.escapeFromSearch() }
+        )
     }
 
     func mount(in host: NSView, focus: Bool = true) {
@@ -74,11 +86,9 @@ final class LibrarySearchController {
         overlay.onWindowChange = { [weak self] in
             self?.scope = .empty
             self?.reset()
+            self?.engine.invalidateIndex()
         }
-        overlay.onWindowClose = { [weak self] in
-            self?.scope = .empty
-            self?.close()
-        }
+        overlay.onWindowClose = { [weak self] in self?.stop() }
         mountView = overlay
         overlay.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
@@ -86,12 +96,11 @@ final class LibrarySearchController {
         overlay.addSubview(bar)
 
         let safeArea = host.safeAreaLayoutGuide
-        let preferredWidth = overlay.widthAnchor.constraint(equalToConstant: 520)
+        let preferredWidth = overlay.widthAnchor.constraint(equalToConstant: 620)
         preferredWidth.priority = .defaultLow + 2
         NSLayoutConstraint.activate([
-            overlay.topAnchor.constraint(equalTo: safeArea.topAnchor, constant: 8),
-            overlay.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 8),
-            overlay.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -8),
+            overlay.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 12),
+            overlay.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -12),
             overlay.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
             preferredWidth,
             bar.topAnchor.constraint(equalTo: overlay.topAnchor),
@@ -104,6 +113,17 @@ final class LibrarySearchController {
         if shouldRestore { onClear() }
     }
 
+    @discardableResult
+    func place(below top: NSLayoutYAxisAnchor, above bottom: NSLayoutYAxisAnchor, visible: Bool) -> Bool {
+        guard let overlay = mountView else { return false }
+        NSLayoutConstraint.deactivate(verticalPlacement)
+        overlay.isHidden = !visible
+        verticalPlacement = [overlay.topAnchor.constraint(equalTo: top, constant: 10)]
+        if visible { verticalPlacement.append(bottom.constraint(equalTo: overlay.bottomAnchor, constant: 10)) }
+        NSLayoutConstraint.activate(verticalPlacement)
+        return visible
+    }
+
     /// The explicit indexed subset, referenced lazily. A change of scope or
     /// snapshot generation invalidates the running search so results can never
     /// span two scopes. Snapshot items are enumerated only when the user
@@ -112,8 +132,55 @@ final class LibrarySearchController {
         if scope.scopeID == scopeID, scope.generation == generation,
            scope.assets?.count == assets?.count { return }
         scope = Scope(scopeID: scopeID, generation: generation, assets: assets)
+        scopeRefreshPending = false
         reset()
-        engine.invalidateIndex()
+    }
+
+    func beginScopeRefresh() {
+        scopeRefreshPending = true
+        engine.cancel()
+        pendingUpdate?.cancel()
+        pendingUpdate = nil
+    }
+
+    /// Reconcile only the batch the user searched. A removed or changed asset
+    /// must never stay in the visible results just because it matched before.
+    func refreshScope(_ assets: LibraryAssets, scopeID: String, generation: UInt) -> [LibraryImageItem]? {
+        scope = Scope(scopeID: scopeID, generation: generation, assets: assets)
+        scopeRefreshPending = false
+        guard currentQuery != nil else { return nil }
+        let wasRunning = progress != nil
+        endProgress()
+        let wasStopped: Bool
+        if case .stopped = bar.status { wasStopped = true } else { wasStopped = false }
+        let start = batchStart < assets.count ? batchStart : 0
+        let items = itemsForBatch(in: assets, start: start)
+        let batchChanged = items != batchItems
+        let previousMatches = Dictionary(uniqueKeysWithValues: matchedItems.map { ($0.id, $0) })
+        matchedItems = items.filter { previousMatches[$0.id] == $0 }
+        matches = Set(matchedItems.map(\.id))
+        let visible = published != nil || wasStopped || !matchedItems.isEmpty ? matchedItems : nil
+        published = visible?.count
+        scopeTotal = assets.count
+        if deferredQuery == nil && !items.isEmpty && (wasRunning || (batchChanged && !wasStopped)) {
+            runBatch(start: start)
+        } else if batchChanged || items.isEmpty {
+            batchItems = items
+            batchStart = start
+            coverage = nil
+            bar.statusSuffix = ""
+            bar.updateStatus(wasStopped ? .stopped(matches: matchedItems.count) : .finished(matches: matchedItems.count))
+        } else if let coverage {
+            updateCoverage(coverage)
+        }
+        bar.showNextBatch(progress == nil && !wasStopped && start + Self.indexLimit < scopeTotal)
+        return visible
+    }
+
+    func submitDeferredQuery() {
+        guard let deferredQuery else { return }
+        self.deferredQuery = nil
+        submit(query: deferredQuery.text, mode: deferredQuery.mode)
     }
 
     func submit(query: String, mode: EpiczPhotoSearch.Mode) {
@@ -123,7 +190,10 @@ final class LibrarySearchController {
             reset()
             return
         }
-
+        if scopeRefreshPending {
+            deferredQuery = (trimmed, mode)
+            return
+        }
         let shouldRestore = published != nil
         invalidateRequest()
         if shouldRestore { onClear() }
@@ -133,11 +203,16 @@ final class LibrarySearchController {
 
     private func searchNextBatch() {
         let start = batchStart + Self.indexLimit
-        guard isMounted, progress == nil, start < scopeTotal, let currentQuery else { return }
+        guard isMounted, !scopeRefreshPending, progress == nil, start < scopeTotal, let currentQuery else { return }
         invalidateRequest()
         self.currentQuery = currentQuery
+        published = 0
         onResults([])
         runBatch(start: start)
+    }
+
+    private func itemsForBatch(in assets: LibraryAssets, start: Int) -> [LibraryImageItem] {
+        (start..<min(assets.count, start + Self.indexLimit)).map(assets.item(at:))
     }
 
     private func runBatch(start: Int) {
@@ -150,8 +225,10 @@ final class LibrarySearchController {
         requestID = id
         scopeTotal = assets.count
         batchStart = start
-        let items = (start..<min(scopeTotal, start + Self.indexLimit)).map(assets.item(at:))
+        let items = itemsForBatch(in: assets, start: start)
+        batchItems = items
         positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
+        skipped = 0
         progress = (0, items.count)
         bar.showNextBatch(false)
         publish(counts: progress) { .searching(processed: 0, total: items.count, matches: $0) }
@@ -162,10 +239,13 @@ final class LibrarySearchController {
 
     func cancel() {
         guard progress != nil else { return }
+        if let currentQuery { bar.restoreQuery(currentQuery.text, mode: currentQuery.mode) }
+        deferredQuery = nil
         engine.cancel()
         let counts = progress
         endProgress()
-        publish(counts: counts) { _ in .cancelled }
+        if scopeRefreshPending { bar.updateStatus(.stopped(matches: published ?? 0)) }
+        else { publish(includeEmpty: true, counts: counts) { .stopped(matches: $0) } }
     }
 
     func reset() {
@@ -178,13 +258,32 @@ final class LibrarySearchController {
         if shouldRestore { onClear() }
     }
 
+    private func exitSearch() {
+        let shouldRestore = discardSearch()
+        unmount()
+        if shouldRestore { onExit?() }
+        onEscapeFromField?()
+    }
+
+    private func escapeFromSearch() {
+        if currentQuery == nil && !bar.hasEnteredQuery { close() }
+        onEscapeFromField?()
+    }
+
+    func stop() {
+        scope = .empty
+        scopeRefreshPending = false
+        close()
+        engine.invalidateIndex()
+    }
+
     @discardableResult
     func handleEscape() -> Bool {
         isMounted && bar.handleEscape()
     }
 
     private func receive(_ event: LibrarySearchEvent, for id: UUID) {
-        guard id == requestID, progress != nil else { return }
+        guard id == requestID, progress != nil, !scopeRefreshPending else { return }
         switch event {
         case let .progress(item, isMatch, processed, total, skippedCount):
             if isMatch, !matches.contains(item.id) {
@@ -225,19 +324,22 @@ final class LibrarySearchController {
             positions[$0.id, default: 0] < positions[$1.id, default: 0]
         } : nil
         if results != nil { published = matches.count }
-        if let counts {
-            let indexed = (counts.processed - skipped).formatted()
-            if counts.total == scopeTotal {
-                bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@",
-                                                   indexed, scopeTotal.formatted())
-            } else {
-                bar.statusSuffix = " · " + L10n.f("photoSearch.batchRange", "第 %1$@–%2$@ 张，共 %3$@ 张 · 已索引 %4$@",
-                                                   (batchStart + 1).formatted(), (batchStart + counts.total).formatted(),
-                                                   scopeTotal.formatted(), indexed)
-            }
-        }
+        if let counts { updateCoverage(counts) }
         bar.updateStatus(status(published ?? 0))
         if let results { onResults(results) }
+    }
+
+    private func updateCoverage(_ counts: (processed: Int, total: Int)) {
+        coverage = counts
+        let indexed = (counts.processed - skipped).formatted()
+        if counts.total == scopeTotal {
+            bar.statusSuffix = " · " + L10n.f("photoSearch.libraryIndex", "已索引 %1$@/%2$@",
+                                               indexed, scopeTotal.formatted())
+        } else {
+            bar.statusSuffix = " · " + L10n.f("photoSearch.batchRange", "第 %1$@–%2$@ 张，共 %3$@ 张 · 已索引 %4$@",
+                                               (batchStart + 1).formatted(), (batchStart + counts.total).formatted(),
+                                               scopeTotal.formatted(), indexed)
+        }
     }
 
     private func endProgress() {
@@ -255,7 +357,10 @@ final class LibrarySearchController {
         positions = [:]
         scopeTotal = 0
         batchStart = 0
+        batchItems = []
         currentQuery = nil
+        deferredQuery = nil
+        coverage = nil
         bar.showNextBatch(false)
         bar.statusSuffix = ""
         skipped = 0
@@ -274,8 +379,11 @@ final class LibrarySearchController {
         mountView = nil
         overlay.onWindowChange = nil
         overlay.onWindowClose = nil
+        NSLayoutConstraint.deactivate(verticalPlacement)
+        verticalPlacement = []
         bar.removeFromSuperview()
         overlay.removeFromSuperview()
+        onUnmount?()
     }
 }
 

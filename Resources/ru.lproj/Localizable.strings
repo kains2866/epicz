@@ -1545,6 +1545,9 @@ Return  Переименовать текущее изображение
 "photoSearch.noResults" = "Подходящих фото не найдено";
 "photoSearch.results" = "Подходящих фото: %1$@";
 "photoSearch.cancelled" = "Поиск отменён";
+"photoSearch.stop" = "Остановить поиск";
+"photoSearch.exit" = "Выйти из поиска";
+"photoSearch.stoppedMatches" = "Поиск остановлен · найдено %1$@";
 "photoSearch.error" = "Не удалось выполнить поиск фото";
 "photoSearch.field" = "Поиск фото";
 "photoSearch.mode.all" = "Всё";

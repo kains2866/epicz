@@ -1562,6 +1562,9 @@ Esc  先关掉右上角的照片信息
 "photoSearch.noResults" = "未找到匹配的照片";
 "photoSearch.results" = "匹配照片数：%1$@";
 "photoSearch.cancelled" = "搜索已取消";
+"photoSearch.stop" = "停止搜索";
+"photoSearch.exit" = "退出搜索";
+"photoSearch.stoppedMatches" = "已停止 · %1$@ 张匹配";
 "photoSearch.error" = "无法搜索照片";
 "photoSearch.field" = "搜索照片";
 "photoSearch.mode.all" = "全部";
