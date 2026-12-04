@@ -1581,6 +1581,8 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.edit.notEditable" = "Questa foto non può essere modificata.";
 "photoLibrary.edit.livePhotoUnsupported" = "Qui le Live Photo possono solo essere visualizzate.";
 "photoLibrary.edit.invalidInput" = "La foto a piena risoluzione non è disponibile per la modifica.";
+"photoLibrary.edit.save" = "Salva in Foto";
+"photoLibrary.edit.exportDraft" = "Esporta copia della bozza…";
 "photoLibrary.edit.encoding" = "Non è stato possibile salvare l’immagine modificata.";
 "photoLibrary.sortOrder" = "Ordine di Foto";
 "photoLibrary.reverseOrder" = "Inverti ordine";

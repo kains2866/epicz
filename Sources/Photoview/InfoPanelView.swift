@@ -259,6 +259,11 @@ final class InfoPanelView: NSVisualEffectView {
         mapView.reset()
     }
 
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if showsLibraryInfo { syncMap() }
+    }
+
     /// 这张照片有位置才让地图工作（要在排进面板之后，深浅色和屏幕倍数才对）；没有就取消
     private func syncMap() {
         let entries = info.common + info.sections.flatMap(\.rows)

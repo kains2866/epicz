@@ -23,7 +23,7 @@ final class LibraryPhotoHandoff {
         dismissPanel = nil
     }
 
-    func write(item: LibraryImageItem, provider: LibraryDetailsProviding, folder: URL,
+    func write(item: LibraryImageItem, albumID: String?, provider: LibraryDetailsProviding, folder: URL,
                completion: @escaping (Result<URL, Error>) -> Void) {
         let flag = cancelled
         var replied = false
@@ -45,7 +45,7 @@ final class LibraryPhotoHandoff {
                         let output = folder.appendingPathComponent(name)
                         do {
                             try ImageExporter.publishNewCopy(from: file.url, to: output, cancelled: { flag.isSet }) {
-                                try provider.validateCurrent(item)
+                                try provider.validateCurrent(item, albumID: albumID)
                             }
                             return output
                         } catch let error as CocoaError where error.code == .fileWriteFileExists {
@@ -74,11 +74,13 @@ final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDragg
     @MainActor private var lifetime: DragLifetime?
     private let file: PreparedLibraryFile
     private let item: LibraryImageItem
+    private let albumID: String?
     private let provider: LibraryDetailsProviding
 
-    init(file: PreparedLibraryFile, item: LibraryImageItem, provider: LibraryDetailsProviding) {
+    init(file: PreparedLibraryFile, item: LibraryImageItem, albumID: String?, provider: LibraryDetailsProviding) {
         self.file = file
         self.item = item
+        self.albumID = albumID
         self.provider = provider
     }
 
@@ -112,7 +114,9 @@ final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDragg
                 DispatchQueue.main.async { self.lifetime = nil }
             }
             do {
-                try ImageExporter.writePromisedCopy(from: file.url, to: url) { try provider.validateCurrent(item) }
+                try ImageExporter.writePromisedCopy(from: file.url, to: url) {
+                    try provider.validateCurrent(item, albumID: albumID)
+                }
                 completionHandler(nil)
             } catch { completionHandler(error) }
         }

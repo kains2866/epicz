@@ -1581,6 +1581,8 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.notEditable" = "لا يمكن تعديل هذه الصورة.";
 "photoLibrary.edit.livePhotoUnsupported" = "يمكن عرض صور Live Photos هنا فقط.";
 "photoLibrary.edit.invalidInput" = "الصورة ذات الدقة الكاملة غير متاحة للتعديل.";
+"photoLibrary.edit.save" = "حفظ في الصور";
+"photoLibrary.edit.exportDraft" = "تصدير نسخة من المسودة…";
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
 "photoLibrary.reverseOrder" = "عكس الترتيب";

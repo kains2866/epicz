@@ -487,6 +487,8 @@ enum SystemPhotoLibraryToolsSelfTest {
         sort(SortKey.name.rawValue)
         check(source.loads.last?.sort == LibrarySortOrder(key: .name), "name sort passed to the source")
         let oldSort = source.loads.last
+        sort(SortKey.modified.rawValue)
+        check(source.loads.last?.sort == LibrarySortOrder(key: .modificationDate), "modification date sort passed to the source")
         sort(SortKey.captureDate.rawValue)
         check(source.loads.last?.sort == LibrarySortOrder(key: .captureDate), "capture date sort passed to the source")
         let shifted = SortedAssets(ids: ["2", "3", "4", "0", "1"])
@@ -756,7 +758,7 @@ enum SystemPhotoLibraryToolsSelfTest {
                 let file = directory.appendingPathComponent("synthetic.jpg")
                 guard let writer = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
                 else { throw CocoaError(.fileWriteUnknown) }
-                let props = [kCGImagePropertyExifDictionary: [kCGImagePropertyExifSubjectArea: [12, 8, 8, 6]]] as CFDictionary
+                let props = [kCGImagePropertyExifDictionary: [kCGImagePropertyExifSubjectArea: [6, 4, 4, 4]]] as CFDictionary
                 CGImageDestinationAddImage(writer, image, props)
                 guard CGImageDestinationFinalize(writer) else { throw CocoaError(.fileWriteUnknown) }
                 return file
@@ -774,8 +776,12 @@ enum SystemPhotoLibraryToolsSelfTest {
                 while (!viewer.canvas.debugAFVisible || histogram?.histogram == nil) && Date() < deadline {
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
                 }
-                check(details.focus.count == token + 2 && viewer.canvas.debugAFVisible && histogram?.histogram != nil,
-                      "a matching revision resumes AF alongside the visible rendition histogram")
+                let afBounds = viewer.canvas.debugAFBounds
+                let imageBounds = viewer.canvas.debugImageFrame
+                let appliesOrientation = abs(afBounds.midX - imageBounds.width * 0.75) < 1
+                    && abs(afBounds.midY - imageBounds.height * 0.25) < 1
+                check(details.focus.count == token + 2 && viewer.canvas.debugAFVisible && histogram?.histogram != nil && appliesOrientation,
+                      "a matching revision resumes oriented AF alongside the visible rendition histogram")
                 if let original = viewer.canvas.unfilteredDisplayImage, let tinted = image.copy() {
                     let boxes = viewer.canvas.debugAFBounds
                     viewer.canvas.setLUTPreview(tinted, for: original)
@@ -785,6 +791,14 @@ enum SystemPhotoLibraryToolsSelfTest {
                 } else { check(false, "missing canvas source for the LUT and AF regression") }
                 viewer.toggleAFPoint(nil)
                 viewer.toggleHistogram(nil)
+                let focusCount = details.focus.count
+                viewer.requestImage(network: false)
+                source.mainRequest?.finish(.image(image, final: false))
+                viewer.toggleAFPoint(nil)
+                check(details.focus.count == focusCount, "AF waits while Photos displays a degraded preview")
+                source.mainRequest?.finish(.image(image, final: true))
+                check(details.focus.count == focusCount + 1, "final rendition requests local focus data for the same asset")
+                viewer.toggleAFPoint(nil)
             } catch { check(false, "stage synthetic AF source: \(error)") }
         } else { check(false, "missing revision-scoped AF command") }
 
@@ -823,7 +837,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(!viewer.validateMenuItem(shareMenu), "unsaved draft disables Share")
             _ = NSApp.sendAction(shareAction, to: viewer, from: shareMenu)
             check(details.shares.count == beforeSave, "direct share action cannot export an unsaved draft")
-            press("exp.preset.saveName")
+            press("photoLibrary.edit.save")
             guard let saved = editor.finishSave else { check(false, "edit must reach explicit save"); return failures }
             saved(.success(()))
             let version = Date(timeIntervalSinceReferenceDate: 3000)
@@ -871,6 +885,10 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(sheet.panel.directoryURL?.standardizedFileURL != parent.standardizedFileURL && sheet.accessory.options.options.maxLongEdge != nil,
                   "resize opens a destination separate from the staged rendition with resize enabled")
             NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            do {
+                try sheet.accessory.panel(sheet.panel, validate: output)
+                check(false, "a pending scope refresh cannot confirm a saved-rendition export")
+            } catch { check(true, "a pending scope refresh blocks saved-rendition confirmation") }
             source.loads.last?.finish([], SortedAssets(ids: shifted.ids, revision: version))
             check(viewer.photoExport?.sheet === sheet, "reactivation preserves the sheet for the same revision")
             let library = scratch.appendingPathComponent("Synthetic.photoslibrary")

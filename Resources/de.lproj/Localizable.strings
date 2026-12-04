@@ -1581,6 +1581,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.notEditable" = "Dieses Foto kann nicht bearbeitet werden.";
 "photoLibrary.edit.livePhotoUnsupported" = "Live Photos können hier nur angezeigt werden.";
 "photoLibrary.edit.invalidInput" = "Das Foto ist für die Bearbeitung nicht in voller Auflösung verfügbar.";
+"photoLibrary.edit.save" = "In Fotos sichern";
+"photoLibrary.edit.exportDraft" = "Entwurfskopie exportieren…";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";

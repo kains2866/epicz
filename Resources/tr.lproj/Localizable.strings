@@ -1581,6 +1581,8 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.notEditable" = "Bu fotoğraf düzenlenemiyor.";
 "photoLibrary.edit.livePhotoUnsupported" = "Live Photo’lar burada yalnızca görüntülenebilir.";
 "photoLibrary.edit.invalidInput" = "Düzenleme için tam çözünürlüklü fotoğrafa erişilemiyor.";
+"photoLibrary.edit.save" = "Fotoğraflar’a Kaydet";
+"photoLibrary.edit.exportDraft" = "Taslak Kopyasını Dışa Aktar…";
 "photoLibrary.edit.encoding" = "Düzenlenen görüntü kaydedilemedi.";
 "photoLibrary.sortOrder" = "Fotoğraflar sırası";
 "photoLibrary.reverseOrder" = "Sıralamayı tersine çevir";

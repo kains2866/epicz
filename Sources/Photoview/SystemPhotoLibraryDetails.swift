@@ -96,6 +96,7 @@ protocol LibraryDetailsProviding: Sendable {
     /// Successful completion transfers a file inside its own temporary directory to the caller.
     func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void
     nonisolated func validateCurrent(_ item: LibraryImageItem) throws
+    nonisolated func validateCurrent(_ item: LibraryImageItem, albumID: String?) throws
     /// Stages a local-only copy of the current rendition for focus-box parsing, or nil when
     /// the coordinates cannot map onto the displayed rendition or the data is not local.
     /// A successful result transfers a file inside its own temporary directory to the caller.
@@ -103,6 +104,11 @@ protocol LibraryDetailsProviding: Sendable {
 }
 
 extension LibraryDetailsProviding {
+    nonisolated func validateCurrent(_ item: LibraryImageItem, albumID: String?) throws {
+        guard albumID == nil else { throw CocoaError(.fileNoSuchFile) }
+        try validateCurrent(item)
+    }
+
     func filename(item: LibraryImageItem, completion: @escaping (String?) -> Void) -> () -> Void {
         details(item: item) { completion($0?.filename) }
     }
@@ -122,6 +128,7 @@ protocol LibraryAssetReading: Sendable {
 }
 
 protocol LibraryDetailsAccess: LibraryAssetReading {
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool
     func originalFilename(for asset: PHAsset) -> String?
     /// Library addition date; nil below macOS 26 or when PhotoKit has none.
     func addedDate(for asset: PHAsset) -> Date?
@@ -140,6 +147,14 @@ struct SystemDetailsAccess: LibraryDetailsAccess {
         options.includeHiddenAssets = false
         options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
         return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: options).firstObject
+    }
+
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
+        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
+        else { return false }
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = false
+        return PHAsset.fetchAssets(in: album, options: options).contains(asset)
     }
 
     func originalFilename(for asset: PHAsset) -> String? {
@@ -230,8 +245,10 @@ private struct LocalImageMetadata {
         if let a = v as? [Any] { return a.compactMap { clean($0) } }
         return clean(v).map { [$0] } ?? []
     }
-    private static func shutter(_ t: Double) -> String {
-        t >= 1 ? String(format: "%.1f s", t) : "1/\(Int((1 / t).rounded())) s"
+    private static func shutter(_ seconds: Double) -> String? {
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        if seconds >= 1 { return String(format: "%.1f s", seconds) }
+        return Int(exactly: (1 / seconds).rounded()).map { "1/\($0) s" }
     }
 
     static func read(_ data: Data) -> LocalImageMetadata {
@@ -257,7 +274,7 @@ private struct LocalImageMetadata {
         }
         metadata.lens = clean(exif?["LensModel"])
         var shot: [String] = []
-        if let t = exif?["ExposureTime"] as? Double, t > 0 { shot.append(shutter(t)) }
+        if let t = exif?["ExposureTime"] as? Double, let value = shutter(t) { shot.append(value) }
         if let f = exif?["FNumber"] as? Double, f > 0 { shot.append(String(format: "ƒ/%.1f", f)) }
         if let iso = (exif?["ISOSpeedRatings"] as? [Any])?.compactMap({ $0 as? Int }).first { shot.append("ISO \(iso)") }
         if let fl = exif?["FocalLength"] as? Double, fl > 0 { shot.append(String(format: "%.0f mm", fl)) }
@@ -416,6 +433,14 @@ final class SystemPhotoLibraryDetails: LibraryDetailsProviding {
     }
 
     nonisolated func validateCurrent(_ item: LibraryImageItem) throws { _ = try access.current(item) }
+
+    nonisolated func validateCurrent(_ item: LibraryImageItem, albumID: String?) throws {
+        let asset = try access.current(item)
+        if let albumID {
+            guard access.contains(asset, inAlbum: albumID) else { throw CocoaError(.fileNoSuchFile) }
+            _ = try access.current(item)
+        }
+    }
 
     func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void {
         let task = Task { [access] in

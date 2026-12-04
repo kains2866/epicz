@@ -1598,6 +1598,8 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.notEditable" = "这张照片无法编辑。";
 "photoLibrary.edit.livePhotoUnsupported" = "实况照片仅支持查看。";
 "photoLibrary.edit.invalidInput" = "无法获取编辑所需的全分辨率照片。";
+"photoLibrary.edit.save" = "保存到照片";
+"photoLibrary.edit.exportDraft" = "导出草稿副本…";
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";

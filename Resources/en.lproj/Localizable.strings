@@ -1593,6 +1593,8 @@ Drop a folder or image to open";
 "photoLibrary.edit.notEditable" = "This photo cannot be edited.";
 "photoLibrary.edit.livePhotoUnsupported" = "Live Photos can only be viewed here.";
 "photoLibrary.edit.invalidInput" = "The full-resolution photo is unavailable for editing.";
+"photoLibrary.edit.save" = "Save to Photos";
+"photoLibrary.edit.exportDraft" = "Export Draft Copy…";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";

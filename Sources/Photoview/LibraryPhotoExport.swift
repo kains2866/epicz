@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Owns the private directory returned by prepareCurrentFile through the last background read.
 final class PreparedLibraryFile: Sendable {
@@ -21,51 +23,127 @@ final class PreparedLibraryFile: Sendable {
     }
 }
 
+/// One explicitly requested rendition. Keep its staging file alive through the last background read.
 @MainActor
 final class LibraryPhotoExport {
 
-    private let cancelled = AtomicFlag()
+    private let publication = ImageExporter.Publication()
     private var cancelDownload: (() -> Void)?
+    private var presentWhenValidated: (() -> Void)?
+    private var suspended = false
     private(set) var sheet: SinglePhotoExportPanel?
 
-    func cancel() {
-        cancelled.set()
-        cancelDownload?()
-        cancelDownload = nil
-        sheet?.cancel()
-        sheet = nil
+    func setSuspended(_ value: Bool) {
+        suspended = value
+        publication.setSuspended(value)
+        if !value {
+            let present = presentWhenValidated
+            presentWhenValidated = nil
+            present?()
+        }
     }
 
-    func begin(item: LibraryImageItem, provider: LibraryDetailsProviding, mode: SinglePhotoExportPanel.Mode,
+    @discardableResult
+    func cancel() -> Bool {
+        guard publication.cancel() else { return false }
+        cancelDownload?()
+        cancelDownload = nil
+        presentWhenValidated = nil
+        sheet?.cancel()
+        sheet = nil
+        return true
+    }
+
+    func begin(item: LibraryImageItem, albumID: String?, provider: LibraryDetailsProviding, mode: SinglePhotoExportPanel.Mode,
                in window: NSWindow, directory: URL?, initialLUT: @escaping () throws -> EpiczExportPreset.LUT?,
                isCurrent: @escaping () -> Bool,
                completion: @escaping (Result<String?, Error>) -> Void) {
+        begin(mode: mode, in: window, directory: directory, initialLUT: initialLUT, isCurrent: isCurrent,
+              validate: { try provider.validateCurrent(item, albumID: albumID) }, prepare: { PreparedLibraryFile.request(item, from: provider, completion: $0) },
+              completion: completion)
+    }
+
+    func beginDraft(item: LibraryImageItem, albumID: String?, input: LibraryEditingInput, image: CGImage,
+                    provider: LibraryDetailsProviding, in window: NSWindow, directory: URL?, isCurrent: @escaping () -> Bool,
+                    completion: @escaping (Result<String?, Error>) -> Void) {
+        let validate: () throws -> Void = { try provider.validateCurrent(item, albumID: albumID) }
+        begin(mode: .draft, in: window, directory: directory, initialLUT: { nil }, isCurrent: isCurrent,
+              validate: validate, prepare: { [publication] deliver in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result {
+                    guard !publication.isCancelled else { throw CancellationError() }
+                    try validate()
+                    guard !publication.isCancelled else { throw CancellationError() }
+                    return PreparedLibraryFile(try Self.stageDraft(image, metadataURL: input.metadataURL))
+                }
+                DispatchQueue.main.async { deliver(result) }
+            }
+            return {}
+        }, completion: completion)
+    }
+
+    private func begin(mode: SinglePhotoExportPanel.Mode, in window: NSWindow, directory: URL?,
+                       initialLUT: @escaping () throws -> EpiczExportPreset.LUT?, isCurrent: @escaping () -> Bool,
+                       validate: @escaping () throws -> Void,
+                       prepare: (@escaping (Result<PreparedLibraryFile, Error>) -> Void) -> () -> Void,
+                       completion: @escaping (Result<String?, Error>) -> Void) {
         var replied = false
-        let cancel = PreparedLibraryFile.request(item, from: provider) { [weak self, weak window] file in
+        let cancel = prepare { [weak self, weak window] file in
             replied = true
             self?.cancelDownload = nil
-            guard let self, !self.cancelled.isSet, let window, isCurrent() else { return }
-            do {
-                let prepared = try file.get()
-                let sheet = try SinglePhotoExportPanel(source: prepared.url, directory: directory, mode: mode, initialLUT: initialLUT())
-                sheet.accessory.allowsReplacement = false
-                sheet.accessory.checkDestination = { [source = prepared.url] in try Self.checkDestination($0, source: source) }
-                self.sheet = sheet
-                sheet.begin(in: window) { [weak self] result in
-                    guard let self, !self.cancelled.isSet, isCurrent() else { return }
-                    self.sheet = nil
-                    do {
-                        guard let choice = try result.get() else { completion(.success(nil)); return }
-                        let flag = self.cancelled
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            let result = Result { try Self.write(prepared.url, choice: choice, flag: flag) { try provider.validateCurrent(item) } }
-                            DispatchQueue.main.async { if !flag.isSet && isCurrent() { completion(result) } }
+            guard let self else { return }
+            let present = { [weak self, weak window] in
+                guard let self, !self.publication.isCancelled, let window, isCurrent() else { return }
+                do {
+                    let prepared = try file.get()
+                    let sheet = try SinglePhotoExportPanel(source: prepared.url, directory: directory, mode: mode, initialLUT: initialLUT())
+                    sheet.accessory.allowsReplacement = false
+                    sheet.accessory.checkDestination = { [weak self, source = prepared.url] destination in
+                        guard let self, !self.suspended, isCurrent() else {
+                            throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: L10n.t("photoLibrary.loading", "正在载入…")])
                         }
-                    } catch { completion(.failure(error)) }
-                }
-            } catch { completion(.failure(error)) }
+                        try Self.checkDestination(destination, source: source)
+                    }
+                    self.sheet = sheet
+                    sheet.begin(in: window) { [weak self] result in
+                        guard let self, !self.publication.isCancelled, isCurrent() else { return }
+                        self.sheet = nil
+                        do {
+                            guard let choice = try result.get() else { completion(.success(nil)); return }
+                            let publication = self.publication
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let result = Result { try Self.write(prepared.url, choice: choice, publication: publication, validate: validate) }
+                                DispatchQueue.main.async { if !publication.isCancelled && isCurrent() { completion(result) } }
+                            }
+                        } catch { completion(.failure(error)) }
+                    }
+                } catch { completion(.failure(error)) }
+            }
+            if self.suspended { self.presentWhenValidated = present }
+            else { present() }
         }
         if !replied { cancelDownload = cancel }
+    }
+
+    private nonisolated static func stageDraft(_ image: CGImage, metadataURL: URL?) throws -> URL {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("epicz-draft-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            let url = directory.appendingPathComponent("Photo.tiff")
+            guard let writer = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil)
+            else { throw LibraryEditingError.encoding }
+            let properties = [kCGImagePropertyOrientation: CGImagePropertyOrientation.up.rawValue] as CFDictionary
+            let metadata = metadataURL.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                .flatMap { ImageExporter.fixedMetadata(from: $0, width: image.width, height: image.height) }
+            if let metadata { CGImageDestinationAddImageAndMetadata(writer, image, metadata, properties) }
+            else { CGImageDestinationAddImage(writer, image, properties) }
+            guard CGImageDestinationFinalize(writer) else { throw LibraryEditingError.encoding }
+            return url
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
+        }
     }
 
     private nonisolated static func checkDestination(_ destination: URL, source: URL) throws {
@@ -74,17 +152,17 @@ final class LibraryPhotoExport {
         guard !parent.pathComponents.starts(with: stage.pathComponents) else { throw CocoaError(.fileWriteNoPermission) }
     }
 
-    private nonisolated static func write(_ source: URL, choice: SinglePhotoExportPanel.Choice, flag: AtomicFlag,
-                                          validate: () throws -> Void) throws -> String? {
+    private nonisolated static func write(_ source: URL, choice: SinglePhotoExportPanel.Choice,
+                                          publication: ImageExporter.Publication, validate: () throws -> Void) throws -> String? {
         try checkDestination(choice.destination, source: source)
         var error: Error?
         guard let out = ImageExporter.exportCopy(from: source, to: choice.destination, uti: choice.uti, quality: choice.quality,
                                                  options: choice.options, tags: choice.tags, onLUTError: { error = $0 },
-                                                 onWriteError: { error = $0 }, cancelled: { flag.isSet },
+                                                 onWriteError: { error = $0 }, cancelled: { publication.isCancelled },
                                                  confirmed: choice.confirmed, validateBeforePublishing: {
                                                      try validate()
                                                      try checkDestination(choice.destination, source: source)
-                                                 }, render: { $0 }) else {
+                                                 }, publication: publication, render: { $0 }) else {
             throw error ?? CocoaError(.fileWriteUnknown)
         }
         let fmt = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
