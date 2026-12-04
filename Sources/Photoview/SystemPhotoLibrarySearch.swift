@@ -104,6 +104,7 @@ final class LibrarySearchEngine {
     private let analyzer: LibrarySearchAnalyzer
     private let indexSource: @MainActor () -> PhotoSearchIndex.OpenSource?
     private let readIndexMetadata: LibrarySearchMetadataReader
+    private var previousIndexSource: PhotoSearchIndex.Source?
     private var active: Task<Void, Never>?
 
     init(maxConcurrentImages: Int = 2,
@@ -119,7 +120,7 @@ final class LibrarySearchEngine {
 
     convenience init(source: SystemLibraryProviding, analyzer: @escaping LibrarySearchAnalyzer) {
         let photoKit = source as? SystemPhotoLibrarySource
-        self.init(indexSource: { [weak photoKit] in photoKit?.photoSearchIndexSource },
+        self.init(indexSource: { [weak photoKit] in photoKit?.searchIndexSourceForScan() },
                   readIndexMetadata: { [weak photoKit] item in await photoKit?.searchIndexMetadata(for: item) },
                   analyzer: analyzer)
     }
@@ -134,7 +135,12 @@ final class LibrarySearchEngine {
         requestID: UUID = UUID(), onUpdate: @escaping @MainActor (UUID, LibrarySearchEvent) -> Void
     ) -> UUID {
         active?.cancel()
-        let scan = indexSource()?.beginScan()
+        let source = indexSource()
+        if source?.source != previousIndexSource {
+            cache = LibrarySearchCache()
+            previousIndexSource = source?.source
+        }
+        let scanRequest = source?.beginScan()
         active = Task(priority: .utility) { [cache, permits, workerCount, analyzer, readIndexMetadata] in
             guard !Task.isCancelled else { return }
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -143,6 +149,8 @@ final class LibrarySearchEngine {
                 : [:]
             let matcher = LibrarySearchMatcher(raw: trimmed, mode: mode, labels: labels, analyzer: analyzer)
             guard !Task.isCancelled, !matcher.isEmpty else { return }
+            let scan = await scanRequest?.prepared()
+            guard !Task.isCancelled else { return }
 
             var skipped = 0
             var processed = 0

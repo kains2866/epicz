@@ -31,7 +31,7 @@ actor PhotoSearchIndex {
         let folderDevice: dev_t?
 
         static func photos(_ identifier: String) -> Self {
-            Self(key: "photos:" + identifier, folderDevice: nil)
+            Self(key: "photos-library:" + identifier, folderDevice: nil)
         }
 
         static func folder(_ url: URL) -> Self? {
@@ -77,6 +77,10 @@ actor PhotoSearchIndex {
 
         var folderDevice: dev_t? { source.folderDevice }
 
+        func prepared() async -> Self? {
+            await index.prepare(self) ? self : nil
+        }
+
         func analysis(asset: String, version: String) async -> EpiczPhotoSearch.Analysis? {
             await index.analysis(in: self, asset: asset, version: version)
         }
@@ -90,13 +94,13 @@ actor PhotoSearchIndex {
         root: QuietTest.on ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kains2866.epicz", isDirectory: true)
             .appendingPathComponent("PhotoSearchIndex", isDirectory: true),
-        retention: QuietTest.on ? .disabled : .selected,
-        persistRetention: !QuietTest.on
+        persistRetention: !QuietTest.on,
+        requireProcessLock: true
     )
 
     /// Bump this revision when recognition inputs or stored normalization change.
     private static let recognitionVersion = (
-        ["1", ProcessInfo.processInfo.operatingSystemVersionString] + Locale.preferredLanguages
+        ["2", ProcessInfo.processInfo.operatingSystemVersionString] + Locale.preferredLanguages
     ).joined(separator: "|")
 
     private nonisolated let activity: Activity
@@ -104,13 +108,18 @@ actor PhotoSearchIndex {
     private let now: @Sendable () -> Date
     private let trash: @Sendable (URL) throws -> Void
     private let persistRetention: Bool
+    private let requireProcessLock: Bool
+    private var processLock: PhotoSearchIndexProcessLock?
     private var retention: PhotoSearchIndexRetention
     private var database: PhotoSearchIndexDatabase?
+
+    private var canUseDisk: Bool { root != nil && (!requireProcessLock || processLock != nil) }
 
     init(
         root: URL?, retention: PhotoSearchIndexRetention = .thirtyDays,
         now: @escaping @Sendable () -> Date = { Date() },
         persistRetention: Bool = false,
+        requireProcessLock: Bool = false,
         trash: @escaping @Sendable (URL) throws -> Void = {
             try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
         }
@@ -119,14 +128,16 @@ actor PhotoSearchIndex {
         self.retention = retention
         self.now = now
         self.persistRetention = persistRetention
+        self.requireProcessLock = requireProcessLock
         self.trash = trash
-        activity = Activity(retention: root != nil ? retention : .disabled)
+        let initialRetention: PhotoSearchIndexRetention? = requireProcessLock ? nil : retention
+        activity = Activity(retention: root != nil ? initialRetention : .disabled)
     }
 
     nonisolated func open(_ source: Source) -> OpenSource {
         let id = activity.open(source, at: now())
         if root != nil {
-            Task(priority: .utility) { try? await self.flushOpenTimes() }
+            Task(priority: .utility) { try? await self.recordOpen() }
         }
         return OpenSource(source: source, id: id, index: self)
     }
@@ -137,6 +148,7 @@ actor PhotoSearchIndex {
     }
 
     func applyRetention(_ retention: PhotoSearchIndexRetention) throws {
+        try acquireOwnership()
         if retention == .disabled {
             select(.disabled)
             database = nil
@@ -150,12 +162,13 @@ actor PhotoSearchIndex {
     }
 
     func maintain() throws {
+        try acquireOwnership()
         guard retention != .disabled else {
             try trashRoot()
             return
         }
         try flushOpenTimes()
-        guard let cutoff = retention.cutoff(at: now()), let database = try connect(create: false) else { return }
+        guard let database = try connect(create: false), let cutoff = retention.cutoff(at: now()) else { return }
         // Opens registered before this snapshot are protected even if their usage
         // update has yet to reach the actor. Later opens follow this purge.
         let protected = activity.protectedSources()
@@ -166,11 +179,34 @@ actor PhotoSearchIndex {
         }
     }
 
+    private func acquireOwnership() throws {
+        guard requireProcessLock, processLock == nil, let root else { return }
+        processLock = try PhotoSearchIndexProcessLock(root: root)
+        if persistRetention {
+            // Read the last owner's setting only after taking the interprocess lock.
+            UserDefaults.standard.synchronize()
+            retention = .selected
+        }
+        activity.select(retention)
+    }
+
+    private func recordOpen() throws {
+        try acquireOwnership()
+        try flushOpenTimes()
+    }
+
+    private func prepare(_ scan: Scan) -> Bool {
+        guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return false }
+        do { try acquireOwnership() } catch { return false }
+        return canUseDisk && activity.ticket(for: scan.window) == scan.generation
+    }
+
     private func select(_ retention: PhotoSearchIndexRetention) {
         activity.select(root != nil ? retention : .disabled)
         self.retention = retention
         if persistRetention {
             UserDefaults.standard.set(retention.rawValue, forKey: PhotoSearchIndexRetention.preferenceKey)
+            UserDefaults.standard.synchronize()
         }
     }
 
@@ -192,7 +228,7 @@ actor PhotoSearchIndex {
         try database.execute("BEGIN IMMEDIATE")
         do {
             for open in pending {
-                if let cutoff = open.expiryCutoff {
+                if open.checkExpiry, let cutoff = (open.retention ?? retention).cutoff(at: open.date) {
                     let removed = try database.run("DELETE FROM sources WHERE key = ? AND last_open < ?",
                                                    [.text(open.source.key), .number(cutoff.timeIntervalSince1970)])
                     removedExpiredSource = removedExpiredSource || removed > 0
@@ -226,7 +262,7 @@ actor PhotoSearchIndex {
     }
 
     private func analysis(in scan: Scan, asset: String, version: String) -> EpiczPhotoSearch.Analysis? {
-        guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return nil }
+        guard canUseDisk, !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return nil }
         do {
             try flushOpenTimes()
             guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return nil }
@@ -238,7 +274,7 @@ actor PhotoSearchIndex {
     }
 
     private func remember(_ result: EpiczPhotoSearch.Analysis, in scan: Scan, asset: String, version: String) {
-        guard (result.categories != nil || result.text != nil), !Task.isCancelled,
+        guard canUseDisk, (result.categories != nil || result.text != nil), !Task.isCancelled,
               activity.ticket(for: scan.window) == scan.generation else { return }
         // Each successful result is committed immediately. Cancellation and close
         // prevent pending workers from adding rows, with no write buffer at quit.
@@ -256,23 +292,24 @@ actor PhotoSearchIndex {
         struct Opening {
             let source: Source
             let date: Date
-            let expiryCutoff: Date?
+            let retention: PhotoSearchIndexRetention?
+            let checkExpiry: Bool
         }
 
         private let lock = NSLock()
-        private var retention: PhotoSearchIndexRetention
+        // nil until a process that requires the lock loads the persisted setting.
+        private var retention: PhotoSearchIndexRetention?
         private var generation: UInt = 0
         private var windows: [UUID: Opening] = [:]
         private var pending: [Opening] = []
 
-        init(retention: PhotoSearchIndexRetention) { self.retention = retention }
+        init(retention: PhotoSearchIndexRetention?) { self.retention = retention }
 
         func open(_ source: Source, at date: Date) -> UUID {
             lock.withLock {
                 let id = UUID()
                 let alreadyOpen = windows.values.contains { $0.source == source }
-                let opening = Opening(source: source, date: date,
-                                      expiryCutoff: alreadyOpen ? nil : retention.cutoff(at: date))
+                let opening = Opening(source: source, date: date, retention: retention, checkExpiry: !alreadyOpen)
                 windows[id] = opening
                 if retention != .disabled { pending.append(opening) }
                 return id
@@ -292,7 +329,7 @@ actor PhotoSearchIndex {
                     pending.removeAll()
                 } else if self.retention == .disabled {
                     // The empty database still needs timestamps for existing windows.
-                    pending = windows.values.map { Opening(source: $0.source, date: $0.date, expiryCutoff: nil) }
+                    pending = windows.values.map { Opening(source: $0.source, date: $0.date, retention: retention, checkExpiry: false) }
                 }
                 self.retention = retention
             }
@@ -306,6 +343,33 @@ actor PhotoSearchIndex {
             lock.withLock { Set(windows.values.map(\.source)).union(pending.map(\.source)) }
         }
     }
+}
+
+/// The lock file outlives the database directory, including moves to Trash.
+/// Keeping the descriptor open gives one process exclusive policy and storage access.
+private final class PhotoSearchIndexProcessLock {
+    private let descriptor: Int32
+
+    init(root: URL) throws {
+        let parent = root.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let file = parent.appendingPathComponent(root.lastPathComponent + ".lock")
+        let descriptor = file.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        }
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var result: Int32
+        repeat { result = flock(descriptor, LOCK_EX | LOCK_NB) } while result == -1 && errno == EINTR
+        guard result == 0 else {
+            let failure = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            close(descriptor)
+            throw failure
+        }
+        self.descriptor = descriptor
+    }
+
+    deinit { close(descriptor) }
 }
 
 private final class PhotoSearchIndexDatabase {
@@ -343,6 +407,10 @@ private final class PhotoSearchIndexDatabase {
                 PRIMARY KEY (source, asset)
             ) WITHOUT ROWID;
             """)
+        // Entries from the old shared Photos namespace have no library provenance.
+        if try run("DELETE FROM sources WHERE key = 'photos:system'", []) > 0 {
+            try execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        }
     }
 
     deinit { sqlite3_close(handle) }

@@ -208,6 +208,7 @@ extension SystemLibraryProviding {
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
 protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
+    var searchLibraryIdentifier: String? { get }
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
     func assets(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
@@ -224,6 +225,10 @@ protocol PhotoKitAccess: AnyObject, Sendable {
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+}
+
+extension PhotoKitAccess {
+    var searchLibraryIdentifier: String? { nil }
 }
 
 /// Native per-asset rating (macOS 27 SDK and runtime). Missing capability maps
@@ -285,6 +290,12 @@ private final class SystemPhotos: PhotoKitAccess {
     private let manager = PHCachingImageManager()
 
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+
+    var searchLibraryIdentifier: String? {
+        // PhotoKit's public API exposes this persistent collection ID for the current system library.
+        PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil)
+            .firstObject?.localIdentifier
+    }
 
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .readWrite, handler: callback)
@@ -496,14 +507,14 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var observer: LibraryChangeObserver?
     private var changed: (() -> Void)?
     private let photoSearchIndex: PhotoSearchIndex?
-    private(set) var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
+    private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
     let deletionProvider: LibraryDeletionProviding?
 
     convenience init() {
         self.init(access: SystemPhotos(), membershipProvider: .shared,
                   deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()),
-                  photoSearchIndex: .shared)
+                  photoSearchIndex: QuietTest.on ? nil : .shared)
     }
 
     init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil,
@@ -894,16 +905,30 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     private func registerObserverIfNeeded(_ permission: LibraryPermission) {
         guard changed != nil, observer == nil, permission == .allowed else { return }
-        // PhotoKit exposes only the system library to this source. The same
-        // namespace covers all of its albums, with each asset verified live.
-        photoSearchIndexSource = photoSearchIndex?.open(.photos(libraryIdentifier))
         let observer = LibraryChangeObserver { [weak self, generation] in
             guard let self, self.generation == generation else { return }
             self.invalidateCachedNames()
+            self.refreshSearchIndexSource()
             self.changed?()
         }
         self.observer = observer
         access.register(observer)
+        refreshSearchIndexSource()
+    }
+
+    func searchIndexSourceForScan() -> PhotoSearchIndex.OpenSource? {
+        refreshSearchIndexSource()
+        return photoSearchIndexSource
+    }
+
+    private func refreshSearchIndexSource() {
+        guard observer != nil, let photoSearchIndex else { return }
+        let source = permission == .allowed ? access.searchLibraryIdentifier.flatMap { identifier in
+            identifier.isEmpty ? nil : PhotoSearchIndex.Source.photos(identifier)
+        } : nil
+        guard source != photoSearchIndexSource?.source else { return }
+        photoSearchIndexSource?.close()
+        photoSearchIndexSource = source.map(photoSearchIndex.open)
     }
 
     private func invalidateCachedNames() {

@@ -1,4 +1,7 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 @MainActor
 enum PhotoSearchIndexSelfTest {
@@ -91,7 +94,9 @@ enum PhotoSearchIndexSelfTest {
         open.close()
 
         try await exerciseExpiry(in: directory, check: check)
+        try await exerciseOwnership(in: directory, check: check)
         try await exerciseFolderSearch(in: directory, check: check)
+        try await exercisePinnedSource(in: directory, check: check)
         try await exerciseLibrarySearch(in: directory, check: check)
     }
 
@@ -163,6 +168,83 @@ enum PhotoSearchIndexSelfTest {
         let yearData = await anniversaryScan.analysis(asset: "a", version: "1")
         check(yearData?.text == "leap year", "one year uses the calendar anniversary across leap day")
         anniversary.close()
+    }
+
+    private static func exerciseOwnership(in directory: URL, check: (Bool, String) -> Void) async throws {
+        let parent = directory.appendingPathComponent("ownership", isDirectory: true)
+        let root = parent.appendingPathComponent("index", isDirectory: true)
+        let trash = parent.appendingPathComponent("trashed", isDirectory: true)
+        let clock = Clock()
+        let moveToTrash: @Sendable (URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: trash) }
+        let source = PhotoSearchIndex.Source.photos("ownership fixture")
+        let owner = PhotoSearchIndex(root: root, now: { clock.now }, requireProcessLock: true, trash: moveToTrash)
+        check(!FileManager.default.fileExists(atPath: parent.path), "the owner lock is established lazily")
+        let ownerWindow = owner.open(source)
+        let ownerRequest = try require(ownerWindow.beginScan())
+        let ownerScan = try require(await ownerRequest.prepared())
+        await ownerScan.remember(.init(text: "owner result"), asset: "a", version: "1")
+        let secondary = PhotoSearchIndex(root: root, retention: .sevenDays, now: { clock.now },
+                                         requireProcessLock: true, trash: moveToTrash)
+        let secondaryWindow = secondary.open(source)
+        let secondaryRequest = try require(secondaryWindow.beginScan())
+        let secondaryScan = await secondaryRequest.prepared()
+        let secondaryResult = await secondaryRequest.analysis(asset: "a", version: "1")
+        await secondaryRequest.remember(.init(text: "secondary result"), asset: "a", version: "1")
+        let ownerResult = await ownerScan.analysis(asset: "a", version: "1")
+        check(secondaryScan == nil && secondaryResult == nil && ownerResult?.text == "owner result",
+              "a secondary owner cannot access recognition even with an outstanding scan ticket")
+        ownerWindow.close()
+        clock.advance(8 * 24 * 60 * 60)
+        var maintenanceBlocked = false
+        do { try await secondary.maintain() } catch { maintenanceBlocked = true }
+        try await owner.applyRetention(.disabled)
+        var settingsBlocked = false
+        do { try await secondary.applyRetention(.forever) } catch { settingsBlocked = true }
+        let afterDisable = await secondaryRequest.prepared()
+        check(maintenanceBlocked && settingsBlocked && afterDisable == nil
+              && FileManager.default.fileExists(atPath: trash.path)
+              && !FileManager.default.fileExists(atPath: root.path),
+              "the owner keeps its lock after trashing and blocks secondary maintenance and retention changes")
+        secondaryWindow.close()
+    }
+
+    private static func exercisePinnedSource(in directory: URL, check: (Bool, String) -> Void) async throws {
+        func image(_ value: UInt8, at url: URL) throws {
+            let pixel = Data([value, value, value, 255])
+            let provider = try require(CGDataProvider(data: pixel as CFData))
+            let cgImage = try require(CGImage(width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: 32,
+                                              bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                              provider: provider, decode: nil, shouldInterpolate: false,
+                                              intent: .defaultIntent))
+            let output = try require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(output, cgImage, nil)
+            guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        func firstComponent(_ image: CGImage?) -> UInt8? {
+            guard let image, let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                     bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return context.data?.load(as: UInt8.self)
+        }
+
+        let dark = directory.appendingPathComponent("dark.png")
+        let light = directory.appendingPathComponent("light.png")
+        let link = directory.appendingPathComponent("linked.png")
+        try image(0, at: dark)
+        try image(255, at: light)
+        let fileManager = FileManager.default
+        try fileManager.createSymbolicLink(at: link, withDestinationURL: dark)
+        let pinned = try require(FileImageSource(link))
+        try fileManager.removeItem(at: link)
+        try fileManager.createSymbolicLink(at: link, withDestinationURL: light)
+        let decoded = PhotoSearchVision.thumbnail(from: pinned)
+        let unrelated = PhotoSearchVision.thumbnail(from: try require(FileImageSource(link)))
+        try fileManager.removeItem(at: link)
+        try fileManager.createSymbolicLink(at: link, withDestinationURL: dark)
+        check(firstComponent(decoded) == 0 && firstComponent(unrelated) == 255,
+              "production thumbnail decoding remains bound to the target opened before a symlink ABA")
     }
 
     private static func exerciseFolderSearch(in directory: URL, check: (Bool, String) -> Void) async throws {
@@ -243,10 +325,15 @@ enum PhotoSearchIndexSelfTest {
         let revoked = LibrarySearchEngine(indexSource: { lease }, readIndexMetadata: { _ in nil })
         let inaccessible = await libraryMatches(revoked, items: [asset], query: "recovered")
         check(inaccessible.isEmpty, "Photos rejects a persisted hit when current access cannot be verified")
-        let differentAlbum = LibrarySearchEngine(indexSource: { lease }, readIndexMetadata: { _ in .init(filename: nil) })
+        var currentLibrary = lease
+        let differentAlbum = LibrarySearchEngine(indexSource: { currentLibrary }, readIndexMetadata: { _ in .init(filename: nil) })
         let albumMatches = await libraryMatches(differentAlbum, items: [asset], query: "recovered")
         let outOfScope = await libraryMatches(differentAlbum, items: [cloud], query: "recovered")
         check(albumMatches == [asset.id] && outOfScope.isEmpty, "Photos shares valid local recognition across album scopes")
+        currentLibrary = PhotoSearchIndex(root: root).open(.photos("a different All Photos collection"))
+        let otherMatches = await libraryMatches(differentAlbum, items: [asset], query: "recovered")
+        check(otherMatches.isEmpty, "switching Photos libraries isolates memory and disk even with identical local asset IDs and versions")
+        currentLibrary.close()
         lease.close()
     }
 

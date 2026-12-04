@@ -104,55 +104,15 @@ enum BatchConvert {
         return type.conforms(to: .heic) || type.conforms(to: .heif)
     }
 
-    private final class OpenSource {
-        let descriptor: Int32
-        let identity: stat
-
-        init?(_ url: URL) {
-            let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-            guard descriptor >= 0 else { return nil }
-            var identity = stat()
-            guard fstat(descriptor, &identity) == 0, identity.st_mode & S_IFMT == S_IFREG else {
-                close(descriptor)
-                return nil
-            }
-            self.descriptor = descriptor
-            self.identity = identity
-        }
-
-        deinit { close(descriptor) }
-
-        func imageSource() -> CGImageSource? {
-            var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: nil, releaseBytePointer: nil,
-                getBytesAtPosition: { context, buffer, position, count in
-                    guard let context else { return 0 }
-                    let source = Unmanaged<OpenSource>.fromOpaque(context).takeUnretainedValue()
-                    var size: Int
-                    repeat {
-                        size = pread(source.descriptor, buffer, count, position)
-                    } while size < 0 && errno == EINTR
-                    return max(0, size)
-                }, releaseInfo: { context in
-                    if let context { Unmanaged<OpenSource>.fromOpaque(context).release() }
-                })
-            let context = Unmanaged.passRetained(self)
-            guard let provider = CGDataProvider(directInfo: context.toOpaque(), size: identity.st_size, callbacks: &callbacks) else {
-                context.release()
-                return nil
-            }
-            return CGImageSourceCreateWithDataProvider(provider, sourceOptions)
-        }
-
-        func verify(_ url: URL) throws {
-            var current = stat()
-            guard stat(url.path, &current) == 0, current.st_dev == identity.st_dev, current.st_ino == identity.st_ino,
-                  current.st_size == identity.st_size,
-                  current.st_mtimespec.tv_sec == identity.st_mtimespec.tv_sec,
-                  current.st_mtimespec.tv_nsec == identity.st_mtimespec.tv_nsec,
-                  current.st_ctimespec.tv_sec == identity.st_ctimespec.tv_sec,
-                  current.st_ctimespec.tv_nsec == identity.st_ctimespec.tv_nsec else {
-                throw CocoaError(.fileReadUnknown)
-            }
+    private static func verifySource(_ url: URL, identity: stat) throws {
+        var current = stat()
+        guard stat(url.path, &current) == 0, current.st_dev == identity.st_dev, current.st_ino == identity.st_ino,
+              current.st_size == identity.st_size,
+              current.st_mtimespec.tv_sec == identity.st_mtimespec.tv_sec,
+              current.st_mtimespec.tv_nsec == identity.st_mtimespec.tv_nsec,
+              current.st_ctimespec.tv_sec == identity.st_ctimespec.tv_sec,
+              current.st_ctimespec.tv_nsec == identity.st_ctimespec.tv_nsec else {
+            throw CocoaError(.fileReadUnknown)
         }
     }
 
@@ -253,12 +213,12 @@ enum BatchConvert {
                 break
             }
             autoreleasepool {
-                guard let input = OpenSource(url) else {
+                guard let input = FileImageSource(url) else {
                     sum.failed += 1
                     sum.failedNames.append(url.lastPathComponent)
                     return
                 }
-                let source = input.imageSource()
+                let source = input.imageSource(options: sourceOptions)
                 let work = needsWork(url, settings: s, source: source, fileSize: input.identity.st_size)
                 if work || (s.alwaysWrite && s.options.stripGPS), isMultiImageHEIC(source) {
                     sum.skippedMultiImageHEIC += 1
@@ -268,7 +228,7 @@ enum BatchConvert {
                 if s.options.watermark != nil || s.options.border != nil, !WatermarkEligibility.isStill(url) { sum.skippedMotion += 1; return }
                 guard work || s.alwaysWrite else { sum.skipped += 1; return }
                 let base = s.outputName?(url, indexOffset + sum.converted + 1) ?? url.deletingPathExtension().lastPathComponent
-                guard (try? input.verify(url)) != nil else {
+                guard (try? verifySource(url, identity: input.identity)) != nil else {
                     sum.failed += 1
                     sum.failedNames.append(url.lastPathComponent)
                     return
@@ -306,7 +266,7 @@ enum BatchConvert {
                 do {
                     let dest = try publish(data, to: s.outDir, directory: directory, identity: directoryIdentity,
                                            base: base, ext: s.ext, isCancelled: isCancelled,
-                                           verifySource: { try input.verify(url); try validateSource() })
+                                           verifySource: { try verifySource(url, identity: input.identity); try validateSource() })
                     sum.converted += 1
                     sum.outputs.append(dest)
                     if overLimit { sum.overLimit.append(dest.lastPathComponent) }
