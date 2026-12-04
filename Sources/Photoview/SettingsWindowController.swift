@@ -852,7 +852,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         retryIndexCleanup.isEnabled = true
         retryIndexCleanup.isHidden = failed == nil
         switch failed {
-        case .disabled:
+        case .disabled where PhotoSearchIndexRetention.selected == .disabled:
             indexRetentionNote.stringValue = L10n.t("set.searchIndex.trashFailed", "索引存储已关闭，但原有索引尚未移到废纸篓。")
         case .some:
             indexRetentionNote.stringValue = L10n.t("set.searchIndex.cleanupFailed", "无法清理搜索索引")
