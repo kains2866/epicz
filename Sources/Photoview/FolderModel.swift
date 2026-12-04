@@ -94,6 +94,8 @@ final class FolderModel {
     private var rawCounts: [String: Int] = [:]
     /// 打开的文件夹；照片全被删光了也还记着，别处再放进来能接着显示
     private(set) var folderURL: URL?
+    private let photoSearchIndex: PhotoSearchIndex?
+    private(set) var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
     /// 当前目录里已存在的 .xmp 旁车文件无扩展名小写集合（列目录时顺带收集，0 额外磁盘探测）
     private(set) var xmpStems: Set<String> = []
     private(set) var xmpFiles: [String: URL] = [:]
@@ -102,6 +104,10 @@ final class FolderModel {
     private var literalStems: [String: Set<String>] = [:]
 
     var knownPhotoFiles: [URL] { allItems.map(\.url) + listedSidecars }
+
+    init(photoSearchIndex: PhotoSearchIndex? = nil) {
+        self.photoSearchIndex = photoSearchIndex
+    }
 
     func hasSidecar(for url: URL) -> Bool { xmpStems.contains(Rating.sidecarStem(for: url)) }
     func noteSidecarPresent(for url: URL) { xmpStems.insert(Rating.sidecarStem(for: url)) }
@@ -451,6 +457,10 @@ final class FolderModel {
         // 同一个文件夹重新列（批量改名后）时，跟随访达下手动点的倒序留着
         let previous = self.folderURL == folderURL ? finderSort : nil
         self.folderURL = folderURL
+        // A reload of the same folder keeps its open window protected during renewal.
+        let opened = photoSearchIndex?.openFolder(folderURL)
+        closePhotoSearchIndexSource()
+        photoSearchIndexSource = opened
         refreshFinderSort()
         if let previous, finderSort?.key == previous.key { finderSort = previous }
 
@@ -555,7 +565,13 @@ final class FolderModel {
         return (added, missing)
     }
 
+    func closePhotoSearchIndexSource() {
+        photoSearchIndexSource?.close()
+        photoSearchIndexSource = nil
+    }
+
     func clear() {
+        closePhotoSearchIndexSource()
         folderURL = nil
         baseItems = []
         photoSearchMatches = nil

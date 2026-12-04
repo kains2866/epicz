@@ -23,6 +23,7 @@ final class EpiczPhotoSearchController {
 
     private var mountView: MountView?
     private var candidates = Candidates.empty
+    private weak var indexSource: PhotoSearchIndex.OpenSource?
     private var requestID: UUID?
     private var requestURLs: [URL] = []
     private var progress: (processed: Int, total: Int)?
@@ -93,7 +94,8 @@ final class EpiczPhotoSearchController {
         if shouldRestore { onClear() }
     }
 
-    func setCandidates(_ urls: [URL], folderID: URL?, generation: Int) {
+    func setCandidates(_ urls: [URL], folderID: URL?, generation: Int, indexSource: PhotoSearchIndex.OpenSource? = nil) {
+        self.indexSource = indexSource
         let next = Candidates(folderID: folderID, generation: generation, urls: urls)
         guard next != candidates else { return }
         candidates = next
@@ -132,7 +134,7 @@ final class EpiczPhotoSearchController {
         bar.updateStatus(.searching(processed: 0, total: urls.count, matches: 0))
         if shouldRestore { onClear() }
         guard requestID == id, progress != nil else { return }
-        engine.search(query: trimmed, mode: mode, urls: urls, requestID: id) { [weak self] id, event in
+        engine.search(query: trimmed, mode: mode, urls: urls, indexSource: indexSource, requestID: id) { [weak self] id, event in
             self?.receive(event, for: id)
         }
     }

@@ -53,7 +53,17 @@ public final class EpiczPhotoSearch {
     public func search(
         query: String, mode: Mode, urls: [URL], requestID: UUID = UUID(), onUpdate: @escaping Update
     ) -> UUID {
+        search(query: query, mode: mode, urls: urls, indexSource: nil, requestID: requestID, onUpdate: onUpdate)
+    }
+
+    @discardableResult
+    func search(
+        query: String, mode: Mode, urls: [URL], indexSource: PhotoSearchIndex.OpenSource?,
+        requestID: UUID = UUID(), onUpdate: @escaping Update
+    ) -> UUID {
         active?.cancel()
+        let scan = indexSource?.beginScan()
+        let indexFolder = indexSource?.source
         active = Task(priority: .utility) { [cache, analyzer, workerCount, permits] in
             guard !Task.isCancelled else { return }
 
@@ -63,11 +73,19 @@ public final class EpiczPhotoSearch {
                 let scope = Set(urls.filter(\.isFileURL).map { $0.deletingLastPathComponent().standardizedFileURL })
                 await cache.prepare(scope: scope)
                 guard !Task.isCancelled else { return }
+                let indexedScan: PhotoSearchIndex.Scan?
+                if let scan, scope.count == 1, let folder = scope.first,
+                   PhotoSearchIndex.Source.folder(folder) == indexFolder {
+                    indexedScan = scan
+                } else {
+                    indexedScan = nil
+                }
                 await withTaskGroup(of: PhotoSearchMatch?.self) { group in
                     func submit(_ url: URL) {
                         _ = group.addTaskUnlessCancelled {
                             await PhotoSearchWorker.match(
-                                url, query: query, scope: scope, cache: cache, permits: permits, analyzer: analyzer
+                                url, query: query, scope: scope, cache: cache, index: indexedScan,
+                                permits: permits, analyzer: analyzer
                             )
                         }
                     }
@@ -213,25 +231,42 @@ private struct PhotoSearchFileStamp: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
     let size: off_t
+    let birthSeconds: Int
+    let birthNanoseconds: Int
     let modifiedSeconds: Int
     let modifiedNanoseconds: Int
     let changedSeconds: Int
     let changedNanoseconds: Int
 
     init?(url: URL) {
-        var info = stat()
-        let status = url.withUnsafeFileSystemRepresentation { path in
-            guard let path else { return Int32(-1) }
-            return fstatat(AT_FDCWD, path, &info, 0)
+        let descriptor = url.withUnsafeFileSystemRepresentation { path in
+            path.map { open($0, O_RDONLY | O_CLOEXEC | O_NONBLOCK) } ?? -1
         }
-        guard status == 0 else { return nil }
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         device = info.st_dev
         inode = info.st_ino
         size = info.st_size
+        birthSeconds = info.st_birthtimespec.tv_sec
+        birthNanoseconds = info.st_birthtimespec.tv_nsec
         modifiedSeconds = info.st_mtimespec.tv_sec
         modifiedNanoseconds = info.st_mtimespec.tv_nsec
         changedSeconds = info.st_ctimespec.tv_sec
         changedNanoseconds = info.st_ctimespec.tv_nsec
+    }
+
+    func indexVersion(for url: URL, folderDevice: dev_t?) -> String {
+        // The source key normally identifies the volume. A symlink can point to another one.
+        let volume: String
+        if device == folderDevice {
+            volume = ""
+        } else {
+            volume = (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString)
+                ?? String(device)
+        }
+        return "\(volume):\(inode):\(size):\(birthSeconds):\(birthNanoseconds):\(modifiedSeconds):\(modifiedNanoseconds):\(changedSeconds):\(changedNanoseconds)"
     }
 }
 
@@ -302,43 +337,47 @@ private struct PhotoSearchMatch: Sendable {
 private enum PhotoSearchWorker {
     static func match(
         _ url: URL, query: PhotoSearchQuery, scope: Set<URL>, cache: PhotoSearchCache,
-        permits: PhotoSearchPermits, analyzer: EpiczPhotoSearch.Analyzer
+        index: PhotoSearchIndex.Scan?, permits: PhotoSearchPermits, analyzer: EpiczPhotoSearch.Analyzer
     ) async -> PhotoSearchMatch? {
         guard !Task.isCancelled else { return nil }
         guard url.isFileURL else { return PhotoSearchMatch(url: url, isMatch: false) }
 
         let stamp = PhotoSearchFileStamp(url: url)
+        let version = index.flatMap { scan in stamp?.indexVersion(for: url, folderDevice: scan.folderDevice) }
+        let asset = url.lastPathComponent
         var analysis = EpiczPhotoSearch.Analysis()
         if let stamp, let cached = await cache.analysis(for: url, stamp: stamp, scope: scope) { analysis = cached }
+        var loadedIndex = false
+        if (query.mode.includesContent && analysis.categories == nil) || (query.mode.includesText && analysis.text == nil),
+           let index, let version, let stored = await index.analysis(asset: asset, version: version) {
+            analysis = .init(categories: analysis.categories ?? stored.categories, text: analysis.text ?? stored.text)
+            loadedIndex = true
+        }
         guard !Task.isCancelled else { return nil }
 
         let needsContent = query.mode.includesContent && analysis.categories == nil
         let needsText = query.mode.includesText && analysis.text == nil
+        var fresh: EpiczPhotoSearch.Analysis?
         if needsContent || needsText {
             let mode: EpiczPhotoSearch.Mode = needsContent && needsText ? .all : (needsContent ? .content : .text)
             guard await permits.acquire() else { return nil }
-            let fresh: EpiczPhotoSearch.Analysis?
-            if Task.isCancelled {
-                fresh = nil
-            } else {
-                fresh = try? await analyzer(url, mode)
-            }
+            let recognized = Task.isCancelled ? nil : try? await analyzer(url, mode)
             await permits.release()
-            if let fresh {
-                guard !Task.isCancelled else { return nil }
-                analysis = .init(
-                    categories: fresh.categories ?? analysis.categories,
-                    text: fresh.text.map(PhotoSearchQuery.normalizedText) ?? analysis.text
-                )
+            if let recognized {
+                let result = EpiczPhotoSearch.Analysis(categories: recognized.categories,
+                                                      text: recognized.text.map(PhotoSearchQuery.normalizedText))
+                fresh = result
+                analysis = .init(categories: result.categories ?? analysis.categories, text: result.text ?? analysis.text)
             }
         }
 
         guard !Task.isCancelled else { return nil }
         if let stamp {
             guard PhotoSearchFileStamp(url: url) == stamp else { return PhotoSearchMatch(url: url, isMatch: false) }
-            if needsContent || needsText, analysis.categories != nil || analysis.text != nil {
+            if loadedIndex || fresh?.categories != nil || fresh?.text != nil {
                 await cache.remember(analysis, for: url, stamp: stamp, scope: scope)
             }
+            if let index, let version, let fresh { await index.remember(fresh, asset: asset, version: version) }
         }
         return PhotoSearchMatch(url: url, isMatch: query.matches(analysis))
     }

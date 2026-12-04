@@ -82,7 +82,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     static let pagingZoomKey = "systemLibraryKeepPagingZoom"
     lazy var searchController: LibrarySearchController = {
         let controller = LibrarySearchController(
-            engine: LibrarySearchEngine(analyzer: { [weak self] item, mode in
+            engine: LibrarySearchEngine(source: source, analyzer: { [weak self] item, mode in
                 await self?.searchAnalysis(item, mode: mode) ?? nil
             }),
             onResults: { [weak self] in self?.applySearchResults($0) },

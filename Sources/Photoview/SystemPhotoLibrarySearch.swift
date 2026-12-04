@@ -20,6 +20,12 @@ struct LibrarySearchAnalysis: Sendable {
 /// from downloading cloud-only photos.
 typealias LibrarySearchAnalyzer = @Sendable (LibraryImageItem, EpiczPhotoSearch.Mode) async -> LibrarySearchAnalysis?
 
+struct LibrarySearchMetadata: Sendable {
+    let filename: String?
+}
+
+typealias LibrarySearchMetadataReader = @MainActor @Sendable (LibraryImageItem) async -> LibrarySearchMetadata?
+
 enum LibrarySearchEvent: Sendable {
     /// Reported once per inspected item. `skipped` counts items that could not
     /// be read locally and are therefore outside the indexed scope.
@@ -96,12 +102,26 @@ final class LibrarySearchEngine {
     private let permits: PhotoSearchPermits
     private let workerCount: Int
     private let analyzer: LibrarySearchAnalyzer
+    private let indexSource: @MainActor () -> PhotoSearchIndex.OpenSource?
+    private let readIndexMetadata: LibrarySearchMetadataReader
     private var active: Task<Void, Never>?
 
-    init(maxConcurrentImages: Int = 2, analyzer: @escaping LibrarySearchAnalyzer = { _, _ in nil }) {
+    init(maxConcurrentImages: Int = 2,
+         indexSource: @escaping @MainActor () -> PhotoSearchIndex.OpenSource? = { nil },
+         readIndexMetadata: @escaping LibrarySearchMetadataReader = { _ in nil },
+         analyzer: @escaping LibrarySearchAnalyzer = { _, _ in nil }) {
         workerCount = max(1, maxConcurrentImages)
         permits = PhotoSearchPermits(limit: max(1, maxConcurrentImages))
+        self.indexSource = indexSource
+        self.readIndexMetadata = readIndexMetadata
         self.analyzer = analyzer
+    }
+
+    convenience init(source: SystemLibraryProviding, analyzer: @escaping LibrarySearchAnalyzer) {
+        let photoKit = source as? SystemPhotoLibrarySource
+        self.init(indexSource: { [weak photoKit] in photoKit?.photoSearchIndexSource },
+                  readIndexMetadata: { [weak photoKit] item in await photoKit?.searchIndexMetadata(for: item) },
+                  analyzer: analyzer)
     }
 
     deinit { active?.cancel() }
@@ -114,7 +134,8 @@ final class LibrarySearchEngine {
         requestID: UUID = UUID(), onUpdate: @escaping @MainActor (UUID, LibrarySearchEvent) -> Void
     ) -> UUID {
         active?.cancel()
-        active = Task(priority: .utility) { [cache, permits, workerCount, analyzer] in
+        let scan = indexSource()?.beginScan()
+        active = Task(priority: .utility) { [cache, permits, workerCount, analyzer, readIndexMetadata] in
             guard !Task.isCancelled else { return }
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let labels = mode.includesContent
@@ -130,7 +151,8 @@ final class LibrarySearchEngine {
                     func submit(_ item: LibraryImageItem) {
                         _ = group.addTaskUnlessCancelled {
                             await LibrarySearchWorker.match(
-                                item, matcher: matcher, cache: cache, permits: permits
+                                item, matcher: matcher, cache: cache, permits: permits,
+                                index: scan, readIndexMetadata: readIndexMetadata
                             )
                         }
                     }
@@ -182,10 +204,24 @@ private struct LibrarySearchOutcome: Sendable {
 private enum LibrarySearchWorker {
     static func match(
         _ item: LibraryImageItem, matcher: LibrarySearchMatcher,
-        cache: LibrarySearchCache, permits: PhotoSearchPermits
+        cache: LibrarySearchCache, permits: PhotoSearchPermits,
+        index: PhotoSearchIndex.Scan?, readIndexMetadata: LibrarySearchMetadataReader
     ) async -> LibrarySearchOutcome? {
         guard !Task.isCancelled else { return nil }
         var analysis = await cache.analysis(for: item) ?? LibrarySearchAnalysis()
+        let version = index.flatMap { _ in indexVersion(for: item) }
+        if (matcher.mode.includesContent && analysis.categories == nil) || (matcher.mode.includesText && analysis.text == nil),
+           let index, let version, let stored = await index.analysis(asset: item.id, version: version) {
+            guard !Task.isCancelled else { return nil }
+            guard let metadata = await readIndexMetadata(item) else {
+                return deliver(.init(), item: item, matcher: matcher)
+            }
+            guard !Task.isCancelled else { return nil }
+            analysis = .init(categories: analysis.categories ?? stored.categories, text: analysis.text ?? stored.text,
+                             filename: metadata.filename)
+            await cache.remember(analysis, for: item)
+        }
+
         let needsContent = matcher.mode.includesContent && analysis.categories == nil
         let needsText = matcher.mode.includesText && analysis.text == nil
         guard needsContent || needsText else { return deliver(analysis, item: item, matcher: matcher) }
@@ -196,14 +232,25 @@ private enum LibrarySearchWorker {
         await permits.release()
         guard !Task.isCancelled else { return nil }
         if let fresh {
+            let text = fresh.text.map(PhotoSearchQuery.normalizedText)
             analysis = LibrarySearchAnalysis(categories: fresh.categories ?? analysis.categories,
-                                              text: fresh.text.map(PhotoSearchQuery.normalizedText) ?? analysis.text,
+                                              text: text ?? analysis.text,
                                               filename: fresh.filename ?? analysis.filename)
             if analysis.categories != nil || analysis.text != nil {
                 await cache.remember(analysis, for: item)
             }
+            if let index, let version {
+                await index.remember(.init(categories: fresh.categories, text: text), asset: item.id, version: version)
+            }
         }
         return deliver(analysis, item: item, matcher: matcher)
+    }
+
+    private static func indexVersion(for item: LibraryImageItem) -> String? {
+        // A missing modification date cannot reliably identify edited content.
+        guard let modified = item.modificationDate else { return nil }
+        let media = item.videoDuration.map { "video:\($0.bitPattern)" } ?? (item.isLivePhoto ? "live" : "photo")
+        return "\(modified.timeIntervalSinceReferenceDate.bitPattern):\(item.pixelSize.width):\(item.pixelSize.height):\(media):\(item.hasAdjustments)"
     }
 
     private static func deliver(
