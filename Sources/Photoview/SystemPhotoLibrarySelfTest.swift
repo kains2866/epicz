@@ -290,9 +290,13 @@ enum SystemPhotoLibrarySelfTest {
         check(source.mainRequest?.asset == "102", "removal selects nearest surviving index")
 
         func choose(_ index: Int) {
-            guard menu.numberOfItems > index else { check(false, "missing album \(index)"); return }
-            menu.selectItem(at: index)
-            _ = menu.sendAction(menu.action, to: menu.target)
+            guard let popup = menu.menu, let item = popup.item(at: index) else {
+                check(false, "missing album \(index)")
+                return
+            }
+            popup.update()
+            check(item.isEnabled, "AppKit keeps album \(index) enabled when opening the popup")
+            popup.performActionForItem(at: index)
         }
         choose(1)
         let outdated = source.loads.last
@@ -310,6 +314,13 @@ enum SystemPhotoLibrarySelfTest {
         } catch { check(false, "could not activate the album fixture") }
         check(cv.selectionIndexPaths.map(\.item).sorted() == [0, 1, 2, 3] && source.mainRequest?.asset == "102",
               "select all stays within the active album and preserves the display")
+        choose(0)
+        check(source.loads.last?.album == nil && menu.indexOfSelectedItem == 0, "the popup returns to All Photos")
+        source.loads.last?.finish(albums, FakeAssets(count: 8, offset: 99))
+        choose(2)
+        source.loads.last?.finish(albums, FakeAssets(count: 4, offset: 100))
+        strip.collectionView.onClick?(2, [])
+        check(source.mainRequest?.asset == "102", "the third album photo is selected before album removal")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         source.loads.last?.finish([], FakeAssets(count: 0))
         check(source.loads.last?.album == nil, "deleted album falls back to All Photos")
