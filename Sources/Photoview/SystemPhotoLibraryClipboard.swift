@@ -110,6 +110,7 @@ extension SystemPhotoLibraryViewController {
             command.representedObject = LibraryContextTarget(viewer: self, asset: item, action: action, menuTarget: target)
             command.action = #selector(performLibraryContextCommand(_:))
         }
+        appendMembershipCommands(to: menu, origin: target.map { $0 as Any } ?? item)
     }
 
     private func copyTarget(_ sender: Any?) -> LibraryImageItem? {

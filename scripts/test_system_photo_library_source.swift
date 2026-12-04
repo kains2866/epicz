@@ -1,4 +1,5 @@
-// Compile this file together with Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity}.swift.
+// Compile this file together with Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership}.swift.
+// Compile this file together with SystemPhotoLibrarySource.swift and SystemPhotoLibraryMembership.swift.
 import AppKit
 import Photos
 
@@ -333,9 +334,7 @@ private struct ProviderTests {
             precondition(photos.options?.version == .current && photos.options?.isNetworkAccessAllowed == network)
             precondition(photos.options?.isSynchronous == false)
         }
-<<<<<<< HEAD
         precondition(item.hasAdjustments)
-=======
         _ = source.requestLocalAnalysis(item: item, size: size) {
             precondition(Thread.isMainThread)
             if case .image(_, final: true) = $0 { events.append("analysis") }

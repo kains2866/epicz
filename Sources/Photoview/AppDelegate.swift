@@ -148,6 +148,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if photoWorkflowFixtures(for: "--system-photo-library-membership-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryMembershipSelfTest.run()) }
+            }
+            return
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -2041,6 +2049,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.newWindow", "新建窗口"), #selector(AppDelegate.newWindowAction(_:)), "n").target = self
             item(m, L10n.t("menu.open", "打开…"), #selector(ViewerViewController.openFolderPanel(_:)), "o")
             item(m, L10n.t("library.open", "打开系统照片图库"), #selector(openSystemPhotoLibrary(_:)))
+            item(m, LibraryMembershipText.title(for: .add), #selector(SystemPhotoLibraryViewController.addPhotosToAlbum(_:)))
+            item(m, LibraryMembershipText.title(for: .remove), #selector(SystemPhotoLibraryViewController.removePhotosFromAlbum(_:)))
+            item(m, LibraryMembershipText.reverse, #selector(SystemPhotoLibraryViewController.reverseAlbumMembership(_:)))
             let recent = NSMenuItem(title: L10n.t("menu.openRecent", "最近打开"), action: nil, keyEquivalent: "")
             recentMenu.title = recent.title
             recentMenu.delegate = self
