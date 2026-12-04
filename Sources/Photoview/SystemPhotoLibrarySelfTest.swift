@@ -58,13 +58,13 @@ enum SystemPhotoLibrarySelfTest {
             check(matches.first?.accessibilityLabel()?.isEmpty == false, "toolbar supplies an accessibility label for \(key)")
         }
         let albums = [LibraryAlbum(id: "a", title: "Trip"), LibraryAlbum(id: "b", title: "Trip")]
-        let large = FakeAssets(count: 10_000)
-        source.loads.last?.finish(albums, large)
+        source.loads.last?.finish(albums, FakeAssets(count: 20))
         root.layoutSubtreeIfNeeded()
         let albumFrame = menu.superview!.convert(menu.alignmentRect(forFrame: menu.frame), to: nil)
         if let zoom = window.standardWindowButton(.zoomButton) {
             let light = zoom.convert(zoom.bounds, to: nil)
-            check(abs(albumFrame.minX - light.maxX - 12) <= 1 && abs(albumFrame.midY - light.midY) <= 1,
+            let gap = root.userInterfaceLayoutDirection == .rightToLeft ? light.minX - albumFrame.maxX : albumFrame.minX - light.maxX
+            check(abs(gap - 12) <= 1 && abs(albumFrame.midY - light.midY) <= 1,
                   "album menu follows the actual traffic lights on their centerline")
         } else { check(false, "missing native traffic lights") }
         let name = "Estuary at sunset – the long original filename from the camera.JPG"
@@ -82,9 +82,14 @@ enum SystemPhotoLibrarySelfTest {
         preferences.set(true, forKey: "showFileName")
         SettingsWindowController.notify("fileName")
         let earlierName = source.filenameRequests.last?.1
-        viewer.navigateForward(nil)
-        source.filenameRequests.last?.1("next.JPG")
+        let requestsBeforePaging = source.filenameRequests.count
+        for _ in 0..<12 { viewer.navigateForward(nil) }
+        check(source.filenameRequests.count == requestsBeforePaging && source.mainRequest?.asset == "12",
+              "rapid paging issues foreground pixel requests without enqueuing superseded title lookups")
         earlierName?(name)
+        check(filename?.isHidden == true && source.filenameRequests.count == requestsBeforePaging + 1 && source.filenameRequests.last?.0 == "12",
+              "only the latest title is requested when the outstanding lookup completes")
+        source.filenameRequests.last?.1("next.JPG")
         check(filename?.stringValue == "next.JPG" && filename?.isHiddenOrHasHiddenAncestor == false,
               "an older filename callback cannot replace the newly displayed asset")
         let clip = LibraryImageItem(id: "clip", pixelSize: CGSize(width: 1920, height: 1080), modificationDate: nil,
@@ -96,13 +101,14 @@ enum SystemPhotoLibrarySelfTest {
         check(source.filenameRequests.last?.0 == clip.id && filename?.stringValue == "Estuary.mov",
               "video title uses the original movie resource")
         source.changed?()
+        let large = FakeAssets(count: 10_000)
         source.loads.last?.finish(albums, large)
         viewer.goFirst(nil)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             window.setContentSize(NSSize(width: 640, height: 420))
             root.layoutSubtreeIfNeeded()
-            check(!canvas.bounds.isEmpty && !strip.bounds.isEmpty && menu.frame.maxX < root.bounds.maxX,
+            check(!canvas.bounds.isEmpty && !strip.bounds.isEmpty && root.bounds.contains(menu.convert(menu.bounds, to: root)),
                   "controls fit minimum window in " + appearance.rawValue)
         }
         check(strip.collectionView.numberOfItems(inSection: 0) == large.count, "large snapshot")
@@ -180,7 +186,8 @@ enum SystemPhotoLibrarySelfTest {
         let scrolled = strip.debugScrollX
         cv.onBlankClick?()
         check(strip.debugScrollX == scrolled, "blank click preserves the scroll position with a single selection")
-        check(large.reads < 150 && source.requests.allSatisfy { !$0.network }, "ordinary selection keeps the large snapshot lazy and local")
+        check(large.reads < 150 && source.requests.allSatisfy { !$0.network },
+              "ordinary selection keeps the large snapshot lazy and local (reads=\(large.reads), requests=\(source.requests.count), network=\(source.requests.filter(\.network).count))")
         strip.collectionView.onClick?(20, [])
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
