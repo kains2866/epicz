@@ -289,7 +289,15 @@ final class SystemPhotoLibraryEditView: NSView {
                 self.canvas.set(image: input.image, resetToFit: true, isNew: true)
                 self.applyPendingIntent()
             case let .failure(error):
-                self.phase = !network && (error as? LibraryEditingError) == .cloud ? .cloud : .prepareFailed(network: network)
+                switch error as? LibraryEditingError {
+                case .notEditable, .livePhotoUnsupported:
+                    self.pendingIntent = nil
+                    self.phase = .unavailable
+                case .cloud where !network:
+                    self.phase = .cloud
+                default:
+                    self.phase = .prepareFailed(network: network)
+                }
                 self.status.stringValue = error.localizedDescription
             }
             self.updateControls()
@@ -344,8 +352,21 @@ final class SystemPhotoLibraryEditView: NSView {
         angleValue.stringValue = String(format: "%.1f°", locale: Locale.current, canvas.fineDegrees)
     }
 
+    private func updateCropInset() {
+        let surface = statusBar.isHidden ? bar : statusBar
+        let top = canvas.convert(surface.bounds, from: surface).minY
+        canvas.cropBottomInset = max(0, canvas.bounds.maxY - top)
+    }
+
+    override func layout() {
+        super.layout()
+        if canvas.isCropping { updateCropInset() }
+    }
+
     func beginCrop() {
         guard canStartCrop, window?.attachedSheet == nil, checkAccess() else { return }
+        layoutSubtreeIfNeeded()
+        updateCropInset()
         canvas.beginCrop(initialAspect: .free)
         syncAngle()
         updateControls()

@@ -7,7 +7,7 @@ import os
 enum SystemPhotoLibraryEditSelfTest {
     private final class Editor: LibraryEditingProviding {
         var prepares: [(item: LibraryImageItem, network: Bool, progress: (Double) -> Void, finish: (Result<LibraryEditingInput, Error>) -> Void)] = []
-        var saves: [(input: LibraryEditingInput, image: CGImage, finish: (Result<Void, Error>) -> Void)] = []
+        var saves: [(input: LibraryEditingInput, image: CGImage, albumID: String?, finish: (Result<Void, Error>) -> Void)] = []
         var cancellations = 0
 
         func prepare(item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
@@ -17,7 +17,7 @@ enum SystemPhotoLibraryEditSelfTest {
         }
 
         func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
-            saves.append((input, image, completion))
+            saves.append((input, image, albumID, completion))
         }
     }
 
@@ -180,6 +180,46 @@ enum SystemPhotoLibraryEditSelfTest {
             press("photoLibrary.browse.rotateRight")
             editor.prepares.last?.finish(.success(input))
             check(canvas()?.rotationTurns == 1 && editor.saves.isEmpty, "right rotation starts its matching unsaved draft")
+            let collection = viewer.strip.collectionView
+            func nativeSelect(_ index: Int) {
+                let paths: Set<IndexPath> = [IndexPath(item: index, section: 0)]
+                collection.selectionIndexPaths = paths
+                collection.delegate?.collectionView?(collection, didSelectItemsAt: paths)
+            }
+            press("split.mode.crop") // The quarter-turned input is portrait.
+            for size in [NSSize(width: 640, height: 420), NSSize(width: 720, height: 480)] {
+                window.setContentSize(size)
+                root.layoutSubtreeIfNeeded()
+                if let overlay = canvas()?.debugCropOverlay {
+                    let lowerHandle = NSPoint(x: overlay.cropFrame.midX, y: overlay.cropFrame.maxY)
+                    check(root.hitTest(overlay.convert(lowerHandle, to: root.superview)) === overlay,
+                          "portrait crop lower handle receives native hits at \(size)")
+                } else { check(false, "missing portrait crop overlay") }
+            }
+            window.setContentSize(NSSize(width: 640, height: 420))
+            press("rot.bar.cancel")
+            nativeSelect(2)
+            check(collection.selectionIndexPaths == [IndexPath(item: 1, section: 0)] && canvas()?.rotationTurns == 1,
+                  "native selection restores the highlight while a dirty draft is locked")
+            press("alert.cancel")
+            source.loads.last?.finish([], assets)
+            press("photoLibrary.browse.crop")
+            let nativePending = editor.prepares.last
+            let priorCancellations = editor.cancellations
+            nativeSelect(2)
+            nativePending?.finish(.success(input))
+            check(viewer.displayedAsset?.id == "2" && !viewer.isEditingLibraryPhoto && editor.cancellations == priorCancellations + 1,
+                  "native selection retires preparation and rejects late crop input")
+            for error in [LibraryEditingError.notEditable, .livePhotoUnsupported] {
+                press("photoLibrary.browse.crop")
+                editor.prepares.last?.finish(.failure(error))
+                check(button("photoLibrary.retry") == nil && button("alert.cancel") == nil && button("trashhelp.ok")?.isEnabled == true &&
+                      visible(NSTextField.self, in: root) { $0.stringValue == error.localizedDescription } != nil,
+                      "unsupported editable input explains the failure and offers only dismissal: \(error)")
+                press("trashhelp.ok")
+                source.loads.last?.finish([], assets)
+            }
+            press("photoLibrary.browse.edit")
             press("alert.cancel")
             let video = LibraryImageItem(id: "clip", pixelSize: .zero, modificationDate: nil, media: .video(duration: 3))
             source.loads.last?.finish([], LibrarySearchFilter([video]))
@@ -369,10 +409,48 @@ enum SystemPhotoLibraryEditSelfTest {
         revoked?.finish(.success(input))
         check(source.stops == 1 && editor.saves.count == 3 && canvas()?.unfilteredDisplayImage == nil,
               "permission loss clears draft and rejects late input")
+        failures += testSearchRefreshPreservesDraft(image: image)
         failures += testEditorCommandsAndIncompleteRender(image: image)
         failures += testDraftCopy(image: image)
         NSLog("LIBRARYEDITTEST summary failures=%d", failures)
         return failures
+    }
+
+    private static func testSearchRefreshPreservesDraft(image: CGImage) -> Int32 {
+        let source = SearchFakeLibrary(), editing = Editor()
+        source.analysisResult = .failure // The real search can still match the synthetic filename.
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing, details: DraftDetails(), preferences: preferences)
+        let window = NSWindow(contentViewController: viewer)
+        defer { viewer.stop(); window.orderOut(nil) }
+        let album = LibraryAlbum(id: "edit-search", title: "Fixture")
+        let first = FakeAssets(count: 2, offset: 2000)
+        source.loads.last?.finish([album], first)
+        viewer.albums.selectItem(at: 1)
+        viewer.albums.sendAction(viewer.albums.action, to: viewer.albums.target)
+        source.loads.last?.finish([album], first)
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "IMG_002001.JPG", mode: .text)
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while viewer.debugVisibleIDs != ["2001"], Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        guard viewer.displayedAsset == first.item(at: 1) else { NSLog("LIBRARYEDITTEST FAIL search did not isolate fixture"); return 1 }
+        viewer.browseRotateRight()
+        editing.prepares.last?.finish(.success(LibraryEditingInput(image: image)))
+        guard let draft = viewer.view.subviews.compactMap({ $0 as? SystemPhotoLibraryEditView }).first, draft.canSubmitDraft else { return 1 }
+        viewer.revalidateSnapshot()
+        source.loads.last?.finish([album], FakeAssets(count: 2002)) // Same version, now beyond the searched first 2,000.
+        guard viewer.debugVisibleIDs.isEmpty, draft.superview != nil, draft.canSubmitDraft, viewer.protectsEditDraft else {
+            NSLog("LIBRARYEDITTEST FAIL album refresh discarded searchable asset's dirty draft outside current batch"); return 1
+        }
+        draft.saveEdit()
+        guard editing.saves.count == 1, let save = editing.saves.first, save.albumID == album.id,
+              save.input.image === image, save.image.width == image.height else {
+            NSLog("LIBRARYEDITTEST FAIL could not submit preserved rotated pixels"); return 1
+        }
+        save.finish(.success(()))
+        return 0
     }
 
     private static func testEditorCommandsAndIncompleteRender(image: CGImage) -> Int32 {
