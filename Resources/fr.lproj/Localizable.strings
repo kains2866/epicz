@@ -1598,3 +1598,14 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.originals.companions" = "Inclure les variantes (RAW/JPEG) et la vidéo de la Live Photo";
 "photoLibrary.originals.progress" = "Exportation des fichiers originaux…";
 "photoLibrary.compare.noEdits" = "Cette photo n’a pas été retouchée. Pour comparer deux photos distinctes, fermez la comparaison, sélectionnez les deux photos, puis rouvrez la comparaison avant/après.";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filtrer";
+"lib.pick.mark" = "Marquer / démarquer";
+"lib.pick.marked" = "Marquée";
+"lib.filter.all" = "Toutes les photos";
+"lib.filter.picked" = "Afficher les marquées";
+"lib.filter.rating" = "Étoiles ≥ %d";
+"lib.filter.color" = "Filtrer par mot-clé couleur";
+"menu.favorite" = "Favori Photos";
+"lib.rating.failed" = "Impossible d’enregistrer la note";
+"lib.favorite.failed" = "Impossible de modifier le favori Photos";

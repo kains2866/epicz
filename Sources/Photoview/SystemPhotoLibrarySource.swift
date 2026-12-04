@@ -22,6 +22,8 @@ struct LibraryImageItem: Equatable {
     let pixelSize: CGSize
     let modificationDate: Date?
     var hasAdjustments = false
+    var isFavorite: Bool = false
+    var nativeRating: Int? = nil
 }
 enum LibraryImageResult { case image(CGImage, final: Bool), cloud, failure }
 
@@ -42,6 +44,10 @@ extension LibraryAssets {
 
 protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
+    /// Namespace for Flipic-local picks, colors and fallback ratings (issue #39).
+    var libraryIdentifier: String { get }
+    /// True when this runtime exposes the native per-asset rating (macOS 27).
+    var supportsNativeRatings: Bool { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -52,6 +58,9 @@ protocol SystemLibraryProviding: AnyObject {
     func cancel(_ request: Int32)
     func observe(_ changed: @escaping () -> Void)
     func stop()
+    /// Production-only PhotoKit writes; tests must inject synthetic results instead.
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void)
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void)
 }
 
 extension SystemLibraryProviding {
@@ -64,6 +73,10 @@ extension SystemLibraryProviding {
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
+    var libraryIdentifier: String { "system" }
+    var supportsNativeRatings: Bool { false }
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) { completion(false) }
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) { completion(false) }
 }
 
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
@@ -81,6 +94,38 @@ protocol PhotoKitAccess: AnyObject {
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+}
+
+/// Native per-asset rating (macOS 27 SDK and runtime). Missing capability maps
+/// to nil so older systems fall back to the local store without data loss.
+enum PhotoKitRating {
+    static func read(_ asset: PHAsset) -> Int? {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { return max(0, Int(asset.rating.rawValue)) }
+        #endif
+        return nil
+    }
+
+    static var isSupported: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { return true }
+        #endif
+        return false
+    }
+
+    /// Applies `rating` inside a performChanges batch. Production only.
+    static func apply(_ rating: Int, to assets: [PHAsset]) throws {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            let value = PHAsset.Rating(rawValue: min(max(rating, 0), 5)) ?? .unset
+            for asset in assets {
+                PHAssetChangeRequest(for: asset).rating = value
+            }
+            return
+        }
+        #endif
+        throw CocoaError(.featureUnsupported)
+    }
 }
 
 enum LibraryPhotoFilename {
@@ -232,7 +277,9 @@ private struct PhotoSnapshot: LibraryAssets {
         let asset = result!.object(at: sortIndex?.fetchIndices[position] ?? position)
         return LibraryImageItem(id: asset.localIdentifier,
                                 pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                                modificationDate: asset.modificationDate, hasAdjustments: asset.hasAdjustments)
+                                modificationDate: asset.modificationDate, hasAdjustments: asset.hasAdjustments,
+                                isFavorite: asset.isFavorite,
+                                nativeRating: PhotoKitRating.read(asset))
     }
 
     func positions(of ids: [String]) -> [Int: String] {
@@ -495,6 +542,39 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         pending.cancelled = true
         pending.operation.cancel()
         if let nativeID = pending.nativeID { access.cancel(nativeID) }
+    }
+
+    var supportsNativeRatings: Bool { PhotoKitRating.isSupported }
+
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+        performProductionWrite(ids: ids, completion: completion) { assets in
+            for asset in assets {
+                PHAssetChangeRequest(for: asset).isFavorite = favorite
+            }
+        }
+    }
+
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard PhotoKitRating.isSupported else { completion(false); return }
+        performProductionWrite(ids: ids, completion: completion) { assets in
+            try PhotoKitRating.apply(rating, to: assets)
+        }
+    }
+
+    /// PhotoKit writes run here and only here: permission is checked first and
+    /// the change batch is applied through performChanges on the shared library.
+    private func performProductionWrite(ids: [String], completion: @escaping (Bool) -> Void,
+                                        changes: @escaping ([PHAsset]) throws -> Void) {
+        guard !ids.isEmpty, LibraryPermission(access.status) == .allowed else { completion(false); return }
+        let result = access.images(ids: ids)
+        let assets = result.objects(at: IndexSet(integersIn: 0..<result.count))
+        PHPhotoLibrary.shared().performChanges {
+            // A thrown change aborts the batch; the completion handler below
+            // still delivers the outcome, so failures are reported exactly once.
+            _ = try? changes(assets)
+        } completionHandler: { success, _ in
+            DispatchQueue.main.async { completion(success) }
+        }
     }
 
     func observe(_ changed: @escaping () -> Void) {

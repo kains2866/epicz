@@ -1598,3 +1598,14 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.originals.companions" = "Bao gồm ảnh thay thế (RAW/JPEG) và video Live Photo";
 "photoLibrary.originals.progress" = "Đang xuất tệp gốc…";
 "photoLibrary.compare.noEdits" = "Ảnh này chưa được chỉnh sửa. Để so sánh hai ảnh khác nhau, hãy đóng chế độ so sánh, chọn cả hai ảnh rồi mở lại chế độ so sánh trước và sau.";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Lọc";
+"lib.pick.mark" = "Đánh dấu / bỏ đánh dấu";
+"lib.pick.marked" = "Đã đánh dấu";
+"lib.filter.all" = "Tất cả ảnh";
+"lib.filter.picked" = "Chỉ xem đã đánh dấu";
+"lib.filter.rating" = "Xếp hạng ≥ %d";
+"lib.filter.color" = "Lọc theo thẻ màu";
+"menu.favorite" = "Yêu thích trên Photos";
+"lib.rating.failed" = "Không thể lưu xếp hạng";
+"lib.favorite.failed" = "Không thể thay đổi mục yêu thích trên Photos";

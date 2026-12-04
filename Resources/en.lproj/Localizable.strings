@@ -1610,3 +1610,14 @@ Drop a folder or image to open";
 "photoLibrary.originals.companions" = "Include alternate photos (RAW/JPEG) and Live Photo video";
 "photoLibrary.originals.progress" = "Exporting original resources…";
 "photoLibrary.compare.noEdits" = "This photo has no edits. To compare two separate photos, close the comparison, select both photos, and open Before/After again.";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Filter";
+"lib.pick.mark" = "Mark / Unmark";
+"lib.pick.marked" = "Marked";
+"lib.filter.all" = "All Photos";
+"lib.filter.picked" = "Show Marked Only";
+"lib.filter.rating" = "Rating ≥ %d";
+"lib.filter.color" = "Filter by Color Tag";
+"menu.favorite" = "Photos Favorite";
+"lib.rating.failed" = "Couldn’t save the rating";
+"lib.favorite.failed" = "Couldn’t change the Photos favorite";

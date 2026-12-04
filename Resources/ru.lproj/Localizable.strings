@@ -1598,3 +1598,14 @@ Return  Переименовать текущее изображение
 "photoLibrary.originals.companions" = "Включить альтернативные версии (RAW/JPEG) и видео Live Photo";
 "photoLibrary.originals.progress" = "Экспорт исходных файлов…";
 "photoLibrary.compare.noEdits" = "Это фото не редактировалось. Чтобы сравнить два разных фото, закройте сравнение, выберите оба снимка и снова откройте сравнение до и после.";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "Фильтр";
+"lib.pick.mark" = "Отметить / снять отметку";
+"lib.pick.marked" = "Отмечено";
+"lib.filter.all" = "Все фото";
+"lib.filter.picked" = "Только отмеченные";
+"lib.filter.rating" = "Рейтинг ≥ %d";
+"lib.filter.color" = "Фильтр по цветной метке";
+"menu.favorite" = "Избранное в Photos";
+"lib.rating.failed" = "Не удалось сохранить оценку";
+"lib.favorite.failed" = "Не удалось изменить избранное в Photos";

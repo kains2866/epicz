@@ -1598,3 +1598,14 @@ Return  表示中の画像を名称変更
 "photoLibrary.originals.companions" = "別形式の写真（RAW/JPEG）とLive Photosのビデオを含める";
 "photoLibrary.originals.progress" = "オリジナルのファイルを書き出し中…";
 "photoLibrary.compare.noEdits" = "この写真は未編集です。別々の写真を比較するには、比較を閉じて写真を2枚選び、編集前後の比較をもう一度開いてください。";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "絞り込み";
+"lib.pick.mark" = "マーク / マーク解除";
+"lib.pick.marked" = "マーク済み";
+"lib.filter.all" = "すべての写真";
+"lib.filter.picked" = "マークのみ表示";
+"lib.filter.rating" = "評価 ≥ %d";
+"lib.filter.color" = "カラータグで絞り込み";
+"menu.favorite" = "Photosのお気に入り";
+"lib.rating.failed" = "評価を保存できませんでした";
+"lib.favorite.failed" = "Photosのお気に入りを変更できませんでした";

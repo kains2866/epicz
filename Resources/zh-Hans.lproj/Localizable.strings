@@ -1615,3 +1615,14 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.originals.companions" = "包括备用照片（RAW/JPEG）和实况照片视频";
 "photoLibrary.originals.progress" = "正在导出原始资源…";
 "photoLibrary.compare.noEdits" = "此照片尚未编辑。要对比两张独立的照片，请关闭对比，选中两张照片，再打开修图前后对比。";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "筛选";
+"lib.pick.mark" = "标记 / 取消标记";
+"lib.pick.marked" = "已标记";
+"lib.filter.all" = "全部照片";
+"lib.filter.picked" = "只看已标记";
+"lib.filter.rating" = "星级 ≥ %d";
+"lib.filter.color" = "按颜色标签筛选";
+"menu.favorite" = "Photos 收藏";
+"lib.rating.failed" = "无法保存星级评分";
+"lib.favorite.failed" = "无法修改 Photos 收藏";

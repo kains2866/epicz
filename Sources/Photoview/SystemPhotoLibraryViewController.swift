@@ -11,6 +11,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let details: LibraryDetailsProviding
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas)
     private(set) lazy var tools = SystemPhotoLibraryToolsView(target: self)
+    /// Flipic-local picks, color labels and fallback ratings (issue #39); tests inject an isolated store.
+    var picksStore: LibraryPicksStore
+    private var filter = LibraryFilter()
+    private var baseAssets: LibraryAssets?
+    private var picksObserver: NSObjectProtocol?
+    private(set) var lastWriteFailure: String?
+    /// Production presents a sheet alert; tests inject a recorder instead of UI.
+    var presentWriteFailure: ((String) -> Void)?
     let detailsLabel = NSTextField(wrappingLabelWithString: "")
     private var sort = LibrarySortOrder()
     private let nameSortProgress = NSProgressIndicator()
@@ -123,6 +131,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         self.details = details
         self.editing = editing
         self.source = source
+        self.picksStore = LibraryPicksStore(libraryIdentifier: source.libraryIdentifier)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -221,6 +230,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         guard hasAccess() else { return }
         albumID = preferences.string(forKey: Self.recentAlbumKey)
+        picksObserver = NotificationCenter.default.addObserver(forName: LibraryPicksStore.didChangeNotification,
+                                                               object: picksStore, queue: .main) { [weak self] _ in
+            self?.picksDidChange()
+        }
         source.observe { [weak self] in self?.revalidateSnapshot() }
         reload()
     }
@@ -353,7 +366,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                  .edit, .reveal, .wallpaper, .peek, .slideshow:
                 return false
             default:
-                return true
+                return self?.applyShortcut(action) ?? true
             }
         }
         strip.collectionView.prepareDrag = { [weak self] index, ready in
@@ -483,6 +496,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if presentation?.viewer === self { presentation?.viewer = nil }
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
+        if let picksObserver { NotificationCenter.default.removeObserver(picksObserver) }
+        picksObserver = nil
         if isViewLoaded {
             showNameSortProgress(false)
             clearSnapshot()
@@ -545,6 +560,26 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(action, sender: menuItem)
         case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
+        case #selector(setRatingMenu(_:)):
+            guard let stars = ratingValue(tag: menuItem.tag) else { return false }
+            menuItem.state = pickedMenuState { effectiveRating(for: $0) == stars }
+            return picksCommandsAvailable
+        case #selector(togglePickMenu(_:)):
+            menuItem.state = pickedMenuState { picksStore.isPicked($0.id) }
+            return picksCommandsAvailable
+        case #selector(setPicksColorMenu(_:)):
+            guard let color = TagColor(rawValue: menuItem.tag) else { return false }
+            menuItem.state = pickedMenuState { picksStore.color(of: $0.id) == color }
+            return picksCommandsAvailable
+        case #selector(clearPicksColors(_:)):
+            return picksCommandsAvailable && pickedIDs.contains { picksStore.color(of: $0) != nil }
+        case #selector(toggleFavoriteMenu(_:)):
+            guard let target = menuTargetItem else { menuItem.state = .off; return false }
+            menuItem.state = target.isFavorite ? .on : .off
+            return picksCommandsAvailable
+        case #selector(setPickFilter(_:)):
+            menuItem.state = filterMatchesTag(menuItem.tag) ? .on : .off
+            return libraryToolsAvailable
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
             return onClose != nil && !protectsEditDraft
@@ -641,43 +676,55 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
-            defer { self.validatingSelection = false }
-            if let draft = self.editor {
-                let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
-                if !draft.canContinue(with: current) { self.dismissEdit() }
-            }
-            let id = self.selected?.id ?? self.restoreSelection?.id
-            let previousIndex = self.restoreSelection?.index ?? self.index
             self.populateMenu(available)
-            if snapshot.count < 2 { self.stopSlideshow() }
-            if snapshot.count == 0 {
-                self.canvas.endPeek()
-                self.clearSnapshot()
-                self.show(.empty)
-            } else {
-                self.selection.reconcile(in: snapshot)
-                if let target = self.filmstripMenuTarget,
-                   snapshot.index(of: target.item.id).map(snapshot.item(at:)) != target.item {
-                    self.filmstripMenuTarget = nil
-                }
-                let previewIndex = self.restoredPeekZoom.flatMap { snapshot.index(of: $0.id) }
-                let next = previewIndex ?? id.flatMap(snapshot.index(of:))
-                    ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
-                if self.selection.members.isEmpty || (previewIndex != nil && self.selection.members[next] == nil) {
-                    _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot)
-                }
-                self.assets = snapshot
-                self.thumbnails.replace(with: snapshot)
-                let originalIsCurrent = self.originals.item.map { item in
-                    snapshot.index(of: item.id).map(snapshot.item(at:)) == item
-                } ?? false
-                if !originalIsCurrent { self.originals.cancel() }
-                self.display(next, in: snapshot, preservingOriginals: originalIsCurrent)
-                if originalIsCurrent { self.originals.resumeConfirmedExport() }
-                self.validatingSelection = false
-                self.reconcileComparison(in: snapshot)
-                self.updateSlideshow()
+            self.baseAssets = snapshot
+            self.integrate(self.visible(from: snapshot))
+        }
+    }
+
+    /// Applies the active pick filter to a snapshot; inactive filters pass it through.
+    private func visible(from base: LibraryAssets) -> LibraryAssets {
+        guard filter.isActive else { return base }
+        return LibraryFilteredAssets(base: base, filter: filter, state: picksStore.state()) ?? base
+    }
+
+    /// Adopts a (possibly filtered) snapshot, reconciling selection, originals and presentation.
+    private func integrate(_ snapshot: LibraryAssets) {
+        defer { self.validatingSelection = false }
+        if let draft = self.editor {
+            let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
+            if !draft.canContinue(with: current) { self.dismissEdit() }
+        }
+        let id = self.selected?.id ?? self.restoreSelection?.id
+        let previousIndex = self.restoreSelection?.index ?? self.index
+        if snapshot.count < 2 { self.stopSlideshow() }
+        if snapshot.count == 0 {
+            self.canvas.endPeek()
+            self.clearSnapshot()
+            self.show(.empty)
+        } else {
+            self.selection.reconcile(in: snapshot)
+            if let target = self.filmstripMenuTarget,
+               snapshot.index(of: target.item.id).map(snapshot.item(at:)) != target.item {
+                self.filmstripMenuTarget = nil
             }
+            let previewIndex = self.restoredPeekZoom.flatMap { snapshot.index(of: $0.id) }
+            let next = previewIndex ?? id.flatMap(snapshot.index(of:))
+                ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
+            if self.selection.members.isEmpty || (previewIndex != nil && self.selection.members[next] == nil) {
+                _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot)
+            }
+            self.assets = snapshot
+            self.thumbnails.replace(with: snapshot)
+            let originalIsCurrent = self.originals.item.map { item in
+                snapshot.index(of: item.id).map(snapshot.item(at:)) == item
+            } ?? false
+            if !originalIsCurrent { self.originals.cancel() }
+            self.display(next, in: snapshot, preservingOriginals: originalIsCurrent)
+            if originalIsCurrent { self.originals.resumeConfirmedExport() }
+            self.validatingSelection = false
+            self.reconcileComparison(in: snapshot)
+            self.updateSlideshow()
         }
     }
 
@@ -1006,6 +1053,8 @@ extension SystemPhotoLibraryViewController {
         tools.slideshow.setAccessibilityLabel(slideTitle)
         tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         tools.sort.isEnabled = available
+        tools.pickFilter.isEnabled = available
+        tools.pickFilter.state = filter.isActive ? .on : .off
         let sortDescription = [L10n.t("menu.sort", "排序方式"), sortTitle(sort.key),
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
         tools.sort.toolTip = sortDescription
@@ -1127,6 +1176,8 @@ extension SystemPhotoLibraryViewController {
                                   (L10n.t("sort.modified", "修改时间"), details.modificationDate)] {
                 if let date { lines.append(title + "  " + date.formatted(date: .abbreviated, time: .shortened)) }
             }
+            let summary = picksSummary(for: item)
+            if !summary.isEmpty { lines.insert(summary, at: 0) }
             self.detailsLabel.stringValue = lines.joined(separator: "\n")
         }
         if detailsGeneration == generation { cancelDetails = cancel }
@@ -1454,5 +1505,346 @@ extension SystemPhotoLibraryViewController {
                 }
             }
         }
+    }
+}
+
+// MARK: - Picks, local ratings, color labels and filters (issue #39)
+
+extension SystemPhotoLibraryViewController {
+    var picksCommandsAvailable: Bool { libraryToolsAvailable && !pickedIDs.isEmpty }
+
+    /// Bulk targets: the ordered selection when several assets are selected,
+    /// otherwise the context asset or the displayed asset alone.
+    private var pickedIDs: [String] {
+        guard libraryToolsAvailable else { return [] }
+        if orderedSelectionIDs.count > 1 { return orderedSelectionIDs }
+        if let id = filmstripMenuTarget?.item.id, selection.members.count <= 1 { return [id] }
+        if let selected { return [selected.id] }
+        return []
+    }
+
+    private var menuTargetItem: LibraryImageItem? {
+        if let target = filmstripMenuTarget { return target.item }
+        return selected
+    }
+
+    func effectiveRating(for item: LibraryImageItem?) -> Int? {
+        guard let item else { return nil }
+        // A preserved local rating keeps ownership until the user rewrites it,
+        // so ratings set before native ratings existed survive an upgrade.
+        return LibraryRatingResolver.effective(local: picksStore.localRating(of: item.id),
+                                               native: item.nativeRating)
+    }
+
+    private func pickedMenuState(_ test: (LibraryImageItem) -> Bool) -> NSControl.StateValue {
+        let ids = pickedIDs
+        guard let assets, !ids.isEmpty else { return .off }
+        let matches = ids.filter { id in
+            assets.index(of: id).map { test(assets.item(at: $0)) } == true
+        }
+        if matches.isEmpty { return .off }
+        return matches.count == ids.count ? .on : .mixed
+    }
+
+    private func ratingValue(tag: Int) -> Int? { (0...5).contains(tag) ? tag : nil }
+
+    private func filterMatchesTag(_ tag: Int) -> Bool {
+        if tag == LibraryPickFilterTag.all { return !filter.isActive }
+        if tag == LibraryPickFilterTag.picked { return filter.picksOnly }
+        if let stars = LibraryPickFilterTag.ratingValue(tag) { return filter.minRating == stars }
+        if let index = LibraryPickFilterTag.colorIndex(tag), let color = TagColor(rawValue: index) {
+            return filter.color == color
+        }
+        return false
+    }
+
+    // MARK: Menus
+
+    /// The shared context menu plus the culling sections; the canvas and the filmstrip use it.
+    func picksMenu(for item: LibraryImageItem, target: LibraryMenuTarget? = nil) -> NSMenu {
+        contextMenu(for: item, target: target)
+    }
+
+    /// Appends the pick, rating, color, favorite and filter sections to a built context menu.
+    func addPicksCommands(to menu: NSMenu, item: LibraryImageItem) {
+        menu.addItem(.separator())
+
+        let pick = NSMenuItem(title: L10n.t("lib.pick.mark", "标记 / 取消标记"),
+                              action: #selector(togglePickMenu(_:)), keyEquivalent: "")
+        pick.target = self
+        menu.addItem(pick)
+
+        let ratings = NSMenu(title: L10n.t("menu.rating", "星级"))
+        for stars in (0...5).reversed() {
+            let entry = NSMenuItem(title: stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars),
+                                   action: #selector(setRatingMenu(_:)), keyEquivalent: "")
+            entry.tag = stars
+            entry.target = self
+            ratings.addItem(entry)
+        }
+        let ratingEntry = menu.addItem(withTitle: L10n.t("menu.rating", "星级"), action: nil, keyEquivalent: "")
+        ratingEntry.submenu = ratings
+
+        let colors = NSMenu(title: L10n.t("menu.tags", "颜色标签"))
+        for color in TagColor.allCases {
+            let entry = NSMenuItem(title: color.title, action: #selector(setPicksColorMenu(_:)), keyEquivalent: "")
+            entry.tag = color.index
+            entry.image = color.swatch
+            entry.target = self
+            colors.addItem(entry)
+        }
+        colors.addItem(.separator())
+        colors.addItem(NSMenuItem(title: L10n.t("menu.tagsClear", "清除颜色标签"),
+                                  action: #selector(clearPicksColors(_:)), keyEquivalent: ""))
+        let colorEntry = menu.addItem(withTitle: L10n.t("menu.tags", "颜色标签"), action: nil, keyEquivalent: "")
+        colorEntry.submenu = colors
+
+        let favorite = NSMenuItem(title: L10n.t("menu.favorite", "Photos 收藏"),
+                                  action: #selector(toggleFavoriteMenu(_:)), keyEquivalent: "")
+        favorite.target = self
+        menu.addItem(favorite)
+
+        let filters = NSMenu(title: L10n.t("menu.pickFilter", "筛选"))
+        let all = NSMenuItem(title: L10n.t("lib.filter.all", "全部照片"),
+                             action: #selector(setPickFilter(_:)), keyEquivalent: "")
+        all.tag = LibraryPickFilterTag.all
+        all.target = self
+        filters.addItem(all)
+        filters.addItem(.separator())
+        let picked = NSMenuItem(title: L10n.t("lib.filter.picked", "只看已标记"),
+                                action: #selector(setPickFilter(_:)), keyEquivalent: "")
+        picked.tag = LibraryPickFilterTag.picked
+        picked.target = self
+        filters.addItem(picked)
+        for stars in 1...5 {
+            let entry = NSMenuItem(title: L10n.f("lib.filter.rating", "星级 ≥ %d", stars),
+                                   action: #selector(setPickFilter(_:)), keyEquivalent: "")
+            entry.tag = LibraryPickFilterTag.rating(stars)
+            entry.target = self
+            filters.addItem(entry)
+        }
+        filters.addItem(.separator())
+        for color in TagColor.allCases {
+            let entry = NSMenuItem(title: color.title, action: #selector(setPickFilter(_:)), keyEquivalent: "")
+            entry.tag = LibraryPickFilterTag.color(color.index)
+            entry.image = color.swatch
+            entry.target = self
+            filters.addItem(entry)
+        }
+        filters.addItem(.separator())
+        filters.addItem(NSMenuItem(title: L10n.t("lib.filter.color", "按颜色标签筛选"), action: nil, keyEquivalent: ""))
+        let filterEntry = menu.addItem(withTitle: L10n.t("menu.pickFilter", "筛选"), action: nil, keyEquivalent: "")
+        filterEntry.submenu = filters
+
+        menu.update()
+    }
+
+    func buildPickFilterMenu() -> NSMenu {
+        let menu = NSMenu(title: L10n.t("menu.pickFilter", "筛选"))
+        let all = NSMenuItem(title: L10n.t("lib.filter.all", "全部照片"),
+                             action: #selector(setPickFilter(_:)), keyEquivalent: "")
+        all.tag = LibraryPickFilterTag.all
+        all.target = self
+        menu.addItem(all)
+        menu.addItem(.separator())
+        let picked = NSMenuItem(title: L10n.t("lib.filter.picked", "只看已标记"),
+                                action: #selector(setPickFilter(_:)), keyEquivalent: "")
+        picked.tag = LibraryPickFilterTag.picked
+        picked.target = self
+        menu.addItem(picked)
+        for stars in 1...5 {
+            let entry = NSMenuItem(title: L10n.f("lib.filter.rating", "星级 ≥ %d", stars),
+                                   action: #selector(setPickFilter(_:)), keyEquivalent: "")
+            entry.tag = LibraryPickFilterTag.rating(stars)
+            entry.target = self
+            menu.addItem(entry)
+        }
+        menu.addItem(.separator())
+        for color in TagColor.allCases {
+            let entry = NSMenuItem(title: color.title, action: #selector(setPickFilter(_:)), keyEquivalent: "")
+            entry.tag = LibraryPickFilterTag.color(color.index)
+            entry.image = color.swatch
+            entry.target = self
+            menu.addItem(entry)
+        }
+        menu.update()
+        return menu
+    }
+
+    @objc func showPickFilterMenu(_ sender: NSButton) {
+        guard editor == nil, hasAccess() else { return }
+        buildPickFilterMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+    }
+
+    // MARK: Commands
+
+    @objc func setRatingMenu(_ sender: NSMenuItem) { applyRating(sender.tag) }
+
+    /// Applies a rating to the current bulk targets. Native systems write through
+    /// PhotoKit and clear the local fallback once the write succeeds; older
+    /// systems write the local store only.
+    func setRatingSelection(_ stars: Int) { applyRating(stars) }
+
+    private func applyRating(_ stars: Int) {
+        guard libraryToolsAvailable else { return }
+        let ids = pickedIDs
+        guard !ids.isEmpty else { return }
+        let rating = min(max(stars, 0), 5)
+        if source.supportsNativeRatings {
+            source.setNativeRatings(rating, ids: ids) { [weak self] ok in
+                guard let self else { return }
+                guard ok else { self.reportWriteFailure(L10n.t("lib.rating.failed", "无法保存星级评分")) ; return }
+                // The native value now owns the rating; retire the fallback entries.
+                self.picksStore.setLocalRating(nil, ids: ids)
+                self.refreshPickViews()
+            }
+        } else {
+            picksStore.setLocalRating(rating == 0 ? nil : rating, ids: ids)
+            refreshPickViews()
+        }
+    }
+
+    func setBulkPicked(_ picked: Bool) {
+        guard libraryToolsAvailable else { return }
+        let ids = pickedIDs
+        guard !ids.isEmpty else { return }
+        picksStore.setPicked(picked, ids: ids)
+        refreshPickViews()
+    }
+
+    @objc func togglePickMenu(_ sender: Any?) {
+        guard let target = menuTargetItem else { return }
+        setBulkPicked(!picksStore.isPicked(target.id))
+    }
+
+    func togglePickSelection() {
+        guard let target = menuTargetItem else { return }
+        setBulkPicked(!picksStore.isPicked(target.id))
+    }
+
+    func setBulkColor(_ color: TagColor?) {
+        guard libraryToolsAvailable else { return }
+        let ids = pickedIDs
+        guard !ids.isEmpty else { return }
+        picksStore.setColor(color, ids: ids)
+        refreshPickViews()
+    }
+
+    @objc func setPicksColorMenu(_ sender: NSMenuItem) {
+        guard let color = TagColor(rawValue: sender.tag) else { return }
+        setBulkColor(color)
+    }
+
+    @objc func clearPicksColors(_ sender: Any?) { setBulkColor(nil) }
+
+    func setColorSelection(_ color: TagColor?) { setBulkColor(color) }
+
+    /// The Photos favorite flag is the system's own data and is written only
+    /// through PhotoKit; it never changes the local picks above.
+    func toggleFavoriteSelection() {
+        guard libraryToolsAvailable else { return }
+        let ids = pickedIDs
+        guard !ids.isEmpty else { return }
+        let target = !(menuTargetItem?.isFavorite ?? false)
+        source.setFavorites(target, ids: ids) { [weak self] ok in
+            guard let self, !ok else { return }
+            self.reportWriteFailure(L10n.t("lib.favorite.failed", "无法修改 Photos 收藏"))
+        }
+    }
+
+    @objc func toggleFavoriteMenu(_ sender: Any?) { toggleFavoriteSelection() }
+
+    @objc func setPickFilter(_ sender: NSMenuItem) {
+        guard libraryToolsAvailable else { return }
+        let tag = sender.tag
+        // The menu items are mutually exclusive: choosing one replaces the
+        // active criterion, choosing it again clears the filter entirely.
+        if tag == LibraryPickFilterTag.all {
+            filter = LibraryFilter()
+        } else if tag == LibraryPickFilterTag.picked {
+            filter = filter.picksOnly ? LibraryFilter() : LibraryFilter(picksOnly: true)
+        } else if let stars = LibraryPickFilterTag.ratingValue(tag) {
+            filter = filter.minRating == stars ? LibraryFilter() : LibraryFilter(minRating: stars)
+        } else if let index = LibraryPickFilterTag.colorIndex(tag), let color = TagColor(rawValue: index) {
+            filter = filter.color == color ? LibraryFilter() : LibraryFilter(color: color)
+        } else { return }
+        refreshPickViews()
+    }
+
+    /// Re-applies local state: the active filter is recomputed from the base
+    /// snapshot without refetching the library.
+    private func refreshPickViews() {
+        guard !stopped, isViewLoaded else { return }
+        updateToolButtons()
+        if let base = baseAssets {
+            integrate(visible(from: base))
+        } else if filter.isActive {
+            show(.empty)
+        }
+        if let item = selected, editor == nil { canvas.menu = picksMenu(for: item) }
+        if showsInfo, let item = selected, editor == nil { fetchDetails(item) }
+    }
+
+    private func picksDidChange() {
+        guard !stopped else { return }
+        if filter.isActive { refreshPickViews() } else { updateToolButtons() }
+    }
+
+    /// Self-test visibility into the currently displayed (filtered) assets.
+    var debugVisibleIDs: [String] {
+        guard let assets else { return [] }
+        return (0..<assets.count).map { assets.item(at: $0).id }
+    }
+
+    private func reportWriteFailure(_ message: String) {
+        lastWriteFailure = message
+        if let presentWriteFailure {
+            presentWriteFailure(message)
+        } else if let window = view.window {
+            let alert = NSAlert()
+            alert.messageText = message
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    /// Single seam for the culling shortcuts; returns true when the action belongs here.
+    func applyShortcut(_ action: ShortcutAction) -> Bool {
+        guard libraryToolsAvailable else { return false }
+        switch action {
+        case .rate0, .rate1, .rate2, .rate3, .rate4, .rate5:
+            applyRating(action.stars ?? 0)
+            return true
+        case .mark:
+            togglePickSelection()
+            return true
+        case .markedOnly:
+            setPickFilter(filterMenuItem(tag: LibraryPickFilterTag.picked))
+            return true
+        case .tagRed, .tagYellow, .tagGreen, .tagBlue:
+            setBulkColor(action.tagColor)
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func filterMenuItem(tag: Int) -> NSMenuItem {
+        let item = NSMenuItem(title: "", action: #selector(setPickFilter(_:)), keyEquivalent: "")
+        item.tag = tag
+        item.target = self
+        return item
+    }
+
+    /// One summary line for the info overlay: effective stars, local marks and
+    /// the system favorite stay visibly separate.
+    func picksSummary(for item: LibraryImageItem) -> String {
+        var parts: [String] = []
+        if let stars = effectiveRating(for: item) {
+            parts.append(stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars))
+        }
+        if picksStore.isPicked(item.id) { parts.append(L10n.t("lib.pick.marked", "已标记")) }
+        if let color = picksStore.color(of: item.id) { parts.append(color.title) }
+        if item.isFavorite { parts.append(L10n.t("menu.favorite", "Photos 收藏")) }
+        return parts.joined(separator: " · ")
     }
 }

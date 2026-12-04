@@ -165,6 +165,7 @@ extension SystemPhotoLibraryViewController {
         add(L10n.t("menu.compare2", "并排对比 2 张"), #selector(toggleCompare(_:)), target: target)
         add(L10n.t("menu.compare4", "并排对比 4 张"), #selector(toggleCompare4(_:)), target: target)
         add(L10n.t("menu.beforeAfter", "修图前后对比"), #selector(toggleBeforeAfter(_:)), target: target)
+        addPicksCommands(to: menu, item: asset)
         return menu
     }
 }

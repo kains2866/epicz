@@ -1598,3 +1598,14 @@ Return  현재 이미지 이름 변경
 "photoLibrary.originals.companions" = "다른 형식의 사진(RAW/JPEG)과 Live Photo 비디오 포함";
 "photoLibrary.originals.progress" = "원본 파일 내보내는 중…";
 "photoLibrary.compare.noEdits" = "편집되지 않은 사진입니다. 서로 다른 두 사진을 비교하려면 비교를 닫고 사진 두 장을 선택한 다음 편집 전후 비교를 다시 여세요.";
+// Issue #39: picks, ratings and filters
+"menu.pickFilter" = "필터";
+"lib.pick.mark" = "표시 / 표시 해제";
+"lib.pick.marked" = "표시됨";
+"lib.filter.all" = "모든 사진";
+"lib.filter.picked" = "표시한 항목만 보기";
+"lib.filter.rating" = "등급 ≥ %d";
+"lib.filter.color" = "색상 태그로 필터";
+"menu.favorite" = "Photos 즐겨찾기";
+"lib.rating.failed" = "등급을 저장할 수 없습니다";
+"lib.favorite.failed" = "Photos 즐겨찾기를 변경할 수 없습니다";
