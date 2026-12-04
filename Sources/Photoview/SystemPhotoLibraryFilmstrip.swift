@@ -52,6 +52,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         if let cell = item as? FilmstripItem {
             cell.itemIndex = path.item
             cell.setThumbnail(nil)
+            cell.setDuration(nil)
         }
         return item
     }
@@ -69,7 +70,9 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         let thumbnail = Thumbnail()
         pending[key] = thumbnail
         let size = FilmstripView.thumbPixel
-        thumbnail.request = source.request(item: assets.item(at: path.item), size: CGSize(width: size, height: size),
+        let asset = assets.item(at: path.item)
+        cell.setDuration(asset.videoDuration)
+        thumbnail.request = source.request(item: asset, size: CGSize(width: size, height: size),
                                            network: false, progress: { _ in }) { [weak self, weak cell] result in
             guard let self, self.pending[key] === thumbnail, let cell, cell.itemIndex == path.item else { return }
             guard self.source.permission == .allowed else {
@@ -77,7 +80,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
                 self.onPermissionChanged?()
                 return
             }
-            if case let .image(image, final) = result {
+            if case let .image(image, final) = result, !asset.isVideo || self.source.isCurrent(asset) {
                 cell.setThumbnail(image)
                 if !final { return }
             }

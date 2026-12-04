@@ -1,0 +1,199 @@
+#if DEBUG
+import AppKit
+@preconcurrency import Photos
+import UniformTypeIdentifiers
+
+@MainActor
+enum SystemPhotoLibraryPairSelfTest {
+    private final class Resource: PHAssetResource, @unchecked Sendable {
+        let owner: String, role: PHAssetResourceType, format: UTType
+        init(_ owner: String, _ role: PHAssetResourceType, _ format: UTType) {
+            self.owner = owner; self.role = role; self.format = format; super.init()
+        }
+        override var assetLocalIdentifier: String { owner }
+        override var type: PHAssetResourceType { role }
+        override var originalFilename: String { "same.txt" }
+        @available(macOS 26, *) override var contentType: UTType { format }
+        override var uniformTypeIdentifier: String { format.identifier }
+    }
+
+    private final class Access: LibraryOriginalAccess, @unchecked Sendable {
+        let item: LibraryImageItem, jpeg: Data, dng: Data?
+        let raw = Resource("0", .photo, UTType("com.adobe.raw-image")!)
+        let compressed = Resource("0", .alternatePhoto, .jpeg)
+        let lock = NSLock()
+        var resourcesForFirst: [Resource] = []
+        var reads: [(UTType, Bool)] = [], cancellations = 0
+        var pending: (@Sendable (Error?) -> Void)?
+        var allowed = true, pause = true, cloud = true
+        var status: PHAuthorizationStatus { lock.withLock { allowed ? .limited : .denied } }
+        init(_ item: LibraryImageItem, jpeg: Data, dng: Data?) {
+            self.item = item; self.jpeg = jpeg; self.dng = dng
+            resourcesForFirst = [compressed, Resource("0", .fullSizePhoto, .jpeg), raw]
+        }
+        func fetch(_ id: String) -> PHAsset? {
+            OriginalFixtureAccess(item: .init(id: id, pixelSize: item.pixelSize, modificationDate: nil)).fetch(id)
+        }
+        func resources(_ asset: PHAsset) -> [PHAssetResource] {
+            lock.withLock { asset.localIdentifier == "0" ? resourcesForFirst : [Resource("1", .photo, .jpeg)] }
+        }
+        func request(_ resource: PHAssetResource, options: PHAssetResourceRequestOptions,
+                     receive: @escaping @Sendable (Data) -> Void, finish: @escaping @Sendable (Error?) -> Void) -> Int32 {
+            let type = (resource as! Resource).format, network = options.isNetworkAccessAllowed
+            let shouldPause = lock.withLock {
+                reads.append((type, network))
+                if type != .jpeg && network && pause { pending = finish; return true }
+                return false
+            }
+            if shouldPause {
+                receive(dng ?? jpeg)
+                return 17
+            }
+            if type != .jpeg && !network && lock.withLock({ cloud }) {
+                finish(NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkAccessRequired.rawValue))
+            } else {
+                receive(type == .jpeg ? jpeg : dng ?? jpeg); finish(nil)
+            }
+            return 17
+        }
+        func cancelResource(_ id: Int32) {
+            let callback = lock.withLock { cancellations += 1; defer { pending = nil }; return pending }
+            callback?(CancellationError())
+        }
+    }
+
+    static func run(in fixtures: URL) -> Int32 {
+        var checks = 0, failures: Int32 = 0
+        func check(_ value: Bool, _ message: String) {
+            checks += 1
+            if !value { failures += 1; NSLog("LIBRARYPAIR FAIL %@", message) }
+        }
+        func wait(_ condition: () -> Bool) -> Bool {
+            let deadline = Date(timeIntervalSinceNow: 4)
+            repeat {
+                if condition() { return true }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+            } while Date() < deadline
+            return condition()
+        }
+        guard let image = CGContext(data: nil, width: 48, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
+        let jpeg = NSMutableData()
+        guard let output = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { return 1 }
+        CGImageDestinationAddImage(output, image, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        guard CGImageDestinationFinalize(output) else { return 1 }
+        // Optional dedicated 768 × 512 CFA DNG with EXIF orientation 6 in the isolated fixture directory.
+        let fixture = fixtures.appendingPathComponent("pair.dng").resolvingSymlinksInPath()
+        guard RawPairSelfTest.contains(fixture, in: fixtures) else { return 1 }
+        let dng: Data?
+        do { dng = try Data(contentsOf: fixture) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { dng = nil }
+        catch { NSLog("LIBRARYPAIR cannot read DNG fixture: %@", error.localizedDescription); return 1 }
+        let assets = FakeAssets(count: 2, liveIDs: ["0"]), source = FakeLibrary()
+        let access = Access(assets.item(at: 0), jpeg: jpeg as Data, dng: dng)
+        source.pairAccess = access
+        let suite = "epicz.library.media-test.\(UUID())"
+        guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let canvas = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? ZoomableImageView }.first!
+        let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first!
+        let action = #selector(ViewerViewController.switchRawJPEGMember(_:))
+        let menu = NSMenuItem(title: "", action: action, keyEquivalent: "")
+        func enabled() -> Bool { viewer.validateMenuItem(menu) }
+        func toggle() { _ = NSApp.sendAction(action, to: viewer, from: menu) }
+        func button(_ key: String) -> NSButton? {
+            func visit(_ view: NSView) -> NSButton? {
+                guard !view.isHidden else { return nil }
+                if let button = view as? NSButton, button.title == L10n.t(key, key), button.isEnabled { return button }
+                return view.subviews.lazy.compactMap(visit).first
+            }
+            return visit(viewer.view)
+        }
+        func press(_ key: String) -> Bool {
+            guard let button = button(key) else { return false }
+            return button.sendAction(button.action, to: button.target)
+        }
+        source.loads.last?.finish([], assets)
+        check(wait(enabled) && source.mainRequest?.asset == "0" && access.lock.withLock { access.reads.isEmpty }, "current rendition without original downloads")
+        check(canvas.menu?.items.contains { LibraryContextTarget.command(action, in: $0) } == true && strip.collectionView.onContextMenu?(0)?.items.contains { LibraryContextTarget.command(action, in: $0) } == true, "canvas and strip pair menus")
+        source.mainRequest?.finish(.cloud)
+        check(press("alert.cancel"), "pause saved rendition before comparing originals")
+        let share = NSMenuItem(title: "", action: #selector(viewer.shareCurrent(_:)), keyEquivalent: "")
+        let liveAction = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        viewer.playLivePhoto(liveAction)
+        let motion = source.liveRequests.last
+        if let combo = Shortcuts.combo(for: .switchPair), let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: combo.chars, charactersIgnoringModifiers: combo.chars, isARepeat: false, keyCode: combo.keyCode) {
+            window.makeFirstResponder(canvas); window.sendEvent(event)
+        }
+        check(wait { access.lock.withLock { access.reads.count == 2 && access.pending != nil } }, "keyboard requests local RAW then cloud")
+        motion?.finish(.cloud)
+        viewer.playLivePhoto(liveAction)
+        check(motion.map { source.cancelled.contains($0.token) } == true && source.liveRequests.count == 1 &&
+              !viewer.validateMenuItem(liveAction), "RAW alternate cancels motion and blocks new playback")
+        check(press("alert.cancel") && wait { access.lock.withLock { access.cancellations == 1 } }, "cancel interrupts cloud transfer")
+        toggle()
+        check(wait { canvas.pixelSize.height == 48 }, "compressed photo remains available while RAW is paused")
+        toggle()
+        check(wait { button("photoLibrary.download") != nil } && access.lock.withLock { access.pending == nil }, "returning to a paused RAW preserves its cancellation")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loads.last?.finish([], assets)
+        check(wait(enabled), "scope refresh rediscovers the same pair")
+        toggle()
+        check(wait { button("photoLibrary.download") != nil } && access.lock.withLock { access.pending == nil }, "reactivation preserves canceled RAW for the same asset version")
+        check(press("photoLibrary.download") && wait { access.lock.withLock { access.pending != nil } }, "resume targets same resource")
+        toggle()
+        check(wait { canvas.debugImage?.width == 24 && canvas.pixelSize.height == 48 }, "compressed alternate uses its own upright full size")
+        check(access.lock.withLock { access.reads.last?.0 == .jpeg && access.reads.last?.1 == false && access.cancellations == 2 }, "switch cancels RAW and reads only local JPEG")
+        check(!viewer.validateMenuItem(share), "resource viewing cannot share a different saved rendition")
+        access.lock.withLock { access.pause = false; access.cloud = false }
+        toggle()
+        if dng != nil {
+            check(wait { canvas.debugImage?.width == 512 && canvas.pixelSize.height == 768 && (canvas.debugImage?.bitsPerComponent ?? 0) >= 16 }, "oriented full-size sensor raster")
+        } else {
+            check(wait { button("photoLibrary.retry") != nil } && canvas.pixelSize == .zero, "invalid RAW cannot show a JPEG preview")
+        }
+        canvas.onEscape?()
+        check(source.mainRequest?.asset == "0" && source.mainRequest?.network == false, "Escape restores the current saved rendition")
+        let restored = source.mainRequest
+        restored?.finish(.cloud)
+        check(button("photoLibrary.download") != nil && source.mainRequest?.token == restored?.token, "returning to saved photo preserves its canceled download")
+        toggle(); viewer.navigateForward(nil)
+        check(!enabled() && source.mainRequest?.asset == "1" && strip.collectionView.numberOfItems(inSection: 0) == 2, "independent same-name asset remains unpaired")
+        viewer.navigateBackward(nil)
+        check(wait(enabled), "pair rediscovered after navigation")
+        access.lock.withLock { access.resourcesForFirst = [access.raw, Resource("1", .alternatePhoto, .jpeg)] }
+        let before = access.lock.withLock { access.reads.count }
+        toggle()
+        check(wait { button("photoLibrary.retry") != nil } && access.lock.withLock { access.reads.count == before }, "stale cross-asset reference rejected before transfer")
+        source.changed?(); source.loads.last?.finish([], assets)
+        check(wait { !enabled() && viewer.validateMenuItem(share) }, "loss of alternate without date change restores saved rendition")
+        let alternate = Resource("0", .alternatePhoto, access.raw.format)
+        access.lock.withLock {
+            access.resourcesForFirst = [Resource("0", .photo, .heic), alternate]
+            access.cloud = true; access.pause = true
+        }
+        source.changed?(); source.loads.last?.finish([], assets)
+        check(wait(enabled), "compressed primary and alternate RAW also form a pair")
+        toggle()
+        check(wait { access.lock.withLock { access.pending != nil } }, "second pair starts cloud RAW transfer")
+        let afterRevoke = access.lock.withLock {
+            access.allowed = false
+            defer { access.pending = nil }
+            return access.pending
+        }
+        afterRevoke?(nil)
+        check(wait { button("photoLibrary.retry") != nil } && canvas.pixelSize == .zero, "revocation during native transfer discards delivered bytes")
+        source.changed?(); source.loads.last?.finish([], FakeAssets(count: 2, modificationDate: Date()))
+        check(!enabled() && source.mainRequest?.asset == "0" && viewer.validateMenuItem(share), "same-size saved edit invalidates resource mode")
+        source.permission = .denied
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        check(!enabled() && canvas.pixelSize == .zero && source.stops == 1, "revocation clears the resource canvas")
+        NSLog("LIBRARYPAIR summary %d checks, %d failures, dedicated DNG=%d", checks, failures, dng != nil ? 1 : 0)
+        return failures
+    }
+}
+#endif

@@ -135,6 +135,19 @@ extension SystemPhotoLibraryViewController {
             command.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action,
                                                              menuTarget: target, batchScope: scope)
         }
+        if asset.isVideo {
+            add(ShortcutAction.playVideo.title, #selector(toggleVideoPlayback(_:)), target: target)
+            return menu
+        }
+        if asset.isLivePhoto {
+            add(ShortcutAction.playLive.title, #selector(playLivePhoto(_:)), target: target)
+        }
+        if hasPair(for: asset) {
+            add(ShortcutAction.switchPair.title, #selector(switchRawJPEGMember(_:)), target: target)
+            if !canUseSavedStill {
+                add(L10n.t("photoLibrary.showSaved", "显示已保存的照片"), #selector(showSavedPhoto(_:)), target: target)
+            }
+        }
         let scope = batchScope(target: target)
         add(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:)), scope: scope)
         add(L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)), scope: scope)

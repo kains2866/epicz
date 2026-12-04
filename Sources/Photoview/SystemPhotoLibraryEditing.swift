@@ -100,26 +100,31 @@ private extension LibraryEditingAccess {
     }
 }
 
-private enum EditRaster {
+enum EditRaster {
     static let context = CIContext(options: [.cacheIntermediates: false])
 
     static func read(_ input: PHContentEditingInput) throws -> CGImage {
         guard !input.mediaSubtypes.contains(.photoLive), input.playbackStyle != .livePhoto, input.livePhoto == nil
         else { throw LibraryEditingError.livePhotoUnsupported }
-        guard input.mediaType == .image, input.playbackStyle == .image, let url = input.fullSizeImageURL,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw LibraryEditingError.invalidInput }
+        guard input.mediaType == .image, input.playbackStyle == .image, let url = input.fullSizeImageURL
+        else { throw LibraryEditingError.invalidInput }
+        return try read(url, orientation: UInt32(bitPattern: input.fullSizeImageOrientation))
+    }
 
+    static func read(_ url: URL, orientation override: UInt32 = 0, expectedRAW: Bool? = nil) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let uti = CGImageSourceGetType(source)
+        else { throw LibraryEditingError.invalidInput }
+        let rawImage = UTType(uti as String)?.conforms(to: .rawImage) == true
+        guard expectedRAW == nil || expectedRAW == rawImage else { throw LibraryEditingError.invalidInput }
         let primary = CGImageSourceGetPrimaryImageIndex(source)
         let properties = CGImageSourceCopyPropertiesAtIndex(source, primary, nil) as? [CFString: Any]
-        let exif = input.fullSizeImageOrientation == 0
-            ? properties?[kCGImagePropertyOrientation] as? UInt32 ?? 1
-            : UInt32(bitPattern: input.fullSizeImageOrientation)
+        let exif = override == 0 ? properties?[kCGImagePropertyOrientation] as? UInt32 ?? 1 : override
         guard let orientation = CGImagePropertyOrientation(rawValue: exif) else { throw LibraryEditingError.invalidInput }
 
         let image: CIImage
         let color: CGColorSpace
         let format: CIFormat
-        if let uti = CGImageSourceGetType(source), UTType(uti as String)?.conforms(to: .rawImage) == true {
+        if rawImage {
             // Decode the sensor data at native resolution. ImageIO may return an embedded JPEG.
             guard let raw = CIRAWFilter(imageURL: url) else { throw LibraryEditingError.invalidInput }
             raw.orientation = .up

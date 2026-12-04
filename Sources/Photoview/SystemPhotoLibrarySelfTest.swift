@@ -5,7 +5,7 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
-    static func run() -> Int32 {
+    static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
             if !result {
@@ -16,6 +16,8 @@ enum SystemPhotoLibrarySelfTest {
 
         let source = FakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source)
+        check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
+              "Photos viewer receives the active window's RAW/JPEG command")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
@@ -415,6 +417,8 @@ enum SystemPhotoLibrarySelfTest {
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
         failures += SystemPhotoLibraryPreviewSelfTest.run()
+        failures += SystemPhotoLibraryPairSelfTest.run(in: fixtures)
+        failures += SystemPhotoLibraryLiveSelfTest.run(in: fixtures)
         NSLog("LIBRARYTEST summary failures=%d", failures)
         return failures
     }
@@ -426,17 +430,20 @@ final class FakeAssets: LibraryAssets {
     private(set) var reads = 0
     let size: CGSize
     let modificationDate: Date?
+    let liveIDs: Set<String>
     init(count: Int, offset: Int = 0, size: CGSize = CGSize(width: 2400, height: 1600),
-         modificationDate: Date? = nil) {
+         modificationDate: Date? = nil, liveIDs: Set<String> = []) {
         self.count = count
         self.offset = offset
         self.size = size
         self.modificationDate = modificationDate
+        self.liveIDs = liveIDs
     }
     func item(at index: Int) -> LibraryImageItem {
         precondition((0..<count).contains(index))
         reads += 1
-        return LibraryImageItem(id: String(index + offset), pixelSize: size, modificationDate: modificationDate)
+        let id = String(index + offset)
+        return LibraryImageItem(id: id, pixelSize: size, modificationDate: modificationDate, isLivePhoto: liveIDs.contains(id))
     }
     func index(of id: String) -> Int? {
         guard let n = Int(id), (0..<count).contains(n - offset) else { return nil }
@@ -444,7 +451,23 @@ final class FakeAssets: LibraryAssets {
     }
 }
 
-final class FakeLibrary: SystemLibraryProviding {
+class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
+    var pairAccess: LibraryOriginalAccess?
+    struct LiveRequest {
+        let token: Int32
+        let asset: String
+        let network: Bool
+        let progress: (Double) -> Void
+        let finish: (LibraryLivePhotoResult) -> Void
+    }
+    var liveRequests: [LiveRequest] = []
+
+    func requestLivePhoto(_ item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                          completion: @escaping (LibraryLivePhotoResult) -> Void) -> Int32 {
+        let token = -Int32(liveRequests.count + 1)
+        liveRequests.append(LiveRequest(token: token, asset: item.id, network: network, progress: progress, finish: completion))
+        return token
+    }
     struct Request {
         let token: Int32
         let asset: String

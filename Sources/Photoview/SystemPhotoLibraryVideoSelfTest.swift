@@ -1,0 +1,330 @@
+#if DEBUG
+import AppKit
+import AVKit
+
+@MainActor
+enum SystemPhotoLibraryVideoSelfTest {
+    private final class VideoLibrary: FakeLibrary, LibraryVideoProviding {
+        struct VideoRequest {
+            let token: Int32
+            let item: LibraryImageItem
+            let network: Bool
+            let progress: (Double) -> Void
+            let finish: (LibraryVideoResult) -> Void
+        }
+        var videoRequests: [VideoRequest] = []
+        var immediateVideoResult: LibraryVideoResult?
+
+        func requestVideo(_ item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
+                          completion: @escaping (LibraryVideoResult) -> Void) -> Int32 {
+            let token = Int32(10_001 + videoRequests.count)
+            videoRequests.append(VideoRequest(token: token, item: item, network: network, progress: progress, finish: completion))
+            if let result = immediateVideoResult {
+                immediateVideoResult = nil
+                completion(result)
+            }
+            return token
+        }
+    }
+
+    private struct Assets: LibraryAssets {
+        let items: [LibraryImageItem]
+        var count: Int { items.count }
+        func item(at index: Int) -> LibraryImageItem { items[index] }
+        func index(of id: String) -> Int? { items.firstIndex { $0.id == id } }
+    }
+
+    static func run(in fixtures: URL) -> Int32 {
+        var total = 0, failures: Int32 = 0
+        func check(_ condition: @autoclosure () -> Bool, _ reason: String) {
+            total += 1
+            if !condition() { failures += 1; NSLog("LIBRARYVIDEO FAIL %@", reason) }
+        }
+        defer { NSLog("LIBRARYVIDEO summary %d checks, %d failures", total, failures) }
+        func wait(_ condition: () -> Bool) -> Bool {
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            return condition()
+        }
+        func find<T: NSView>(_ type: T.Type, in root: NSView, where matches: (T) -> Bool = { _ in true }) -> T? {
+            guard !root.isHidden else { return nil }
+            if let view = root as? T, matches(view) { return view }
+            for child in root.subviews {
+                if let view = find(type, in: child, where: matches) { return view }
+            }
+            return nil
+        }
+        let file = fixtures.appendingPathComponent("independent-video.mp4").resolvingSymlinksInPath()
+        guard RawPairSelfTest.contains(file, in: fixtures), FileManager.default.fileExists(atPath: file.path),
+              let poster = Video.poster(file, maxPixel: 192) else {
+            check(false, "a dedicated, decodable independent-video.mp4 fixture is required")
+            return failures
+        }
+        let source = VideoLibrary()
+        let suite = "epicz.library.media-test.\(UUID())"
+        guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
+        let host = ViewerWindowController()
+        let other = ViewerWindowController()
+        guard let window = host.window, let folderWindow = other.window else { return 1 }
+        window.contentViewController = viewer
+        host.showWindow(nil)
+        window.setContentSize(NSSize(width: 640, height: 420))
+        defer { viewer.stop(); host.close(); other.close() }
+        let root = viewer.view
+        guard let canvas = find(ZoomableImageView.self, in: root),
+              let popup = find(NSPopUpButton.self, in: root) else { return 1 }
+        let size = CGSize(width: poster.width, height: poster.height)
+        let still = LibraryImageItem(id: "still", pixelSize: size, modificationDate: nil)
+        let live = LibraryImageItem(id: "live", pixelSize: size, modificationDate: nil, isLivePhoto: true)
+        let clip = LibraryImageItem(id: "clip", pixelSize: size, modificationDate: nil, media: .video(duration: 8))
+        let revised = LibraryImageItem(id: clip.id, pixelSize: size, modificationDate: Date(), media: clip.media)
+        let all = Assets(items: [still, live, clip])
+        let albums = [LibraryAlbum(id: "video-album", title: "Fixture Album")]
+        let playAction = NSSelectorFromString("toggleVideoPlayback:")
+        let mainMenu = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
+        let playCommand = mainMenu.first { $0.action == playAction }
+        let liveCommand = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        let share = NSMenuItem(title: "", action: #selector(viewer.shareCurrent(_:)), keyEquivalent: "")
+        let info = NSMenuItem(title: "", action: #selector(viewer.toggleInfoPanel(_:)), keyEquivalent: "")
+        let pair = NSMenuItem(title: "", action: #selector(viewer.switchRawJPEGMember(_:)), keyEquivalent: "")
+        let originals = NSMenuItem(title: "", action: #selector(viewer.exportOriginalResources(_:)), keyEquivalent: "")
+        let zoom = NSMenuItem(title: "", action: #selector(viewer.zoomActual(_:)), keyEquivalent: "")
+        func button(_ key: String) -> NSButton? {
+            find(NSButton.self, in: root) { $0.identifier?.rawValue == key }
+        }
+        func click(_ title: String) -> Bool {
+            guard let action = find(NSButton.self, in: root, where: { $0.title == title && $0.isEnabled }) else { return false }
+            return action.sendAction(action.action, to: action.target)
+        }
+        func shows(_ text: String) -> Bool { find(NSTextField.self, in: root) { $0.stringValue == text } != nil }
+        func player() -> AVPlayerView? { find(AVPlayerView.self, in: root) }
+        func keyEvent(_ combo: KeyCombo, repeated: Bool = false) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                             context: nil, characters: combo.chars, charactersIgnoringModifiers: combo.chars,
+                             isARepeat: repeated, keyCode: combo.keyCode)
+        }
+        func press(_ keyCode: UInt16, _ characters: String, repeated: Bool = false) {
+            if let event = keyEvent(KeyCombo(keyCode: keyCode, chars: characters), repeated: repeated) { window.sendEvent(event) }
+        }
+        func latestPoster() -> FakeLibrary.Request? {
+            source.requests.last { $0.asset == clip.id && $0.size.width != FilmstripView.thumbPixel }
+        }
+
+        source.loads.last?.finish(albums, all)
+        source.mainRequest?.finish(.image(poster, final: true))
+        check(viewer.validateMenuItem(share) && viewer.validateMenuItem(originals) && viewer.validateMenuItem(zoom),
+              "a still keeps its existing share, original export and zoom actions")
+        viewer.navigateForward(nil)
+        check(viewer.validateMenuItem(liveCommand), "the Live Photo retains the motion command")
+        check(button("menu.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
+        viewer.playLivePhoto(liveCommand)
+        let liveRequest = source.liveRequests.last
+        viewer.navigateForward(nil)
+        check(liveRequest.map { source.cancelled.contains($0.token) } == true, "switching from Live Photo to video cancels live motion")
+        liveRequest?.finish(.cloud)
+        check(!viewer.validateMenuItem(liveCommand) && !viewer.validateMenuItem(share) && !viewer.validateMenuItem(pair) &&
+              !viewer.validateMenuItem(originals) && !viewer.validateMenuItem(zoom) && button("menu.edit")?.isEnabled == false,
+              "a video disables Live Photo controls and still-only edit, pair, share, original export and zoom")
+        check(viewer.validateMenuItem(info), "a video supports basic information")
+        check(source.videoRequests.isEmpty && latestPoster().map { !$0.network && $0.size.width < 2000 } == true,
+              "a selected video requests a bounded local poster and waits for Play")
+        source.staleAssetIDs.insert(clip.id)
+        latestPoster()?.finish(.image(poster, final: true))
+        check(canvas.debugImage == nil, "a video poster cannot paint after its asset becomes inaccessible before the observer")
+        source.staleAssetIDs.removeAll()
+        check(source.requests.filter { $0.asset == clip.id }.allSatisfy { !$0.network }, "neither a poster nor a filmstrip starts a video download")
+        check(canvas.menu?.items.count == 1 && canvas.menu?.items.first.map { LibraryContextTarget.command(playAction, in: $0) } == true, "video context offers only playback")
+        check(playCommand != nil && button("photoLibrary.playVideo") != nil, "video exposes matching menu and toolbar playback actions")
+        guard let playCommand else { return failures }
+
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                window.makeFirstResponder(canvas)
+                latestPoster()?.finish(.image(poster, final: true))
+                let stillOnly = [#selector(viewer.copyImage(_:)), #selector(viewer.copyAllText(_:)),
+                                 #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleLUTPanel(_:)),
+                                 #selector(viewer.exportAs(_:)), #selector(viewer.revealInFinder(_:)),
+                                 #selector(viewer.toggleBeforeAfter(_:)), #selector(viewer.toggleSlideshow(_:))]
+                check(stillOnly.allSatisfy { !viewer.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) },
+                      "a visible video poster cannot enable photo inspection, copy, export, handoff, comparison or slideshow")
+                viewer.toggleSlideshow(nil)
+                check(!viewer.slideshow.active && !viewer.beginPeek(), "a video poster cannot start photo presentation directly")
+                viewer.stopSlideshow()
+                viewer.select(0)
+                viewer.select(2, modifiers: .command)
+                viewer.navigateBackward(nil)
+                check(viewer.orderedSelectionIDs == [still.id, clip.id] && !viewer.validateMenuItem(share),
+                      "the entire ordered selection is checked for photo-only batch sharing")
+                viewer.selectAll(nil)
+                let compareFour = NSMenuItem(title: "", action: #selector(viewer.toggleCompare4(_:)), keyEquivalent: "")
+                check(!viewer.validateMenuItem(compareFour), "Compare Four validates every candidate including later videos")
+                viewer.select(0)
+                source.mainRequest?.finish(.image(poster, final: true))
+                if let peek = Shortcuts.combo(for: .peek), let event = keyEvent(peek) { canvas.keyDown(with: event) }
+                check(viewer.isPeeking, "the still enters temporary preview")
+                viewer.navigateForward(nil)
+                viewer.navigateForward(nil)
+                check(!viewer.isPeeking && viewer.displayedAsset == clip && viewer.orderedSelectionIDs == [clip.id],
+                      "paging from preview to a video restores the window and keeps video selection")
+                viewer.select(0)
+                viewer.select(2, modifiers: .command)
+                viewer.navigateBackward(nil)
+                if let strip = find(FilmstripView.self, in: root),
+                   let command = strip.collectionView.onContextMenu?(2)?.items.first,
+                   viewer.validateMenuItem(command) {
+                    check(viewer.displayedAsset == still && viewer.contextAsset == clip,
+                          "right-clicking a selected clip leaves the displayed still and ordered selection intact")
+                    viewer.performLibraryContextCommand(command)
+                    check(viewer.displayedAsset == clip && viewer.orderedSelectionIDs == [still.id, clip.id] &&
+                          source.videoRequests.last?.item == clip,
+                          "explicit context Play publishes only the pressed clip and retains the selection")
+                    viewer.toggleVideoPlayback(nil)
+                } else { check(false, "a different selected video has a valid playback command") }
+                viewer.select(2)
+                @MainActor func play() -> Bool { NSApp.sendAction(playAction, to: playCommand.target, from: playCommand) }
+                let initialVideoCount = source.videoRequests.count
+                check(viewer.validateMenuItem(playCommand) && play(), "active gallery routes the Play Video menu")
+                guard let local = source.videoRequests.last else { check(false, "menu requests local video"); return }
+                check(local.item == clip && !local.network, "menu requests the selected video revision locally")
+                local.finish(.cloud)
+                check(source.videoRequests.count == initialVideoCount + 1, "cloud playback waits for explicit Download")
+                let download = L10n.t("photoLibrary.download", "下载以查看")
+                let cancel = L10n.t("alert.cancel", "取消")
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    window.appearance = NSAppearance(named: appearance)
+                    root.layoutSubtreeIfNeeded()
+                    let action = find(NSButton.self, in: root) { $0.title == download }
+                    check(action.map { root.bounds.contains($0.convert($0.bounds, to: root)) } == true,
+                          "the cloud action fits a 640 × 420 window in \(appearance.rawValue)")
+                }
+                check(click(download), "the cloud playback notice offers Download")
+                guard let cloud = source.videoRequests.last else { return }
+                cloud.progress(0.42)
+                check(cloud.network && cloud.token != local.token && shows(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 42)),
+                      "user-initiated download reports progress for the selected video")
+                check(click(cancel) && source.cancelled.contains(cloud.token), "Cancel releases video preparation")
+                cloud.finish(.item(AVPlayerItem(url: file)))
+                check(player() == nil, "an item delivered after cancellation cannot play")
+
+                let count = source.videoRequests.count
+                press(36, "\r")
+                press(36, "\r", repeated: true)
+                check(source.videoRequests.count == count + 1, "Return starts preparation once when held")
+                let item = AVPlayerItem(url: file)
+                source.videoRequests.last?.finish(.item(item))
+                check(player()?.player?.currentItem === item && player()?.frame == canvas.frame,
+                      "the exact provider item is attached to a native player within the canvas")
+                check(wait { (player()?.player?.currentTime().seconds ?? 0) > 0.1 }, "the dedicated independent video advances during playback")
+                if let player = player(), window.makeFirstResponder(player), let event = keyEvent(KeyCombo(keyCode: 17, chars: "t")),
+                   let strip = find(FilmstripView.self, in: root) {
+                    NSApp.sendEvent(event)
+                    check(strip.isHidden, "the filmstrip shortcut works while the native player has focus")
+                    NSApp.sendEvent(event)
+                    check(!strip.isHidden, "the same shortcut restores the filmstrip from player focus")
+                } else { check(false, "the AppKit self-test cannot focus native playback for shortcut dispatch") }
+                window.makeFirstResponder(canvas)
+                let playing = player()?.player
+                press(36, "\r")
+                check(playing?.timeControlStatus == .paused && player()?.player === playing, "Return pauses the current player")
+                check(play(), "menu resumes the existing player")
+                if let playing, playing.currentItem?.duration.seconds.isFinite == true {
+                    playing.seek(to: CMTime(seconds: 7.8, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    check(wait { playing.currentTime().seconds > 7.5 && playing.timeControlStatus == .paused }, "video reaches its end")
+                    check(play() && wait { playing.currentTime().seconds < 2 && playing.timeControlStatus == .playing },
+                          "the playback command restarts the same item after it ends")
+                } else { check(false, "native player does not expose the dedicated video's duration") }
+                press(53, "\u{1B}")
+                check(player() == nil && playing?.currentItem == nil && playing?.rate == 0, "Escape detaches the player and releases its item")
+                source.immediateVideoResult = .item(AVPlayerItem(url: fixtures.appendingPathComponent("absent.mp4")))
+                if let toolbar = button("photoLibrary.playVideo") {
+                    check(toolbar.sendAction(toolbar.action, to: toolbar.target), "toolbar dispatches the same playback command")
+                } else { check(false, "the video toolbar button is unavailable") }
+                check(wait { player() == nil && shows(L10n.t("photoLibrary.videoFailure", "无法播放此视频。")) },
+                      "a synchronously returned item that fails to decode releases the player and displays Retry")
+                press(53, "\u{1B}")
+
+                let oldBinding = Shortcuts.combo(for: .playVideo)
+                defer { Shortcuts.set(oldBinding, for: .playVideo) }
+                let binding = KeyCombo(keyCode: 5, mods: [.control, .option], chars: "g")
+                Shortcuts.set(binding, for: .playVideo)
+                if let menu = NSApp.mainMenu, let event = keyEvent(binding), let repeated = keyEvent(binding, repeated: true) {
+                    let count = source.videoRequests.count
+                    check(playCommand.keyEquivalent == "g" && playCommand.keyEquivalentModifierMask == binding.modifiers &&
+                          menu.performKeyEquivalent(with: event), "the main menu binds and dispatches a modified custom shortcut")
+                    _ = menu.performKeyEquivalent(with: repeated)
+                    check(source.videoRequests.count == count + 1 && source.videoRequests.last.map { !source.cancelled.contains($0.token) } == true,
+                          "the modified key repeat cannot cancel the video request")
+                } else { check(false, "AppKit cannot construct the custom menu event") }
+                let obsolete = source.videoRequests.last
+                source.changed?()
+                check(!viewer.validateMenuItem(playCommand) && !viewer.validateMenuItem(info) &&
+                      obsolete.map { source.cancelled.contains($0.token) } == true,
+                      "scope refresh cancels video work and disables Play and Info while the snapshot is unverified")
+                source.loads.last?.finish(albums, Assets(items: [still, live, revised]))
+                _ = play()
+                obsolete?.finish(.item(AVPlayerItem(url: file)))
+                check(source.videoRequests.last?.item == revised && player() == nil, "a revised asset ignores the previous revision's player item")
+                let albumLoading = source.videoRequests.last
+                popup.selectItem(at: 1)
+                _ = popup.sendAction(popup.action, to: popup.target)
+                check(source.loads.last?.album == "video-album" && albumLoading.map { source.cancelled.contains($0.token) } == true,
+                      "album changes cancel player preparation")
+                source.loads.last?.finish(albums, Assets(items: [clip, still, live]))
+                _ = play()
+                source.videoRequests.last?.finish(.item(AVPlayerItem(url: file)))
+                let albumPlayer = player()?.player
+                viewer.navigateForward(nil)
+                check(player() == nil && albumPlayer?.currentItem == nil && source.mainRequest?.asset == still.id && viewer.validateMenuItem(share),
+                      "video-to-still navigation releases playback and restores still tools")
+                viewer.navigateForward(nil)
+                check(viewer.validateMenuItem(liveCommand) && !viewer.validateMenuItem(playCommand), "video-to-Live navigation restores the Live Photo command")
+                viewer.goFirst(nil)
+                _ = play()
+                let background = source.videoRequests.last
+                NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+                background?.finish(.item(AVPlayerItem(url: file)))
+                check(background.map { source.cancelled.contains($0.token) } == true && player() == nil,
+                      "resigning key cancels video and rejects late playback")
+            }
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(folderWindow) {
+                let count = source.videoRequests.count
+                _ = NSApp.sendAction(playAction, to: playCommand.target, from: playCommand)
+                check(!viewer.validateMenuItem(playCommand) && source.videoRequests.count == count, "a folder key window cannot target a background gallery")
+            }
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                _ = NSApp.sendAction(playAction, to: playCommand.target, from: playCommand)
+                source.videoRequests.last?.finish(.item(AVPlayerItem(url: file)))
+                let active = player()?.player
+                NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+                check(active != nil && active?.currentItem == nil && player() == nil, "application deactivation stops active playback")
+                _ = NSApp.sendAction(playAction, to: playCommand.target, from: playCommand)
+                let removed = source.videoRequests.last
+                source.changed?()
+                let obsoletePoster = latestPoster()
+                obsoletePoster?.finish(.image(poster, final: true))
+                check(obsoletePoster.map { source.cancelled.contains($0.token) } == true && canvas.debugImage == nil,
+                      "limited-scope validation cancels the poster and ignores late pixels")
+                viewer.navigateForward(nil)
+                viewer.goFirst(nil)
+                check(latestPoster()?.token == obsoletePoster?.token && canvas.debugImage == nil,
+                      "navigation cannot request a second poster from the unverified video snapshot")
+                source.loads.last?.finish(albums, Assets(items: [still, live]))
+                removed?.finish(.item(AVPlayerItem(url: file)))
+                check(player() == nil && !viewer.validateMenuItem(playCommand), "a clip removed from limited access cannot play")
+                source.changed?()
+                source.loads.last?.finish(albums, Assets(items: [clip, still, live]))
+                viewer.goFirst(nil)
+                _ = NSApp.sendAction(playAction, to: playCommand.target, from: playCommand)
+                source.permission = .denied
+                source.videoRequests.last?.finish(.item(AVPlayerItem(url: file)))
+                check(source.stops == 1 && player() == nil && canvas.debugImage == nil, "access loss clears the selection and cannot start playback")
+            }
+        } catch { check(false, "test window routing failed: \(error)") }
+        return failures
+    }
+}
+#endif

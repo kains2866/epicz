@@ -1579,6 +1579,15 @@ Return  重新命名目前圖片
 "photoLibrary.downloading" = "正在下載… %d%%";
 "photoLibrary.failure" = "無法載入此照片。";
 "photoLibrary.retry" = "再試一次";
+"photoLibrary.liveLoading" = "正在準備原況照片…";
+"photoLibrary.liveCloud" = "原況照片的動態內容儲存在 iCloud 中。";
+"photoLibrary.liveFailure" = "無法載入原況照片的動態內容。";
+"photoLibrary.playVideo" = "播放或暫停影片";
+"photoLibrary.videoLoading" = "正在準備影片…";
+"photoLibrary.videoCloud" = "此影片儲存在 iCloud 中。";
+"photoLibrary.videoFailure" = "無法播放此影片。";
+"photoLibrary.detailsFailure" = "無法載入資訊。";
+"photoLibrary.showSaved" = "顯示已儲存的照片";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "請在系統設定中允許 epicz 編輯照片。";
 "photoLibrary.edit.changed" = "照片已更改或無法取用。請重新開啟後再編輯。";

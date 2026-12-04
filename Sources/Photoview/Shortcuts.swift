@@ -84,7 +84,7 @@ enum ShortcutAction: String, CaseIterable {
     case tagRed, tagYellow, tagGreen, tagBlue
     case mark, markedOnly, compare, compare4, comparePane, compareSync
     case beforeAfter, splitByRating, mergePairs, switchPair
-    case pinWindow, share, playLive, zoomEye, workbench
+    case pinWindow, share, playLive, playVideo, zoomEye, workbench
     case copyText
     case makeDefaultViewer
     case photoSearch
@@ -178,7 +178,7 @@ enum ShortcutAction: String, CaseIterable {
              .histogram, .clipping, .focusPeaking, .afPoint: return .view
         case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .exportPresets, .saveRotation, .share: return .file
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9: return .file
-        case .pinWindow, .playLive, .lutPanel, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
+        case .pinWindow, .playLive, .playVideo, .lutPanel, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold: return .view
         case .cleanup, .batchConvert, .batchRename, .wallpaper, .workbench, .copyText, .makeDefaultViewer: return .tools
         case .rate1, .rate2, .rate3, .rate4, .rate5, .rate0: return .rating
         case .tagRed, .tagYellow, .tagGreen, .tagBlue, .mark, .markedOnly, .photoSearch, .searchContent, .compare, .compare4, .comparePane, .compareSync, .beforeAfter, .splitByRating, .mergePairs, .switchPair: return .pick
@@ -242,6 +242,7 @@ enum ShortcutAction: String, CaseIterable {
         case .pinWindow: return L10n.t("menu.pin", "窗口置顶")
         case .share: return plain(L10n.t("menu.share", "分享…"))
         case .playLive: return L10n.t("menu.playLive", "播放实况照片")
+        case .playVideo: return L10n.t("photoLibrary.playVideo", "播放或暂停视频")
         case .zoomEye: return L10n.t("menu.zoomEye", "放大到眼睛") + ShortcutAction.proSuffix
         case .workbench: return L10n.t("menu.workbench", "工作台") + ShortcutAction.proSuffix
         case .copyText: return L10n.t("menu.copyText", "复制图中全部文字")
@@ -329,6 +330,7 @@ enum ShortcutAction: String, CaseIterable {
         case .share: return nil
         case .makeDefaultViewer: return nil   // 一次性的操作，默认不占键，想要的自己在设置里分一个
         case .playLive: return KeyCombo(keyCode: 37, mods: .option, chars: "l")
+        case .playVideo: return nil
         case .zoomEye: return KeyCombo(keyCode: 14, chars: "e")
         case .workbench: return KeyCombo(keyCode: 11, mods: [.command, .option], chars: "b")   // ⇧⌘B 已是批量重命名
         case .copyText: return KeyCombo(keyCode: 8, mods: [.command, .option], chars: "c")   // ⇧⌘C 已是批量转换

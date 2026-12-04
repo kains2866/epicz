@@ -10,18 +10,23 @@ final class LibraryMenuTarget {
 @MainActor
 final class LibraryPhotoClipboard: NSObject {
     private let canvas: ZoomableImageView
+    private let canAnalyze: () -> Bool
     private(set) var liveText: LiveTextController?
     var pasteboard: NSPasteboard = .general
     var recognize = TextRecognition.recognizeLines
     private var generation = 0
     private var cancelRequest: (() -> Void)?
     private var pendingTarget: LibraryMenuTarget?
+    private var deferredAnalysis = false
 
     func invalidate(_ target: LibraryMenuTarget?) {
         if let target, target === pendingTarget { cancel() }
     }
 
-    init(canvas: ZoomableImageView) { self.canvas = canvas }
+    init(canvas: ZoomableImageView, canAnalyze: @escaping () -> Bool) {
+        self.canvas = canvas
+        self.canAnalyze = canAnalyze
+    }
 
     var image: CGImage? { canvas.isShowingDraft ? nil : canvas.currentImage }
 
@@ -36,22 +41,31 @@ final class LibraryPhotoClipboard: NSObject {
     }
 
     @objc private func settingsChanged(_ note: Notification) {
-        if note.userInfo?["what"] as? String == "liveText" { scheduleAnalysis() }
+        guard note.userInfo?["what"] as? String == "liveText" else { return }
+        deferredAnalysis = TextRecognition.autoAnalyze && !canAnalyze()
+        scheduleAnalysis()
+    }
+
+    func resumeAnalysisIfNeeded() {
+        guard deferredAnalysis, canAnalyze() else { return }
+        deferredAnalysis = false
+        scheduleAnalysis()
     }
 
     func scheduleAnalysis() {
         guard let liveText else { return }
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(analyze), object: nil)
-        if TextRecognition.autoAnalyze && image != nil {
+        if canAnalyze(), TextRecognition.autoAnalyze, image != nil {
             perform(#selector(analyze), with: nil, afterDelay: 0.5)
         } else { liveText.reset() }
     }
 
     @objc private func analyze() {
-        if TextRecognition.autoAnalyze, let image { liveText?.analyze(image) }
+        if canAnalyze(), TextRecognition.autoAnalyze, let image { liveText?.analyze(image) }
     }
 
     func reset() {
+        deferredAnalysis = false
         cancel()
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(analyze), object: nil)
         liveText?.reset()
@@ -121,7 +135,8 @@ extension SystemPhotoLibraryViewController {
         guard let item = copyTarget(sender) else { return false }
         if action == #selector(copyFileNames(_:)) { return true }
         if action == #selector(copyAllText(_:)), !TextRecognition.isAvailable { return false }
-        return item != displayedAsset || clipboard.image != nil
+        guard !item.isVideo else { return false }
+        return item != displayedAsset || (canUseCanvasPhoto && clipboard.image != nil)
     }
 
     /// An explicit single-item command may need pixels from a selected thumbnail other than the canvas.
@@ -137,12 +152,13 @@ extension SystemPhotoLibraryViewController {
         return { [source] in source.cancel(token) }
     }
 
-    private func copyValue<T>(for item: LibraryImageItem, sender: Any?,
+    private func copyValue<T>(for item: LibraryImageItem, sender: Any?, action: Selector,
                               request: (@escaping (T?) -> Void) -> (() -> Void)?,
                               write: @escaping (NSPasteboard, T) -> Void) {
         let target = ((sender as? NSMenuItem)?.representedObject as? LibraryContextTarget)?.menuTarget
         clipboard.copyValue(target: target, whileCurrent: { [weak self] in
-            guard let self, self.copyTarget(sender) == item else { return false }
+            guard let self, self.copyTarget(sender) == item,
+                  self.canCopy(action, sender: sender) else { return false }
             return item == self.displayedAsset || self.source.isCurrent(item)
         }, request: request, write: write)
     }
@@ -163,7 +179,7 @@ extension SystemPhotoLibraryViewController {
 
     @objc func copyImage(_ sender: Any?) {
         guard canCopy(#selector(copyImage(_:)), sender: sender), let item = copyTarget(sender) else { return }
-        copyValue(for: item, sender: sender) { finish in
+        copyValue(for: item, sender: sender, action: #selector(copyImage(_:))) { finish in
             copyPixels(for: item, completion: finish)
         } write: { board, image in
             board.clearContents()
@@ -174,14 +190,14 @@ extension SystemPhotoLibraryViewController {
     @objc func copyFileNames(_ sender: Any?) {
         guard let item = copyTarget(sender) else { return }
         if (sender as? NSMenuItem)?.representedObject == nil, beginBatch(.names, sender: sender) { return }
-        copyValue(for: item, sender: sender, request: { finish in
+        copyValue(for: item, sender: sender, action: #selector(copyFileNames(_:)), request: { finish in
             details.details(item: item) { finish($0?.filename) }
         }, write: Self.writeText)
     }
 
     @objc func copyAllText(_ sender: Any?) {
         guard canCopy(#selector(copyAllText(_:)), sender: sender), let item = copyTarget(sender) else { return }
-        copyValue(for: item, sender: sender, request: { finish in
+        copyValue(for: item, sender: sender, action: #selector(copyAllText(_:)), request: { finish in
             if item == displayedAsset, let transcript = clipboard.liveText?.transcript, clipboard.image != nil {
                 finish(TextRecognition.lines(of: transcript).joined(separator: "\n"))
                 return nil

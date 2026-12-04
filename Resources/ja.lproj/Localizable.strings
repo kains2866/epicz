@@ -1574,6 +1574,15 @@ Return  表示中の画像を名称変更
 "photoLibrary.downloading" = "ダウンロード中… %d%%";
 "photoLibrary.failure" = "この写真を読み込めませんでした。";
 "photoLibrary.retry" = "再試行";
+"photoLibrary.liveLoading" = "Live Photosを準備中…";
+"photoLibrary.liveCloud" = "このLive Photosの動画部分はiCloudに保存されています。";
+"photoLibrary.liveFailure" = "このLive Photosの動画部分を読み込めませんでした。";
+"photoLibrary.playVideo" = "ビデオを再生または一時停止";
+"photoLibrary.videoLoading" = "ビデオを準備中…";
+"photoLibrary.videoCloud" = "このビデオはiCloudに保存されています。";
+"photoLibrary.videoFailure" = "このビデオを再生できませんでした。";
+"photoLibrary.detailsFailure" = "情報を読み込めませんでした。";
+"photoLibrary.showSaved" = "保存済みの写真を表示";
 "photoLibrary.position" = "%d / %d";
 "photoLibrary.edit.permission" = "システム設定で epicz に写真の編集を許可してください。";
 "photoLibrary.edit.changed" = "写真が変更されたか、利用できなくなりました。開き直してから編集してください。";

@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 
 private final class Asset: PHAsset, @unchecked Sendable {
     var hiddenInLibrary = false
+    var fixtureMediaType: PHAssetMediaType = .image
     var revision: Date?
     override var localIdentifier: String { "synthetic" }
     override var isHidden: Bool { hiddenInLibrary }
-    override var mediaType: PHAssetMediaType { .image }
+    override var mediaType: PHAssetMediaType { fixtureMediaType }
     override var creationDate: Date? { Date(timeIntervalSinceReferenceDate: 123) }
     override var modificationDate: Date? { revision }
     override var pixelWidth: Int { 80 }
@@ -33,7 +34,7 @@ private final class FakePhotos: LibraryDetailsAccess, @unchecked Sendable {
     func originalFilename(for asset: PHAsset) -> String? {
         precondition(!Thread.isMainThread)
         afterResources?()
-        return LibraryPhotoFilename.original(in: names)
+        return LibraryPhotoFilename.original(in: names, mediaType: asset.mediaType)
     }
     @MainActor var response: DetailsImageHandler?
     @MainActor var requests = 0
@@ -103,6 +104,22 @@ private struct DetailsTests {
         func expectFailure(_ result: Result<URL, Error>) {
             if case .success = result { fatalError("unexpected shared file") }
         }
+
+        fake.asset.fixtureMediaType = .video
+        fake.names = [(.pairedVideo, "motion.mov"), (.video, "clip.mp4")]
+        let video = LibraryImageItem(id: item.id, pixelSize: item.pixelSize, modificationDate: nil, media: .video(duration: 8))
+        try await Task.detached { try provider.validateCurrent(video) }.value
+        let videoDetails: LibraryPhotoDetails? = await withCheckedContinuation { done in
+            _ = provider.details(item: video) { done.resume(returning: $0) }
+        }
+        precondition(videoDetails?.filename == "clip.mp4")
+        let videoExport: Result<URL, Error> = await withCheckedContinuation { done in
+            _ = provider.prepareCurrentFile(item: video) { done.resume(returning: $0) }
+        }
+        expectFailure(videoExport)
+        precondition(fake.requests == 0, "video metadata cannot fall through to still file preparation")
+        fake.asset.fixtureMediaType = .image
+        fake.names = [(.pairedVideo, "motion.mov"), (.fullSizePhoto, "edit.jpg"), (.photo, "camera.heic")]
 
         let metadata = await details()
         precondition(metadata?.filename == "camera.heic", "expected original photo resource filename")

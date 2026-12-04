@@ -67,9 +67,20 @@ enum SystemPhotoLibraryEditSelfTest {
         let input = LibraryEditingInput(image: image)
         let browseCanvas = canvas()
         let strip = visible(FilmstripView.self, in: root) { _ in true }
-        let assets = FakeAssets(count: 3)
+        let assets = FakeAssets(count: 3, liveIDs: ["0"])
         source.loads.last?.finish([], assets)
+        let play = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        viewer.playLivePhoto(play)
+        let motion = source.liveRequests.last
+        if let edit = button("menu.edit") {
+            check(!edit.isEnabled, "PhotoKit cannot edit a Live Photo as a still draft")
+            _ = NSApp.sendAction(edit.action!, to: edit.target, from: edit)
+        } else { check(false, "missing viewer edit control") }
+        check(editor.prepares.isEmpty && motion != nil, "a direct Edit action cannot open a Live Photo draft")
         viewer.navigateForward(nil)
+        motion?.finish(.cloud)
+        check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
+              "navigation to the editable still cancels pending Live Photo playback")
         check(editor.prepares.isEmpty && editor.saves.isEmpty, "browse has no editing side effects")
         source.mainRequest?.finish(.image(image, final: false))
         source.mainRequest?.finish(.cloud)

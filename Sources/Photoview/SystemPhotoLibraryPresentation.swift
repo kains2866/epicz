@@ -63,8 +63,9 @@ extension SystemPhotoLibraryViewController {
     }
 
     func beginPeek() -> Bool {
-        guard let window = view.window, let selected, canvas.debugHasImage, libraryToolsAvailable,
+        guard let window = view.window, let selected, canvas.debugHasImage, canUseCanvasPhoto,
               comparison == nil, !isPeeking, !slideshow.active, !presentation(in: window).entering, !window.styleMask.contains(.fullScreen) else { return false }
+        stopMotion()
         peek = (window.frame, window.minSize, selected.id, canvas.viewState)
         window.minSize = NSSize(width: 160, height: 120)
         updateLayout()
@@ -89,7 +90,7 @@ extension SystemPhotoLibraryViewController {
         window.minSize = saved.minimum
         presentation?.restore(saved.frame)
         updateLayout()
-        guard !stopped, hasAccess() else { return }
+        guard restoresPeekItem, !stopped, hasAccess() else { return }
         if displayedAsset == nil {
             restoredPeekZoom = (saved.item, saved.zoom)
         } else {
@@ -101,11 +102,27 @@ extension SystemPhotoLibraryViewController {
         focusCanvas()
     }
 
-    func finishTemporaryPreview() { canvas.endPeek() }
+    func finishTemporaryPreview(restoringItem: Bool = true) {
+        restoresPeekItem = restoringItem
+        defer { restoresPeekItem = true }
+        canvas.endPeek()
+    }
+
+    var canStartSlideshow: Bool {
+        guard canUseSavedStill, let assets, assets.count > 1 else { return false }
+        return nextSlideshowPhoto(in: assets) != nil
+    }
+
+    private func nextSlideshowPhoto(in assets: LibraryAssets) -> Int? {
+        guard assets.count > 1 else { return nil }
+        return (1..<assets.count).lazy.map { (self.index + $0) % assets.count }
+            .first { !assets.item(at: $0).isVideo }
+    }
 
     @objc func toggleSlideshow(_ sender: Any?) {
         if slideshow.active { stopSlideshow(); return }
-        guard displayedAsset != nil, let window = view.window, window.attachedSheet == nil, (assets?.count ?? 0) > 1 else { return }
+        guard canStartSlideshow, let window = view.window, window.attachedSheet == nil else { return }
+        stopMotion()
         canvas.endPeek()
         endComparison(resume: true)
         slideshow.start()
@@ -149,9 +166,12 @@ extension SystemPhotoLibraryViewController {
         default: return
         }
         slideshow.schedule(failed: failed, interval: preferences.integer(forKey: "slideshowInterval")) { [weak self] in
-            guard let self, self.hasAccess(), let count = self.assets?.count else { return }
-            if count < 2 || self.slideshow.consecutiveFailures >= count { self.stopSlideshow(); return }
-            self.select((self.index + 1) % count)
+            guard let self, self.hasAccess(), let assets = self.assets else { return }
+            guard let next = self.nextSlideshowPhoto(in: assets), self.slideshow.consecutiveFailures < assets.count else {
+                self.stopSlideshow()
+                return
+            }
+            self.select(next)
         }
     }
 }

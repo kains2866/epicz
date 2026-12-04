@@ -446,7 +446,8 @@ enum SystemPhotoLibraryHostSelfTest {
                        #selector(ViewerViewController.openInEditor(_:)),
                        #selector(ViewerViewController.toggleToolbar(_:)), #selector(ViewerViewController.toggleSlideshow(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
-                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
+                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:)),
+                       #selector(ViewerViewController.switchRawJPEGMember(_:)), #selector(ViewerViewController.playLivePhoto(_:))]
         let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
             + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
         let commands = try (actions + copyActions).map { action -> NSMenuItem in
@@ -478,7 +479,9 @@ enum SystemPhotoLibraryHostSelfTest {
                 try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
                            "active library did not receive \(action)")
                 if action != #selector(NSText.copy(_:)) && action != #selector(ViewerViewController.copyAllText(_:)) {
-                    try expect(library.validateMenuItem(command), "active library disabled \(action)")
+                    let expectedEnabled = action != #selector(ViewerViewController.switchRawJPEGMember(_:)) &&
+                        action != #selector(ViewerViewController.playLivePhoto(_:))
+                    try expect(library.validateMenuItem(command) == expectedEnabled, "unexpected library availability for \(action)")
                 }
             }
             let selectAll = #selector(NSText.selectAll(_:))

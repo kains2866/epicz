@@ -119,12 +119,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
-        if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-video-test") {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryVideoSelfTest.run(in: fixtures)) }
+            }
+            return
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-test") {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 let host = SystemPhotoLibraryHostSelfTest.run()
-                let viewer = SystemPhotoLibrarySelfTest.run()
+                let viewer = SystemPhotoLibrarySelfTest.run(in: fixtures)
                 let rotation = SystemPhotoLibraryRotationSelfTest.run()
                 exit(max(host, viewer, rotation))
             }
@@ -1796,6 +1804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.togglePinned(_:)): .pinWindow,
         #selector(ViewerViewController.shareCurrent(_:)): .share,
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
+        #selector(SystemPhotoLibraryViewController.toggleVideoPlayback(_:)): .playVideo,
         #selector(ViewerViewController.toggleRawJPEGMerge(_:)): .mergePairs,
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
         #selector(ViewerViewController.toggleCompare(_:)): .compare,
@@ -1957,11 +1966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     private func buildMenu() {
-        #if FLIPIC_PRO
-        let main = NSMenu()
-        #else
         let main = ViewerMainMenu()
-        #endif
 
         func addMenu(_ title: String, _ build: (NSMenu) -> Void) {
             let item = NSMenuItem()
@@ -2117,6 +2122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             #endif
             item(m, L10n.t("menu.playLive", "播放实况照片"), #selector(ViewerViewController.playLivePhoto(_:)))
+            item(m, ShortcutAction.playVideo.title, #selector(SystemPhotoLibraryViewController.toggleVideoPlayback(_:)))
             item(m, L10n.t("menu.slideshow", "幻灯片放映"), #selector(ViewerViewController.toggleSlideshow(_:)))
             item(m, L10n.t("menu.fullscreen", "进入全屏"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command])
         }
@@ -2243,17 +2249,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-#if !FLIPIC_PRO
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true,
-           let action = Shortcuts.action(for: event), [.beforeAfter, .slideshow].contains(action) {
-            return true
+        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true {
+            let action = Shortcuts.action(for: event)
+            if action == .slideshow { return true }
+            #if !FLIPIC_PRO
+            if action == .beforeAfter { return true }
+            #endif
+            if action == .playLive || action == .playVideo,
+               (NSApp.keyWindow ?? NSApp.mainWindow)?.contentViewController is SystemPhotoLibraryViewController {
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
 }
-#endif
 
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
