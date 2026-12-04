@@ -140,29 +140,42 @@ enum SystemPhotoLibraryToolsSelfTest {
         defer { board.releaseGlobally() }
         let initial = SortedAssets(ids: ["one", "two"])
         let updated = SortedAssets(ids: initial.ids, revision: Date())
+        func waitForCopy(_ condition: () -> Bool) -> Bool {
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            return condition()
+        }
         // A strict subset needs only metadata, in visible order, regardless of click order.
         source.loads.last?.finish([], SortedAssets(ids: ["first", "middle", "last"]))
         let batchStrip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
         batchStrip?.collectionView.onClick?(2, .command)
+        let firstRequest = details.info.count
         viewer.copyFileNames(nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
-        check(details.info.last?.item.id == "first", "selection names start with the first visible member")
+        check(waitForCopy { details.info.count == firstRequest + 1 && details.info.last?.item.id == "first" },
+              "selection names start with the first visible member")
         details.info.last?.finish(info("first.jpg"))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
-        check(details.info.last?.item.id == "last", "selection names fetch the next selected member only")
+        check(waitForCopy { details.info.count == firstRequest + 2 && details.info.last?.item.id == "last" },
+              "selection names fetch the next selected member only")
         details.info.last?.finish(info("last.jpg"))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
-        check(board.string(forType: .string) == "first.jpg\nlast.jpg", "selected names reach the private board in display order")
+        let orderedNames = "first.jpg\nlast.jpg"
+        check(waitForCopy { board.string(forType: .string) == orderedNames },
+              "selected names reach the private board in display order")
+        let nextBatch = details.info.count
         viewer.copyFileNames(nil)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        check(waitForCopy { details.info.count == nextBatch + 1 && details.info.last?.item.id == "first" },
+              "the second batch begins with the same ordered selection")
         details.info.last?.finish(info("revoked.jpg"))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        let staleRequest = nextBatch + 1
+        check(waitForCopy { details.info.count == staleRequest + 1 && details.info.last?.item.id == "last" },
+              "the second batch has a pending request to supersede")
         let finalName = details.info.last
         batchStrip?.collectionView.onClick?(2, [])
         viewer.copyFileNames(nil)
         finalName?.finish(info("old request.jpg"))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
-        check(board.string(forType: .string) == "first.jpg\nlast.jpg", "older batch cannot publish after a newer copy starts")
+        check(details.cancelledInfo.contains(staleRequest) && board.string(forType: .string) == orderedNames,
+              "older batch cannot publish after a newer copy starts")
         details.info.last?.finish(info("new.jpg"))
         check(board.string(forType: .string) == "new.jpg", "new single-photo copy publishes after superseding the batch")
         viewer.selectAll(nil)
