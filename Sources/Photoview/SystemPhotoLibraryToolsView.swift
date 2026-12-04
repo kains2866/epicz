@@ -69,12 +69,31 @@ struct LibraryShareFiles {
     let urls: [URL]
     let owner: AnyObject
 
-    @MainActor func copy(to board: NSPasteboard) -> Bool {
-        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL && FileManager.default.isReadableFile(atPath: $0.path) }) else { return false }
+    @MainActor func copy(to board: NSPasteboard, replacing generation: Int? = nil) -> Bool {
+        guard !urls.isEmpty, urls.allSatisfy({ $0.isFileURL && FileManager.default.isReadableFile(atPath: $0.path) }),
+              generation == nil || generation == board.changeCount else { return false }
         let change = board.clearContents()
         guard board.writeObjects(urls.map { $0 as NSURL }) else { return false }
         retainUntilReplaced(on: board, change: change)
         return true
+    }
+
+    /// The system picker's Copy action can publish public.url and report dismissal without a service.
+    /// Only adopt a new pasteboard generation containing precisely this export's URLs.
+    @MainActor func adoptNativeCopy(on board: NSPasteboard, since lastRead: inout Int) -> Bool {
+        let change = board.changeCount
+        guard change != lastRead, board.availableType(from: [.fileURL, .URL]) != nil,
+              let items = board.pasteboardItems, items.count == urls.count,
+              let copied = board.readObjects(forClasses: [NSURL.self]) as? [URL], copied.count == urls.count,
+              board.changeCount == change else { return false }
+        lastRead = change
+        guard copied.allSatisfy(\.isFileURL),
+              copied.map({ $0.resolvingSymlinksInPath() }) == urls.map({ $0.resolvingSymlinksInPath() }) else { return false }
+        if items.allSatisfy({ $0.types.contains(.fileURL) && !$0.types.contains(.URL) }) {
+            retainUntilReplaced(on: board, change: change)
+            return true
+        }
+        return copy(to: board, replacing: change)
     }
 
     // Finder reads these URLs on Paste, potentially long after the viewer closes.
@@ -88,15 +107,19 @@ struct LibraryShareFiles {
 }
 
 @MainActor
-final class LibrarySharePresentation: NSObject, NSSharingServiceDelegate {
+final class LibrarySharePresentation: NSObject, @preconcurrency NSSharingServicePickerDelegate, NSSharingServiceDelegate {
     let menu = NSMenu()
     private var files: LibraryShareFiles?
     private let pasteboard: NSPasteboard
+    private weak var anchor: NSView?
+    private(set) var picker: NSSharingServicePicker?
+    private var initialChange: Int?
     private var completion: (() -> Void)?
     private var service: NSSharingService?
     private var activeDelegate: LibrarySharePresentation?
 
-    init(files: LibraryShareFiles, services: [NSSharingService], pasteboard: NSPasteboard, completion: @escaping () -> Void) {
+    init(files: LibraryShareFiles, anchor: NSView, pasteboard: NSPasteboard, completion: @escaping () -> Void) {
+        self.anchor = anchor
         self.files = files
         self.pasteboard = pasteboard
         self.completion = completion
@@ -104,26 +127,21 @@ final class LibrarySharePresentation: NSObject, NSSharingServiceDelegate {
         let copy = menu.addItem(withTitle: L10n.t("menu.copy", "拷贝"), action: #selector(copyFiles), keyEquivalent: "")
         copy.target = self
         copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
-        if !services.isEmpty { menu.addItem(.separator()) }
-        for service in services {
-            let item = menu.addItem(withTitle: service.menuItemTitle, action: #selector(share(_:)), keyEquivalent: "")
-            item.target = self
-            item.image = service.image
-            item.representedObject = service
-        }
+        let share = menu.addItem(withTitle: L10n.t("menu.share", "分享…"), action: #selector(showPicker), keyEquivalent: "")
+        share.target = self
+        share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
     }
 
     static func present(_ files: LibraryShareFiles, from anchor: NSView, completion: @escaping () -> Void) -> () -> Void {
         // Copy in the standard picker is a built-in action outside its proposed sharing services.
-        let presentation = LibrarySharePresentation(files: files, services: NSSharingService.sharingServices(forItems: files.urls),
-                                                     pasteboard: .general, completion: completion)
+        let presentation = LibrarySharePresentation(files: files, anchor: anchor, pasteboard: .general, completion: completion)
         // Install the caller's cancellation handler before AppKit enters menu tracking.
         DispatchQueue.main.async { [weak anchor, weak presentation] in
             guard let presentation, presentation.files != nil else { return }
             if let anchor, anchor.window != nil {
                 presentation.menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: anchor.bounds.minY), in: anchor)
             }
-            presentation.dismissIfUnchosen()
+            if presentation.picker == nil { presentation.dismissIfUnchosen() }
         }
         return presentation.dismissIfUnchosen
     }
@@ -131,6 +149,7 @@ final class LibrarySharePresentation: NSObject, NSSharingServiceDelegate {
     func dismissIfUnchosen() {
         guard files != nil, service == nil else { return }
         menu.cancelTracking()
+        picker?.close()
         finish()
     }
 
@@ -140,18 +159,56 @@ final class LibrarySharePresentation: NSObject, NSSharingServiceDelegate {
         finish()
     }
 
-    @objc private func share(_ item: NSMenuItem) {
-        guard let files, service == nil, let chosen = item.representedObject as? NSSharingService else { return }
-        service = chosen
+    @objc private func showPicker() {
+        guard let files, picker == nil, let anchor, anchor.window != nil else { return }
+        let picker = NSSharingServicePicker(items: files.urls)
+        self.picker = picker
+        initialChange = pasteboard.changeCount
+        picker.delegate = self
+        picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        checkOpenPicker()
+    }
+
+    private func checkOpenPicker() {
+        guard let files, var lastRead = initialChange, service == nil else { return }
+        if files.adoptNativeCopy(on: pasteboard, since: &lastRead) {
+            initialChange = nil
+            dismissIfUnchosen()
+        } else {
+            initialChange = lastRead
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.checkOpenPicker() }
+        }
+    }
+
+    func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        guard files != nil else { return }
+        self.service = service
+        if service == nil { finish() } else { activeDelegate = self }
+    }
+
+    func sharingServicePicker(_ picker: NSSharingServicePicker, delegateFor service: NSSharingService) -> NSSharingServiceDelegate? {
+        guard files != nil else { return nil }
+        self.service = service
         activeDelegate = self
-        chosen.delegate = self
-        chosen.perform(withItems: files.urls)
+        return self
     }
 
     func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
-    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish(allowPendingCopy: false) }
 
-    private func finish() {
+    private func finish(allowPendingCopy: Bool = true) {
+        if let files, var lastRead = initialChange {
+            let board = pasteboard, deadline = allowPendingCopy ? DispatchTime.now() + 2 : .now()
+            // Allow an in-flight pasteboard write to complete after the native picker closes.
+            func checkDismissedPicker() {
+                if !files.adoptNativeCopy(on: board, since: &lastRead), DispatchTime.now() < deadline {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { checkDismissedPicker() }
+                }
+            }
+            checkDismissedPicker()
+        }
+        picker?.delegate = nil
+        picker = nil
         let done = completion
         completion = nil
         files = nil
