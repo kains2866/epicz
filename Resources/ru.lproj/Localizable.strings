@@ -808,6 +808,8 @@ Return  Переименовать текущее изображение
 "trashbrowse.originalMissing" = "Flipic не знает, откуда они появились; выберите папку через «Переместить обратно в…».";
 "trashbrowse.choose" = "Выберите папку, куда их вернуть";
 "trashbrowse.failed" = "%d фото не удалось вернуть";
+"video.position" = "Позиция воспроизведения";
+"video.volume" = "Громкость";
 "video.playTip" = "Воспроизвести / Пауза (Return)";
 "video.muteTip" = "Без звука";
 "video.unplayable" = "Этот Mac не может воспроизвести это видео. Откройте его в другой программе через Finder.";

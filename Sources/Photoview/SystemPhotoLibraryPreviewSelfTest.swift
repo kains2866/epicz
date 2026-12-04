@@ -3,6 +3,22 @@ import AppKit
 
 @MainActor
 enum SystemPhotoLibraryPreviewSelfTest {
+    static func drag(_ hit: NSView, from start: NSPoint, in window: NSWindow) {
+        let manual = ZoomableImageView.debugManualWindowDrag
+        ZoomableImageView.debugManualWindowDrag = true
+        defer { ZoomableImageView.debugManualWindowDrag = manual }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+            let point = NSPoint(x: start.x + (type == .leftMouseDragged ? 12 : 0), y: start.y)
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+            switch type {
+            case .leftMouseDown: hit.mouseDown(with: event)
+            case .leftMouseDragged: hit.mouseDragged(with: event)
+            default: hit.mouseUp(with: event)
+            }
+        }
+    }
+
     static func run() -> Int32 {
         var checks = 0
         var failures: Int32 = 0
@@ -87,11 +103,18 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 window.setContentSize(size)
                 viewer.view.layoutSubtreeIfNeeded()
                 guard let tools = find(SystemPhotoLibraryToolsView.self, viewer.view) else { return 1 }
+                let albumFrame = albums.convert(albums.bounds, to: viewer.view)
+                let toolsFrame = tools.convert(tools.bounds, to: viewer.view)
+                let counter = viewer.position.convert(viewer.position.bounds, to: viewer.view)
+                let info = tools.info.convert(tools.info.bounds, to: viewer.view)
+                check(abs(counter.midY - info.midY) <= 1 && viewer.position.alignment == .center,
+                      "photo counter aligns with the actual Info icon at \(Int(size.width)) pt")
+                let separated = viewer.view.userInterfaceLayoutDirection == .rightToLeft
+                    ? toolsFrame.maxX < albumFrame.minX : albumFrame.maxX < toolsFrame.minX
                 check(
-                    !tools.slideshow.isHiddenOrHasHiddenAncestor
-                        && tools.slideshow.accessibilityLabel() == L10n.t("menu.slideshow", "幻灯片放映")
-                        && viewer.view.bounds.contains(tools.convert(tools.bounds, to: viewer.view))
-                        && albums.frame.maxX < tools.frame.minX,
+                    !tools.sort.isHiddenOrHasHiddenAncestor
+                        && tools.slideshow.isHiddenOrHasHiddenAncestor
+                        && viewer.view.bounds.contains(toolsFrame) && separated,
                     "localized toolbar fits \(appearance.rawValue) at \(Int(size.width))")
             }
         }
@@ -157,6 +180,9 @@ enum SystemPhotoLibraryPreviewSelfTest {
             check(
                 entered && !canvas.isPeeking && window.styleMask.contains(.fullScreen), "native fullscreen ends temporary peek")
             if window.styleMask.contains(.fullScreen) {
+                viewer.view.layoutSubtreeIfNeeded()
+                check(canvas.convert(canvas.bounds, to: viewer.view).maxY == viewer.view.bounds.maxY,
+                      "the photo reaches the top of the fullscreen viewer")
                 window.toggleFullScreen(nil)
                 wait { exited }
             }

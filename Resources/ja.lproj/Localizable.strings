@@ -808,6 +808,8 @@ Return  表示中の画像を名称変更
 "trashbrowse.originalMissing" = "Flipic にはこれらの写真が元あった場所がわかりません。「別の場所に戻す…」でフォルダを選んでください。";
 "trashbrowse.choose" = "戻す先のフォルダを選択";
 "trashbrowse.failed" = "%d 枚を戻せませんでした";
+"video.position" = "再生位置";
+"video.volume" = "音量";
 "video.playTip" = "再生 / 一時停止（return）";
 "video.muteTip" = "消音";
 "video.unplayable" = "このMacではこのビデオを再生できません。Finderから別のアプリで開いてください。";

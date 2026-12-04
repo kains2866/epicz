@@ -1,35 +1,46 @@
 import AppKit
 
+/// Only native input controls intercept gestures above the photo. The canvas
+/// handles fit-mode window dragging and zoomed panning just as in folder views.
+class LibraryChromeOverlay: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        var candidate = hit
+        while let view = candidate, view !== self {
+            if view is NSButton || view is NSSearchField || view is NSSegmentedControl || view is NSTextView { return hit }
+            candidate = view.superview
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class SystemPhotoLibraryToolsView: NSStackView {
-    let sort = NSButton()
-    let pickFilter = NSButton()
-    let search = NSButton()
-    let info = NSButton()
-    let pin = NSButton()
-    let share = NSButton()
-    let slideshow = NSButton()
-    let playVideo = NSButton()
+    let corner: ViewerCornerBar
+    let auxiliary = NSStackView()
+    var sort: ToolbarButton { corner.sort }
+    var info: ToolbarButton { corner.info }
+    var pin: ToolbarButton { corner.pin }
+    var share: ToolbarButton { corner.share }
+    let pickFilter = ToolbarButton(frame: .zero)
+    let search = ToolbarButton(frame: .zero)
+    let slideshow = ToolbarButton(frame: .zero)
 
     init(target: SystemPhotoLibraryViewController) {
+        corner = ViewerCornerBar(target: target)
         super.init(frame: .zero)
-        spacing = 3
-        configure(sort, key: "menu.sort", fallback: "排序方式", symbol: "arrow.up.arrow.down",
-                  target: target, action: #selector(target.showSortMenu(_:)))
+        alignment = .centerY
+        spacing = 6
+        auxiliary.appearance = NSAppearance(named: .darkAqua)
+        auxiliary.spacing = 2
+        addArrangedSubview(auxiliary)
+        addArrangedSubview(corner)
         configure(pickFilter, key: "menu.pickFilter", fallback: "筛选", symbol: "line.3.horizontal.decrease.circle",
                   target: target, action: #selector(target.showPickFilterMenu(_:)))
         configure(search, key: "photoSearch.field", fallback: "搜索照片", symbol: "magnifyingglass",
                   target: target, action: #selector(target.showLibraryPhotoSearch(_:)))
-        configure(info, key: "menu.info", fallback: "照片信息", symbol: "info.circle",
-                  target: target, action: #selector(target.toggleInfoPanel(_:)))
-        configure(pin, key: "menu.pin", fallback: "窗口置顶", symbol: "pin",
-                  target: target, action: #selector(target.togglePinned(_:)))
         configure(slideshow, key: "menu.slideshow", fallback: "幻灯片放映", symbol: "play.fill",
                   target: target, action: #selector(target.toggleSlideshow(_:)))
-        configure(share, key: "menu.share", fallback: "分享…", symbol: "square.and.arrow.up",
-                  target: target, action: #selector(target.shareCurrent(_:)))
-        configure(playVideo, key: "photoLibrary.playVideo", fallback: "播放或暂停视频", symbol: "playpause",
-                  target: target, action: #selector(target.toggleVideoPlayback(_:)))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -38,7 +49,13 @@ final class SystemPhotoLibraryToolsView: NSStackView {
                            target: AnyObject, action: Selector) {
         let title = L10n.t(key, fallback)
         button.identifier = NSUserInterfaceItemIdentifier(key)
-        button.bezelStyle = .rounded
+        button.isBordered = false
+        button.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+        button.contentTintColor = .white
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 30),
+            button.heightAnchor.constraint(equalToConstant: 24),
+        ])
         button.title = title
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         button.imagePosition = .imageOnly
@@ -46,7 +63,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         button.setAccessibilityLabel(title)
         button.target = target
         button.action = action
-        addArrangedSubview(button)
+        auxiliary.addArrangedSubview(button)
     }
 }
 

@@ -71,16 +71,35 @@ enum Video {
     }
 }
 
+private final class VideoTransportButton: NSButton {
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, [36, 49, 76].contains(event.keyCode) {
+            if !event.isARepeat { performClick(self) }
+        } else { super.keyDown(with: event) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor else { return false }
+        return sendAction(action, to: target)
+    }
+}
+
 /// 看视频时屏幕底部的细控制条：播放 / 暂停、进度（可拖）、时间、静音。画面放在照片图层里，缩放和平移跟照片一样
 final class VideoBar: NSVisualEffectView {
+    weak var focusFallback: NSView?
     var onToggle: (() -> Void)?
     var onSeek: ((Double) -> Void)?
     var onMute: (() -> Void)?
+    var onVolume: ((Float) -> Void)?
+    private let volumeSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
 
-    private let playButton = NSButton()
+    private let playButton = VideoTransportButton()
     private let slider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let timeLabel = NSTextField(labelWithString: "0:00 / 0:00")
-    private let muteButton = NSButton()
+    private let muteButton = VideoTransportButton()
+    private let statusLabel = NSTextField(labelWithString: "")
+    private lazy var playIconWidth = playButton.widthAnchor.constraint(equalToConstant: 22)
 
     init() {
         super.init(frame: .zero)
@@ -98,21 +117,35 @@ final class VideoBar: NSVisualEffectView {
             b.imagePosition = .imageOnly
             b.contentTintColor = .labelColor
             b.target = self
-            b.refusesFirstResponder = true
         }
         playButton.action = #selector(togglePressed)
         muteButton.action = #selector(mutePressed)
         playButton.toolTip = L10n.t("video.playTip", "播放 / 暂停（回车）")
         muteButton.toolTip = L10n.t("video.muteTip", "静音")
+        playButton.identifier = NSUserInterfaceItemIdentifier("video.play")
+        playButton.setAccessibilityLabel(playButton.toolTip)
+        muteButton.setAccessibilityLabel(muteButton.toolTip)
+        slider.identifier = NSUserInterfaceItemIdentifier("video.position")
+        slider.setAccessibilityLabel(L10n.t("video.position", "播放位置"))
+        volumeSlider.identifier = NSUserInterfaceItemIdentifier("video.volume")
+        volumeSlider.toolTip = L10n.t("video.volume", "音量")
+        volumeSlider.setAccessibilityLabel(volumeSlider.toolTip)
+        volumeSlider.controlSize = .small
+        volumeSlider.isContinuous = true
+        volumeSlider.target = self
+        volumeSlider.action = #selector(volumeMoved)
         slider.target = self
         slider.action = #selector(sliderMoved)
         slider.isContinuous = true
         slider.controlSize = .small
-        slider.refusesFirstResponder = true
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         timeLabel.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [playButton, slider, timeLabel, muteButton])
+        statusLabel.isHidden = true
+        statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let stack = NSStackView(views: [playButton, statusLabel, slider, timeLabel, muteButton, volumeSlider])
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -124,19 +157,50 @@ final class VideoBar: NSVisualEffectView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             heightAnchor.constraint(equalToConstant: 34),
             widthAnchor.constraint(equalToConstant: 420),
-            playButton.widthAnchor.constraint(equalToConstant: 22),
+            playIconWidth,
             muteButton.widthAnchor.constraint(equalToConstant: 22),
+            volumeSlider.widthAnchor.constraint(equalToConstant: 64),
         ])
         update(time: 0, duration: 0, playing: false, muted: false)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override var isHidden: Bool {
+        willSet {
+            if newValue, let window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: self) {
+                window.makeFirstResponder(focusFallback)
+            }
+        }
+    }
+
     private var dragging = false
 
     private var shownIcons: (Bool, Bool)?
 
-    func update(time: Double, duration: Double, playing: Bool, muted: Bool) {
+    func showStatus(_ status: (message: String, action: String)?) {
+        let playback = status == nil
+        if statusLabel.isHidden != playback {
+            if !playback, let window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: self), focused !== playButton {
+                window.makeFirstResponder(playButton)
+            }
+            for view in [slider, timeLabel, muteButton, volumeSlider] as [NSView] { view.isHidden = !playback }
+            statusLabel.isHidden = playback
+            playIconWidth.isActive = playback
+            playButton.imagePosition = playback ? .imageOnly : .noImage
+            playButton.bezelStyle = playback ? .regularSquare : .rounded
+            playButton.isBordered = !playback
+        }
+        statusLabel.stringValue = status?.message ?? ""
+        statusLabel.toolTip = status?.message
+        playButton.title = status?.action ?? ""
+        playButton.toolTip = status?.action ?? L10n.t("video.playTip", "播放 / 暂停（回车）")
+        playButton.setAccessibilityLabel(playButton.toolTip)
+    }
+
+    func update(time: Double, duration: Double, playing: Bool, muted: Bool, volume: Float = 1) {
+        slider.isEnabled = duration > 0
+        volumeSlider.floatValue = muted ? 0 : volume
         if shownIcons.map({ $0 != (playing, muted) }) ?? true {
             shownIcons = (playing, muted)
             playButton.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: nil)
@@ -149,6 +213,7 @@ final class VideoBar: NSVisualEffectView {
 
     @objc private func togglePressed() { onToggle?() }
     @objc private func mutePressed() { onMute?() }
+    @objc private func volumeMoved() { onVolume?(volumeSlider.floatValue) }
 
     @objc private func sliderMoved() {
         let type = NSApp.currentEvent?.type
@@ -165,6 +230,7 @@ final class VideoPlayback {
     let bar = VideoBar()
     private(set) var url: URL?
     private var player: AVPlayer?
+    private var volume: Float = 1
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var atEnd = false
@@ -184,10 +250,20 @@ final class VideoPlayback {
 
     init(imageView: ZoomableImageView) {
         self.imageView = imageView
+        bar.focusFallback = imageView
         bar.isHidden = true
         bar.onToggle = { [weak self] in self?.toggle() }
         bar.onSeek = { [weak self] f in self?.seek(fraction: f) }
         bar.onMute = { [weak self] in self?.toggleMute() }
+        bar.onVolume = { [weak self] volume in
+            guard let self, let player else { return }
+            self.volume = volume
+            Self.muted = false
+            player.isMuted = false
+            player.volume = volume
+            lastBarState = nil
+            refresh()
+        }
     }
 
     /// 有视频正在播放（任何一个看图窗口）：后台的缩略图预热据此先停一停，不和视频抢盘、抢解码器。哪个线程都能读
@@ -238,6 +314,7 @@ final class VideoPlayback {
         if slowStorage { item.preferredForwardBufferDuration = 8 }
         let p = AVPlayer(playerItem: item)
         p.isMuted = Self.muted
+        p.volume = volume
         p.actionAtItemEnd = .pause
         let layer = AVPlayerLayer(player: p)
         layer.videoGravity = .resizeAspect
@@ -346,7 +423,7 @@ final class VideoPlayback {
         let state = (Int(time.rounded(.down)), Int(dur), dur > 0 ? Int(time / dur * 1000) : 0, isPlaying, p.isMuted)
         if let last = lastBarState, last == state { return }
         lastBarState = state
-        bar.update(time: time, duration: dur, playing: isPlaying, muted: p.isMuted)
+        bar.update(time: time, duration: dur, playing: isPlaying, muted: p.isMuted, volume: p.volume)
     }
 
     /// 测试用：当前播放位置（秒）

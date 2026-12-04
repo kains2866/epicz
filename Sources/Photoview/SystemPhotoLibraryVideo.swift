@@ -5,24 +5,89 @@ import AVKit
 final class LibraryVideoPlayback {
     private let source: SystemLibraryProviding
     private weak var canvas: ZoomableImageView?
+    private weak var titleBar: NSView?
     private var request: Int32?
     private var generation = 0
+    let bar = VideoBar()
+    private var posterDuration: Double = 0
+    private var posterPosition: Double = 0
+    private var volume: Float = 1
+    private var timeObserver: Any?
+    private var rateObservation: NSKeyValueObservation?
     private var observation: NSKeyValueObservation?
     private var playbackError: NSObjectProtocol?
     private var keyMonitor: Any?
     private var playerView: LibraryVideoPlayerView?
-    private(set) var status: LibraryImageStatus? { didSet { onChange?() } }
-    var onChange: (() -> Void)?
+    private(set) var status: LibraryImageStatus? {
+        didSet {
+            switch status {
+            case .loading:
+                bar.showStatus((L10n.t("photoLibrary.videoLoading", "正在准备视频…"), L10n.t("alert.cancel", "取消")))
+            case .cloud:
+                bar.showStatus((L10n.t("photoLibrary.videoCloud", "此视频储存在 iCloud 中。"), L10n.t("photoLibrary.download", "下载以查看")))
+            case .downloading(let progress):
+                bar.showStatus((L10n.f("photoLibrary.downloading", "正在下载… %d%%", progress), L10n.t("alert.cancel", "取消")))
+            case .failure:
+                bar.showStatus((L10n.t("photoLibrary.videoFailure", "无法播放此视频。"), L10n.t("photoLibrary.retry", "重试")))
+            default: bar.showStatus(nil)
+            }
+            refreshTransport()
+        }
+    }
     var onPlayerKey: ((NSEvent) -> Bool)?
 
-    init(source: SystemLibraryProviding, canvas: ZoomableImageView) {
+    init(source: SystemLibraryProviding, canvas: ZoomableImageView, titleBar: NSView) {
+        self.titleBar = titleBar
         self.source = source
         self.canvas = canvas
+        bar.isHidden = true
+        bar.onSeek = { [weak self] fraction in
+            guard let self else { return }
+            if let player = playerView?.player { seek(player, fraction: fraction) }
+            else { posterPosition = fraction }
+            refreshTransport()
+        }
+        bar.onVolume = { [weak self] value in
+            guard let self else { return }
+            volume = value
+            VideoPlayback.muted = false
+            playerView?.player?.volume = value
+            playerView?.player?.isMuted = false
+            refreshTransport()
+        }
+        bar.onMute = { [weak self] in
+            guard let self else { return }
+            VideoPlayback.muted.toggle()
+            playerView?.player?.isMuted = VideoPlayback.muted
+            refreshTransport()
+        }
+    }
+
+    func showTransport(duration: Double?) {
+        bar.isHidden = duration == nil || !isSupported
+        posterDuration = duration.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 0
+        refreshTransport()
+    }
+
+    private func refreshTransport() {
+        guard !bar.isHidden else { return }
+        let player = playerView?.player
+        let duration = player?.currentItem?.duration.seconds ?? .nan
+        let total = duration.isFinite ? duration : posterDuration
+        let time = player?.currentTime().seconds ?? total * posterPosition
+        bar.update(time: time.isFinite ? time : 0, duration: total, playing: (player?.rate ?? 0) != 0,
+                   muted: player?.isMuted ?? VideoPlayback.muted, volume: volume)
+    }
+
+    private func seek(_ player: AVPlayer, fraction: Double) {
+        let duration = player.currentItem?.duration.seconds ?? .nan
+        let seconds = (duration.isFinite ? duration : posterDuration) * fraction
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     var isSupported: Bool { source is LibraryVideoProviding }
 
-    func toggle(_ item: LibraryImageItem, isCurrent: @escaping () -> Bool) {
+    func toggle(_ item: LibraryImageItem, fromTransport: Bool, isCurrent: @escaping () -> Bool) {
         if let player = playerView?.player {
             if player.timeControlStatus == .paused {
                 let duration = player.currentItem?.duration.seconds ?? 0
@@ -31,14 +96,16 @@ final class LibraryVideoPlayback {
             } else {
                 player.pause()
             }
+            refreshTransport()
         } else if status != nil {
-            stop()
+            if fromTransport { performStatusAction(for: item, isCurrent: isCurrent) }
+            else { stop() }
         } else {
             prepare(item, network: false, isCurrent: isCurrent)
         }
     }
 
-    func performStatusAction(for item: LibraryImageItem, isCurrent: @escaping () -> Bool) {
+    private func performStatusAction(for item: LibraryImageItem, isCurrent: @escaping () -> Bool) {
         switch status {
         case .cloud: prepare(item, network: true, isCurrent: isCurrent)
         case .failure(let network): prepare(item, network: network, isCurrent: isCurrent)
@@ -49,7 +116,7 @@ final class LibraryVideoPlayback {
 
     private func prepare(_ item: LibraryImageItem, network: Bool, isCurrent: @escaping () -> Bool) {
         guard let provider = source as? LibraryVideoProviding else { return }
-        stop()
+        generation += 1
         let generation = generation
         status = network ? .downloading(0) : .loading
         let token = provider.requestVideo(item, network: network) { [weak self] value in
@@ -75,9 +142,13 @@ final class LibraryVideoPlayback {
         let player = AVPlayer(playerItem: item)
         let view = LibraryVideoPlayerView(frame: .zero)
         view.canvas = canvas
+        view.titleBar = titleBar
         view.menu = canvas.menu
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.controlsStyle = .inline
+        view.controlsStyle = .none
+        player.volume = volume
+        player.isMuted = VideoPlayback.muted
+        player.actionAtItemEnd = .pause
         view.allowsVideoFrameAnalysis = false
         view.showsSharingServiceButton = false
         view.showsFullScreenToggleButton = false
@@ -110,8 +181,23 @@ final class LibraryVideoPlayback {
                   self.onPlayerKey?(event) == true else { return event }
             return nil
         }
+        // The final time tick can precede AVPlayer's automatic pause at the end.
+        rateObservation = player.observe(\.rate, options: .new) { [weak self, weak player] _, _ in
+            DispatchQueue.main.async {
+                guard let self, let player, self.playerView?.player === player else { return }
+                self.refreshTransport()
+            }
+        }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self, weak player] _ in
+            MainActor.assumeIsolated {
+                guard let self, let player, self.playerView?.player === player else { return }
+                self.refreshTransport()
+            }
+        }
+        if posterPosition > 0 { seek(player, fraction: posterPosition) }
         status = .ready
         player.play()
+        refreshTransport()
     }
 
     func stop() {
@@ -125,6 +211,10 @@ final class LibraryVideoPlayback {
         if let playbackError { NotificationCenter.default.removeObserver(playbackError) }
         playbackError = nil
         observation = nil
+        rateObservation = nil
+        posterPosition = 0
+        if let timeObserver { playerView?.player?.removeTimeObserver(timeObserver) }
+        timeObserver = nil
         if let view = playerView {
             playerView = nil
             if let window = view.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: view) {
@@ -141,6 +231,13 @@ final class LibraryVideoPlayback {
 
 private final class LibraryVideoPlayerView: AVPlayerView {
     weak var canvas: ZoomableImageView?
+    weak var titleBar: NSView?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let titleBar, !titleBar.isHiddenOrHasHiddenAncestor,
+           titleBar.bounds.contains(titleBar.convert(point, from: superview)) { return nil }
+        return super.hitTest(point)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? { menu }
     override func scrollWheel(with event: NSEvent) { canvas?.scrollWheel(with: event) }

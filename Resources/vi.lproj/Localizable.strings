@@ -808,6 +808,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "trashbrowse.originalMissing" = "Flipic không biết những ảnh này đến từ đâu; dùng “Chuyển lại về…” để chọn thư mục.";
 "trashbrowse.choose" = "Chọn thư mục để chuyển chúng trở lại";
 "trashbrowse.failed" = "%d ảnh không đưa lại được";
+"video.position" = "Vị trí phát";
+"video.volume" = "Âm lượng";
 "video.playTip" = "Phát / Tạm dừng (Return)";
 "video.muteTip" = "Tắt tiếng";
 "video.unplayable" = "Máy Mac này không phát được video này. Bạn có thể mở bằng ứng dụng khác từ Finder.";

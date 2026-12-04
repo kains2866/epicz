@@ -5,6 +5,90 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
+    private static func checkTitleChrome(_ photos: SystemPhotoLibraryViewController, window: NSWindow,
+                                         check: (Bool, String) -> Void) {
+        let folder = ViewerViewController()
+        let root = folder.view
+        let other = NSWindow(contentRect: photos.view.bounds, styleMask: window.styleMask, backing: .buffered, defer: false)
+        other.titlebarAppearsTransparent = true
+        other.contentViewController = folder
+        defer { other.orderOut(nil) }
+        other.setContentSize(photos.view.bounds.size)
+        root.layoutSubtreeIfNeeded()
+        photos.view.layoutSubtreeIfNeeded()
+        let folderHUDs = root.subviews.compactMap { $0 as? NSVisualEffectView }
+        let tools = [photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
+        func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
+        guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
+            ($0 as? NSButton)?.action == #selector(folder.showSortMenu(_:))
+        } }), let chip = folderHUDs.first(where: { $0.subviews.contains { ($0 as? NSTextField)?.lineBreakMode == .byTruncatingMiddle } }),
+              let label = chip.subviews.compactMap({ $0 as? NSTextField }).first else {
+            check(false, "folder reference HUDs exist in its native window"); return
+        }
+        if let folderInfo = descendants(original).compactMap({ $0 as? NSButton }).first(where: { $0.action == #selector(folder.toggleInfoPanel(_:)) }) {
+            let saved = Shortcuts.combo(for: .info)
+            defer { Shortcuts.set(saved, for: .info) }
+            let title = L10n.t("menu.info", "照片信息")
+            for binding in [KeyCombo(keyCode: 40, mods: [.option], chars: "k"), nil] {
+                Shortcuts.set(binding, for: .info)
+                for button in [folderInfo, photos.tools.info] {
+                    check(button.accessibilityLabel() == title, "Info accessibility label contains only the localized command name")
+                    check(button.toolTip == Shortcuts.tooltip(title, .info), "Info tooltip follows a rebound or cleared shortcut in each viewer")
+                }
+            }
+        } else { check(false, "folder Info button is available for shortcut updates") }
+        let corner = descendants(photos.view).compactMap { $0 as? NSVisualEffectView }.first { hud in
+            tools.allSatisfy { $0.isDescendant(of: hud) }
+        }
+        if let corner {
+            let frame = corner.convert(corner.bounds, to: photos.view)
+            let rtl = root.userInterfaceLayoutDirection == .rightToLeft
+            let edge = rtl ? frame.minX : photos.view.bounds.maxX - frame.maxX
+            let folderEdge = rtl ? original.frame.minX : root.bounds.maxX - original.frame.maxX
+            check(type(of: corner) == type(of: original) && edge == folderEdge && edge == 10
+                  && frame.maxY == original.frame.maxY && root.bounds.maxY - frame.maxY == 6
+                  && frame.size == NSSize(width: 142, height: 34) && corner.layer?.cornerRadius == 10,
+                  "both viewers mount the same corner HUD at the folder position (Photos \(frame), folder \(original.frame), edge \(edge), folder edge \(folderEdge))")
+            check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
+                  "shared controls use the folder hit areas and inactive tint")
+            check([photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { !$0.isDescendant(of: corner) }
+                  && !descendants(corner).contains { $0 is NSProgressIndicator },
+                  "Photos-specific controls live outside the four-button HUD")
+        } else { check(false, "Photos mounts the folder's four-button HUD") }
+        if let hud = photos.titleBar.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
+           let background = hud.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) {
+            for control in [photos.position, photos.tools.search, photos.tools.pickFilter] as [NSView] {
+                let frame = control.convert(control.bounds, to: hud)
+                check(hud.bounds.contains(frame), "\(type(of: control)) fits within its local backdrop (control \(frame), HUD \(hud.bounds))")
+            }
+            check(hud.bounds.width < photos.titleBar.bounds.width / 2 && photos.position.textColor == .white
+                  && [photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { $0.contentTintColor == .white },
+                  "only the count and auxiliary symbols share the white-on-dark treatment")
+            // With white ink and black backing, a pure white photo is the worst case, even in linear light.
+            check(background.redComponent == 0 && background.greenComponent == 0 && background.blueComponent == 0
+                  && 1.05 / (1 - background.alphaComponent + 0.05) >= 4.5,
+                  "the count and auxiliary controls retain at least 4.5:1 contrast across photo luminances")
+        } else { check(false, "missing local count and filter backdrop") }
+        for button in [photos.tools.info, photos.tools.pin] {
+            let inactive = button.image?.tiffRepresentation
+            button.performClick(nil)
+            check(button.state == .on && button.contentTintColor == .controlAccentColor && button.image?.tiffRepresentation != inactive,
+                  "activating \(button.identifier!.rawValue) fills and accents its symbol")
+            button.performClick(nil)
+            check(button.state == .off && button.contentTintColor == .labelColor && button.image?.tiffRepresentation == inactive,
+                  "deactivating \(button.identifier!.rawValue) restores its outline and label tint")
+        }
+        if let hud = photos.filename.superview as? NSVisualEffectView {
+            let text = photos.filename.alignmentRect(forFrame: photos.filename.frame)
+            let frame = hud.convert(hud.bounds, to: photos.view)
+            check(type(of: hud) == type(of: chip) && hud.material == chip.material && hud.layer?.cornerRadius == 7 && frame.height == 22
+                  && text.minX == 8 && hud.bounds.maxX - text.maxX == 8
+                  && photos.filename.font == label.font && photos.filename.lineBreakMode == label.lineBreakMode
+                  && abs(frame.midY - chip.frame.midY) <= 1,
+                  "filename HUDs share material, padding, font and centerline (Photos \(frame), text \(text), folder \(chip.frame))")
+        } else { check(false, "Photos mounts the folder's filename HUD") }
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -14,8 +98,18 @@ enum SystemPhotoLibrarySelfTest {
             }
         }
 
-        let source = FakeLibrary()
-        let viewer = SystemPhotoLibraryViewController(source: source)
+        final class FilenameLibrary: FakeLibrary {
+            var filenameRequests: [(String, (String?) -> Void)] = []
+            override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+                filenameRequests.append((item.id, completion))
+            }
+        }
+        let source = FilenameLibrary()
+        let suite = UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(true, forKey: "showFileName")
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
               "Photos viewer receives the active window's RAW/JPEG command")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
@@ -48,16 +142,58 @@ enum SystemPhotoLibrarySelfTest {
             check(matches.first?.accessibilityLabel()?.isEmpty == false, "toolbar supplies an accessibility label for \(key)")
         }
         let albums = [LibraryAlbum(id: "a", title: "Trip"), LibraryAlbum(id: "b", title: "Trip")]
+        source.loads.last?.finish(albums, FakeAssets(count: 20))
+        root.layoutSubtreeIfNeeded()
+        let albumFrame = menu.superview!.convert(menu.alignmentRect(forFrame: menu.frame), to: nil)
+        if let zoom = window.standardWindowButton(.zoomButton) {
+            let light = zoom.convert(zoom.bounds, to: nil)
+            let gap = root.userInterfaceLayoutDirection == .rightToLeft ? light.minX - albumFrame.maxX : albumFrame.minX - light.maxX
+            check(abs(gap - 12) <= 1 && abs(albumFrame.midY - light.midY) <= 1,
+                  "album menu follows the actual traffic lights on their centerline")
+        } else { check(false, "missing native traffic lights") }
+        let name = "Estuary at sunset – the long original filename from the camera.JPG"
+        func filenameLabel(_ view: NSView) -> NSTextField? {
+            if view.identifier?.rawValue == "library.filename" { return view as? NSTextField }
+            return view.subviews.lazy.compactMap(filenameLabel).first
+        }
+        let filename = filenameLabel(root)
+        source.filenameRequests.last?.1(name)
+        check(filename?.stringValue == name && filename?.toolTip == name && filename?.lineBreakMode == .byTruncatingMiddle,
+              "the current filename has a full tooltip and truncates in the middle")
+        checkTitleChrome(viewer, window: window, check: check)
+        preferences.set(false, forKey: "showFileName")
+        SettingsWindowController.notify("fileName")
+        check(filename?.isHiddenOrHasHiddenAncestor == true, "changing Show Filename hides the title immediately")
+        preferences.set(true, forKey: "showFileName")
+        SettingsWindowController.notify("fileName")
+        let earlierName = source.filenameRequests.last?.1
+        let requestsBeforePaging = source.filenameRequests.count
+        for _ in 0..<12 { viewer.navigateForward(nil) }
+        check(source.filenameRequests.count == requestsBeforePaging && source.mainRequest?.asset == "12",
+              "rapid paging issues foreground pixel requests without enqueuing superseded title lookups")
+        earlierName?(name)
+        check(filename?.isHidden == true && source.filenameRequests.count == requestsBeforePaging + 1 && source.filenameRequests.last?.0 == "12",
+              "only the latest title is requested when the outstanding lookup completes")
+        source.filenameRequests.last?.1("next.JPG")
+        check(filename?.stringValue == "next.JPG" && filename?.isHiddenOrHasHiddenAncestor == false,
+              "an older filename callback cannot replace the newly displayed asset")
+        let clip = LibraryImageItem(id: "clip", pixelSize: CGSize(width: 1920, height: 1080), modificationDate: nil,
+                                    media: .video(duration: 2))
+        source.changed?()
+        source.loads.last?.finish(albums, LibrarySearchFilter([clip]))
+        let clipName = LibraryPhotoFilename.original(in: [(.pairedVideo, "Live.mov"), (.video, "Estuary.mov")], mediaType: .video)
+        source.filenameRequests.last?.1(clipName)
+        check(source.filenameRequests.last?.0 == clip.id && filename?.stringValue == "Estuary.mov",
+              "video title uses the original movie resource")
+        source.changed?()
         let large = FakeAssets(count: 10_000)
         source.loads.last?.finish(albums, large)
-        root.layoutSubtreeIfNeeded()
-        let albumFrame = menu.convert(menu.bounds, to: nil)
-        check(albumFrame.maxY <= window.contentLayoutRect.maxY, "album menu clears the host title bar")
+        viewer.goFirst(nil)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             window.setContentSize(NSSize(width: 640, height: 420))
             root.layoutSubtreeIfNeeded()
-            check(!canvas.bounds.isEmpty && !strip.bounds.isEmpty && menu.frame.maxX < root.bounds.maxX,
+            check(!canvas.bounds.isEmpty && !strip.bounds.isEmpty && root.bounds.contains(menu.convert(menu.bounds, to: root)),
                   "controls fit minimum window in " + appearance.rawValue)
         }
         check(strip.collectionView.numberOfItems(inSection: 0) == large.count, "large snapshot")
@@ -135,7 +271,8 @@ enum SystemPhotoLibrarySelfTest {
         let scrolled = strip.debugScrollX
         cv.onBlankClick?()
         check(strip.debugScrollX == scrolled, "blank click preserves the scroll position with a single selection")
-        check(large.reads < 150 && source.requests.allSatisfy { !$0.network }, "ordinary selection keeps the large snapshot lazy and local")
+        check(large.reads < 150 && source.requests.allSatisfy { !$0.network },
+              "ordinary selection keeps the large snapshot lazy and local (reads=\(large.reads), requests=\(source.requests.count), network=\(source.requests.filter(\.network).count))")
         strip.collectionView.onClick?(20, [])
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
@@ -304,6 +441,7 @@ enum SystemPhotoLibrarySelfTest {
         check(outdated?.album == "a" && source.loads.last?.album == "b", "same-name albums use distinct IDs")
         source.loads.last?.finish(albums, FakeAssets(count: 0))
         outdated?.finish(albums, large)
+        check(filename?.isHiddenOrHasHiddenAncestor == true && filename?.toolTip == nil, "empty album clears filename and tooltip")
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "empty album stays empty after late load")
         source.changed?()

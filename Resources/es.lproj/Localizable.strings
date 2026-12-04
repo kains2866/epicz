@@ -808,6 +808,8 @@ Arrastra una carpeta o imagen para abrir";
 "trashbrowse.originalMissing" = "Flipic no sabe de dónde vienen estas fotos; usa «Devolver a otra carpeta…» para elegir una carpeta.";
 "trashbrowse.choose" = "Elige una carpeta a la que devolverlas";
 "trashbrowse.failed" = "%d no se pudieron devolver";
+"video.position" = "Posición de reproducción";
+"video.volume" = "Volumen";
 "video.playTip" = "Reproducir / Pausa (Retorno)";
 "video.muteTip" = "Silenciar";
 "video.unplayable" = "Este Mac no puede reproducir este vídeo. Puedes abrirlo con otra app desde el Finder.";

@@ -13,7 +13,11 @@ final class SystemPhotoLibraryEditView: NSView {
     private let details: LibraryDetailsProviding
     private let canvas = ZoomableImageView()
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let tools = NSStackView()
+    private let statusBar = NSVisualEffectView()
+    enum Intent { case edit, left, right, crop }
+    private var pendingIntent: Intent?
+    private let bar = LibraryActionBar()
+    private var tools: NSStackView { bar.stack }
     private(set) var draftExport: LibraryPhotoExport?
     private var cancelPrepare: (() -> Void)?
     private var generation = 0
@@ -21,7 +25,7 @@ final class SystemPhotoLibraryEditView: NSView {
     private var invalidated = false
 
     private enum Phase {
-        case preparing, prepareFailed, editing(LibraryEditingInput), saving
+        case preparing, cloud, prepareFailed(network: Bool), editing(LibraryEditingInput), saving
         case saveFailed(LibraryEditingInput), unavailable, stopped
     }
     private var phase = Phase.preparing
@@ -45,14 +49,16 @@ final class SystemPhotoLibraryEditView: NSView {
         button.identifier = NSUserInterfaceItemIdentifier("photoLibrary.edit.cancelExport")
         return button
     }()
-    private lazy var retry = control("photoLibrary.retry", "重试", #selector(prepare))
+    private lazy var retry = control("photoLibrary.retry", "重试", #selector(retryPreparation))
+    private lazy var download = control("update.download", "下载", #selector(downloadOriginal))
     private lazy var dismiss = control("trashhelp.ok", "好", #selector(discard))
     private lazy var save = control("photoLibrary.edit.save", "保存到照片", #selector(saveEdit))
     private lazy var export = control("photoLibrary.edit.exportDraft", "导出草稿副本…", #selector(exportDraftCopy))
     private weak var lockedCloseButton: NSButton?
     private var previousCloseEnabled = false
 
-    init(item: LibraryImageItem, albumID: String?, provider: LibraryEditingProviding, details: LibraryDetailsProviding) {
+    init(item: LibraryImageItem, albumID: String?, provider: LibraryEditingProviding, details: LibraryDetailsProviding, intent: Intent) {
+        pendingIntent = intent
         self.item = item
         self.albumID = albumID
         self.provider = provider
@@ -76,26 +82,34 @@ final class SystemPhotoLibraryEditView: NSView {
         angleValue.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         angleValue.alignment = .center
         angleValue.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        for control in [cancelExport, left, right, crop, angle, angleValue, cancelCrop, done, retry, cancel, export, save, dismiss] {
+        for control in [cancelExport, left, right, crop, angle, angleValue, cancelCrop, done, download, retry, cancel, export, save, dismiss] {
             tools.addArrangedSubview(control)
         }
-        status.textColor = .secondaryLabelColor
-        status.maximumNumberOfLines = 2
-        status.lineBreakMode = .byTruncatingTail
-        let header = NSStackView(views: [tools, status])
-        header.orientation = .vertical
-        header.alignment = .trailing
-        header.spacing = 4
-        for child in [header, canvas] {
+        status.textColor = .labelColor
+        status.alignment = .center
+        status.maximumNumberOfLines = 3
+        statusBar.material = .hudWindow
+        statusBar.blendingMode = .withinWindow
+        statusBar.state = .active
+        statusBar.wantsLayer = true
+        statusBar.layer?.cornerRadius = 8
+        status.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(status)
+        for child in [canvas, statusBar, bar] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            status.widthAnchor.constraint(lessThanOrEqualTo: header.widthAnchor),
-            canvas.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
+            bar.centerXAnchor.constraint(equalTo: centerXAnchor),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            statusBar.centerXAnchor.constraint(equalTo: centerXAnchor),
+            statusBar.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -6),
+            statusBar.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
+            status.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
+            status.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
+            status.topAnchor.constraint(equalTo: statusBar.topAnchor, constant: 4),
+            status.bottomAnchor.constraint(equalTo: statusBar.bottomAnchor, constant: -4),
+            canvas.topAnchor.constraint(equalTo: topAnchor),
             canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -106,15 +120,10 @@ final class SystemPhotoLibraryEditView: NSView {
 
     private func control(_ key: String, _ fallback: String, _ action: Selector, symbol: String? = nil) -> NSButton {
         let title = L10n.t(key, fallback)
+        if let symbol { return LibraryActionBar.icon(symbol, title: title, identifier: key, target: self, action: action) }
         let button = NSButton(title: title, target: self, action: action)
         button.identifier = NSUserInterfaceItemIdentifier(key)
         button.bezelStyle = .rounded
-        if let symbol, let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-            button.image = icon
-            button.imagePosition = .imageOnly
-            button.toolTip = title
-            button.setAccessibilityLabel(title)
-        }
         return button
     }
 
@@ -142,7 +151,7 @@ final class SystemPhotoLibraryEditView: NSView {
             button.isHidden = !ready || cropping
             button.isEnabled = canSubmitDraft
         }
-        status.isHidden = status.stringValue.isEmpty
+        statusBar.isHidden = status.stringValue.isEmpty
         if case .unavailable = phase {
             dismiss.isHidden = false
         } else {
@@ -161,6 +170,8 @@ final class SystemPhotoLibraryEditView: NSView {
             unlockClose()
         }
         if case .prepareFailed = phase { retry.isHidden = false } else { retry.isHidden = true }
+        if case .cloud = phase { download.isHidden = false } else { download.isHidden = true }
+        download.isEnabled = !validating
         retry.isEnabled = !validating
     }
 
@@ -169,6 +180,22 @@ final class SystemPhotoLibraryEditView: NSView {
     func focus() {
         guard let window, window.attachedSheet == nil else { return }
         window.makeFirstResponder(canAdjust ? canvas : self)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if canLeavePreparation, let action = Shortcuts.action(for: event) {
+            let selector: Selector
+            switch action {
+            case .prev: selector = #selector(SystemPhotoLibraryViewController.navigateBackward(_:))
+            case .next: selector = #selector(SystemPhotoLibraryViewController.navigateForward(_:))
+            case .first: selector = #selector(SystemPhotoLibraryViewController.goFirst(_:))
+            case .last: selector = #selector(SystemPhotoLibraryViewController.goLast(_:))
+            default: super.keyDown(with: event); return
+            }
+            _ = nextResponder?.tryToPerform(selector, with: self)
+            return
+        }
+        super.keyDown(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -184,6 +211,7 @@ final class SystemPhotoLibraryEditView: NSView {
     func setValidating(_ value: Bool) {
         validating = value
         draftExport?.setSuspended(value)
+        applyPendingIntent()
         updateControls()
         focus()
     }
@@ -216,17 +244,40 @@ final class SystemPhotoLibraryEditView: NSView {
         canvas.set(image: nil, resetToFit: true, isNew: true)
     }
 
-    @objc func prepare() {
+    var canLeavePreparation: Bool { pendingIntent != nil && !validating && !invalidated }
+
+    private func applyPendingIntent() {
+        guard canAdjust, let intent = pendingIntent else { return }
+        pendingIntent = nil
+        switch intent {
+        case .edit: break
+        case .left: turnLeft()
+        case .right: turnRight()
+        case .crop: beginCrop()
+        }
+    }
+
+    @objc private func retryPreparation() {
+        guard case let .prepareFailed(network) = phase else { return }
+        prepare(network: network)
+    }
+
+    @objc private func downloadOriginal() {
+        guard case .cloud = phase else { return }
+        prepare(network: true)
+    }
+
+    func prepare(network: Bool = false) {
         guard !validating, !invalidated, checkAccess() else { return }
         generation += 1
         let token = generation
         phase = .preparing
-        status.stringValue = L10n.t("photoLibrary.loading", "正在载入…")
+        status.stringValue = network ? L10n.f("photoLibrary.downloading", "正在下载… %d%%", 0) : L10n.t("photoLibrary.loading", "正在载入…")
         updateControls()
         focus()
-        let cancel = provider.prepare(item: item, progress: { [weak self] value in
+        let cancel = provider.prepare(item: item, network: network, progress: { [weak self] value in
             guard let self, self.generation == token, case .preparing = self.phase,
-                  value.isFinite, self.checkAccess() else { return }
+                  network, value.isFinite, self.checkAccess() else { return }
             self.status.stringValue = L10n.f("photoLibrary.downloading", "正在下载… %d%%", Int(100 * min(1, max(0, value))))
         }, completion: { [weak self] result in
             guard let self, self.generation == token, case .preparing = self.phase, self.checkAccess() else { return }
@@ -236,8 +287,17 @@ final class SystemPhotoLibraryEditView: NSView {
                 self.phase = .editing(input)
                 self.status.stringValue = ""
                 self.canvas.set(image: input.image, resetToFit: true, isNew: true)
+                self.applyPendingIntent()
             case let .failure(error):
-                self.phase = .prepareFailed
+                switch error as? LibraryEditingError {
+                case .notEditable, .livePhotoUnsupported:
+                    self.pendingIntent = nil
+                    self.phase = .unavailable
+                case .cloud where !network:
+                    self.phase = .cloud
+                default:
+                    self.phase = .prepareFailed(network: network)
+                }
                 self.status.stringValue = error.localizedDescription
             }
             self.updateControls()
@@ -292,8 +352,21 @@ final class SystemPhotoLibraryEditView: NSView {
         angleValue.stringValue = String(format: "%.1f°", locale: Locale.current, canvas.fineDegrees)
     }
 
+    private func updateCropInset() {
+        let surface = statusBar.isHidden ? bar : statusBar
+        let top = canvas.convert(surface.bounds, from: surface).minY
+        canvas.cropBottomInset = max(0, canvas.bounds.maxY - top)
+    }
+
+    override func layout() {
+        super.layout()
+        if canvas.isCropping { updateCropInset() }
+    }
+
     func beginCrop() {
         guard canStartCrop, window?.attachedSheet == nil, checkAccess() else { return }
+        layoutSubtreeIfNeeded()
+        updateCropInset()
         canvas.beginCrop(initialAspect: .free)
         syncAngle()
         updateControls()

@@ -158,6 +158,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-edit-test") {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryEditSelfTest.run(captures: fixtures)) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-viewer-test") {
             Theme.apply()
             buildMenu()

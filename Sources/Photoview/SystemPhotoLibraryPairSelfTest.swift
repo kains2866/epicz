@@ -7,20 +7,24 @@ import UniformTypeIdentifiers
 enum SystemPhotoLibraryPairSelfTest {
     private final class Resource: PHAssetResource, @unchecked Sendable {
         let owner: String, role: PHAssetResourceType, format: UTType
-        init(_ owner: String, _ role: PHAssetResourceType, _ format: UTType) {
-            self.owner = owner; self.role = role; self.format = format; super.init()
+        let name: String?
+        init(_ owner: String, _ role: PHAssetResourceType, _ format: UTType, name: String? = nil) {
+            self.owner = owner; self.role = role; self.format = format; self.name = name; super.init()
         }
         override var assetLocalIdentifier: String { owner }
         override var type: PHAssetResourceType { role }
-        override var originalFilename: String { "same.txt" }
+        override var originalFilename: String { name ?? "" }
+        #if compiler(>=6.4)
+        @available(macOS 27, *) override var filename: String? { name }
+        #endif
         @available(macOS 26, *) override var contentType: UTType { format }
         override var uniformTypeIdentifier: String { format.identifier }
     }
 
     private final class Access: LibraryOriginalAccess, @unchecked Sendable {
         let item: LibraryImageItem, jpeg: Data, dng: Data?
-        let raw = Resource("0", .photo, UTType("com.adobe.raw-image")!)
-        let compressed = Resource("0", .alternatePhoto, .jpeg)
+        let raw = Resource("0", .photo, UTType("com.adobe.raw-image")!, name: "Field camera 014.DNG")
+        let compressed = Resource("0", .alternatePhoto, .jpeg, name: "JPEG proof 73.JPG")
         let lock = NSLock()
         var resourcesForFirst: [Resource] = []
         var reads: [(UTType, Bool)] = [], cancellations = 0
@@ -114,11 +118,14 @@ enum SystemPhotoLibraryPairSelfTest {
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
         let canvas = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? ZoomableImageView }.first!
-        let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first!
+        let strip = viewer.strip
         let action = #selector(ViewerViewController.switchRawJPEGMember(_:))
         let menu = NSMenuItem(title: "", action: action, keyEquivalent: "")
         func enabled() -> Bool { viewer.validateMenuItem(menu) }
         func toggle() { _ = NSApp.sendAction(action, to: viewer, from: menu) }
+        func showsName(_ name: String) -> Bool {
+            !viewer.filename.isHidden && viewer.filename.stringValue == name && viewer.filename.toolTip == name
+        }
         func button(_ key: String) -> NSButton? {
             func visit(_ view: NSView) -> NSButton? {
                 guard !view.isHidden else { return nil }
@@ -144,6 +151,7 @@ enum SystemPhotoLibraryPairSelfTest {
             window.makeFirstResponder(canvas); window.sendEvent(event)
         }
         check(wait { access.lock.withLock { access.reads.count == 2 && access.pending != nil } }, "keyboard requests local RAW then cloud")
+        check(showsName("Field camera 014.DNG"), "title and tooltip identify the selected RAW resource")
         motion?.finish(.cloud)
         viewer.playLivePhoto(liveAction)
         check(motion.map { source.cancelled.contains($0.token) } == true && source.liveRequests.count == 1 &&
@@ -151,6 +159,7 @@ enum SystemPhotoLibraryPairSelfTest {
         check(press("alert.cancel") && wait { access.lock.withLock { access.cancellations == 1 } }, "cancel interrupts cloud transfer")
         toggle()
         check(wait { canvas.pixelSize.height == 48 }, "compressed photo remains available while RAW is paused")
+        check(showsName("JPEG proof 73.JPG"), "title uses the JPEG member's distinct basename")
         toggle()
         check(wait { button("photoLibrary.download") != nil } && access.lock.withLock { access.pending == nil }, "returning to a paused RAW preserves its cancellation")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
@@ -204,7 +213,9 @@ enum SystemPhotoLibraryPairSelfTest {
         access.lock.withLock { access.holdNextJPEG = true }
         viewer.searchController.reset()
         check(wait { access.lock.withLock { access.pending != nil } }, "the restored JPEG stays in flight")
+        check(showsName("JPEG proof 73.JPG"), "search restoration restores the compressed resource title")
         viewer.showSavedPhoto(nil)
+        check(showsName("paired-fixture.jpg"), "returning to the saved photo restores the asset title and tooltip")
         viewer.searchController.submit(query: "no-matching-fixture", mode: .text)
         check(searchShows([]), "the next search publishes before the saved rendition arrives")
         viewer.searchController.close()
@@ -252,6 +263,7 @@ enum SystemPhotoLibraryPairSelfTest {
         toggle()
         check(details.cancelledFocus.contains(savedFocus) && !viewer.validateMenuItem(focusCommand) && focusCommand.state == .on,
               "switching to RAW cancels the saved focus request and preserves the user's AF setting")
+        check(viewer.filename.isHidden && viewer.filename.toolTip == nil, "a nameless RAW resource never borrows the saved photo's name")
         check(wait { access.lock.withLock { access.pending != nil } }, "second pair starts cloud RAW transfer")
         let afterRevoke = access.lock.withLock {
             access.allowed = false

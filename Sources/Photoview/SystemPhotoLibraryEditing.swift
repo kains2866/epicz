@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 protocol LibraryEditingProviding {
-    func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
+    func prepare(item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void
     func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void)
 }
@@ -29,10 +29,11 @@ struct LibraryEditingInput {
 }
 
 enum LibraryEditingError: LocalizedError {
-    case permission, changed, notEditable, livePhotoUnsupported, invalidInput, encoding
+    case permission, changed, notEditable, livePhotoUnsupported, invalidInput, encoding, cloud
 
     var errorDescription: String? {
         switch self {
+        case .cloud: return L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")
         case .permission: return L10n.t("photoLibrary.edit.permission", "Photo library editing permission is required.")
         case .changed: return L10n.t("photoLibrary.edit.changed", "The photo changed or is no longer available. Open it again to edit.")
         case .notEditable: return L10n.t("photoLibrary.edit.notEditable", "This photo does not support still-image editing.")
@@ -195,7 +196,13 @@ private final class PendingEdit {
             finish(.failure(CancellationError()))
             return
         }
-        if let error = info[PHContentEditingInputErrorKey] as? Error {
+        let error = info[PHContentEditingInputErrorKey] as? NSError
+        if input == nil, info[PHContentEditingInputResultIsInCloudKey] as? Bool == true ||
+            (error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue) {
+            finish(.failure(LibraryEditingError.cloud))
+            return
+        }
+        if let error {
             finish(.failure(error))
             return
         }
@@ -228,7 +235,7 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
     convenience init() { self.init(access: SystemEditingAccess()) }
     init(access: LibraryEditingAccess) { self.access = access }
 
-    func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
+    func prepare(item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void {
         let pending = PendingEdit(completion)
         Task { [access] in
@@ -237,7 +244,7 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
                 let asset = try await Task.detached(priority: .userInitiated) { try access.editableAsset(item) }.value
                 guard pending.active else { return }
                 let options = PHContentEditingInputRequestOptions()
-                options.isNetworkAccessAllowed = true
+                options.isNetworkAccessAllowed = network
                 options.canHandleAdjustmentData = { @Sendable _ in false } // Request the current baked version, including our own edits.
                 options.progressHandler = { @Sendable value, _ in
                     DispatchQueue.main.async { if pending.active { progress(value) } }

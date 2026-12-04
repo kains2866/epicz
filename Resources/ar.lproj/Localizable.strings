@@ -808,6 +808,8 @@ Return  إعادة تسمية الصورة الحالية
 "trashbrowse.originalMissing" = "لا يعرف Flipic من أين جاءت؛ استخدم «نقل مجددًا إلى…» لاختيار مجلد.";
 "trashbrowse.choose" = "اختر مجلدًا لنقلها إليه مرة أخرى";
 "trashbrowse.failed" = "تعذّر إرجاع %d";
+"video.position" = "موضع التشغيل";
+"video.volume" = "مستوى الصوت";
 "video.playTip" = "تشغيل / إيقاف مؤقت (Return)";
 "video.muteTip" = "كتم الصوت";
 "video.unplayable" = "لا يمكن لهذا الـ Mac تشغيل هذا الفيديو. يمكنك فتحه بتطبيق آخر من Finder.";

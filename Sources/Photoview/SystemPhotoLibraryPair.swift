@@ -15,6 +15,7 @@ struct LibraryResourcePair: Equatable {
     struct Member: Hashable {
         let role: PHAssetResourceType
         let type: UTType
+        let filename: String?
         var isRAW: Bool { type.conforms(to: .rawImage) }
         var label: String { isRAW ? "RAW" : type.preferredFilenameExtension?.uppercased() ?? type.localizedDescription ?? type.identifier }
     }
@@ -24,7 +25,10 @@ struct LibraryResourcePair: Equatable {
         let resources = access.resources(try access.current(item)).filter { [.photo, .alternatePhoto].contains($0.type) }
         guard resources.count == 2, resources[0].type != resources[1].type,
               resources.allSatisfy({ $0.assetLocalIdentifier == item.id }) else { throw CocoaError(.fileNoSuchFile) }
-        let members = resources.compactMap { resource in resource.libraryContentType.map { Member(role: resource.type, type: $0) } }
+        let members = resources.compactMap { resource -> Member? in
+            guard let type = resource.libraryContentType else { return nil }
+            return Member(role: resource.type, type: type, filename: LibraryPhotoFilename.original(for: resource))
+        }
         guard let raw = members.first(where: \.isRAW),
               let compressed = members.first(where: { !$0.isRAW && $0.type.conforms(to: .image) })
         else { throw CocoaError(.fileNoSuchFile) }

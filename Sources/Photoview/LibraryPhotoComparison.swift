@@ -23,10 +23,12 @@ final class LibraryPhotoComparison {
     var onFilmstrip: (() -> Void)?
     var onInfo: (() -> Void)?
     private let controls = NSStackView()
+    private let overlayArea: NSLayoutGuide
     private var keyMonitor: Any?
 
-    init(beforeAfter: Bool, source: SystemLibraryProviding, canvas: NSView,
+    init(beforeAfter: Bool, source: SystemLibraryProviding, canvas: NSView, overlayArea: NSLayoutGuide,
          canRead: @escaping () -> Bool, close: @escaping () -> Void) {
+        self.overlayArea = overlayArea
         self.source = source
         self.canRead = canRead
         self.close = close
@@ -52,7 +54,7 @@ final class LibraryPhotoComparison {
             controls.translatesAutoresizingMaskIntoConstraints = false
             overlay.addSubview(controls)
             NSLayoutConstraint.activate([controls.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -8),
-                                         controls.topAnchor.constraint(equalTo: overlay.topAnchor, constant: 8)])
+                                         controls.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 8)])
             overlay.onNavigate = { [weak self] in self?.onNavigate?($0) }
             overlay.onFirst = { [weak self] in self?.onBoundary?(true) }
             overlay.onLast = { [weak self] in self?.onBoundary?(false) }
@@ -106,8 +108,10 @@ final class LibraryPhotoComparison {
                 let button = slot.button
                 pane.addSubview(button)
                 button.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([button.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
-                                             button.topAnchor.constraint(equalTo: pane.topAnchor, constant: 8)])
+                let paneTop = button.topAnchor.constraint(equalTo: pane.topAnchor, constant: 8)
+                paneTop.priority = .defaultHigh
+                NSLayoutConstraint.activate([paneTop, button.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
+                    button.topAnchor.constraint(greaterThanOrEqualTo: overlayArea.topAnchor, constant: 8)])
                 slot.onActivate = { [weak self, weak pane] in
                     guard let self, let pane, let index = self.grid?.panes.firstIndex(of: pane) else { return }
                     self.activate(index)

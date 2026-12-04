@@ -808,6 +808,8 @@ Açmak için klasör veya resim sürükleyin";
 "trashbrowse.originalMissing" = "Flipic bunların nereden geldiğini bilmiyor; bir klasör seçmek için “Geri Taşı…” seçeneğini kullanın.";
 "trashbrowse.choose" = "Geri taşımak için bir klasör seçin";
 "trashbrowse.failed" = "%d geri taşınamadı";
+"video.position" = "Oynatma konumu";
+"video.volume" = "Ses düzeyi";
 "video.playTip" = "Oynat / Duraklat (Return)";
 "video.muteTip" = "Sessiz";
 "video.unplayable" = "Bu Mac bu videoyu oynatamıyor. Finder’dan başka bir uygulamayla açabilirsiniz.";
