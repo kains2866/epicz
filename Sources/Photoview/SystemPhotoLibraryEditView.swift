@@ -16,8 +16,9 @@ final class SystemPhotoLibraryEditView: NSView {
     private let statusBar = NSVisualEffectView()
     enum Intent { case edit, left, right, crop }
     private var pendingIntent: Intent?
-    private let bar = LibraryActionBar()
-    private var tools: NSStackView { bar.stack }
+    private let bar = ViewerActionBar()
+    private let rotationBar = RotationBar(allowsSplit: false)
+    private let bottomControls = NSStackView()
     private(set) var draftExport: LibraryPhotoExport?
     private var cancelPrepare: (() -> Void)?
     private var generation = 0
@@ -36,13 +37,10 @@ final class SystemPhotoLibraryEditView: NSView {
 
     var protectsDraft: Bool { isSaving || draftExport != nil || canvas.hasPendingRotation || canvas.isCropping }
 
-    private lazy var left = control("menu.rotateCCW", "向左旋转 90°", #selector(turnLeft), symbol: "rotate.left")
-    private lazy var right = control("menu.rotateCW", "向右旋转 90°", #selector(turnRight), symbol: "rotate.right")
-    private lazy var crop = control("split.mode.crop", "裁剪", #selector(toggleCrop), symbol: "crop")
-    private let angle = NSSlider(value: 0, minValue: -Straighten.maxDegrees, maxValue: Straighten.maxDegrees, target: nil, action: nil)
-    private let angleValue = NSTextField(labelWithString: "")
-    private lazy var done = control("rot.bar.done", "完成", #selector(toggleCrop))
-    private lazy var cancelCrop = control("rot.bar.cancel", "取消", #selector(cancelOperation(_:)))
+    private lazy var geometry = zip(
+        ViewerBarAction.geometry(left: #selector(turnLeft), right: #selector(turnRight), crop: #selector(beginCrop)),
+        ["menu.rotateCCW", "menu.rotateCW", "split.mode.crop"]
+    ).map { $0.control(target: self, identifier: $1) }
     private lazy var cancel = control("alert.cancel", "取消", #selector(discard))
     private lazy var cancelExport: NSButton = {
         let button = control("alert.cancel", "取消", #selector(cancelDraftExport))
@@ -72,18 +70,21 @@ final class SystemPhotoLibraryEditView: NSView {
         canvas.onRotate = { [weak self] in self?.geometryChanged() }
         canvas.onKeyIntercept = { [weak self] in self?.handleKey($0) ?? false }
 
-        angle.identifier = NSUserInterfaceItemIdentifier("rot.bar.straighten")
-        angle.setAccessibilityLabel(L10n.t("rot.bar.straighten", "拉直"))
-        angle.toolTip = L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°")
-        angle.target = self
-        angle.action = #selector(angleMoved)
-        angle.isContinuous = true
-        angle.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        angleValue.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        angleValue.alignment = .center
-        angleValue.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        for control in [cancelExport, left, right, crop, angle, angleValue, cancelCrop, done, download, retry, cancel, export, save, dismiss] {
-            tools.addArrangedSubview(control)
+        rotationBar.onDegrees = { [weak self] in self?.setAngle($0) }
+        rotationBar.onReset = { [weak self] in self?.setAngle(0) }
+        rotationBar.onCancel = { [weak self] in self?.finishCrop(apply: false) }
+        rotationBar.onDone = { [weak self] in self?.finishCrop(apply: true) }
+        rotationBar.onAspect = { [weak self] aspect in
+            guard let self, self.canAdjust, self.checkAccess() else { return }
+            self.canvas.setCropAspect(aspect, swapped: false)
+        }
+        rotationBar.onSwap = { [weak self] in
+            guard let self, self.canAdjust, self.checkAccess() else { return }
+            self.canvas.setCropAspect(self.canvas.cropAspect, swapped: !self.canvas.cropAspectSwapped)
+        }
+        canvas.onCropChange = { [weak self] in self?.syncCropBar() }
+        for control in [cancelExport] + geometry.map(\.view) + [download, retry, cancel, export, save, dismiss] {
+            bar.stack.addArrangedSubview(control)
         }
         status.textColor = .labelColor
         status.alignment = .center
@@ -95,15 +96,19 @@ final class SystemPhotoLibraryEditView: NSView {
         statusBar.layer?.cornerRadius = 8
         status.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(status)
-        for child in [canvas, statusBar, bar] {
+        bottomControls.orientation = .vertical
+        bottomControls.alignment = .centerX
+        bottomControls.spacing = 6
+        for row in [statusBar, rotationBar, bar] { bottomControls.addArrangedSubview(row) }
+        bottomControls.setCustomSpacing(10, after: rotationBar)
+        for child in [canvas, bottomControls] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
         NSLayoutConstraint.activate([
-            bar.centerXAnchor.constraint(equalTo: centerXAnchor),
-            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            statusBar.centerXAnchor.constraint(equalTo: centerXAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -6),
+            bottomControls.centerXAnchor.constraint(equalTo: centerXAnchor),
+            bottomControls.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
+            bottomControls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             statusBar.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
             status.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
             status.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
@@ -118,10 +123,8 @@ final class SystemPhotoLibraryEditView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func control(_ key: String, _ fallback: String, _ action: Selector, symbol: String? = nil) -> NSButton {
-        let title = L10n.t(key, fallback)
-        if let symbol { return LibraryActionBar.icon(symbol, title: title, identifier: key, target: self, action: action) }
-        let button = NSButton(title: title, target: self, action: action)
+    private func control(_ key: String, _ fallback: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: L10n.t(key, fallback), target: self, action: action)
         button.identifier = NSUserInterfaceItemIdentifier(key)
         button.bezelStyle = .rounded
         return button
@@ -142,11 +145,16 @@ final class SystemPhotoLibraryEditView: NSView {
         let ready = (editableInput != nil || isSaving) && !invalidated
         let cropping = canvas.isCropping
         canvas.isHidden = !ready || validating
-        for button in [left, right, crop, done, cancelCrop] { button.isEnabled = canAdjust }
-        for button in [left, right] { button.isHidden = !ready }
-        for control in [angle, angleValue, done, cancelCrop] { control.isHidden = !ready || !cropping }
-        angle.isEnabled = canAdjust
-        crop.isHidden = !ready || cropping
+        for control in geometry {
+            control.button.isEnabled = canAdjust
+            control.view.isHidden = !ready || (control.button.action == #selector(beginCrop) && cropping)
+        }
+        if ready && cropping && canAdjust {
+            rotationBar.showStraighten(degrees: canvas.fineDegrees)
+            syncCropBar()
+        } else {
+            rotationBar.showPending(false)
+        }
         for button in [save, export] {
             button.isHidden = !ready || cropping
             button.isEnabled = canSubmitDraft
@@ -339,22 +347,19 @@ final class SystemPhotoLibraryEditView: NSView {
         focus()
     }
 
-    @objc private func angleMoved() { setAngle(angle.doubleValue) }
-
     private func setAngle(_ value: Double) {
         guard canAdjust, canvas.isCropping, checkAccess() else { return }
         canvas.setStraighten(degrees: (value * 10).rounded() / 10)
-        syncAngle()
     }
 
-    private func syncAngle() {
-        angle.doubleValue = canvas.fineDegrees
-        angleValue.stringValue = String(format: "%.1f°", locale: Locale.current, canvas.fineDegrees)
+    private func syncCropBar() {
+        rotationBar.setAspect(canvas.cropAspect, swapped: canvas.cropAspectSwapped)
+        rotationBar.setOutputSize(canvas.pixelSize)
+        rotationBar.setDegrees(canvas.fineDegrees)
     }
 
     private func updateCropInset() {
-        let surface = statusBar.isHidden ? bar : statusBar
-        let top = canvas.convert(surface.bounds, from: surface).minY
+        let top = canvas.convert(bottomControls.bounds, from: bottomControls).minY
         canvas.cropBottomInset = max(0, canvas.bounds.maxY - top)
     }
 
@@ -363,18 +368,13 @@ final class SystemPhotoLibraryEditView: NSView {
         if canvas.isCropping { updateCropInset() }
     }
 
-    func beginCrop() {
+    @objc func beginCrop() {
         guard canStartCrop, window?.attachedSheet == nil, checkAccess() else { return }
+        canvas.beginCrop(initialAspect: .free)
+        updateControls()
         layoutSubtreeIfNeeded()
         updateCropInset()
-        canvas.beginCrop(initialAspect: .free)
-        syncAngle()
-        updateControls()
         focus()
-    }
-
-    @objc private func toggleCrop() {
-        if canvas.isCropping { finishCrop(apply: true) } else { beginCrop() }
     }
 
     private func finishCrop(apply: Bool) {

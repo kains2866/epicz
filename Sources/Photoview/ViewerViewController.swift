@@ -52,7 +52,7 @@ final class ViewerViewController: NSViewController {
     private let mismatchQueue = DispatchQueue(label: "com.xmasdong.photoview.mismatch", qos: .utility)
     let emptyState = NSStackView()
     let emptyHint = NSTextField(labelWithString: "")
-    private let toolbarView = NSVisualEffectView()
+    private let toolbarView = ViewerActionBar()
     /// 右上角：照片信息、置顶、分享（和「照片」「预览」一样：信息按钮和它打开的面板在同一个角，分享在最右），
     /// 跟工具条一起出现和淡出
     private lazy var cornerBar = ViewerCornerBar(target: self)
@@ -975,77 +975,34 @@ final class ViewerViewController: NSViewController {
     // MARK: - 悬浮工具条
 
     private func buildToolbar() {
-        toolbarView.material = .hudWindow
-        toolbarView.blendingMode = .withinWindow
-        toolbarView.state = .active
-        toolbarView.wantsLayer = true
-        toolbarView.layer?.cornerRadius = 13
-        toolbarView.layer?.masksToBounds = true
-        toolbarView.translatesAutoresizingMaskIntoConstraints = false
         toolbarView.isHidden = true
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.spacing = 3
-        stack.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        let stack = toolbarView.stack
         ratingLabel.font = .systemFont(ofSize: 13, weight: .medium)
         ratingLabel.textColor = NSColor(calibratedRed: 1.0, green: 0.8, blue: 0.25, alpha: 1)
         ratingLabel.isHidden = true
         stack.insertArrangedSubview(ratingLabel, at: 0)
         stack.setCustomSpacing(10, after: ratingLabel)
-        toolbarView.addSubview(stack)
-
-        // 按功能分组，组间插入分隔线
-        let groups: [[(symbol: String, tip: String, action: Selector)]] = [
-            [("plus.magnifyingglass", L10n.t("tip.zoomIn", "放大（↑）"), #selector(zoomIn(_:))),
-             ("minus.magnifyingglass", L10n.t("tip.zoomOut", "缩小（↓）"), #selector(zoomOut(_:))),
-             ("arrow.down.right.and.arrow.up.left", L10n.t("tip.fit", "适应窗口（0 / 双击）"), #selector(zoomFit(_:))),
-             ("1.magnifyingglass", L10n.t("tip.actual", "实际大小（1）"), #selector(zoomActual(_:)))],
-            [("rotate.left", L10n.t("tip.rotateCCW", "向左旋转 90°（L）"), #selector(rotateCCW(_:))),
-             ("rotate.right", L10n.t("tip.rotateCW", "向右旋转 90°（R）"), #selector(rotateCW(_:))),
-             ("crop.rotate", L10n.t("tip.straighten", "裁剪与拉直（⇧R）"), #selector(straighten(_:)))],
-            [("play.fill", L10n.t("tip.slideshow", "幻灯片放映（S）"), #selector(toggleSlideshow(_:)))],
-            [("photo.on.rectangle", L10n.t("tip.strip", "底部缩略图栏开关（T）"), #selector(toggleFilmstrip(_:)))],
-            [("folder.badge.plus", L10n.t("tip.exportFolder", "把当前显示的照片复制或移动到文件夹（⇧⌘E）"), #selector(exportToFolder(_:))),
-             ("square.and.arrow.down", L10n.t("tip.export", "导出压缩副本（⌘S）"), #selector(exportAs(_:))),
-             ("pencil", L10n.t("tip.rename", "重命名（回车）"), #selector(renameCurrent(_:))),
-             ("trash", L10n.t("tip.trash", "移到废纸篓（⌘⌫）"), #selector(trashCurrent(_:)))],
-        ]
-        for (gi, group) in groups.enumerated() {
-            if gi > 0 {
-                let separator = toolbarSeparator()
-                stack.addArrangedSubview(separator)
-                stack.setCustomSpacing(9, after: separator)
+        toolbarView.installBrowse(target: self, prefix: "folder.browse",
+                                  geometry: ViewerBarAction.geometry(left: #selector(rotateCCW(_:)), right: #selector(rotateCW(_:)), crop: #selector(straighten(_:))),
+                                  sourceActions: [ViewerBarAction("transfer", "folder.badge.plus", L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(exportToFolder(_:))),
+                                                  ViewerBarAction("rename", "pencil", L10n.t("menu.rename", "重命名…"), #selector(renameCurrent(_:))),
+                                                  ViewerBarAction("trash", "trash", L10n.t("menu.trash", "移到废纸篓"), #selector(trashCurrent(_:)))])
+        for button in toolbarView.browseButtons {
+            guard let selector = button.action else { continue }
+            switch selector {
+            case #selector(toggleSlideshow(_:)): slideshowButton = button
+            case #selector(zoomFit(_:)): button.toolTip = L10n.t("tip.fit", "适应窗口（0 / 双击）")
+            case #selector(exportToFolder(_:)): button.toolTip = L10n.t("tip.exportFolder", "把当前显示的照片复制或移动到文件夹（⇧⌘E）")
+            case #selector(exportAs(_:)): button.toolTip = L10n.t("tip.export", "导出压缩副本（⌘S）")
+            default: break
             }
-            for d in group {
-                let (container, button) = ToolbarButton.iconButton(target: self, symbol: d.symbol, tip: d.tip, action: d.action,
-                                                     size: NSSize(width: 36, height: 32), cornerRadius: 7,
-                                                     tint: d.symbol == "trash" ? .systemRed : .labelColor)
-                if d.symbol == "play.fill" { slideshowButton = button }
-                if let a = Self.shortcutAction(for: d.action) { shortcutTips.append((button, d.tip, a)) }
-                stack.addArrangedSubview(container)
-            }
+            if let action = Self.shortcutAction(for: selector), let tip = button.toolTip { shortcutTips.append((button, tip, action)) }
         }
         view.addSubview(toolbarView)
         view.addSubview(video.bar)
         video.onMessage = { [weak self] m in self?.flash(m, seconds: 3) }
         video.onActiveChange = { [weak self] in self?.videoActiveChanged() }
         buildTopCorners()
-
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: toolbarView.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: toolbarView.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: toolbarView.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: toolbarView.trailingAnchor),
-        ])
-    }
-
-    private func toolbarSeparator() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 22))
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
-        return view
     }
 
     private func updateSlideshowButton() {
