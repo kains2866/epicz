@@ -89,6 +89,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 guard let tools = find(SystemPhotoLibraryToolsView.self, viewer.view) else { return 1 }
                 let albumFrame = albums.convert(albums.bounds, to: viewer.view)
                 let toolsFrame = tools.convert(tools.bounds, to: viewer.view)
+                let counter = viewer.position.convert(viewer.position.bounds, to: viewer.titleBar)
+                let distance = abs(counter.midY - viewer.titleBar.bounds.midY)
+                check(distance <= 0.5 && viewer.position.alignment == .center,
+                      "photo counter centers in its title row (vertical distance \(distance) pt at \(Int(size.width)) pt)")
                 let separated = viewer.view.userInterfaceLayoutDirection == .rightToLeft
                     ? toolsFrame.maxX < albumFrame.minX : albumFrame.maxX < toolsFrame.minX
                 check(
