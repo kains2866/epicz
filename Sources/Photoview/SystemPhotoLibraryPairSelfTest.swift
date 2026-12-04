@@ -211,6 +211,7 @@ enum SystemPhotoLibraryPairSelfTest {
         source.mainRequest?.finish(.image(image, final: true))
         check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 48 && viewer.validateMenuItem(share) },
               "clearing the search respects the explicit return to the saved rendition")
+        check(wait(enabled), "the RAW/JPEG pair is rediscovered after restoring the saved rendition")
         toggle()
         toggle()
         check(wait { canvas.debugImage?.width == 24 }, "the compressed alternate can be selected again")
