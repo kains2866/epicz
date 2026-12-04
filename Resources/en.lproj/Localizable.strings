@@ -1595,3 +1595,18 @@ Drop a folder or image to open";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
 "photoLibrary.reverseOrder" = "Reverse Order";
+
+"photoLibrary.copyFolder" = "Choose a folder to keep the photo copy.";
+"photoLibrary.revealCopy" = "Export a Copy and Show in Finder…";
+"photoLibrary.editCopy" = "Open a Copy in an External Editor…";
+"photoLibrary.wallpaperCopy" = "Save a Copy and Set as Wallpaper…";
+"photoLibrary.batch.all" = "All %2$d photos in “%1$@”";
+"photoLibrary.batch.copyNames" = "Copy %d Selected File Names";
+"photoLibrary.batch.collision" = "Files with matching names are numbered.";
+"photoLibrary.batch.result" = "Completed %1$d of %2$d · Failed %3$d";
+"photoLibrary.batch.overLimit" = "%d over the size limit";
+"photoLibrary.originals.export" = "Export Original Resources…";
+"photoLibrary.originals.folder" = "Choose where to create a folder for this photo’s original files.";
+"photoLibrary.originals.companions" = "Include alternate photos (RAW/JPEG) and Live Photo video";
+"photoLibrary.originals.progress" = "Exporting original resources…";
+"photoLibrary.compare.noEdits" = "This photo has no edits. To compare two separate photos, close the comparison, select both photos, and open Before/After again.";

@@ -796,11 +796,15 @@ final class ViewerViewController: NSViewController {
         guard let window = view.window, let saved = peekSaved,
               !window.styleMask.contains(.fullScreen),
               let screen = window.screen ?? NSScreen.main else { return }
-        let px = imageView.pixelSize
+        let anchor = keepingCurrent ? window.frame : saved.frame
+        Self.fitPreviewWindow(window, pixels: imageView.pixelSize, anchor: anchor, screen: screen, animate: true)
+    }
+
+    static func fitPreviewWindow(_ window: NSWindow, pixels px: CGSize, anchor: NSRect, screen: NSScreen, animate: Bool) {
         guard px.width > 0, px.height > 0 else { return }
         let visible = screen.visibleFrame
-        var w = px.width / window.backingScaleFactor
-        var h = px.height / window.backingScaleFactor
+        var w = px.width / screen.backingScaleFactor
+        var h = px.height / screen.backingScaleFactor
         let k = min(1, visible.width * 0.9 / w, visible.height * 0.9 / h)
         w *= k; h *= k
         let minSide: CGFloat = 360
@@ -809,11 +813,10 @@ final class ViewerViewController: NSViewController {
             w *= g; h *= g
         }
         var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: w, height: h))
-        let anchor = keepingCurrent ? window.frame : saved.frame
         frame.origin = CGPoint(x: anchor.midX - frame.width / 2, y: anchor.midY - frame.height / 2)
         frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
         frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
-        window.setFrame(frame, display: true, animate: true)
+        window.setFrame(frame, display: true, animate: animate)
     }
 
     // MARK: - 顶部：左上文件名、右上置顶和分享
@@ -4791,28 +4794,9 @@ final class ViewerViewController: NSViewController {
         }
         iv.onViewChange = { [weak self, weak pane] state, animated in
             guard let self, let pane, let cv = self.compareView, !self.compareLoading, self.compareSynced else { return }
-            if NSEvent.modifierFlags.contains(.option) || self.debugOptionHeld {
-                // 按住 ⌥：只动这一格，记下它和大家的差；都还在适应窗口时没有可对齐的位置，不记
-                if let base = self.compareState, !state.fit {
-                    pane.zoomRatio = state.zoom / base.zoom
-                    pane.centerDelta = CGPoint(x: state.center.x - base.center.x, y: state.center.y - base.center.y)
-                } else {
-                    pane.resetAdjustment()
-                }
-                self.refreshCompareInfo()
-                return
-            }
-            if state.fit {
-                self.compareState = nil
-                for other in cv.panes where other !== pane { other.imageView.applyViewState(state, animated: animated) }
-                return
-            }
-            // 去掉这一格自己的偏差，得到大家共用的状态，再按各格的偏差摆
-            let shared = ZoomableImageView.ViewState(
-                fit: false, zoom: state.zoom / pane.zoomRatio,
-                center: CGPoint(x: state.center.x - pane.centerDelta.x, y: state.center.y - pane.centerDelta.y))
-            self.compareState = shared
-            for other in cv.panes where other !== pane { other.imageView.applyViewState(other.placed(shared), animated: animated) }
+            let adjustOnly = NSEvent.modifierFlags.contains(.option) || self.debugOptionHeld
+            cv.synchronize(from: pane, state: state, animated: animated, shared: &self.compareState, adjustOnly: adjustOnly)
+            if adjustOnly { self.refreshCompareInfo() }
         }
         iv.onNeedsDetail = { [weak self, weak pane] in
             guard let self, let pane, let url = pane.url else { return }
@@ -4903,23 +4887,7 @@ final class ViewerViewController: NSViewController {
         guard let cv = compareView else { return }
         compareSynced.toggle()
         if compareSynced {
-            let ref = cv.panes[compareActive].imageView.viewState
-            for p in cv.panes { p.resetAdjustment() }
-            if ref.fit {
-                compareState = nil
-                for p in cv.panes { p.imageView.applyViewState(ref) }
-            } else {
-                compareState = ref
-                for (j, p) in cv.panes.enumerated() where j != compareActive {
-                    let s = p.imageView.viewState
-                    if s.fit {
-                        p.imageView.applyViewState(ref)
-                    } else {
-                        p.zoomRatio = s.zoom / ref.zoom
-                        p.centerDelta = CGPoint(x: s.center.x - ref.center.x, y: s.center.y - ref.center.y)
-                    }
-                }
-            }
+            compareState = cv.resumeSync(from: cv.panes[compareActive])
         }
         flash(compareSynced ? L10n.t("msg.compareSyncOn", "各格一起缩放和拖动（按住 ⌥ 只动一格）")
                             : L10n.t("msg.compareSyncOff", "各格单独缩放和拖动"), seconds: 2)
@@ -9011,6 +8979,8 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(revealInFinder(_:)) { menuItem.title = L10n.t("menu.reveal", "在 Finder 中显示") }
+        if menuItem.action == #selector(setWallpaper(_:)) { menuItem.title = L10n.t("menu.wallpaper", "设为桌面壁纸") }
         // A right-click inside a multiple selection preserves it. Single-photo tools
         // must not silently act on whichever member happens to be on the canvas.
         if let parent = menuItem.menu?.supermenu, parent === imageView.menu,

@@ -1583,3 +1583,18 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.encoding" = "Não foi possível salvar a imagem editada.";
 "photoLibrary.sortOrder" = "Ordem do Fotos";
 "photoLibrary.reverseOrder" = "Inverter ordem";
+
+"photoLibrary.copyFolder" = "Escolha uma pasta para guardar a cópia da foto.";
+"photoLibrary.revealCopy" = "Exportar uma cópia e mostrá-la no Finder…";
+"photoLibrary.editCopy" = "Abrir uma cópia em um editor externo…";
+"photoLibrary.wallpaperCopy" = "Salvar uma cópia e usá-la como papel de parede…";
+"photoLibrary.batch.all" = "Todas as %2$d fotos em “%1$@”";
+"photoLibrary.batch.copyNames" = "Copiar %d nomes de arquivos selecionados";
+"photoLibrary.batch.collision" = "Arquivos com o mesmo nome são numerados.";
+"photoLibrary.batch.result" = "%1$d de %2$d concluídos · %3$d falhas";
+"photoLibrary.batch.overLimit" = "%d excedem o limite de tamanho";
+"photoLibrary.originals.export" = "Exportar arquivos originais…";
+"photoLibrary.originals.folder" = "Escolha onde criar uma pasta para os arquivos originais desta foto.";
+"photoLibrary.originals.companions" = "Incluir fotos alternativas (RAW/JPEG) e o vídeo da Live Photo";
+"photoLibrary.originals.progress" = "Exportando arquivos originais…";
+"photoLibrary.compare.noEdits" = "Esta foto não tem edições. Para comparar duas fotos diferentes, feche a comparação, selecione as duas fotos e abra novamente a comparação de antes e depois.";

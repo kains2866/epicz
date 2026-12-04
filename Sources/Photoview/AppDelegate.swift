@@ -94,6 +94,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }
+            }
+            return
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-readback") {
+            exit(LibraryPhotoHandoffSelfTest.readback(in: fixtures))
+        }
+        if photoWorkflowFixtures(for: "--system-photo-library-compare-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(SystemPhotoLibraryCompareSelfTest.run())
+            }
+            return
+        }
+        if photoWorkflowFixtures(for: "--system-photo-library-preview-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryPreviewSelfTest.run()) }
+            }
+            return
+        }
         if photoWorkflowFixtures(for: "--system-photo-library-test") != nil {
             Theme.apply()
             buildMenu()
@@ -1636,7 +1661,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
-        guard let viewer = activeViewer else {
+        let window = NSApp.keyWindow ?? NSApp.mainWindow
+        if let library = window?.contentViewController as? SystemPhotoLibraryViewController {
+            library.populateOpenWithMenu(menu)
+            return
+        }
+        guard let viewer = window?.contentViewController as? ViewerViewController else {
             menu.removeAllItems()
             return
         }
@@ -1695,11 +1725,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard canQuitLibraryEditors(sender) else { return .terminateCancel }
         let testing = CommandLine.arguments.contains("--cropquittest")
-        guard Straighten.hasActiveSave else { return .terminateNow }
+        guard Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
         if testing { NSLog("QUITTEST applicationShouldTerminate: save running, terminate later") }
         // 回复放到下一轮主队列：保存刚好这时写完的话，回复不能赶在「稍后退出」之前发出去
         Straighten.whenSavesDone {
-            DispatchQueue.main.async {
+            LibraryFilePromise.writes.notify(queue: .main) {
                 if testing { NSLog("QUITTEST replying to terminate") }
                 sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
             }
@@ -1707,7 +1737,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .terminateLater
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !Self.keepRunning }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        guard !Self.keepRunning else { return false }
+        guard LibraryFilePromise.outstandingDrags.wait(timeout: .now()) == .timedOut else { return true }
+        // The recipient may ask for an accepted drop after the source window has closed.
+        LibraryFilePromise.outstandingDrags.notify(queue: .main) {
+            guard !Self.keepRunning, !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+            sender.terminate(nil)
+        }
+        return false
+    }
 
     /// ⌘W 落到这里说明前面不是看图窗口（设置、关于等），直接关掉那个窗口；看图窗口由 ViewerViewController 先接
     @objc func closePhotosOrWindow(_ sender: Any?) {
@@ -1759,6 +1798,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.playLivePhoto(_:)): .playLive,
         #selector(ViewerViewController.toggleRawJPEGMerge(_:)): .mergePairs,
         #selector(ViewerViewController.switchRawJPEGMember(_:)): .switchPair,
+        #selector(ViewerViewController.toggleCompare(_:)): .compare,
+        #selector(ViewerViewController.toggleCompare4(_:)): .compare4,
+        #selector(ViewerViewController.toggleCompareSync(_:)): .compareSync,
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
         #selector(ViewerViewController.showPhotoSearch(_:)): .photoSearch,
@@ -1976,6 +2018,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.close", "关闭窗口"), #selector(AppDelegate.closePhotosOrWindow(_:)), "w")
             m.addItem(.separator())
+            item(m, LibraryOriginalPanel.title, #selector(SystemPhotoLibraryViewController.exportOriginalResources(_:)))
             item(m, L10n.t("menu.exportAs", "导出为…"), #selector(ViewerViewController.exportAs(_:)))
             item(m, L10n.t("menu.resize", "调整尺寸…"), #selector(ViewerViewController.resizeAs(_:)))
             item(m, L10n.t("menu.exportWatermarked", "加水印导出…"), #selector(ViewerViewController.exportWithWatermark(_:)))
@@ -2042,6 +2085,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("wb.menu.hideSidebar", "隐藏边栏"), #selector(WorkbenchViewController.toggleSidebar(_:)), "s", [.control, .command])
             #endif
             item(m, L10n.t("menu.toolbar", "工具条"), #selector(ViewerViewController.toggleToolbar(_:)))
+            item(m, L10n.t("pro.keepZoom", "翻页时保留缩放和位置"), #selector(SystemPhotoLibraryViewController.toggleLibraryPagingZoom(_:)))
             m.addItem(.separator())
             let sortItem = NSMenuItem(title: L10n.t("menu.sort", "排序方式"), action: nil, keyEquivalent: "")
             let sortMenu = NSMenu(title: sortItem.title)
@@ -2203,7 +2247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true,
-           Shortcuts.action(for: event) == .beforeAfter {
+           let action = Shortcuts.action(for: event), [.beforeAfter, .slideshow].contains(action) {
             return true
         }
         return super.performKeyEquivalent(with: event)

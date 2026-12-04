@@ -1,0 +1,64 @@
+import AppKit
+
+enum LibraryBatchAction {
+    case names, share, export(SinglePhotoExportPanel.Mode)
+}
+
+extension LibrarySelectionBatch {
+    func confirm(_ action: LibraryBatchAction, scope: LibraryBatchScope, directory: URL?, window: NSWindow,
+                 completion: @escaping (Operation?) -> Void) {
+        let count = scope.members.count, entireAlbum = count == scope.assets.count
+        let description = entireAlbum
+            ? L10n.f("photoLibrary.batch.all", "「%1$@」中的全部 %2$d 张照片", scope.title, count)
+            : L10n.f("wb.pickedCount", "已选 %d 张", count)
+        let alert: NSAlert
+        var accessory: BatchAccessory?
+        switch action {
+        case .export(let mode):
+            if mode == .watermark { WatermarkMemory.forceNextExport = true }
+            let (panel, options) = BatchExportUI.buildAlert(source: nil, count: count, picked: true,
+                                                            mode: mode == .resize ? .resize : .export, directory: directory)
+            panel.buttons.first?.isEnabled = options.userChose
+            if mode == .border { options.options.enableBorder() }
+            if mode == .presets { DispatchQueue.main.async { options.focusPresetMenu() } }
+            alert = panel
+            accessory = options
+        case .names where !entireAlbum:
+            completion(.names); return
+        case .names, .share:
+            alert = NSAlert()
+            let title: String
+            if case .names = action { title = L10n.t("menu.copyNames", "拷贝文件名") }
+            else { title = L10n.t("menu.share", "分享…") }
+            alert.messageText = title
+            alert.addButton(withTitle: title)
+            alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        }
+        alert.informativeText = description
+        sheet = alert.window
+        alert.beginSheetModal(for: window) { [self] response in
+            sheet = nil
+            accessory?.preview.cancel()
+            guard response == .alertFirstButtonReturn, !flag.isSet else { completion(nil); return }
+            do {
+                switch action {
+                case .share: completion(.share(try LibraryBatchShareFiles()))
+                case .names: completion(.names)
+                case .export:
+                    guard let accessory, accessory.userChose else { completion(nil); return }
+                    let settings = try accessory.confirmedSettings()
+                    guard !ViewerWindowController.isPhotosPackage(settings.outDir) else { throw CocoaError(.fileWriteNoPermission) }
+                    let folder = try BatchConvert.OutputDirectory(settings.outDir)
+                    ExportOptions.saved = settings.options
+                    accessory.options.watermarkRow.rememberChoice()
+                    UserDefaults.standard.set(accessory.formatIndex, forKey: "export.format")
+                    UserDefaults.standard.set(settings.quality, forKey: "export.quality")
+                    completion(.export(settings, folder))
+                }
+            } catch {
+                completion(nil)
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+}

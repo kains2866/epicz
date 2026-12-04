@@ -1583,3 +1583,18 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
+
+"photoLibrary.copyFolder" = "Choisissez un dossier où conserver la copie de la photo.";
+"photoLibrary.revealCopy" = "Exporter une copie et l’afficher dans le Finder…";
+"photoLibrary.editCopy" = "Ouvrir une copie dans un éditeur externe…";
+"photoLibrary.wallpaperCopy" = "Enregistrer une copie et la définir comme fond d’écran…";
+"photoLibrary.batch.all" = "Les %2$d photos de « %1$@ »";
+"photoLibrary.batch.copyNames" = "Copier les %d noms de fichiers sélectionnés";
+"photoLibrary.batch.collision" = "Les fichiers de même nom sont numérotés.";
+"photoLibrary.batch.result" = "%1$d sur %2$d terminés · %3$d échecs";
+"photoLibrary.batch.overLimit" = "%d dépassent la taille limite";
+"photoLibrary.originals.export" = "Exporter les fichiers originaux…";
+"photoLibrary.originals.folder" = "Choisissez où créer un dossier pour les fichiers originaux de cette photo.";
+"photoLibrary.originals.companions" = "Inclure les variantes (RAW/JPEG) et la vidéo de la Live Photo";
+"photoLibrary.originals.progress" = "Exportation des fichiers originaux…";
+"photoLibrary.compare.noEdits" = "Cette photo n’a pas été retouchée. Pour comparer deux photos distinctes, fermez la comparaison, sélectionnez les deux photos, puis rouvrez la comparaison avant/après.";

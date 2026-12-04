@@ -1588,3 +1588,18 @@ Return  重新命名目前圖片
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
 "photoLibrary.reverseOrder" = "反向排序";
+
+"photoLibrary.copyFolder" = "選擇儲存照片副本的檔案夾。";
+"photoLibrary.revealCopy" = "輸出副本並在 Finder 中顯示…";
+"photoLibrary.editCopy" = "在外部編輯器中打開副本…";
+"photoLibrary.wallpaperCopy" = "儲存副本並設為桌布…";
+"photoLibrary.batch.all" = "「%1$@」中的全部 %2$d 張照片";
+"photoLibrary.batch.copyNames" = "複製所選的 %d 個檔案名稱";
+"photoLibrary.batch.collision" = "同名檔案會自動編號。";
+"photoLibrary.batch.result" = "已完成 %1$d / %2$d，失敗 %3$d";
+"photoLibrary.batch.overLimit" = "%d 張超過大小限制";
+"photoLibrary.originals.export" = "輸出原始資源⋯";
+"photoLibrary.originals.folder" = "選擇儲存位置。此照片的原始檔案會存入一個新檔案夾。";
+"photoLibrary.originals.companions" = "包含替代照片（RAW/JPEG）與原況照片影片";
+"photoLibrary.originals.progress" = "正在輸出原始資源⋯";
+"photoLibrary.compare.noEdits" = "這張照片尚未編輯。若要比較兩張不同的照片，請關閉比較，選取兩張照片，再開啟修圖前後比較。";

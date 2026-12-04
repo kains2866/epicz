@@ -60,6 +60,7 @@ enum SystemPhotoLibraryHostSelfTest {
                 ("photo tool commands follow the active window", { try toolsInActiveWindow(files[0]) }),
                 ("superseded queued inspection releases its rendition", releaseQueuedInspection),
                 ("inspection follows the displayed Photos rendition and active window", { try inspection(files[0]) }),
+                ("original resource export opens a folder chooser for the active asset", originalResourceMenu),
                 ("Open With drops background folder targets", { try refreshOpenWithMenu(files[0]) }),
                 ("Finder opens a new window beside the active library", { try finderOpen([files[1]]) }),
                 ("Finder multi-selection opens together beside the library", { try finderOpen(files) }),
@@ -441,6 +442,9 @@ enum SystemPhotoLibraryHostSelfTest {
         let actions = [#selector(ViewerViewController.exportAs(_:)), #selector(ViewerViewController.resizeAs(_:)),
                        #selector(ViewerViewController.exportWithWatermark(_:)), #selector(ViewerViewController.addBorder(_:)),
                        #selector(ViewerViewController.showExportPresets(_:)), #selector(ViewerViewController.toggleLUTPanel(_:)),
+                       #selector(ViewerViewController.revealInFinder(_:)), #selector(ViewerViewController.setWallpaper(_:)),
+                       #selector(ViewerViewController.openInEditor(_:)),
+                       #selector(ViewerViewController.toggleToolbar(_:)), #selector(ViewerViewController.toggleSlideshow(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
                        #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
         let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
@@ -477,6 +481,18 @@ enum SystemPhotoLibraryHostSelfTest {
                     try expect(library.validateMenuItem(command), "active library disabled \(action)")
                 }
             }
+            let selectAll = #selector(NSText.selectAll(_:))
+            guard let command = item(in: mainMenu, action: selectAll),
+                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: photosWindow.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                    isARepeat: false, keyCode: 0),
+                  let strip = library.view.subviews.flatMap(\.subviews).compactMap({ $0 as? FilmstripView }).first
+            else { throw Failure("missing Select All fixture") }
+            try expect(NSApp.target(forAction: selectAll, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
+                       "Edit > Select All did not target the active library")
+            try expect(mainMenu.performKeyEquivalent(with: event) && strip.collectionView.selectionIndexPaths.count == 3,
+                       "Command-A did not select the current album")
+            try expect(viewer.stripPicked.isEmpty, "library Command-A changed the background folder selection")
             let field = NSTextField(string: "Selected field text")
             library.view.addSubview(field)
             field.selectText(nil)
@@ -485,7 +501,14 @@ enum SystemPhotoLibraryHostSelfTest {
             fieldEditor.setSelectedRange(selection)
             try expect(NSApp.target(forAction: #selector(NSText.copy(_:))) as? NSTextView === fieldEditor &&
                        fieldEditor.selectedRange() == selection, "standard Copy must reach the focused text selection")
+            try expect(NSApp.target(forAction: selectAll) as? NSTextView === fieldEditor && mainMenu.performKeyEquivalent(with: event)
+                       && fieldEditor.selectedRange().length == (field.stringValue as NSString).length,
+                       "Command-A in the field editor must select its text")
             field.removeFromSuperview()
+            let zoomAction = #selector(library.toggleLibraryPagingZoom(_:))
+            guard let zoom = item(in: mainMenu, action: zoomAction) else { throw Failure("missing library paging zoom preference") }
+            try expect(NSApp.target(forAction: zoomAction, to: zoom.target, from: zoom) as? SystemPhotoLibraryViewController === library,
+                       "paging zoom did not reach the active library")
             let pinAction = #selector(ViewerViewController.togglePinned(_:))
             guard let pin = commands.first(where: { $0.action == pinAction }) else { throw Failure("missing Window Pin menu") }
             let backgroundLevel = folderWindow.level
@@ -597,10 +620,10 @@ enum SystemPhotoLibraryHostSelfTest {
             photos.view.layoutSubtreeIfNeeded()
             try expect(canvas.bounds.contains(canvas.convert(graph.bounds, from: graph)), "histogram extends outside Photos canvas")
         }
-        guard let contextItem = canvas.menu?.items.first(where: { $0.action == histogram }) else {
-            throw Failure("missing canvas inspection menu")
-        }
-        try expect(NSApp.sendAction(histogram, to: contextItem.target, from: contextItem) && graph.isHidden,
+        guard let contextItem = canvas.menu?.items.first(where: {
+            ($0.representedObject as? LibraryContextTarget)?.action == histogram
+        }), let dispatch = contextItem.action else { throw Failure("missing canvas inspection menu") }
+        try expect(NSApp.sendAction(dispatch, to: contextItem.target, from: contextItem) && graph.isHidden,
                    "context menu did not toggle the Photos histogram")
         let previous = Shortcuts.combo(for: .histogram)
         defer { Shortcuts.set(previous, for: .histogram) }
@@ -646,6 +669,72 @@ enum SystemPhotoLibraryHostSelfTest {
                    viewer.inspect.histogramView.histogram == expected, "Photos changed the background folder inspection")
     }
 
+    private static func originalResourceMenu() throws {
+        let host = ViewerWindowController()
+        defer { host.close() }
+        host.showWindow(nil)
+        let source = HostLibrary()
+        try enterLibrary(host, source)
+        source.loadCompletion?([], FakeAssets(count: 2))
+        let action = NSSelectorFromString("exportOriginalResources:")
+        guard let window = host.window, let library = host.contentViewController as? SystemPhotoLibraryViewController,
+              let command = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first(where: { $0.action == action })
+        else { throw Failure("File menu lacks Export Original Resources") }
+        try withKeyWindow(window) {
+            try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
+                       "original resource command targets the wrong window")
+            try expect(library.validateMenuItem(command) && NSApp.sendAction(action, to: command.target, from: command),
+                       "original resource command unavailable")
+        }
+        try wait("folder chooser did not open") { window.attachedSheet is NSOpenPanel }
+        guard let panel = window.attachedSheet as? NSOpenPanel else { throw Failure("missing folder chooser") }
+        try expect(panel.canChooseDirectories && !panel.canChooseFiles && !panel.allowsMultipleSelection && panel.accessoryView != nil,
+                   "chooser must select one folder and offer paired resources")
+        panel.cancel(nil)
+        try wait("folder chooser did not dismiss") { window.attachedSheet == nil }
+        try drainMainQueue()
+        try expect(library.validateMenuItem(command), "cancel left export unavailable")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let access = OriginalFixtureAccess(item: FakeAssets(count: 2).item(at: 0))
+        library.originals.access = access
+        try withKeyWindow(window) { _ = NSApp.sendAction(action, to: command.target, from: command) }
+        try wait("second chooser missing") { window.attachedSheet is NSOpenPanel }
+        guard let confirmed = window.attachedSheet as? NSOpenPanel else { throw Failure("missing second chooser") }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try withPanelSelection(root, in: confirmed) {
+            window.endSheet(confirmed, returnCode: .OK)
+            confirmed.orderOut(nil)
+            try drainMainQueue()
+            try expect(library.originals.isBusy, "confirming during activation discarded the destination")
+            source.loadCompletion?([], FakeAssets(count: 2))
+            try wait("confirmed export did not publish") { FileManager.default.fileExists(atPath: root.appendingPathComponent("Camera/Camera.jpg").path) }
+            try wait("export did not finish or dismiss its sheet") { !library.originals.isBusy && window.attachedSheet == nil }
+        }
+        let bytes = try Data(contentsOf: root.appendingPathComponent("Camera/Camera.jpg"))
+        try expect(bytes == OriginalFixtureAccess.bytes, "confirmed export delivered different bytes")
+        let slow = OriginalFixtureAccess(item: access.item, pause: true)
+        library.originals.access = slow
+        try withKeyWindow(window) { _ = NSApp.sendAction(action, to: command.target, from: command) }
+        try wait("third chooser missing") { window.attachedSheet is NSOpenPanel }
+        guard let downloading = window.attachedSheet as? NSOpenPanel else { throw Failure("missing third chooser") }
+        try withPanelSelection(root, in: downloading) {
+            window.endSheet(downloading, returnCode: .OK)
+            try wait("transfer did not show progress") { window.attachedSheet != nil && !(window.attachedSheet is NSOpenPanel) }
+        }
+        guard let progress = window.attachedSheet else { throw Failure("missing transfer progress") }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        source.loadCompletion?([], FakeAssets(count: 2))
+        try expect(window.attachedSheet === progress && library.originals.isBusy, "activation cancelled an unchanged asset")
+        window.endSheet(progress, returnCode: .alertFirstButtonReturn)
+        try wait("cancel did not stop the resource request") { slow.wasCancelled && window.attachedSheet == nil }
+        let groups = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        try expect(groups == ["Camera"], "cancel published a partial group")
+        source.permission = .denied
+        try expect(!library.validateMenuItem(command), "export available without Photos permission")
+    }
+
     private static func refreshOpenWithMenu(_ file: URL) throws {
         let folder = ViewerWindowController()
         let library = ViewerWindowController()
@@ -668,10 +757,21 @@ enum SystemPhotoLibraryHostSelfTest {
         let oldItems = menu.items
         library.showWindow(nil)
         try enterLibrary(library, HostLibrary())
+        guard let photos = library.contentViewController as? SystemPhotoLibraryViewController else {
+            throw Failure("missing library viewer")
+        }
         try withKeyWindow(libraryWindow) {
             delegate.menuNeedsUpdate(menu)
-            try expect(menu.items.allSatisfy { item in !oldItems.contains { $0 === item } && item.target !== viewer },
-                       "Open With retained an item from background folder A")
+            let commands = menu.items.filter { !$0.isSeparatorItem }
+            try expect(!commands.isEmpty && commands.allSatisfy { item in
+                !oldItems.contains { $0 === item } && item.target === photos && item.action == #selector(photos.openCopyWith(_:))
+            }, "Open With must offer copy commands targeting the active Photos window")
+        }
+        try withKeyWindow(folderWindow) {
+            delegate.menuNeedsUpdate(menu)
+            let commands = menu.items.filter { !$0.isSeparatorItem }
+            try expect(!commands.isEmpty && commands.allSatisfy { $0.target === viewer },
+                       "Open With must restore commands targeting the active folder window")
         }
     }
 
@@ -789,6 +889,7 @@ enum SystemPhotoLibraryHostSelfTest {
         var stops = 0
 
         var authorizations = 0
+        func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
         func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
             authorizations += 1
             authorization = completion
@@ -803,9 +904,10 @@ enum SystemPhotoLibraryHostSelfTest {
             loadCount += 1
             loadCompletion = completion
         }
-        func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
-                     completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
-            if size == PHImageManagerMaximumSize { fullImage = completion }
+        func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                     resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                     completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
+            if size == PHImageManagerMaximumSize { fullImage = { completion($0, nil) } }
             requests += 1
             return requests
         }

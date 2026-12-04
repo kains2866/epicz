@@ -177,6 +177,21 @@ final class FilmstripCollectionView: NSCollectionView {
     var onClick: ((Int, NSEvent.ModifierFlags) -> Void)?
     /// 拖出去的文件：按下的那张在多选里就拖整组，否则只拖它
     var dragURLs: ((Int) -> [URL])?
+    var prepareDrag: ((Int, @escaping (NSFilePromiseProvider?) -> Void) -> () -> Void)?
+    private var cancelDragPreparation: (() -> Void)?
+
+    func invalidatePendingDrag() {
+        cancelPendingClick()
+    }
+
+    /// Clears any deferred multi-select click and any in-flight file-promise drag preparation.
+    func cancelPendingClick() {
+        downEvent = nil
+        cancelDragPreparation?()
+        cancelDragPreparation = nil
+        deferredClick = false
+        downIndex = nil
+    }
     /// 点在空白处：多选收回到只选当前这一张
     var onBlankClick: (() -> Void)?
 
@@ -205,7 +220,7 @@ final class FilmstripCollectionView: NSCollectionView {
     private let dragSource = FileDragSource()
 
     override func mouseDown(with event: NSEvent) {
-        downEvent = nil
+        cancelPendingClick()
         // 空白处不框选，只把多选收回来
         guard let ip = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { onBlankClick?(); return }
         let mods = event.modifierFlags.intersection([.shift, .command, .control])
@@ -218,25 +233,41 @@ final class FilmstripCollectionView: NSCollectionView {
     override func mouseDragged(with event: NSEvent) {
         guard let down = downEvent, let i = downIndex else { return }
         let a = down.locationInWindow, b = event.locationInWindow
-        guard hypot(b.x - a.x, b.y - a.y) > 4, let urls = dragURLs?(i), !urls.isEmpty else { return }
-        downEvent = nil
+        guard hypot(b.x - a.x, b.y - a.y) > 4 else { return }
+        // A drag drops the deferred collapse but keeps the pressed item for the handoff.
         deferredClick = false
+        if let prepareDrag {
+            guard cancelDragPreparation == nil else { return }
+            cancelDragPreparation = prepareDrag(i) { [weak self] promise in
+                guard let self, self.downEvent === down, let promise, NSEvent.pressedMouseButtons & 1 != 0,
+                      self.window?.isVisible == true else { return }
+                self.startDrag([promise], at: i, event: down)
+            }
+        } else if let urls = dragURLs?(i), !urls.isEmpty {
+            startDrag(urls.map { $0 as NSURL }, at: i, event: down)
+        }
+    }
+
+    private func startDrag(_ writers: [NSPasteboardWriting], at i: Int, event down: NSEvent) {
+        let a = down.locationInWindow
+        cancelDragPreparation = nil
+        cancelPendingClick()
         let origin = item(at: IndexPath(item: i, section: 0))?.view.frame ?? NSRect(origin: convert(a, from: nil), size: .zero)
-        let items: [NSDraggingItem] = urls.enumerated().map { n, url in
-            let d = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let items: [NSDraggingItem] = writers.enumerated().map { n, writer in
+            let d = NSDraggingItem(pasteboardWriter: writer)
             // 叠成一摞：按下的那张在最上面，其余稍微错开
             let frame = origin.offsetBy(dx: CGFloat(min(n, 3)) * 4, dy: CGFloat(min(n, 3)) * -4)
             let thumb = (item(at: IndexPath(item: i, section: 0)) as? FilmstripItem)?.thumbnailImage
             d.setDraggingFrame(frame, contents: n == 0 ? thumb : nil)
             return d
         }
-        beginDraggingSession(with: items, event: down, source: dragSource)
+        let promise = writers.first as? NSFilePromiseProvider
+        beginDraggingSession(with: items, event: down, source: promise?.delegate as? NSDraggingSource ?? dragSource)
     }
 
     override func mouseUp(with event: NSEvent) {
         if deferredClick, let i = downIndex { onClick?(i, []) }
-        deferredClick = false
-        downEvent = nil
+        cancelPendingClick()
     }
 }
 

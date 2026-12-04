@@ -3,7 +3,7 @@ import AppKit
 /// PhotoKit requests follow the lifetime of displayed collection items. Only the current
 /// snapshot and visible thumbnails are retained by the viewer.
 final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
-    var onSelect: ((Int) -> Void)?
+    var onNativeSelection: ((Set<IndexPath>, Int?) -> Void)?
     var onPermissionChanged: (() -> Void)?
     private let strip: FilmstripView
     private let source: SystemLibraryProviding
@@ -22,14 +22,13 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         super.init()
         let collection = strip.collectionView
         collection.register(FilmstripItem.self, forItemWithIdentifier: Self.identifier)
-        collection.allowsMultipleSelection = false
         collection.dataSource = self
         collection.delegate = self
-        collection.onSelectAll = {}
     }
 
     @MainActor
     func replace(with assets: LibraryAssets?) {
+        strip.collectionView.invalidatePendingDrag()
         let previous = pending
         pending.removeAll()
         for thumbnail in previous.values {
@@ -38,6 +37,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         for case let item as FilmstripItem in strip.collectionView.visibleItems() {
             item.setThumbnail(nil)
         }
+        strip.collectionView.cancelPendingClick()
         self.assets = assets
         strip.collectionView.selectionIndexPaths = []
         strip.collectionView.reloadData()
@@ -92,7 +92,11 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        if let path = indexPaths.first { onSelect?(path.item) }
+        onNativeSelection?(collectionView.selectionIndexPaths, indexPaths.map(\.item).min())
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
+        onNativeSelection?(collectionView.selectionIndexPaths, indexPaths.map(\.item).min())
     }
 
     private func cancelThumbnail(_ key: ObjectIdentifier) {

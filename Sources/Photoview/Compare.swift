@@ -151,6 +151,37 @@ final class ComparePane: NSView {
 final class CompareView: NSView {
     private(set) var panes: [ComparePane] = []
 
+    /// Keep each pane's Option-drag offset relative to the shared normalized viewport.
+    func synchronize(from pane: ComparePane, state: ZoomableImageView.ViewState, animated: Bool,
+                     shared: inout ZoomableImageView.ViewState?, adjustOnly: Bool) {
+        if adjustOnly {
+            if let shared, !state.fit { recordOffset(of: pane, state: state, from: shared) }
+            else { pane.resetAdjustment() }
+            return
+        }
+        let base = ZoomableImageView.ViewState(fit: state.fit, zoom: state.zoom / pane.zoomRatio,
+            center: CGPoint(x: state.center.x - pane.centerDelta.x, y: state.center.y - pane.centerDelta.y))
+        shared = state.fit ? nil : base
+        for other in panes where other !== pane {
+            other.imageView.applyViewState(state.fit ? state : other.placed(base), animated: animated)
+        }
+    }
+
+    func resumeSync(from pane: ComparePane) -> ZoomableImageView.ViewState? {
+        let ref = pane.imageView.viewState
+        for other in panes {
+            other.resetAdjustment()
+            if ref.fit || other.imageView.viewState.fit { other.imageView.applyViewState(ref) }
+            else { recordOffset(of: other, state: other.imageView.viewState, from: ref) }
+        }
+        return ref.fit ? nil : ref
+    }
+
+    private func recordOffset(of pane: ComparePane, state: ZoomableImageView.ViewState, from ref: ZoomableImageView.ViewState) {
+        pane.zoomRatio = state.zoom / ref.zoom
+        pane.centerDelta = CGPoint(x: state.center.x - ref.center.x, y: state.center.y - ref.center.y)
+    }
+
     func setPaneCount(_ n: Int) {
         while panes.count > n { panes.removeLast().removeFromSuperview() }
         while panes.count < n {

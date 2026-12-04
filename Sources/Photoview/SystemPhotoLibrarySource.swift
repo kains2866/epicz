@@ -1,6 +1,15 @@
 import AppKit
 import Photos
 
+enum LibraryPhotoPackage {
+    static func contains(_ url: URL) -> Bool {
+        func containsPackage(_ path: URL) -> Bool {
+            path.pathComponents.contains { ($0 as NSString).pathExtension.lowercased() == "photoslibrary" }
+        }
+        return containsPackage(url.standardizedFileURL) || containsPackage(url.resolvingSymlinksInPath())
+    }
+}
+
 enum LibraryPermission { case unknown, allowed, denied, restricted }
 struct LibraryAlbum { let id: String; let title: String }
 enum LibrarySortKey { case libraryOrder, captureDate, name }
@@ -12,6 +21,7 @@ struct LibraryImageItem: Equatable {
     let id: String
     let pixelSize: CGSize
     let modificationDate: Date?
+    var hasAdjustments = false
 }
 enum LibraryImageResult { case image(CGImage, final: Bool), cloud, failure }
 
@@ -19,21 +29,38 @@ protocol LibraryAssets {
     var count: Int { get }
     func item(at index: Int) -> LibraryImageItem
     func index(of id: String) -> Int?
+    func positions(of ids: [String]) -> [Int: String]
+}
+
+extension LibraryAssets {
+    func positions(of ids: [String]) -> [Int: String] {
+        var positions: [Int: String] = [:]
+        for id in ids { if let i = index(of: id) { positions[i] = id } }
+        return positions
+    }
 }
 
 protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
+    func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
-    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
-                 completion: @escaping (LibraryImageResult) -> Void) -> Int32
+    func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                 resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                 completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32
     func cancel(_ request: Int32)
     func observe(_ changed: @escaping () -> Void)
     func stop()
 }
 
 extension SystemLibraryProviding {
+    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                 completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        request(item: item, size: size, version: .current, resize: .fast, network: network,
+                progress: progress) { result, _ in completion(result) }
+    }
+
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -46,7 +73,9 @@ protocol PhotoKitAccess: AnyObject {
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
     func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
     func originalFilename(for asset: PHAsset) -> String?
+    func originalSize(for asset: PHAsset) -> CGSize?
     func image(id: String) -> PHAsset?
+    func images(ids: [String]) -> PHFetchResult<PHAsset>
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32
     func cancel(_ id: Int32)
@@ -108,7 +137,17 @@ private final class SystemPhotos: PhotoKitAccess {
     }
 
     func image(id: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: visibleImages()).firstObject
+        images(ids: [id]).firstObject
+    }
+
+    func images(ids: [String]) -> PHFetchResult<PHAsset> {
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: visibleImages())
+    }
+
+    func originalSize(for asset: PHAsset) -> CGSize? {
+        guard let original = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo }),
+              original.pixelWidth > 0, original.pixelHeight > 0 else { return nil }
+        return CGSize(width: original.pixelWidth, height: original.pixelHeight)
     }
 
     func originalFilename(for asset: PHAsset) -> String? {
@@ -193,7 +232,23 @@ private struct PhotoSnapshot: LibraryAssets {
         let asset = result!.object(at: sortIndex?.fetchIndices[position] ?? position)
         return LibraryImageItem(id: asset.localIdentifier,
                                 pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                                modificationDate: asset.modificationDate)
+                                modificationDate: asset.modificationDate, hasAdjustments: asset.hasAdjustments)
+    }
+
+    func positions(of ids: [String]) -> [Int: String] {
+        guard let result, !ids.isEmpty else { return [:] }
+        var positions: [Int: String] = [:]
+        if let sortIndex {
+            for id in ids { if let i = sortIndex.positions[id] { positions[oriented(i)] = id } }
+        } else {
+            let selected = access.images(ids: ids)
+            for i in 0..<selected.count {
+                let asset = selected.object(at: i)
+                let index = result.index(of: asset)
+                if index != NSNotFound { positions[oriented(index)] = asset.localIdentifier }
+            }
+        }
+        return positions
     }
 
     func index(of id: String) -> Int? {
@@ -214,6 +269,13 @@ private extension LibraryPermission {
         @unknown default: self = .restricted
         }
     }
+}
+
+private func currentAsset(for item: LibraryImageItem, using access: PhotoKitAccess) -> PHAsset? {
+    guard LibraryPermission(access.status) == .allowed, let asset = access.image(id: item.id),
+          asset.localIdentifier == item.id, asset.modificationDate == item.modificationDate,
+          CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize else { return nil }
+    return asset
 }
 
 private final class LibraryChangeObserver: NSObject, PHPhotoLibraryChangeObserver {
@@ -258,6 +320,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     deinit { stop() }
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
+
+    func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
         let deliver: (PHAuthorizationStatus) -> Void = { [weak self, generation] status in
@@ -351,14 +415,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         queue.addOperation(operation)
     }
 
-    func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
-                 completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+    func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                 resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                 completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
         let pending = PendingLibraryImage()
         let operation = pending.operation
         requests[token] = pending
-        let deliver: ([LibraryImageResult]) -> Void = { [weak self, weak operation] results in
+        let deliver: ([LibraryImageResult], CGSize?) -> Void = { [weak self, weak operation] results, originalSize in
             DispatchQueue.main.async {
                 guard let self, let operation else { return }
                 for result in results {
@@ -367,7 +432,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
                     case .image(_, final: false): break
                     case .image(_, final: true), .cloud, .failure: self.requests.removeValue(forKey: token)
                     }
-                    completion(result)
+                    completion(result, originalSize)
                 }
             }
         }
@@ -376,17 +441,14 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             let operation = pending.operation
             let validSize = size == PHImageManagerMaximumSize ||
                 (size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0)
-            guard validSize,
-                  LibraryPermission(access.status) == .allowed, let asset = access.image(id: item.id),
-                  asset.localIdentifier == item.id, asset.modificationDate == item.modificationDate,
-                  CGSize(width: asset.pixelWidth, height: asset.pixelHeight) == item.pixelSize else {
-                deliver([.failure])
+            guard validSize, let asset = currentAsset(for: item, using: access) else {
+                deliver([.failure], nil)
                 return
             }
             let options = PHImageRequestOptions()
-            options.version = .current
+            options.version = version
             options.deliveryMode = .opportunistic
-            options.resizeMode = .fast
+            options.resizeMode = resize
             options.isNetworkAccessAllowed = network
             options.progressHandler = { [weak self, weak operation] value, _, _, _ in
                 DispatchQueue.main.async {
@@ -395,8 +457,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
                 }
             }
             guard !operation.isCancelled else { return }
+            let originalSize = version == .original ? access.originalSize(for: asset) : nil
             let nativeID = access.request(asset, size: size, options: options) { image, info in
-                deliver(Self.renditionResults(image, info: info, network: network))
+                deliver(Self.renditionResults(image, info: info, network: network), originalSize)
             }
             DispatchQueue.main.async {
                 if pending.cancelled {

@@ -173,6 +173,7 @@ enum BatchConvert {
             guard !isCancelled() else { throw CancellationError() }
             try verifySource()
             try verifyDirectory(dir, identity: identity)
+            guard !isCancelled() else { throw CancellationError() }
         }
         let temporary = ".epicz-batch-\(UUID().uuidString)"
         guard mkdirat(directory, temporary, 0o700) == 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -197,32 +198,52 @@ enum BatchConvert {
                 try checkBeforePublish()
                 published = linkat(staging, stagedName, directory, name, 0) == 0
             }
-            if published {
-                try verifyDirectory(dir, identity: identity)
-                return dir.appendingPathComponent(name)
-            }
+            // The file now exists in the pinned directory. The caller verifies its path
+            // before the next input and before returning any URLs to the UI.
+            if published { return dir.appendingPathComponent(name) }
             guard errno == EEXIST else { throw CocoaError(.fileWriteUnknown) }
         }
         throw CocoaError(.fileWriteFileExists)
     }
 
-    /// 逐张转换。isCancelled 每张之间检查一次；progress 收到已处理的张数
-    static func run(_ urls: [URL], settings s: Settings, isCancelled: () -> Bool = { false },
+    /// Pin the confirmed folder across asynchronous Photos downloads.
+    final class OutputDirectory: @unchecked Sendable {
+        fileprivate let descriptor: Int32
+        fileprivate let identity: stat
+
+        init(_ url: URL) throws {
+            let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+            var identity = stat()
+            guard fstat(fd, &identity) == 0 else { close(fd); throw CocoaError(.fileWriteUnknown) }
+            descriptor = fd
+            self.identity = identity
+        }
+
+        func stillResolves(to url: URL) -> Bool {
+            (try? BatchConvert.verifyDirectory(url, identity: identity)) != nil
+        }
+
+        deinit { close(descriptor) }
+    }
+
+    static func run(_ urls: [URL], settings s: Settings, destination: OutputDirectory? = nil, indexOffset: Int = 0,
+                    validateSource: () throws -> Void = {}, isCancelled: () -> Bool = { false },
                     progress: ((Int) -> Void)? = nil) -> Summary {
         var sum = Summary()
-        do { try FileManager.default.createDirectory(at: s.outDir, withIntermediateDirectories: true) } catch {
+        let folder: OutputDirectory
+        do {
+            if let destination { folder = destination } else {
+                try FileManager.default.createDirectory(at: s.outDir, withIntermediateDirectories: true)
+                folder = try OutputDirectory(s.outDir)
+            }
+        } catch {
             sum.failed = urls.count
             sum.failedNames = urls.map(\.lastPathComponent)
             return sum
         }
-        let directory = open(s.outDir.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        defer { if directory >= 0 { close(directory) } }
-        var directoryIdentity = stat()
-        guard directory >= 0, fstat(directory, &directoryIdentity) == 0 else {
-            sum.failed = urls.count
-            sum.failedNames = urls.map(\.lastPathComponent)
-            return sum
-        }
+        defer { withExtendedLifetime(folder) {} }
+        let directory = folder.descriptor, directoryIdentity = folder.identity
         for (i, url) in urls.enumerated() {
             if isCancelled() { sum.cancelled = true; break }
             if sum.outputDirectoryChanged || (try? verifyDirectory(s.outDir, identity: directoryIdentity)) == nil {
@@ -246,7 +267,7 @@ enum BatchConvert {
                 // 加水印时视频和动图跳过：它们加不了水印，也不能悄悄出一份没水印的副本
                 if s.options.watermark != nil || s.options.border != nil, !WatermarkEligibility.isStill(url) { sum.skippedMotion += 1; return }
                 guard work || s.alwaysWrite else { sum.skipped += 1; return }
-                let base = s.outputName?(url, sum.converted + 1) ?? url.deletingPathExtension().lastPathComponent
+                let base = s.outputName?(url, indexOffset + sum.converted + 1) ?? url.deletingPathExtension().lastPathComponent
                 guard (try? input.verify(url)) != nil else {
                     sum.failed += 1
                     sum.failedNames.append(url.lastPathComponent)
@@ -258,7 +279,7 @@ enum BatchConvert {
                     var lutError: Error?
                     guard let img = ImageLoader.decodedFull(url: url, openingSource: { source }),
                           let out = ImageExporter.encode(img, source: url, uti: s.uti, quality: s.quality,
-                                                         options: s.options, batchIndex: sum.converted + 1,
+                                                         options: s.options, batchIndex: indexOffset + sum.converted + 1,
                                                          onLUTError: { lutError = $0 }, cancelled: isCancelled) else {
                         if isCancelled() {
                             sum.cancelled = true
@@ -285,7 +306,7 @@ enum BatchConvert {
                 do {
                     let dest = try publish(data, to: s.outDir, directory: directory, identity: directoryIdentity,
                                            base: base, ext: s.ext, isCancelled: isCancelled,
-                                           verifySource: { try input.verify(url) })
+                                           verifySource: { try input.verify(url); try validateSource() })
                     sum.converted += 1
                     sum.outputs.append(dest)
                     if overLimit { sum.overLimit.append(dest.lastPathComponent) }

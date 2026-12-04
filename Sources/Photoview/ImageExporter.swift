@@ -244,6 +244,42 @@ enum ImageExporter {
         }
     }
 
+    /// Publish an already rendered file without allowing replacement or re-encoding its pixels.
+    static func publishNewCopy(from source: URL, to url: URL, cancelled: () -> Bool = { false }, validate: () throws -> Void) throws {
+        try checkPhotosPackage(url)
+        var identity = stat()
+        guard stat(source.path, &identity) == 0 else { throw posixError(at: source) }
+        try withDestinationDirectory(url) { directory, directoryIdentity in
+            guard try destinationEntry(url, directory: directory, source: identity) == nil else {
+                throw posixError(at: url, code: EEXIST)
+            }
+            let data = try Data(contentsOf: source, options: .mappedIfSafe)
+            try publish(data, tags: [], to: url, directory: directory, directoryIdentity: directoryIdentity,
+                        source: identity, expectedEntry: nil, validateBeforePublishing: validate, cancelled: cancelled)
+        }
+    }
+
+    /// A sandboxed promise may have a grant only for the receiver's exact URL.
+    /// NSFilePromiseReceiver coordinates reads until the delegate reports completion.
+    static func writePromisedCopy(from source: URL, to url: URL, validate: () throws -> Void) throws {
+        try checkPhotosPackage(url)
+        try validate()
+        let input = open(source.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard input >= 0 else { throw posixError(at: source) }
+        defer { close(input) }
+        let output = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        guard output >= 0 else { throw posixError(at: url) }
+        defer { close(output) }
+        do {
+            guard fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA)) == 0, fsync(output) == 0 else { throw posixError(at: url) }
+            try validate()
+        } catch {
+            var written = stat(), entry = stat()
+            if fstat(output, &written) == 0, lstat(url.path, &entry) == 0, sameFile(written, entry) { unlink(url.path) }
+            throw error
+        }
+    }
+
     private static func snapshotFile(_ fd: Int32, to url: URL, directory: Int32) throws {
         let name = url.lastPathComponent
         if fclonefileat(fd, directory, name, 0) == 0 { return }

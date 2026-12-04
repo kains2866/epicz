@@ -1,4 +1,11 @@
 import AppKit
+import Photos
+
+/// A filmstrip menu has its own lifetime and may refer to a different asset than the canvas.
+final class LibraryMenuTarget {
+    let item: LibraryImageItem
+    init(_ item: LibraryImageItem) { self.item = item }
+}
 
 @MainActor
 final class LibraryPhotoClipboard: NSObject {
@@ -8,6 +15,11 @@ final class LibraryPhotoClipboard: NSObject {
     var recognize = TextRecognition.recognizeLines
     private var generation = 0
     private var cancelRequest: (() -> Void)?
+    private var pendingTarget: LibraryMenuTarget?
+
+    func invalidate(_ target: LibraryMenuTarget?) {
+        if let target, target === pendingTarget { cancel() }
+    }
 
     init(canvas: ZoomableImageView) { self.canvas = canvas }
 
@@ -47,46 +59,98 @@ final class LibraryPhotoClipboard: NSObject {
 
     func cancel() {
         generation += 1
+        pendingTarget = nil
         let cancel = cancelRequest
         cancelRequest = nil
         cancel?()
     }
 
-    /// Metadata and OCR can complete after a later Copy (including one in another app).
-    func copyText(whileCurrent: @escaping () -> Bool,
-                  request: (@escaping (String?) -> Void) -> (() -> Void)?) {
+    func trackBatch(_ batch: LibrarySelectionBatch) -> Int {
         cancel()
+        cancelRequest = { [weak batch] in batch?.stop() }
+        return generation
+    }
+
+    func finishBatch(_ token: Int) -> Bool {
+        guard generation == token else { return false }
+        cancelRequest = nil
+        return true
+    }
+
+    /// Metadata and OCR can complete after a later Copy (including one in another app).
+    func copyValue<T>(target: LibraryMenuTarget?, whileCurrent: @escaping () -> Bool,
+                      request: (@escaping (T?) -> Void) -> (() -> Void)?,
+                      write: @escaping (NSPasteboard, T) -> Void) {
+        cancel()
+        pendingTarget = target
         let started = generation, change = pasteboard.changeCount
-        let cancellation = request { [weak self] text in
+        let cancellation = request { [weak self] value in
             guard let self, self.generation == started else { return }
             self.generation += 1
             self.cancelRequest = nil
-            guard whileCurrent(), self.pasteboard.changeCount == change, let text, !text.isEmpty else { return }
-            self.pasteboard.clearContents()
-            self.pasteboard.setString(text, forType: .string)
+            self.pendingTarget = nil
+            guard whileCurrent(), self.pasteboard.changeCount == change, let value else { return }
+            write(self.pasteboard, value)
         }
         if started == generation { cancelRequest = cancellation }
     }
 }
 
 extension SystemPhotoLibraryViewController {
-    func addCopyCommands(to menu: NSMenu, for item: LibraryImageItem) {
-        func add(_ key: String, _ title: String, _ action: Selector) {
+    /// Copy commands for `item`, routed through the library context dispatcher like every other command.
+    /// A filmstrip `target` records the clicked member so the command resolves that member of a
+    /// multi-selection rather than the displayed asset, and an old menu cannot act on a later context.
+    func addCopyCommands(to menu: NSMenu, item: LibraryImageItem, target: LibraryMenuTarget? = nil) {
+        for (key, title, action) in [("menu.copyImage", "复制图片", #selector(copyImage(_:))),
+                                     ("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:))),
+                                     ("menu.copyText", "复制图中全部文字", #selector(copyAllText(_:)))] {
+            guard action != #selector(copyAllText(_:)) || TextRecognition.isAvailable else { continue }
             let command = menu.addItem(withTitle: L10n.t(key, title), action: action, keyEquivalent: "")
             command.target = self
-            command.representedObject = item
+            command.representedObject = LibraryContextTarget(viewer: self, asset: item, action: action, menuTarget: target)
+            command.action = #selector(performLibraryContextCommand(_:))
         }
-        add("menu.copyImage", "复制图片", #selector(copyImage(_:)))
-        add("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:)))
-        if TextRecognition.isAvailable { add("menu.copyText", "复制图中全部文字", #selector(copyAllText(_:))) }
+    }
+
+    private func copyTarget(_ sender: Any?) -> LibraryImageItem? {
+        guard let displayed = copyItem, acceptsContext(sender) else { return nil }
+        return ((sender as? NSMenuItem)?.representedObject as? LibraryContextTarget)?.asset ?? displayed
     }
 
     func canCopy(_ action: Selector?, sender: Any?) -> Bool {
-        guard let item = copyItem else { return false }
-        if let origin = (sender as? NSMenuItem)?.representedObject as? LibraryImageItem, origin != item { return false }
+        guard let item = copyTarget(sender) else { return false }
         if action == #selector(copyFileNames(_:)) { return true }
         if action == #selector(copyAllText(_:)), !TextRecognition.isAvailable { return false }
-        return clipboard.image != nil
+        return item != displayedAsset || clipboard.image != nil
+    }
+
+    /// An explicit single-item command may need pixels from a selected thumbnail other than the canvas.
+    private func copyPixels(for item: LibraryImageItem, completion: @escaping (CGImage?) -> Void) -> (() -> Void)? {
+        if item == displayedAsset { completion(clipboard.image); return nil }
+        let token = source.request(item: item, size: PHImageManagerMaximumSize, network: true, progress: { _ in }) { result in
+            switch result {
+            case .image(let image, final: true): completion(image)
+            case .image(_, final: false): break
+            case .cloud, .failure: completion(nil)
+            }
+        }
+        return { [source] in source.cancel(token) }
+    }
+
+    private func copyValue<T>(for item: LibraryImageItem, sender: Any?,
+                              request: (@escaping (T?) -> Void) -> (() -> Void)?,
+                              write: @escaping (NSPasteboard, T) -> Void) {
+        let target = ((sender as? NSMenuItem)?.representedObject as? LibraryContextTarget)?.menuTarget
+        clipboard.copyValue(target: target, whileCurrent: { [weak self] in
+            guard let self, self.copyTarget(sender) == item else { return false }
+            return item == self.displayedAsset || self.source.isCurrent(item)
+        }, request: request, write: write)
+    }
+
+    private static func writeText(_ board: NSPasteboard, _ text: String) {
+        guard !text.isEmpty else { return }
+        board.clearContents()
+        board.setString(text, forType: .string)
     }
 
     @objc func copy(_ sender: Any?) {
@@ -98,28 +162,35 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func copyImage(_ sender: Any?) {
-        guard canCopy(#selector(copyImage(_:)), sender: sender), let image = clipboard.image else { return }
-        clipboard.cancel()
-        clipboard.pasteboard.clearContents()
-        clipboard.pasteboard.writeObjects([NSImage(cgImage: image, size: .zero)])
+        guard canCopy(#selector(copyImage(_:)), sender: sender), let item = copyTarget(sender) else { return }
+        copyValue(for: item, sender: sender) { finish in
+            copyPixels(for: item, completion: finish)
+        } write: { board, image in
+            board.clearContents()
+            board.writeObjects([NSImage(cgImage: image, size: .zero)])
+        }
     }
 
     @objc func copyFileNames(_ sender: Any?) {
-        guard canCopy(#selector(copyFileNames(_:)), sender: sender), let item = copyItem else { return }
-        clipboard.copyText(whileCurrent: { [weak self] in self?.copyItem == item }) { finish in
+        guard let item = copyTarget(sender) else { return }
+        if (sender as? NSMenuItem)?.representedObject == nil, beginBatch(.names, sender: sender) { return }
+        copyValue(for: item, sender: sender, request: { finish in
             details.details(item: item) { finish($0?.filename) }
-        }
+        }, write: Self.writeText)
     }
 
     @objc func copyAllText(_ sender: Any?) {
-        guard canCopy(#selector(copyAllText(_:)), sender: sender), let item = copyItem, let image = clipboard.image else { return }
-        clipboard.copyText(whileCurrent: { [weak self] in self?.copyItem == item }) { finish in
-            if let transcript = clipboard.liveText?.transcript {
+        guard canCopy(#selector(copyAllText(_:)), sender: sender), let item = copyTarget(sender) else { return }
+        copyValue(for: item, sender: sender, request: { finish in
+            if item == displayedAsset, let transcript = clipboard.liveText?.transcript, clipboard.image != nil {
                 finish(TextRecognition.lines(of: transcript).joined(separator: "\n"))
-            } else {
-                clipboard.recognize(image) { finish($0.joined(separator: "\n")) }
+                return nil
             }
-            return nil
-        }
+            let recognize = clipboard.recognize
+            return copyPixels(for: item) { image in
+                guard let image else { finish(nil); return }
+                recognize(image) { finish($0.joined(separator: "\n")) }
+            }
+        }, write: Self.writeText)
     }
 }

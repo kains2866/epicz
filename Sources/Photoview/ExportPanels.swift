@@ -481,14 +481,14 @@ final class BatchAccessory: NSObject {
     /// 为 true 表示默认位置因为原来的盘是存储卡或只读的而改了
     private(set) var redirected: Bool
     private(set) var userChose = false
-    private let source: URL
+    private let source: URL?
     private var appliedPresetFormatIndex: Int?
     /// 装着这个附件的对话框（水印那一行高度变了要让它重新排）
     weak var alert: NSAlert?
 
     private var folderPrefix: String { mode == .convert ? "Converted" : "Exported" }
 
-    init(source: URL, formatIndex: Int, quality: Double, mode: Mode = .convert,
+    init(source: URL?, formatIndex: Int, quality: Double, mode: Mode = .convert, directory: URL? = nil,
          presetStore: EpiczExportPresetStore = .shared,
          lutStore: @escaping EpiczExportPresetUI.LUTStoreProvider = { try EpiczLUTStore.applicationSupport() }) {
         let quality = EpiczExportPresetUI.initialQuality(quality)
@@ -514,9 +514,15 @@ final class BatchAccessory: NSObject {
             EpiczExportPreset.Format(rawValue: $0.uti)
         })
         let prefix = mode == .convert ? "Converted" : "Exported"
-        let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(formatIndex, 2))].ext, prefix: prefix)
-        outDir = d.url
-        redirected = d.redirected
+        if let source {
+            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(formatIndex, 2))].ext, prefix: prefix)
+            outDir = d.url
+            redirected = d.redirected
+        } else {
+            outDir = directory ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
+            userChose = directory != nil
+            redirected = false
+        }
         view = NSView()
         super.init()
         slider.target = self; slider.action = #selector(sliderMoved(_:))
@@ -558,7 +564,7 @@ final class BatchAccessory: NSObject {
         noteLabel.heightAnchor.constraint(equalToConstant: 44).isActive = true
         refresh()
         // 左边控件，右边预览（和控件那一列一样高）
-        let outer = NSStackView(views: [stack, preview])
+        let outer = NSStackView(views: source == nil ? [stack] : [stack, preview])
         outer.orientation = .horizontal
         outer.alignment = .top
         outer.spacing = 24
@@ -575,7 +581,8 @@ final class BatchAccessory: NSObject {
             self.formatMoved(self.popup)
         }
         presetControls.onValidationChange = { [weak self] blocksConfirmation in
-            self?.alert?.buttons.first?.isEnabled = !blocksConfirmation
+            guard let self else { return }
+            self.alert?.buttons.first?.isEnabled = !blocksConfirmation && (self.source != nil || self.userChose)
         }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
         preview.encodingProvider = { [weak self] in
@@ -587,7 +594,7 @@ final class BatchAccessory: NSObject {
             self?.presetControls.interruptValidationForEdit()
             self?.refresh()
         }
-        preview.setSource(url: source)
+        if let source { preview.setSource(url: source) }
         // 「本次文字」那一行出现或消失：附件和对话框的大小跟着变
         options.onLayout = { [weak self] in
             guard let self, let stack = self.view as? NSStackView else { return }
@@ -618,7 +625,7 @@ final class BatchAccessory: NSObject {
         presetControls.validateInheritedLUT(lut)
     }
 
-    fileprivate func focusPresetMenu() {
+    func focusPresetMenu() {
         presetControls.focusPresetMenu()
     }
 
@@ -626,7 +633,10 @@ final class BatchAccessory: NSObject {
         pathLabel.stringValue = (outDir.path as NSString).abbreviatingWithTildeInPath
         pathLabel.toolTip = outDir.path
         let ext = BatchConvert.formats[max(0, min(popup.indexOfSelectedItem, 2))].ext
-        if mode == .convert {
+        if source == nil {
+            alert?.buttons.first?.isEnabled = userChose && presetControls.confirmationError == nil
+            noteLabel.stringValue = L10n.t("photoLibrary.batch.collision", "同名文件将自动编号。")
+        } else if mode == .convert {
             var note = redirected && !userChose
                 ? L10n.t("bc.cardNote", "原照片在存储卡或只读的盘上，默认存到「图片」文件夹，不往那个盘里写。")
                 : L10n.f("bc.defaultNote", "默认放在原照片旁边的 Converted-%@ 文件夹，同名文件不会被覆盖。", ext)
@@ -675,7 +685,7 @@ final class BatchAccessory: NSObject {
         let png = selectedIndex == 1
         slider.isEnabled = !png
         options.isPNG = png
-        if !userChose {
+        if !userChose, let source {
             let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(selectedIndex, 2))].ext, prefix: folderPrefix)
             outDir = d.url
             redirected = d.redirected
@@ -711,8 +721,8 @@ enum BatchExportUI {
     /// 测试用：跳过完成后的结果弹窗，避免阻塞自动测试
     static var debugSkipDoneAlert = false
 
-    static func buildAlert(source: URL, count: Int, picked: Bool, mode: BatchAccessory.Mode = .convert,
-                           initialLUT: EpiczExportPreset.LUT? = nil) -> (NSAlert, BatchAccessory) {
+    static func buildAlert(source: URL?, count: Int, picked: Bool, mode: BatchAccessory.Mode = .convert,
+                           directory: URL? = nil, initialLUT: EpiczExportPreset.LUT? = nil) -> (NSAlert, BatchAccessory) {
         let alert = NSAlert()
         let d = UserDefaults.standard
         let fmtKey = mode == .convert ? "batch.format" : "export.format"
@@ -730,7 +740,7 @@ enum BatchExportUI {
             alert.informativeText = L10n.f("exp.batch.resizeInfo", "填长边的像素数，批量导出选中的 %d 张照片，原图不变。", count)
         }
         let acc = BatchAccessory(source: source, formatIndex: d.integer(forKey: fmtKey),
-                                 quality: d.object(forKey: qualKey) as? Double ?? 85, mode: mode)
+                                 quality: d.object(forKey: qualKey) as? Double ?? 85, mode: mode, directory: directory)
         alert.accessoryView = acc.view
         acc.alert = alert
         if mode == .resize { acc.options.focusLongEdge() }
