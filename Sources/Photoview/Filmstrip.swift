@@ -14,6 +14,7 @@ final class FilmstripView: NSScrollView {
     private var lastScrollTime: CFTimeInterval = 0
     private var scrollSettleWork: DispatchWorkItem?
     private var programmaticScroll = false
+    private var centering: FilmstripCenterAnimation?
 
     /// 缩略图大小（点），设置里可选；格子是正方形，缩略图栏高度 = 格子 + 上下各 6
     static let thumbSizes: [CGFloat] = [48, 64, 96, 128]
@@ -73,7 +74,7 @@ final class FilmstripView: NSScrollView {
     private func noteScrollBoundsChanged() {
         let now = CFAbsoluteTimeGetCurrent()
         let x = contentView.bounds.origin.x
-        if programmaticScroll {
+        if programmaticScroll || centering?.isAnimating == true {
             lastScrollX = x
             lastScrollTime = now
             return
@@ -113,11 +114,14 @@ final class FilmstripView: NSScrollView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func scrollTo(index: Int) {
-        // 空文件夹时没有任何格子，滚到 (0,0) 会抛异常崩溃
+        // Selection/display may ask to scroll synchronously inside the mouse handler, or
+        // again when a snapshot arrives. Let the accepted click finish centering its item.
+        if collectionView.plainClickIndex == index { return }
+        if let centering, centering.isAnimating, centering.index == index,
+           centerOffset(for: index) == centering.end { return }
+        cancelCentering()
         guard index >= 0, index < collectionView.numberOfItems(inSection: 0) else { return }
-        scrollSettleWork?.cancel()
-        scrollSettleWork = nil
-        isFastScrolling = false
+        resetScrollVelocity()
         programmaticScroll = true
         defer {
             programmaticScroll = false
@@ -128,9 +132,50 @@ final class FilmstripView: NSScrollView {
                                      scrollPosition: .centeredHorizontally)
     }
 
+    fileprivate func cancelCentering() {
+        centering?.stop()
+        centering = nil
+    }
+
+    private func centerOffset(for index: Int) -> CGFloat? {
+        guard index >= 0, index < collectionView.numberOfItems(inSection: 0),
+              let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
+        return min(max(frame.midX - contentView.bounds.width / 2, 0), debugMaxScrollX)
+    }
+
+    fileprivate func centerClickedItem(_ index: Int) {
+        guard let end = centerOffset(for: index) else { return }
+        let start = contentView.bounds.minX
+        guard abs(end - start) > 0.5 else { return }
+        resetScrollVelocity()
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            scrollClip(to: end)
+        } else {
+            let animation = FilmstripCenterAnimation(index: index, start: start, end: end) { [weak self] x in
+                self?.scrollClip(to: x)
+            }
+            centering = animation
+            animation.start()
+        }
+    }
+
+    private func scrollClip(to x: CGFloat) {
+        programmaticScroll = true
+        contentView.scroll(to: NSPoint(x: x, y: contentView.bounds.minY))
+        reflectScrolledClipView(contentView)
+        programmaticScroll = false
+    }
+
+    private func resetScrollVelocity() {
+        scrollSettleWork?.cancel()
+        scrollSettleWork = nil
+        isFastScrolling = false
+    }
+
     /// 悬停在底部缩略图栏上滚动：一律只自由横向滚动缩略图条，不切换上方大图，点到某张时再切。
     /// 触控板左右滑走系统原生（带惯性与回弹）；上下滑与普通鼠标上下/左右滚轮换算为横向滚动，一甩就能滚到末尾跳过大量照片
     override func scrollWheel(with event: NSEvent) {
+        cancelCentering()
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
         let precise = event.hasPreciseScrollingDeltas
@@ -167,6 +212,30 @@ final class FilmstripView: NSScrollView {
         case 4: onWheelNavigate?(1)
         default: super.otherMouseDown(with: event)
         }
+    }
+}
+
+/// Drive the actual clip bounds so hit testing, thumbnail reuse and the scrollbar track each frame.
+private final class FilmstripCenterAnimation: NSAnimation {
+    let index: Int
+    let end: CGFloat
+    private let startX: CGFloat
+    private let update: (CGFloat) -> Void
+
+    init(index: Int, start: CGFloat, end: CGFloat, update: @escaping (CGFloat) -> Void) {
+        self.index = index
+        self.startX = start
+        self.end = end
+        self.update = update
+        super.init(duration: 0.24, animationCurve: .easeInOut)
+        animationBlockingMode = .nonblocking
+        frameRate = 60
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var currentProgress: NSAnimation.Progress {
+        didSet { update(startX + (end - startX) * CGFloat(currentValue)) }
     }
 }
 
@@ -218,22 +287,35 @@ final class FilmstripCollectionView: NSCollectionView {
     /// 按在已经多选的照片上：松手时没拖动才改成只选这一张，拖动就带走整组
     private var deferredClick = false
     private let dragSource = FileDragSource()
+    fileprivate private(set) var plainClickIndex: Int?
+
+    private func click(_ index: Int, modifiers: NSEvent.ModifierFlags) {
+        let strip = enclosingScrollView as? FilmstripView
+        plainClickIndex = modifiers.isEmpty ? index : nil
+        defer { plainClickIndex = nil }
+        onClick?(index, modifiers)
+        if plainClickIndex != nil, selectionIndexPaths.contains(IndexPath(item: index, section: 0)) {
+            strip?.centerClickedItem(index)
+        }
+    }
 
     override func mouseDown(with event: NSEvent) {
         cancelPendingClick()
+        (enclosingScrollView as? FilmstripView)?.cancelCentering()
         // 空白处不框选，只把多选收回来
         guard let ip = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { onBlankClick?(); return }
         let mods = event.modifierFlags.intersection([.shift, .command, .control])
         downEvent = event
         downIndex = ip.item
         deferredClick = mods.isEmpty && selectionIndexPaths.count > 1 && selectionIndexPaths.contains(ip)
-        if !deferredClick { onClick?(ip.item, mods) }
+        if !deferredClick { click(ip.item, modifiers: mods) }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let down = downEvent, let i = downIndex else { return }
         let a = down.locationInWindow, b = event.locationInWindow
         guard hypot(b.x - a.x, b.y - a.y) > 4 else { return }
+        (enclosingScrollView as? FilmstripView)?.cancelCentering()
         // A drag drops the deferred collapse but keeps the pressed item for the handoff.
         deferredClick = false
         if let prepareDrag {
@@ -266,7 +348,7 @@ final class FilmstripCollectionView: NSCollectionView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if deferredClick, let i = downIndex { onClick?(i, []) }
+        if deferredClick, let i = downIndex { click(i, modifiers: []) }
         cancelPendingClick()
     }
 }
@@ -462,6 +544,7 @@ final class FilmstripScrollBar: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let sv = scrollView, var m = metrics else { return }
+        (sv as? FilmstripView)?.cancelCentering()
         let p = convert(event.locationInWindow, from: nil)
         // 点在空处：滑块中心移到点的位置，接着可以拖
         if !m.knob.insetBy(dx: 0, dy: -3).contains(p), m.travel > 0 {
