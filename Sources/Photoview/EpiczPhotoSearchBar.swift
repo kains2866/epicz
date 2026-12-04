@@ -129,6 +129,10 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         ])
         Theme.paint(self, background: .clear, border: .clear)
         layer?.borderWidth = 0
+        statusLabel.appearance = NSAppearance(named: .darkAqua)
+        statusLabel.wantsLayer = true
+        statusLabel.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
+        statusLabel.layer?.cornerRadius = 4
         controlsRowInsets.forEach { $0.constant = 0 }
         controlsTop.constant = 0
         compactBottom.constant = 0
@@ -473,7 +477,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         if case .failed = status {
             statusLabel.textColor = .systemRed
         } else {
-            statusLabel.textColor = .secondaryLabelColor
+            statusLabel.textColor = onLibraryExit == nil ? .secondaryLabelColor : .white
         }
 
         let isSearching = status.isSearching

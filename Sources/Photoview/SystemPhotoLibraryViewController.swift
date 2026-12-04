@@ -69,7 +69,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var lutPreviewFailure: (itemID: String, reason: String)?
     let inspect = ViewerInspectState()
     let strip = FilmstripView()
-    let titleBar = LibraryTitleBar()
+    let titleBar = LibraryChromeOverlay()
     lazy var titleBarWidth = titleBar.widthAnchor.constraint(equalToConstant: 850)
     let albums = NSPopUpButton()
     let filenameHUD = ViewerFilenameHUD()
@@ -90,7 +90,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         return cell.cellSize.width
     }
     private lazy var preview = LibraryPairPreview(source: source)
-    private lazy var video = LibraryVideoPlayback(source: source, canvas: canvas)
+    private lazy var video = LibraryVideoPlayback(source: source, canvas: canvas, titleBar: titleBar)
     private let message = NSTextField(wrappingLabelWithString: "")
     private let button = NSButton()
     private let notice = NSStackView()
@@ -141,8 +141,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var albumID: String?
     var toolbarVisible = true { didSet { updateBrowseBar() } }
     private(set) var stripVisible = true { didSet { updateBrowseBar() } }
-    private(set) var toolbarBottom: NSLayoutConstraint!
-    private(set) var canvasTop: NSLayoutConstraint!
+    let overlayArea = NSLayoutGuide()
+    lazy var overlaysBelowToolbar = overlayArea.topAnchor.constraint(greaterThanOrEqualTo: titleBar.bottomAnchor)
     var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)? { didSet { updateBrowseBar() } }
     var restoresPeekItem = true
     var peekKey: (code: UInt16, time: TimeInterval)?
@@ -271,8 +271,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         nameSortProgress.setAccessibilityLabel(SortKey.name.title + " · " + L10n.t("photoLibrary.loading", "正在载入…"))
         tools.auxiliary.insertArrangedSubview(nameSortProgress, at: 0)
         position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        position.textColor = .secondaryLabelColor
+        position.textColor = .white
         position.alignment = .center
+        let countAndFilterHUD = NSView()
+        countAndFilterHUD.identifier = NSUserInterfaceItemIdentifier("photoLibrary.positionHUD")
+        countAndFilterHUD.wantsLayer = true
+        countAndFilterHUD.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
+        countAndFilterHUD.layer?.cornerRadius = 8
         canvas.wantsLayer = true
         canvas.layer?.backgroundColor = NSColor.black.cgColor
         message.textColor = .white
@@ -297,7 +302,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             toggleVideoPlayback(video.bar)
         }
         video.bar.focusFallback = canvas
-        for child in [albums, filenameHUD, position, tools] as [NSView] {
+        for child in [countAndFilterHUD, albums, filenameHUD, position, tools] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleBar.addSubview(child)
         }
@@ -306,8 +311,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             browser.addSubview(child)
         }
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
-        toolbarBottom = canvas.topAnchor.constraint(equalTo: titleBar.bottomAnchor)
-        canvasTop = canvas.topAnchor.constraint(equalTo: view.topAnchor)
+        browser.addLayoutGuide(overlayArea)
+        let preferredTop = overlayArea.topAnchor.constraint(equalTo: canvas.topAnchor)
+        preferredTop.priority = .defaultLow
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
         filenameWidth.priority = .defaultHigh + 1
         let histogramBottom = inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14)
@@ -323,9 +329,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             filenameHUD.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
             filenameWidth,
-            position.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor),
+            // The monospaced digits draw half a point lower than the Info symbol within equal-height centers.
+            position.centerYAnchor.constraint(equalTo: tools.info.centerYAnchor, constant: -0.5),
+            countAndFilterHUD.leadingAnchor.constraint(equalTo: position.leadingAnchor, constant: -4),
+            countAndFilterHUD.trailingAnchor.constraint(equalTo: tools.auxiliary.trailingAnchor, constant: 2),
+            countAndFilterHUD.topAnchor.constraint(equalTo: tools.corner.topAnchor),
+            countAndFilterHUD.bottomAnchor.constraint(equalTo: tools.corner.bottomAnchor),
             position.trailingAnchor.constraint(equalTo: tools.leadingAnchor, constant: -8),
-            toolbarBottom,
+            canvas.topAnchor.constraint(equalTo: view.topAnchor),
+            preferredTop, overlaysBelowToolbar,
+            overlayArea.topAnchor.constraint(greaterThanOrEqualTo: browser.safeAreaLayoutGuide.topAnchor),
+            overlayArea.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+            overlayArea.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+            overlayArea.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
@@ -1654,6 +1670,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         reviewAboveTransport = review.bottomAnchor.constraint(lessThanOrEqualTo: video.bar.topAnchor, constant: -6)
         reviewAboveTransport?.isActive = !video.bar.isHidden
         NSLayoutConstraint.activate([
+            review.topAnchor.constraint(greaterThanOrEqualTo: overlayArea.topAnchor, constant: 6),
             review.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             bottom,
             review.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 8),
@@ -2377,7 +2394,7 @@ extension SystemPhotoLibraryViewController {
         detailsAboveBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
         updateBrowseBar()
         NSLayoutConstraint.activate([
-            panel.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 8),
+            panel.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 8),
             panel.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -8),
             panel.bottomAnchor.constraint(lessThanOrEqualTo: canvas.bottomAnchor, constant: -8),
         ])

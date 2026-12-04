@@ -1,9 +1,17 @@
 import AppKit
 
-/// Unoccupied space in the full-size content view acts as the window title bar.
-final class LibraryTitleBar: NSView {
-    override var mouseDownCanMoveWindow: Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+/// Only native input controls intercept gestures above the photo. The canvas
+/// handles fit-mode window dragging and zoomed panning just as in folder views.
+class LibraryChromeOverlay: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        var candidate = hit
+        while let view = candidate, view !== self {
+            if view is NSButton || view is NSSearchField || view is NSSegmentedControl || view is NSTextView { return hit }
+            candidate = view.superview
+        }
+        return nil
+    }
 }
 
 @MainActor
@@ -23,6 +31,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         super.init(frame: .zero)
         alignment = .centerY
         spacing = 6
+        auxiliary.appearance = NSAppearance(named: .darkAqua)
         auxiliary.spacing = 2
         addArrangedSubview(auxiliary)
         addArrangedSubview(corner)
@@ -42,7 +51,7 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         button.identifier = NSUserInterfaceItemIdentifier(key)
         button.isBordered = false
         button.symbolConfiguration = .init(pointSize: 15, weight: .medium)
-        button.contentTintColor = .labelColor
+        button.contentTintColor = .white
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 30),
             button.heightAnchor.constraint(equalToConstant: 24),

@@ -50,7 +50,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         guard let preferences = UserDefaults(suiteName: suite) else { return }
         defer { preferences.removePersistentDomain(forName: suite) }
         let source = SearchFakeLibrary()
-        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
         let window = SearchToolbarTestWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 600),
                                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
@@ -81,8 +82,22 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(abs(gap - 12) <= 2 && abs(lights.midY - album.midY) <= 2,
                   "the album is aligned beside the actual traffic lights in this writing direction (gap=\(gap), album=\(album), lights=\(lights))")
             let dragPoint = NSPoint(x: root.bounds.midX, y: lights.midY)
-            check(root.superview?.hitTest(dragPoint) is LibraryTitleBar, "unused title bar space receives native window drags")
+            viewer.canvas.fit()
+            let origin = window.frame.origin
+            if let hit = root.superview?.hitTest(dragPoint), hit === viewer.canvas {
+                SystemPhotoLibraryPreviewSelfTest.drag(hit, from: dragPoint, in: window)
+            }
+            check(window.frame.minX == origin.x + 12 && viewer.canvas.viewState.fit,
+                  "a drag through unused title space moves the fitted window while keeping the image fitted")
+            window.setFrameOrigin(origin)
+            viewer.zoomIn(nil)
         }
+        check(rect(viewer.canvas).maxY == rect(root).maxY, "the photo extends to the window top with visible tools")
+        let icon = viewer.tools.info.convert(viewer.tools.info.bounds, to: root)
+        let count = viewer.position.convert(viewer.position.bounds, to: root)
+        check(abs((root.bounds.maxY - icon.midY) - 23) < 0.1 && abs((count.midY - icon.midY) - 0.5) < 0.1,
+              "number and Info preserve their optical alignment (count \(count), Info \(icon))")
+        viewer.toggleInfoPanel(nil)
         viewer.showLibraryPhotoSearch(nil)
 
         func descendants(_ view: NSView) -> [NSView] {
@@ -109,6 +124,14 @@ enum SystemPhotoLibrarySearchSelfTest {
                 check(false, "\(context) has one mode control, a status and both actions")
                 return (.zero, 0)
             }
+            for item in [field, mode[0], button, exit] as [NSView] {
+                let frame = rect(item)
+                let hit = root.superview?.hitTest(NSPoint(x: frame.midX, y: frame.midY))
+                check(hit === item || hit?.isDescendant(of: item) == true, "\(context) delivers clicks to each search control")
+            }
+            let statusFrame = rect(status)
+            check(root.superview?.hitTest(NSPoint(x: statusFrame.midX, y: statusFrame.midY)) === viewer.canvas,
+                  "\(context) delivers canvas gestures through the search status")
             let row = ([field, mode[0], status, button, exit] as [NSView]).map(rect)
             let ordered = zip(row, row.dropFirst()).allSatisfy { leading, trailing in
                 root.userInterfaceLayoutDirection == .rightToLeft ? trailing.maxX <= leading.minX : leading.maxX <= trailing.minX
@@ -152,6 +175,11 @@ enum SystemPhotoLibrarySearchSelfTest {
                                                      "1", "2,000", "20,000", "1,234")
                 bar.updateStatus(.searching(processed: 1_234, total: 2_000, matches: 999))
                 root.layoutSubtreeIfNeeded()
+                check(rect(viewer.canvas).maxY == rect(root).maxY, "\(context) keeps search floating over the full-height photo")
+                if let panel = descendants(root).compactMap({ $0 as? InfoPanelView }).first {
+                    check(!panel.isHidden && rect(panel).maxY <= min(rect(viewer.tools).minY, rect(bar).minY) - 6,
+                          "\(context) leaves room for search and tools above Info")
+                } else { check(false, "missing Info panel") }
                 let stop = checkRow("photoSearch.stop", context: context)
                 let isInline = abs(rect(bar).midY - rect(viewer.albums).midY) < 2
                 if wasInline != isInline || hadModeMenu != segmented.isHidden {
@@ -172,8 +200,8 @@ enum SystemPhotoLibrarySearchSelfTest {
                               "the field and status absorb the width change while modes and actions retain their full size")
                     }
                 } else if width == 640 {
-                    check(rect(bar).maxY < rect(viewer.albums).minY && rect(viewer.canvas).maxY <= rect(bar).minY,
-                          "\(context) wraps the whole search group above the canvas")
+                    check(rect(bar).maxY < rect(viewer.albums).minY && rect(viewer.canvas).contains(rect(bar)),
+                          "\(context) wraps the search group over the photo below the album")
                     if let popup = descendants(bar).compactMap({ $0 as? NSPopUpButton }).first,
                        !popup.isHiddenOrHasHiddenAncestor {
                         let modes = Array(popup.itemArray.dropFirst())
@@ -252,8 +280,13 @@ enum SystemPhotoLibrarySearchSelfTest {
               "restoring the filename restores its padding and wraps search at the same width")
         window.setContentSize(NSSize(width: 1500, height: 600))
         root.layoutSubtreeIfNeeded()
+        viewer.toggleToolbar(nil)
+        check(!bar.isHiddenOrHasHiddenAncestor && rect(viewer.canvas).maxY == rect(root).maxY,
+              "search floats over the image when the toolbar is hidden")
+        viewer.toggleToolbar(nil)
         let originalViewport = viewer.canvas.viewState
         if viewer.beginPeek() {
+            check(rect(viewer.canvas) == rect(root), "peek fills the entire window")
             check(bar.isHiddenOrHasHiddenAncestor && viewer.searchIsMounted, "preview hides the mounted search group")
             viewer.endPeek()
             let restored = viewer.canvas.viewState
@@ -263,8 +296,9 @@ enum SystemPhotoLibrarySearchSelfTest {
         } else { check(false, "could not enter preview with the search toolbar mounted") }
         viewer.searchController.close()
         root.layoutSubtreeIfNeeded()
-        check(!viewer.searchIsMounted && bar.superview == nil && rect(viewer.canvas).maxY < rect(viewer.albums).minY,
-              "closing search removes its controls and restores the original toolbar boundary")
+        check(!viewer.searchIsMounted && bar.superview == nil && rect(viewer.canvas).maxY == rect(root).maxY,
+              "closing search leaves the canvas at the window top")
+        viewer.toggleInfoPanel(nil)
         if let screenshotDirectory, let frameView = window.contentView?.superview {
             for (width, appearance) in [(960, NSAppearance.Name.darkAqua), (640, .aqua)] {
                 window.appearance = NSAppearance(named: appearance)
