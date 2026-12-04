@@ -1646,3 +1646,15 @@ Return  重新命名目前圖片
 "membership.stale" = "照片選取範圍或相簿已變更，請再試一次。";
 "membership.unchanged" = "所選照片的相簿歸屬無須變更。";
 "membership.error" = "無法更新相簿。";
+"photoLibrary.delete.menu" = "從照片圖庫刪除…";
+"photoLibrary.delete.confirm" = "要從照片圖庫刪除嗎？";
+"photoLibrary.delete.one" = "目前照片（1 張）";
+"photoLibrary.delete.many" = "已選照片（%lld 張）";
+"photoLibrary.delete.effect" = "這些照片將從所有相簿中刪除。若已啟用 iCloud 照片，這項更動也會同步到你的其他裝置。「照片」可能會要求你再次確認。";
+"photoLibrary.delete.button" = "從圖庫刪除";
+"photoLibrary.delete.recovery" = "若要復原已刪除的照片，請開啟「照片」並選擇「最近刪除」。";
+"photoLibrary.delete.error" = "無法從照片圖庫刪除";
+"photoLibrary.delete.permission" = "請在「系統設定」中允許取用照片圖庫，然後再試一次。";
+"photoLibrary.delete.changed" = "選取範圍已更動，或有照片已無法取用。請檢查選取範圍後再試一次。";
+"photoLibrary.delete.unsupported" = "「照片」無法刪除其中至少一張照片。請檢查選取範圍後再試一次。";
+"photoLibrary.delete.failed" = "「照片」無法完成刪除。請再試一次，或在「照片」中檢查所選照片。";

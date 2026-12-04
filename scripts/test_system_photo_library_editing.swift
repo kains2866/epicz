@@ -1,6 +1,5 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Editing}.swift scripts/test_system_photo_library_editing.swift -o /tmp/epicz-edit-test && /tmp/epicz-edit-test
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n}.swift Sources/Photoview/SystemPhotoLibrary{Source,Membership,Editing}.swift scripts/test_system_photo_library_editing.swift -o /tmp/epicz-edit-test && /tmp/epicz-edit-test
+// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Editing,Deletion}.swift scripts/test_system_photo_library_editing.swift -o /tmp/epicz-edit-test && /tmp/epicz-edit-test
 import AppKit
 @preconcurrency import Photos
 import ImageIO

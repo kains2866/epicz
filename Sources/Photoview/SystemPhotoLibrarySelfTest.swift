@@ -464,6 +464,7 @@ final class FakeLibrary: SystemLibraryProviding {
     }
 
     var permission = LibraryPermission.allowed
+    var deletionProvider: LibraryDeletionProviding?
     var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }

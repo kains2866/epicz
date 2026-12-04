@@ -73,6 +73,7 @@ protocol SystemLibraryProviding: AnyObject {
     var libraryIdentifier: String { get }
     /// True when this runtime exposes the native per-asset rating (macOS 27).
     var supportsNativeRatings: Bool { get }
+    var deletionProvider: LibraryDeletionProviding? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -116,6 +117,7 @@ extension SystemLibraryProviding {
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
     var canEditAlbumMembership: Bool { false }
+    var deletionProvider: LibraryDeletionProviding? { nil }
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -195,6 +197,13 @@ enum LibraryPhotoFilename {
     }
 }
 
+func visibleLibraryImageOptions() -> PHFetchOptions {
+    let options = PHFetchOptions()
+    options.includeHiddenAssets = false
+    options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
+    return options
+}
+
 private final class SystemPhotos: PhotoKitAccess {
     private let manager = PHCachingImageManager()
 
@@ -209,15 +218,8 @@ private final class SystemPhotos: PhotoKitAccess {
         return PHCollection.fetchTopLevelUserCollections(with: nil)
     }
 
-    private func visibleImages() -> PHFetchOptions {
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = false
-        options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
-        return options
-    }
-
     func images(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> {
-        let options = visibleImages()
+        let options = visibleLibraryImageOptions()
         if !sortDescriptors.isEmpty {
             options.sortDescriptors = sortDescriptors
         } else if album == nil {
@@ -232,7 +234,7 @@ private final class SystemPhotos: PhotoKitAccess {
     }
 
     func images(ids: [String]) -> PHFetchResult<PHAsset> {
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: visibleImages())
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: visibleLibraryImageOptions())
     }
 
     func originalSize(for asset: PHAsset) -> CGSize? {
@@ -411,10 +413,18 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
     private var observer: LibraryChangeObserver?
     private var changed: (() -> Void)?
 
-    convenience init() { self.init(access: SystemPhotos(), membershipProvider: .shared) }
-    init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil) {
+    let deletionProvider: LibraryDeletionProviding?
+
+    convenience init() {
+        self.init(access: SystemPhotos(), membershipProvider: .shared,
+                  deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()))
+    }
+
+    init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil,
+         deletionProvider: LibraryDeletionProviding? = nil) {
         self.access = access
         self.membershipProvider = membershipProvider
+        self.deletionProvider = deletionProvider
     }
     deinit { stop() }
 

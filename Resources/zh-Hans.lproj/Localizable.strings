@@ -1658,3 +1658,15 @@ Esc  先关掉右上角的照片信息
 "membership.stale" = "照片选区或相簿已更改，请重试。";
 "membership.unchanged" = "所选照片无需更改其相簿归属。";
 "membership.error" = "无法更改相簿成员。";
+"photoLibrary.delete.menu" = "从照片图库删除…";
+"photoLibrary.delete.confirm" = "要从照片图库删除吗？";
+"photoLibrary.delete.one" = "当前照片（1 张）";
+"photoLibrary.delete.many" = "已选照片（%lld 张）";
+"photoLibrary.delete.effect" = "这些照片将从所有相簿中删除。如果启用了 iCloud 照片，此更改也会同步到你的其他设备。「照片」可能会要求你再次确认。";
+"photoLibrary.delete.button" = "从图库删除";
+"photoLibrary.delete.recovery" = "如需恢复已删除的照片，请打开「照片」并选择「最近删除」。";
+"photoLibrary.delete.error" = "无法从照片图库删除";
+"photoLibrary.delete.permission" = "请在「系统设置」中允许访问照片图库，然后重试。";
+"photoLibrary.delete.changed" = "选区已更改，或有照片已无法访问。请检查选区后重试。";
+"photoLibrary.delete.unsupported" = "「照片」无法删除其中至少一张照片。请检查选区后重试。";
+"photoLibrary.delete.failed" = "「照片」未能完成删除。请重试，或在「照片」中检查所选照片。";

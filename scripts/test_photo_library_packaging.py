@@ -18,6 +18,9 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "batch.all", "batch.copyNames", "batch.collision", "batch.result", "batch.overLimit",
     "originals.export", "originals.folder", "originals.companions", "originals.progress",
     "compare.noEdits",
+    "delete.menu", "delete.confirm", "delete.one", "delete.many", "delete.effect",
+    "delete.button", "delete.recovery", "delete.error", "delete.permission", "delete.changed",
+    "delete.unsupported", "delete.failed",
 ))
 # Library search and the read-only quality review share the viewer's tables.
 REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.libraryIndex",
@@ -71,6 +74,7 @@ class PackagingTests(unittest.TestCase):
                         self.assertIn(actual["library.open"], actual["library.packageHint"])
                         self.assertEqual(actual["photoLibrary.position"].count("%d"), 2)
                         self.assertIn("%d%%", actual["photoLibrary.downloading"])
+                        self.assertEqual(actual["photoLibrary.delete.many"].count("%lld"), 1)
 
     def test_host_copy(self):
         resources = app / "Contents/Resources"
