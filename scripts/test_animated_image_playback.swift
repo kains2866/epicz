@@ -55,6 +55,31 @@ struct AnimatedImagePlaybackTests {
         check(!canvas.isAnimated, "closing its window stops the current playback even while the controller is retained")
         await checkFrames(otherCanvas, width: 32, context: "remaining window after close")
 
+        // Allow the background decoder to queue a completion while the main actor is busy.
+        let empty = root.appendingPathComponent("empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+        let pendingFolder = root.appendingPathComponent("pending", isDirectory: true)
+        try FileManager.default.createDirectory(at: pendingFolder, withIntermediateDirectories: false)
+        let pending = try gif("pending.gif", width: 96, in: pendingFolder)
+        let (pendingViewer, pendingWindow, pendingCanvas) = host(pending)
+        usleep(120_000)
+        pendingViewer.open(url: empty)
+        try await Task.sleep(for: .milliseconds(280))
+        check(!pendingCanvas.isAnimated && pendingCanvas.debugImage == nil,
+              "opening an empty folder rejects frames from a queued GIF decode")
+        pendingWindow.close()
+
+        let sortFolder = root.appendingPathComponent("capture-dates", isDirectory: true)
+        try FileManager.default.createDirectory(at: sortFolder, withIntermediateDirectories: false)
+        _ = try gif("sorted.gif", width: 112, in: sortFolder)
+        pendingViewer.folder.sortKey = .captureDate
+        let (sortedViewer, sortedWindow, sortedCanvas) = host(sortFolder)
+        check(sortedViewer.folder.needsCaptureDates, "the folder has a capture-date sort pending")
+        sortedWindow.close()
+        try await Task.sleep(for: .milliseconds(280))
+        check(sortedViewer.folder.needsCaptureDates && !sortedCanvas.isAnimated,
+              "capture-date sorting cannot restart GIF playback after window close")
+
         let direct = ZoomableImageView()
         let missing = root.appendingPathComponent("missing.gif")
         direct.startAnimatedPlayback(url: missing)

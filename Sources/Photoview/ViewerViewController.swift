@@ -1389,6 +1389,7 @@ final class ViewerViewController: NSViewController {
         prefetchedURLs.removeAll()
         pendingSlowBackground?.cancel()
         pendingSlowBackground = nil
+        generation += 1
         decodeQueue.cancelAllOperations()
         prefetchQueue.cancelAllOperations()
         draftQueue.cancelAllOperations()
@@ -3409,6 +3410,7 @@ final class ViewerViewController: NSViewController {
 
     @objc private func windowWillClose(_ note: Notification) {
         guard (note.object as? NSWindow) === view.window else { return }
+        folderGeneration += 1
         generation += 1
         endRapidPaging()
         imageView.stopAnimation()
