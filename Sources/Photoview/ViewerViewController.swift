@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 final class ViewerViewController: NSViewController {
 
-    let folder = FolderModel()
+    let folder = FolderModel(photoSearchIndex: .shared)
     let loader = ImageLoader.shared
 
     let imageView = ZoomableImageView()
@@ -1373,7 +1373,8 @@ final class ViewerViewController: NSViewController {
     private func refreshPhotoSearchScope(invalidate: Bool = false) {
         guard let controller = photoSearchController, controller.isMounted else { return }
         if invalidate { photoSearchGeneration &+= 1 }
-        controller.setCandidates(folder.photoSearchCandidates, folderID: folder.folderURL, generation: photoSearchGeneration)
+        controller.setCandidates(folder.photoSearchCandidates, folderID: folder.folderURL,
+                                 generation: photoSearchGeneration, indexSource: folder.photoSearchIndexSource)
     }
 
     private func closePhotoSearchForTransition() {
@@ -3542,6 +3543,7 @@ final class ViewerViewController: NSViewController {
         lutPanel?.close()
         lutPanel = nil
         closePhotoSearchForTransition()
+        folder.closePhotoSearchIndexSource()
         stopSlideshow()
         #if FLIPIC_PRO
         contentSearchWindowWillClose()

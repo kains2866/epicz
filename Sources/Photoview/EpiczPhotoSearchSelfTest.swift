@@ -43,6 +43,7 @@ enum EpiczPhotoSearchSelfTest {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: folder) }
+            try await PhotoSearchIndexSelfTest.run(in: folder, check: check)
             let photo = folder.appendingPathComponent("photo.jpg")
             try Data([1]).write(to: photo)
 
@@ -251,12 +252,13 @@ enum EpiczPhotoSearchSelfTest {
     }
 
     @MainActor
-    private static func collect(
-        _ engine: EpiczPhotoSearch, query: String, mode: EpiczPhotoSearch.Mode, urls: [URL]
+    static func collect(
+        _ engine: EpiczPhotoSearch, query: String, mode: EpiczPhotoSearch.Mode, urls: [URL],
+        indexSource: PhotoSearchIndex.OpenSource? = nil
     ) async -> Set<URL> {
         await withCheckedContinuation { continuation in
             var matches: Set<URL> = []
-            engine.search(query: query, mode: mode, urls: urls) { _, event in
+            engine.search(query: query, mode: mode, urls: urls, indexSource: indexSource) { _, event in
                 switch event {
                 case let .progress(url, isMatch, _, _):
                     if isMatch { matches.insert(url) }

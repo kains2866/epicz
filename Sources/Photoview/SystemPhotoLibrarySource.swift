@@ -208,6 +208,7 @@ extension SystemLibraryProviding {
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
 protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
+    var searchLibraryIdentifier: String? { get }
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
     func assets(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
@@ -224,6 +225,10 @@ protocol PhotoKitAccess: AnyObject, Sendable {
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+}
+
+extension PhotoKitAccess {
+    var searchLibraryIdentifier: String? { nil }
 }
 
 /// Native per-asset rating (macOS 27 SDK and runtime). Missing capability maps
@@ -285,6 +290,12 @@ private final class SystemPhotos: PhotoKitAccess {
     private let manager = PHCachingImageManager()
 
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+
+    var searchLibraryIdentifier: String? {
+        // PhotoKit's public API exposes this persistent collection ID for the current system library.
+        PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil)
+            .firstObject?.localIdentifier
+    }
 
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .readWrite, handler: callback)
@@ -495,19 +506,23 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var generation: UInt = 0
     private var observer: LibraryChangeObserver?
     private var changed: (() -> Void)?
+    private let photoSearchIndex: PhotoSearchIndex?
+    private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
     let deletionProvider: LibraryDeletionProviding?
 
     convenience init() {
         self.init(access: SystemPhotos(), membershipProvider: .shared,
-                  deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()))
+                  deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()),
+                  photoSearchIndex: QuietTest.on ? nil : .shared)
     }
 
     init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil,
-         deletionProvider: LibraryDeletionProviding? = nil) {
+         deletionProvider: LibraryDeletionProviding? = nil, photoSearchIndex: PhotoSearchIndex? = nil) {
         self.access = access
         self.membershipProvider = membershipProvider
         self.deletionProvider = deletionProvider
+        self.photoSearchIndex = photoSearchIndex
     }
     deinit { stop() }
 
@@ -613,16 +628,27 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         queue.addOperation(operation)
     }
 
-func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        readSearchMetadata(for: item) { completion($0?.filename) }
+    }
+
+    @MainActor
+    func searchIndexMetadata(for item: LibraryImageItem) async -> LibrarySearchMetadata? {
+        guard let source = photoSearchIndexSource else { return nil }
+        let metadata: LibrarySearchMetadata? = await withCheckedContinuation { continuation in
+            readSearchMetadata(for: item) { continuation.resume(returning: $0) }
+        }
+        guard photoSearchIndexSource === source, permission == .allowed else { return nil }
+        return metadata
+    }
+
+    private func readSearchMetadata(for item: LibraryImageItem, completion: @escaping (LibrarySearchMetadata?) -> Void) {
         let operation = BlockOperation()
         operation.addExecutionBlock { [access] in
-            guard LibraryPermission(access.status) == .allowed,
-                  let asset = currentAsset(for: item, using: access) else {
-                DispatchQueue.main.async { completion(nil) }
-                return
+            let metadata = currentAsset(for: item, using: access).map {
+                LibrarySearchMetadata(filename: access.originalFilename(for: $0))
             }
-            let name = access.originalFilename(for: asset)
-            DispatchQueue.main.async { completion(name) }
+            DispatchQueue.main.async { completion(metadata) }
         }
         queue.addOperation(operation)
     }
@@ -882,10 +908,27 @@ func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Voi
         let observer = LibraryChangeObserver { [weak self, generation] in
             guard let self, self.generation == generation else { return }
             self.invalidateCachedNames()
+            self.refreshSearchIndexSource()
             self.changed?()
         }
         self.observer = observer
         access.register(observer)
+        refreshSearchIndexSource()
+    }
+
+    func searchIndexSourceForScan() -> PhotoSearchIndex.OpenSource? {
+        refreshSearchIndexSource()
+        return photoSearchIndexSource
+    }
+
+    private func refreshSearchIndexSource() {
+        guard observer != nil, let photoSearchIndex else { return }
+        let source = permission == .allowed ? access.searchLibraryIdentifier.flatMap { identifier in
+            identifier.isEmpty ? nil : PhotoSearchIndex.Source.photos(identifier)
+        } : nil
+        guard source != photoSearchIndexSource?.source else { return }
+        photoSearchIndexSource?.close()
+        photoSearchIndexSource = source.map(photoSearchIndex.open)
     }
 
     private func invalidateCachedNames() {
@@ -894,6 +937,8 @@ func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Voi
     }
 
     func stop() {
+        photoSearchIndexSource?.close()
+        photoSearchIndexSource = nil
         invalidateCachedNames()
         generation &+= 1
         loadOperation?.cancel()

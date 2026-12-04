@@ -517,6 +517,15 @@ Esc  先关掉右上角的照片信息
 "set.language" = "语言：";
 "set.language.system" = "跟随系统";
 "set.language.restart" = "更改语言后，退出并重新打开应用即可生效。";
+"set.searchIndex.retention" = "搜索索引保留";
+"set.searchIndex.disabled" = "不存储索引";
+"set.searchIndex.sevenDays" = "7 天";
+"set.searchIndex.thirtyDays" = "30 天";
+"set.searchIndex.oneYear" = "一年";
+"set.searchIndex.forever" = "永不清空";
+"set.searchIndex.note" = "识别文字和内容保存在本机。从上次打开文件夹或图库起计时。选择不存储时，已有索引移到废纸篓。";
+"set.searchIndex.cleanupFailed" = "无法清理搜索索引";
+"set.searchIndex.trashFailed" = "索引存储已关闭，但原有索引尚未移到废纸篓。";
 "set.theme.dark" = "深色";
 "set.theme.light" = "浅色";
 "set.theme.system" = "跟随系统";

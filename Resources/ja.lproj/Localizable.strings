@@ -505,6 +505,15 @@ Return  表示中の画像を名称変更
 "set.language" = "言語：";
 "set.language.system" = "システム設定に従う";
 "set.language.restart" = "言語の変更は、アプリを終了して開き直すと反映されます。";
+"set.searchIndex.retention" = "検索インデックス";
+"set.searchIndex.disabled" = "保存しない";
+"set.searchIndex.sevenDays" = "7日間";
+"set.searchIndex.thirtyDays" = "30日間";
+"set.searchIndex.oneYear" = "1年間";
+"set.searchIndex.forever" = "消去しない";
+"set.searchIndex.note" = "認識した文字と内容はこのMacに保存されます。保持期間はフォルダまたはライブラリを最後に開いた時点からです。「保存しない」を選ぶと既存のインデックスをゴミ箱に移動します。";
+"set.searchIndex.cleanupFailed" = "検索インデックスを消去できませんでした";
+"set.searchIndex.trashFailed" = "インデックスの保存はオフですが、既存のインデックスをゴミ箱に移動できませんでした。";
 "set.theme.dark" = "ダーク";
 "set.theme.light" = "ライト";
 "set.theme.system" = "システムに合わせる";

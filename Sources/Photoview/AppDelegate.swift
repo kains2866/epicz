@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 启动完成前从访达打开的文件（选中几张一起打开时有好几个），启动完一起打开
     private var pendingURLs: [URL] = []
     private var launched = false
+    private var searchIndexMaintenance: Timer?
+    private var lastSearchIndexMaintenance: TimeInterval?
+    private var maintainingSearchIndex = false
 
     #if DEBUG
     private func photoWorkflowFixtures(for flag: String) -> URL? {
@@ -102,6 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if photoWorkflowFixtures(for: "--epicz-search-index-settings-test") != nil {
+            let passed = SettingsWindowController.shared.checkSearchIndexRetentionControl()
+            NSLog("SEARCHINDEXSETTINGS summary failures=%d", passed ? 0 : 1)
+            exit(passed ? 0 : 1)
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }
@@ -1646,6 +1654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         launched = true
+        startSearchIndexMaintenance()
         if CommandLine.arguments.contains("--selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 self?.windowController?.runSelfTest()
@@ -1664,6 +1673,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.runShotSequence(outDir: outDir)
             }
             return
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard searchIndexMaintenance != nil else { return }
+        if let lastSearchIndexMaintenance,
+           ProcessInfo.processInfo.systemUptime - lastSearchIndexMaintenance < 60 { return }
+        maintainSearchIndex()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        searchIndexMaintenance?.invalidate()
+    }
+
+    private func startSearchIndexMaintenance() {
+        guard !QuietTest.on else { return }
+        maintainSearchIndex()
+        let timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.maintainSearchIndex() }
+        }
+        timer.tolerance = 60
+        searchIndexMaintenance = timer
+    }
+
+    private func maintainSearchIndex() {
+        guard !maintainingSearchIndex else { return }
+        maintainingSearchIndex = true
+        lastSearchIndexMaintenance = ProcessInfo.processInfo.systemUptime
+        Task { @MainActor [weak self] in
+            defer { self?.maintainingSearchIndex = false }
+            do {
+                try await PhotoSearchIndex.shared.maintain()
+            } catch {
+                let failure = error as NSError
+                NSLog("Search index maintenance failed (%@ %ld)", failure.domain, failure.code)
+            }
         }
     }
 

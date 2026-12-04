@@ -505,6 +505,15 @@ Return  重新命名目前圖片
 "set.language" = "語言：";
 "set.language.system" = "跟隨系統";
 "set.language.restart" = "更改語言後，結束並重新開啟應用程式即可生效。";
+"set.searchIndex.retention" = "搜尋索引保留";
+"set.searchIndex.disabled" = "不儲存索引";
+"set.searchIndex.sevenDays" = "7 天";
+"set.searchIndex.thirtyDays" = "30 天";
+"set.searchIndex.oneYear" = "一年";
+"set.searchIndex.forever" = "永不清除";
+"set.searchIndex.note" = "辨識的文字和內容儲存在本機。從上次打開資料夾或圖庫起計時。選擇不儲存時，現有索引會移到垃圾桶。";
+"set.searchIndex.cleanupFailed" = "無法清理搜尋索引";
+"set.searchIndex.trashFailed" = "索引儲存已關閉，但無法將現有索引移到垃圾桶。";
 "set.theme.dark" = "深色";
 "set.theme.light" = "淺色";
 "set.theme.system" = "跟隨系統";

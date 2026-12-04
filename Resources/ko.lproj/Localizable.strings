@@ -505,6 +505,15 @@ Return  현재 이미지 이름 변경
 "set.language" = "언어:";
 "set.language.system" = "시스템 기본값";
 "set.language.restart" = "언어 변경을 적용하려면 앱을 종료한 후 다시 여세요.";
+"set.searchIndex.retention" = "검색 색인 보관";
+"set.searchIndex.disabled" = "색인 저장 안 함";
+"set.searchIndex.sevenDays" = "7일";
+"set.searchIndex.thirtyDays" = "30일";
+"set.searchIndex.oneYear" = "1년";
+"set.searchIndex.forever" = "지우지 않음";
+"set.searchIndex.note" = "인식한 텍스트와 콘텐츠는 이 Mac에 저장됩니다. 폴더나 보관함을 마지막으로 연 시점부터 보관 기간을 계산합니다. 저장을 끄면 기존 색인이 휴지통으로 이동합니다.";
+"set.searchIndex.cleanupFailed" = "검색 색인을 정리할 수 없음";
+"set.searchIndex.trashFailed" = "색인 저장은 꺼졌지만 기존 색인을 휴지통으로 옮기지 못했습니다.";
 "set.theme.dark" = "다크";
 "set.theme.light" = "라이트";
 "set.theme.system" = "시스템 설정 따르기";
