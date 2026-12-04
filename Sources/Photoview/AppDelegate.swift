@@ -110,6 +110,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("SEARCHINDEXSETTINGS summary failures=%d", passed ? 0 : 1)
             exit(passed ? 0 : 1)
         }
+        if let fixtures = photoWorkflowFixtures(for: "--filmstrip-center-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(FilmstripCenterSelfTest.run(in: fixtures)) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }

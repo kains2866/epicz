@@ -770,7 +770,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         photoExport?.setSuspended(true)
         slideshow.cancelDeadline()
         filmstripMenuTarget = nil
-        thumbnails.replace(with: nil)
+        thumbnails.replace(with: nil, preservingViewportAt: index)
         // A presented share already holds URLs. Close the picker while the accessible scope is unknown.
         if batch?.validatingHandoff == true { batch?.stop() }
         if shareBusy { cancelSharing() }
@@ -803,7 +803,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // An activation-triggered refresh never restarts a load that is
         // already in flight; the arriving snapshot is newer than the event.
         if pause == nil && scopeLoadPending { pendingScopeReload = true; return }
-        clearSnapshot(rememberSelection: true, preservingComparison: comparison != nil)
+        clearSnapshot(rememberSelection: true, preservingComparison: comparison != nil, preservingViewportAt: index)
         if let pause, restoreSelection?.item.id == pause.id { restoreSelection?.paused = pause.status }
         populateMenu([])
         show(.loading)
@@ -1129,7 +1129,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func clearSnapshot(rememberSelection: Bool = false, preservingComparison: Bool = false,
-                               preservingSearch: Bool = false) {
+                               preservingSearch: Bool = false, preservingViewportAt viewportIndex: Int? = nil) {
         if !preservingComparison { endComparison(resume: false) }
         mediaScopeReady = false
         stopLivePhoto()
@@ -1168,7 +1168,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         closeReview()
         index = 0
         position.stringValue = ""
-        thumbnails.replace(with: nil)
+        thumbnails.replace(with: nil, preservingViewportAt: viewportIndex)
         canvas.set(image: nil, resetToFit: true, isNew: false)
     }
 
@@ -1278,6 +1278,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             self.show(.empty)
         } else {
+            let previousMembers = selection.members
             self.selection.reconcile(in: snapshot)
             if let target = self.filmstripMenuTarget,
                snapshot.index(of: target.item.id).map(snapshot.item(at:)) != target.item {
@@ -1289,15 +1290,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if self.selection.members.isEmpty || (previewIndex != nil && self.selection.members[next] == nil) {
                 _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot)
             }
+            // Preserve manual scrolling and a held click when refresh keeps the same selection in place.
+            let keepViewport = refreshed && previousIndex == next && previousMembers == selection.members
+                && id == snapshot.item(at: next).id
             self.assets = snapshot
-            self.thumbnails.replace(with: snapshot)
+            let restoredViewport = self.thumbnails.replace(with: snapshot, preservingViewportAt: keepViewport ? next : nil)
             let originalIsCurrent = self.originals.item.map { item in
                 snapshot.index(of: item.id).map(snapshot.item(at:)) == item
             } ?? false
             if !originalIsCurrent { self.originals.cancel() }
             self.mediaScopeReady = true
             self.validatingSelection = false
-            self.display(next, in: snapshot, preservingOriginals: originalIsCurrent, refreshed: refreshed)
+            self.display(next, in: snapshot, preservingOriginals: originalIsCurrent, refreshed: refreshed,
+                         revealInStrip: !restoredViewport)
             if originalIsCurrent { self.originals.resumeConfirmedExport() }
             self.reconcileComparison(in: snapshot)
             if wasValidating {
@@ -1380,7 +1385,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true,
-                         preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false) {
+                         preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false,
+                         revealInStrip: Bool = true) {
         let item = assets.item(at: next)
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
@@ -1441,7 +1447,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         restoredPeekZoom = nil
         position.stringValue = preview.position(next, of: assets.count)
         if selectionChanged { syncSelection() } else { updateToolButtons() }
-        strip.scrollTo(index: next)
+        if revealInStrip { strip.scrollTo(index: next) }
         // Reordering the same version must preserve its request and any pending user action.
         // A remembered selection keeps the local-only display across a
         // refresh, so a retried review result never downloads behind the
