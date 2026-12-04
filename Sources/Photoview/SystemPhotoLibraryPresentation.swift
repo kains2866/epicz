@@ -55,13 +55,13 @@ extension SystemPhotoLibraryViewController {
         searchPositionWidth.constant = countWidth
         let fixed = toolbarVisible ? tools.corner.fixedControlsWidth : 8
         let available = width - ViewerTitleLayout.trailingInset - fixed - lights.inset - 8
-        let metadata = albumWidth + filenameLeading.constant + 8 + countWidth + 8 + tools.auxiliary.fittingSize.width
+        let countHUDWidth = countWidth + 2 * ViewerFilenameHUD.padding
+        let metadata = albumWidth + filenameLeading.constant + 4 + countHUDWidth + 4 + tools.auxiliary.fittingSize.width
         let nameWidth = filenameHUD.isHidden ? 0 : min(filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding, 260)
         let budget = available - metadata
         let wraps = searching && toolbarVisible && budget - min(nameWidth, 80) < searchController.compactMinimumWidth
         filenameWidth.constant = wraps ? nameWidth : min(nameWidth, max(0, budget - (searching ? searchController.compactMinimumWidth : 32)))
         titleCenter.constant = wraps ? 54 : lights.centerY
-        countCenter.constant = wraps ? 0 : 22.5 - lights.centerY
         titleHeight.constant = wraps ? 70 : 43
         return min(max(520, searchController.inlineMinimumWidth), wraps || !toolbarVisible ? available : budget - filenameWidth.constant)
     }

@@ -82,8 +82,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     lazy var filenameWidth = filenameHUD.widthAnchor.constraint(equalToConstant: 0)
     private var filenameGeneration = 0
     private var filenameLookup: Int?
-    let position = NSTextField(labelWithString: "")
-    lazy var countCenter = position.centerYAnchor.constraint(equalTo: albums.centerYAnchor)
+    let positionHUD = ViewerFilenameHUD()
+    var position: NSTextField { positionHUD.label }
     lazy var searchPositionWidth = position.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     var searchPositionMinimumWidth: CGFloat {
         guard let scope = searchRemembered?.assets ?? assets, scope.count > 0,
@@ -278,13 +278,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         nameSortProgress.setAccessibilityLabel(SortKey.name.title + " · " + L10n.t("photoLibrary.loading", "正在载入…"))
         tools.auxiliary.insertArrangedSubview(nameSortProgress, at: 0)
         position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        position.textColor = .white
         position.alignment = .center
-        let countAndFilterHUD = NSView()
-        countAndFilterHUD.identifier = NSUserInterfaceItemIdentifier("photoLibrary.positionHUD")
-        countAndFilterHUD.wantsLayer = true
-        countAndFilterHUD.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
-        countAndFilterHUD.layer?.cornerRadius = 8
+        positionHUD.identifier = NSUserInterfaceItemIdentifier("photoLibrary.positionHUD")
         canvas.wantsLayer = true
         canvas.layer?.backgroundColor = NSColor.black.cgColor
         message.textColor = .white
@@ -309,7 +304,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             toggleVideoPlayback(video.bar)
         }
         video.bar.focusFallback = canvas
-        for child in [countAndFilterHUD, albums, filenameHUD, position, tools.auxiliary] as [NSView] {
+        for child in [albums, filenameHUD, positionHUD, tools.auxiliary] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleMetadata.addSubview(child)
         }
@@ -342,15 +337,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             albums.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
             filenameLeading,
             filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            filenameHUD.trailingAnchor.constraint(equalTo: position.leadingAnchor, constant: -8),
-            filenameWidth,
-            // The monospaced digits draw half a point lower than the Info symbol within equal-height centers.
-            countCenter, searchPositionWidth,
-            countAndFilterHUD.leadingAnchor.constraint(equalTo: position.leadingAnchor, constant: -4),
-            countAndFilterHUD.trailingAnchor.constraint(equalTo: position.trailingAnchor, constant: 4),
-            countAndFilterHUD.centerYAnchor.constraint(equalTo: position.centerYAnchor),
-            countAndFilterHUD.heightAnchor.constraint(equalToConstant: 22),
-            tools.auxiliary.leadingAnchor.constraint(equalTo: countAndFilterHUD.trailingAnchor, constant: 4),
+            filenameHUD.trailingAnchor.constraint(equalTo: positionHUD.leadingAnchor, constant: -4),
+            filenameWidth, searchPositionWidth,
+            positionHUD.centerYAnchor.constraint(equalTo: filenameHUD.centerYAnchor),
+            tools.auxiliary.leadingAnchor.constraint(equalTo: positionHUD.trailingAnchor, constant: 4),
             tools.auxiliary.centerYAnchor.constraint(equalTo: position.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: view.topAnchor),
             preferredTop, overlaysBelowToolbar,

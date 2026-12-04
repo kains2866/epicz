@@ -111,8 +111,9 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(rect(viewer.canvas).maxY == rect(root).maxY, "the photo extends to the window top with visible tools")
         let icon = viewer.tools.info.convert(viewer.tools.info.bounds, to: root)
         let count = viewer.position.convert(viewer.position.bounds, to: root)
-        check(abs((root.bounds.maxY - icon.midY) - 23) < 0.1 && abs((count.midY - icon.midY) - 0.5) < 0.1,
-              "number and Info preserve their optical alignment (count \(count), Info \(icon))")
+        let filename = viewer.filenameHUD.convert(viewer.filenameHUD.bounds, to: root)
+        check(abs((root.bounds.maxY - icon.midY) - 23) < 0.1 && abs(count.midY - filename.midY) <= 0.5,
+              "the counter shares the filename centerline and Info keeps its toolbar position")
         viewer.toggleInfoPanel(nil)
         viewer.showLibraryPhotoSearch(nil)
 

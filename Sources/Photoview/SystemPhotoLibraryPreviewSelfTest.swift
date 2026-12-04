@@ -106,9 +106,9 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 let albumFrame = albums.convert(albums.bounds, to: viewer.view)
                 let toolsFrame = tools.convert(tools.bounds, to: viewer.view)
                 let counter = viewer.position.convert(viewer.position.bounds, to: viewer.view)
-                let info = tools.info.convert(tools.info.bounds, to: viewer.view)
-                check(abs(counter.midY - info.midY) <= 1 && viewer.position.alignment == .center,
-                      "photo counter aligns with the actual Info icon at \(Int(size.width)) pt")
+                let filename = viewer.filenameHUD.convert(viewer.filenameHUD.bounds, to: viewer.view)
+                check(abs(counter.midY - filename.midY) <= 1 && viewer.position.alignment == .center,
+                      "photo counter aligns with the filename at \(Int(size.width)) pt")
                 let separated = viewer.view.userInterfaceLayoutDirection == .rightToLeft
                     ? toolsFrame.maxX < albumFrame.minX : albumFrame.maxX < toolsFrame.minX
                 check(

@@ -64,15 +64,10 @@ enum SystemPhotoLibrarySelfTest {
                       "Photos shows the unsupported \(key) command disabled")
             }
         } else { check(false, "Photos mounts the shared six-button HUD") }
-        if let hud = photos.titleMetadata.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
-           let background = hud.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) {
-            let count = photos.titleMetadata.convert(photos.position.alignmentRect(forFrame: photos.position.frame), to: hud)
-            check(hud.bounds.contains(count) && abs(hud.bounds.width - count.width - 8) <= 1 && photos.position.textColor == .white,
-                  "the position has its own compact backdrop beside the filename (count=\(count), hud=\(hud.bounds))")
-            check(background.redComponent == 0 && background.greenComponent == 0 && background.blueComponent == 0
-                  && 1.05 / (1 - background.alphaComponent + 0.05) >= 4.5,
-                  "the count retains at least 4.5:1 contrast across photo luminances")
-        } else { check(false, "missing local count backdrop") }
+        let positionHUD = photos.positionHUD
+        check(positionHUD.material == photos.filenameHUD.material && positionHUD.blendingMode == photos.filenameHUD.blendingMode
+              && positionHUD.frame.height == photos.filenameHUD.frame.height && positionHUD.frame.midY == photos.filenameHUD.frame.midY,
+              "the position and filename share a material, height and centerline")
         for button in [photos.tools.info, photos.tools.pin] {
             let inactive = button.image?.tiffRepresentation
             button.performClick(nil)
