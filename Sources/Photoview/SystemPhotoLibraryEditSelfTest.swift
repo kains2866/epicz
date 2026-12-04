@@ -142,6 +142,11 @@ enum SystemPhotoLibraryEditSelfTest {
             return bar.subviews.flatMap(buttonOrder)
         }
         let folderButtons = buttonOrder(in: folderBar), photosButtons = buttonOrder(in: photosBar)
+        for control in folderButtons + photosButtons {
+            check(control.title.isEmpty && control.image != nil && control.imagePosition == .imageOnly &&
+                  control.toolTip?.isEmpty == false && control.accessibilityLabel()?.isEmpty == false,
+                  "icon-only browse button with tooltip and accessible name: \(control.identifier?.rawValue ?? "")")
+        }
         let commonActions: [Selector] = [#selector(folder.zoomIn(_:)), #selector(folder.zoomOut(_:)), #selector(folder.zoomFit(_:)),
             #selector(folder.zoomActual(_:)), #selector(folder.rotateCCW(_:)), #selector(folder.rotateCW(_:)), #selector(folder.straighten(_:)),
             #selector(folder.toggleSlideshow(_:)), #selector(folder.toggleFilmstrip(_:)), #selector(folder.exportAs(_:))]

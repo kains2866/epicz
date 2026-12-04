@@ -26,7 +26,8 @@ struct ViewerBarAction {
                                                       size: NSSize(width: 36, height: 32), cornerRadius: 7,
                                                       tint: symbol == "trash" ? .systemRed : .labelColor)
         button.identifier = NSUserInterfaceItemIdentifier(identifier)
-        button.title = title
+        button.title = ""
+        button.imagePosition = .imageOnly
         button.setAccessibilityLabel(title)
         return (view, button)
     }
