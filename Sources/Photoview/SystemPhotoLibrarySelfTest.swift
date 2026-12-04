@@ -308,7 +308,11 @@ enum SystemPhotoLibrarySelfTest {
               "library filmstrip prepares file promises for dragging")
         check([thumbnailMenu, canvas.menu].allSatisfy { (menu: NSMenu?) in
             guard let items = menu?.items else { return false }
-            let commands = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+            let leaves = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+            let unavailable = leaves.filter { $0.action == nil }
+            guard Set(unavailable.compactMap { $0.identifier?.rawValue }) == ["lib.pick.mark", "menu.tags"],
+                  unavailable.allSatisfy({ !$0.isEnabled }) else { return false }
+            let commands = leaves.filter { $0.action != nil }
             let submenus = items.compactMap(\.submenu)
             let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
             let direct = commands.filter { $0.representedObject is LibraryContextTarget == false }
