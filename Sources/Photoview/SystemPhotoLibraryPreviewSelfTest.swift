@@ -88,8 +88,8 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 viewer.view.layoutSubtreeIfNeeded()
                 guard let tools = find(SystemPhotoLibraryToolsView.self, viewer.view) else { return 1 }
                 check(
-                    !tools.slideshow.isHiddenOrHasHiddenAncestor
-                        && tools.slideshow.accessibilityLabel() == L10n.t("menu.slideshow", "幻灯片放映")
+                    !tools.sort.isHiddenOrHasHiddenAncestor
+                        && tools.slideshow.isHiddenOrHasHiddenAncestor
                         && viewer.view.bounds.contains(tools.convert(tools.bounds, to: viewer.view))
                         && albums.convert(albums.bounds, to: viewer.view).maxX < tools.convert(tools.bounds, to: viewer.view).minX,
                     "localized toolbar fits \(appearance.rawValue) at \(Int(size.width))")

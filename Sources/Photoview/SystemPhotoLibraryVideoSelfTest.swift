@@ -272,14 +272,14 @@ enum SystemPhotoLibraryVideoSelfTest {
         let focusBeforeVideo = details.focus.count
         viewer.navigateForward(nil)
         check(viewer.validateMenuItem(liveCommand), "the Live Photo retains the motion command")
-        check(button("menu.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
+        check(button("photoLibrary.browse.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
         viewer.playLivePhoto(liveCommand)
         let liveRequest = source.liveRequests.last
         viewer.navigateForward(nil)
         check(liveRequest.map { source.cancelled.contains($0.token) } == true, "switching from Live Photo to video cancels live motion")
         liveRequest?.finish(.cloud)
         check(!viewer.validateMenuItem(liveCommand) && !viewer.validateMenuItem(share) && !viewer.validateMenuItem(pair) &&
-              !viewer.validateMenuItem(originals) && !viewer.validateMenuItem(zoom) && button("menu.edit")?.isEnabled == false,
+              !viewer.validateMenuItem(originals) && !viewer.validateMenuItem(zoom) && button("photoLibrary.browse.edit") == nil,
               "a video disables Live Photo controls and still-only edit, pair, share, original export and zoom")
         check(viewer.validateMenuItem(info), "a video supports basic information")
         check(details.info.count == stillInfo + 2 && details.info.last?.item == clip && details.focus.count == focusBeforeVideo &&

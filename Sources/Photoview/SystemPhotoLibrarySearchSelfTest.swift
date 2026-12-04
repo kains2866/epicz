@@ -165,7 +165,7 @@ enum SystemPhotoLibrarySearchSelfTest {
                     check(hit === field || hit?.isDescendant(of: field) == true, "inline search receives clicks through the window chrome")
                     check(abs(rect(bar).midY - rect(viewer.albums).midY) < 2 && rect(bar).minX >= neighbors[0].maxX
                           && rect(bar).maxX <= neighbors[1].minX,
-                          "\(context) uses the space between albums and the browsing tools (bar=\(rect(bar)), neighbors=\(neighbors), tools=\(rect(viewer.tools)), edit=\(rect(viewer.editButton)))")
+                          "\(context) uses the space between albums and the browsing tools (bar=\(rect(bar)), neighbors=\(neighbors), tools=\(rect(viewer.tools)))")
                     if width == 1500 { wideFieldAndStatusWidth = stop.fieldAndStatusWidth }
                     else {
                         check(stop.fieldAndStatusWidth < wideFieldAndStatusWidth,

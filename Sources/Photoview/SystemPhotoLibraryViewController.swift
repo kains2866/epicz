@@ -56,7 +56,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var browseBar = buildBrowseBar()
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
-    let editButton = NSButton()
     private var editor: SystemPhotoLibraryEditView?
     var isEditingLibraryPhoto: Bool { editor != nil }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
@@ -247,18 +246,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         browser.frame = view.bounds
         browser.autoresizingMask = [.width, .height]
         view.addSubview(browser)
-        editButton.identifier = NSUserInterfaceItemIdentifier("menu.edit")
-        editButton.title = L10n.t("menu.edit", "编辑")
-        editButton.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: editButton.title)
-        editButton.imagePosition = .imageOnly
-        editButton.isBordered = false
-        editButton.toolTip = editButton.title
-        editButton.setAccessibilityLabel(editButton.title)
-        editButton.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        tools.addArrangedSubview(editButton)
-        editButton.target = self
-        editButton.action = #selector(beginEdit)
-        editButton.isEnabled = false
         albums.target = self
         albums.action = #selector(changeAlbum(_:))
         albums.setAccessibilityLabel(L10n.t("photoLibrary.albums", "相簿"))
@@ -744,7 +731,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func revalidateSnapshot() {
-        editButton.isEnabled = false
         comparison?.view.isHidden = true
         validatingSelection = true
         updateBrowseBar()
@@ -1145,7 +1131,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         pendingZoom = nil
         if !rememberSelection { restoredPeekZoom = nil }
         resetToolRequests(preservingOriginals: rememberSelection)
-        editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
         closeReview()
         index = 0
@@ -1548,7 +1533,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             preview.reset()
             selected = nil
             resetToolRequests()
-            editButton.isEnabled = false
             position.stringValue = ""
             canvas.set(image: nil, resetToFit: true, isNew: false)
             show(.empty)
@@ -2224,13 +2208,13 @@ extension SystemPhotoLibraryViewController {
 
     func updateToolButtons() {
         let available = libraryToolsAvailable
+        tools.slideshow.isHidden = !slideshow.active
         tools.slideshow.isEnabled = slideshow.active || canStartSlideshow
         updateBrowseBar()
         let slideTitle = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
         tools.slideshow.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: slideTitle)
         tools.slideshow.setAccessibilityLabel(slideTitle)
         tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
-        editButton.isEnabled = canEditSavedStill
         video.showTransport(duration: mediaScopeReady ? displayedAsset?.videoDuration : nil)
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
