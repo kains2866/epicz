@@ -1553,6 +1553,7 @@ Return  현재 이미지 이름 변경
 "photoSearch.progress" = "일치 %1$@장 · 확인 %2$@/%3$@장";
 "photoSearch.noResults" = "일치하는 사진을 찾을 수 없음";
 "photoSearch.results" = "일치하는 사진: %1$@장";
+"photoSearch.toolbar.matches" = "일치: %1$@개";
 "photoSearch.cancelled" = "검색이 취소됨";
 "photoSearch.stop" = "검색 중지";
 "photoSearch.exit" = "검색 종료";

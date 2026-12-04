@@ -1553,6 +1553,7 @@ Açmak için klasör veya resim sürükleyin";
 "photoSearch.progress" = "Eşleşme: %1$@ · İncelenen: %2$@/%3$@";
 "photoSearch.noResults" = "Eşleşen fotoğraf bulunamadı";
 "photoSearch.results" = "Eşleşen fotoğraf sayısı: %1$@";
+"photoSearch.toolbar.matches" = "Eşleşme: %1$@";
 "photoSearch.cancelled" = "Arama iptal edildi";
 "photoSearch.stop" = "Aramayı durdur";
 "photoSearch.exit" = "Aramadan çık";

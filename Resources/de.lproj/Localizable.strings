@@ -1553,6 +1553,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoSearch.progress" = "Treffer: %1$@ · Geprüft: %2$@/%3$@";
 "photoSearch.noResults" = "Keine passenden Fotos gefunden";
 "photoSearch.results" = "Passende Fotos: %1$@";
+"photoSearch.toolbar.matches" = "Treffer: %1$@";
 "photoSearch.cancelled" = "Suche abgebrochen";
 "photoSearch.stop" = "Suche stoppen";
 "photoSearch.exit" = "Suche verlassen";

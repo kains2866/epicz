@@ -36,6 +36,19 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
                 return message ?? L10n.t("photoSearch.error", "无法搜索照片")
             }
         }
+
+        fileprivate var toolbarText: String {
+            switch self {
+            case .searching(_, let total, _) where total <= 0:
+                return text
+            case .searching(_, _, let matches), .finished(let matches):
+                return L10n.f("photoSearch.toolbar.matches", "匹配：%1$@", matches.formatted())
+            case .failed:
+                return L10n.t("photoSearch.error", "无法搜索照片")
+            default:
+                return text
+            }
+        }
     }
 
     var onSubmit: ((String, EpiczPhotoSearch.Mode) -> Void)?
@@ -43,7 +56,10 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     var onCancel: (() -> Void)?
     var onNextBatch: (() -> Void)?
 
-    func showNextBatch(_ visible: Bool) { nextBatchButton.isHidden = !visible }
+    func showNextBatch(_ visible: Bool) {
+        nextBatchButton.isHidden = !visible
+        if onLibraryExit != nil { updateLibraryAction() }
+    }
 
     var hasEnteredQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -54,31 +70,109 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
             editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
         }
         searchField.stringValue = text
-        if let index = modes.firstIndex(of: mode) { modeControl.selectedSegment = index }
+        if let index = modes.firstIndex(of: mode) {
+            modeControl.selectedSegment = index
+            if onLibraryExit != nil { selectCompactMode(index) }
+        }
         hadQuery = !text.isEmpty
     }
 
     func configureForLibrary(onExit: @escaping () -> Void, onEscape: @escaping () -> Void) {
         onLibraryEscape = onEscape
         onLibraryExit = onExit
-        cancelButton.title = L10n.t("photoSearch.stop", "停止搜索")
-        cancelButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.stop")
         exitButton.title = L10n.t("photoSearch.exit", "退出搜索")
         exitButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.exit")
         exitButton.bezelStyle = .rounded
         exitButton.controlSize = .small
         exitButton.target = self
         exitButton.action = #selector(exitLibrarySearch)
-        statusRow.addArrangedSubview(exitButton)
-        statusLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
-        searchField.controlSize = .regular
-        modeControl.controlSize = .regular
+
+        compactMode.controlSize = modeControl.controlSize
+        compactMode.bezelStyle = .rounded
+        compactMode.imagePosition = .imageOnly
+        // A pull-down uses its first item as the visible icon and keeps the
+        // localized choices (including their checkmark) in the native menu.
+        let modeTitle = modeControl.accessibilityLabel() ?? ""
+        compactMode.addItem(withTitle: modeTitle)
+        compactMode.item(at: 0)?.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: modeTitle)
+        for index in 0..<modeControl.segmentCount {
+            compactMode.addItem(withTitle: modeControl.label(forSegment: index) ?? "")
+            let item = compactMode.lastItem
+            item?.tag = index
+            item?.target = self
+            item?.action = #selector(changeCompactLibrarySearchMode(_:))
+        }
+        compactMode.setAccessibilityLabel(modeTitle)
+        selectCompactMode(modeControl.selectedSegment)
+        compactMode.isHidden = true
         modeControl.target = self
         modeControl.action = #selector(changeLibrarySearchMode)
-        layer?.cornerRadius = 10
-        controlsRow.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 0, right: 4)
-        statusRow.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 3, right: 4)
+
+        for control in [spinner, statusLabel, cancelButton] as [NSView] {
+            statusRow.removeArrangedSubview(control)
+            control.removeFromSuperview()
+        }
+        statusRow.removeFromSuperview()
+        [compactMode, spinner, statusLabel, cancelButton, exitButton].forEach(controlsRow.addArrangedSubview)
+        statusLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        for control in [compactMode, cancelButton, exitButton] as [NSView] {
+            control.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        modeControl.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        cancelButton.title = stopTitle
+        libraryActionWidth = max(cancelButton.intrinsicContentSize.width, nextBatchButton.intrinsicContentSize.width)
+        NSLayoutConstraint.activate([
+            cancelButton.widthAnchor.constraint(equalToConstant: libraryActionWidth),
+            compactMode.widthAnchor.constraint(equalToConstant: Self.compactModeWidth),
+        ])
+        Theme.paint(self, background: .clear, border: .clear)
+        layer?.borderWidth = 0
+        controlsRowInsets.forEach { $0.constant = 0 }
+        controlsTop.constant = 0
+        compactBottom.constant = 0
+        let fieldMinimum = searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.libraryFieldMinimum)
+        fieldMinimum.priority = .required - 1
+        fieldMinimum.isActive = true
         renderStatus(previous: status)
+    }
+
+    // Reserve space for the running and completed states before selecting a row, so
+    // progress and the transition from Stop to Next Batch cannot relocate the bar.
+    func libraryMinimumWidth(compactMode: Bool) -> CGFloat {
+        let running = Status.searching(processed: 1_000, total: 2_000, matches: 2_000)
+        let withAction = libraryWidth(for: running.toolbarText, compactMode: compactMode, action: true, spinning: true)
+        let withoutAction = [Status.stopped(matches: 2_000), .cancelled, .failed()]
+            .map { libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: false, spinning: false) }
+        return max(withAction, withoutAction.max() ?? 0)
+    }
+
+    func fitLibraryToolbar(width: CGFloat) -> Bool {
+        libraryToolbarWidth = width
+        let useMenu = width < libraryMinimumWidth(compactMode: false)
+        let modeControlChanged = useMenu != modeControl.isHidden
+        if modeControlChanged {
+            let oldControl = useMenu ? modeControl as NSControl : compactMode
+            let newControl = useMenu ? compactMode as NSControl : modeControl
+            newControl.isHidden = false
+            if useMenu { selectCompactMode(modeControl.selectedSegment) }
+            if window?.firstResponder === oldControl { window?.makeFirstResponder(newControl) }
+            oldControl.isHidden = true
+        }
+        updateLibraryStatusText()
+        return modeControlChanged
+    }
+
+    private func libraryWidth(for text: String, compactMode: Bool, action: Bool, spinning: Bool) -> CGFloat {
+        let modeWidth = compactMode ? Self.compactModeWidth : modeControl.intrinsicContentSize.width
+        var widths = [Self.libraryFieldMinimum, modeWidth, exitButton.intrinsicContentSize.width]
+        if !text.isEmpty {
+            widths.append(ceil((text as NSString).size(withAttributes: [.font: statusLabel.font as Any]).width) + 5)
+        }
+        if action { widths.append(libraryActionWidth) }
+        if spinning { widths.append(16) }
+        return widths.reduce(0, +) + CGFloat(widths.count - 1) * controlsRow.spacing
     }
     /// Index coverage for scopes with unavailable or unexamined items.
     var statusSuffix: String = "" {
@@ -97,11 +191,22 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private let cancelButton = NSButton(title: L10n.t("alert.cancel", "取消"), target: nil, action: nil)
     private let nextBatchButton = NSButton()
     private let exitButton = NSButton()
+    private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
     private var onLibraryEscape: (() -> Void)?
     private var onLibraryExit: (() -> Void)?
     private let controlsRow = NSStackView()
     private let statusRow = NSStackView()
     private var hadQuery = false
+    private var libraryToolbarWidth: CGFloat = 0
+    private var libraryActionWidth: CGFloat = 0
+    private static let libraryFieldMinimum: CGFloat = 96
+    private static let compactModeWidth: CGFloat = 36
+    private lazy var stopTitle = L10n.t("photoSearch.stop", "停止搜索")
+    private lazy var controlsTop = controlsRow.topAnchor.constraint(equalTo: topAnchor, constant: 6)
+    private lazy var controlsRowInsets = [
+        controlsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+        controlsRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+    ]
     private lazy var compactBottom = bottomAnchor.constraint(equalTo: controlsRow.bottomAnchor, constant: 6)
     private lazy var expandedBottom = bottomAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 6)
 
@@ -121,7 +226,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
         didSet {
-            for view in [controlsRow, statusRow, searchField, modeControl, statusLabel, cancelButton, nextBatchButton, exitButton] as [NSView] {
+            for view in [controlsRow, statusRow, searchField, modeControl, compactMode, statusLabel, cancelButton, nextBatchButton, exitButton] as [NSView] {
                 view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
             }
         }
@@ -228,7 +333,42 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     @objc private func exitLibrarySearch() { onLibraryExit?() }
 
     @objc private func changeLibrarySearchMode() {
+        selectCompactMode(modeControl.selectedSegment)
         if status != .idle && !isComposing { submitSearch() }
+    }
+
+    @objc private func changeCompactLibrarySearchMode(_ item: NSMenuItem) {
+        modeControl.selectedSegment = item.tag
+        changeLibrarySearchMode()
+    }
+
+    private func selectCompactMode(_ index: Int) {
+        for item in compactMode.itemArray.dropFirst() { item.state = item.tag == index ? .on : .off }
+        let title = modeControl.label(forSegment: index) ?? ""
+        compactMode.setAccessibilityValue(title)
+        compactMode.toolTip = (compactMode.accessibilityLabel() ?? "") + " · " + title
+    }
+
+    private func updateLibraryAction() {
+        let isNext = !status.isSearching && !nextBatchButton.isHidden
+        let action = isNext ? #selector(searchNextBatch) : #selector(cancelSearch)
+        let visible = status.isSearching || isNext
+        if window?.firstResponder === cancelButton && (!visible || cancelButton.action != action) {
+            focusSearchField()
+        }
+        cancelButton.title = isNext ? nextBatchButton.title : stopTitle
+        cancelButton.identifier = isNext ? nextBatchButton.identifier : NSUserInterfaceItemIdentifier("photoSearch.stop")
+        cancelButton.action = action
+        cancelButton.isHidden = !visible
+        updateLibraryStatusText()
+    }
+
+    private func updateLibraryStatusText() {
+        let full = status.text
+        let width = libraryWidth(for: full, compactMode: modeControl.isHidden,
+                                 action: !cancelButton.isHidden, spinning: status.isSearching)
+        let text = libraryToolbarWidth >= width ? full : status.toolbarText
+        if statusLabel.stringValue != text { statusLabel.stringValue = text }
     }
 
     private func configureControls() {
@@ -304,7 +444,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
             row.spacing = 8
             row.translatesAutoresizingMaskIntoConstraints = false
             addSubview(row)
-            NSLayoutConstraint.activate([
+            NSLayoutConstraint.activate(row === controlsRow ? controlsRowInsets : [
                 row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
                 row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             ])
@@ -314,7 +454,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         preferredFieldWidth.priority = .defaultLow + 1
         NSLayoutConstraint.activate([
             preferredFieldWidth,
-            controlsRow.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            controlsTop,
             statusRow.topAnchor.constraint(equalTo: controlsRow.bottomAnchor, constant: 4),
             spinner.widthAnchor.constraint(equalToConstant: 16),
             spinner.heightAnchor.constraint(equalToConstant: 16),
@@ -323,9 +463,13 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     private func renderStatus(previous: Status) {
         let message = status.text + statusSuffix
-        statusLabel.stringValue = onLibraryExit == nil ? message : status.text
         statusLabel.toolTip = message.isEmpty ? nil : message
-        if onLibraryExit != nil { statusLabel.setAccessibilityLabel(message.isEmpty ? nil : message) }
+        if onLibraryExit != nil {
+            statusLabel.setAccessibilityLabel(message.isEmpty ? nil : message)
+            statusLabel.isHidden = message.isEmpty
+        } else {
+            statusLabel.stringValue = message
+        }
         if case .failed = status {
             statusLabel.textColor = .systemRed
         } else {
@@ -333,23 +477,24 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
 
         let isSearching = status.isSearching
-        if !isSearching, window?.firstResponder === cancelButton {
-            focusSearchField()
-        }
-        cancelButton.isHidden = !isSearching
         spinner.isHidden = !isSearching
         if isSearching && !previous.isSearching { spinner.startAnimation(nil) }
         if !isSearching && previous.isSearching { spinner.stopAnimation(nil) }
 
         let hasStatus = status != .idle
-        let showsStatusRow = hasStatus || onLibraryExit != nil
-        statusRow.isHidden = !showsStatusRow
-        if showsStatusRow && !expandedBottom.isActive {
-            compactBottom.isActive = false
-            expandedBottom.isActive = true
-        } else if !showsStatusRow && !compactBottom.isActive {
-            expandedBottom.isActive = false
-            compactBottom.isActive = true
+        if onLibraryExit != nil {
+            updateLibraryAction()
+        } else {
+            if !isSearching, window?.firstResponder === cancelButton { focusSearchField() }
+            cancelButton.isHidden = !isSearching
+            statusRow.isHidden = !hasStatus
+            if hasStatus && !expandedBottom.isActive {
+                compactBottom.isActive = false
+                expandedBottom.isActive = true
+            } else if !hasStatus && !compactBottom.isActive {
+                expandedBottom.isActive = false
+                compactBottom.isActive = true
+            }
         }
 
         if let window, window.isVisible, hasStatus, !isHiddenOrHasHiddenAncestor,

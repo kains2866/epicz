@@ -1553,6 +1553,7 @@ Return  Переименовать текущее изображение
 "photoSearch.progress" = "Совпадений: %1$@ · Проверено: %2$@/%3$@";
 "photoSearch.noResults" = "Подходящих фото не найдено";
 "photoSearch.results" = "Подходящих фото: %1$@";
+"photoSearch.toolbar.matches" = "Совпадения: %1$@";
 "photoSearch.cancelled" = "Поиск отменён";
 "photoSearch.stop" = "Остановить поиск";
 "photoSearch.exit" = "Выйти из поиска";

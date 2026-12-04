@@ -1553,6 +1553,7 @@ Arraste uma pasta ou imagem para abrir";
 "photoSearch.progress" = "Correspondências: %1$@ · Fotos verificadas: %2$@/%3$@";
 "photoSearch.noResults" = "Nenhuma foto correspondente encontrada";
 "photoSearch.results" = "Fotos correspondentes: %1$@";
+"photoSearch.toolbar.matches" = "Resultados: %1$@";
 "photoSearch.cancelled" = "Busca cancelada";
 "photoSearch.stop" = "Parar busca";
 "photoSearch.exit" = "Sair da busca";

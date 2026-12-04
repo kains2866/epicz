@@ -18,20 +18,226 @@ enum SystemPhotoLibrarySearchSelfTest {
             }
         }
 
-        await testEngine(check)
-        await testCache(check)
-        await testFilter(check)
-        await testCleanup(check)
-        await testController(check)
-        await testPickFilteredSearch(check)
-        await testReviewCommand(check)
-        await testSearchBatches(check)
+        testToolbarLayout(check)
+        if ProcessInfo.processInfo.environment["FLIPIC_LIBRARY_SEARCH_LAYOUT_ONLY"] != "1" {
+            await testEngine(check)
+            await testCache(check)
+            await testFilter(check)
+            await testCleanup(check)
+            await testController(check)
+            await testPickFilteredSearch(check)
+            await testReviewCommand(check)
+            await testSearchBatches(check)
+        }
 
-        NSLog("LIBSEARCH summary checks=%d failures=%d", checks, failures)
+        NSLog("LIBSEARCH summary checks=%d failures=%d language=%@", checks, failures, AppLanguage.identifier ?? "default")
         return failures
     }
 
     // MARK: - Viewer integration
+
+    private final class SearchToolbarTestWindow: NSWindow {
+        private(set) var keyLoopUpdates = 0
+
+        override func recalculateKeyViewLoop() {
+            super.recalculateKeyViewLoop()
+            keyLoopUpdates += 1
+        }
+    }
+
+    private static func testToolbarLayout(_ check: (Bool, String) -> Void) {
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let source = SearchFakeLibrary()
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let window = SearchToolbarTestWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 600),
+                                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        if CommandLine.arguments.contains("-NSForceRightToLeftWritingDirection") {
+            check(root.userInterfaceLayoutDirection == .rightToLeft, "the Arabic fixture exercises AppKit right-to-left layout")
+        }
+        source.loads.last?.finish([], SearchFakeAssets(count: 8))
+        source.requests.last { $0.size == PHImageManagerMaximumSize }?.finish(.image(dummyPixel!, final: true))
+        viewer.zoomIn(nil)
+        viewer.showLibraryPhotoSearch(nil)
+
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews.flatMap { [$0] + descendants($0) }
+        }
+        guard let bar = descendants(root).compactMap({ $0 as? EpiczPhotoSearchBar }).first,
+              let field = descendants(bar).compactMap({ $0 as? NSSearchField }).first,
+              let segmented = descendants(bar).compactMap({ $0 as? NSSegmentedControl }).first
+        else { check(false, "missing native search controls"); return }
+        func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+        func checkRow(_ action: String, context: String) -> (button: NSRect, fieldAndStatusWidth: CGFloat) {
+            let controls = descendants(bar).filter { !$0.isHiddenOrHasHiddenAncestor }
+            let mode = controls.filter { $0 is NSSegmentedControl || $0 is NSPopUpButton }
+            let status = controls.compactMap { $0 as? NSTextField }.first { $0 !== field && $0.toolTip != nil }
+            let button = controls.first { $0.identifier?.rawValue == action }
+            let exit = controls.first { $0.identifier?.rawValue == "photoSearch.exit" }
+            guard mode.count == 1, let status, let button, let exit else {
+                check(false, "\(context) has one mode control, a status and both actions")
+                return (.zero, 0)
+            }
+            let row = ([field, mode[0], status, button, exit] as [NSView]).map(rect)
+            let ordered = zip(row, row.dropFirst()).allSatisfy { leading, trailing in
+                root.userInterfaceLayoutDirection == .rightToLeft ? trailing.maxX <= leading.minX : leading.maxX <= trailing.minX
+            }
+            check(rect(root).insetBy(dx: 8, dy: 0).contains(rect(bar))
+                  && row.allSatisfy { abs($0.midY - row[0].midY) < 2 && rect(bar).contains($0) }
+                  && ordered
+                  && field.frame.width >= 96 && button.frame.width >= button.intrinsicContentSize.width - 1
+                  && exit.frame.width >= exit.intrinsicContentSize.width - 1
+                  && status.frame.width >= status.intrinsicContentSize.width - 1,
+                  "\(context) lays out interactive controls and status in one row")
+            check(status.toolTip == status.accessibilityLabel() && status.toolTip?.contains(bar.statusSuffix) == true,
+                  "\(context) exposes full status and batch range in the tooltip and accessibility label")
+            return (rect(button), field.frame.width + status.frame.width)
+        }
+        let query = "IMG_0003"
+        bar.restoreQuery(query, mode: .text)
+        guard let editor = field.currentEditor() as? NSTextView else {
+            check(false, "opening the toolbar focuses its search field")
+            return
+        }
+        let arguments = CommandLine.arguments
+        let screenshotDirectory: URL?
+        if ProcessInfo.processInfo.environment["FLIPIC_LIBRARY_SEARCH_SCREENSHOTS"] == "1",
+           let index = arguments.firstIndex(of: "--epicz-library-search-test"), arguments.indices.contains(index + 1) {
+            screenshotDirectory = RawPairSelfTest.isolatedFixtures(at: arguments[index + 1])
+        } else {
+            screenshotDirectory = nil
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            var wideFieldAndStatusWidth: CGFloat = 0
+            for width in [1500, 1400, 1200, 1000, 800, 640, 1500] {
+                let previousKeyLoopUpdates = window.keyLoopUpdates
+                let wasInline = abs(rect(bar).midY - rect(viewer.albums).midY) < 2
+                let hadModeMenu = segmented.isHidden
+                let context = "\(AppLanguage.identifier ?? "default") \(appearance.rawValue) at \(width)"
+                window.setContentSize(NSSize(width: width, height: width == 640 ? 420 : 600))
+                bar.showNextBatch(false)
+                bar.statusSuffix = " · " + L10n.f("photoSearch.batchRange", "第 %1$@–%2$@ 张，共 %3$@ 张 · 已索引 %4$@",
+                                                     "1", "2,000", "20,000", "1,234")
+                bar.updateStatus(.searching(processed: 1_234, total: 2_000, matches: 999))
+                root.layoutSubtreeIfNeeded()
+                let stop = checkRow("photoSearch.stop", context: context)
+                let isInline = abs(rect(bar).midY - rect(viewer.albums).midY) < 2
+                if wasInline != isInline || hadModeMenu != segmented.isHidden {
+                    check(window.keyLoopUpdates > previousKeyLoopUpdates,
+                          "\(context) recalculates keyboard navigation after changing the search layout")
+                }
+                if width == 1500 || width == 1400 {
+                    let neighbors = [rect(viewer.albums), rect(viewer.position)].sorted { $0.midX < $1.midX }
+                    check(abs(rect(bar).midY - rect(viewer.albums).midY) < 2 && rect(bar).minX >= neighbors[0].maxX
+                          && rect(bar).maxX <= neighbors[1].minX,
+                          "\(context) uses the space between albums and the browsing tools (bar=\(rect(bar)), neighbors=\(neighbors), tools=\(rect(viewer.tools)), edit=\(rect(viewer.editButton)))")
+                    if width == 1500 { wideFieldAndStatusWidth = stop.fieldAndStatusWidth }
+                    else {
+                        check(stop.fieldAndStatusWidth < wideFieldAndStatusWidth,
+                              "the field and status absorb the width change while modes and actions retain their full size")
+                    }
+                } else if width == 640 {
+                    check(rect(bar).maxY < rect(viewer.albums).minY && rect(viewer.canvas).maxY <= rect(bar).minY,
+                          "\(context) wraps the whole search group above the canvas")
+                    if let popup = descendants(bar).compactMap({ $0 as? NSPopUpButton }).first,
+                       !popup.isHiddenOrHasHiddenAncestor {
+                        let modes = Array(popup.itemArray.dropFirst())
+                        check(modes.count == 3 && modes.last?.state == .on
+                              && popup.accessibilityValue() as? String == segmented.label(forSegment: 2),
+                              "the compact mode menu preserves and announces the selected mode")
+                        var submittedMode: EpiczPhotoSearch.Mode?
+                        let submit = bar.onSubmit
+                        bar.onSubmit = { _, mode in submittedMode = mode }
+                        popup.menu?.performActionForItem(at: 2)
+                        bar.onSubmit = submit
+                        check(submittedMode == .content && segmented.selectedSegment == 1
+                              && modes.first(where: { $0.tag == 1 })?.state == .on,
+                              "changing the native menu resubmits the query and updates the segment and checkmark")
+                        bar.restoreQuery(query, mode: .text)
+                    }
+                }
+                if let screenshotDirectory, width == 1400 && appearance == .darkAqua {
+                    captureToolbar(root, in: screenshotDirectory, name: "photos-search-wide-dark", check: check)
+                }
+                bar.updateStatus(.finished(matches: 999))
+                bar.showNextBatch(true)
+                root.layoutSubtreeIfNeeded()
+                let next = checkRow("photoSearch.nextBatch", context: context)
+                check(abs(stop.button.midX - next.button.midX) < 1 && abs(stop.button.midY - next.button.midY) < 1,
+                      "\(context) uses the same location for Stop and Next Batch (stop=\(stop.button), next=\(next.button))")
+                check(field.currentEditor() === editor && editor.string == query && segmented.selectedSegment == 2,
+                      "\(context) preserves the active field editor, query and mode")
+                if let screenshotDirectory, width == 640 {
+                    let theme = appearance == .aqua ? "light" : "dark"
+                    captureToolbar(root, in: screenshotDirectory, name: "photos-search-minimum-\(theme)", check: check)
+                }
+            }
+        }
+        if let next = descendants(bar).compactMap({ $0 as? NSButton })
+            .first(where: { $0.identifier?.rawValue == "photoSearch.nextBatch" }) {
+            check(window.makeFirstResponder(next) && window.firstResponder === next,
+                  "Next Batch can receive keyboard focus")
+            bar.statusSuffix += " · 2,001"
+            check(window.firstResponder === next, "refreshing coverage preserves focus on Next Batch")
+            bar.showNextBatch(false)
+            check(field.currentEditor() != nil && window.firstResponder === field.currentEditor(),
+                  "removing Next Batch returns focus to the search field")
+        } else { check(false, "missing Next Batch for keyboard focus check") }
+        let positionText = viewer.position.stringValue
+        viewer.position.stringValue = ""
+        for width in stride(from: 640, through: 1500, by: 8) {
+            window.setContentSize(NSSize(width: width, height: 600))
+            root.layoutSubtreeIfNeeded()
+            if abs(rect(bar).midY - rect(viewer.albums).midY) < 2 { break }
+        }
+        let canvasBeforeCountChange = rect(viewer.canvas)
+        viewer.position.stringValue = positionText
+        root.needsLayout = true
+        root.layoutSubtreeIfNeeded()
+        check(!positionText.isEmpty && abs(rect(bar).midY - rect(viewer.albums).midY) < 2
+              && rect(viewer.canvas) == canvasBeforeCountChange,
+              "the position label can return from zero results without moving an inline search row")
+        window.setContentSize(NSSize(width: 1500, height: 600))
+        root.layoutSubtreeIfNeeded()
+        let originalViewport = viewer.canvas.viewState
+        if viewer.beginPeek() {
+            check(bar.isHiddenOrHasHiddenAncestor && viewer.searchIsMounted, "preview hides the mounted search group")
+            viewer.endPeek()
+            let restored = viewer.canvas.viewState
+            check(!bar.isHiddenOrHasHiddenAncestor && viewer.searchIsMounted && restored.fit == originalViewport.fit
+                  && abs(restored.zoom - originalViewport.zoom) < 0.01,
+                  "leaving preview restores the search group and canvas zoom")
+        } else { check(false, "could not enter preview with the search toolbar mounted") }
+        viewer.searchController.close()
+        root.layoutSubtreeIfNeeded()
+        check(!viewer.searchIsMounted && bar.superview == nil && rect(viewer.canvas).maxY < rect(viewer.albums).minY,
+              "closing search removes its controls and restores the original toolbar boundary")
+    }
+
+    private static func captureToolbar(_ view: NSView, in directory: URL, name: String,
+                                       check: (Bool, String) -> Void) {
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            check(false, "could not allocate the AppKit toolbar screenshot")
+            return
+        }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+        }
+        do {
+            guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                check(false, "could not encode the AppKit toolbar screenshot")
+                return
+            }
+            try png.write(to: directory.appendingPathComponent(name).appendingPathExtension("png"), options: .atomic)
+        } catch {
+            check(false, "could not write the AppKit toolbar screenshot")
+        }
+    }
 
     @MainActor
     private static func testController(_ check: (Bool, String) -> Void) async {
@@ -97,13 +303,6 @@ enum SystemPhotoLibrarySearchSelfTest {
         } else { check(false, "library search has a dedicated menu command") }
         check(viewer.searchIsMounted, "the viewer mounts the library search bar")
         root.layoutSubtreeIfNeeded()
-        if let bar = find(EpiczPhotoSearchBar.self, in: root), let canvas = find(ZoomableImageView.self, in: root) {
-            let searchFrame = bar.convert(bar.bounds, to: nil)
-            let albumFrame = viewer.albums.convert(viewer.albums.bounds, to: nil)
-            let canvasFrame = canvas.convert(canvas.bounds, to: nil)
-            check(searchFrame.maxY < albumFrame.minY && canvasFrame.maxY <= searchFrame.minY,
-                  "the search bar has its own space between the toolbar and canvas")
-        } else { check(false, "missing search bar or canvas") }
         // Two assets share one filename; both must surface as distinct IDs.
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         let deadline = Date().addingTimeInterval(40)

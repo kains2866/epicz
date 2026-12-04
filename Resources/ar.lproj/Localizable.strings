@@ -1553,6 +1553,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoSearch.progress" = "المطابقات: %1$@ · الصور المفحوصة: %2$@/%3$@";
 "photoSearch.noResults" = "لم يتم العثور على صور مطابقة";
 "photoSearch.results" = "الصور المطابقة: %1$@";
+"photoSearch.toolbar.matches" = "التطابقات: %1$@";
 "photoSearch.cancelled" = "أُلغي البحث";
 "photoSearch.stop" = "إيقاف البحث";
 "photoSearch.exit" = "إنهاء البحث";

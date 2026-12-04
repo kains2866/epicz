@@ -1553,6 +1553,7 @@ Trascina una cartella o un'immagine per aprire";
 "photoSearch.progress" = "Corrispondenze: %1$@ · Foto esaminate: %2$@/%3$@";
 "photoSearch.noResults" = "Nessuna foto corrispondente trovata";
 "photoSearch.results" = "Foto corrispondenti: %1$@";
+"photoSearch.toolbar.matches" = "Risultati: %1$@";
 "photoSearch.cancelled" = "Ricerca annullata";
 "photoSearch.stop" = "Interrompi ricerca";
 "photoSearch.exit" = "Esci dalla ricerca";
