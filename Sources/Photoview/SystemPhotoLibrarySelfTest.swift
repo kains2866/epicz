@@ -147,19 +147,27 @@ enum SystemPhotoLibrarySelfTest {
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:)),
                        #selector(viewer.toggleCompare(_:)), #selector(viewer.toggleCompare4(_:)), #selector(viewer.toggleBeforeAfter(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
+        // Issue #39 appends the pick, rating, color, favorite and filter sections as direct items.
+        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(SystemPhotoLibraryViewController.togglePickMenu(_:))),
+                                               NSStringFromSelector(#selector(SystemPhotoLibraryViewController.toggleFavoriteMenu(_:)))]
         check(strip.collectionView.dragURLs == nil && strip.collectionView.prepareDrag != nil,
               "library filmstrip prepares file promises for dragging")
-        check([thumbnailMenu, canvas.menu].allSatisfy { menu in
+        check([thumbnailMenu, canvas.menu].allSatisfy { (menu: NSMenu?) in
             guard let items = menu?.items else { return false }
             let commands = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
             let submenus = items.compactMap(\.submenu)
             let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
-            return commands.count == actions.count && Set(origins.map(\.action)) == Set(actions)
+            let direct = commands.filter { $0.representedObject is LibraryContextTarget == false }
+            return commands.count == origins.count + direct.count
+                && Set(origins.map(\.action)) == Set(actions)
+                && Set(direct.map { NSStringFromSelector($0.action!) }) == picksDirectActions
                 && origins.allSatisfy { $0.viewer === viewer && $0.asset.id == "20" }
-                && commands.allSatisfy { $0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)) }
-                && submenus.count == 1 && submenus.first?.delegate === viewer
-                && (submenus.first as? LibraryOpenWithMenu)?.asset?.id == "20"
-        }, "filmstrip and canvas expose each library command once and target the library viewer and revision")
+                && commands.allSatisfy { ($0.representedObject as? LibraryContextTarget) != nil
+                    ? ($0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)))
+                    : ($0.target === viewer) }
+                && submenus.count == 4
+                && submenus.compactMap { $0 as? LibraryOpenWithMenu }.first?.asset?.id == "20"
+        }, "filmstrip and canvas expose each library and culling command once and target the library viewer and revision")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -483,6 +491,7 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     }
 
     var permission = LibraryPermission.allowed
+    var deletionProvider: LibraryDeletionProviding?
     var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }
@@ -491,6 +500,14 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     var stops = 0
     var authorizations = 0
     var staleAssetIDs = Set<String>()
+    var libraryIdentifier = "system"
+    var supportsNativeRatings = false
+    var nativeRatings: [String: Int] = [:]
+    var favorites = Set<String>()
+    var ratingWrites: [(rating: Int, ids: [String])] = []
+    var favoriteWrites: [(favorite: Bool, ids: [String])] = []
+    var failAllWrites = false
+    var recordedWriteFailures = false
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed && !staleAssetIDs.contains(item.id) }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
@@ -511,5 +528,17 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     func cancel(_ request: Int32) { cancelled.insert(request) }
     func observe(_ changed: @escaping () -> Void) { self.changed = changed }
     func stop() { stops += 1; changed = nil }
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
+        favoriteWrites.append((favorite, ids))
+        if favorite { favorites.formUnion(ids) } else { favorites.subtract(ids) }
+        completion(true)
+    }
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
+        ratingWrites.append((rating, ids))
+        for id in ids { nativeRatings[id] = rating }
+        completion(true)
+    }
 }
 #endif

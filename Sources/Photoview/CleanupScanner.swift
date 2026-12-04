@@ -239,6 +239,12 @@ final class CleanupScanner {
                 ?? ImageLoader.rawEmbeddedPreview(url: url, maxPixel: analysisMaxPixel)
                 ?? ImageLoader.renderThumbnail(url: url, maxPixel: analysisMaxPixel,
                                                allowEmbedded: CleanupUnit.isRaw(url)) else { return nil }
+        let capture = FolderModel.readCaptureDate(url: url, fallback: unit.modified)
+        return analyze(img, fileSize: unit.fileSize, modified: unit.modified, capture: capture)
+    }
+
+    static func analyze(_ img: CGImage, fileSize: Int = 0, modified: Date? = nil,
+                        capture: Date? = nil) -> CleanupMetrics {
         let gray = GrayImage(img)
 
         let faces = VNDetectFaceLandmarksRequest()
@@ -284,9 +290,8 @@ final class CleanupScanner {
         if let obs = printReq.results?.first {
             printData = try? NSKeyedArchiver.archivedData(withRootObject: obs, requiringSecureCoding: true)
         }
-        let capture = FolderModel.readCaptureDate(url: url, fallback: unit.modified)
-        return CleanupMetrics(fileSize: unit.fileSize, modified: unit.modified?.timeIntervalSince1970 ?? 0,
-                              captureDate: capture.timeIntervalSince1970,
+        return CleanupMetrics(fileSize: fileSize, modified: modified?.timeIntervalSince1970 ?? 0,
+                              captureDate: capture?.timeIntervalSince1970 ?? 0,
                               sharpness: gray.sharpness(), faceSharpness: faceSharp, faceCount: faceCount,
                               closedFaces: closed, eyeOpenness: openness, eyeDarkness: darkness, faces: faceEyes,
                               featurePrint: printData, printRevision: printRevision, version: metricsVersion)

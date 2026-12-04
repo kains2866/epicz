@@ -12,7 +12,32 @@ enum LibraryPhotoPackage {
 }
 
 enum LibraryPermission { case unknown, allowed, denied, restricted }
-struct LibraryAlbum { let id: String; let title: String }
+struct LibraryAlbum {
+    let id: String
+    let title: String
+    let parentIDs: [String]
+    let membership: LibraryMembershipCapabilities
+    let displayTitle: String
+
+    init(id: String, title: String, parentIDs: [String] = [], membership: LibraryMembershipCapabilities = [], ordinal: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.parentIDs = parentIDs
+        self.membership = membership
+        displayTitle = ordinal.map { "\(title) (\($0))" } ?? title
+    }
+
+    static func disambiguate(_ albums: [Self]) -> [Self] {
+        let counts = Dictionary(grouping: albums, by: \.title).mapValues(\.count)
+        var seen: [String: Int] = [:]
+        return albums.map { album in
+            guard counts[album.title, default: 0] > 1 else { return album }
+            seen[album.title, default: 0] += 1
+            return Self(id: album.id, title: album.title, parentIDs: album.parentIDs, membership: album.membership,
+                        ordinal: seen[album.title])
+        }
+    }
+}
 enum LibrarySortKey { case libraryOrder, captureDate, modificationDate, name }
 struct LibrarySortOrder: Equatable {
     var key: LibrarySortKey = .libraryOrder
@@ -26,6 +51,8 @@ struct LibraryImageItem: Equatable {
     let modificationDate: Date?
     let media: Media
     let hasAdjustments: Bool
+    let isFavorite: Bool
+    let nativeRating: Int?
     var isLivePhoto: Bool { media == .livePhoto }
     var videoDuration: TimeInterval? {
         if case let .video(duration) = media { return duration }
@@ -33,16 +60,21 @@ struct LibraryImageItem: Equatable {
     }
     var isVideo: Bool { videoDuration != nil }
 
-    init(id: String, pixelSize: CGSize, modificationDate: Date?, isLivePhoto: Bool = false, hasAdjustments: Bool = false) {
-        self.init(id: id, pixelSize: pixelSize, modificationDate: modificationDate, media: isLivePhoto ? .livePhoto : .photo, hasAdjustments: hasAdjustments)
+    init(id: String, pixelSize: CGSize, modificationDate: Date?, isLivePhoto: Bool = false, hasAdjustments: Bool = false,
+         isFavorite: Bool = false, nativeRating: Int? = nil) {
+        self.init(id: id, pixelSize: pixelSize, modificationDate: modificationDate, media: isLivePhoto ? .livePhoto : .photo, hasAdjustments: hasAdjustments,
+                  isFavorite: isFavorite, nativeRating: nativeRating)
     }
 
-    init(id: String, pixelSize: CGSize, modificationDate: Date?, media: Media, hasAdjustments: Bool = false) {
+    init(id: String, pixelSize: CGSize, modificationDate: Date?, media: Media, hasAdjustments: Bool = false,
+         isFavorite: Bool = false, nativeRating: Int? = nil) {
         self.id = id
         self.pixelSize = pixelSize
         self.modificationDate = modificationDate
         self.media = media
         self.hasAdjustments = hasAdjustments
+        self.isFavorite = isFavorite
+        self.nativeRating = nativeRating
     }
 
     init(asset: PHAsset) {
@@ -54,7 +86,8 @@ struct LibraryImageItem: Equatable {
             media = asset.mediaSubtypes.contains(.photoLive) || asset.playbackStyle == .livePhoto ? .livePhoto : .photo
         }
         self.init(id: asset.localIdentifier, pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                  modificationDate: asset.modificationDate, media: media, hasAdjustments: asset.hasAdjustments)
+                  modificationDate: asset.modificationDate, media: media, hasAdjustments: asset.hasAdjustments,
+                  isFavorite: asset.isFavorite, nativeRating: PhotoKitRating.read(asset))
     }
 }
 
@@ -109,6 +142,11 @@ extension LibraryAssets {
 
 protocol SystemLibraryProviding: AnyObject {
     var permission: LibraryPermission { get }
+    /// Namespace for Flipic-local picks, colors and fallback ratings (issue #39).
+    var libraryIdentifier: String { get }
+    /// True when this runtime exposes the native per-asset rating (macOS 27).
+    var supportsNativeRatings: Bool { get }
+    var deletionProvider: LibraryDeletionProviding? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -116,9 +154,20 @@ protocol SystemLibraryProviding: AnyObject {
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
+    /// Read-only original filename of the asset's photo resource, when it can
+    /// be read locally. The default reports no name.
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
     func observe(_ changed: @escaping () -> Void)
     func stop()
+    /// Production-only PhotoKit writes; tests must inject synthetic results instead.
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void)
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void)
+    var membershipProvider: SystemPhotoLibraryMembership? { get }
+    var canEditAlbumMembership: Bool { get }
 }
 
 extension SystemLibraryProviding {
@@ -128,13 +177,31 @@ extension SystemLibraryProviding {
                 progress: progress) { result, _ in completion(result) }
     }
 
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        request(item: item, size: size, version: .current, resize: .fast, network: false,
+                progress: { _ in }) { result, _ in completion(result) }
+    }
+    /// Read-only original filename of the asset's photo resource, when it can
+    /// be read locally. The default reports no name.
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        completion(nil)
+    }
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
+    var membershipProvider: SystemPhotoLibraryMembership? { nil }
+    var canEditAlbumMembership: Bool { false }
+    var deletionProvider: LibraryDeletionProviding? { nil }
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
+    var libraryIdentifier: String { "system" }
+    var supportsNativeRatings: Bool { false }
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) { completion(false) }
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) { completion(false) }
 }
 
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
-protocol PhotoKitAccess: AnyObject {
+protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
@@ -152,6 +219,38 @@ protocol PhotoKitAccess: AnyObject {
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+}
+
+/// Native per-asset rating (macOS 27 SDK and runtime). Missing capability maps
+/// to nil so older systems fall back to the local store without data loss.
+enum PhotoKitRating {
+    static func read(_ asset: PHAsset) -> Int? {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { return max(0, Int(asset.rating.rawValue)) }
+        #endif
+        return nil
+    }
+
+    static var isSupported: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { return true }
+        #endif
+        return false
+    }
+
+    /// Applies `rating` inside a performChanges batch. Production only.
+    static func apply(_ rating: Int, to assets: [PHAsset]) throws {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            let value = PHAsset.Rating(rawValue: min(max(rating, 0), 5)) ?? .unset
+            for asset in assets {
+                PHAssetChangeRequest(for: asset).rating = value
+            }
+            return
+        }
+        #endif
+        throw CocoaError(.featureUnsupported)
+    }
 }
 
 enum LibraryPhotoFilename {
@@ -372,6 +471,9 @@ private final class PendingPhotoKitRequest {
 // observer and request IDs. PhotoKit may call back before requestImage returns its ID.
 final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoProviding, LibraryVideoProviding {
     private let access: PhotoKitAccess
+    let membershipProvider: SystemPhotoLibraryMembership?
+
+    var canEditAlbumMembership: Bool { SystemPhotoLibraryMembership.canEditMembership(access.status) }
     private let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.qualityOfService = .userInitiated
@@ -389,8 +491,19 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var observer: LibraryChangeObserver?
     private var changed: (() -> Void)?
 
-    convenience init() { self.init(access: SystemPhotos()) }
-    init(access: PhotoKitAccess) { self.access = access }
+    let deletionProvider: LibraryDeletionProviding?
+
+    convenience init() {
+        self.init(access: SystemPhotos(), membershipProvider: .shared,
+                  deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()))
+    }
+
+    init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil,
+         deletionProvider: LibraryDeletionProviding? = nil) {
+        self.access = access
+        self.membershipProvider = membershipProvider
+        self.deletionProvider = deletionProvider
+    }
     deinit { stop() }
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
@@ -425,17 +538,20 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             var selected: PHAssetCollection?
             var collectionResults: [PHFetchResult<PHCollection>] = []
 
-            func visit(_ folder: PHCollectionList?, prefix: String) {
+            let canEditMembership = SystemPhotoLibraryMembership.canEditMembership(access.status)
+            func visit(_ folder: PHCollectionList?, prefix: String, parentIDs: [String]) {
                 let collections = access.collections(in: folder)
                 collectionResults.append(collections)
                 for index in 0..<collections.count {
                     guard !operation.isCancelled else { return }
                     let collection = collections.object(at: index)
-                    let path = prefix + (collection.localizedTitle ?? collection.localIdentifier)
+                    let name = collection.localizedTitle ?? collection.localIdentifier
+                    let path = prefix + name
                     if let child = collection as? PHCollectionList {
-                        visit(child, prefix: path + " / ")
+                        visit(child, prefix: path + " / ", parentIDs: parentIDs + [child.localIdentifier])
                     } else if let album = collection as? PHAssetCollection {
-                        albums.append(LibraryAlbum(id: album.localIdentifier, title: path))
+                        let membership = canEditMembership ? SystemPhotoLibraryMembership.capabilities(for: album) : []
+                        albums.append(LibraryAlbum(id: album.localIdentifier, title: path, parentIDs: parentIDs, membership: membership))
                         if album.localIdentifier == albumID { selected = album }
                     }
                 }
@@ -444,7 +560,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             var result: PHFetchResult<PHAsset>?
             let hasAccess = LibraryPermission(access.status) == .allowed
             if hasAccess {
-                visit(nil, prefix: "")
+                visit(nil, prefix: "", parentIDs: [])
                 guard !operation.isCancelled else { return }
                 if albumID == nil || selected != nil {
                     let descriptors: [NSSortDescriptor]
@@ -492,9 +608,82 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         queue.addOperation(operation)
     }
 
+func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [access] in
+            guard LibraryPermission(access.status) == .allowed,
+                  let asset = currentAsset(for: item, using: access) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let name = access.originalFilename(for: asset)
+            DispatchQueue.main.async { completion(name) }
+        }
+        queue.addOperation(operation)
+    }
+
+    /// Exact-duplicate identity for the read-only quality review. The whole
+    /// resource group is hashed from local PhotoKit data (originals, RAW
+    /// alternates, Live Photo video) without network access, so two assets
+    /// only group when every resource carries the same bytes. nil means the
+    /// group could not be verified locally and the asset is left out.
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? {
+        guard !Task.isCancelled else { return nil }
+        let resources: [PHAssetResource]? = await withCheckedContinuation { continuation in
+            let operation = BlockOperation()
+            operation.addExecutionBlock { [access] in
+                guard let asset = currentAsset(for: item, using: access) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let group = PHAssetResource.assetResources(for: asset)
+                continuation.resume(returning: group.isEmpty ? nil : group)
+            }
+            queue.addOperation(operation)
+        }
+        guard let resources, !Task.isCancelled else { return nil }
+        var fingerprints: [LibraryResourceFingerprint] = []
+        for resource in resources {
+            guard LibraryPermission(access.status) == .allowed, !Task.isCancelled,
+                  let fingerprint = await read(resource), !Task.isCancelled else { return nil }
+            fingerprints.append(fingerprint)
+        }
+        guard currentAsset(for: item, using: access) != nil, !Task.isCancelled else { return nil }
+        return LibraryResourceIdentity(fingerprints)
+    }
+
+    private func read(_ resource: PHAssetResource) async -> LibraryResourceFingerprint? {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        let digest = await LibraryResourceDigest().read { data, completion in
+            let request = PHAssetResourceManager.default().requestData(
+                for: resource, options: options, dataReceivedHandler: data, completionHandler: completion)
+            return { PHAssetResourceManager.default().cancelDataRequest(request) }
+        }
+        guard let digest else { return nil }
+        return LibraryResourceFingerprint(type: resource.type.rawValue,
+                                          format: resource.uniformTypeIdentifier, digest: digest)
+    }
+
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
+        requestImage(item: item, size: size, version: version, resize: resize, network: network,
+                     delivery: .opportunistic, progress: progress, completion: completion)
+    }
+
+    /// Search and the read-only review need the best local rendition rather
+    /// than the fast opportunistic preview used for browsing.
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        requestImage(item: item, size: size, version: .current, resize: .fast, network: false,
+                     delivery: .highQualityFormat, progress: { _ in }) { result, _ in completion(result) }
+    }
+
+    private func requestImage(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                              resize: PHImageRequestOptionsResizeMode, network: Bool,
+                              delivery: PHImageRequestOptionsDeliveryMode, progress: @escaping (Double) -> Void,
+                              completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
         requestAsset(item, size: size, failure: (LibraryImageResult.failure, nil as CGSize?), progress: progress,
                      completion: { completion($0.0, $0.1) }, isFinal: { result in
                          if case .image(_, final: false) = result.0 { return false }
@@ -502,7 +691,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                      }) { access, asset, progress, deliver in
             let options = PHImageRequestOptions()
             options.version = version
-            options.deliveryMode = .opportunistic
+            options.deliveryMode = delivery
             options.resizeMode = resize
             let allowNetwork = network && asset.mediaType == .image
             options.isNetworkAccessAllowed = allowNetwork
@@ -643,6 +832,39 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         pending.cancelled = true
         pending.operation.cancel()
         if let nativeID = pending.nativeID { access.cancel(nativeID) }
+    }
+
+    var supportsNativeRatings: Bool { PhotoKitRating.isSupported }
+
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+        performProductionWrite(ids: ids, completion: completion) { assets in
+            for asset in assets {
+                PHAssetChangeRequest(for: asset).isFavorite = favorite
+            }
+        }
+    }
+
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard PhotoKitRating.isSupported else { completion(false); return }
+        performProductionWrite(ids: ids, completion: completion) { assets in
+            try PhotoKitRating.apply(rating, to: assets)
+        }
+    }
+
+    /// PhotoKit writes run here and only here: permission is checked first and
+    /// the change batch is applied through performChanges on the shared library.
+    private func performProductionWrite(ids: [String], completion: @escaping (Bool) -> Void,
+                                        changes: @escaping ([PHAsset]) throws -> Void) {
+        guard !ids.isEmpty, LibraryPermission(access.status) == .allowed else { completion(false); return }
+        let result = access.assets(ids: ids)
+        let assets = result.objects(at: IndexSet(integersIn: 0..<result.count))
+        PHPhotoLibrary.shared().performChanges {
+            // A thrown change aborts the batch; the completion handler below
+            // still delivers the outcome, so failures are reported exactly once.
+            _ = try? changes(assets)
+        } completionHandler: { success, _ in
+            DispatchQueue.main.async { completion(success) }
+        }
     }
 
     func observe(_ changed: @escaping () -> Void) {

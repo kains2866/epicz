@@ -27,6 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var activeViewer: ViewerViewController? { activeController?.contentViewController as? ViewerViewController }
 
+    private var keyPhotosViewer: SystemPhotoLibraryViewController? {
+        NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController
+    }
+
+    @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
+        keyPhotosViewer?.deleteFromPhotosLibrary(sender)
+    }
+
     /// 新开一个看图窗口：沿用记住的大小，放在屏幕正中
     @discardableResult
     func newViewerWindow() -> ViewerWindowController {
@@ -127,6 +135,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if CommandLine.arguments.contains("--system-photo-library-picks-test") {
+            // Issue #39 self-test: quiet mode plus an isolated app home; the test
+            // itself only uses fakes and an isolated defaults suite.
+            let arguments = CommandLine.arguments
+            guard QuietTest.on, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]?.hasPrefix("/") == true,
+                  let index = arguments.firstIndex(of: "--system-photo-library-picks-test"),
+                  arguments.indices.contains(index + 1) else {
+                fputs("The picks self-test requires quiet mode, an isolated app home, and a fixture directory.\n", stderr)
+                exit(2)
+            }
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(SystemPhotoLibraryPicksSelfTest.run())
+            }
+            return
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-viewer-test") {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run()))
+            }
+            return
+        }
+        if photoWorkflowFixtures(for: "--system-photo-library-membership-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryMembershipSelfTest.run()) }
+            }
+            return
+        }
+        if photoWorkflowFixtures(for: "--system-photo-library-deletion-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryDeletionSelfTest.run()) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-test") {
             Theme.apply()
             buildMenu()
@@ -136,7 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let rotation = SystemPhotoLibraryRotationSelfTest.run()
                 Task { @MainActor in
                     let translation = await SystemPhotoLibraryToolsSelfTest.runHostedTranslationCancellation()
-                    exit(max(host, viewer, rotation, translation))
+                    let search = await SystemPhotoLibrarySearchSelfTest.run()
+                    exit(max(host, viewer, rotation, search, translation))
                 }
             }
             return
@@ -195,6 +243,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--epicz-photo-search-test") {
             guard QuietTest.on else { exit(2) }
             Task { @MainActor in exit(await EpiczPhotoSearchSelfTest.run(includeVision: true)) }
+            return
+        }
+        if photoWorkflowFixtures(for: "--epicz-library-search-test") != nil {
+            buildMenu()
+            Task { @MainActor in exit(await SystemPhotoLibrarySearchSelfTest.run()) }
             return
         }
         #endif
@@ -1816,6 +1869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
         #selector(ViewerViewController.showPhotoSearch(_:)): .photoSearch,
+        #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:)): .photoSearch,
     ]
     /// App 菜单里的「设为默认看图软件」：App Store 版改不了默认打开方式，没有这一项
     private static let appMenuActions: [Selector: ShortcutAction] = [
@@ -2011,6 +2065,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.newWindow", "新建窗口"), #selector(AppDelegate.newWindowAction(_:)), "n").target = self
             item(m, L10n.t("menu.open", "打开…"), #selector(ViewerViewController.openFolderPanel(_:)), "o")
             item(m, L10n.t("library.open", "打开系统照片图库"), #selector(openSystemPhotoLibrary(_:)))
+            item(m, LibraryMembershipText.title(for: .add), #selector(SystemPhotoLibraryViewController.addPhotosToAlbum(_:)))
+            item(m, LibraryMembershipText.title(for: .remove), #selector(SystemPhotoLibraryViewController.removePhotosFromAlbum(_:)))
+            item(m, LibraryMembershipText.reverse, #selector(SystemPhotoLibraryViewController.reverseAlbumMembership(_:)))
             let recent = NSMenuItem(title: L10n.t("menu.openRecent", "最近打开"), action: nil, keyEquivalent: "")
             recentMenu.title = recent.title
             recentMenu.delegate = self
@@ -2161,6 +2218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(tagFilterItem)
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
             item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
+            item(m, L10n.t("photoSearch.library", "搜索图库照片"), #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))
@@ -2175,6 +2233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW"), #selector(ViewerViewController.toggleRawJPEGMerge(_:)))
             item(m, L10n.t("menu.switchPair", "切换看 JPG / RAW"), #selector(ViewerViewController.switchRawJPEGMember(_:)))
             m.addItem(.separator())
+            item(m, SystemPhotoLibraryViewController.libraryDeletionMenuTitle, #selector(deleteFromPhotosLibrary(_:))).target = self
             item(m, L10n.t("menu.border", "加边框…"), #selector(ViewerViewController.addBorder(_:)))
             if TextRecognition.isAvailable {
                 m.addItem(.separator())
@@ -2208,6 +2267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.cleanup", "清理模式"), #selector(ViewerViewController.toggleCleanup(_:)))
+            item(m, L10n.t("menu.reviewQuality", "复查照片质量…"), #selector(SystemPhotoLibraryViewController.showPhotoReview(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.wallpaper", "设为桌面壁纸"), #selector(ViewerViewController.setWallpaper(_:)))
         }
@@ -2275,6 +2335,9 @@ extension AppDelegate: NSMenuItemValidation {
         if menuItem.action == #selector(closePhotosOrWindow(_:)) {
             menuItem.title = L10n.t("menu.close", "关闭窗口")
             return NSApp.keyWindow != nil
+        }
+        if menuItem.action == #selector(deleteFromPhotosLibrary(_:)) {
+            return keyPhotosViewer?.canDeleteFromPhotosLibrary(menuItem) == true
         }
         return true
     }

@@ -226,9 +226,12 @@ final class InfoPanelView: NSVisualEffectView {
 
     // MARK: - 内容
 
-    func showLibraryInfo(_ info: PhotoInfo, isVideo: Bool) {
+    private var librarySummary = ""
+
+    func showLibraryInfo(_ info: PhotoInfo, isVideo: Bool, summary: String = "") {
         clear(isVideo: isVideo)
         self.info = info
+        librarySummary = summary
         showsLibraryInfo = true
         mapView.usesFolderSessionPreference = false
         self.isVideo = isVideo
@@ -302,6 +305,7 @@ final class InfoPanelView: NSVisualEffectView {
     func clear(isVideo: Bool) {
         guard hasInfo else { return }
         showsLibraryInfo = false
+        librarySummary = ""
         info = PhotoInfo()
         rating = 0
         tags = []
@@ -401,6 +405,11 @@ final class InfoPanelView: NSVisualEffectView {
         addRating()
         addTags()
         addHistogram()
+        if !librarySummary.isEmpty {
+            let summary = NSTextField(wrappingLabelWithString: librarySummary)
+            summary.font = .systemFont(ofSize: 12)
+            stack.addArrangedSubview(summary)
+        }
         if info.common.isEmpty && !hasCaption {
             let none = NSTextField(labelWithString: L10n.t("ui.noExif", "此文件没有 EXIF 信息"))
             none.font = .systemFont(ofSize: 12)

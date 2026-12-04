@@ -1,4 +1,4 @@
-// Compile this file together with Sources/Photoview/SystemPhotoLibrarySource.swift.
+// Compile this file together with Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Deletion}.swift.
 import AppKit
 import AVFoundation
 import Photos
@@ -13,6 +13,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     }
     override var localIdentifier: String { "asset-\(number)" }
     override var hasAdjustments: Bool { number == 9_999 }
+    override var isFavorite: Bool { false }
     override var pixelWidth: Int { 1200 }
     override var pixelHeight: Int { 800 }
     override var mediaType: PHAssetMediaType { number == 8 ? .video : .image }
@@ -61,7 +62,7 @@ private final class Collections: PHFetchResult<PHCollection>, @unchecked Sendabl
     override func object(at index: Int) -> PHCollection { items[index] }
 }
 
-private final class FakePhotos: PhotoKitAccess {
+private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     var status: PHAuthorizationStatus = .authorized
     var prompts = 0
     let assets = Assets()
@@ -527,6 +528,16 @@ private struct ProviderTests {
             precondition(photos.options?.isSynchronous == false)
         }
         precondition(item.hasAdjustments)
+        _ = source.requestLocalAnalysis(item: item, size: size) {
+            precondition(Thread.isMainThread)
+            if case .image(_, final: true) = $0 { events.append("analysis") }
+        }
+        started(false)
+        precondition(photos.options?.deliveryMode == .highQualityFormat)
+        photos.result?(image, nil)
+        wait { events == ["analysis"] }
+        events = []
+        photos.options = nil
         photos.assets.revisions[9_999] = 2
         _ = start(false, target: PHImageManagerMaximumSize)
         wait { events == ["failure"] }

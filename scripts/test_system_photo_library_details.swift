@@ -1,5 +1,5 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,CaptionBoilerplate,SystemPhotoLibrarySource,SystemPhotoLibraryDetails}.swift scripts/test_system_photo_library_details.swift -o /tmp/epicz-details-test && /tmp/epicz-details-test
+// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,CaptionBoilerplate}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Details,Deletion}.swift scripts/test_system_photo_library_details.swift -o /tmp/epicz-details-test && /tmp/epicz-details-test
 import AppKit
 import CoreLocation
 import ImageIO
