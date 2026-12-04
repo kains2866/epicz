@@ -155,6 +155,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var isPeeking: Bool { peek != nil }
     var presentation: LibraryPresentationWindow?
     let slideshow = LibrarySlideshow()
+    let slideHint = ViewerMessageHUD()
+    var hideSlideHint: DispatchWorkItem?
+    var slideTracking: NSTrackingArea?
+    var hideSlideControls: DispatchWorkItem?
+    var slideControlsVisible = false
+    lazy var canvasAboveStrip = canvas.bottomAnchor.constraint(equalTo: strip.topAnchor)
+    lazy var canvasToBottom = canvas.bottomAnchor.constraint(equalTo: view.bottomAnchor)
 
     private(set) var assets: LibraryAssets?
     var comparison: LibraryPhotoComparison? { didSet { updateBrowseBar() } }
@@ -324,6 +331,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
+        slideHint.install(in: browser)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
         let preferredTop = overlayArea.topAnchor.constraint(equalTo: canvas.topAnchor)
@@ -360,7 +368,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             overlayArea.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
+            canvasAboveStrip,
             video.bar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             video.bar.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
             inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
@@ -678,7 +686,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                      automaticDownload: !localOnly, localOnly: localOnly || keepsDisplayLocal)
     }
 
-    private var canInspect: Bool { !suspendsOverlays && canUseCanvasPhoto && canvas.currentImage != nil }
+    private var canInspect: Bool { !suspendsOverlays && !slideshow.active && canUseCanvasPhoto && canvas.currentImage != nil }
     private var canInspectFocus: Bool { canInspect && preview.member == nil }
 
     private func displayedImageChanged() {
@@ -688,7 +696,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         refreshInspection()
     }
 
-    private func refreshInspection(notifyMissingFocus: Bool = false) {
+    func refreshInspection(notifyMissingFocus: Bool = false) {
         let image = canInspect ? canvas.inspectedImage : nil
         inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
         inspect.refresh(on: canvas, image: image, preservesAF: true, canApply: { [weak self] in
@@ -1551,6 +1559,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func showLibraryPhotoSearch(_ sender: Any?) {
         guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
+        stopSlideshow()
         let wasMounted = searchController.isMounted
         searchController.mount(in: tools.corner, width: placeTitleBar(searching: true))
         if !wasMounted { updateSearchLayout() }
@@ -1678,6 +1687,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// and only local renditions are read; nothing is written or downloaded.
     @objc func showPhotoReview(_ sender: Any?) {
         guard libraryToolsAvailable, acceptsLibraryMenu(sender), !scopeLoadPending, let scope = assets, scope.count > 0 else { return }
+        stopSlideshow()
         closeReview()
         let window = min(scope.count, LibraryCleanupScan.windowLimit)
         var items: [LibraryImageItem] = []
@@ -1940,7 +1950,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let text: String
         var action: String?
         switch liveStatus ?? status {
-        case .ready: text = slideshow.paused ? L10n.t("msg.slidePaused", "已暂停 · 单击继续") : ""
+        case .ready: text = ""
         case .loading:
             if isLive { text = L10n.t("photoLibrary.liveLoading", "正在准备实况照片…") }
             else { text = L10n.t("photoLibrary.loading", "正在载入…") }
@@ -2263,8 +2273,13 @@ extension SystemPhotoLibraryViewController {
         if exportMessage == reason { showExportMessage(nil) }
     }
 
-    private func updateBrowseBar() {
-        let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && !slideshow.active &&
+    func isOverSlideControls(_ point: CGPoint) -> Bool {
+        [browseBar, strip].contains { !$0.isHidden && $0.bounds.contains($0.convert(point, from: view)) }
+    }
+
+    func updateBrowseBar() {
+        let showDuringPlayback = slideControlsVisible && ViewerViewController.showToolbar
+        let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && (!slideshow.active || showDuringPlayback) &&
             comparison == nil && reviewView == nil && liveStatus == nil && liveView == nil
         liveButton.isHidden = !(visible && livePhotoAvailable)
         browseBar.isHidden = !visible
@@ -2278,7 +2293,12 @@ extension SystemPhotoLibraryViewController {
                 button.isEnabled = editable
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
             case #selector(exportAs(_:)): button.isEnabled = canStartBatch(nil)
-            case #selector(toggleSlideshow(_:)): button.isEnabled = tools.slideshow.isEnabled
+            case #selector(toggleSlideshow(_:)):
+                button.isEnabled = slideshow.active || canStartSlideshow
+                let title = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : ShortcutAction.slideshow.title
+                button.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: title)
+                button.setAccessibilityLabel(title)
+                button.toolTip = slideshow.active ? title + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : title
             case #selector(toggleFilmstrip(_:)): button.state = stripVisible ? .on : .off
             default: button.isEnabled = canZoom && canvas.currentImage != nil
             }
@@ -2287,13 +2307,7 @@ extension SystemPhotoLibraryViewController {
 
     func updateToolButtons() {
         let available = libraryToolsAvailable
-        tools.slideshow.isHidden = !slideshow.active
-        tools.slideshow.isEnabled = slideshow.active || canStartSlideshow
         updateBrowseBar()
-        let slideTitle = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
-        tools.slideshow.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: slideTitle)
-        tools.slideshow.setAccessibilityLabel(slideTitle)
-        tools.slideshow.toolTip = slideshow.active ? slideTitle + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : slideTitle
         video.showTransport(duration: mediaScopeReady ? displayedAsset?.videoDuration : nil)
         detailsAboveVideoBar?.isActive = !video.bar.isHidden
         reviewAboveTransport?.isActive = !video.bar.isHidden
@@ -2403,7 +2417,7 @@ extension SystemPhotoLibraryViewController {
 
     func updateDetailsPresentation() {
         guard let panel = detailsPanel else { return }
-        setDetailsVisible(showsInfo && canShowDetails && !suspendsOverlays && !isPeeking, panel: panel)
+        setDetailsVisible(showsInfo && canShowDetails && !suspendsOverlays && !isPeeking && !slideshow.active, panel: panel)
     }
 
     private func setDetailsVisible(_ visible: Bool, panel: InfoPanelView) {

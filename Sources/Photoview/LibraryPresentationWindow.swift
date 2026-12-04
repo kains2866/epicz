@@ -9,7 +9,7 @@ final class LibraryPresentationWindow: NSObject {
     private(set) var entering = false
     private var ownsFullScreen = false
     private var exitRequested = false
-    private var exiting = false
+    private(set) var exiting = false
     private var retriedExit = false
     private var normalFrame: NSRect?
 
@@ -55,6 +55,7 @@ final class LibraryPresentationWindow: NSObject {
         ownsFullScreen = false
         exitRequested = false
         restoreNormalFrame()
+        viewer?.stopSlideshow()
     }
 
     private func restoreNormalFrame() {

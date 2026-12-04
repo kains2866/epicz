@@ -15,7 +15,7 @@ final class ViewerViewController: NSViewController {
     private var lutSourceURL: URL?
     private var lutSourceRevision = UUID()
     let filmstrip = FilmstripView()
-    private let hudView = NSVisualEffectView()
+    private let hudView = ViewerMessageHUD()
     /// 拉直 / 旋转没保存时底部那一条
     let rotationBar = RotationBar()
     /// 正在拉直时记着进来之前的角度（取消时回到它）；nil = 没在拉直
@@ -34,11 +34,10 @@ final class ViewerViewController: NSViewController {
     let inspect = ViewerInspectState()
     /// 保存写盘期间用户想翻页：等写完再翻（只留最后一个想做的）
     private var afterSave: (() -> Void)?
-    private let hudStack = NSStackView()
     /// 提示里的一个操作按钮（比如导出后的「在 Finder 中显示」），只在 flash 带了操作时显示
     private let hudActionButton = NSButton()
     private var hudAction: (() -> Void)?
-    private let hudNameLabel = NSTextField(labelWithString: "")
+    private var hudNameLabel: NSTextField { hudView.message }
     private let hudDimsLabel = NSTextField(labelWithString: "")
     private let hudExifLabel1 = NSTextField(labelWithString: "")
     private let hudExifLabel2 = NSTextField(labelWithString: "")
@@ -466,9 +465,6 @@ final class ViewerViewController: NSViewController {
             imageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             imageTrailing,
             imageAboveFilmstrip,
-
-            hudView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            hudView.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
 
             ratingBadge.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
             ratingBadgeBottom,
@@ -1063,25 +1059,9 @@ final class ViewerViewController: NSViewController {
     }
 
     private func buildHUD() {
-        hudView.material = .hudWindow
-        hudView.blendingMode = .withinWindow
-        hudView.state = .active
-        hudView.wantsLayer = true
-        hudView.layer?.cornerRadius = 12
-        hudView.layer?.masksToBounds = true
-        hudView.translatesAutoresizingMaskIntoConstraints = false
-        hudView.isHidden = true
-
-        hudStack.orientation = .vertical
-        hudStack.alignment = .leading
-        hudStack.spacing = 5
-        hudStack.edgeInsets = NSEdgeInsets(top: 9, left: 13, bottom: 9, right: 13)
-        hudStack.translatesAutoresizingMaskIntoConstraints = false
-        hudView.addSubview(hudStack)
-        view.addSubview(hudView)
-
+        hudView.install(in: view)
+        let hudStack = hudView.stack
         let labels: [(NSTextField, NSFont, NSColor)] = [
-            (hudNameLabel, .systemFont(ofSize: 13, weight: .semibold), .labelColor),
             (hudDimsLabel, .monospacedDigitSystemFont(ofSize: 12, weight: .regular), .labelColor),
             (hudExifLabel1, .monospacedDigitSystemFont(ofSize: 12, weight: .regular), .secondaryLabelColor),
             (hudExifLabel2, .monospacedDigitSystemFont(ofSize: 12, weight: .regular), .secondaryLabelColor),
@@ -1105,16 +1085,6 @@ final class ViewerViewController: NSViewController {
             hudStack.addArrangedSubview(label)
         }
         hudStack.addArrangedSubview(hudActionButton)
-
-        NSLayoutConstraint.activate([
-            hudStack.topAnchor.constraint(equalTo: hudView.topAnchor),
-            hudStack.bottomAnchor.constraint(equalTo: hudView.bottomAnchor),
-            hudStack.leadingAnchor.constraint(equalTo: hudView.leadingAnchor),
-            hudStack.trailingAnchor.constraint(equalTo: hudView.trailingAnchor),
-            hudView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            hudView.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
-            hudView.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
-        ])
     }
 
     private func buildExifPanel() {
@@ -3261,20 +3231,24 @@ final class ViewerViewController: NSViewController {
     private(set) var debugPauseToggles = 0
     private(set) var debugSlideshowStops = 0
 
+    private func flashSlideshowHint(_ hint: SlideshowHint) {
+        flash(hint.text, seconds: hint.duration)
+    }
+
     private func toggleSlideshowPause() {
         guard slideshowActive else { return }
         debugPauseToggles += 1
         if slideshowPaused {
             slideshowPaused = false
             scheduleSlideshowTimer()
-            flash(L10n.t("msg.slideResumed", "继续播放"))
+            flashSlideshowHint(.resumed)
         } else {
             slideshowTimer?.invalidate()
             slideshowTimer = nil
             // 单击后半秒内又点开了右键菜单：算用户暂停的，菜单关了不接着放
             slideshowHeldByMenu = false
             slideshowPaused = true
-            flash(L10n.t("msg.slidePaused", "已暂停 · 点一下继续"), seconds: 2.5)
+            flashSlideshowHint(.paused)
         }
     }
 
@@ -3298,7 +3272,7 @@ final class ViewerViewController: NSViewController {
         scheduleSlideshowTimer()
         updateSlideshowButton()
         setFilmstripFloating(true)
-        flash(L10n.f("msg.slideshowOnN", "幻灯片放映中 · 每张 %d 秒 · S 或退出全屏停止", slideshowInterval), seconds: 3)
+        flashSlideshowHint(.started(slideshowInterval))
         refreshDefaultPrompt()
     }
 
@@ -3394,7 +3368,7 @@ final class ViewerViewController: NSViewController {
         slideshowHeldByMenu = false
         updateSlideshowButton()
         setFilmstripFloating(false)
-        flash(L10n.t("msg.slideshowOff", "已停止幻灯片放映"))
+        flashSlideshowHint(.stopped)
         refreshDefaultPrompt()
     }
 

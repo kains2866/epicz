@@ -51,7 +51,7 @@ enum SystemPhotoLibrarySelfTest {
                   "both viewers mount the same corner HUD at the folder position (Photos \(frame), folder \(original.frame), edge \(edge), folder edge \(folderEdge))")
             check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
                   "shared controls use the folder hit areas and inactive tint")
-            check(!photos.tools.slideshow.isDescendant(of: corner) && !descendants(corner).contains { $0 is NSProgressIndicator },
+            check(!descendants(corner).contains { ($0 as? NSButton)?.action == #selector(photos.toggleSlideshow(_:)) || $0 is NSProgressIndicator },
                   "Photos slideshow and name-sort progress stay outside the shared six-button HUD")
             let starMenu = photos.buildPickFilterMenu()
             let commands = starMenu.items + starMenu.items.flatMap { $0.submenu?.items ?? [] }

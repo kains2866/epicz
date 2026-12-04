@@ -39,7 +39,12 @@ enum SystemPhotoLibraryPreviewSelfTest {
         let source = FakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         let host = ViewerWindowController()
-        guard let window = host.window else { return 1 }
+        guard let window = host.window, let folder = host.contentViewController as? ViewerViewController else { return 1 }
+        let pauseText = L10n.t("msg.slidePaused", "已暂停 · 点一下继续")
+        folder.flash(pauseText)
+        let folderHint = find(ViewerMessageHUD.self, folder.view)
+        check(folderHint?.message.stringValue == pauseText && folderHint?.isHidden == false,
+              "folder messages still appear in the shared HUD")
         host.contentViewController = viewer
         window.setContentSize(.init(width: 800, height: 600))
         let album = LibraryAlbum(id: "recent-preview-fixture", title: "Fixture")
@@ -113,7 +118,6 @@ enum SystemPhotoLibraryPreviewSelfTest {
                     ? toolsFrame.maxX < albumFrame.minX : albumFrame.maxX < toolsFrame.minX
                 check(
                     !tools.sort.isHiddenOrHasHiddenAncestor
-                        && tools.slideshow.isHiddenOrHasHiddenAncestor
                         && viewer.view.bounds.contains(toolsFrame) && separated,
                     "localized toolbar fits \(appearance.rawValue) at \(Int(size.width))")
             }
@@ -183,6 +187,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 viewer.view.layoutSubtreeIfNeeded()
                 check(canvas.convert(canvas.bounds, to: viewer.view).maxY == viewer.view.bounds.maxY,
                       "the photo reaches the top of the fullscreen viewer")
+                viewer.toggleSlideshow(nil)
+                viewer.stopSlideshow()
+                check(window.styleMask.contains(.fullScreen) && !viewer.titleBar.isHidden && !strip.isHidden,
+                      "stopping playback restores browsing inside an existing full-screen space")
                 window.toggleFullScreen(nil)
                 wait { exited }
             }
@@ -229,26 +237,82 @@ enum SystemPhotoLibraryPreviewSelfTest {
         press(.next)
         finish()
         check(canvas.isFit, "paging fits when retention is disabled")
+        viewer.toggleToolbar(nil)
+        viewer.toggleFilmstrip(nil)
+        viewer.toggleSlideshow(nil)
+        host.windowDidFailToEnterFullScreen(window)
+        check(!viewer.slideshow.active && viewer.titleBar.isHidden && strip.isHidden,
+              "failed full-screen entry restores the user's hidden toolbar and filmstrip")
+        viewer.stopSlideshow()
+        viewer.toggleToolbar(nil)
+        viewer.toggleFilmstrip(nil)
         preferences.set(1, forKey: "slideshowInterval")
         let slideAction = #selector(ViewerViewController.toggleSlideshow(_:))
         func tick() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.18)) }
+        func visibleHint(_ text: String, in root: NSView) -> Bool {
+            guard !root.isHiddenOrHasHiddenAncestor else { return false }
+            if let label = root as? NSTextField, label.stringValue == text { return true }
+            return root.subviews.contains { visibleHint(text, in: $0) }
+        }
         press(.slideshow)
+        viewer.view.layoutSubtreeIfNeeded()
+        check(albums.isHiddenOrHasHiddenAncestor && strip.isHidden && canvas.frame.size == viewer.view.bounds.size,
+              "slideshow opens with the entire canvas and browsing controls tucked away")
+        check(visibleHint(L10n.f("msg.slideshowOnN", "幻灯片放映中 · 每张 %d 秒 · S 或退出全屏停止", 1), in: viewer.view),
+              "slideshow displays the interval and exit instructions")
+        func movePointer(y: CGFloat) {
+            let point = viewer.view.convert(NSPoint(x: viewer.view.bounds.midX, y: y), to: nil)
+            if let event = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
+                viewer.mouseMoved(with: event)
+            }
+        }
+        movePointer(y: 5)
+        let bar = find(ViewerActionBar.self, viewer.view)
+        let stop = bar?.browseButtons.first { $0.action == slideAction }
+        check(stop?.isHiddenOrHasHiddenAncestor == false && stop?.accessibilityLabel() == L10n.t("menu.slideshowStop", "停止幻灯片放映")
+              && !strip.isHidden && canvas.frame.size == viewer.view.bounds.size,
+              "the bottom edge reveals the shared stop control and floating filmstrip without resizing the photo")
+        movePointer(y: viewer.view.bounds.midY)
+        if let menu = canvas.menu {
+            check(menu.items.contains { LibraryContextTarget.command(slideAction, in: $0) && viewer.validateMenuItem($0)
+                && $0.title == L10n.t("menu.slideshowStop", "停止幻灯片放映") }, "the photo context menu offers Stop Slideshow")
+            NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+            tick()
+            check(source.mainRequest?.asset == "2", "a photo stays selected while its context menu is tracking")
+            check(bar?.isHidden == true && strip.isHidden, "moving away hides the playback controls")
+            NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        }
         tick()
         check(source.mainRequest?.asset == "0", "slideshow timer wraps at the end")
         source.mainRequest?.finish(.cloud)
         let cloud = source.mainRequest
         tick()
         check(cloud?.network == true && source.mainRequest?.token == cloud?.token, "cloud preparation holds the timer")
-        canvas.onSingleClick?()
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+                if type == .leftMouseDown { canvas.mouseDown(with: event) } else { canvas.mouseUp(with: event) }
+            }
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
+        check(visibleHint(pauseText, in: viewer.view), "single click displays the pause hint while loading")
         cloud?.finish(.failure)
         tick()
         check(source.mainRequest?.token == cloud?.token, "pause holds a failed slide")
-        canvas.onSingleClick?()
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            window.sendEvent(event)
+        }
+        check(visibleHint(L10n.t("msg.slideResumed", "继续播放"), in: viewer.view), "Return resumes playback and displays the resume hint")
         tick()
         check(source.mainRequest?.asset == "1", "resuming skips the failed download")
         source.mainRequest?.finish(.cloud)
         let exiting = source.mainRequest
-        _ = send(slideAction)
+        movePointer(y: 5)
+        stop?.performClick(nil)
+        check(visibleHint(L10n.t("msg.slideshowOff", "已停止幻灯片放映"), in: viewer.view) && !strip.isHidden && !viewer.titleBar.isHidden,
+              "the revealed stop button restores the browser and displays the exit hint")
         exiting?.finish(.image(pixel, final: true))
         tick()
         check(
@@ -257,7 +321,11 @@ enum SystemPhotoLibraryPreviewSelfTest {
         press(.next)
         let local = source.mainRequest
         press(.slideshow)
-        _ = send(slideAction)
+        if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+            window.sendEvent(escape)
+        }
+        check(!viewer.slideshow.active && !viewer.titleBar.isHidden, "Escape ends playback and restores the title bar")
         local?.finish(.cloud)
         check(
             local.map { source.cancelled.contains($0.token) } == true && source.mainRequest?.network == false,
