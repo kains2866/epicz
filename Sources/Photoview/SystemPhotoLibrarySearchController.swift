@@ -33,6 +33,7 @@ final class LibrarySearchController {
     private var mountView: MountView?
     private var placement: Placement?
     private var placementConstraints: [NSLayoutConstraint] = []
+    private var needsKeyLoopUpdate = false
     var inlineMinimumWidth: CGFloat { bar.libraryMinimumWidth(compactMode: false) }
     private var scope = Scope.empty
     private var requestID: UUID?
@@ -112,8 +113,9 @@ final class LibrarySearchController {
 
     func place(_ placement: Placement, width: CGFloat, albums: NSView, position: NSView, canvas: NSView) {
         guard let overlay = mountView, let host = overlay.superview else { return }
-        bar.fitLibraryToolbar(width: width)
+        if bar.fitLibraryToolbar(width: width) { needsKeyLoopUpdate = true }
         guard self.placement != placement else { return }
+        needsKeyLoopUpdate = true
         self.placement = placement
         NSLayoutConstraint.deactivate(placementConstraints)
         overlay.isHidden = placement == .hidden
@@ -142,6 +144,12 @@ final class LibrarySearchController {
             ]
         }
         NSLayoutConstraint.activate(placementConstraints)
+    }
+
+    func updateKeyLoopIfNeeded(in window: NSWindow?) {
+        guard needsKeyLoopUpdate, let window else { return }
+        needsKeyLoopUpdate = false
+        window.recalculateKeyViewLoop()
     }
 
     /// The explicit indexed subset, referenced lazily. A change of scope or
@@ -401,6 +409,7 @@ final class LibrarySearchController {
         overlay.onWindowClose = nil
         NSLayoutConstraint.deactivate(placementConstraints)
         placementConstraints = []
+        needsKeyLoopUpdate = true
         placement = nil
         bar.removeFromSuperview()
         overlay.removeFromSuperview()

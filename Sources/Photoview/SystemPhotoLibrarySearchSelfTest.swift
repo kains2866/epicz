@@ -36,14 +36,23 @@ enum SystemPhotoLibrarySearchSelfTest {
 
     // MARK: - Viewer integration
 
+    private final class SearchToolbarTestWindow: NSWindow {
+        private(set) var keyLoopUpdates = 0
+
+        override func recalculateKeyViewLoop() {
+            super.recalculateKeyViewLoop()
+            keyLoopUpdates += 1
+        }
+    }
+
     private static func testToolbarLayout(_ check: (Bool, String) -> Void) {
         let suite = UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { return }
         defer { preferences.removePersistentDomain(forName: suite) }
         let source = SearchFakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 600),
-                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let window = SearchToolbarTestWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 600),
+                                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
         let root = viewer.view
@@ -106,6 +115,9 @@ enum SystemPhotoLibrarySearchSelfTest {
             window.appearance = NSAppearance(named: appearance)
             var wideFieldAndStatusWidth: CGFloat = 0
             for width in [1500, 1400, 1200, 1000, 800, 640, 1500] {
+                let previousKeyLoopUpdates = window.keyLoopUpdates
+                let wasInline = abs(rect(bar).midY - rect(viewer.albums).midY) < 2
+                let hadModeMenu = segmented.isHidden
                 let context = "\(AppLanguage.identifier ?? "default") \(appearance.rawValue) at \(width)"
                 window.setContentSize(NSSize(width: width, height: width == 640 ? 420 : 600))
                 bar.showNextBatch(false)
@@ -114,6 +126,11 @@ enum SystemPhotoLibrarySearchSelfTest {
                 bar.updateStatus(.searching(processed: 1_234, total: 2_000, matches: 999))
                 root.layoutSubtreeIfNeeded()
                 let stop = checkRow("photoSearch.stop", context: context)
+                let isInline = abs(rect(bar).midY - rect(viewer.albums).midY) < 2
+                if wasInline != isInline || hadModeMenu != segmented.isHidden {
+                    check(window.keyLoopUpdates > previousKeyLoopUpdates,
+                          "\(context) recalculates keyboard navigation after changing the search layout")
+                }
                 if width == 1500 || width == 1400 {
                     let neighbors = [rect(viewer.albums), rect(viewer.position)].sorted { $0.midX < $1.midX }
                     check(abs(rect(bar).midY - rect(viewer.albums).midY) < 2 && rect(bar).minX >= neighbors[0].maxX

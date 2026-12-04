@@ -148,10 +148,11 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         return max(withAction, withoutAction.max() ?? 0)
     }
 
-    func fitLibraryToolbar(width: CGFloat) {
+    func fitLibraryToolbar(width: CGFloat) -> Bool {
         libraryToolbarWidth = width
         let useMenu = width < libraryMinimumWidth(compactMode: false)
-        if useMenu != modeControl.isHidden {
+        let modeControlChanged = useMenu != modeControl.isHidden
+        if modeControlChanged {
             let oldControl = useMenu ? modeControl as NSControl : compactMode
             let newControl = useMenu ? compactMode as NSControl : modeControl
             newControl.isHidden = false
@@ -160,6 +161,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
             oldControl.isHidden = true
         }
         updateLibraryStatusText()
+        return modeControlChanged
     }
 
     private func libraryWidth(for text: String, compactMode: Bool, action: Bool, spinning: Bool) -> CGFloat {

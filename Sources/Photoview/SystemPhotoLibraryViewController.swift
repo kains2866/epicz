@@ -1629,6 +1629,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        searchController.updateKeyLoopIfNeeded(in: view.window)
         comparison?.resize()
     }
 
