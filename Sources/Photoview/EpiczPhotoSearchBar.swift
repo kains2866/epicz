@@ -51,6 +51,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
     }
 
+    static let transitionDuration: TimeInterval = 0.30
+
     var onSubmit: ((String, EpiczPhotoSearch.Mode) -> Void)?
     var onClear: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -139,8 +141,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         // the focus ring. Keep that entire frame inside the clipped search slot.
         controlsRowInsets[0].constant = 6
         controlsRowInsets[1].constant = -6
-        controlsTop.constant = 3
-        compactBottom.constant = 6
+        modeControl.wantsLayer = true
+        compactMode.wantsLayer = true
         let fieldMinimum = searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.libraryFieldMinimum)
         fieldMinimum.priority = .required - 1
         fieldMinimum.isActive = true
@@ -356,6 +358,16 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     @objc private func exitLibrarySearch() { onLibraryExit?() }
 
     @objc private func changeLibrarySearchMode() {
+        let previous = compactMode.itemArray.dropFirst().first { $0.state == .on }?.tag
+        if previous != modeControl.selectedSegment, window?.isVisible == true,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = Self.transitionDuration
+            transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            let control: NSControl = modeControl.isHidden ? compactMode : modeControl
+            control.layer?.add(transition, forKey: kCATransition)
+        }
         selectCompactMode(modeControl.selectedSegment)
         if status != .idle && !isComposing { submitSearch() }
     }

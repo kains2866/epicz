@@ -155,6 +155,9 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(root.superview?.hitTest(NSPoint(x: statusFrame.midX, y: statusFrame.midY)) === viewer.canvas,
                   "\(context) delivers canvas gestures through the search status")
             let row = ([field, mode[0], status, button, exit] as [NSView]).map(rect)
+            let hudCenter = rect(viewer.tools.corner).midY
+            check(row.allSatisfy { abs($0.midY - hudCenter) <= 0.5 },
+                  "\(context) centers search controls vertically inside the shared HUD (row=\(row), center=\(hudCenter))")
             let ordered = zip(row, row.dropFirst()).allSatisfy { leading, trailing in
                 root.userInterfaceLayoutDirection == .rightToLeft ? trailing.maxX <= leading.minX : leading.maxX <= trailing.minX
             }
@@ -320,7 +323,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         var editorKeptFocus = true
         var buttonsKeptHits = true
         func sampleTransition() {
-            let end = Date(timeIntervalSinceNow: 0.28)
+            let end = Date(timeIntervalSinceNow: EpiczPhotoSearchBar.transitionDuration + 0.15)
             repeat {
                 root.layoutSubtreeIfNeeded()
                 let surface = rect(viewer.tools.corner)
@@ -349,6 +352,12 @@ enum SystemPhotoLibrarySearchSelfTest {
         sampleTransition()
         check(fieldFollowsEdge && editorKeptFocus && fieldInsets.allSatisfy { abs($0 - (fieldInsets.last ?? 0)) <= 1 },
               "the focused field follows the moving leading edge throughout opening (insets=\(fieldInsets), visible=\(fieldFollowsEdge), focus=\(editorKeptFocus))")
+        segmented.selectedSegment = 1
+        _ = segmented.sendAction(segmented.action, to: segmented.target)
+        let activeScope: NSView? = segmented.isHidden ? descendants(bar).first { $0 is NSPopUpButton && !$0.isHidden } : segmented
+        let transition = activeScope?.layer?.animation(forKey: kCATransition)
+        check(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? transition == nil : transition?.duration == EpiczPhotoSearchBar.transitionDuration,
+              "switching search scope uses the toolbar transition and honors Reduce Motion")
         let expandedWidth = rect(viewer.tools.corner).width
         let openingWidths = widths
         widths.removeAll()

@@ -154,7 +154,7 @@ final class ViewerCornerBar: NSVisualEffectView {
         targetWidth = nextWidth
         if animated, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.18
+                context.duration = EpiczPhotoSearchBar.transitionDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 slotWidth.animator().constant = nextWidth
             }
