@@ -326,6 +326,7 @@ private struct ProviderTests {
                 switch result {
                 case .cloud: events.append("cloud")
                 case .failure: events.append("failure")
+                case .missingResource: events.append("missingResource")
                 case .photo: preconditionFailure("fake should not produce a playable photo")
                 }
             })
@@ -354,6 +355,12 @@ private struct ProviderTests {
         photos.liveResult?(nil, [PHImageResultIsInCloudKey: true])
         wait { events == ["failure", "cloud", "progress", "failure"] }
 
+        _ = request("asset-7", network: false)
+        started(network: false)
+        let missing = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.missingResource.rawValue)
+        photos.liveResult?(nil, [PHImageErrorKey: missing, PHImageResultIsInCloudKey: true])
+        wait { events.last == "missingResource" }
+
         photos.delayStart = true
         let token = request("asset-7", network: true)
         started(network: true)
@@ -362,7 +369,7 @@ private struct ProviderTests {
         photos.liveResult?(nil, [PHImageCancelledKey: true])
         photos.releaseStart.signal()
         wait { photos.cancellations == [43] }
-        precondition(events == ["failure", "cloud", "progress", "failure"])
+        precondition(events == ["failure", "cloud", "progress", "failure", "missingResource"])
         source.stop()
     }
 
@@ -493,6 +500,11 @@ private struct ProviderTests {
     }
 
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--live-only" {
+            testLiveRequests()
+            print("Live Photo provider checks passed")
+            return
+        }
         testPropertyTransactions()
         testSorting()
         testLiveRequests()

@@ -150,6 +150,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-live-test") {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryLiveSelfTest.run(in: fixtures)) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-video-test") {
             Theme.apply()
             buildMenu()

@@ -1604,6 +1604,7 @@ Drop a folder or image to open";
 "photoLibrary.retry" = "Retry";
 "photoLibrary.liveLoading" = "Preparing Live Photo…";
 "photoLibrary.liveCloud" = "The motion for this Live Photo is stored in iCloud.";
+"photoLibrary.liveMissingResource" = "Your Photos library is missing a resource needed to play this Live Photo.";
 "photoLibrary.liveFailure" = "Couldn’t load the motion for this Live Photo.";
 "photoLibrary.playVideo" = "Play or Pause Video";
 "photoLibrary.videoLoading" = "Preparing video…";

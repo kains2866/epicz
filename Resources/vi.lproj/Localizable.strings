@@ -1592,6 +1592,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.retry" = "Thử lại";
 "photoLibrary.liveLoading" = "Đang chuẩn bị Live Photo…";
 "photoLibrary.liveCloud" = "Phần chuyển động của Live Photo này được lưu trong iCloud.";
+"photoLibrary.liveMissingResource" = "Thư viện ảnh thiếu tài nguyên cần thiết để phát Live Photo này.";
 "photoLibrary.liveFailure" = "Không thể tải phần chuyển động của Live Photo này.";
 "photoLibrary.playVideo" = "Phát hoặc tạm dừng video";
 "photoLibrary.videoLoading" = "Đang chuẩn bị video…";

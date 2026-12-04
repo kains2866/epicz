@@ -1592,6 +1592,7 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.retry" = "Yeniden Dene";
 "photoLibrary.liveLoading" = "Live Photo hazırlanıyor…";
 "photoLibrary.liveCloud" = "Bu Live Photo’nun hareketli kısmı iCloud’da saklanıyor.";
+"photoLibrary.liveMissingResource" = "Fotoğraf arşivinde bu Live Photo’yu oynatmak için gereken bir kaynak eksik.";
 "photoLibrary.liveFailure" = "Bu Live Photo’nun hareketli kısmı yüklenemedi.";
 "photoLibrary.playVideo" = "Videoyu oynat veya duraklat";
 "photoLibrary.videoLoading" = "Video hazırlanıyor…";

@@ -1592,6 +1592,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.retry" = "Erneut versuchen";
 "photoLibrary.liveLoading" = "Live Photo wird vorbereitet…";
 "photoLibrary.liveCloud" = "Der bewegte Teil dieses Live Photos ist in iCloud gespeichert.";
+"photoLibrary.liveMissingResource" = "In der Fotomediathek fehlt eine für die Wiedergabe dieses Live Photos benötigte Ressource.";
 "photoLibrary.liveFailure" = "Der bewegte Teil dieses Live Photos konnte nicht geladen werden.";
 "photoLibrary.playVideo" = "Video wiedergeben oder pausieren";
 "photoLibrary.videoLoading" = "Video wird vorbereitet…";

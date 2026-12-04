@@ -112,7 +112,7 @@ protocol LibraryVideoProviding {
     func requestVideo(_ item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
                       completion: @escaping (LibraryVideoResult) -> Void) -> Int32
 }
-enum LibraryLivePhotoResult { case photo(PHLivePhoto), cloud, failure }
+enum LibraryLivePhotoResult { case photo(PHLivePhoto), cloud, missingResource, failure }
 
 protocol LibraryLivePhotoProviding {
     func requestLivePhoto(_ item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
@@ -120,7 +120,7 @@ protocol LibraryLivePhotoProviding {
 }
 
 enum LibraryImageStatus {
-    case ready, loading, empty, cloud, downloading(Int), failure(network: Bool)
+    case ready, loading, empty, cloud, downloading(Int), failure(network: Bool), missingLiveResource
 
     var awaitingAction: Self? {
         switch self {
@@ -865,6 +865,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let error = info?[PHImageErrorKey] as? NSError
         let needsNetwork = error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue
         let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
+        if error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.missingResource.rawValue {
+            return .missingResource
+        }
         if !network && (needsNetwork || (info?[PHImageResultIsInCloudKey] as? Bool == true && (photo == nil || degraded))) {
             return .cloud
         }

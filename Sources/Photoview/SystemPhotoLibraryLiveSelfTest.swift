@@ -67,6 +67,8 @@ enum SystemPhotoLibraryLiveSelfTest {
                              context: nil, characters: combo.chars, charactersIgnoringModifiers: combo.chars,
                              isARepeat: repeated, keyCode: combo.keyCode)
         }
+        let badgeTitle = L10n.t("live.badge", "实况")
+        func badge() -> NSButton? { visible(NSButton.self, in: root, where: { $0.title == badgeTitle }) }
         let original = Shortcuts.combo(for: .playLive)
         let shortcut = KeyCombo(keyCode: 5, mods: [.option, .control], chars: "g")
         Shortcuts.set(shortcut, for: .playLive)
@@ -77,6 +79,17 @@ enum SystemPhotoLibraryLiveSelfTest {
         let still = source.mainRequest?.token
         let zoom = canvas.displayedScale
         check(source.liveRequests.isEmpty && player() == nil && viewer.validateMenuItem(command), "browsing shows the still without requesting motion")
+        root.layoutSubtreeIfNeeded()
+        check(badge().map { root.bounds.contains($0.convert($0.bounds, to: root)) && !$0.bounds.isEmpty } == true,
+              "the displayed Live Photo has a visible native LIVE button")
+        check(click(badgeTitle) && source.liveRequests.last?.network == false, "LIVE requests local motion")
+        check(click(cancel), "a request from LIVE can be cancelled")
+        check(click(badgeTitle), "LIVE is available again after cancelling")
+        source.liveRequests.last?.finish(.missingResource)
+        check(badge() == nil && player() == nil && showsText(L10n.t("photoLibrary.liveMissingResource", "照片图库缺少播放此实况照片所需的资源。")) &&
+              click(L10n.t("dp.close", "关闭")), "missing motion presents a dismissible explanation")
+        let requestsBeforeShortcut = source.liveRequests.count
+        check(!canvas.debugAFVisible && details.focus.isEmpty, "focus inspection starts off")
         check(command.keyEquivalent == "g" && command.keyEquivalentModifierMask == shortcut.modifiers, "normal menu reflects the configured shortcut")
         check(command.action.map { action in canvas.menu?.items.contains { LibraryContextTarget.command(action, in: $0) } == true } == true, "Live Photo context command uses the same selector")
         window.makeFirstResponder(canvas)
@@ -96,10 +109,10 @@ enum SystemPhotoLibraryLiveSelfTest {
             check(false, "gallery shortcut did not request motion")
             return failures
         }
-        check(source.liveRequests.count == 1 && local.asset == "0" && !local.network && player() == nil,
+        check(source.liveRequests.count == requestsBeforeShortcut + 1 && local.asset == "0" && !local.network && player() == nil,
               "configured shortcut requests local motion once")
         local.finish(.cloud)
-        check(source.liveRequests.count == 1 && showsText(L10n.t("photoLibrary.liveCloud", "实况照片的动态内容储存在 iCloud 中。")),
+        check(source.liveRequests.count == requestsBeforeShortcut + 1 && showsText(L10n.t("photoLibrary.liveCloud", "实况照片的动态内容储存在 iCloud 中。")),
               "cloud-only motion waits for explicit download")
         check(click(download), "download action is visible and enabled")
         guard let cloud = source.liveRequests.last, cloud.token != local.token else { return failures + 1 }
@@ -131,7 +144,7 @@ enum SystemPhotoLibraryLiveSelfTest {
         viewer.navigateForward(nil)
         if let live { previous?.finish(.photo(live)) } else { previous?.finish(.cloud) }
         check(previous.map { source.cancelled.contains($0.token) } == true && player() == nil &&
-              !viewer.validateMenuItem(command) && source.mainRequest?.asset == "1",
+              !viewer.validateMenuItem(command) && badge() == nil && source.mainRequest?.asset == "1",
               "navigation cancels motion and rejects a late result on an ordinary still")
         viewer.playLivePhoto(command)
         check(source.liveRequests.last?.token == previous?.token, "plain still cannot start a motion request")
@@ -184,9 +197,9 @@ enum SystemPhotoLibraryLiveSelfTest {
             check(details.focus.count == focusRequests + 1 && viewer.validateMenuItem(focus) && focus.state == .on,
                   "returning from playback restores local focus inspection for the saved still")
             viewer.toggleAFPoint(nil)
-            viewer.playLivePhoto(command)
+            check(click(badgeTitle), "the LIVE button can start native playback after Escape")
             source.liveRequests.last?.finish(.photo(live))
-            check(player() != nil && wait { player() == nil } && saved === canvas.debugImage,
+            check(player() != nil && badge() == nil && wait { player() == nil } && badge() != nil && saved === canvas.debugImage,
                   "native playback completion returns to the still")
         } else {
             canvas.onEscape?()
@@ -194,6 +207,11 @@ enum SystemPhotoLibraryLiveSelfTest {
 
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
+            root.layoutSubtreeIfNeeded()
+            if let button = badge() {
+                let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: root)
+                check(root.hitTest(center) === button, "LIVE accepts pointer input in \(appearance.rawValue)")
+            } else { check(false, "LIVE button missing in \(appearance.rawValue)") }
             viewer.playLivePhoto(command)
             source.liveRequests.last?.finish(.cloud)
             root.layoutSubtreeIfNeeded()

@@ -227,6 +227,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var status = LibraryImageStatus.loading
     private var pausedRenditions: [LibraryResourcePair.Member?: LibraryImageStatus] = [:]
     private var mediaScopeReady = false
+    private lazy var liveButton: NSButton = {
+        let button = NSButton(title: L10n.t("live.badge", "实况"),
+                              image: NSImage(systemSymbolName: "livephoto", accessibilityDescription: nil) ?? NSImage(),
+                              target: self, action: #selector(playLivePhoto(_:)))
+        button.bezelStyle = .rounded
+        button.imagePosition = .imageLeading
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        button.toolTip = ShortcutAction.playLive.title
+        button.setAccessibilityLabel(ShortcutAction.playLive.title)
+        return button
+    }()
     private var liveStatus: LibraryImageStatus?
     private var liveRequest: Int32?
     private var liveGeneration = 0
@@ -309,7 +320,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             child.translatesAutoresizingMaskIntoConstraints = false
             titleBar.addSubview(child)
         }
-        for child in [canvas, inspect.histogramView, titleBar, video.bar, browseBar, notice] as [NSView] {
+        for child in [canvas, inspect.histogramView, titleBar, liveButton, video.bar, browseBar, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
@@ -341,6 +352,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             tools.auxiliary.centerYAnchor.constraint(equalTo: position.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: view.topAnchor),
             preferredTop, overlaysBelowToolbar,
+            liveButton.leadingAnchor.constraint(equalTo: overlayArea.leadingAnchor, constant: 16),
+            liveButton.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 6),
             overlayArea.topAnchor.constraint(greaterThanOrEqualTo: browser.safeAreaLayoutGuide.topAnchor),
             overlayArea.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
             overlayArea.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
@@ -1898,7 +1911,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             switch liveStatus {
             case .cloud: requestLivePhoto(network: true)
             case .failure(let network): requestLivePhoto(network: network)
-            case .loading, .downloading: stopLivePhoto()
+            case .loading, .downloading, .missingLiveResource: stopLivePhoto()
             default: return
             }
             focusCanvas()
@@ -1940,6 +1953,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case let .downloading(percent):
             text = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
             action = L10n.t("alert.cancel", "取消")
+        case .missingLiveResource:
+            text = L10n.t("photoLibrary.liveMissingResource", "照片图库缺少播放此实况照片所需的资源。")
+            action = L10n.t("dp.close", "关闭")
         case .failure:
             if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
             else { text = L10n.t("photoLibrary.failure", "无法载入此照片。") }
@@ -2046,6 +2062,7 @@ extension SystemPhotoLibraryViewController {
                 if self.source.isCurrent(item) { self.presentLivePhoto(photo) }
                 else { self.stopLivePhoto() }
             case .cloud: self.liveStatus = network ? .failure(network: true) : .cloud
+            case .missingResource: self.liveStatus = .missingLiveResource
             case .failure: self.liveStatus = .failure(network: network)
             }
             self.renderNotice()
@@ -2249,6 +2266,7 @@ extension SystemPhotoLibraryViewController {
     private func updateBrowseBar() {
         let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && !slideshow.active &&
             comparison == nil && reviewView == nil && liveStatus == nil && liveView == nil
+        liveButton.isHidden = !(visible && livePhotoAvailable)
         browseBar.isHidden = !visible
         histogramAboveBar.isActive = visible
         detailsAboveBar?.isActive = visible

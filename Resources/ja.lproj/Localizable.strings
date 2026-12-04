@@ -1592,6 +1592,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.retry" = "再試行";
 "photoLibrary.liveLoading" = "Live Photosを準備中…";
 "photoLibrary.liveCloud" = "このLive Photosの動画部分はiCloudに保存されています。";
+"photoLibrary.liveMissingResource" = "このLive Photoの再生に必要なリソースが写真ライブラリにありません。";
 "photoLibrary.liveFailure" = "このLive Photosの動画部分を読み込めませんでした。";
 "photoLibrary.playVideo" = "ビデオを再生または一時停止";
 "photoLibrary.videoLoading" = "ビデオを準備中…";
