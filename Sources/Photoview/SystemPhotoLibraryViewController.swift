@@ -70,6 +70,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let inspect = ViewerInspectState()
     let strip = FilmstripView()
     let titleBar = LibraryChromeOverlay()
+    let titleMetadata = LibraryChromeOverlay()
+    lazy var titleHeight = titleBar.heightAnchor.constraint(equalToConstant: 43)
     lazy var titleBarWidth = titleBar.widthAnchor.constraint(equalToConstant: 850)
     let albums = NSPopUpButton()
     let filenameHUD = ViewerFilenameHUD()
@@ -81,6 +83,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var filenameGeneration = 0
     private var filenameLookup: Int?
     let position = NSTextField(labelWithString: "")
+    lazy var countCenter = position.centerYAnchor.constraint(equalTo: albums.centerYAnchor)
     lazy var searchPositionWidth = position.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     var searchPositionMinimumWidth: CGFloat {
         guard let scope = searchRemembered?.assets ?? assets, scope.count > 0,
@@ -302,7 +305,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             toggleVideoPlayback(video.bar)
         }
         video.bar.focusFallback = canvas
-        for child in [countAndFilterHUD, albums, filenameHUD, position, tools] as [NSView] {
+        for child in [countAndFilterHUD, albums, filenameHUD, position, tools.auxiliary] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            titleMetadata.addSubview(child)
+        }
+        for child in [titleMetadata, tools] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleBar.addSubview(child)
         }
@@ -322,20 +329,25 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             titleBar.topAnchor.constraint(equalTo: view.topAnchor),
             titleBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             titleBarWidth,
-            titleBar.bottomAnchor.constraint(equalTo: tools.bottomAnchor, constant: 3),
+            titleHeight,
+            titleMetadata.topAnchor.constraint(equalTo: titleBar.topAnchor),
+            titleMetadata.bottomAnchor.constraint(equalTo: titleBar.bottomAnchor),
+            titleMetadata.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor),
+            titleMetadata.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor),
             albumLeading, titleCenter,
             albums.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
             filenameLeading,
             filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            filenameHUD.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
+            filenameHUD.trailingAnchor.constraint(equalTo: position.leadingAnchor, constant: -8),
             filenameWidth,
             // The monospaced digits draw half a point lower than the Info symbol within equal-height centers.
-            position.centerYAnchor.constraint(equalTo: tools.info.centerYAnchor, constant: -0.5),
+            countCenter, searchPositionWidth,
             countAndFilterHUD.leadingAnchor.constraint(equalTo: position.leadingAnchor, constant: -4),
-            countAndFilterHUD.trailingAnchor.constraint(equalTo: tools.auxiliary.trailingAnchor, constant: 2),
-            countAndFilterHUD.topAnchor.constraint(equalTo: tools.corner.topAnchor),
-            countAndFilterHUD.bottomAnchor.constraint(equalTo: tools.corner.bottomAnchor),
-            position.trailingAnchor.constraint(equalTo: tools.leadingAnchor, constant: -8),
+            countAndFilterHUD.trailingAnchor.constraint(equalTo: position.trailingAnchor, constant: 4),
+            countAndFilterHUD.centerYAnchor.constraint(equalTo: position.centerYAnchor),
+            countAndFilterHUD.heightAnchor.constraint(equalToConstant: 22),
+            tools.auxiliary.leadingAnchor.constraint(equalTo: countAndFilterHUD.trailingAnchor, constant: 4),
+            tools.auxiliary.centerYAnchor.constraint(equalTo: position.centerYAnchor),
             canvas.topAnchor.constraint(equalTo: view.topAnchor),
             preferredTop, overlaysBelowToolbar,
             overlayArea.topAnchor.constraint(greaterThanOrEqualTo: browser.safeAreaLayoutGuide.topAnchor),
@@ -1534,7 +1546,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func showLibraryPhotoSearch(_ sender: Any?) {
         guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
         let wasMounted = searchController.isMounted
-        searchController.mount(in: browser)
+        searchController.mount(in: tools.corner, width: placeTitleBar(searching: true))
         if !wasMounted { updateSearchLayout() }
     }
 
@@ -1760,8 +1772,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillLayout() {
         super.viewWillLayout()
-        placeTitleBar()
-        if searchIsMounted { updateSearchPlacement() }
+        let width = placeTitleBar()
+        if searchIsMounted { searchController.fit(width: width) }
     }
 
     override func viewDidLayout() {
@@ -2886,7 +2898,7 @@ extension SystemPhotoLibraryViewController {
             command.target = self
             command.representedObject = scope
         }
-        menu.addItem(.separator())
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
 
         let pick = NSMenuItem(title: L10n.t("lib.pick.mark", "标记 / 取消标记"),
                               action: #selector(togglePickMenu(_:)), keyEquivalent: "")
@@ -2959,33 +2971,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     func buildPickFilterMenu() -> NSMenu {
-        let menu = NSMenu(title: L10n.t("menu.pickFilter", "筛选"))
-        let all = NSMenuItem(title: L10n.t("lib.filter.all", "全部照片"),
-                             action: #selector(setPickFilter(_:)), keyEquivalent: "")
-        all.tag = LibraryPickFilterTag.all
-        all.target = self
-        menu.addItem(all)
-        menu.addItem(.separator())
-        let picked = NSMenuItem(title: L10n.t("lib.filter.picked", "只看已标记"),
-                                action: #selector(setPickFilter(_:)), keyEquivalent: "")
-        picked.tag = LibraryPickFilterTag.picked
-        picked.target = self
-        menu.addItem(picked)
-        for stars in 1...5 {
-            let entry = NSMenuItem(title: L10n.f("lib.filter.rating", "星级 ≥ %d", stars),
-                                   action: #selector(setPickFilter(_:)), keyEquivalent: "")
-            entry.tag = LibraryPickFilterTag.rating(stars)
-            entry.target = self
-            menu.addItem(entry)
-        }
-        menu.addItem(.separator())
-        for color in TagColor.allCases {
-            let entry = NSMenuItem(title: color.title, action: #selector(setPickFilter(_:)), keyEquivalent: "")
-            entry.tag = LibraryPickFilterTag.color(color.index)
-            entry.image = color.swatch
-            entry.target = self
-            menu.addItem(entry)
-        }
+        let menu = NSMenu(title: L10n.t("menu.rating", "星级"))
+        addPicksCommands(to: menu, target: nil)
         menu.update()
         return menu
     }
