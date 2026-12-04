@@ -399,10 +399,14 @@ enum SystemPhotoLibraryVideoSelfTest {
                 let point = primary.convert(NSPoint(x: primary.bounds.midX, y: primary.bounds.midY), to: nil)
                 let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
                 let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.1, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
-                // Quiet fixtures use a simulated key window. Feed native mouse tracking its hit-tested button and mouse-up.
                 if let down, let up, root.hitTest(root.superview?.convert(point, from: nil) ?? point) === primary {
+                    // Older AppKit tracking loops consume mouse-up during mouse-down. Newer SDKs
+                    // return to the window's event loop for mouse-up before dispatching the action.
                     NSApp.postEvent(up, atStart: true)
-                    primary.mouseDown(with: down)
+                    window.sendEvent(down)
+                    if let release = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                        window.sendEvent(release)
+                    }
                 }
                 check(source.videoRequests.count == initialVideoCount + 1 && !(window.firstResponder is NSText), "the first mouse click leaves search and starts local preparation")
                 viewer.showLibraryPhotoSearch(nil)
