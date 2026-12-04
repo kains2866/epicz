@@ -2877,6 +2877,13 @@ extension SystemPhotoLibraryViewController {
         }
         menu.addItem(.separator())
 
+        // Keep the familiar folder commands visible without attaching a write action to them.
+        for (key, fallback) in [("lib.pick.mark", "标记 / 取消标记"), ("menu.tags", "颜色标签")] {
+            let unavailable = menu.addItem(withTitle: L10n.t(key, fallback), action: nil, keyEquivalent: "")
+            unavailable.identifier = NSUserInterfaceItemIdentifier(key)
+            unavailable.isEnabled = false
+        }
+
         let ratings = NSMenu(title: L10n.t("menu.rating", "星级"))
         for stars in (0...5).reversed() {
             let entry = NSMenuItem(title: stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars),
