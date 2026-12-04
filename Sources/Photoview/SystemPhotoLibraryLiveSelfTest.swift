@@ -189,6 +189,7 @@ enum SystemPhotoLibraryLiveSelfTest {
             source.liveRequests.last?.finish(.photo(live))
             check(player()?.livePhoto === live && player()?.frame == canvas.frame && window.firstResponder === canvas,
                   "native playback fits the canvas while the still keeps keyboard focus")
+            check(player()?.livePhotoBadgeView?.isHidden != false, "playback hides the duplicate system LIVE badge")
             check(!canvas.debugAFVisible && !viewer.validateMenuItem(focus) && focus.state == .on,
                   "Live playback clears still focus boxes and preserves the user's AF setting")
             if let escape = keyEvent(KeyCombo(keyCode: 53, chars: "\u{1B}")) { window.sendEvent(escape) }

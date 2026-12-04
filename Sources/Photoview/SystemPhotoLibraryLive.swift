@@ -12,6 +12,7 @@ final class LibraryLivePhotoView: PHLivePhotoView, PHLivePhotoViewDelegate {
         self.onEnd = onEnd
         delegate = self
         livePhoto = photo
+        livePhotoBadgeView?.isHidden = true
         startPlayback(with: .full)
     }
 
