@@ -272,6 +272,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         tools.auxiliary.insertArrangedSubview(nameSortProgress, at: 0)
         position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         position.textColor = .secondaryLabelColor
+        position.alignment = .center
         canvas.wantsLayer = true
         canvas.layer?.backgroundColor = NSColor.black.cgColor
         message.textColor = .white
@@ -322,7 +323,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             filenameHUD.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             filenameHUD.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
             filenameWidth,
-            position.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
+            position.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor),
             position.trailingAnchor.constraint(equalTo: tools.leadingAnchor, constant: -8),
             toolbarBottom,
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
