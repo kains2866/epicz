@@ -55,11 +55,17 @@ enum SystemPhotoLibraryDeletionSelfTest {
             var switchedWindow: ((NSApplication.ModalResponse) -> Void)?
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 source.loads.last?.finish([], initial)
+                let controls = viewer.view.subviews.flatMap(\.subviews)
                 let strip = viewer.strip.collectionView
                 let canvas = viewer.canvas
-                let edit = viewer.editButton
                 check(delegate.validateMenuItem(command), "the Photo menu enables deletion in the active Photos viewer")
-                delegate.deleteFromPhotosLibrary(command)
+                guard let bar = controls.first(where: { $0.identifier?.rawValue == "photoLibrary.browse" }) as? LibraryActionBar,
+                      let edit = bar.stack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "photoLibrary.browse.edit" }) as? NSButton,
+                      let trash = bar.stack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "photoLibrary.browse.delete" }) as? NSButton,
+                      trash.isEnabled && !bar.isHidden else {
+                    check(false, "the active still has an accessible deletion control"); return
+                }
+                _ = trash.sendAction(trash.action, to: trash.target)
                 let alert = sheets.last?.alert
                 let recovery = L10n.t("photoLibrary.delete.recovery", "To recover deleted photos, open Photos and choose Recently Deleted.")
                 check(alert?.informativeText.contains(L10n.t("photoLibrary.delete.one", "Current photo (1)")) == true,

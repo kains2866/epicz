@@ -497,12 +497,11 @@ enum SystemPhotoLibraryHostSelfTest {
             guard let command = item(in: mainMenu, action: selectAll),
                   let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
                     windowNumber: photosWindow.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
-                    isARepeat: false, keyCode: 0),
-                  let strip = library.view.subviews.flatMap(\.subviews).compactMap({ $0 as? FilmstripView }).first
+                    isARepeat: false, keyCode: 0)
             else { throw Failure("missing Select All fixture") }
             try expect(NSApp.target(forAction: selectAll, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
                        "Edit > Select All did not target the active library")
-            try expect(mainMenu.performKeyEquivalent(with: event) && strip.collectionView.selectionIndexPaths.count == 3,
+            try expect(mainMenu.performKeyEquivalent(with: event) && library.strip.collectionView.selectionIndexPaths.count == 3,
                        "Command-A did not select the current album")
             try expect(viewer.stripPicked.isEmpty, "library Command-A changed the background folder selection")
             let field = NSTextField(string: "Selected field text")

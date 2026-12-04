@@ -222,10 +222,10 @@ enum SystemPhotoLibraryPicksSelfTest {
         let (viewer, source, window) = try makeViewer(library: "context", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = true
-        let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
-        _ = strip?.collectionView.onContextMenu?(2)
+        let strip = viewer.strip
+        _ = strip.collectionView.onContextMenu?(2)
         try expect(viewer.contextAsset?.id == "c", "the context menu targets the clicked thumbnail")
-        let menu = strip?.collectionView.onContextMenu?(2)
+        let menu = strip.collectionView.onContextMenu?(2)
         let rating = menu.flatMap { findItem($0, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 4) }
         try expect(rating != nil, "the context menu offers rating commands")
         try KeyWindowShim.withKey(window) {

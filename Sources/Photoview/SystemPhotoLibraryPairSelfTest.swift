@@ -114,7 +114,7 @@ enum SystemPhotoLibraryPairSelfTest {
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
         let canvas = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? ZoomableImageView }.first!
-        let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first!
+        let strip = viewer.strip
         let action = #selector(ViewerViewController.switchRawJPEGMember(_:))
         let menu = NSMenuItem(title: "", action: action, keyEquivalent: "")
         func enabled() -> Bool { viewer.validateMenuItem(menu) }

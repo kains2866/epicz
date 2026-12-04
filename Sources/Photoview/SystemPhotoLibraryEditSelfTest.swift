@@ -6,13 +6,13 @@ import os
 @MainActor
 enum SystemPhotoLibraryEditSelfTest {
     private final class Editor: LibraryEditingProviding {
-        var prepares: [(item: LibraryImageItem, progress: (Double) -> Void, finish: (Result<LibraryEditingInput, Error>) -> Void)] = []
+        var prepares: [(item: LibraryImageItem, network: Bool, progress: (Double) -> Void, finish: (Result<LibraryEditingInput, Error>) -> Void)] = []
         var saves: [(input: LibraryEditingInput, image: CGImage, finish: (Result<Void, Error>) -> Void)] = []
         var cancellations = 0
 
-        func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
+        func prepare(item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
                      completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void {
-            prepares.append((item, progress, completion))
+            prepares.append((item, network, progress, completion))
             return { self.cancellations += 1 }
         }
 
@@ -21,7 +21,7 @@ enum SystemPhotoLibraryEditSelfTest {
         }
     }
 
-    static func run() -> Int32 {
+    static func run(captures: URL? = nil) -> Int32 {
         let source = FakeLibrary()
         let editor = Editor()
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editor)
@@ -72,9 +72,10 @@ enum SystemPhotoLibraryEditSelfTest {
         let assets = FakeAssets(count: 3, liveIDs: ["0"])
         source.loads.last?.finish([], assets)
         let play = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        let liveEdit = button("photoLibrary.browse.edit")
         viewer.playLivePhoto(play)
         let motion = source.liveRequests.last
-        if let edit = button("menu.edit") {
+        if let edit = liveEdit {
             check(!edit.isEnabled, "PhotoKit cannot edit a Live Photo as a still draft")
             _ = NSApp.sendAction(edit.action!, to: edit.target, from: edit)
         } else { check(false, "missing viewer edit control") }
@@ -84,10 +85,114 @@ enum SystemPhotoLibraryEditSelfTest {
         check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
               "navigation to the editable still cancels pending Live Photo playback")
         check(editor.prepares.isEmpty && editor.saves.isEmpty, "browse has no editing side effects")
+        func capture(_ name: String) {
+            guard let captures else { return }
+            root.layoutSubtreeIfNeeded()
+            for request in source.requests where request.size.width == FilmstripView.thumbPixel {
+                request.finish(.image(image, final: true))
+            }
+            window.displayIfNeeded()
+            guard let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else {
+                check(false, "allocate capture " + name); return
+            }
+            root.effectiveAppearance.performAsCurrentDrawingAppearance { root.cacheDisplay(in: root.bounds, to: bitmap) }
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { check(false, "encode capture"); return }
+            do { try png.write(to: captures.appendingPathComponent(name + ".png"), options: .atomic) }
+            catch { check(false, "write capture: \(error)") }
+        }
+        source.mainRequest?.finish(.image(image, final: false))
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            root.layoutSubtreeIfNeeded()
+            capture("browse-" + appearance.rawValue)
+            for key in ["zoomIn", "zoomOut", "fit", "actualSize", "rotateLeft", "rotateRight", "crop", "slideshow", "strip", "export", "edit", "delete"] {
+                guard let control = button("photoLibrary.browse." + key), let strip else {
+                    check(false, "missing floating action " + key); continue
+                }
+                let frame = control.convert(control.bounds, to: root)
+                let stripTop = strip.convert(strip.bounds, to: root).maxY
+                check(root.bounds.contains(frame) && frame.minY > stripTop && frame.minY < stripTop + 32 &&
+                      control.accessibilityLabel()?.isEmpty == false, "accessible bottom action " + key)
+            }
+        }
+        if button("photoLibrary.browse.rotateLeft") != nil {
+            press("photoLibrary.browse.actualSize")
+            check(browseCanvas?.viewState.fit == false && editor.prepares.isEmpty, "1:1 changes the displayed rendition immediately")
+            press("photoLibrary.browse.fit")
+            press("photoLibrary.browse.strip")
+            root.layoutSubtreeIfNeeded()
+            if let zoom = button("photoLibrary.browse.zoomIn") {
+                check(strip?.isHidden == true && zoom.convert(zoom.bounds, to: root).minY < 32, "HUD follows collapsed strip")
+            }
+            press("photoLibrary.browse.strip")
+            press("photoLibrary.browse.rotateLeft")
+            guard let pending = editor.prepares.last else { return failures + 1 }
+            check(canvas() == nil && visible(FilmstripView.self, in: root) { _ in true } != nil,
+                  "pending edit keeps the strip and waits for editable pixels")
+            check(!pending.network, "rotate first requests a local editable original")
+            pending.finish(.failure(LibraryEditingError.cloud))
+            check(button("update.download")?.isEnabled == true && editor.prepares.count == 1, "cloud-only input waits for explicit download")
+            press("update.download")
+            guard let cloud = editor.prepares.last else { return failures + 1 }
+            check(cloud.network, "explicit download requests network access")
+            cloud.progress(0.48)
+            check(visible(NSTextField.self, in: root) { $0.stringValue == L10n.f("photoLibrary.downloading", "正在下载… %d%%", 48) } != nil,
+                  "explicit download shows its progress")
+            capture("prepare-download")
+            cloud.finish(.failure(CocoaError(.fileReadUnknown)))
+            press("photoLibrary.retry")
+            check(editor.prepares.last?.network == true, "explicit retry repeats the failed download")
+            source.changed?()
+            editor.prepares.last?.finish(.success(input))
+            check(canvas() == nil && editor.saves.isEmpty, "input arriving during revalidation cannot render a draft")
+            source.loads.last?.finish([], assets)
+            cloud.finish(.success(input))
+            capture("draft-left")
+            check(canvas()?.rotationTurns == 3 && editor.saves.isEmpty, "deferred left rotation uses only the editable original")
+            root.layoutSubtreeIfNeeded()
+            if let save = button("photoLibrary.edit.save"), let strip {
+                let distance = save.convert(save.bounds, to: root).minY - strip.convert(strip.bounds, to: root).maxY
+                check(distance > 0 && distance < 32, "draft actions occupy the browse toolbar position")
+            }
+            press("alert.cancel")
+            source.loads.last?.finish([], assets)
+            press("photoLibrary.browse.crop")
+            let obsolete = editor.prepares.last
+            let cancelCount = editor.cancellations
+            strip?.collectionView.onClick?(2, [])
+            obsolete?.finish(.success(input))
+            check(editor.cancellations == cancelCount + 1 && viewer.displayedAsset?.id == "2" && !viewer.isEditingLibraryPhoto,
+                  "selecting another thumbnail cancels preparation and rejects the old crop")
+            press("photoLibrary.browse.crop")
+            editor.prepares.last?.finish(.success(input))
+            check(canvas()?.isCropping == true && editor.saves.isEmpty, "crop opens the crop overlay only after the new input arrives")
+            press("alert.cancel")
+            source.loads.last?.finish([], assets)
+            press("photoLibrary.browse.rotateRight")
+            let ignored = editor.prepares.last
+            if let combo = Shortcuts.combo(for: .prev), let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: combo.modifiers, timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                characters: combo.chars, charactersIgnoringModifiers: combo.chars, isARepeat: false, keyCode: combo.keyCode) {
+                window.sendEvent(event)
+                ignored?.finish(.success(input))
+                check(viewer.displayedAsset?.id == "1" && !viewer.isEditingLibraryPhoto, "keyboard navigation retires the pending intent")
+            } else { check(false, "default previous-photo shortcut is missing") }
+            press("photoLibrary.browse.rotateRight")
+            editor.prepares.last?.finish(.success(input))
+            check(canvas()?.rotationTurns == 1 && editor.saves.isEmpty, "right rotation starts its matching unsaved draft")
+            press("alert.cancel")
+            let video = LibraryImageItem(id: "clip", pixelSize: .zero, modificationDate: nil, media: .video(duration: 3))
+            source.loads.last?.finish([], LibrarySearchFilter([video]))
+            check(button("photoLibrary.browse.edit") == nil, "video poster hides the still action bar")
+            source.changed?()
+            source.loads.last?.finish([], assets)
+            viewer.select(1)
+        }
         source.mainRequest?.finish(.image(image, final: false))
         source.mainRequest?.finish(.cloud)
         guard let download = source.mainRequest, download.network else { return failures + 1 }
-        press("menu.edit")
+        let cancelledBeforeEdit = editor.cancellations
+        press("photoLibrary.browse.edit")
         check(source.cancelled.contains(download.token) && browseCanvas?.unfilteredDisplayImage == nil,
               "Edit cancels the full browse download and releases its displayed pixels")
         download.finish(.image(image, final: true))
@@ -104,17 +209,17 @@ enum SystemPhotoLibraryEditSelfTest {
         source.mainRequest?.finish(.cloud)
         source.mainRequest?.finish(.failure)
         let failedDownload = source.mainRequest
-        press("menu.edit")
+        press("photoLibrary.browse.edit")
         abandoned.progress(0.9)
         abandoned.finish(.success(input))
-        check(editor.cancellations == 1 && button("menu.rotateCW")?.isEnabled != true, "cancel invalidates late prepare")
+        check(editor.cancellations == cancelledBeforeEdit + 1 && button("menu.rotateCW")?.isEnabled != true, "cancel invalidates late prepare")
         editor.prepares.last?.finish(.failure(CocoaError(.fileReadUnknown)))
         press("photoLibrary.retry")
         guard let current = editor.prepares.last else { return failures + 1 }
         current.progress(0.35)
         check(visible(NSTextField.self, in: root) {
-            $0.stringValue == L10n.f("photoLibrary.downloading", "正在下载… %d%%", 35)
-        } != nil, "preparation progress is visible")
+            $0.stringValue == L10n.t("photoLibrary.loading", "正在载入…")
+        } != nil && !current.network, "a local retry keeps local preparation status")
         current.finish(.success(input))
         strip?.collectionView.onBlankClick?()
         check(window.firstResponder === canvas(), "late browse focus targets the visible edit canvas")
@@ -145,7 +250,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(source.mainRequest?.network == false && source.mainRequest?.token != failedDownload?.token &&
               visible(NSButton.self, in: root) { $0.title == L10n.t("photoLibrary.retry", "重试") } != nil,
               "returning from edits preserves the failed download until explicit retry")
-        check(editor.saves.isEmpty && button("menu.edit") != nil, "cancel after a visible edit writes nothing")
+        check(editor.saves.isEmpty && button("photoLibrary.browse.edit") != nil, "cancel after a visible edit writes nothing")
 
         func pressBrowseAction(_ title: String) {
             guard let b = visible(NSButton.self, in: root, matching: { $0.title == title }) else {
@@ -156,7 +261,7 @@ enum SystemPhotoLibraryEditSelfTest {
         }
         pressBrowseAction(L10n.t("photoLibrary.retry", "重试"))
         pressBrowseAction(L10n.t("alert.cancel", "取消"))
-        press("menu.edit")
+        press("photoLibrary.browse.edit")
         press("alert.cancel")
         source.loads.last?.finish([], assets)
         source.mainRequest?.finish(.cloud)
@@ -164,7 +269,7 @@ enum SystemPhotoLibraryEditSelfTest {
             $0.title == L10n.t("photoLibrary.download", "下载以查看")
         } != nil, "a user-paused download stays paused after editing")
 
-        press("menu.edit")
+        press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
         check(button("photoLibrary.edit.save")?.isEnabled == false, "pristine draft cannot save")
         press("menu.rotateCCW")
@@ -228,17 +333,17 @@ enum SystemPhotoLibraryEditSelfTest {
         check(editor.saves.count == 2 && button("photoLibrary.edit.save")?.isEnabled != true, "stale save cannot end retry")
         editor.saves.last?.finish(.success(()))
         source.loads.last?.finish([], assets)
-        check(button("menu.edit") != nil && source.mainRequest?.asset == "1" &&
+        check(button("photoLibrary.browse.edit") != nil && source.mainRequest?.asset == "1" &&
               window.standardWindowButton(.closeButton)?.isEnabled == true, "success returns to same asset and restores Close")
 
-        press("menu.edit")
+        press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
         press("menu.rotateCW")
         source.changed?()
         let narrowed = FakeAssets(count: 2, offset: 8)
         source.loads.last?.finish([], narrowed)
-        check(button("menu.edit") != nil && editor.saves.count == 2, "asset removal abandons draft")
-        press("menu.edit")
+        check(button("photoLibrary.browse.edit") != nil && editor.saves.count == 2, "asset removal abandons draft")
+        press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
         press("menu.rotateCW")
         press("photoLibrary.edit.save")
@@ -257,7 +362,7 @@ enum SystemPhotoLibraryEditSelfTest {
         press("trashhelp.ok")
         source.loads.last?.finish([], assets)
         check(!viewer.isEditingLibraryPhoto && editor.saves.count == 3, "dismissing stale save failure does not retry")
-        press("menu.edit")
+        press("photoLibrary.browse.edit")
         let revoked = editor.prepares.last
         source.permission = .denied
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
@@ -300,7 +405,7 @@ enum SystemPhotoLibraryEditSelfTest {
             return sent
         }
         source.loads.last?.finish([], FakeAssets(count: 1))
-        press("menu.edit")
+        press("photoLibrary.browse.edit")
         editing.prepares.last?.finish(.success(LibraryEditingInput(image: image)))
         guard let draft = visible(ZoomableImageView.self, in: root) else { return failures + 1 }
         let rotated = send(#selector(ViewerViewController.rotateCW(_:)))
@@ -429,7 +534,7 @@ enum SystemPhotoLibraryEditSelfTest {
             _ = button.sendAction(button.action, to: button.target)
         }
         func openDraft() -> SystemPhotoLibraryEditView? {
-            press("menu.edit")
+            press("photoLibrary.browse.edit")
             editing.prepares.last?.finish(.success(LibraryEditingInput(image: image, metadataURL: directory.appendingPathComponent("source.jpg"))))
             press("menu.rotateCW")
             return viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first
