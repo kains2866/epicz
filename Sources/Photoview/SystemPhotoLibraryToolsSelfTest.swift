@@ -193,7 +193,7 @@ enum SystemPhotoLibraryToolsSelfTest {
               && viewer.orderedSelectionIDs == ["one", "two"], "right-click inside preserves group and displayed asset")
         // Filmstrip commands are routed through the context dispatcher; the wrapped action identifies them.
         if let name = inside?.items.first(where: { LibraryContextTarget.command(#selector(viewer.copyFileNames(_:)), in: $0) }),
-           let copyImage = inside?.items.first(where: { LibraryContextTarget.command(#selector(viewer.copyImage(_:)), in: $0) }) {
+           inside?.items.contains(where: { LibraryContextTarget.command(#selector(viewer.copyImage(_:)), in: $0) }) == true {
             viewer.copyFileNames(name)
             check(details.info.last?.item.id == "one", "context filename uses the clicked asset")
             details.info.last?.finish(info("inside.heic"))
@@ -408,7 +408,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             let export = try ShareFixture(in: directory)
             let picker = NSSharingServicePicker(items: [export.url])
             var owner: LibrarySharePresentation? = LibrarySharePresentation(picker: picker, completion: export.finish)
-            weak var delegate = owner
+            let currentDelegate = { [weak owner] in owner }
             check(picker.delegate === owner, "native picker is connected to the presentation delegate")
             if succeeds {
                 check(picker.delegate?.sharingServicePicker?(picker, delegateFor: service) === owner, "service requests its completion delegate")
@@ -418,7 +418,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             picker.delegate?.sharingServicePicker?(picker, didChoose: service)
             owner?.dismissIfUnchosen()
             owner = nil
-            check(delegate != nil && export.exists && export.completions == 0,
+            check(currentDelegate() != nil && export.exists && export.completions == 0,
                   "selected service retains its delegate and file after viewer dismissal")
             autoreleasepool {
                 guard let callbacks = picker.delegate?.sharingServicePicker?(picker, delegateFor: service) else {
@@ -435,7 +435,7 @@ enum SystemPhotoLibraryToolsSelfTest {
                 callbacks.sharingService?(service, didFailToShareItems: [export.url], error: error)
             }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-            check(delegate == nil && export.completions == 1, "duplicate callbacks and deinit cannot repeat cleanup")
+            check(currentDelegate() == nil && export.completions == 1, "duplicate callbacks and deinit cannot repeat cleanup")
         }
         check(serviceInvocations == 0, "no sharing service was performed")
     }

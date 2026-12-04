@@ -256,7 +256,7 @@ enum SystemPhotoLibraryPicksSelfTest {
     private static func filtering() throws {
         let (defaults, suite) = try isolatedDefaults()
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let (viewer, source, window) = try makeViewer(library: "filter", defaults: defaults)
+        let (viewer, _, window) = try makeViewer(library: "filter", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         viewer.picksStore.setPicked(true, ids: ["b"])
         viewer.picksStore.setLocalRating(3, ids: ["c"])
@@ -276,7 +276,7 @@ enum SystemPhotoLibraryPicksSelfTest {
     private static func pickNotification() throws {
         let (defaults, suite) = try isolatedDefaults()
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let (viewer, source, window) = try makeViewer(library: "notify", defaults: defaults)
+        let (viewer, _, window) = try makeViewer(library: "notify", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         viewer.setPickFilter(filterItem(tag: LibraryPickFilterTag.picked))
         try drainMainQueue()
@@ -352,17 +352,17 @@ enum SystemPhotoLibraryPicksSelfTest {
         let (viewer, source, window) = try makeViewer(library: "shortcut", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = true
-        viewer.applyShortcut(.rate3)
+        _ = viewer.applyShortcut(.rate3)
         try drainMainQueue()
         try expect(source.ratingWrites.first?.rating == 3, "a rating shortcut writes the current selection")
-        viewer.applyShortcut(.mark)
+        _ = viewer.applyShortcut(.mark)
         try expect(viewer.picksStore.isPicked("a"), "the mark shortcut toggles the pick flag")
-        viewer.applyShortcut(.markedOnly)
+        _ = viewer.applyShortcut(.markedOnly)
         try drainMainQueue()
         try expect(viewer.debugVisibleIDs == ["a"], "the marked-only shortcut applies the pick filter")
-        viewer.applyShortcut(.tagRed)
+        _ = viewer.applyShortcut(.tagRed)
         try expect(viewer.picksStore.color(of: "a") == .red, "a color shortcut writes the color label")
-        viewer.applyShortcut(.rate0)
+        _ = viewer.applyShortcut(.rate0)
         try expect(source.ratingWrites.last?.rating == 0, "the no-rating shortcut clears the rating")
     }
 

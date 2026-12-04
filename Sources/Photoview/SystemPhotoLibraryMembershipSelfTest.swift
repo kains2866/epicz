@@ -274,7 +274,7 @@ enum SystemPhotoLibraryMembershipSelfTest {
         }
         try gallery.withKey {
             guard let command = retainedCommand else { throw Failure(description: "missing retained membership menu item") }
-            fixture.store.update { $0.memberships["a"]?.remove("1") }
+            fixture.store.update { _ = $0.memberships["a"]?.remove("1") }
             gallery.source.changed?()
             try wait("album reload reconciles the removed member") { gallery.viewer.orderedSelectionIDs == ["3"] }
             try expect(gallery.enabled(remove), "the surviving asset allows a newly issued command")

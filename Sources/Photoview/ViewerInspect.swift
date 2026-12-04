@@ -1,7 +1,15 @@
 import AppKit
 
 /// Each canvas owns its inspection settings and outstanding analysis.
+@MainActor
 final class ViewerInspectState {
+    private final class Request: Sendable {
+        let cancelled = AtomicFlag()
+        let run: @Sendable () -> Void
+
+        init(run: @escaping @Sendable () -> Void) { self.run = run }
+    }
+
     var showHistogram = false
     var showClipping = false
     var showPeaking = false
@@ -10,14 +18,14 @@ final class ViewerInspectState {
     var bottomConstraint: NSLayoutConstraint?
     let queue = DispatchQueue(label: "flipic.inspect", qos: .userInitiated)
     private var generation = 0
-    private var pending: DispatchWorkItem?
+    private var pending: Request?
 
-    @MainActor func refresh(on canvas: ZoomableImageView, image: CGImage?, afURL: URL? = nil,
-                            preservesAF: Bool = false, canApply: @escaping @MainActor () -> Bool = { true },
-                            onAF: (@MainActor ([CGRect]) -> Void)? = nil) {
+    func refresh(on canvas: ZoomableImageView, image: CGImage?, afURL: URL? = nil,
+                 preservesAF: Bool = false, canApply: @escaping @MainActor () -> Bool = { true },
+                 onAF: (@MainActor ([CGRect]) -> Void)? = nil) {
         generation += 1
         let current = generation
-        pending?.cancel()
+        pending?.cancelled.set()
         pending = nil
         let histogram = showHistogram && image != nil
         let clipping = showClipping && image != nil
@@ -27,7 +35,7 @@ final class ViewerInspectState {
         if afURL == nil && !preservesAF { canvas.setAFBoxes([]) }
         guard histogram || clipping || peaking || afURL != nil else { return }
 
-        let work = DispatchWorkItem { [weak self, weak canvas] in
+        let request = Request { [weak self, weak canvas] in
             let bins = histogram ? image.flatMap(PhotoHistogram.compute) : nil
             let mask = (clipping || peaking) ? image.flatMap { InspectMask.render($0, clipping: clipping, peaking: peaking) } : nil
             let boxes = afURL.map { AFPointReader.read(url: $0) }
@@ -42,9 +50,12 @@ final class ViewerInspectState {
                 }
             }
         }
-        pending = work
+        pending = request
         // Only the current pending request owns its rendition while waiting for the worker.
-        queue.async { [weak work] in work?.perform() }
+        queue.async { [weak request] in
+            guard let request, !request.cancelled.isSet else { return }
+            request.run()
+        }
     }
 }
 
