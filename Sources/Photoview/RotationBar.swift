@@ -101,7 +101,7 @@ final class RotationBar: NSVisualEffectView {
         }
     }
 
-    init() {
+    init(allowsSplit: Bool = true) {
         super.init(frame: .zero)
         material = .hudWindow
         blendingMode = .withinWindow
@@ -118,7 +118,11 @@ final class RotationBar: NSVisualEffectView {
         slider.numberOfTickMarks = 7
         slider.allowsTickMarkValuesOnly = false
         slider.translatesAutoresizingMaskIntoConstraints = false
-        slider.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        slider.identifier = NSUserInterfaceItemIdentifier("rot.bar.straighten")
+        slider.setAccessibilityLabel(title.stringValue)
+        let preferredWidth = slider.widthAnchor.constraint(equalToConstant: 260)
+        preferredWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 84), preferredWidth])
         slider.toolTip = L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°")
         valueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         valueLabel.alignment = .right
@@ -127,10 +131,14 @@ final class RotationBar: NSVisualEffectView {
         let hint = Self.label(L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°"), bold: false)
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 11)
+        hint.lineBreakMode = .byTruncatingTail
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let reset = Self.button(L10n.t("rot.bar.reset", "归零"), #selector(resetClicked), self)
         let cancel = Self.button(L10n.t("rot.bar.cancel", "取消"), #selector(cancelClicked), self)
         let done = Self.button(L10n.t("rot.bar.done", "完成"), #selector(doneClicked), self)
         done.bezelColor = .controlAccentColor
+        cancel.identifier = NSUserInterfaceItemIdentifier("rot.bar.cancel")
+        done.identifier = NSUserInterfaceItemIdentifier("rot.bar.done")
         straightenRow = NSStackView(views: [title, slider, valueLabel, hint, reset, cancel, done])
         straightenRow.setCustomSpacing(16, after: hint)
 
@@ -162,17 +170,19 @@ final class RotationBar: NSVisualEffectView {
         gap.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         cropRow = NSStackView(views: [aspectTitle, aspectButton, swapButton, gap, sizeLabel])
         #if FLIPIC_PRO
-        aspectViews = [aspectTitle, aspectButton, swapButton]
-        cropRow.insertArrangedSubview(splitUI.modeView, at: 0)
-        cropRow.setCustomSpacing(16, after: splitUI.modeView)
-        for v in splitUI.splitViews {
-            v.isHidden = true
-            cropRow.insertArrangedSubview(v, at: cropRow.arrangedSubviews.count - 2)
-        }
-        splitUI.window = { [weak self] in self?.window }
-        splitUI.onMode = { [weak self] on in
-            self?.applySplitVisibility(on)
-            self?.onSplitMode?(on)
+        if allowsSplit {
+            aspectViews = [aspectTitle, aspectButton, swapButton]
+            cropRow.insertArrangedSubview(splitUI.modeView, at: 0)
+            cropRow.setCustomSpacing(16, after: splitUI.modeView)
+            for v in splitUI.splitViews {
+                v.isHidden = true
+                cropRow.insertArrangedSubview(v, at: cropRow.arrangedSubviews.count - 2)
+            }
+            splitUI.window = { [weak self] in self?.window }
+            splitUI.onMode = { [weak self] on in
+                self?.applySplitVisibility(on)
+                self?.onSplitMode?(on)
+            }
         }
         #endif
 

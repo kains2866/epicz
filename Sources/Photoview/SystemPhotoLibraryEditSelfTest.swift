@@ -101,6 +101,69 @@ enum SystemPhotoLibraryEditSelfTest {
             catch { check(false, "write capture: \(error)") }
         }
         source.mainRequest?.finish(.image(image, final: false))
+        let folder = ViewerViewController()
+        let folderWindow = NSWindow(contentRect: root.bounds, styleMask: window.styleMask, backing: .buffered, defer: false)
+        folderWindow.contentViewController = folder
+        folderWindow.setContentSize(root.bounds.size)
+        let fixtureDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folderPhoto = fixtureDirectory.appendingPathComponent("source.png")
+        defer { folderWindow.orderOut(nil); try? FileManager.default.removeItem(at: fixtureDirectory) }
+        do {
+            try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: false)
+            guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return failures + 1 }
+            try png.write(to: folderPhoto)
+        } catch { check(false, "create folder comparison image: \(error)"); return failures }
+        folder.open(url: folderPhoto)
+        let deadline = Date(timeIntervalSinceNow: 4)
+        while folder.imageView.currentImage == nil && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        folder.setControlsVisible(true)
+        folder.updateControlsPresence()
+        let folderBar = folder.toolbarForTest
+        check(!folderBar.isHidden && folder.imageView.currentImage != nil, "folder shows the still toolbar for a decoded file")
+        folder.view.layoutSubtreeIfNeeded()
+        root.layoutSubtreeIfNeeded()
+        guard let photosBar = visible(NSVisualEffectView.self, in: root, matching: { $0.identifier?.rawValue == "photoLibrary.browse" }) else { return failures + 1 }
+        check(type(of: folderBar) == type(of: photosBar) && folderBar.bounds.height == 46 && photosBar.bounds.height == 46,
+              "folder and Photos mount the same 46-point browse bar")
+        if CommandLine.arguments.contains("-NSForceRightToLeftWritingDirection") {
+            check(folderBar.userInterfaceLayoutDirection == .rightToLeft && photosBar.userInterfaceLayoutDirection == .rightToLeft,
+                  "both bars use native RTL layout")
+        }
+        func buttonOrder(in bar: NSView) -> [NSButton] {
+            if let button = bar as? NSButton { return [button] }
+            if let stack = bar as? NSStackView { return stack.arrangedSubviews.flatMap(buttonOrder) }
+            return bar.subviews.flatMap(buttonOrder)
+        }
+        let folderButtons = buttonOrder(in: folderBar), photosButtons = buttonOrder(in: photosBar)
+        let commonActions: [Selector] = [#selector(folder.zoomIn(_:)), #selector(folder.zoomOut(_:)), #selector(folder.zoomFit(_:)),
+            #selector(folder.zoomActual(_:)), #selector(folder.rotateCCW(_:)), #selector(folder.rotateCW(_:)), #selector(folder.straighten(_:)),
+            #selector(folder.toggleSlideshow(_:)), #selector(folder.toggleFilmstrip(_:)), #selector(folder.exportAs(_:))]
+        check(folderButtons.compactMap(\.action).filter(commonActions.contains) == commonActions, "folder keeps its common controls in order")
+        let sharedKeys = ["zoomIn", "zoomOut", "fit", "actualSize", "rotateLeft", "rotateRight", "crop", "slideshow", "strip", "export"]
+        check(photosButtons.compactMap { $0.identifier?.rawValue.components(separatedBy: ".").last }.filter(sharedKeys.contains) == sharedKeys,
+              "Photos uses the same common control order")
+        for (action, key) in zip(commonActions, sharedKeys) {
+            guard let file = folderButtons.first(where: { $0.action == action }), let photo = button("photoLibrary.browse." + key) else {
+                check(false, "both sources mount " + key); continue
+            }
+            check(type(of: file) == type(of: photo) && file.target === folder && photo.target === viewer, "native button and source target: " + key)
+            check(file.image?.tiffRepresentation != nil && file.image?.tiffRepresentation == photo.image?.tiffRepresentation &&
+                  file.accessibilityLabel() == photo.accessibilityLabel(), "equivalent icon and accessible label: " + key)
+            func leadingInset(_ button: NSButton, in bar: NSView) -> CGFloat {
+                let frame = button.convert(button.bounds, to: bar)
+                return bar.userInterfaceLayoutDirection == .rightToLeft ? bar.bounds.maxX - frame.maxX : frame.minX
+            }
+            check(leadingInset(file, in: folderBar) == leadingInset(photo, in: photosBar), "same leading offset for " + key)
+            for (bar, control) in [(folderBar, file), (photosBar, photo)] {
+                let rect = control.convert(control.bounds, to: bar)
+                let center = bar.convert(NSPoint(x: rect.midX, y: rect.midY), to: bar.superview)
+                check(rect.size == NSSize(width: 36, height: 32) && bar.bounds.contains(rect) && bar.hitTest(center) === control,
+                      "36 × 32 hit target \(bar.identifier?.rawValue ?? "").\(key) at \(rect)")
+            }
+        }
+        for action in [#selector(folder.exportToFolder(_:)), #selector(folder.renameCurrent(_:)), #selector(folder.trashCurrent(_:))] {
+            check(folderButtons.contains { $0.action == action } && !photosButtons.contains { $0.action == action }, "folder-only action stays in folder")
+        }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             root.layoutSubtreeIfNeeded()
@@ -187,9 +250,26 @@ enum SystemPhotoLibraryEditSelfTest {
                 collection.delegate?.collectionView?(collection, didSelectItemsAt: paths)
             }
             press("split.mode.crop") // The quarter-turned input is portrait.
+            if let cropBar = visible(RotationBar.self, in: root, matching: { $0.isStraightening }),
+               let folderCrop = folderButtons.first(where: { $0.action == #selector(folder.straighten(_:)) }) {
+                _ = folderCrop.sendAction(folderCrop.action, to: folderCrop.target)
+                check(folder.rotationBar.isStraightening && type(of: cropBar) == type(of: folder.rotationBar), "both editors mount the concrete crop controls")
+                folder.rotationBar.onCancel?()
+                cropBar.debugSelectAspect(.r4x5)
+                check(canvas()?.cropAspect == .r4x5 && editor.saves.isEmpty, "shared aspect picker changes only the Photos draft")
+                cropBar.onSwap?()
+                check(canvas()?.cropAspectSwapped == true, "shared swap action reaches the draft")
+            } else { check(false, "Photos crop mounts the folder rotation bar") }
             for size in [NSSize(width: 640, height: 420), NSSize(width: 720, height: 480)] {
                 window.setContentSize(size)
                 root.layoutSubtreeIfNeeded()
+                if let cropBar = visible(RotationBar.self, in: root, matching: { $0.isStraightening }) {
+                    check(root.bounds.contains(cropBar.convert(cropBar.bounds, to: root)), "shared crop controls fit \(size)")
+                    for control in buttonOrder(in: cropBar).filter({ !$0.isHiddenOrHasHiddenAncestor }) {
+                        let center = NSPoint(x: control.bounds.midX, y: control.bounds.midY)
+                        check(root.hitTest(control.convert(center, to: root.superview)) === control, "native crop control receives hits at \(size)")
+                    }
+                }
                 if let overlay = canvas()?.debugCropOverlay {
                     let lowerHandle = NSPoint(x: overlay.cropFrame.midX, y: overlay.cropFrame.maxY)
                     check(root.hitTest(overlay.convert(lowerHandle, to: root.superview)) === overlay,

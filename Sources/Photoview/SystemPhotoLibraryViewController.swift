@@ -2259,7 +2259,7 @@ extension SystemPhotoLibraryViewController {
         histogramAboveBar.isActive = visible
         detailsAboveBar?.isActive = visible
         guard visible else { return }
-        for case let button as NSButton in browseBar.stack.arrangedSubviews {
+        for button in browseBar.browseButtons {
             switch button.action {
             case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
                 button.isEnabled = canEditSavedStill
