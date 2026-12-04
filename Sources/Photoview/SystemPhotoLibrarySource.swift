@@ -264,13 +264,19 @@ enum PhotoKitRating {
 }
 
 enum LibraryPhotoFilename {
+    static func original(for resource: PHAssetResource) -> String? {
+        let name: String?
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { name = resource.filename } else { name = resource.originalFilename }
+        #else
+        name = resource.originalFilename
+        #endif
+        guard let name, !name.isEmpty else { return nil }
+        return (name as NSString).lastPathComponent
+    }
+
     static func original(for asset: PHAsset) -> String? {
-        let names = PHAssetResource.assetResources(for: asset).map { resource -> (PHAssetResourceType, String?) in
-            #if compiler(>=6.4)
-            if #available(macOS 27, *) { return (resource.type, resource.filename) }
-            #endif
-            return (resource.type, resource.originalFilename)
-        }
+        let names = PHAssetResource.assetResources(for: asset).map { ($0.type, original(for: $0)) }
         return original(in: names, mediaType: asset.mediaType)
     }
 

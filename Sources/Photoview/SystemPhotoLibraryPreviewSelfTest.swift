@@ -87,11 +87,14 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 window.setContentSize(size)
                 viewer.view.layoutSubtreeIfNeeded()
                 guard let tools = find(SystemPhotoLibraryToolsView.self, viewer.view) else { return 1 }
+                let albumFrame = albums.convert(albums.bounds, to: viewer.view)
+                let toolsFrame = tools.convert(tools.bounds, to: viewer.view)
+                let separated = viewer.view.userInterfaceLayoutDirection == .rightToLeft
+                    ? toolsFrame.maxX < albumFrame.minX : albumFrame.maxX < toolsFrame.minX
                 check(
                     !tools.sort.isHiddenOrHasHiddenAncestor
                         && tools.slideshow.isHiddenOrHasHiddenAncestor
-                        && viewer.view.bounds.contains(tools.convert(tools.bounds, to: viewer.view))
-                        && albums.convert(albums.bounds, to: viewer.view).maxX < tools.convert(tools.bounds, to: viewer.view).minX,
+                        && viewer.view.bounds.contains(toolsFrame) && separated,
                     "localized toolbar fits \(appearance.rawValue) at \(Int(size.width))")
             }
         }

@@ -982,7 +982,8 @@ final class ViewerViewController: NSViewController {
         if !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton),
            let sv = zoom.superview, !zoom.isHidden, view.bounds.height > 0 {
             let local = view.convert(sv.convert(zoom.frame, to: nil), from: nil)
-            lead = (local.maxX + 12).rounded()
+            let inset = view.userInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - local.minX : local.maxX
+            lead = (inset + 12).rounded()
             cy = (view.bounds.height - local.midY).rounded()
         } else {
             lead = 16

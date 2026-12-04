@@ -77,6 +77,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     lazy var titleCenter = albums.centerYAnchor.constraint(equalTo: titleBar.topAnchor, constant: 16)
     lazy var filenameWidth = filename.widthAnchor.constraint(equalToConstant: 0)
     private var filenameGeneration = 0
+    private var filenameLookup: Int?
     let position = NSTextField(labelWithString: "")
     lazy var searchPositionWidth = position.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     var searchPositionMinimumWidth: CGFloat {
@@ -165,20 +166,28 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func refreshFilename() {
         filenameGeneration += 1
+        let showsName = preferences.object(forKey: "showFileName") as? Bool ?? true
+        guard let selected, showsName, !stopped, source.permission == .allowed else { setFilename(nil); return }
+        if let member = preview.member { setFilename(member.filename); return }
+        setFilename(nil)
+        // Keep one title read outstanding per viewer. Its completion picks up the latest selection.
+        guard filenameLookup == nil else { return }
         let generation = filenameGeneration
-        filename.stringValue = ""
-        filename.toolTip = nil
-        filename.isHidden = true
-        view.needsLayout = true
-        guard let selected, !stopped, preferences.object(forKey: "showFileName") as? Bool ?? true else { return }
+        filenameLookup = generation
         source.filename(for: selected) { [weak self] name in
-            guard let self, self.filenameGeneration == generation, !self.stopped, self.source.permission == .allowed,
-                  let name, !name.isEmpty else { return }
-            self.filename.stringValue = name
-            self.filename.toolTip = name
-            self.filename.isHidden = false
-            self.view.needsLayout = true
+            guard let self, self.filenameLookup == generation else { return }
+            self.filenameLookup = nil
+            guard !self.stopped, self.source.permission == .allowed else { return }
+            if generation == self.filenameGeneration { self.setFilename(name) }
+            else { self.refreshFilename() }
         }
+    }
+
+    private func setFilename(_ name: String?) {
+        filename.stringValue = name ?? ""
+        filename.isHidden = filename.stringValue.isEmpty
+        filename.toolTip = filename.isHidden ? nil : name
+        view.needsLayout = true
     }
     private var membershipAlbums: [LibraryAlbum] = []
     private var membershipSnapshotReady = false
@@ -620,6 +629,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func refreshDisplayedMember(localOnly: Bool = false, restoring paused: Status? = nil) {
+        refreshFilename()
         clearFocusOverlay()
         if preview.member == nil, showsInfo, let selected, canShowDetails { fetchDetails(selected) }
         else { clearDetails() }
@@ -1356,16 +1366,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // A paused download is user intent for the asset. Pixels and alternate resources use its revision.
         let paused = sameStill && preview.member == nil ? status.awaitingAction : restoredPause
         restoreSelection = nil
+        if !sameVersion { preview.reset() }
         selected = item
         index = next
         if !sameVersion {
             if !restoredVersion { pausedRenditions.removeAll() }
-            preview.reset()
             canvas.allowsZoom = !item.isVideo
             resetToolRequests(preservingOriginals: preservingOriginals)
             if !selectionChanged { refreshCommandMenu() }
         }
-        if restoreSaved { preview.showCurrent() }
+        if restoreSaved {
+            preview.showCurrent()
+            refreshFilename()
+        }
         if restoreMember || restoreSaved {
             cancelImage()
             clearDetails()
