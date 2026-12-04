@@ -63,7 +63,7 @@ final class LibraryPhotoHandoff {
     }
 }
 
-final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDraggingSource {
+final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDraggingSource, Sendable {
     static let writes = DispatchGroup()
     static let outstandingDrags = DispatchGroup()
 
