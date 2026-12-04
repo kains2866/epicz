@@ -217,6 +217,9 @@ extension SystemPhotoLibraryViewController {
             add(ShortcutAction.playVideo.title, #selector(toggleVideoPlayback(_:)), target: target)
             return menu
         }
+        if target == nil {
+            add(ShortcutAction.slideshow.title, #selector(toggleSlideshow(_:)))
+        }
         if asset.isLivePhoto {
             add(ShortcutAction.playLive.title, #selector(playLivePhoto(_:)), target: target)
         }

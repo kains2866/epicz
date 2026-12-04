@@ -24,7 +24,6 @@ final class SystemPhotoLibraryToolsView: NSStackView {
     var share: ToolbarButton { corner.share }
     var pickFilter: ToolbarButton { corner.rating }
     var search: ToolbarButton { corner.search }
-    let slideshow = ToolbarButton(frame: .zero)
 
     init(target: SystemPhotoLibraryViewController) {
         corner = ViewerCornerBar(target: target)
@@ -36,32 +35,10 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         addArrangedSubview(corner)
         pickFilter.action = #selector(target.showPickFilterMenu(_:))
         search.action = #selector(target.showLibraryPhotoSearch(_:))
-        configure(slideshow, key: "menu.slideshow", fallback: "幻灯片放映", symbol: "play.fill",
-                  target: target, action: #selector(target.toggleSlideshow(_:)))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func configure(_ button: NSButton, key: String, fallback: String, symbol: String,
-                           target: AnyObject, action: Selector) {
-        let title = L10n.t(key, fallback)
-        button.identifier = NSUserInterfaceItemIdentifier(key)
-        button.isBordered = false
-        button.symbolConfiguration = .init(pointSize: 15, weight: .medium)
-        button.contentTintColor = .white
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 30),
-            button.heightAnchor.constraint(equalToConstant: 24),
-        ])
-        button.title = title
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        button.imagePosition = .imageOnly
-        button.toolTip = title
-        button.setAccessibilityLabel(title)
-        button.target = target
-        button.action = action
-        auxiliary.addArrangedSubview(button)
-    }
 }
 
 /// Keep the delegate and temporary file alive after the user picks a service, even if
