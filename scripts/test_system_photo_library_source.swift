@@ -359,6 +359,11 @@ private struct ProviderTests {
         started(network: false)
         let missing = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.missingResource.rawValue)
         photos.liveResult?(nil, [PHImageErrorKey: missing, PHImageResultIsInCloudKey: true])
+        wait { events.last == "cloud" }
+
+        _ = request("asset-7", network: true)
+        started(network: true)
+        photos.liveResult?(nil, [PHImageErrorKey: missing, PHImageResultIsInCloudKey: true])
         wait { events.last == "missingResource" }
 
         photos.delayStart = true
@@ -369,7 +374,7 @@ private struct ProviderTests {
         photos.liveResult?(nil, [PHImageCancelledKey: true])
         photos.releaseStart.signal()
         wait { photos.cancellations == [43] }
-        precondition(events == ["failure", "cloud", "progress", "failure", "missingResource"])
+        precondition(events == ["failure", "cloud", "progress", "failure", "cloud", "missingResource"])
         source.stop()
     }
 

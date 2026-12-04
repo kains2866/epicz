@@ -865,11 +865,11 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let error = info?[PHImageErrorKey] as? NSError
         let needsNetwork = error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue
         let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
-        if error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.missingResource.rawValue {
-            return .missingResource
-        }
         if !network && (needsNetwork || (info?[PHImageResultIsInCloudKey] as? Bool == true && (photo == nil || degraded))) {
             return .cloud
+        }
+        if error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.missingResource.rawValue {
+            return .missingResource
         }
         if error != nil { return .failure }
         if degraded { return nil }
