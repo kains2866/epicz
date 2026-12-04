@@ -58,7 +58,7 @@ extension SystemPhotoLibraryViewController {
         let budget = available - metadata
         let nameWidth = filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding
         filenameWidth.constant = filenameHUD.isHidden ? 0 : min(nameWidth, ViewerTitleLayout.filenameBudget, max(0, budget - 32))
-        return toolbarVisible ? budget - (showsFilename ? ViewerTitleLayout.filenameBudget : 0) : available
+        return toolbarVisible ? budget - (showsFilename ? ViewerTitleLayout.filenameBudget : 0) : available - lights.inset
     }
 
     func updateLayout() {

@@ -152,14 +152,16 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     // Reserve space for the running and completed states before selecting a row, so
     // progress and the transition from Stop to Next Batch cannot relocate the bar.
     func libraryMinimumWidth(compactMode: Bool, matchCapacity: Int) -> CGFloat {
+        // Keep the baseline allowance for a full Photos batch even before a scope loads.
+        let capacity = max(matchCapacity, 2_000)
         let running = [Status.searching(processed: 0, total: 0, matches: 0),
-                       .searching(processed: 0, total: matchCapacity, matches: matchCapacity)]
+                       .searching(processed: 0, total: capacity, matches: capacity)]
         let runningWidth = running.map {
             libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: true, spinning: true)
         }.max() ?? 0
-        let finishedWidth = libraryWidth(for: Status.finished(matches: matchCapacity).toolbarText,
+        let finishedWidth = libraryWidth(for: Status.finished(matches: capacity).toolbarText,
                                          compactMode: compactMode, action: true, spinning: false)
-        let restingWidth = [Status.stopped(matches: matchCapacity), .cancelled, .failed()]
+        let restingWidth = [Status.stopped(matches: capacity), .cancelled, .failed()]
             .map { libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: false, spinning: false) }.max() ?? 0
         return ceil(max(runningWidth, finishedWidth, restingWidth))
     }
@@ -195,8 +197,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
                               iconActions: Bool = false) -> CGFloat {
         let modeWidth = compactMode ? Self.compactModeWidth : modeControl.intrinsicContentSize.width
         var widths = [Self.libraryFieldMinimum, modeWidth, iconActions ? exitButton.intrinsicContentSize.width : libraryExitWidth]
-        if !text.isEmpty {
-            widths.append(ceil((text as NSString).size(withAttributes: [.font: statusLabel.font as Any]).width) + 5)
+        if !text.isEmpty, let cell = statusLabel.cell?.copy() as? NSCell {
+            cell.stringValue = text
+            widths.append(ceil(cell.cellSize.width) + 2)
         }
         if action { widths.append(iconActions ? actionWidth.constant : libraryActionWidth) }
         if spinning { widths.append(16) }

@@ -432,6 +432,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(field.currentEditor() === window.firstResponder && !bar.isHiddenOrHasHiddenAncestor
               && trailingControls.allSatisfy(\.isHiddenOrHasHiddenAncestor),
               "the search command focuses its field with the browsing toolbar hidden")
+        check(nativeControls.allSatisfy { !rect(bar).intersects(rect($0)) },
+              "minimum-width search clears the window buttons when the browsing toolbar is hidden")
         viewer.searchController.close()
         viewer.toggleToolbar(nil)
         check(trailingControls.allSatisfy { !$0.isHiddenOrHasHiddenAncestor },
