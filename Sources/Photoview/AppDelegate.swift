@@ -125,6 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-share-test") {
+            exit(SystemPhotoLibraryToolsSelfTest.runShareTest(in: fixtures))
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }

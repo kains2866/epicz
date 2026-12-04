@@ -77,8 +77,8 @@ enum LibrarySelectionBatchSelfTest {
             window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
         }
         var presented = [URL](), releaseFiles: (() -> Void)?, dismissals = 0
-        viewer.presentShare = { urls, _, done in
-            presented = urls; releaseFiles = done
+        viewer.presentShare = { files, _, done in
+            presented = files.urls; releaseFiles = { withExtendedLifetime(files) { done() } }
             return { dismissals += 1 }
         }
         do {

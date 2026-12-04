@@ -52,7 +52,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             DispatchQueue.main.async { finish(response) }
         }
     }
-    var presentShare: ([URL], NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
+    var presentShare: (LibraryShareFiles, NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
     private lazy var browseBar = buildBrowseBar()
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
@@ -2544,27 +2544,20 @@ extension SystemPhotoLibraryViewController {
         updateToolButtons()
         shareGeneration += 1
         let generation = shareGeneration
-        var deliveredURL: URL?
-        let cancel = details.prepareCurrentFile(item: item) { [weak self] result in
+        let cancel = PreparedLibraryFile.request(item, from: details) { [weak self] result in
             guard let self, self.shareGeneration == generation, self.selected == item,
-                  self.editor == nil, self.hasAccess(), self.view.window != nil else {
-                if case let .success(url) = result, url != deliveredURL { Self.removeShareDirectory(for: url) }
-                return
-            }
+                  self.editor == nil, self.hasAccess(), self.view.window != nil else { return }
             self.cancelShare = nil
             self.shareGeneration += 1
             let presentation = self.shareGeneration
             switch result {
-            case let .success(url):
-                deliveredURL = url
+            case let .success(file):
                 guard self.displayedAsset == item, self.albumID == albumID,
                       (try? self.details.validateCurrent(item, albumID: albumID)) != nil else {
-                    Self.removeShareDirectory(for: url)
                     self.finishShare()
                     return
                 }
-                let dismiss = self.presentShare([url], self.shareAnchor) { [weak self] in
-                    Self.removeShareDirectory(for: url)
+                let dismiss = self.presentShare(LibraryShareFiles(urls: [file.url], owner: file), self.shareAnchor) { [weak self] in
                     guard let self, self.shareGeneration == presentation else { return }
                     self.finishShare()
                 }
@@ -2584,13 +2577,6 @@ extension SystemPhotoLibraryViewController {
         shareBusy = false
         cancelShare = nil
         updateToolButtons()
-    }
-
-    private static func removeShareDirectory(for url: URL) {
-        // Each successful provider result transfers ownership of its own temporary directory.
-        do { try FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile { }
-        catch { NSLog("Library share cleanup failed: %@", error.localizedDescription) }
     }
 }
 
@@ -2715,8 +2701,8 @@ extension SystemPhotoLibraryViewController {
                     self.shareBusy = true
                     self.updateToolButtons()
                     let generation = self.shareGeneration
-                    let dismiss = self.presentShare(result.files.map(\.1), self.shareAnchor) { [weak self, files] in
-                        withExtendedLifetime(files) {}
+                    let shareFiles = LibraryShareFiles(urls: result.files.map(\.1), owner: files)
+                    let dismiss = self.presentShare(shareFiles, self.shareAnchor) { [weak self] in
                         guard let self, self.shareGeneration == generation else { return }
                         self.finishShare()
                     }
