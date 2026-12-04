@@ -95,7 +95,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         var finishSave: ((Result<Void, Error>) -> Void)?
 
         init(image: CGImage) { self.image = image }
-        func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
+        func prepare(item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
                      completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void {
             preparedID = item.id
             completion(.success(LibraryEditingInput(image: image)))
@@ -149,8 +149,8 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
         // A strict subset needs only metadata, in visible order, regardless of click order.
         source.loads.last?.finish([], SortedAssets(ids: ["first", "middle", "last"]))
-        let batchStrip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
-        batchStrip?.collectionView.onClick?(2, .command)
+        let batchStrip = viewer.strip
+        batchStrip.collectionView.onClick?(2, .command)
         let firstRequest = details.info.count
         viewer.copyFileNames(nil)
         check(waitForCopy { details.info.count == firstRequest + 1 && details.info.last?.item.id == "first" },
@@ -171,7 +171,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         check(waitForCopy { details.info.count == staleRequest + 1 && details.info.last?.item.id == "last" },
               "the second batch has a pending request to supersede")
         let finalName = details.info.last
-        batchStrip?.collectionView.onClick?(2, [])
+        batchStrip.collectionView.onClick?(2, [])
         viewer.copyFileNames(nil)
         finalName?.finish(info("old request.jpg"))
         check(details.cancelledInfo.contains(staleRequest) && board.string(forType: .string) == orderedNames,
@@ -187,7 +187,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
         }
-        batchStrip?.collectionView.onClick?(0, [])
+        batchStrip.collectionView.onClick?(0, [])
         details.info.removeAll()
         details.cancelledInfo.removeAll()
         source.changed?()
@@ -198,10 +198,10 @@ enum SystemPhotoLibraryToolsSelfTest {
         board.setString("keep", forType: .string)
         viewer.copyFileNames(nil)
         let staleName = details.info.last
-        let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
-        strip?.collectionView.onClick?(1, .command)
-        let inside = strip?.collectionView.onContextMenu?(0)
-        let group = strip?.collectionView.selectionIndexPaths.map(\.item).sorted()
+        let strip = viewer.strip
+        strip.collectionView.onClick?(1, .command)
+        let inside = strip.collectionView.onContextMenu?(0)
+        let group = strip.collectionView.selectionIndexPaths.map(\.item).sorted()
         check(group == [0, 1] && source.mainRequest?.asset == "two" && viewer.contextAsset?.id == "one"
               && viewer.orderedSelectionIDs == ["one", "two"], "right-click inside preserves group and displayed asset")
         // Filmstrip commands are routed through the context dispatcher; the wrapped action identifies them.
@@ -217,10 +217,10 @@ enum SystemPhotoLibraryToolsSelfTest {
             let canvasName = details.info.last
             viewer.copyAllText(nil)
             viewer.copyImage(nil)
-            _ = strip?.collectionView.onContextMenu?(0)
+            _ = strip.collectionView.onContextMenu?(0)
             canvasName?.finish(info("canvas.heic"))
             check(board.string(forType: .string) == "canvas.heic", "reopening context does not cancel a pending canvas copy")
-            guard let currentCommand = strip?.collectionView.onContextMenu?(0)?.items.first(where: {
+            guard let currentCommand = strip.collectionView.onContextMenu?(0)?.items.first(where: {
                 LibraryContextTarget.command(#selector(viewer.copyImage(_:)), in: $0)
             }) else {
                 check(false, "missing reopened context command"); return
@@ -242,20 +242,20 @@ enum SystemPhotoLibraryToolsSelfTest {
         check(viewer.orderedSelectionIDs == ["two", "one"] && viewer.displayedAsset?.id == "two"
               && viewer.contextAsset?.id == "one", "sort updates ordered IDs and preserves display and context")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        check(strip?.collectionView.selectionIndexPaths.isEmpty == true && viewer.orderedSelectionIDs.isEmpty
+        check(strip.collectionView.selectionIndexPaths.isEmpty == true && viewer.orderedSelectionIDs.isEmpty
               && viewer.displayedAsset == nil && viewer.contextAsset == nil, "scope refresh hides the old selection before validation")
         source.loads.last?.finish([], SortedAssets(ids: ["new", "one"]))
-        check(strip?.collectionView.selectionIndexPaths.map(\.item) == [1] && source.mainRequest?.asset == "one",
+        check(strip.collectionView.selectionIndexPaths.map(\.item) == [1] && source.mainRequest?.asset == "one",
               "narrowed permission restores a surviving selected ID before an unrelated neighbor")
         source.changed?()
         source.loads.last?.finish([], initial)
-        strip?.collectionView.onClick?(0, [])
+        strip.collectionView.onClick?(0, [])
         board.clearContents()
         board.setString("keep", forType: .string)
         let baselineCount = details.info.count
         let contextStart = board.changeCount
-        let oldMenu = strip?.collectionView.onContextMenu?(0)
-        let newMenu = strip?.collectionView.onContextMenu?(1)
+        let oldMenu = strip.collectionView.onContextMenu?(0)
+        let newMenu = strip.collectionView.onContextMenu?(1)
         let nameAction = #selector(viewer.copyFileNames(_:))
         // Filmstrip commands are routed through the context dispatcher; the wrapped action identifies them.
         if let oldCommand = oldMenu?.items.first(where: { LibraryContextTarget.command(nameAction, in: $0) }),
@@ -371,8 +371,8 @@ enum SystemPhotoLibraryToolsSelfTest {
                 let window = NSWindow(contentViewController: viewer)
                 defer { viewer.stop(); window.orderOut(nil) }
                 source.loads.last?.finish([], initial)
-                let strip = viewer.view.subviews.flatMap(\.subviews).compactMap { $0 as? FilmstripView }.first
-                guard let menu = strip?.collectionView.onContextMenu?(0), let command = menu.items.first(where: {
+                let strip = viewer.strip
+                guard let menu = strip.collectionView.onContextMenu?(0), let command = menu.items.first(where: {
                     ($0.representedObject as? LibraryContextTarget)?.action == action
                 }), let dispatch = command.action else {
                     check(false, "missing thumbnail export command \(action)"); continue
@@ -859,7 +859,7 @@ enum SystemPhotoLibraryToolsSelfTest {
                   !manager.fileExists(atPath: abandoned.deletingLastPathComponent().path),
                   "navigation cancels share and deletes a stale successful export")
             source.mainRequest?.finish(.image(image, final: true))
-            press("menu.edit")
+            press("photoLibrary.browse.edit")
             press("menu.rotateCW")
             let shareAction = #selector(ViewerViewController.shareCurrent(_:))
             let shareMenu = NSMenuItem(title: "", action: shareAction, keyEquivalent: "")

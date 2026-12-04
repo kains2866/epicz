@@ -1,5 +1,5 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Editing,Deletion}.swift scripts/test_system_photo_library_editing.swift -o /tmp/epicz-edit-test && /tmp/epicz-edit-test
+// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndex,EpiczPhotoSearch,FileImageSource}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Search,Editing,Deletion}.swift scripts/test_system_photo_library_editing.swift -o .build/edit-provider-test && .build/edit-provider-test
 import AppKit
 @preconcurrency import Photos
 import ImageIO
@@ -103,9 +103,9 @@ private struct EditingTests {
         let item = LibraryImageItem(id: "synthetic", pixelSize: CGSize(width: 96, height: 48), modificationDate: lib.asset.date)
 
         var progress: [Double] = []
-        func prepare(_ selected: LibraryImageItem? = nil) async -> Result<LibraryEditingInput, Error> {
+        func prepare(_ selected: LibraryImageItem? = nil, network: Bool = false) async -> Result<LibraryEditingInput, Error> {
             await withCheckedContinuation { continuation in
-                _ = provider.prepare(item: selected ?? item, progress: { progress.append($0) }) { continuation.resume(returning: $0) }
+                _ = provider.prepare(item: selected ?? item, network: network, progress: { progress.append($0) }) { continuation.resume(returning: $0) }
             }
         }
         func save(_ input: LibraryEditingInput, edited: CGImage? = nil, albumID: String? = nil) async -> Result<Void, Error> {
@@ -122,7 +122,7 @@ private struct EditingTests {
             precondition(error.errorDescription?.isEmpty == false)
         }
         var immediate: Result<LibraryEditingInput, Error>?
-        let stopImmediately = provider.prepare(item: item, progress: { _ in fatalError("late progress") }) { immediate = $0 }
+        let stopImmediately = provider.prepare(item: item, network: false, progress: { _ in fatalError("late progress") }) { immediate = $0 }
         stopImmediately()
         guard case .failure(let cancelled) = immediate, cancelled is CancellationError
         else { fatalError("expected immediate cancellation before lookup") }
@@ -130,7 +130,7 @@ private struct EditingTests {
         lib.asset.onRequest = { [input = lib.input] options, finish in
             DispatchQueue.global().async {
                 let prior = PHAdjustmentData(formatIdentifier: "foreign", formatVersion: "1", data: Data([42]))
-                precondition(options.isNetworkAccessAllowed && !options.canHandleAdjustmentData(prior))
+                precondition(!options.isNetworkAccessAllowed && !options.canHandleAdjustmentData(prior), "initial edit lookup must stay local")
                 var stop = ObjCBool(false)
                 options.progressHandler?(0.5, &stop)
                 finish(input, [:])
@@ -257,6 +257,16 @@ private struct EditingTests {
         lib.input.orientation = 99
         expectFailure(await prepare(), .invalidInput)
         lib.input.orientation = 1
+        lib.asset.onRequest = { options, callback in
+            if options.isNetworkAccessAllowed { callback(lib.input, [:]) }
+            else { callback(nil, [PHContentEditingInputResultIsInCloudKey: true]) }
+        }
+        expectFailure(await prepare(), .cloud)
+        _ = try await prepare(network: true).get()
+        lib.asset.onRequest = { _, callback in
+            callback(nil, [PHContentEditingInputErrorKey: NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkAccessRequired.rawValue)])
+        }
+        expectFailure(await prepare(), .cloud)
         lib.asset.onRequest = { _, callback in callback(nil, [:]) }
         expectFailure(await prepare(), .invalidInput)
         lib.asset.onRequest = { _, callback in callback(nil, [PHContentEditingInputCancelledKey: true]) }
@@ -271,7 +281,7 @@ private struct EditingTests {
         var late: ((PHContentEditingInput?, [AnyHashable: Any]) -> Void)?
         lib.asset.onRequest = { _, callback in late = callback }
         var results: [Result<LibraryEditingInput, Error>] = []
-        let cancel = provider.prepare(item: item, progress: { _ in fatalError() }) { results.append($0) }
+        let cancel = provider.prepare(item: item, network: false, progress: { _ in fatalError() }) { results.append($0) }
         for _ in 0..<200 where late == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         precondition(late != nil)
         cancel()

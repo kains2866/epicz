@@ -53,6 +53,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     var presentShare: ([URL], NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
+    private lazy var browseBar = buildBrowseBar()
+    private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
+    private var detailsAboveBar: NSLayoutConstraint?
     let editButton = NSButton()
     private var editor: SystemPhotoLibraryEditView?
     var isEditingLibraryPhoto: Bool { editor != nil }
@@ -126,11 +129,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var pendingSearchViewport: SearchViewport?
 
     private var albumID: String?
-    var toolbarVisible = true
-    private(set) var stripVisible = true
+    var toolbarVisible = true { didSet { updateBrowseBar() } }
+    private(set) var stripVisible = true { didSet { updateBrowseBar() } }
     private(set) var toolbarBottom: NSLayoutConstraint!
     private(set) var canvasTop: NSLayoutConstraint!
-    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)?
+    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)? { didSet { updateBrowseBar() } }
     var restoresPeekItem = true
     var peekKey: (code: UInt16, time: TimeInterval)?
     var pendingZoom: ZoomableImageView.ViewState?
@@ -140,7 +143,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let slideshow = LibrarySlideshow()
 
     private(set) var assets: LibraryAssets?
-    var comparison: LibraryPhotoComparison?
+    var comparison: LibraryPhotoComparison? { didSet { updateBrowseBar() } }
     var beforeAfterSubject: LibraryImageItem?
     private var pausedCanvas: (item: LibraryImageItem, status: Status)?
     private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
@@ -248,7 +251,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         notice.addArrangedSubview(message)
         notice.addArrangedSubview(button)
         albums.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, notice] as [NSView] {
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(strip)
+        for child in [canvas, inspect.histogramView, albums, position, tools, editButton, browseBar, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
@@ -256,6 +261,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         toolbarBottom = canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6)
         canvasTop = canvas.topAnchor.constraint(equalTo: view.topAnchor)
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
+        let histogramBottom = inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14)
+        histogramBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
             albums.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             albums.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
@@ -271,11 +278,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: strip.topAnchor),
             inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
-            inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14),
+            histogramBottom,
             strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             stripHeight,
+            browseBar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            browseBar.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
             centeredNotice,
             notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
             notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
@@ -351,13 +360,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if let editor { editor.focus() } else { view.window?.makeFirstResponder(canvas) }
     }
 
-    @objc private func beginEdit() {
+    @objc func beginEdit() { openDraft(intent: .edit) }
+
+    func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
         guard canEditSavedStill, let selected = displayedAsset, hasAccess() else { return }
         stopSlideshow()
         endComparison(resume: false)
         stopLivePhoto()
         closeReview()
-        let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details)
+        let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details, intent: intent)
         draft.exportDirectory = exportDirectory
         editor = draft
         lutPanel?.close()
@@ -382,7 +393,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         view.addSubview(draft)
         NSLayoutConstraint.activate([
             draft.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            draft.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            draft.bottomAnchor.constraint(equalTo: strip.topAnchor),
             draft.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             draft.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
@@ -575,6 +586,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var canInspectFocus: Bool { canInspect && preview.member == nil }
 
     private func displayedImageChanged() {
+        updateBrowseBar()
         inspect.histogramView.histogram = nil
         canvas.setInspectMask(nil)
         refreshInspection()
@@ -676,6 +688,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         editButton.isEnabled = false
         comparison?.view.isHidden = true
         validatingSelection = true
+        updateBrowseBar()
         photoExport?.setSuspended(true)
         slideshow.cancelDeadline()
         filmstripMenuTarget = nil
@@ -826,7 +839,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomFit(_:)), #selector(zoomActual(_:)):
             return canZoom
         case #selector(navigateBackward(_:)), #selector(navigateForward(_:)), #selector(goFirst(_:)), #selector(goLast(_:)):
-            return displayedAsset != nil
+            return displayedAsset != nil || editor?.canLeavePreparation == true
         case #selector(togglePinned(_:)):
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
@@ -1129,10 +1142,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
-            if let draft = self.editor {
-                let current = snapshot.index(of: draft.item.id).map { snapshot.item(at: $0) }
-                if !draft.canContinue(with: current) { self.dismissEdit() }
-            }
             self.populateMenu(available)
             self.baseAssets = snapshot
             let visible = self.visible(from: snapshot)
@@ -1170,6 +1179,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// Adopts a (possibly filtered) snapshot, reconciling selection, originals and presentation.
     private func integrate(_ snapshot: LibraryAssets, refreshed: Bool = false, preservingSearch: Bool = false) {
         let wasValidating = validatingSelection
+        if let draft = editor {
+            let current = snapshot.index(of: draft.item.id).map(snapshot.item(at:))
+            if !draft.canContinue(with: current) { dismissEdit() }
+        }
         defer {
             self.validatingSelection = false
             self.membershipSnapshotReady = true
@@ -1220,7 +1233,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
-        guard selectionAvailable, let assets, (0..<assets.count).contains(clicked) else { return }
+        guard let assets, (0..<assets.count).contains(clicked) else { return }
+        if editor?.canLeavePreparation == true {
+            var updated = selection
+            let next = updated.pick(clicked, modifiers: modifiers, displayed: index, in: assets)
+            guard next != index, hasAccess() else { return }
+            dismissEdit()
+            selection = updated
+            display(next, in: assets)
+            return
+        }
+        guard selectionAvailable else { return }
         filmstripMenuTarget = nil
         if let comparison, comparison.grid != nil, !assets.item(at: clicked).isVideo {
             showComparisonItem(clicked, in: assets); return
@@ -1359,7 +1382,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func navigate(_ delta: Int, bounce: Bool) {
-        guard selectionAvailable, let assets, delta != 0 else { return }
+        guard selectionAvailable || editor?.canLeavePreparation == true, let assets, delta != 0 else { return }
         if let comparison {
             if comparison.grid != nil { navigateComparison(delta, in: assets); return }
             endComparison(resume: true)
@@ -1370,6 +1393,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             var next = delta > 0 ? picked.filter { $0 > index }.min() : picked.filter { $0 < index }.max()
             if next == nil, ViewerViewController.wrapAround { next = delta > 0 ? picked.min() : picked.max() }
             if let next {
+                if editor?.canLeavePreparation == true {
+                    guard next != index, hasAccess() else { return }
+                    dismissEdit()
+                }
                 filmstripMenuTarget = nil
                 display(next, in: assets, selectionChanged: false)
             } else if bounce { canvas.bounce(direction: delta) }
@@ -1523,7 +1550,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private lazy var reviewScan = LibraryCleanupScan()
     private let reviewPermits = PhotoSearchPermits(limit: 1)
-    private(set) var reviewView: SystemPhotoLibraryReviewView?
+    private(set) var reviewView: SystemPhotoLibraryReviewView? { didSet { updateBrowseBar() } }
 
     /// Read-only review of what the gallery currently shows: the album, or the
     /// active search results. Only the first `windowLimit` photos are inspected
@@ -1786,6 +1813,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func renderNotice() {
+        updateBrowseBar()
         let isLive = liveStatus != nil
         let isVideo = video.status != nil
         let text: String
@@ -1972,7 +2000,7 @@ extension SystemPhotoLibraryViewController {
 
     private var canEditSavedStill: Bool {
         canUseSavedStill && selected?.isLivePhoto == false && !isPeeking && view.window?.attachedSheet == nil &&
-            !membershipCommands.isBusy && deletionOperation == nil
+            !membershipCommands.isBusy && deletionOperation == nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
     }
 
     func canUseSavedPhoto(_ item: LibraryImageItem) -> Bool {
@@ -2113,9 +2141,30 @@ extension SystemPhotoLibraryViewController {
         if exportMessage == reason { showExportMessage(nil) }
     }
 
+    private func updateBrowseBar() {
+        let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && !slideshow.active &&
+            comparison == nil && reviewView == nil && liveStatus == nil && liveView == nil
+        browseBar.isHidden = !visible
+        histogramAboveBar.isActive = visible
+        detailsAboveBar?.isActive = visible
+        guard visible else { return }
+        for case let button as NSButton in browseBar.stack.arrangedSubviews {
+            switch button.action {
+            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
+                button.isEnabled = canEditSavedStill
+            case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
+            case #selector(exportAs(_:)): button.isEnabled = canStartBatch(nil)
+            case #selector(toggleSlideshow(_:)): button.isEnabled = tools.slideshow.isEnabled
+            case #selector(toggleFilmstrip(_:)): button.state = stripVisible ? .on : .off
+            default: button.isEnabled = canZoom && canvas.currentImage != nil
+            }
+        }
+    }
+
     func updateToolButtons() {
         let available = libraryToolsAvailable
         tools.slideshow.isEnabled = slideshow.active || canStartSlideshow
+        updateBrowseBar()
         let slideTitle = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
         tools.slideshow.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: slideTitle)
         tools.slideshow.setAccessibilityLabel(slideTitle)
@@ -2252,6 +2301,8 @@ extension SystemPhotoLibraryViewController {
         panel.identifier = NSUserInterfaceItemIdentifier("photoLibrary.details")
         panel.onReleaseFocus = { [weak self] in self?.focusCanvas() }
         browser.addSubview(panel, positioned: .below, relativeTo: notice)
+        detailsAboveBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
+        updateBrowseBar()
         NSLayoutConstraint.activate([
             panel.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 8),
             panel.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -8),
