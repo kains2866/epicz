@@ -514,7 +514,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return { cancelled = true; cancel() }
         }
         thumbnails.onNativeSelection = { [weak self] paths, preferred in
-            guard let self, self.selectionAvailable, let assets = self.assets else { return }
+            guard let self, let assets = self.assets, (0..<assets.count).contains(self.index), !self.validatingSelection else { return }
+            if self.editor != nil {
+                var updated = self.selection
+                let next = updated.adopt(paths, preferred: preferred, displayed: self.index, in: assets)
+                self.selectDuringEdit(next, selection: updated, in: assets)
+                return
+            }
+            guard self.selectionAvailable else { return }
             self.filmstripMenuTarget = nil
             let next = self.selection.adopt(paths, preferred: preferred, displayed: self.index, in: assets)
             if self.comparison?.grid != nil, !assets.item(at: next).isVideo { self.showComparisonItem(next, in: assets); return }
@@ -1142,6 +1149,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.reload()
                 return
             }
+            // A filtered filmstrip can lose a match while its editable original remains in this album.
+            if let draft = self.editor {
+                let current = snapshot.index(of: draft.item.id).map(snapshot.item(at:))
+                if !draft.canContinue(with: current) { self.dismissEdit() }
+            }
             self.populateMenu(available)
             self.baseAssets = snapshot
             let visible = self.visible(from: snapshot)
@@ -1179,10 +1191,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// Adopts a (possibly filtered) snapshot, reconciling selection, originals and presentation.
     private func integrate(_ snapshot: LibraryAssets, refreshed: Bool = false, preservingSearch: Bool = false) {
         let wasValidating = validatingSelection
-        if let draft = editor {
-            let current = snapshot.index(of: draft.item.id).map(snapshot.item(at:))
-            if !draft.canContinue(with: current) { dismissEdit() }
-        }
         defer {
             self.validatingSelection = false
             self.membershipSnapshotReady = true
@@ -1232,15 +1240,25 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !preservingSearch { self.setSearchScope(self.assets) }
     }
 
+    private func selectDuringEdit(_ next: Int, selection updated: LibraryFilmstripSelection, in assets: LibraryAssets) {
+        guard editor?.canLeavePreparation == true, assets.item(at: next) != editor?.item, hasAccess() else {
+            // AppKit updates its highlight before calling the native selection delegate.
+            syncStripHighlight()
+            return
+        }
+        let needsRendition = selected == assets.item(at: next)
+        dismissEdit()
+        selection = updated
+        display(next, in: assets)
+        if needsRendition { resumeCanvas() }
+    }
+
     func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
-        guard let assets, (0..<assets.count).contains(clicked) else { return }
-        if editor?.canLeavePreparation == true {
+        guard let assets, (0..<assets.count).contains(clicked), !validatingSelection else { return }
+        if editor != nil {
             var updated = selection
             let next = updated.pick(clicked, modifiers: modifiers, displayed: index, in: assets)
-            guard next != index, hasAccess() else { return }
-            dismissEdit()
-            selection = updated
-            display(next, in: assets)
+            selectDuringEdit(next, selection: updated, in: assets)
             return
         }
         guard selectionAvailable else { return }
@@ -1281,8 +1299,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func syncSelection() {
         membershipCommands.invalidate()
         refreshCommandMenu()
-        strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
+        syncStripHighlight()
         updateToolButtons()
+    }
+
+    private func syncStripHighlight() {
+        let paths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
+        if strip.collectionView.selectionIndexPaths != paths { strip.collectionView.selectionIndexPaths = paths }
     }
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true,
