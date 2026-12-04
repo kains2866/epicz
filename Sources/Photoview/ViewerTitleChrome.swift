@@ -94,6 +94,7 @@ final class ViewerCornerBar: NSVisualEffectView {
         for item in [sortItem, infoItem, pinItem, shareItem] { stack.addArrangedSubview(item.0) }
         addSubview(stack)
         NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalTo: infoItem.0.heightAnchor, constant: stack.edgeInsets.top + stack.edgeInsets.bottom),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])

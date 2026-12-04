@@ -61,8 +61,10 @@ extension SystemPhotoLibraryViewController {
         stopSlideshow()
         endComparison(resume: false)
         suspendCanvas(preserveViewport: beforeAfter)
-        let session = LibraryPhotoComparison(beforeAfter: beforeAfter, source: source, canvas: canvas,
+        let session = LibraryPhotoComparison(beforeAfter: beforeAfter, source: source, canvas: canvas, overlayArea: overlayArea,
             canRead: { [weak self] in self?.hasAccess() == true }, close: { [weak self] in self?.endComparison(resume: true) })
+        session.overlay?.beforeView.windowDragHandle = titleBar
+        session.overlay?.afterView.windowDragHandle = titleBar
         comparison = session
         session.onLabelsChanged = { [weak self] in
             guard let self, let assets = self.assets else { return }

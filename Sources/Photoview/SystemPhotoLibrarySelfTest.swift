@@ -48,13 +48,27 @@ enum SystemPhotoLibrarySelfTest {
             check(type(of: corner) == type(of: original) && edge == folderEdge && edge == 10
                   && frame.maxY == original.frame.maxY && root.bounds.maxY - frame.maxY == 6
                   && frame.size == NSSize(width: 142, height: 34) && corner.layer?.cornerRadius == 10,
-                  "both viewers mount the same corner HUD at the folder position")
+                  "both viewers mount the same corner HUD at the folder position (Photos \(frame), folder \(original.frame), edge \(edge), folder edge \(folderEdge))")
             check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
                   "shared controls use the folder hit areas and inactive tint")
             check([photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { !$0.isDescendant(of: corner) }
                   && !descendants(corner).contains { $0 is NSProgressIndicator },
                   "Photos-specific controls live outside the four-button HUD")
         } else { check(false, "Photos mounts the folder's four-button HUD") }
+        if let hud = photos.titleBar.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
+           let background = hud.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) {
+            for control in [photos.position, photos.tools.search, photos.tools.pickFilter] as [NSView] {
+                let frame = control.convert(control.bounds, to: hud)
+                check(hud.bounds.contains(frame), "\(type(of: control)) fits within its local backdrop (control \(frame), HUD \(hud.bounds))")
+            }
+            check(hud.bounds.width < photos.titleBar.bounds.width / 2 && photos.position.textColor == .white
+                  && [photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { $0.contentTintColor == .white },
+                  "only the count and auxiliary symbols share the white-on-dark treatment")
+            // With white ink and black backing, a pure white photo is the worst case, even in linear light.
+            check(background.redComponent == 0 && background.greenComponent == 0 && background.blueComponent == 0
+                  && 1.05 / (1 - background.alphaComponent + 0.05) >= 4.5,
+                  "the count and auxiliary controls retain at least 4.5:1 contrast across photo luminances")
+        } else { check(false, "missing local count and filter backdrop") }
         for button in [photos.tools.info, photos.tools.pin] {
             let inactive = button.image?.tiffRepresentation
             button.performClick(nil)

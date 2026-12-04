@@ -5,6 +5,7 @@ import AVKit
 final class LibraryVideoPlayback {
     private let source: SystemLibraryProviding
     private weak var canvas: ZoomableImageView?
+    private weak var titleBar: NSView?
     private var request: Int32?
     private var generation = 0
     let bar = VideoBar()
@@ -35,7 +36,8 @@ final class LibraryVideoPlayback {
     }
     var onPlayerKey: ((NSEvent) -> Bool)?
 
-    init(source: SystemLibraryProviding, canvas: ZoomableImageView) {
+    init(source: SystemLibraryProviding, canvas: ZoomableImageView, titleBar: NSView) {
+        self.titleBar = titleBar
         self.source = source
         self.canvas = canvas
         bar.isHidden = true
@@ -140,6 +142,7 @@ final class LibraryVideoPlayback {
         let player = AVPlayer(playerItem: item)
         let view = LibraryVideoPlayerView(frame: .zero)
         view.canvas = canvas
+        view.titleBar = titleBar
         view.menu = canvas.menu
         view.translatesAutoresizingMaskIntoConstraints = false
         view.controlsStyle = .none
@@ -228,6 +231,13 @@ final class LibraryVideoPlayback {
 
 private final class LibraryVideoPlayerView: AVPlayerView {
     weak var canvas: ZoomableImageView?
+    weak var titleBar: NSView?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let titleBar, !titleBar.isHiddenOrHasHiddenAncestor,
+           titleBar.bounds.contains(titleBar.convert(point, from: superview)) { return nil }
+        return super.hitTest(point)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? { menu }
     override func scrollWheel(with event: NSEvent) { canvas?.scrollWheel(with: event) }

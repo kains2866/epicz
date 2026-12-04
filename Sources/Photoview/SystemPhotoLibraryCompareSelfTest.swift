@@ -52,6 +52,11 @@ enum SystemPhotoLibraryCompareSelfTest {
                 guard let grid = find(CompareView.self, in: viewer.view), grid.panes.count == 2 else {
                     check(false, "two selected assets open two comparison panes"); return
                 }
+                viewer.view.layoutSubtreeIfNeeded()
+                let info = viewer.tools.info
+                let center = info.convert(NSPoint(x: info.bounds.midX, y: info.bounds.midY), to: viewer.view.superview)
+                check(viewer.view.hitTest(center) === info && grid.convert(grid.bounds, to: viewer.view).maxY == viewer.view.bounds.maxY,
+                      "comparison extends under the clickable Info button")
                 let pixels = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
                                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
                 @MainActor func requests() -> [FakeLibrary.Request] { source.requests.filter { $0.size.width > FilmstripView.thumbPixel && $0.size != PHImageManagerMaximumSize } }
@@ -96,6 +101,15 @@ enum SystemPhotoLibraryCompareSelfTest {
                 let download = grid.panes[0].subviews.compactMap { $0 as? NSButton }.first { $0.title == L10n.t("photoLibrary.download", "下载以查看") }
                 check(download != nil && !requests().contains(where: \.network), "cloud pane waits for explicit download")
                 if let download {
+                    viewer.showLibraryPhotoSearch(nil)
+                    viewer.view.layoutSubtreeIfNeeded()
+                    let buttonFrame = download.convert(download.bounds, to: viewer.view)
+                    let point = viewer.view.convert(NSPoint(x: buttonFrame.midX, y: buttonFrame.midY), to: viewer.view.superview)
+                    if let search = find(EpiczPhotoSearchBar.self, in: viewer.view) {
+                        check(buttonFrame.maxY < search.convert(search.bounds, to: viewer.view).minY && viewer.view.hitTest(point) === download,
+                              "the pane download remains clickable below search")
+                    } else { check(false, "comparison can show the search controls") }
+                    viewer.searchController.close()
                     press(download)
                     let cloud = requests().last!
                     check(cloud.asset == "2" && cloud.network, "download button targets and activates its pane")
@@ -157,6 +171,15 @@ enum SystemPhotoLibraryCompareSelfTest {
                       "right-click edited asset uses that asset for both versions")
                 guard let overlay = find(EpiczBeforeAfterView.self, in: viewer.view) else { check(false, "missing before/after controls"); return }
                 versions.forEach { $0.finish(.image(pixels, final: true)) }
+                let title = viewer.titleBar.convert(viewer.titleBar.bounds, to: nil)
+                let blank = NSPoint(x: title.midX - 32, y: title.midY)
+                let origin = window.frame.origin
+                if let hit = viewer.view.superview?.hitTest(blank) as? ZoomableImageView {
+                    hit.fit()
+                    SystemPhotoLibraryPreviewSelfTest.drag(hit, from: blank, in: window)
+                }
+                check(window.frame.minX == origin.x + 12, "before/after supports window dragging through unused title space")
+                window.setFrameOrigin(origin)
                 check(overlay.beforeView.pixelSize == CGSize(width: 8000, height: 6000), "original uses oriented resource dimensions at preview resolution")
                 if let slider = find(NSSlider.self, in: overlay) {
                     slider.doubleValue = 0.4

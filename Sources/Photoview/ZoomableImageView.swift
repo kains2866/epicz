@@ -1160,6 +1160,8 @@ final class ZoomableImageView: NSView {
     static var debugManualWindowDrag = false
     /// 适应窗口时拖动照片是否移动窗口；嵌在别的窗口里（工作台）时关掉，适应窗口时拖动什么都不动，放大后照旧平移
     var dragsWindowWhenFit = true
+    /// Embedded comparisons permit a fitted window drag only beneath their floating title row.
+    weak var windowDragHandle: NSView?
 
     /// 触控板捏合：magnification 是相对上一事件的增量，(1 + delta) 乘当前缩放即严格跟手
     override func magnify(with event: NSEvent) {
@@ -1390,7 +1392,8 @@ final class ZoomableImageView: NSView {
         if event.clickCount >= 2 { pendingSingleClick?.cancel(); pendingSingleClick = nil }
         dragStartOrigin = origin
         dragStartPoint = convert(event.locationInWindow, from: nil)
-        if dragsWindowWhenFit, mode == .fit, let w = window, !w.styleMask.contains(.fullScreen) {
+        let inHandle = windowDragHandle.map { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) } ?? false
+        if dragsWindowWhenFit || inHandle, mode == .fit, let w = window, !w.styleMask.contains(.fullScreen) {
             windowDragStart = (w.frame.origin, w.convertPoint(toScreen: event.locationInWindow))
         } else {
             windowDragStart = nil

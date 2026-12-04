@@ -88,14 +88,10 @@ extension SystemPhotoLibraryViewController {
             }
         }
 
-        let usesToolbarBottom = placement == .inline || (placement == .hidden && showsToolbar)
-        let usesCanvasTop = placement == .hidden && !showsToolbar
-        if !usesToolbarBottom { toolbarBottom.isActive = false }
-        if !usesCanvasTop { canvasTop.isActive = false }
+        overlaysBelowToolbar.isActive = showsToolbar
         searchPositionWidth.isActive = placement == .inline
-        searchController.place(placement, width: searchWidth, filename: filenameHUD, titleBar: titleBar, position: position, canvas: canvas)
-        if usesToolbarBottom { toolbarBottom.isActive = true }
-        if usesCanvasTop { canvasTop.isActive = true }
+        searchController.place(placement, width: searchWidth, filename: filenameHUD, titleBar: titleBar,
+                               position: position, overlayArea: overlayArea)
     }
 
     @objc func toggleLibraryPagingZoom(_ sender: Any?) {

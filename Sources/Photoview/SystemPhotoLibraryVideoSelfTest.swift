@@ -175,7 +175,15 @@ enum SystemPhotoLibraryVideoSelfTest {
                         guard let request = provider.videoRequests.last, !request.network else { check(false, "poster Play requests local video"); return }
                         request.finish(.item(AVPlayerItem(url: file)))
                     }
-                    guard let playing = find(AVPlayerView.self, in: library.view)?.player else { check(false, "Photos player attaches"); return }
+                    guard let playerView = find(AVPlayerView.self, in: library.view), let playing = playerView.player else {
+                        check(false, "Photos player attaches"); return
+                    }
+                    let title = frame(library.titleBar)
+                    let blankTitle = NSPoint(x: title.midX, y: title.midY)
+                    check(clickable(library.tools.info) && clickable(library.tools.search)
+                          && frame(playerView).maxY == frame(library.view).maxY
+                          && library.view.superview?.hitTest(blankTitle) === library.canvas,
+                          "the player extends under the clickable tools and passes blank title drags to the canvas")
                     let start = hidden ? 0.0 : 4.0
                     check(wait { playing.timeControlStatus == .playing && (start + 0.15 ..< start + 2).contains(playing.currentTime().seconds) } && stable(), "Photos AV clock advances from the selected position with unchanged geometry")
                     if !hidden { try snapshot("playing", in: transportWindow) }
