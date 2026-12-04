@@ -68,9 +68,9 @@ final class LibraryComparisonRendition: NSObject {
 
     func loadFilename(using details: LibraryDetailsProviding, update: @escaping () -> Void) {
         guard filename == nil, cancelName == nil else { return }
-        cancelName = details.details(item: item) { [weak self, item] result in
+        cancelName = details.filename(item: item) { [weak self, item] name in
             guard let self, self.item == item, self.canRead?() == true else { return }
-            self.filename = result?.filename ?? ""
+            self.filename = name ?? ""
             update()
         }
     }

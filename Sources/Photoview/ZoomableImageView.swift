@@ -36,6 +36,8 @@ final class ZoomableImageView: NSView {
     /// 旋转了视图：显示的图换了，之前识别出的文字位置作废
     var onRotate: (() -> Void)?
 
+    var allowsZoom = true
+
     private enum Mode { case fit, free }
 
     private let imageLayer = CALayer()
@@ -178,13 +180,28 @@ final class ZoomableImageView: NSView {
     /// 有没有改过还没保存（90° 旋转、拉直或裁剪）
     var hasPendingRotation: Bool { quarterTurns != 0 || fineDegrees != 0 || crop != nil }
 
-    /// 原图按当前的 90° 旋转、拉直角度和裁剪框变成要显示的图。裁剪进行中显示整张（只转好 90°），角度交给图层去转
+    private var editRenderSucceeded = false
+
+    /// The Photos editor supplies a full-size source. Only a complete, committed crop may be used as output.
+    var completedEditImage: CGImage? {
+        guard !isCropping, editRenderSucceeded, let image,
+              CGSize(width: image.width, height: image.height) == contentSize else { return nil }
+        return image
+    }
+
+    /// During an interactive crop the layer shows the rotated source. A failed render can also paint that fallback.
     private func displayed(from src: CGImage) -> CGImage {
-        let turned = ImageLoader.rotated(src, quarterTurns: quarterTurns)
-        guard !isCropping, fineDegrees != 0 || crop != nil else { return turned }
-        // 裁剪框按原图像素记，src 可能是缩小的预览
-        let k = turnedSize.width > 0 ? CGFloat(turned.width) / turnedSize.width : 1
-        return Straighten.render(src, quarterTurns: quarterTurns, degrees: fineDegrees, crop: crop?.scaled(by: k)) ?? turned
+        if !isCropping, fineDegrees != 0 || crop != nil {
+            // The crop is in full-size pixels and the displayed source may be a smaller preview.
+            let width = quarterTurns % 2 == 0 ? src.width : src.height
+            let scale = turnedSize.width > 0 ? CGFloat(width) / turnedSize.width : 1
+            let edited = Straighten.render(src, quarterTurns: quarterTurns, degrees: fineDegrees, crop: crop?.scaled(by: scale))
+            editRenderSucceeded = edited != nil
+            return edited ?? ImageLoader.rotated(src, quarterTurns: quarterTurns)
+        }
+        let turned = ImageLoader.renderedQuarterTurn(src, quarterTurns: quarterTurns)
+        editRenderSucceeded = turned != nil
+        return turned ?? src
     }
 
     /// 当前显示图的旋转状态（导出时保持所见即所得）
@@ -608,7 +625,7 @@ final class ZoomableImageView: NSView {
 
     /// 进入裁剪与拉直：照片整张缩进窗口（四周留出手柄的位置），上面盖裁剪框。
     /// 之前有没保存的裁剪框和角度就接着调
-    func beginCrop() {
+    func beginCrop(initialAspect: CropGeometry.Aspect? = nil) {
         guard let baseImage, !animationActive, cropOverlay == nil else { return }
         cropEntry = (quarterTurns, fineDegrees, crop, cropAspect, cropAspectSwapped)
         cropSession += 1
@@ -623,7 +640,7 @@ final class ZoomableImageView: NSView {
             cropGrows = true
             // 没有改过的照片：从上次裁剪用的比例开始（原比例、自由还是和以前一样的默认框）
             if fineDegrees == 0 {
-                let start = CropMemory.start(for: turnedSize)
+                let start = initialAspect.map { (aspect: $0, swapped: false) } ?? CropMemory.start(for: turnedSize)
                 if start.aspect != .original {
                     cropAspect = start.aspect
                     cropAspectSwapped = start.swapped
@@ -1064,7 +1081,7 @@ final class ZoomableImageView: NSView {
     private var minScale: CGFloat { min(fitScale, 1) / 8 }
 
     private func zoom(to target: CGFloat, anchor p: CGPoint, animated: Bool = false, clamping: Bool = true) {
-        guard image != nil, contentSize.width > 0, !isCropping else { return }
+        guard allowsZoom, image != nil, contentSize.width > 0, !isCropping else { return }
         // 捏合过程中放开钳制（回弹手感），其余路径钳制在 [适应窗口/8, 12倍]
         let s = clamping ? min(max(target, minScale), maxScale) : target
         let imgPoint = CGPoint(x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale)
@@ -1510,6 +1527,8 @@ final class ZoomableImageView: NSView {
 
     /// 测试用：视频画面图层在照片图层里的位置（没挂视频时 nil）
     var debugOverlayFrame: CGRect? { overlayLayer?.frame }
+    var debugOverlayLayer: CALayer? { overlayLayer }
+    var debugPresentedImageFrame: CGRect? { imageLayer.presentation()?.frame }
 
     /// 键盘事件先给上层看一眼（看视频时回车播放、⇧← ⇧→ 快退快进），处理了就不再往下走
     var onKeyIntercept: ((NSEvent) -> Bool)?

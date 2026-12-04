@@ -1,5 +1,5 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n}.swift Sources/Photoview/SystemPhotoLibrary{Source,Editing}.swift scripts/test_system_photo_library_editing.swift -o /tmp/epicz-edit-test && /tmp/epicz-edit-test
+// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Editing,Deletion}.swift scripts/test_system_photo_library_editing.swift -o /tmp/epicz-edit-test && /tmp/epicz-edit-test
 import AppKit
 @preconcurrency import Photos
 import ImageIO
@@ -56,11 +56,15 @@ private final class FakeLibrary: LibraryEditingAccess, @unchecked Sendable {
     let asset = Asset()
     var visible = true
     var paired = false
+    var inOriginalAlbum = true
     let output = Output()
     var input: Input!
     var beforeCommit: (@Sendable () -> Void)?
     var commits = 0
     func fetch(_ id: String) -> PHAsset? { visible && id == asset.localIdentifier ? asset : nil }
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
+        asset === self.asset && id == "fixture-album" && inOriginalAlbum
+    }
     func hasPairedVideo(_ asset: PHAsset) -> Bool { paired }
     func makeOutput(for input: PHContentEditingInput) -> PHContentEditingOutput {
         precondition(input === self.input && !Thread.isMainThread)
@@ -104,9 +108,9 @@ private struct EditingTests {
                 _ = provider.prepare(item: selected ?? item, progress: { progress.append($0) }) { continuation.resume(returning: $0) }
             }
         }
-        func save(_ input: LibraryEditingInput, edited: CGImage? = nil) async -> Result<Void, Error> {
+        func save(_ input: LibraryEditingInput, edited: CGImage? = nil, albumID: String? = nil) async -> Result<Void, Error> {
             await withCheckedContinuation { continuation in
-                provider.save(input: input, image: edited ?? input.image) { continuation.resume(returning: $0) }
+                provider.save(input: input, image: edited ?? input.image, albumID: albumID) { continuation.resume(returning: $0) }
             }
         }
         func expectFailure<T>(_ result: Result<T, Error>, _ expected: LibraryEditingError) {
@@ -184,6 +188,12 @@ private struct EditingTests {
         lib.asset.hiddenInLibrary = false
         lib.beforeCommit = nil
 
+        lib.beforeCommit = { lib.inOriginalAlbum = false }
+        expectFailure(await save(prepared, albumID: "fixture-album"), .changed)
+        precondition(lib.commits == 1, "leaving the original album before commit prevents writing the draft")
+        lib.inOriginalAlbum = true
+        lib.beforeCommit = nil
+
         let undated = LibraryImageItem(id: item.id, pixelSize: item.pixelSize, modificationDate: nil)
         lib.asset.date = nil
         expectFailure(await save(prepared), .changed)
@@ -206,13 +216,13 @@ private struct EditingTests {
             var first: SystemPhotoLibraryEditing? = SystemPhotoLibraryEditing(access: lib)
             var second: SystemPhotoLibraryEditing? = SystemPhotoLibraryEditing(access: lib)
             var sawFirst = false
-            first!.save(input: prepared, image: crop) { result in
+            first!.save(input: prepared, image: crop, albumID: nil) { result in
                 guard case .success = result else { fatalError("first queued save failed") }
                 precondition(SystemPhotoLibraryEditing.hasActiveSave)
                 sawFirst = true
             }
             precondition(SystemPhotoLibraryEditing.hasActiveSave)
-            second!.save(input: undatedInput, image: crop) { result in
+            second!.save(input: undatedInput, image: crop, albumID: nil) { result in
                 expectFailure(result, .changed)
                 precondition(sawFirst && !SystemPhotoLibraryEditing.hasActiveSave)
                 finished.resume()

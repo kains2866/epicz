@@ -23,7 +23,7 @@ final class LibraryPhotoHandoff {
         dismissPanel = nil
     }
 
-    func write(item: LibraryImageItem, provider: LibraryDetailsProviding, folder: URL,
+    func write(item: LibraryImageItem, albumID: String?, provider: LibraryDetailsProviding, folder: URL,
                completion: @escaping (Result<URL, Error>) -> Void) {
         let flag = cancelled
         var replied = false
@@ -45,7 +45,7 @@ final class LibraryPhotoHandoff {
                         let output = folder.appendingPathComponent(name)
                         do {
                             try ImageExporter.publishNewCopy(from: file.url, to: output, cancelled: { flag.isSet }) {
-                                try provider.validateCurrent(item)
+                                try provider.validateCurrent(item, albumID: albumID)
                             }
                             return output
                         } catch let error as CocoaError where error.code == .fileWriteFileExists {
@@ -63,7 +63,7 @@ final class LibraryPhotoHandoff {
     }
 }
 
-final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDraggingSource {
+final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDraggingSource, Sendable {
     static let writes = DispatchGroup()
     static let outstandingDrags = DispatchGroup()
 
@@ -74,11 +74,13 @@ final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDragg
     @MainActor private var lifetime: DragLifetime?
     private let file: PreparedLibraryFile
     private let item: LibraryImageItem
+    private let albumID: String?
     private let provider: LibraryDetailsProviding
 
-    init(file: PreparedLibraryFile, item: LibraryImageItem, provider: LibraryDetailsProviding) {
+    init(file: PreparedLibraryFile, item: LibraryImageItem, albumID: String?, provider: LibraryDetailsProviding) {
         self.file = file
         self.item = item
+        self.albumID = albumID
         self.provider = provider
     }
 
@@ -112,11 +114,18 @@ final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDragg
                 DispatchQueue.main.async { self.lifetime = nil }
             }
             do {
-                try ImageExporter.writePromisedCopy(from: file.url, to: url) { try provider.validateCurrent(item) }
+                try ImageExporter.writePromisedCopy(from: file.url, to: url) {
+                    try provider.validateCurrent(item, albumID: albumID)
+                }
                 completionHandler(nil)
             } catch { completionHandler(error) }
         }
     }
+}
+
+private struct LibraryOpenWithTarget {
+    weak var viewer: SystemPhotoLibraryViewController?
+    let application: URL?
 }
 
 extension SystemPhotoLibraryViewController: NSMenuDelegate {
@@ -136,9 +145,18 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
         else { chooseHandoffApp(remember: true, sender: sender) }
     }
 
+    func acceptsOpenWith(_ sender: NSMenuItem) -> Bool {
+        guard acceptsLibraryMenu(sender), acceptsContext(sender) else { return false }
+        if let target = sender.representedObject as? LibraryOpenWithTarget { return target.viewer === self }
+        return true
+    }
+
     @objc func openCopyWith(_ sender: NSMenuItem) {
-        guard acceptsContext(sender) else { return }
-        if let app = (sender.representedObject as? LibraryContextTarget)?.application ?? sender.representedObject as? URL { beginHandoff(.open(app), sender: sender) }
+        guard acceptsOpenWith(sender) else { return }
+        let application = (sender.representedObject as? LibraryContextTarget)?.application
+            ?? (sender.representedObject as? LibraryOpenWithTarget)?.application
+            ?? sender.representedObject as? URL
+        if let application { beginHandoff(.open(application), sender: sender) }
         else { chooseHandoffApp(remember: false, sender: sender) }
     }
 
@@ -154,12 +172,16 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
             let item = menu.addItem(withTitle: ViewerViewController.appName(app), action: action, keyEquivalent: "")
             item.target = self
             if let asset { item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, application: app, menuTarget: context?.target) }
-            else { item.representedObject = app }
+            else { item.representedObject = LibraryOpenWithTarget(viewer: self, application: app) }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let other = menu.addItem(withTitle: L10n.t("menu.openWithOther", "其他…"), action: action, keyEquivalent: "")
         other.target = self
-        other.representedObject = asset.map { LibraryContextTarget(viewer: self, asset: $0, action: action, menuTarget: context?.target) }
+        if let asset {
+            other.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, menuTarget: context?.target)
+        } else {
+            other.representedObject = LibraryOpenWithTarget(viewer: self, application: nil)
+        }
     }
 }
 

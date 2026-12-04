@@ -2,9 +2,11 @@ import AppKit
 
 /// Capture the ordered positions and their immutable album snapshot without fetching thumbnails or files.
 struct LibraryBatchScope {
+    weak var viewer: SystemPhotoLibraryViewController?
     let assets: LibraryAssets
     let members: [Int: String]
     let generation: Int
+    let albumID: String?
     let target: LibraryMenuTarget?
     let title: String
 
@@ -99,7 +101,8 @@ final class LibrarySelectionBatch {
         }
     }
 
-    func run(_ operation: Operation, items: [LibraryImageItem], provider: LibraryDetailsProviding, progress: (Int) -> Void) async -> Result {
+    func run(_ operation: Operation, items: [LibraryImageItem], albumID: String? = nil,
+             provider: LibraryDetailsProviding, progress: (Int) -> Void) async -> Result {
         if case .names = operation { copyingNames = true }
         var result = Result()
         for (index, item) in items.enumerated() {
@@ -108,8 +111,8 @@ final class LibrarySelectionBatch {
             do {
                 if case .names = operation {
                     let name: String = try await request { reply in
-                        provider.details(item: item) { detail in
-                            if let name = detail?.filename, !name.isEmpty { reply(.success(name)) }
+                        provider.filename(item: item) { name in
+                            if let name, !name.isEmpty { reply(.success(name)) }
                             else { reply(.failure(CocoaError(.fileReadUnknown))) }
                         }
                     }
@@ -127,7 +130,7 @@ final class LibrarySelectionBatch {
                             BatchConvert.run([file], settings: settings, destination: destination, indexOffset: offset,
                                              validateSource: {
                                                  guard !ViewerWindowController.isPhotosPackage(settings.outDir) else { throw CocoaError(.fileWriteNoPermission) }
-                                                 try provider.validateCurrent(item)
+                                                 try provider.validateCurrent(item, albumID: albumID)
                                              }, isCancelled: { flag.isSet })
                         }.value
                         if summary.outputDirectoryChanged {
@@ -140,7 +143,7 @@ final class LibrarySelectionBatch {
                         result.overLimit += summary.overLimit.count
                     case .share(let files):
                         let collected = try await Task.detached(priority: .userInitiated) {
-                            try provider.validateCurrent(item)
+                            try provider.validateCurrent(item, albumID: albumID)
                             return try files.collect(file)
                         }.value
                         result.files.append((item, collected))
@@ -163,11 +166,11 @@ final class LibrarySelectionBatch {
         let files = result.files, names = result.names
         let valid = await Task.detached(priority: .userInitiated) { [flag] in
             let files = files.filter { item, url in
-                if !flag.isSet, (try? provider.validateCurrent(item)) != nil { return true }
+                if !flag.isSet, (try? provider.validateCurrent(item, albumID: albumID)) != nil { return true }
                 try? FileManager.default.removeItem(at: url)
                 return false
             }
-            return (files, names.filter { !flag.isSet && (try? provider.validateCurrent($0.0)) != nil })
+            return (files, names.filter { !flag.isSet && (try? provider.validateCurrent($0.0, albumID: albumID)) != nil })
         }.value
         let removed = files.count + names.count - valid.0.count - valid.1.count
         result.failed += removed

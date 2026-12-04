@@ -197,6 +197,7 @@ enum CaptionTranslation {
         case success([String])
         /// 用户没同意下载语言：安静地回到原样
         case declined
+        case interrupted
         case failed(String)
     }
 
@@ -232,13 +233,19 @@ enum CaptionTranslation {
                     if !installed { readinessMemo.removeValue(forKey: source + ">" + key.target) }
                     completion(.success(result))
                 } catch {
-                    guard !Task.isCancelled, !(error is CancellationError) else { return }
+                    guard !Task.isCancelled else { return }
+                    // SwiftUI ending the hosted session cancels the work while this task keeps running.
+                    if error is CancellationError { completion(.interrupted); return }
                     if CommandLine.arguments.contains("--translationtest") { NSLog("TRANSLATE error %@", "\(error)") }
-                    // 要下载的语言：用户在系统的询问里点了不下载、或者关掉了下载进度，系统给的都是一个错误。
-                    // 这时语言还没装上，当作用户不想下，不显示失败
-                    if !installed, await TranslationEngine.shared.status(from: source, to: key.target) != .installed {
-                        completion(.declined)
-                        return
+                    let status = await TranslationEngine.shared.status(from: source, to: key.target)
+                    guard !Task.isCancelled else { return }
+                    // Refresh readiness after an interrupted download or an installed language was removed.
+                    if status != .installed {
+                        readinessMemo.removeValue(forKey: source + ">" + key.target)
+                        if !installed || status == .supported {
+                            completion(.declined)
+                            return
+                        }
                     }
                     completion(.failed(failureText(error)))
                 }
@@ -255,6 +262,7 @@ enum CaptionTranslation {
         if #available(macOS 15.0, *), let e = error as? TranslationFailure {
             switch e {
             case .noSession: return L10n.t("info.translateNoResponse", "系统翻译没有响应")
+            case .needsDownload: return L10n.t("info.translateNeedsDownload", "需要先下载翻译语言，点击后由系统询问")
             }
         }
         #endif
@@ -271,7 +279,7 @@ enum CaptionTranslation {
 #if canImport(Translation)
 
 @available(macOS 15.0, *)
-enum TranslationFailure: Error { case noSession }
+enum TranslationFailure: Error { case noSession, needsDownload }
 
 @available(macOS 15.0, *)
 @MainActor
@@ -302,7 +310,13 @@ final class TranslationEngine {
         guard let host else { throw TranslationFailure.noSession }
         CaptionTranslation.debugLastRoute = "translationTask"
         return try await host.run(source: from, target: to) { session in
-            try await session.prepareTranslation()
+            if installed {
+                // Readiness may have been cached before a language was removed.
+                guard await self.status(from: source, to: target) == .installed else { throw TranslationFailure.needsDownload }
+            } else {
+                try await session.prepareTranslation()
+            }
+            try Task.checkCancellation()
             return Self.ordered(try await session.translations(from: requests), count: pieces.count)
         }
     }
@@ -330,10 +344,11 @@ private struct TranslationHostContent: View {
     @ObservedObject var model: TranslationHostModel
 
     var body: some View {
+        let action = model.action
         Color.clear
             .frame(width: 1, height: 1)
             .translationTask(model.configuration) { session in
-                await model.action?(session)
+                await action?(session)
             }
     }
 }
@@ -357,12 +372,16 @@ final class TranslationHost {
     private let model = TranslationHostModel()
     private let view: NSView
     private var jobs: [Pending] = []
-    private var busy = false
+    private var active: Pending?
+    private var activeWork: Task<Void, Never>?
+    private var sessionTimeout: DispatchWorkItem?
 
     private struct Pending {
-        var source: Locale.Language
-        var target: Locale.Language
-        var body: (TranslationSession?) async -> Void
+        let id: UUID
+        let source: Locale.Language
+        let target: Locale.Language
+        let run: (TranslationSession) async -> Void
+        let fail: (Error) -> Void
     }
 
     private init() {
@@ -372,56 +391,99 @@ final class TranslationHost {
     }
 
     func run<T>(source: Locale.Language, target: Locale.Language, _ body: @escaping (TranslationSession) async throws -> T) async throws -> T {
-        let cancelled = Flag()
+        let id = UUID()
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-                jobs.append(Pending(source: source, target: target) { session in
-                    guard let session else { cont.resume(throwing: TranslationFailure.noSession); return }
-                    // 排队的时候已经翻到别的照片了：不用翻了
-                    if cancelled.on { cont.resume(throwing: CancellationError()); return }
-                    do { cont.resume(returning: try await body(session)) } catch { cont.resume(throwing: error) }
-                })
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                var pending: CheckedContinuation<T, Error>? = continuation
+                func complete(_ result: Result<T, Error>) {
+                    let receiver = pending
+                    pending = nil
+                    receiver?.resume(with: result)
+                }
+                jobs.append(Pending(id: id, source: source, target: target, run: { session in
+                    do {
+                        try Task.checkCancellation()
+                        let result = try await body(session)
+                        try Task.checkCancellation()
+                        complete(.success(result))
+                    } catch {
+                        complete(.failure(Task.isCancelled ? CancellationError() : error))
+                    }
+                }, fail: { complete(.failure($0)) }))
                 pump()
             }
         } onCancel: {
-            cancelled.on = true
+            Task { @MainActor in self.cancel(id) }
         }
     }
 
-    private final class Flag: @unchecked Sendable { var on = false }
+    private func cancel(_ id: UUID) {
+        if let index = jobs.firstIndex(where: { $0.id == id }) {
+            jobs.remove(at: index).fail(CancellationError())
+        } else if active?.id == id {
+            active?.fail(CancellationError())
+            if let activeWork {
+                activeWork.cancel()
+                // Removing the configuration ends the SwiftUI session on systems without session.cancel().
+                // Keep the host occupied until the old SwiftUI callback exits.
+                model.action = nil
+                model.configuration = nil
+            } else {
+                finish(id)
+            }
+        }
+    }
+
+    private func finish(_ id: UUID) {
+        guard active?.id == id else { return }
+        sessionTimeout?.cancel()
+        sessionTimeout = nil
+        active = nil
+        activeWork = nil
+        model.action = nil
+        if jobs.isEmpty { model.configuration = nil }
+        pump()
+    }
 
     private func pump() {
-        guard !busy, !jobs.isEmpty else { return }
-        busy = true
+        guard active == nil, !jobs.isEmpty else { return }
         let job = jobs.removeFirst()
-        let started = Flag()
-        let finish: () -> Void = { [weak self] in
-            self?.model.action = nil
-            self?.busy = false
-            self?.pump()
+        active = job
+        model.action = { [weak self] session in
+            guard let self, self.active?.id == job.id, self.activeWork == nil else { return }
+            self.sessionTimeout?.cancel()
+            self.sessionTimeout = nil
+            let work = Task { @MainActor in
+                await withTaskCancellationHandler {
+                    await job.run(session)
+                } onCancel: {
+                    if #available(macOS 26, *) { session.cancel() }
+                }
+            }
+            self.activeWork = work
+            await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            self.finish(job.id)
         }
-        model.action = { session in
-            guard !started.on else { return }
-            started.on = true
-            await job.body(session)
-            finish()
-        }
-        // 语言对和上一次一样时，配置要作废一下，translationTask 才会再跑
+        // Invalidate the previous configuration when the language pair is unchanged.
         if var same = model.configuration, same.source == job.source, same.target == job.target {
             same.invalidate()
             model.configuration = same
         } else {
             model.configuration = TranslationSession.Configuration(source: job.source, target: job.target)
         }
-        // 视图不在窗口里之类的情况下 translationTask 不会来：等几秒就算失败，不让后面的一直排着
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-            guard !started.on else { return }
-            started.on = true
-            Task { @MainActor in
-                await job.body(nil)
-                finish()
-            }
+        // The host may be detached before SwiftUI supplies a session.
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.active?.id == job.id, self.activeWork == nil else { return }
+            job.fail(TranslationFailure.noSession)
+            self.finish(job.id)
         }
+        sessionTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: timeout)
     }
 }
 

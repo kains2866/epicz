@@ -1,6 +1,7 @@
 """Inspect a signed macOS app without launching it or requesting Photos access."""
 import argparse
 import plistlib
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -10,14 +11,26 @@ LOCALES = "ar de en es fr it ja ko pt-BR ru tr vi zh-Hans zh-Hant".split()
 HOST_KEYS = ("library.open", "library.openHint", "library.denied", "library.restricted", "library.settings",
              "library.packageSelection", "library.packageHint", "library.busy")
 VIEWER_KEYS = tuple("photoLibrary." + key for key in (
-    "allPhotos", "albums", "position", "loading", "empty", "cloud",
+    "allPhotos", "albums", "position", "showSaved", "loading", "empty", "cloud",
     "download", "downloading", "failure", "retry", "sortOrder", "reverseOrder",
+    "playVideo", "videoLoading", "videoCloud", "videoFailure", "detailsFailure",
     "edit.permission", "edit.changed", "edit.notEditable", "edit.livePhotoUnsupported",
-    "edit.invalidInput", "edit.encoding", "copyFolder", "revealCopy", "editCopy", "wallpaperCopy",
+    "edit.invalidInput", "edit.encoding", "edit.save", "edit.exportDraft",
+    "copyFolder", "revealCopy", "editCopy", "wallpaperCopy",
     "batch.all", "batch.copyNames", "batch.collision", "batch.result", "batch.overLimit",
     "originals.export", "originals.folder", "originals.companions", "originals.progress",
     "compare.noEdits",
+    "delete.menu", "delete.confirm", "delete.one", "delete.many", "delete.effect",
+    "delete.button", "delete.recovery", "delete.error", "delete.permission", "delete.changed",
+    "delete.unsupported", "delete.failed",
 ))
+# Library search and the read-only quality review share the viewer's tables.
+REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.libraryIndex",
+               "photoSearch.nextBatch", "photoSearch.batchRange") + tuple(
+    "photoLibrary.review." + key for key in (
+        "scope", "progress", "limit", "category", "results", "searchScope", "cancelled", "readOnly",
+        "close", "similar", "noSimilar",
+    ))
 USAGE = "NSPhotoLibraryUsageDescription"
 PHOTOS = "com.apple.security.personal-information.photos-library"
 
@@ -38,7 +51,7 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("edit", english.lower())
 
     def test_localizations(self):
-        for table, keys in [("InfoPlist", [USAGE]), ("Localizable", VIEWER_KEYS + HOST_KEYS)]:
+        for table, keys in [("InfoPlist", [USAGE]), ("Localizable", VIEWER_KEYS + HOST_KEYS + REVIEW_KEYS)]:
             english = read_strings(ROOT / "en.lproj" / f"{table}.strings")
             for locale in LOCALES:
                 with self.subTest(locale=locale, table=table):
@@ -54,11 +67,16 @@ class PackagingTests(unittest.TestCase):
                         shared_word = locale == "fr" and key == "photoLibrary.albums"
                         if locale != "en" and key != "photoLibrary.position" and not shared_word:
                             self.assertNotEqual(actual[key], english[key], key)
+                        if key in REVIEW_KEYS:
+                            placeholders = r"%(?:[1-9]\d*\$)?[@d]"
+                            self.assertCountEqual(re.findall(placeholders, actual[key]),
+                                                  re.findall(placeholders, english[key]), key)
                     if table == "Localizable":
                         self.assertIn(actual["menu.file"], actual["library.packageHint"])
                         self.assertIn(actual["library.open"], actual["library.packageHint"])
                         self.assertEqual(actual["photoLibrary.position"].count("%d"), 2)
                         self.assertIn("%d%%", actual["photoLibrary.downloading"])
+                        self.assertEqual(actual["photoLibrary.delete.many"].count("%lld"), 1)
 
     def test_host_copy(self):
         resources = app / "Contents/Resources"

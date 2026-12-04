@@ -38,6 +38,16 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     var onSubmit: ((String, EpiczPhotoSearch.Mode) -> Void)?
     var onClear: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onNextBatch: (() -> Void)?
+
+    func showNextBatch(_ visible: Bool) { nextBatchButton.isHidden = !visible }
+    /// Index coverage for scopes with unavailable or unexamined items.
+    var statusSuffix: String = "" {
+        didSet {
+            guard statusSuffix != oldValue, status != .idle else { return }
+            renderStatus(previous: status)
+        }
+    }
     private(set) var status: Status = .idle
 
     private let searchField = NSSearchField()
@@ -46,6 +56,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private let spinner = NSProgressIndicator()
     private let statusLabel = NSTextField(labelWithString: "")
     private let cancelButton = NSButton(title: L10n.t("alert.cancel", "取消"), target: nil, action: nil)
+    private let nextBatchButton = NSButton()
     private let controlsRow = NSStackView()
     private let statusRow = NSStackView()
     private var hadQuery = false
@@ -68,7 +79,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
         didSet {
-            for view in [controlsRow, statusRow, searchField, modeControl, statusLabel, cancelButton] as [NSView] {
+            for view in [controlsRow, statusRow, searchField, modeControl, statusLabel, cancelButton, nextBatchButton] as [NSView] {
                 view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
             }
         }
@@ -89,6 +100,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     func reset() {
         hadQuery = false
+        statusSuffix = ""
+        showNextBatch(false)
         if let fieldEditor {
             fieldEditor.inputContext?.discardMarkedText()
             fieldEditor.string = ""
@@ -213,7 +226,17 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         cancelButton.controlSize = .small
         cancelButton.target = self
         cancelButton.action = #selector(cancelSearch)
+
+        nextBatchButton.title = L10n.t("photoSearch.nextBatch", "搜索下一批")
+        nextBatchButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.nextBatch")
+        nextBatchButton.bezelStyle = .rounded
+        nextBatchButton.controlSize = .small
+        nextBatchButton.target = self
+        nextBatchButton.action = #selector(searchNextBatch)
+        nextBatchButton.isHidden = true
     }
+
+    @objc private func searchNextBatch() { onNextBatch?() }
 
     private func configureLayout() {
         Theme.paint(self, background: .windowBackgroundColor, border: Theme.overlay(0.16))
@@ -221,7 +244,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         layer?.borderWidth = 1
 
         [searchField, modeControl].forEach(controlsRow.addArrangedSubview)
-        [spinner, statusLabel, cancelButton].forEach(statusRow.addArrangedSubview)
+        [spinner, statusLabel, cancelButton, nextBatchButton].forEach(statusRow.addArrangedSubview)
         for row in [controlsRow, statusRow] {
             row.distribution = .fill
             row.alignment = .centerY
@@ -246,7 +269,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     }
 
     private func renderStatus(previous: Status) {
-        let message = status.text
+        let message = status.text + statusSuffix
         statusLabel.stringValue = message
         statusLabel.toolTip = message.isEmpty ? nil : message
         if case .failed = status {

@@ -2,6 +2,13 @@ import Darwin
 @preconcurrency import Photos
 import UniformTypeIdentifiers
 
+extension PHAssetResource {
+    var libraryContentType: UTType? {
+        if #available(macOS 26, *) { return contentType }
+        return UTType(uniformTypeIdentifier)
+    }
+}
+
 protocol LibraryOriginalAccess: LibraryAssetReading {
     func resources(_ asset: PHAsset) -> [PHAssetResource]
     func request(_ resource: PHAssetResource, options: PHAssetResourceRequestOptions,
@@ -22,7 +29,7 @@ extension SystemDetailsAccess: LibraryOriginalAccess {
 }
 
 /// Cancellation can precede request ID delivery. PhotoKit serializes the data and completion callbacks.
-private final class ResourceTransfer: @unchecked Sendable {
+final class ResourceTransfer: @unchecked Sendable {
     private let lock = NSLock()
     private var requestID: Int32?
     private var cancelled = false
@@ -41,12 +48,14 @@ private final class ResourceTransfer: @unchecked Sendable {
         if let id { access.cancelResource(id) }
     }
 
-    func copy(_ resource: PHAssetResource, into file: FileHandle) async throws {
+    func copy(_ resource: PHAssetResource, into file: FileHandle, network: Bool = true,
+              progress: PHAssetResourceProgressHandler? = nil) async throws {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let options = PHAssetResourceRequestOptions()
-                options.isNetworkAccessAllowed = true
+                options.isNetworkAccessAllowed = network
+                options.progressHandler = progress
                 let id = access.request(resource, options: options) { data in
                     guard !self.lock.withLock({ self.cancelled }) else { return }
                     do { try file.write(contentsOf: data) } catch {
@@ -110,8 +119,7 @@ enum LibraryOriginals {
         #else
         filename = resource.originalFilename
         #endif
-        let type: UTType?
-        if #available(macOS 26, *) { type = resource.contentType } else { type = UTType(resource.uniformTypeIdentifier) }
+        let type = resource.libraryContentType
         let name = ((filename ?? "") as NSString).lastPathComponent as NSString
         let original = name.pathExtension
         let ext = type?.tags[.filenameExtension]?.contains(where: { $0.caseInsensitiveCompare(original) == .orderedSame }) == true

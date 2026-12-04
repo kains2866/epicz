@@ -72,6 +72,54 @@ enum ExportEffect {
 }
 
 enum ImageExporter {
+    /// Cancellation and the decision to publish are ordered before the final rename.
+    final class Publication: @unchecked Sendable {
+        private enum State { case pending, cancelled, publishing }
+        private let lock = NSCondition()
+        private var state = State.pending
+        private var suspended = false
+        private var scopeRevision = 0
+
+        var isCancelled: Bool { lock.withLock { state == .cancelled } }
+
+        func cancel() -> Bool {
+            lock.withLock {
+                guard state != .publishing else { return false }
+                state = .cancelled
+                lock.broadcast()
+                return true
+            }
+        }
+
+        func setSuspended(_ value: Bool) {
+            lock.withLock {
+                guard suspended != value else { return }
+                suspended = value
+                scopeRevision += 1
+                if !value { lock.broadcast() }
+            }
+        }
+
+        fileprivate func begin(validating validate: () throws -> Void) throws {
+            while true {
+                let revision = try lock.withLock {
+                    while suspended && state == .pending { lock.wait() }
+                    guard state == .pending else { throw CancellationError() }
+                    return scopeRevision
+                }
+                let validation = Result { try validate() }
+                let canPublish = try lock.withLock {
+                    guard state == .pending else { throw CancellationError() }
+                    guard scopeRevision == revision else { return false }
+                    try validation.get()
+                    state = .publishing
+                    return true
+                }
+                if canPublish { return }
+            }
+        }
+    }
+
     enum DestinationError: LocalizedError {
         case originalPhoto
         case directoryChanged
@@ -195,7 +243,8 @@ enum ImageExporter {
 
     private static func publish(_ data: Data, tags: [String], to url: URL, directory: Int32,
                                 directoryIdentity: stat, source: stat, expectedEntry: stat?,
-                                validateBeforePublishing: () throws -> Void, cancelled: () -> Bool) throws {
+                                validateBeforePublishing: () throws -> Void, publication: Publication?,
+                                cancelled: () -> Bool) throws {
         let temporary = ".epicz-export-\(UUID().uuidString)"
         guard mkdirat(directory, temporary, 0o700) == 0 else { throw posixError(at: url) }
         defer { unlinkat(directory, temporary, AT_REMOVEDIR) }
@@ -215,28 +264,32 @@ enum ImageExporter {
             guard fchmod(fd, expectedEntry.st_mode & mode_t(0o777)) == 0 else { throw posixError(at: url) }
         }
         try file.synchronize()
-        try validateBeforePublishing()
-        try checkPhotosPackage(url)
-        var currentDirectory = stat()
-        guard stat(url.deletingLastPathComponent().path, &currentDirectory) == 0,
-              sameFile(directoryIdentity, currentDirectory) else { throw DestinationError.directoryChanged }
-        let current = try destinationEntry(url, directory: directory, source: source)
-        guard !cancelled() else { throw CancellationError() }
-        if let expectedEntry {
-            guard let current else {
-                throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: url])
-            }
-            guard sameFile(expectedEntry, current),
-                  expectedEntry.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec,
-                  expectedEntry.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec else {
+        func validatePublication() throws {
+            try validateBeforePublishing()
+            try checkPhotosPackage(url)
+            var currentDirectory = stat()
+            guard stat(url.deletingLastPathComponent().path, &currentDirectory) == 0,
+                  sameFile(directoryIdentity, currentDirectory) else { throw DestinationError.directoryChanged }
+            let current = try destinationEntry(url, directory: directory, source: source)
+            if let expectedEntry {
+                guard let current else { throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: url]) }
+                guard sameFile(expectedEntry, current),
+                      expectedEntry.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec,
+                      expectedEntry.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec else {
+                    throw posixError(at: url, code: EEXIST)
+                }
+                try checkDestinationACL(url, directory: directory, expected: expectedEntry)
+            } else if current != nil {
                 throw posixError(at: url, code: EEXIST)
             }
-            try checkDestinationACL(url, directory: directory, expected: expectedEntry)
             guard !cancelled() else { throw CancellationError() }
+        }
+        if let publication { try publication.begin(validating: validatePublication) }
+        else { try validatePublication() }
+        if expectedEntry != nil {
             guard renameat(staging, stagedName, directory, url.lastPathComponent) == 0 else { throw posixError(at: url) }
             return
         }
-        guard current == nil else { throw posixError(at: url, code: EEXIST) }
         guard renameatx_np(staging, stagedName, directory, url.lastPathComponent, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             if code == EEXIST { _ = try destinationEntry(url, directory: directory, source: source) }
@@ -255,7 +308,7 @@ enum ImageExporter {
             }
             let data = try Data(contentsOf: source, options: .mappedIfSafe)
             try publish(data, tags: [], to: url, directory: directory, directoryIdentity: directoryIdentity,
-                        source: identity, expectedEntry: nil, validateBeforePublishing: validate, cancelled: cancelled)
+                        source: identity, expectedEntry: nil, validateBeforePublishing: validate, publication: nil, cancelled: cancelled)
         }
     }
 
@@ -307,7 +360,7 @@ enum ImageExporter {
                            tags: [String] = [], onLUTError: ((Error) -> Void)? = nil,
                            onWriteError: ((Error) -> Void)? = nil, cancelled: () -> Bool = { false },
                            confirmed: ConfirmedDestination? = nil, validateBeforePublishing: () throws -> Void = {},
-                           render: (CGImage) -> CGImage?) -> Outcome? {
+                           publication: Publication? = nil, render: (CGImage) -> CGImage?) -> Outcome? {
         do {
             guard !cancelled() else { return nil }
             try checkPhotosPackage(url)
@@ -340,7 +393,7 @@ enum ImageExporter {
                       !cancelled() else { return nil }
                 try publish(out.data, tags: tags, to: url, directory: directory, directoryIdentity: directoryIdentity,
                             source: sourceIdentity, expectedEntry: expectedEntry, validateBeforePublishing: validateBeforePublishing,
-                            cancelled: cancelled)
+                            publication: publication, cancelled: cancelled)
                 return out
             }
         } catch is CancellationError {

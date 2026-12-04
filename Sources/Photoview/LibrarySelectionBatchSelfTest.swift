@@ -28,6 +28,11 @@ enum LibrarySelectionBatchSelfTest {
         nonisolated func validateCurrent(_ item: LibraryImageItem) throws {
             if item.id == "1", reject.isSet { throw CocoaError(.fileNoSuchFile) }
         }
+
+        nonisolated func validateCurrent(_ item: LibraryImageItem, albumID: String?) throws {
+            guard albumID == nil || albumID == "trip" else { throw CocoaError(.fileNoSuchFile) }
+            try validateCurrent(item)
+        }
     }
 
     private struct Failure: Error { let message: String }
@@ -85,9 +90,14 @@ enum LibrarySelectionBatchSelfTest {
                       let popup = viewer.view.subviews.flatMap(\.subviews).compactMap({ $0 as? NSPopUpButton }).first else {
                     throw Failure(message: "Missing filmstrip or albums")
                 }
+                let exportAction = #selector(viewer.exportAs(_:))
+                let previousAlbumCommand = strip.collectionView.onContextMenu?(0)?.items.first {
+                    LibraryContextTarget.command(exportAction, in: $0)
+                }
                 popup.selectItem(at: 1); _ = popup.sendAction(popup.action, to: popup.target)
                 source.loads.last?.finish([album], FakeAssets(count: 4))
-                let exportAction = #selector(viewer.exportAs(_:))
+                try expect(previousAlbumCommand.map { !viewer.validateMenuItem($0) } == true,
+                           "A retained single-photo command is disabled in another album containing the same revision")
                 guard let single = strip.collectionView.onContextMenu?(0)?.items.first(where: {
                     LibraryContextTarget.command(exportAction, in: $0)
                 }) else { throw Failure(message: "Missing single-photo export command") }

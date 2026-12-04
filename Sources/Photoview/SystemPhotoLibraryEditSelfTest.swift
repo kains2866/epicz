@@ -1,5 +1,7 @@
 #if DEBUG
 import AppKit
+import ImageIO
+import os
 
 @MainActor
 enum SystemPhotoLibraryEditSelfTest {
@@ -14,7 +16,7 @@ enum SystemPhotoLibraryEditSelfTest {
             return { self.cancellations += 1 }
         }
 
-        func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void) {
+        func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
             saves.append((input, image, completion))
         }
     }
@@ -67,9 +69,20 @@ enum SystemPhotoLibraryEditSelfTest {
         let input = LibraryEditingInput(image: image)
         let browseCanvas = canvas()
         let strip = visible(FilmstripView.self, in: root) { _ in true }
-        let assets = FakeAssets(count: 3)
+        let assets = FakeAssets(count: 3, liveIDs: ["0"])
         source.loads.last?.finish([], assets)
+        let play = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
+        viewer.playLivePhoto(play)
+        let motion = source.liveRequests.last
+        if let edit = button("menu.edit") {
+            check(!edit.isEnabled, "PhotoKit cannot edit a Live Photo as a still draft")
+            _ = NSApp.sendAction(edit.action!, to: edit.target, from: edit)
+        } else { check(false, "missing viewer edit control") }
+        check(editor.prepares.isEmpty && motion != nil, "a direct Edit action cannot open a Live Photo draft")
         viewer.navigateForward(nil)
+        motion?.finish(.cloud)
+        check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
+              "navigation to the editable still cancels pending Live Photo playback")
         check(editor.prepares.isEmpty && editor.saves.isEmpty, "browse has no editing side effects")
         source.mainRequest?.finish(.image(image, final: false))
         source.mainRequest?.finish(.cloud)
@@ -153,7 +166,7 @@ enum SystemPhotoLibraryEditSelfTest {
 
         press("menu.edit")
         editor.prepares.last?.finish(.success(input))
-        check(button("exp.preset.saveName")?.isEnabled == false, "pristine draft cannot save")
+        check(button("photoLibrary.edit.save")?.isEnabled == false, "pristine draft cannot save")
         press("menu.rotateCCW")
         viewer.goLast(nil)
         viewer.navigateBackward(nil)
@@ -161,7 +174,7 @@ enum SystemPhotoLibraryEditSelfTest {
         viewer.onOpen = { hostActions += 1 }
         viewer.onClose = { hostActions += 1 }
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        check(canvas() == nil && button("exp.preset.saveName")?.isEnabled != true, "foreground masks unverified draft")
+        check(canvas() == nil && button("photoLibrary.edit.save")?.isEnabled != true, "foreground masks unverified draft")
         source.loads.last?.finish([], assets)
         check(canvas()?.pixelSize == CGSize(width: 64, height: 96) && window.firstResponder === canvas() && source.mainRequest?.asset == "1",
               "validated foreground and blocked navigation preserve draft and identity")
@@ -174,7 +187,7 @@ enum SystemPhotoLibraryEditSelfTest {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             root.layoutSubtreeIfNeeded()
-            for key in ["menu.rotateCW", "menu.rotateCCW", "split.mode.crop", "alert.cancel", "exp.preset.saveName"] {
+            for key in ["menu.rotateCW", "menu.rotateCCW", "split.mode.crop", "alert.cancel", "photoLibrary.edit.save", "photoLibrary.edit.exportDraft"] {
                 guard let b = button(key) else { check(false, key); continue }
                 let frame = b.convert(b.bounds, to: root)
                 check(root.bounds.contains(frame) && frame.width >= 20, "640×420 control " + key)
@@ -182,7 +195,7 @@ enum SystemPhotoLibraryEditSelfTest {
         }
         check(viewer.protectsEditDraft && AppDelegate().applicationShouldTerminate(NSApp) == .terminateCancel,
               "Quit cannot discard a dirty library draft")
-        press("exp.preset.saveName")
+        press("photoLibrary.edit.save")
         guard let first = editor.saves.first else { return failures + 1 }
         check(first.input.image === image && first.image === output, "save receives prepared input and displayed output")
         func sample(_ y: Int) -> NSColor? {
@@ -206,13 +219,13 @@ enum SystemPhotoLibraryEditSelfTest {
         check(host.contentViewController === viewer && viewer.isEditingLibraryPhoto,
               "host cannot switch to a file during save")
         first.finish(.failure(CocoaError(.fileWriteUnknown)))
-        check(button("exp.preset.saveName")?.isEnabled == true && button("alert.cancel")?.isEnabled == true &&
+        check(button("photoLibrary.edit.save")?.isEnabled == true && button("alert.cancel")?.isEnabled == true &&
               !viewer.validateMenuItem(close) && window.standardWindowButton(.closeButton)?.isEnabled == false &&
               canvas()?.unfilteredDisplayImage === output,
               "failed save keeps edited pixels for retry")
-        press("exp.preset.saveName")
+        press("photoLibrary.edit.save")
         first.finish(.success(()))
-        check(editor.saves.count == 2 && button("exp.preset.saveName")?.isEnabled != true, "stale save cannot end retry")
+        check(editor.saves.count == 2 && button("photoLibrary.edit.save")?.isEnabled != true, "stale save cannot end retry")
         editor.saves.last?.finish(.success(()))
         source.loads.last?.finish([], assets)
         check(button("menu.edit") != nil && source.mainRequest?.asset == "1" &&
@@ -228,7 +241,7 @@ enum SystemPhotoLibraryEditSelfTest {
         press("menu.edit")
         editor.prepares.last?.finish(.success(input))
         press("menu.rotateCW")
-        press("exp.preset.saveName")
+        press("photoLibrary.edit.save")
         source.changed?()
         source.loads.last?.finish([], assets)
         let deniedCommit = CocoaError(.fileWriteNoPermission)
@@ -239,7 +252,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(viewer.isEditingLibraryPhoto && canvas() == nil &&
               visible(NSTextField.self, in: root) { $0.stringValue == failedMessage } != nil,
               "invalidated commit failure stays visible through refresh with inaccessible pixels hidden")
-        check(button("photoLibrary.retry") == nil && button("exp.preset.saveName") == nil &&
+        check(button("photoLibrary.retry") == nil && button("photoLibrary.edit.save") == nil &&
               button("trashhelp.ok")?.isEnabled == true, "stale input offers dismissal only")
         press("trashhelp.ok")
         source.loads.last?.finish([], assets)
@@ -251,7 +264,333 @@ enum SystemPhotoLibraryEditSelfTest {
         revoked?.finish(.success(input))
         check(source.stops == 1 && editor.saves.count == 3 && canvas()?.unfilteredDisplayImage == nil,
               "permission loss clears draft and rejects late input")
+        failures += testEditorCommandsAndIncompleteRender(image: image)
+        failures += testDraftCopy(image: image)
         NSLog("LIBRARYEDITTEST summary failures=%d", failures)
+        return failures
+    }
+
+    private static func testEditorCommandsAndIncompleteRender(image: CGImage) -> Int32 {
+        let source = FakeLibrary(), editing = Editor()
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing)
+        let host = ViewerWindowController()
+        guard let window = host.window else { return 1 }
+        window.contentViewController = viewer
+        host.showWindow(nil)
+        defer { viewer.stop(); host.close() }
+        var failures: Int32 = 0
+        func check(_ result: Bool, _ label: String) {
+            if !result { failures += 1; NSLog("LIBRARYEDITTEST FAIL %@", label) }
+        }
+        func visible<T: NSView>(_ type: T.Type, in root: NSView, key: String? = nil) -> T? {
+            guard !root.isHidden else { return nil }
+            if let match = root as? T, key == nil || match.identifier?.rawValue == key { return match }
+            return root.subviews.lazy.compactMap { visible(type, in: $0, key: key) }.first
+        }
+        let root = viewer.view
+        func button(_ key: String) -> NSButton? { visible(NSButton.self, in: root, key: key) }
+        func press(_ key: String) { if let b = button(key) { _ = b.sendAction(b.action, to: b.target) } }
+        func send(_ action: Selector) -> Bool {
+            var sent = false
+            try? SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                let item = NSMenuItem(title: "Fixture", action: action, keyEquivalent: "")
+                guard NSApp.target(forAction: action, to: nil, from: item) as? SystemPhotoLibraryViewController === viewer else { return }
+                sent = NSApp.sendAction(action, to: nil, from: item)
+            }
+            return sent
+        }
+        source.loads.last?.finish([], FakeAssets(count: 1))
+        press("menu.edit")
+        editing.prepares.last?.finish(.success(LibraryEditingInput(image: image)))
+        guard let draft = visible(ZoomableImageView.self, in: root) else { return failures + 1 }
+        let rotated = send(#selector(ViewerViewController.rotateCW(_:)))
+        check(rotated && draft.rotationTurns == 1, "Photo menu rotates the active editor")
+        if !rotated { press("menu.rotateCW") }
+        let background = ViewerWindowController()
+        defer { background.close() }
+        if let folderWindow = background.window {
+            try? SystemPhotoLibraryHostSelfTest.withKeyWindow(folderWindow) {
+                let item = NSMenuItem(title: "Fixture", action: #selector(ViewerViewController.rotateCCW(_:)), keyEquivalent: "")
+                check(NSApp.target(forAction: item.action!, to: nil, from: item) is ViewerViewController &&
+                      !viewer.validateMenuItem(item), "folder focus resolves commands to the folder and disables the Photos editor")
+                _ = NSApp.sendAction(item.action!, to: viewer, from: item)
+                check(draft.rotationTurns == 1, "an explicitly targeted background Photos command cannot change its draft")
+            }
+        }
+        let straightened = send(#selector(ViewerViewController.straighten(_:)))
+        check(straightened && draft.isCropping, "Photo menu opens crop and straighten in the editor")
+        if !straightened { press("split.mode.crop") }
+        check(visible(NSSlider.self, in: root, key: "rot.bar.straighten")?.isEnabled == true,
+              "crop session exposes a straighten slider")
+        draft.setStraighten(degrees: 8)
+        guard let overlay = visible(CropOverlayView.self, in: root) else { return failures + 1 }
+        // At this magnitude the pixel rectangle rounds to zero width. Core Image refuses it,
+        // but the canvas can still paint the quarter-turn fallback.
+        overlay.onChange?(CropGeometry.Crop(center: CGPoint(x: 1e16, y: 0), size: CGSize(width: 1, height: 16)))
+        press("rot.bar.done")
+        check(draft.unfilteredDisplayImage?.width == image.height, "failed render displays the quarter-turn fallback")
+        press("photoLibrary.edit.save")
+        _ = send(#selector(ViewerViewController.saveRotation(_:)))
+        check(editing.saves.isEmpty && viewer.protectsEditDraft, "incomplete render is never submitted and remains editable")
+        check(viewer.view.window?.attachedSheet == nil && button("photoLibrary.edit.exportDraft")?.isEnabled != true,
+              "incomplete render is also blocked from draft-copy export")
+        if !draft.isCropping { press("split.mode.crop") }
+        guard let fixedOverlay = visible(CropOverlayView.self, in: root),
+              let slider = visible(NSSlider.self, in: root, key: "rot.bar.straighten") else { return failures + 1 }
+        slider.doubleValue = -7.3
+        _ = slider.sendAction(slider.action, to: slider.target)
+        check(abs(draft.fineDegrees + 7.3) < 0.001, "slider sets the canvas angle")
+        fixedOverlay.onChange?(CropGeometry.Crop(center: .zero, size: CGSize(width: 24, height: 40)))
+        press("rot.bar.done")
+        guard let repaired = draft.unfilteredDisplayImage else { return failures + 1 }
+        check(repaired.width == 24 && repaired.height == 40 && button("photoLibrary.edit.exportDraft")?.isEnabled == true,
+              "a corrected crop can be exported or saved")
+        guard let shortcut = Shortcuts.combo(for: .saveRotation),
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shortcut.modifiers, timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, characters: shortcut.chars,
+                                           charactersIgnoringModifiers: shortcut.chars, isARepeat: false, keyCode: shortcut.keyCode)
+        else { return failures + 1 }
+        draft.keyDown(with: event)
+        check(editing.saves.count == 1 && editing.saves.last?.image === repaired,
+              "configured Save sends the complete crop and straighten to the prepared edit")
+        editing.saves.last?.finish(.failure(LibraryEditingError.notEditable))
+        check(draft.unfilteredDisplayImage === repaired && button("photoLibrary.edit.exportDraft")?.isEnabled == true,
+              "write-only failure keeps the recoverable draft available for export")
+        return failures
+    }
+
+    private final class DraftDetails: LibraryDetailsProviding {
+        struct Validation {
+            var checked: [LibraryImageItem] = []
+            var checkedAlbums: [String] = []
+            var inAlbum = true
+            var error: CocoaError?
+            var gate: DispatchSemaphore?
+        }
+        let validation = OSAllocatedUnfairLock(initialState: Validation())
+        var renditionRequests = 0
+        func details(item: LibraryImageItem, completion: @escaping (LibraryPhotoDetails?) -> Void) -> () -> Void { {} }
+        func prepareCurrentFile(item: LibraryImageItem, completion: @escaping (Result<URL, Error>) -> Void) -> () -> Void {
+            renditionRequests += 1
+            completion(.failure(CocoaError(.fileReadUnknown)))
+            return {}
+        }
+        nonisolated func validateCurrent(_ item: LibraryImageItem, albumID: String?) throws {
+            try validateCurrent(item)
+            if let albumID {
+                let member = validation.withLock { state in
+                    state.checkedAlbums.append(albumID)
+                    return state.inAlbum
+                }
+                guard member else { throw CocoaError(.fileNoSuchFile) }
+            }
+        }
+        nonisolated func validateCurrent(_ item: LibraryImageItem) throws {
+            let (gate, error) = validation.withLock { state in
+                state.checked.append(item)
+                return (state.gate, state.error)
+            }
+            if let gate, gate.wait(timeout: .now() + 5) == .timedOut { throw CocoaError(.fileReadUnknown) }
+            if let error { throw error }
+        }
+    }
+
+    private static func testDraftCopy(image: CGImage) -> Int32 {
+        let source = FakeLibrary(), editing = Editor(), details = DraftDetails()
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing, details: details, preferences: preferences)
+        let host = ViewerWindowController()
+        guard let window = host.window else { return 1 }
+        window.contentViewController = viewer
+        host.showWindow(nil)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("epicz-41-fixture-\(UUID())", isDirectory: true)
+        defer { viewer.stop(); host.close(); try? FileManager.default.removeItem(at: directory) }
+        var failures: Int32 = 0
+        func check(_ result: Bool, _ label: String) {
+            if !result { failures += 1; NSLog("LIBRARYEDITTEST FAIL %@", label) }
+        }
+        func wait(_ ready: () -> Bool) -> Bool {
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !ready() && ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            return ready()
+        }
+        func find<T: NSView>(_ type: T.Type, in root: NSView, key: String? = nil) -> T? {
+            if let match = root as? T, key == nil || match.identifier?.rawValue == key { return match }
+            return root.subviews.lazy.compactMap { find(type, in: $0, key: key) }.first
+        }
+        func press(_ key: String) {
+            guard let button = find(NSButton.self, in: viewer.view, key: key), button.isEnabled else {
+                check(false, "missing enabled \(key)"); return
+            }
+            _ = button.sendAction(button.action, to: button.target)
+        }
+        func openDraft() -> SystemPhotoLibraryEditView? {
+            press("menu.edit")
+            editing.prepares.last?.finish(.success(LibraryEditingInput(image: image, metadataURL: directory.appendingPathComponent("source.jpg"))))
+            press("menu.rotateCW")
+            return viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first
+        }
+        func sheet(for draft: SystemPhotoLibraryEditView, name: String) throws -> SinglePhotoExportPanel? {
+            let destination = directory.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            draft.exportDirectory = destination
+            press("photoLibrary.edit.exportDraft")
+            guard wait({ draft.draftExport?.sheet != nil }), let sheet = draft.draftExport?.sheet else {
+                check(false, "draft export did not open the shared save panel"); return nil
+            }
+            sheet.accessory.popup.selectItem(at: BatchExportUI.exportFormats.firstIndex { $0.ext == "jpg" } ?? 0)
+            _ = sheet.accessory.popup.sendAction(sheet.accessory.popup.action, to: sheet.accessory.popup.target)
+            sheet.accessory.options.apply(ExportOptions(stripGPS: true))
+            return sheet
+        }
+        func confirm(_ sheet: SinglePhotoExportPanel, name: String) throws -> URL {
+            let expectedDirectory = directory.appendingPathComponent(name).resolvingSymlinksInPath().path
+            guard wait({ window.attachedSheet === sheet.panel && sheet.panel.url?.deletingLastPathComponent().resolvingSymlinksInPath().path == expectedDirectory }),
+                  let output = sheet.panel.url else { throw CocoaError(.fileNoSuchFile) }
+            try sheet.accessory.panel(sheet.panel, validate: output)
+            window.endSheet(sheet.panel, returnCode: .OK)
+            return output
+        }
+        do {
+            let manager = FileManager.default
+            try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+            let original = directory.appendingPathComponent("source.jpg")
+            ExportSelfTest.makeSource(original)
+            let originalBytes = try Data(contentsOf: original)
+            viewer.exportDirectory = directory
+            let revision = Date(timeIntervalSinceReferenceDate: 900)
+            let snapshot = FakeAssets(count: 2, modificationDate: revision)
+            let album = LibraryAlbum(id: "synthetic-album", title: "Fixture album")
+            source.loads.last?.finish([album], snapshot)
+            guard let albums = find(NSPopUpButton.self, in: viewer.view) else { return failures + 1 }
+            albums.selectItem(at: 1)
+            _ = albums.sendAction(albums.action, to: albums.target)
+            source.loads.last?.finish([album], snapshot)
+            guard let draft = openDraft() else { return failures + 1 }
+            guard let cancelled = try sheet(for: draft, name: "cancelled.jpg") else { return failures + 1 }
+            cancelled.cancel()
+            check(wait { draft.draftExport == nil && window.attachedSheet == nil } && viewer.protectsEditDraft,
+                  "cancelling the destination preserves the draft")
+            check((try manager.contentsOfDirectory(atPath: directory.appendingPathComponent("cancelled.jpg").path)).isEmpty,
+                  "cancelled draft has no output")
+
+            guard let denied = try sheet(for: draft, name: "denied.jpg") else { return failures + 1 }
+            details.validation.withLock { $0.error = CocoaError(.fileReadNoPermission) }
+            let deniedURL = try confirm(denied, name: "denied.jpg")
+            check(wait { draft.draftExport == nil } && !manager.fileExists(atPath: deniedURL.path) && draft.canSubmitDraft,
+                  "provider permission failure at publication preserves draft and writes no file")
+            details.validation.withLock { $0.error = nil }
+
+            guard let removed = try sheet(for: draft, name: "removed.jpg") else { return failures + 1 }
+            details.validation.withLock { $0.inAlbum = false }
+            let removedURL = try confirm(removed, name: "removed.jpg")
+            check(wait { draft.draftExport == nil } && !manager.fileExists(atPath: removedURL.path) &&
+                  details.validation.withLock { $0.checkedAlbums.last == album.id },
+                  "removal from the originating album blocks publication before observer delivery")
+            details.validation.withLock { $0.inAlbum = true }
+
+            guard let stale = try sheet(for: draft, name: "stale.jpg") else { return failures + 1 }
+            let gate = DispatchSemaphore(value: 0)
+            let previousChecks = details.validation.withLock { $0.gate = gate; return $0.checked.count }
+            let staleURL = try confirm(stale, name: "stale.jpg")
+            let reachedPublication = wait { details.validation.withLock { $0.checked.count > previousChecks } }
+            if let cancel = find(NSButton.self, in: draft, key: "photoLibrary.edit.cancelExport") {
+                _ = cancel.sendAction(cancel.action, to: cancel.target)
+                _ = cancel.sendAction(cancel.action, to: cancel.target)
+            } else {
+                check(false, "in-flight export has a dedicated cancel control")
+                draft.cancelOperation(nil)
+            }
+            details.validation.withLock { $0.gate = nil }
+            gate.signal()
+            check(reachedPublication && draft.draftExport == nil && draft.canSubmitDraft && viewer.isEditingLibraryPhoto,
+                  "repeated export cancellation preserves the matching draft")
+
+            guard let successful = try sheet(for: draft, name: "confirmed.jpg") else { return failures + 1 }
+            let output = try confirm(successful, name: "confirmed.jpg")
+            check(wait { draft.draftExport == nil } && !manager.fileExists(atPath: staleURL.path), "cancelled older export cannot publish during retry")
+            let props = ExportSelfTest.props(output)
+            check(ExportSelfTest.size(output) == (image.height, image.width) &&
+                  (props[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1 &&
+                  (props[kCGImagePropertyProfileName as String] as? String)?.contains("P3") == true &&
+                  props[kCGImagePropertyGPSDictionary as String] == nil &&
+                  ExportSelfTest.sub(props, kCGImagePropertyTIFFDictionary)[kCGImagePropertyTIFFMake as String] as? String == "TESTCAM",
+                  "confirmed draft export uses the edited pixels and carries color and requested metadata")
+            check((try Data(contentsOf: original)) == originalBytes && editing.saves.isEmpty && details.renditionRequests == 0 && draft.canSubmitDraft,
+                  "export leaves the original and draft intact and never calls Photos writeback or saved-rendition download")
+            check(details.validation.withLock { $0.checked.allSatisfy { $0 == snapshot.item(at: 0) } },
+                  "each publication validates the original asset identity and revision")
+
+            guard let obsolete = try sheet(for: draft, name: "obsolete.jpg") else { return failures + 1 }
+            source.changed?()
+            check(draft.draftExport?.sheet === obsolete && !draft.canSubmitDraft,
+                  "revalidation suspends draft confirmation while preserving its open destination")
+            source.loads.last?.finish([album], snapshot)
+            check(draft.draftExport?.sheet === obsolete && viewer.isEditingLibraryPhoto,
+                  "the destination stays open when the album and revision still match")
+            source.changed?()
+            source.loads.last?.finish([album], FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(1)))
+            check(wait { window.attachedSheet == nil } && !viewer.isEditingLibraryPhoto && draft.draftExport == nil,
+                  "changed revision dismisses the draft and invalidates its open destination")
+            check((try manager.contentsOfDirectory(atPath: directory.appendingPathComponent("obsolete.jpg").path)).isEmpty,
+                  "obsolete draft has no output")
+            _ = obsolete // Keep the retired sheet alive until the stale revision has been processed.
+
+            let revisedSnapshot = FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(1))
+            guard let refreshingDraft = openDraft(), let refreshing = try sheet(for: refreshingDraft, name: "refreshing.jpg")
+            else { return failures + 1 }
+            let refreshGate = DispatchSemaphore(value: 0)
+            let firstValidation = details.validation.withLock { $0.gate = refreshGate; return $0.checked.count }
+            let refreshOutput = try confirm(refreshing, name: "refreshing.jpg")
+            check(wait { details.validation.withLock { $0.checked.count > firstValidation } }, "draft output reaches final validation")
+            source.changed?()
+            details.validation.withLock { $0.gate = nil }
+            refreshGate.signal()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            check(!manager.fileExists(atPath: refreshOutput.path) && refreshingDraft.draftExport != nil,
+                  "staged draft waits for a Photos scope refresh before publishing")
+            source.loads.last?.finish([album], revisedSnapshot)
+            check(wait { refreshingDraft.draftExport == nil } && manager.fileExists(atPath: refreshOutput.path) &&
+                  details.validation.withLock { $0.checked.count >= firstValidation + 2 },
+                  "a matching snapshot resumes draft publication with a fresh album and revision check")
+            viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first?.onFinish?()
+            source.loads.last?.finish([album], revisedSnapshot)
+
+            guard let removedAlbumDraft = openDraft(), let removedAlbumSheet = try sheet(for: removedAlbumDraft, name: "removed-album.jpg")
+            else { return failures + 1 }
+            source.changed?()
+            source.loads.last?.finish([], revisedSnapshot)
+            source.loads.last?.finish([], revisedSnapshot)
+            check(wait { window.attachedSheet == nil } && !viewer.isEditingLibraryPhoto && removedAlbumDraft.draftExport == nil,
+                  "falling back to All Photos cannot revive a draft from a deleted album, even for the same revision")
+            _ = removedAlbumSheet
+
+            guard let publishingDraft = openDraft(), let publishing = try sheet(for: publishingDraft, name: "publishing.jpg")
+            else { return failures + 1 }
+            let publicationGate = DispatchSemaphore(value: 0)
+            let validations = details.validation.withLock { $0.gate = publicationGate; return $0.checked.count }
+            let published = try confirm(publishing, name: "publishing.jpg")
+            check(wait { details.validation.withLock { $0.checked.count > validations } }, "export reaches the final validation barrier")
+            publicationGate.signal()
+            details.validation.withLock { $0.gate = nil }
+            // Hold the main actor until the worker's atomic rename wins, then invalidate the editor before its callback runs.
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !manager.fileExists(atPath: published.path), ProcessInfo.processInfo.systemUptime < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            source.changed?()
+            source.loads.last?.finish([album], FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(2)))
+            check(wait { publishingDraft.draftExport == nil } && manager.fileExists(atPath: published.path) &&
+                  viewer.isEditingLibraryPhoto && !publishingDraft.canSubmitDraft &&
+                  find(NSButton.self, in: publishingDraft, key: "trashhelp.ok")?.isHidden == false,
+                  "publication that won cancellation still reports an outcome after the originating revision becomes inaccessible")
+        } catch {
+            check(false, "draft copy fixture failed: \(error)")
+        }
         return failures
     }
 }

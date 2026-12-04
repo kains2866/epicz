@@ -514,24 +514,32 @@ final class ImageLoader {
 
     /// 旋转 90° 的整数倍。quarterTurns 为正 = 顺时针（方向已经像素级测试验证）
     static func rotated(_ src: CGImage, quarterTurns: Int) -> CGImage {
+        renderedQuarterTurn(src, quarterTurns: quarterTurns) ?? src
+    }
+
+    // Keep the source profile and precision for wide-gamut and deep-color edits.
+    static func usesCoreImageForQuarterTurn(_ image: CGImage) -> Bool {
+        image.bitsPerComponent > 8 || image.colorSpace?.isWideGamutRGB == true
+    }
+
+    static func renderedQuarterTurn(_ src: CGImage, quarterTurns: Int) -> CGImage? {
         let k = ((quarterTurns % 4) + 4) % 4
         guard k != 0 else { return src }
-        // Keep the source profile and precision for wide-gamut and deep-color edits.
-        if src.bitsPerComponent > 8 || src.colorSpace?.isWideGamutRGB == true {
-            return Straighten.render(src, quarterTurns: k, degrees: 0) ?? src
+        if usesCoreImageForQuarterTurn(src) {
+            return Straighten.render(src, quarterTurns: k, degrees: 0)
         }
         let swap = (k == 1 || k == 3)
         let dw = swap ? src.height : src.width
         let dh = swap ? src.width : src.height
         guard let ctx = CGContext(data: nil, width: dw, height: dh, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return src }
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: CGFloat(dw) / 2, y: CGFloat(dh) / 2)
         ctx.rotate(by: -.pi / 2 * CGFloat(k))
         ctx.interpolationQuality = .high
         ctx.draw(src, in: CGRect(x: -CGFloat(src.width) / 2, y: -CGFloat(src.height) / 2,
                                  width: CGFloat(src.width), height: CGFloat(src.height)))
-        return ctx.makeImage() ?? src
+        return ctx.makeImage()
     }
 
     /// 缩略图按当前缩略图栏的格子大小解码（Retina 两倍像素）；格子调大后旧的小图不算命中

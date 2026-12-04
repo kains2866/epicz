@@ -5,7 +5,7 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
-    static func run() -> Int32 {
+    static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
             if !result {
@@ -16,6 +16,8 @@ enum SystemPhotoLibrarySelfTest {
 
         let source = FakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source)
+        check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
+              "Photos viewer receives the active window's RAW/JPEG command")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
@@ -141,23 +143,31 @@ enum SystemPhotoLibrarySelfTest {
         let thumbnailMenu = strip.collectionView.onContextMenu?(20)
         let actions = [#selector(viewer.copyFileNames(_:)), #selector(viewer.copyImage(_:)),
                        #selector(viewer.exportAs(_:)), #selector(viewer.showExportPresets(_:)), #selector(viewer.shareCurrent(_:)), #selector(viewer.toggleLUTPanel(_:)), #selector(viewer.exportOriginalResources(_:)),
-                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)),
+                       #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleClipping(_:)), #selector(viewer.toggleFocusPeaking(_:)), #selector(viewer.toggleAFPoint(_:)),
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:)),
                        #selector(viewer.toggleCompare(_:)), #selector(viewer.toggleCompare4(_:)), #selector(viewer.toggleBeforeAfter(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
+        // Issue #39 appends the pick, rating, color, favorite and filter sections as direct items.
+        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(SystemPhotoLibraryViewController.togglePickMenu(_:))),
+                                               NSStringFromSelector(#selector(SystemPhotoLibraryViewController.toggleFavoriteMenu(_:)))]
         check(strip.collectionView.dragURLs == nil && strip.collectionView.prepareDrag != nil,
               "library filmstrip prepares file promises for dragging")
-        check([thumbnailMenu, canvas.menu].allSatisfy { menu in
+        check([thumbnailMenu, canvas.menu].allSatisfy { (menu: NSMenu?) in
             guard let items = menu?.items else { return false }
             let commands = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
             let submenus = items.compactMap(\.submenu)
             let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
-            return commands.count == actions.count && Set(origins.map(\.action)) == Set(actions)
+            let direct = commands.filter { $0.representedObject is LibraryContextTarget == false }
+            return commands.count == origins.count + direct.count
+                && Set(origins.map(\.action)) == Set(actions)
+                && Set(direct.map { NSStringFromSelector($0.action!) }) == picksDirectActions
                 && origins.allSatisfy { $0.viewer === viewer && $0.asset.id == "20" }
-                && commands.allSatisfy { $0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)) }
-                && submenus.count == 1 && submenus.first?.delegate === viewer
-                && (submenus.first as? LibraryOpenWithMenu)?.asset?.id == "20"
-        }, "filmstrip and canvas expose each library command once and target the library viewer and revision")
+                && commands.allSatisfy { ($0.representedObject as? LibraryContextTarget) != nil
+                    ? ($0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)))
+                    : ($0.target === viewer) }
+                && submenus.count == 4
+                && submenus.compactMap { $0 as? LibraryOpenWithMenu }.first?.asset?.id == "20"
+        }, "filmstrip and canvas expose each library and culling command once and target the library viewer and revision")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -404,6 +414,10 @@ enum SystemPhotoLibrarySelfTest {
         check(canvas.pixelSize == .zero && strip.collectionView.numberOfItems(inSection: 0) == 0,
               "revocation clears canvas and strip")
         check(source.authorizations == 0, "browsing never prompts")
+        let sortItems = viewer.buildSortMenu().items.filter { $0.action == #selector(viewer.setSortKey(_:)) }
+        check(sortItems.map(\.tag) == [-1, SortKey.captureDate.rawValue, SortKey.modified.rawValue, SortKey.name.rawValue]
+                  && sortItems.allSatisfy { !$0.title.isEmpty },
+              "sort menu offers library order, capture date, modification date and name once each")
         check(source.requests.filter { $0.size.width == FilmstripView.thumbPixel }.allSatisfy { !$0.network },
               "filmstrip requests stay local throughout navigation")
         viewer.stop()
@@ -415,6 +429,8 @@ enum SystemPhotoLibrarySelfTest {
         failures += SystemPhotoLibrarySortProgressSelfTest.run()
         failures += SystemPhotoLibraryEditSelfTest.run()
         failures += SystemPhotoLibraryPreviewSelfTest.run()
+        failures += SystemPhotoLibraryPairSelfTest.run(in: fixtures)
+        failures += SystemPhotoLibraryLiveSelfTest.run(in: fixtures)
         NSLog("LIBRARYTEST summary failures=%d", failures)
         return failures
     }
@@ -426,17 +442,20 @@ final class FakeAssets: LibraryAssets {
     private(set) var reads = 0
     let size: CGSize
     let modificationDate: Date?
+    let liveIDs: Set<String>
     init(count: Int, offset: Int = 0, size: CGSize = CGSize(width: 2400, height: 1600),
-         modificationDate: Date? = nil) {
+         modificationDate: Date? = nil, liveIDs: Set<String> = []) {
         self.count = count
         self.offset = offset
         self.size = size
         self.modificationDate = modificationDate
+        self.liveIDs = liveIDs
     }
     func item(at index: Int) -> LibraryImageItem {
         precondition((0..<count).contains(index))
         reads += 1
-        return LibraryImageItem(id: String(index + offset), pixelSize: size, modificationDate: modificationDate)
+        let id = String(index + offset)
+        return LibraryImageItem(id: id, pixelSize: size, modificationDate: modificationDate, isLivePhoto: liveIDs.contains(id))
     }
     func index(of id: String) -> Int? {
         guard let n = Int(id), (0..<count).contains(n - offset) else { return nil }
@@ -444,7 +463,23 @@ final class FakeAssets: LibraryAssets {
     }
 }
 
-final class FakeLibrary: SystemLibraryProviding {
+class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
+    var pairAccess: LibraryOriginalAccess?
+    struct LiveRequest {
+        let token: Int32
+        let asset: String
+        let network: Bool
+        let progress: (Double) -> Void
+        let finish: (LibraryLivePhotoResult) -> Void
+    }
+    var liveRequests: [LiveRequest] = []
+
+    func requestLivePhoto(_ item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
+                          completion: @escaping (LibraryLivePhotoResult) -> Void) -> Int32 {
+        let token = -Int32(liveRequests.count + 1)
+        liveRequests.append(LiveRequest(token: token, asset: item.id, network: network, progress: progress, finish: completion))
+        return token
+    }
     struct Request {
         let token: Int32
         let asset: String
@@ -456,6 +491,7 @@ final class FakeLibrary: SystemLibraryProviding {
     }
 
     var permission = LibraryPermission.allowed
+    var deletionProvider: LibraryDeletionProviding?
     var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []
     var mainRequest: Request? { requests.last { $0.size.width != FilmstripView.thumbPixel } }
@@ -464,6 +500,14 @@ final class FakeLibrary: SystemLibraryProviding {
     var stops = 0
     var authorizations = 0
     var staleAssetIDs = Set<String>()
+    var libraryIdentifier = "system"
+    var supportsNativeRatings = false
+    var nativeRatings: [String: Int] = [:]
+    var favorites = Set<String>()
+    var ratingWrites: [(rating: Int, ids: [String])] = []
+    var favoriteWrites: [(favorite: Bool, ids: [String])] = []
+    var failAllWrites = false
+    var recordedWriteFailures = false
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed && !staleAssetIDs.contains(item.id) }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
@@ -481,8 +525,21 @@ final class FakeLibrary: SystemLibraryProviding {
                                 progress: progress, finish: { completion($0, version == .original ? CGSize(width: 6000, height: 8000) : nil) }))
         return token
     }
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) { completion(nil) }
     func cancel(_ request: Int32) { cancelled.insert(request) }
     func observe(_ changed: @escaping () -> Void) { self.changed = changed }
     func stop() { stops += 1; changed = nil }
+    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
+        favoriteWrites.append((favorite, ids))
+        if favorite { favorites.formUnion(ids) } else { favorites.subtract(ids) }
+        completion(true)
+    }
+    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+        guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
+        ratingWrites.append((rating, ids))
+        for id in ids { nativeRatings[id] = rating }
+        completion(true)
+    }
 }
 #endif

@@ -15,6 +15,14 @@ enum SystemPhotoLibraryHostSelfTest {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("epicz-library-host-\(UUID().uuidString)", isDirectory: true)
         var failures: Int32 = 0
+        let membershipActions = ["addPhotosToAlbum:", "removePhotosFromAlbum:", "reverseAlbumMembership:"]
+        let fileMenu = NSApp.mainMenu?.items.first { item in
+            item.submenu?.items.contains { $0.action == #selector(AppDelegate.openSystemPhotoLibrary(_:)) } == true
+        }?.submenu
+        for action in membershipActions where fileMenu?.items.contains(where: { $0.action == NSSelectorFromString(action) }) != true {
+            NSLog("LIBRARYHOSTTEST FAIL missing File menu membership command %@", action)
+            failures += 1
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -77,7 +85,7 @@ enum SystemPhotoLibraryHostSelfTest {
                     NSLog("LIBRARYHOSTTEST FAIL %@: %@", name, String(describing: error))
                 }
             }
-            NSLog("LIBRARYHOSTTEST summary %d checks, %d failures", cases.count, failures)
+            NSLog("LIBRARYHOSTTEST summary %d checks, %d failures", cases.count + membershipActions.count, failures)
         } catch {
             NSLog("LIBRARYHOSTTEST fixture failure: %@", String(describing: error))
             return 1
@@ -388,8 +396,8 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let folderViewer = folder.contentViewController as? ViewerViewController,
               let foreground = library.window else { throw Failure("missing test window") }
         let original = try Data(contentsOf: file)
-        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.rotateCW(_:)),
-                       #selector(ViewerViewController.setRatingMenu(_:)), #selector(ViewerViewController.renameCurrent(_:))]
+        let actions = [#selector(ViewerViewController.trashCurrent(_:)), #selector(ViewerViewController.setRatingMenu(_:)),
+                       #selector(ViewerViewController.renameCurrent(_:))]
         guard let folderWindow = folder.window, let delegate = NSApp.delegate as? AppDelegate else {
             throw Failure("missing application delegate or folder window")
         }
@@ -446,7 +454,8 @@ enum SystemPhotoLibraryHostSelfTest {
                        #selector(ViewerViewController.openInEditor(_:)),
                        #selector(ViewerViewController.toggleToolbar(_:)), #selector(ViewerViewController.toggleSlideshow(_:)),
                        #selector(ViewerViewController.toggleInfoPanel(_:)), #selector(ViewerViewController.shareCurrent(_:)),
-                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:))]
+                       #selector(ViewerViewController.togglePinned(_:)), sort, #selector(ViewerViewController.toggleSortReversed(_:)),
+                       #selector(ViewerViewController.switchRawJPEGMember(_:)), #selector(ViewerViewController.playLivePhoto(_:))]
         let copyActions = [#selector(NSText.copy(_:)), #selector(ViewerViewController.copyFileNames(_:))]
             + (TextRecognition.isAvailable ? [#selector(ViewerViewController.copyAllText(_:))] : [])
         let commands = try (actions + copyActions).map { action -> NSMenuItem in
@@ -470,7 +479,8 @@ enum SystemPhotoLibraryHostSelfTest {
             menu.delegate?.menuNeedsUpdate?(menu)
             try expect(order.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "Sort submenu did not replace Finder order with library order")
             for key in SortKey.allCases {
-                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == (key != .name && key != .captureDate),
+                let visible = [SortKey.name, .captureDate, .modified].contains(key)
+                try expect(menu.items.first { $0.action == sort && $0.tag == key.rawValue }?.isHidden == !visible,
                            "wrong library sort visibility for \(key)")
             }
             for command in commands {
@@ -478,7 +488,9 @@ enum SystemPhotoLibraryHostSelfTest {
                 try expect(NSApp.target(forAction: action, to: command.target, from: command) as? SystemPhotoLibraryViewController === library,
                            "active library did not receive \(action)")
                 if action != #selector(NSText.copy(_:)) && action != #selector(ViewerViewController.copyAllText(_:)) {
-                    try expect(library.validateMenuItem(command), "active library disabled \(action)")
+                    let expectedEnabled = action != #selector(ViewerViewController.switchRawJPEGMember(_:)) &&
+                        action != #selector(ViewerViewController.playLivePhoto(_:))
+                    try expect(library.validateMenuItem(command) == expectedEnabled, "unexpected library availability for \(action)")
                 }
             }
             let selectAll = #selector(NSText.selectAll(_:))
@@ -623,8 +635,10 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let contextItem = canvas.menu?.items.first(where: {
             ($0.representedObject as? LibraryContextTarget)?.action == histogram
         }), let dispatch = contextItem.action else { throw Failure("missing canvas inspection menu") }
-        try expect(NSApp.sendAction(dispatch, to: contextItem.target, from: contextItem) && graph.isHidden,
-                   "context menu did not toggle the Photos histogram")
+        try withKeyWindow(window) {
+            try expect(NSApp.sendAction(dispatch, to: contextItem.target, from: contextItem) && graph.isHidden,
+                       "context menu did not toggle the Photos histogram")
+        }
         let previous = Shortcuts.combo(for: .histogram)
         defer { Shortcuts.set(previous, for: .histogram) }
         let binding = KeyCombo(keyCode: 32, chars: "u")
@@ -756,9 +770,18 @@ enum SystemPhotoLibraryHostSelfTest {
         }
         let oldItems = menu.items
         library.showWindow(nil)
-        try enterLibrary(library, HostLibrary())
+        let source = HostLibrary()
+        try enterLibrary(library, source)
+        source.loadCompletion?([], FakeAssets(count: 1))
         guard let photos = library.contentViewController as? SystemPhotoLibraryViewController else {
             throw Failure("missing library viewer")
+        }
+        var retained: NSMenuItem?
+        var requestedDestination = false
+        photos.handoffEndpoints.chooseFolder = { _, completion in
+            requestedDestination = true
+            completion(nil)
+            return {}
         }
         try withKeyWindow(libraryWindow) {
             delegate.menuNeedsUpdate(menu)
@@ -766,8 +789,12 @@ enum SystemPhotoLibraryHostSelfTest {
             try expect(!commands.isEmpty && commands.allSatisfy { item in
                 !oldItems.contains { $0 === item } && item.target === photos && item.action == #selector(photos.openCopyWith(_:))
             }, "Open With must offer copy commands targeting the active Photos window")
+            retained = commands.first
+            try expect(retained != nil, "missing retained Open With command")
         }
         try withKeyWindow(folderWindow) {
+            if let retained { photos.openCopyWith(retained) }
+            try expect(!requestedDestination, "a retained Open With command cannot start a handoff in the background gallery")
             delegate.menuNeedsUpdate(menu)
             let commands = menu.items.filter { !$0.isSeparatorItem }
             try expect(!commands.isEmpty && commands.allSatisfy { $0.target === viewer },
