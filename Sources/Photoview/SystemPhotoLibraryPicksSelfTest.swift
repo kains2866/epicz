@@ -226,10 +226,10 @@ enum SystemPhotoLibraryPicksSelfTest {
         _ = strip?.collectionView.onContextMenu?(2)
         try expect(viewer.contextAsset?.id == "c", "the context menu targets the clicked thumbnail")
         let menu = strip?.collectionView.onContextMenu?(2)
-        let rating = menu.flatMap { findItem($0, action: #selector(viewer.setRatingMenu(_:)), tag: 4) }
+        let rating = menu.flatMap { findItem($0, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 4) }
         try expect(rating != nil, "the context menu offers rating commands")
         try KeyWindowShim.withKey(window) {
-            viewer.setRatingMenu(rating!)
+            viewer.setLibraryRatingMenu(rating!)
             try expect(source.ratingWrites.last?.ids == ["c"], "a context rating writes only the clicked asset")
             try expect(viewer.picksStore.localRating(of: "a") == nil && viewer.picksStore.localRating(of: "b") == nil,
                        "neighbours stay untouched")
@@ -325,7 +325,7 @@ enum SystemPhotoLibraryPicksSelfTest {
             try expect(source.ratingWrites.isEmpty && source.favoriteWrites.isEmpty,
                        "denied access performs no writes")
             let menu = viewer.picksMenu(for: LibraryImageItem(id: "a", pixelSize: .zero, modificationDate: nil), target: nil)
-            let rating = findItem(menu, action: #selector(viewer.setRatingMenu(_:)), tag: 3)
+            let rating = findItem(menu, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 3)
             try expect(rating == nil || !viewer.validateMenuItem(rating!),
                        "denied access disables rating commands")
         }

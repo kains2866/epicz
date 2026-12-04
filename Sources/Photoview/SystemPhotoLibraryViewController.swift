@@ -813,7 +813,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(action, sender: menuItem)
         case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
-        case #selector(setRatingMenu(_:)):
+        case #selector(setLibraryRatingMenu(_:)):
             guard acceptsLibraryMenu(menuItem), validCommandScope(menuItem) else { return false }
             guard let stars = ratingValue(tag: menuItem.tag) else { return false }
             menuItem.state = pickedMenuState { effectiveRating(for: $0) == stars }
@@ -2650,7 +2650,7 @@ extension SystemPhotoLibraryViewController {
         let ratings = NSMenu(title: L10n.t("menu.rating", "星级"))
         for stars in (0...5).reversed() {
             let entry = NSMenuItem(title: stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars),
-                                   action: #selector(setRatingMenu(_:)), keyEquivalent: "")
+                                   action: #selector(setLibraryRatingMenu(_:)), keyEquivalent: "")
             entry.tag = stars
             bind(entry)
             ratings.addItem(entry)
@@ -2751,7 +2751,7 @@ extension SystemPhotoLibraryViewController {
 
     // MARK: Commands
 
-    @objc func setRatingMenu(_ sender: NSMenuItem) {
+    @objc func setLibraryRatingMenu(_ sender: NSMenuItem) {
         guard acceptsLibraryMenu(sender), validCommandScope(sender) else { return }
         applyRating(sender.tag)
     }
@@ -2811,7 +2811,10 @@ extension SystemPhotoLibraryViewController {
         setBulkColor(color)
     }
 
-    @objc func clearPicksColors(_ sender: Any?) { setBulkColor(nil) }
+    @objc func clearPicksColors(_ sender: Any?) {
+        guard acceptsLibraryMenu(sender), validCommandScope(sender) else { return }
+        setBulkColor(nil)
+    }
 
     func setColorSelection(_ color: TagColor?) { setBulkColor(color) }
 
