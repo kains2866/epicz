@@ -16,12 +16,12 @@ enum SystemPhotoLibrarySelfTest {
         other.setContentSize(photos.view.bounds.size)
         root.layoutSubtreeIfNeeded()
         photos.view.layoutSubtreeIfNeeded()
-        let folderHUDs = root.subviews.compactMap { $0 as? NSVisualEffectView }
+        let folderHUDs = descendants(root).compactMap { $0 as? NSVisualEffectView }
         let tools = [photos.tools.search, photos.tools.pickFilter, photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
         func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
         guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
             ($0 as? NSButton)?.action == #selector(folder.showSortMenu(_:))
-        } }), let chip = folderHUDs.first(where: { $0.subviews.contains { ($0 as? NSTextField)?.lineBreakMode == .byTruncatingMiddle } }),
+        } }), let chip = folderHUDs.first(where: { $0.identifier?.rawValue == "folder.filenameHUD" }),
               let label = chip.subviews.compactMap({ $0 as? NSTextField }).first else {
             check(false, "folder reference HUDs exist in its native window"); return
         }
@@ -55,20 +55,19 @@ enum SystemPhotoLibrarySelfTest {
                   "Photos slideshow and name-sort progress stay outside the shared six-button HUD")
             let starMenu = photos.buildPickFilterMenu()
             let commands = starMenu.items + starMenu.items.flatMap { $0.submenu?.items ?? [] }
-            check([#selector(photos.togglePickMenu(_:)), #selector(photos.setLibraryRatingMenu(_:)),
-                   #selector(photos.toggleFavoriteMenu(_:)), #selector(photos.setPickFilter(_:))].allSatisfy { action in
+            check([#selector(photos.setLibraryRatingMenu(_:)), #selector(photos.toggleFavoriteMenu(_:)),
+                   #selector(photos.setPickFilter(_:))].allSatisfy { action in
                       commands.contains { $0.action == action && $0.target === photos }
-                  } && starMenu.autoenablesItems, "the star exposes selection-bound pick, rating, favorite and filter commands")
+                  } && starMenu.autoenablesItems, "the star exposes selection-bound native rating, favorite and filter commands")
+            for key in ["lib.pick.mark", "menu.tags"] {
+                check(commands.contains { $0.identifier?.rawValue == key && $0.action == nil && !$0.isEnabled },
+                      "Photos shows the unsupported \(key) command disabled")
+            }
         } else { check(false, "Photos mounts the shared six-button HUD") }
-        if let hud = photos.titleMetadata.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
-           let background = hud.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) {
-            let count = photos.titleMetadata.convert(photos.position.alignmentRect(forFrame: photos.position.frame), to: hud)
-            check(hud.bounds.contains(count) && abs(hud.bounds.width - count.width - 8) <= 1 && photos.position.textColor == .white,
-                  "the position has its own compact backdrop beside the filename (count=\(count), hud=\(hud.bounds))")
-            check(background.redComponent == 0 && background.greenComponent == 0 && background.blueComponent == 0
-                  && 1.05 / (1 - background.alphaComponent + 0.05) >= 4.5,
-                  "the count retains at least 4.5:1 contrast across photo luminances")
-        } else { check(false, "missing local count backdrop") }
+        let positionHUD = photos.positionHUD
+        check(positionHUD.material == photos.filenameHUD.material && positionHUD.blendingMode == photos.filenameHUD.blendingMode
+              && positionHUD.frame.height == photos.filenameHUD.frame.height && positionHUD.frame.midY == photos.filenameHUD.frame.midY,
+              "the position and filename share a material, height and centerline")
         for button in [photos.tools.info, photos.tools.pin] {
             let inactive = button.image?.tiffRepresentation
             button.performClick(nil)
@@ -84,7 +83,7 @@ enum SystemPhotoLibrarySelfTest {
             check(type(of: hud) == type(of: chip) && hud.material == chip.material && hud.layer?.cornerRadius == 7 && frame.height == 22
                   && text.minX == 8 && hud.bounds.maxX - text.maxX == 8
                   && photos.filename.font == label.font && photos.filename.lineBreakMode == label.lineBreakMode
-                  && abs(frame.midY - chip.frame.midY) <= 1,
+                  && abs(frame.midY - chip.convert(chip.bounds, to: root).midY) <= 1,
                   "filename HUDs share material, padding, font and centerline (Photos \(frame), text \(text), folder \(chip.frame))")
         } else { check(false, "Photos mounts the folder's filename HUD") }
     }
@@ -299,14 +298,16 @@ enum SystemPhotoLibrarySelfTest {
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:)),
                        #selector(viewer.toggleCompare(_:)), #selector(viewer.toggleCompare4(_:)), #selector(viewer.toggleBeforeAfter(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
-        // Issue #39 appends the pick, rating, color, favorite and filter sections as direct items.
-        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(SystemPhotoLibraryViewController.togglePickMenu(_:))),
-                                               NSStringFromSelector(#selector(SystemPhotoLibraryViewController.toggleFavoriteMenu(_:)))]
+        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(viewer.toggleFavoriteMenu(_:)))]
         check(strip.collectionView.dragURLs == nil && strip.collectionView.prepareDrag != nil,
               "library filmstrip prepares file promises for dragging")
         check([thumbnailMenu, canvas.menu].allSatisfy { (menu: NSMenu?) in
             guard let items = menu?.items else { return false }
-            let commands = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+            let leaves = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
+            let unavailable = leaves.filter { $0.action == nil }
+            guard Set(unavailable.compactMap { $0.identifier?.rawValue }) == ["lib.pick.mark", "menu.tags"],
+                  unavailable.allSatisfy({ !$0.isEnabled }) else { return false }
+            let commands = leaves.filter { $0.action != nil }
             let submenus = items.compactMap(\.submenu)
             let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
             let direct = commands.filter { $0.representedObject is LibraryContextTarget == false }
@@ -317,7 +318,7 @@ enum SystemPhotoLibrarySelfTest {
                 && commands.allSatisfy { ($0.representedObject as? LibraryContextTarget) != nil
                     ? ($0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)))
                     : ($0.target === viewer) }
-                && submenus.count == 4
+                && submenus.count == 3
                 && submenus.compactMap { $0 as? LibraryOpenWithMenu }.first?.asset?.id == "20"
         }, "filmstrip and canvas expose each library and culling command once and target the library viewer and revision")
         first.finish(.image(pixel, final: true))
@@ -693,13 +694,20 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     func cancel(_ request: Int32) { cancelled.insert(request) }
     func observe(_ changed: @escaping () -> Void) { self.changed = changed }
     func stop() { stops += 1; changed = nil }
-    func setFavorites(_ favorite: Bool, ids: [String], completion: @escaping (Bool) -> Void) {
+    var readOnly: [PHAssetEditOperation: Set<String>] = [:]
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
+        !items.isEmpty && items.allSatisfy { isCurrent($0) && readOnly[operation]?.contains($0.id) != true }
+    }
+
+    func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) {
+        let ids = items.map(\.id)
         guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
         favoriteWrites.append((favorite, ids))
         if favorite { favorites.formUnion(ids) } else { favorites.subtract(ids) }
         completion(true)
     }
-    func setNativeRatings(_ rating: Int, ids: [String], completion: @escaping (Bool) -> Void) {
+    func setNativeRatings(_ rating: Int, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) {
+        let ids = items.map(\.id)
         guard !failAllWrites else { recordedWriteFailures = true; completion(false); return }
         ratingWrites.append((rating, ids))
         for id in ids { nativeRatings[id] = rating }

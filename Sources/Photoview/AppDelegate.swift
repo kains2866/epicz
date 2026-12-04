@@ -31,6 +31,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController
     }
 
+    @objc func setRatingMenu(_ sender: NSMenuItem) {
+        guard sender.target === self else { return }
+        if let viewer = keyPhotosViewer { viewer.setLibraryRatingMenu(sender) }
+        else if let folder = NSApp.keyWindow?.contentViewController as? ViewerViewController,
+                folder.validateMenuItem(sender) { folder.setRatingMenu(sender) }
+    }
+
+    @objc func toggleFavoriteMenu(_ sender: NSMenuItem) { keyPhotosViewer?.toggleFavoriteMenu(sender) }
+
     @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
         keyPhotosViewer?.deleteFromPhotosLibrary(sender)
     }
@@ -159,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 fputs("The picks self-test requires quiet mode, an isolated app home, and a fixture directory.\n", stderr)
                 exit(2)
             }
+            buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated { exit(SystemPhotoLibraryPicksSelfTest.run()) }
             }
@@ -2254,12 +2264,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let ratingItem = NSMenuItem(title: L10n.t("menu.rating", "评分"), action: nil, keyEquivalent: "")
             let ratingMenu = NSMenu(title: ratingItem.title)
             for n in stride(from: 5, through: 1, by: -1) {
-                item(ratingMenu, Rating.stars(n), #selector(ViewerViewController.setRatingMenu(_:))).tag = n
+                let rating = item(ratingMenu, Rating.stars(n), #selector(setRatingMenu(_:)))
+                rating.target = self
+                rating.tag = n
             }
             ratingMenu.addItem(.separator())
-            item(ratingMenu, L10n.t("rating.none", "未评分"), #selector(ViewerViewController.setRatingMenu(_:))).tag = 0
+            item(ratingMenu, L10n.t("rating.none", "未评分"), #selector(setRatingMenu(_:))).target = self
             ratingItem.submenu = ratingMenu
             m.addItem(ratingItem)
+            item(m, L10n.t("menu.favorite", "Photos 收藏"), #selector(toggleFavoriteMenu(_:))).target = self
             let tagsItem = NSMenuItem(title: L10n.t("menu.tags", "颜色标签"), action: nil, keyEquivalent: "")
             tagsItem.submenu = ViewerViewController.buildTagMenu()
             m.addItem(tagsItem)
@@ -2398,6 +2411,12 @@ extension AppDelegate: NSMenuItemValidation {
             menuItem.title = L10n.t("menu.close", "关闭窗口")
             return NSApp.keyWindow != nil
         }
+        if menuItem.action == #selector(setRatingMenu(_:)) {
+            guard menuItem.target === self else { return false }
+            if let viewer = keyPhotosViewer { return viewer.validateMenuItem(menuItem) }
+            return (NSApp.keyWindow?.contentViewController as? ViewerViewController)?.validateMenuItem(menuItem) == true
+        }
+        if menuItem.action == #selector(toggleFavoriteMenu(_:)) { return keyPhotosViewer?.validateMenuItem(menuItem) == true }
         if menuItem.action == #selector(deleteFromPhotosLibrary(_:)) {
             return keyPhotosViewer?.canDeleteFromPhotosLibrary(menuItem) == true
         }

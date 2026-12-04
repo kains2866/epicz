@@ -172,7 +172,9 @@ enum LibraryPickFilterTag {
     static func rating(_ stars: Int) -> Int { 100 + min(max(stars, 1), 5) }
     static func color(_ index: Int) -> Int { 200 + index }
     static func ratingValue(_ tag: Int) -> Int? { (100..<106).contains(tag) ? tag - 100 : nil }
-    static func colorIndex(_ tag: Int) -> Int? { (200..<(200 + TagColor.allCases.count)).contains(tag) ? tag - 200 : nil }
+    static func colorIndex(_ tag: Int) -> Int? {
+        TagColor.allCases.first { color($0.index) == tag }?.index
+    }
 }
 
 /// A snapshot narrowed to the assets the active filter keeps. Positions stay

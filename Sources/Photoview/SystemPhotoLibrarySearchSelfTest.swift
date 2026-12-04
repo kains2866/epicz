@@ -111,8 +111,9 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(rect(viewer.canvas).maxY == rect(root).maxY, "the photo extends to the window top with visible tools")
         let icon = viewer.tools.info.convert(viewer.tools.info.bounds, to: root)
         let count = viewer.position.convert(viewer.position.bounds, to: root)
-        check(abs((root.bounds.maxY - icon.midY) - 23) < 0.1 && abs((count.midY - icon.midY) - 0.5) < 0.1,
-              "number and Info preserve their optical alignment (count \(count), Info \(icon))")
+        let filename = viewer.filenameHUD.convert(viewer.filenameHUD.bounds, to: root)
+        check(abs((root.bounds.maxY - icon.midY) - 23) < 0.1 && abs(count.midY - filename.midY) <= 0.5,
+              "the counter shares the filename centerline and Info keeps its toolbar position")
         viewer.toggleInfoPanel(nil)
         viewer.showLibraryPhotoSearch(nil)
 
@@ -155,6 +156,9 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(root.superview?.hitTest(NSPoint(x: statusFrame.midX, y: statusFrame.midY)) === viewer.canvas,
                   "\(context) delivers canvas gestures through the search status")
             let row = ([field, mode[0], status, button, exit] as [NSView]).map(rect)
+            let hudCenter = rect(viewer.tools.corner).midY
+            check(row.allSatisfy { abs($0.midY - hudCenter) <= 0.5 },
+                  "\(context) centers search controls vertically inside the shared HUD (row=\(row), center=\(hudCenter))")
             let ordered = zip(row, row.dropFirst()).allSatisfy { leading, trailing in
                 root.userInterfaceLayoutDirection == .rightToLeft ? trailing.maxX <= leading.minX : leading.maxX <= trailing.minX
             }
@@ -320,7 +324,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         var editorKeptFocus = true
         var buttonsKeptHits = true
         func sampleTransition() {
-            let end = Date(timeIntervalSinceNow: 0.28)
+            let end = Date(timeIntervalSinceNow: EpiczPhotoSearchBar.transitionDuration + 0.15)
             repeat {
                 root.layoutSubtreeIfNeeded()
                 let surface = rect(viewer.tools.corner)
@@ -349,6 +353,12 @@ enum SystemPhotoLibrarySearchSelfTest {
         sampleTransition()
         check(fieldFollowsEdge && editorKeptFocus && fieldInsets.allSatisfy { abs($0 - (fieldInsets.last ?? 0)) <= 1 },
               "the focused field follows the moving leading edge throughout opening (insets=\(fieldInsets), visible=\(fieldFollowsEdge), focus=\(editorKeptFocus))")
+        segmented.selectedSegment = 1
+        _ = segmented.sendAction(segmented.action, to: segmented.target)
+        let activeScope: NSView? = segmented.isHidden ? descendants(bar).first { $0 is NSPopUpButton && !$0.isHidden } : segmented
+        let transition = activeScope?.layer?.animation(forKey: kCATransition)
+        check(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? transition == nil : transition?.duration == EpiczPhotoSearchBar.transitionDuration,
+              "switching search scope uses the toolbar transition and honors Reduce Motion")
         let expandedWidth = rect(viewer.tools.corner).width
         let openingWidths = widths
         widths.removeAll()
@@ -429,12 +439,9 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(false, "missing filmstrip")
             return
         }
-        do {
-            // First Vision invocation warms the recognition model, which can
-            // take tens of seconds cold; the search below reuses warm models.
-            let vision = try? await PhotoSearchVision.analyze(Self.dummyPixel!, mode: .text)
-            check(vision != nil, "local Vision recognition answers a synthetic rendition")
-        }
+        // These blank test renditions have no text. Return a successful recognition so the
+        // cache, refresh and cancellation checks are independent of installed Vision models.
+        viewer.recognizeSearchImage = { _, _ in .init(text: "") }
         func finishRenditions() {
             for request in source.requests where !source.settled.contains(request.token) {
                 source.settled.insert(request.token)
@@ -448,8 +455,11 @@ enum SystemPhotoLibrarySearchSelfTest {
               "opening the library triggers no search-sized or network scans")
         viewer.goLast(nil)
         finishRenditions()
+        root.layoutSubtreeIfNeeded()
+        check(!viewer.canvas.bounds.isEmpty, "the original photo has a laid-out viewport before setting zoom")
         viewer.zoomActual(nil)
         let canvasStateBefore = viewer.canvas.viewState
+        let canvasFrameBefore = viewer.canvas.frame
         let displayedBefore = viewer.displayedAsset?.id
         let selectedBefore = viewer.orderedSelectionIDs
 
@@ -549,7 +559,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(canvasStateAfter.fit == canvasStateBefore.fit && abs(canvasStateAfter.zoom - canvasStateBefore.zoom) < 1e-9
               && abs(canvasStateAfter.center.x - canvasStateBefore.center.x) < 1e-9
               && abs(canvasStateAfter.center.y - canvasStateBefore.center.y) < 1e-9,
-              "clearing the search preserves the canvas zoom and center")
+              "clearing the search preserves the canvas zoom and center (\(canvasStateBefore) in \(canvasFrameBefore), restored \(canvasStateAfter) in \(viewer.canvas.frame))")
 
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         await eventually { viewer.searchController.status == .finished(matches: 2) }
@@ -1266,6 +1276,9 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     var stops = 0
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
+    func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
+        operation == .content && !items.isEmpty && items.allSatisfy(isCurrent)
+    }
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {}
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)

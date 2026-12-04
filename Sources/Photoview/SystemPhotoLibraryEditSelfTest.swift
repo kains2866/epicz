@@ -84,6 +84,13 @@ enum SystemPhotoLibraryEditSelfTest {
         motion?.finish(.cloud)
         check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
               "navigation to the editable still cancels pending Live Photo playback")
+        source.readOnly[.content] = ["1"]
+        viewer.updateToolButtons()
+        viewer.beginEdit()
+        check(button("photoLibrary.browse.edit")?.isEnabled == false && editor.prepares.isEmpty,
+              "read-only stills cannot start a native edit from the toolbar or directly")
+        source.readOnly[.content] = []
+        viewer.updateToolButtons()
         check(editor.prepares.isEmpty && editor.saves.isEmpty, "browse has no editing side effects")
         func capture(_ name: String) {
             guard let captures else { return }
@@ -135,6 +142,11 @@ enum SystemPhotoLibraryEditSelfTest {
             return bar.subviews.flatMap(buttonOrder)
         }
         let folderButtons = buttonOrder(in: folderBar), photosButtons = buttonOrder(in: photosBar)
+        for control in folderButtons + photosButtons {
+            check(control.title.isEmpty && control.image != nil && control.imagePosition == .imageOnly &&
+                  control.toolTip?.isEmpty == false && control.accessibilityLabel()?.isEmpty == false,
+                  "icon-only browse button with tooltip and accessible name: \(control.identifier?.rawValue ?? "")")
+        }
         let commonActions: [Selector] = [#selector(folder.zoomIn(_:)), #selector(folder.zoomOut(_:)), #selector(folder.zoomFit(_:)),
             #selector(folder.zoomActual(_:)), #selector(folder.rotateCCW(_:)), #selector(folder.rotateCW(_:)), #selector(folder.straighten(_:)),
             #selector(folder.toggleSlideshow(_:)), #selector(folder.toggleFilmstrip(_:)), #selector(folder.exportAs(_:))]
@@ -613,6 +625,13 @@ enum SystemPhotoLibraryEditSelfTest {
                                            windowNumber: window.windowNumber, context: nil, characters: shortcut.chars,
                                            charactersIgnoringModifiers: shortcut.chars, isARepeat: false, keyCode: shortcut.keyCode)
         else { return failures + 1 }
+        if let editor = root.subviews.compactMap({ $0 as? SystemPhotoLibraryEditView }).first {
+            source.readOnly[.content] = [editor.item.id]
+            editor.saveEdit()
+            check(!editor.canSaveDraft && editor.canSubmitDraft && editing.saves.isEmpty,
+                  "losing content permission blocks native save while keeping draft-copy export")
+        } else { check(false, "missing current editor") }
+        source.readOnly[.content] = []
         draft.keyDown(with: event)
         check(editing.saves.count == 1 && editing.saves.last?.image === repaired,
               "configured Save sends the complete crop and straighten to the prepared edit")

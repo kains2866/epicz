@@ -24,6 +24,12 @@ final class ViewerFilenameHUD: NSVisualEffectView {
     static let padding: CGFloat = 8
     private lazy var labelWidth = label.widthAnchor.constraint(equalTo: widthAnchor, constant: -2 * Self.padding)
 
+    func textWidth(for text: String) -> CGFloat {
+        guard let cell = label.cell?.copy() as? NSCell else { return label.intrinsicContentSize.width }
+        cell.stringValue = text
+        return cell.cellSize.width
+    }
+
     func setDisplayedName(_ name: String?) {
         label.stringValue = name ?? ""
         isHidden = label.stringValue.isEmpty
@@ -154,7 +160,7 @@ final class ViewerCornerBar: NSVisualEffectView {
         targetWidth = nextWidth
         if animated, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.18
+                context.duration = EpiczPhotoSearchBar.transitionDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 slotWidth.animator().constant = nextWidth
             }
