@@ -170,10 +170,14 @@ extension ViewerViewController {
             var redFrac: Double { total > 0 ? Double(red) / Double(total) : 0 }
             var greenFrac: Double { total > 0 ? Double(green) / Double(total) : 0 } }
         struct Analysis { var inside = Counts(), letterbox = Counts(), outside = Counts(), region = Counts(); var greenBox = CGRect.null; var photo = CGRect.zero }
-        func analyze(_ path: String, region: CGRect? = nil, retry: Int = 3) -> Analysis? {
-            view.layoutSubtreeIfNeeded()
+        func analyze(_ path: String, region: CGRect? = nil, retry: Int = 3, layout: Bool = true) -> Analysis? {
+            if layout { view.layoutSubtreeIfNeeded() }
+            let url = URL(fileURLWithPath: path)
+            if fm.fileExists(atPath: path) {
+                do { try fm.removeItem(at: url) } catch { return nil }
+            }
             captureWindow(to: path, raw: true)
-            guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
             let W = img.width, H = img.height
             var buf = [UInt8](repeating: 0, count: W * H * 4)
@@ -188,7 +192,7 @@ extension ViewerViewController {
                 if white * 97 > W * H * 99 / 100 {
                     print("VIDEOTEST info blank capture (window backing swap), retry \(path)")
                     usleep(20_000)
-                    return analyze(path, region: region, retry: retry - 1)
+                    return analyze(path, region: region, retry: retry - 1, layout: layout)
                 }
             }
             let s = CGFloat(W) / w.frame.width
@@ -234,148 +238,179 @@ extension ViewerViewController {
         }
 
         var t = 0.0
-        var pausedPhoto = CGRect.zero
         func at(_ dt: Double, _ fn: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: fn) }
         func go(_ name: String) {
             if let i = folder.items.firstIndex(where: { $0.url.lastPathComponent == name }) { goTo(i) }
         }
-
-        // 一段视频：暂停截一张、播放 1.6 秒后截一张，查封面露没露出来
-        func ghostCase(_ name: String, tag: String, setup: (() -> Void)? = nil, after: (() -> Void)? = nil, expectAspect: CGFloat) {
-            at(0.3) { [self] in
-                video.clear()
-                go(name)
-            }
-            at(2.0) { [self] in
-                setup?()
-            }
-            at(1.2) { [self] in
-                guard let a = analyze(shotsDir.appendingPathComponent("\(tag)-paused.png").path) else { check(false, "\(tag) capture"); return }
-                print("VIDEOTEST info \(tag) paused: \(desc(a))")
-                check(video.isActive && !video.isPlaying, "\(tag): 打开后挂着暂停的播放器")
-                check(a.inside.redFrac > 0.95, "\(tag): 暂停时画面是红色第一帧（red=\(String(format: "%.3f", a.inside.redFrac))）")
-                let ph = imageView.imageFrame
-                check(abs(ph.width / ph.height - expectAspect) < 0.01, "\(tag): 照片框比例 \(String(format: "%.4f", ph.width / ph.height)) = 视频 \(String(format: "%.4f", expectAspect))")
-                pausedPhoto = a.photo.insetBy(dx: 3, dy: 3)
-                video.toggle()
-                // 按下播放到画面真动起来要多久
-                let pressed = CACurrentMediaTime()
-                func poll() {
-                    if video.debugTime > 0.02 {
-                        print(String(format: "VIDEOTEST info %@ startLatency=%.0fms", tag, (CACurrentMediaTime() - pressed) * 1000))
-                    } else if CACurrentMediaTime() - pressed > 3 {
-                        print("VIDEOTEST info \(tag) startLatency>3s status=\(video.debugPlayer?.timeControlStatus.rawValue ?? -1) reason=\(video.debugPlayer?.reasonForWaitingToPlay?.rawValue ?? "-")")
-                    } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { poll() }
-                    }
-                }
-                poll()
-            }
-            // 刚按播放的几帧：缩略图栏收起、照片框变大的那一下，原来照片框里要么还是封面、要么已经是视频画面，不能闪一下空底
-            for (k, dt) in [0.05, 0.1, 0.15].enumerated() {
-                at(dt) { [self] in
-                    // 缩略图栏收起时照片框会挪：只看前后两个照片框重叠的地方（截图可能还是上一帧的布局）
-                    let s = CGFloat(view.window.map { CGFloat(0) + $0.backingScaleFactor } ?? 2)
-                    let cur = imageView.convert(imageView.imageFrame, to: nil)
-                    let curPx = CGRect(x: cur.minX * s, y: (w.frame.height - cur.maxY) * s, width: cur.width * s, height: cur.height * s)
-                    let region = pausedPhoto.intersection(curPx.insetBy(dx: 3, dy: 3))
-                    guard let a = analyze(shotsDir.appendingPathComponent("\(tag)-start\(k).png").path, region: region) else { return }
-                    check(a.region.redFrac + a.region.greenFrac > 0.99,
-                          "\(tag): 开始播放 \(k) 没有闪空底（原照片框里 red=\(String(format: "%.3f", a.region.redFrac)) green=\(String(format: "%.3f", a.region.greenFrac))）")
-                }
-            }
-            at(1.6) { [self] in
-                after?()
-            }
-            // 截图分析会占住主线程，按下播放可能比排的时间晚：等真播到 1.4 秒（已经是绿色）再截
-            func playingCheck() {
-                if video.isPlaying, video.debugTime < 1.4 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, 1.45 - video.debugTime)) { playingCheck() }
-                    return
-                }
-                guard let a = analyze(shotsDir.appendingPathComponent("\(tag)-playing.png").path) else { check(false, "\(tag) capture"); return }
-                let pl = video.debugPlayer
-                print("VIDEOTEST info \(tag) playing t=\(String(format: "%.2f", video.debugTime)) rate=\(pl?.rate ?? -1) status=\(pl?.timeControlStatus.rawValue ?? -1) reason=\(pl?.reasonForWaitingToPlay?.rawValue ?? "-") item=\(pl?.currentItem?.status.rawValue ?? -1) err=\(pl?.currentItem?.error?.localizedDescription ?? "-"): \(desc(a))")
-                check(video.isPlaying && video.debugTime > 1.2, "\(tag): 在播放（t=\(String(format: "%.2f", video.debugTime))）")
-                check(a.inside.red == 0 && a.letterbox.red == 0,
-                      "\(tag): 播放到绿色后照片框里没有红色封面（inside \(a.inside.red) edge \(a.letterbox.red)）")
-                check(a.outside.red == 0, "\(tag): 照片框外（背景）也没有红色封面的颜色（\(a.outside.red) px）")
-                check(a.inside.greenFrac > 0.99, "\(tag): 视频画面铺满照片框（green=\(String(format: "%.3f", a.inside.greenFrac))）")
-                if let o = imageView.debugOverlayFrame {
-                    let ph = imageView.imageFrame
-                    check(abs(o.width - ph.width) < 0.5 && abs(o.height - ph.height) < 0.5 && abs(o.minX) < 0.5 && abs(o.minY) < 0.5,
-                          "\(tag): 视频图层 \(f(o)) 和照片框 \(f(CGRect(origin: .zero, size: ph.size))) 一样大")
+        func wait(_ seconds: Double) async {
+            guard seconds > 0 else { return }
+            try? await Task.sleep(for: .seconds(seconds))
+        }
+        func frameMatches(_ actual: CGRect?, _ expected: CGRect) -> Bool {
+            guard let actual else { return false }
+            let tolerance = 1 / max(w.backingScaleFactor, 1)
+            return abs(actual.minX - expected.minX) <= tolerance && abs(actual.minY - expected.minY) <= tolerance &&
+                abs(actual.maxX - expected.maxX) <= tolerance && abs(actual.maxY - expected.maxY) <= tolerance
+        }
+        let greenFrameTime = 1.4
+        func awaitVideoPresentation(_ player: AVPlayer, layer: AVPlayerLayer, tag: String, deadline: CFTimeInterval) async -> Bool {
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            CATransaction.flush()
+            var settledViewport: CGRect?
+            while CACurrentMediaTime() < deadline, video.debugPlayer === player, imageView.debugOverlayLayer === layer {
+                // The model geometry and media clock can advance before Core Animation presents them.
+                let frame = imageView.imageFrame
+                let overlay = CGRect(origin: .zero, size: frame.size)
+                if player.timeControlStatus == .playing, video.debugTime >= greenFrameTime, layer.isReadyForDisplay,
+                   frameMatches(imageView.debugPresentedImageFrame, frame),
+                   frameMatches(layer.presentation()?.frame, overlay), frameMatches(layer.videoRect, overlay) {
+                    if frameMatches(settledViewport, frame) { return true }
+                    settledViewport = frame
                 } else {
-                    check(false, "\(tag): 视频图层在")
+                    settledViewport = nil
                 }
-                video.pause()
+                await wait(1.0 / 30)
             }
-            at(0.6) { playingCheck() }
-            at(1.5) {}
+            check(false, "\(tag): presented video did not settle (t=\(video.debugTime), ready=\(layer.isReadyForDisplay), " +
+                  "expected=\(imageView.imageFrame), presented=\(String(describing: imageView.debugPresentedImageFrame)), " +
+                  "videoRect=\(layer.videoRect), overlay=\(String(describing: layer.presentation()?.frame)))")
+            return false
         }
 
-        func ghostTests(then next: @escaping () -> Void) {
-            open(url: ghostDir)
-            at(1.5) { [self] in
-                let names = folder.items.map(\.url.lastPathComponent)
-                check(names.count == 3, "视频文件夹列出 3 段视频（\(names.joined(separator: ","))）")
-                exifPanel.isHidden = true
-                updateInfoDock()
+        // Run one clip at a time so a delayed readiness check cannot inspect the next clip.
+        func ghostCase(_ name: String, tag: String, setup: (() -> Void)? = nil, after: (() -> Void)? = nil,
+                       expectAspect: CGFloat) async {
+            await wait(0.3)
+            video.clear()
+            go(name)
+            await wait(2)
+            setup?()
+            await wait(1.2)
+            guard let a = analyze(shotsDir.appendingPathComponent("\(tag)-paused.png").path) else { check(false, "\(tag) capture"); return }
+            print("VIDEOTEST info \(tag) paused: \(desc(a))")
+            check(video.isActive && !video.isPlaying, "\(tag): 打开后挂着暂停的播放器")
+            check(a.inside.redFrac > 0.95, "\(tag): 暂停时画面是红色第一帧（red=\(String(format: "%.3f", a.inside.redFrac))）")
+            let ph = imageView.imageFrame
+            check(abs(ph.width / ph.height - expectAspect) < 0.01, "\(tag): 照片框比例 \(String(format: "%.4f", ph.width / ph.height)) = 视频 \(String(format: "%.4f", expectAspect))")
+            guard let player = video.debugPlayer, let layer = imageView.debugOverlayLayer as? AVPlayerLayer,
+                  layer.player === player, video.url?.lastPathComponent == name else {
+                check(false, "\(tag): the expected clip has no attached player and layer")
+                return
             }
-            ghostCase("a-land-h264.mp4", tag: "land", expectAspect: 1920.0 / 1080)
-            ghostCase("b-portrait-hevc.mp4", tag: "portrait", expectAspect: 1080.0 / 1920)
-            ghostCase("c-4x3.mov", tag: "4x3", expectAspect: 1440.0 / 1080)
-            // 贴边的信息面板：照片区变窄
-            ghostCase("a-land-h264.mp4", tag: "land-docked", setup: { [self] in
+            let pausedPhoto = a.photo.insetBy(dx: 3, dy: 3)
+            let playStart = CACurrentMediaTime()
+            video.toggle()
+            defer { video.pause() }
+            func logStartLatency() {
+                guard video.debugPlayer === player, video.isPlaying else { return }
+                let elapsed = CACurrentMediaTime() - playStart
+                if video.debugTime > 0.02 {
+                    print(String(format: "VIDEOTEST info %@ startLatency=%.0fms", tag, elapsed * 1000))
+                } else if elapsed < 3 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { logStartLatency() }
+                }
+            }
+            logStartLatency()
+
+            // Keep sampling the transition on schedule. These captures intentionally allow either poster or video.
+            for (k, offset) in [0.05, 0.15, 0.30].enumerated() {
+                await wait(playStart + offset - CACurrentMediaTime())
+                let scale = w.backingScaleFactor
+                let cur = imageView.convert(imageView.imageFrame, to: nil)
+                let curPx = CGRect(x: cur.minX * scale, y: (w.frame.height - cur.maxY) * scale,
+                                   width: cur.width * scale, height: cur.height * scale)
+                let region = pausedPhoto.intersection(curPx.insetBy(dx: 3, dy: 3))
+                guard let a = analyze(shotsDir.appendingPathComponent("\(tag)-start\(k).png").path, region: region) else {
+                    check(false, "\(tag) start \(k) capture")
+                    continue
+                }
+                check(a.region.redFrac + a.region.greenFrac > 0.99,
+                      "\(tag): 开始播放 \(k) 没有闪空底（原照片框里 red=\(String(format: "%.3f", a.region.redFrac)) green=\(String(format: "%.3f", a.region.greenFrac))）")
+            }
+            await wait(playStart + 1.9 - CACurrentMediaTime())
+            let playbackDeadline = playStart + 3.15
+            while video.debugPlayer === player, CACurrentMediaTime() < playbackDeadline,
+                  player.timeControlStatus != .playing || video.debugTime <= 0.02 {
+                await wait(1.0 / 30)
+            }
+            guard video.debugPlayer === player, player.timeControlStatus == .playing, video.debugTime > 0.02 else {
+                check(false, "\(tag): the expected clip did not start playing")
+                return
+            }
+            let timeToGreen = max(0, greenFrameTime - video.debugTime)
+            after?()
+            await wait(playStart + 2.5 - CACurrentMediaTime())
+            let presentationDeadline = CACurrentMediaTime() + timeToGreen + 0.6
+            guard await awaitVideoPresentation(player, layer: layer, tag: tag, deadline: presentationDeadline) else { return }
+
+            // Score one usable screenshot. Only the existing all-white backing swap can retry capture.
+            guard let playing = analyze(shotsDir.appendingPathComponent("\(tag)-playing.png").path, layout: false) else { check(false, "\(tag) capture"); return }
+            print("VIDEOTEST info \(tag) playing t=\(String(format: "%.2f", video.debugTime)) rate=\(player.rate) status=\(player.timeControlStatus.rawValue) reason=\(player.reasonForWaitingToPlay?.rawValue ?? "-") item=\(player.currentItem?.status.rawValue ?? -1) err=\(player.currentItem?.error?.localizedDescription ?? "-"): \(desc(playing))")
+            print("VIDEOTEST info \(tag) display expected=\(imageView.imageFrame) presented=\(String(describing: imageView.debugPresentedImageFrame)) overlay=\(String(describing: layer.presentation()?.frame)) videoRect=\(layer.videoRect)")
+            check(video.isPlaying && video.debugTime > 1.2, "\(tag): 在播放（t=\(String(format: "%.2f", video.debugTime))）")
+            check(playing.inside.red == 0 && playing.letterbox.red == 0,
+                  "\(tag): 播放到绿色后照片框里没有红色封面（inside \(playing.inside.red) edge \(playing.letterbox.red)）")
+            check(playing.outside.red == 0, "\(tag): 照片框外（背景）也没有红色封面的颜色（\(playing.outside.red) px）")
+            check(playing.inside.greenFrac > 0.99, "\(tag): 视频画面铺满照片框（green=\(String(format: "%.3f", playing.inside.greenFrac))）")
+            if let o = imageView.debugOverlayFrame {
+                let ph = imageView.imageFrame
+                check(abs(o.width - ph.width) < 0.5 && abs(o.height - ph.height) < 0.5 && abs(o.minX) < 0.5 && abs(o.minY) < 0.5,
+                      "\(tag): 视频图层 \(f(o)) 和照片框 \(f(CGRect(origin: .zero, size: ph.size))) 一样大")
+            } else {
+                check(false, "\(tag): 视频图层在")
+            }
+        }
+
+        func ghostTests() async {
+            open(url: ghostDir)
+            await wait(1.5)
+            let names = folder.items.map(\.url.lastPathComponent)
+            check(names.count == 3, "视频文件夹列出 3 段视频（\(names.joined(separator: ","))）")
+            exifPanel.isHidden = true
+            updateInfoDock()
+            await ghostCase("a-land-h264.mp4", tag: "land", expectAspect: 1920.0 / 1080)
+            await ghostCase("b-portrait-hevc.mp4", tag: "portrait", expectAspect: 1080.0 / 1920)
+            await ghostCase("c-4x3.mov", tag: "4x3", expectAspect: 1440.0 / 1080)
+            // A docked inspector narrows the viewing area.
+            await ghostCase("a-land-h264.mp4", tag: "land-docked", setup: { [self] in
                 UserDefaults.standard.set(true, forKey: "infoPanelDocked")
                 if exifPanel.isHidden { toggleInfoPanel(nil) }
                 updateInfoDock()
             }, expectAspect: 1920.0 / 1080)
-            at(0.3) { [self] in
-                check(infoDocked, "信息面板贴边（docked=\(infoDocked)）")
-            }
-            ghostCase("b-portrait-hevc.mp4", tag: "portrait-docked", expectAspect: 1080.0 / 1920)
-            // 播放中放大两倍
-            ghostCase("a-land-h264.mp4", tag: "land-zoom", after: { [self] in
+            check(infoDocked, "信息面板贴边（docked=\(infoDocked)）")
+            await ghostCase("b-portrait-hevc.mp4", tag: "portrait-docked", expectAspect: 1080.0 / 1920)
+            await ghostCase("a-land-h264.mp4", tag: "land-zoom", after: { [self] in
                 imageView.zoom(toFitMultiple: 2)
             }, expectAspect: 1920.0 / 1080)
-            // 播放中关掉信息面板（照片区变宽）
-            ghostCase("c-4x3.mov", tag: "4x3-undock", after: { [self] in
+            await ghostCase("c-4x3.mov", tag: "4x3-undock", after: { [self] in
                 toggleInfoPanel(nil)
                 updateInfoDock()
             }, expectAspect: 1440.0 / 1080)
-            // 铺满：竖视频在横窗口里按长边铺满，上下超出窗口
-            ghostCase("b-portrait-hevc.mp4", tag: "portrait-fill", setup: { [self] in
+            await ghostCase("b-portrait-hevc.mp4", tag: "portrait-fill", setup: { [self] in
                 if !exifPanel.isHidden { toggleInfoPanel(nil); updateInfoDock() }
                 ZoomableImageView.fillMode = 2
                 imageView.fit()
             }, after: { [self] in
                 imageView.fit()
             }, expectAspect: 1080.0 / 1920)
-            ghostCase("a-land-h264.mp4", tag: "land-fill", expectAspect: 1920.0 / 1080)
-            at(0.3) { [self] in
-                ZoomableImageView.fillMode = 0
-                imageView.fit()
-                // 翻走再翻回来：封面还在（没被藏掉）
-                navigate(1)
-            }
-            at(1.5) { [self] in
-                go("a-land-h264.mp4")
-            }
-            at(2.0) { [self] in
-                guard let a = analyze(shotsDir.appendingPathComponent("back-paused.png").path) else { return }
-                check(a.inside.redFrac > 0.95, "翻走再翻回来，暂停画面还是第一帧（red=\(String(format: "%.3f", a.inside.redFrac))）")
-                video.clear()
-                video.show(folder.current?.url)
-            }
-            at(1.0) { [self] in
-                // 停掉（拆掉播放器）以后封面照样显示
-                video.clear()
-                guard let a = analyze(shotsDir.appendingPathComponent("cleared.png").path) else { return }
-                check(a.inside.redFrac > 0.95, "拆掉播放器后封面还在（red=\(String(format: "%.3f", a.inside.redFrac))）")
-                t = 0
-                next()
-            }
+            await ghostCase("a-land-h264.mp4", tag: "land-fill", expectAspect: 1920.0 / 1080)
+            await wait(0.3)
+            ZoomableImageView.fillMode = 0
+            imageView.fit()
+            // Navigate away and back to verify the poster survives.
+            navigate(1)
+            await wait(1.5)
+            go("a-land-h264.mp4")
+            await wait(2)
+            let back = analyze(shotsDir.appendingPathComponent("back-paused.png").path)
+            check(back?.inside.redFrac ?? 0 > 0.95, "翻走再翻回来，暂停画面还是第一帧（red=\(String(format: "%.3f", back?.inside.redFrac ?? 0))）")
+            video.clear()
+            video.show(folder.current?.url)
+            await wait(1)
+            video.clear()
+            let cleared = analyze(shotsDir.appendingPathComponent("cleared.png").path)
+            check(cleared?.inside.redFrac ?? 0 > 0.95, "拆掉播放器后封面照样显示（red=\(String(format: "%.3f", cleared?.inside.redFrac ?? 0))）")
         }
 
         // MARK: 附属文件
@@ -587,6 +622,7 @@ extension ViewerViewController {
         // MARK: 生成视频，然后按顺序跑
         DispatchQueue.global(qos: .userInitiated).async {
             func ensure(_ list: [(String, TestClip.Spec)], in dir: URL) {
+                let fm = FileManager.default
                 for (name, spec) in list {
                     let u = dir.appendingPathComponent(name)
                     if fm.fileExists(atPath: u.path), AVURLAsset(url: u).tracks(withMediaType: .video).first != nil { continue }
@@ -603,7 +639,8 @@ extension ViewerViewController {
                 if perfOnly {
                     perfTests { finish() }
                 } else {
-                    ghostTests {
+                    Task { @MainActor in
+                        await ghostTests()
                         companionTests {
                             if withPerf { perfTests { finish() } } else { finish() }
                         }

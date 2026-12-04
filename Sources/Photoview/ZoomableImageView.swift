@@ -1512,6 +1512,8 @@ final class ZoomableImageView: NSView {
 
     /// 测试用：视频画面图层在照片图层里的位置（没挂视频时 nil）
     var debugOverlayFrame: CGRect? { overlayLayer?.frame }
+    var debugOverlayLayer: CALayer? { overlayLayer }
+    var debugPresentedImageFrame: CGRect? { imageLayer.presentation()?.frame }
 
     /// 键盘事件先给上层看一眼（看视频时回车播放、⇧← ⇧→ 快退快进），处理了就不再往下走
     var onKeyIntercept: ((NSEvent) -> Bool)?
