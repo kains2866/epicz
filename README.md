@@ -6,17 +6,17 @@
 
 English · [简体中文](README.zh-CN.md)
 
-epicz is a native macOS photo viewer for browsing, culling, and exporting images in Finder folders. Open a photo or folder to start browsing, then use local search or compare edits before exporting.
+epicz is a native macOS photo viewer for browsing, culling, and exporting photos from Finder folders and your Mac’s System Photo Library.
 
-[Download epicz 1.0.70](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.70/epicz-1.0.70-universal-development.dmg) · [Release notes](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.70) · [Report an issue](https://github.com/kains2866/epicz/issues)
+[Download epicz 1.0.71](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.71/epicz-1.0.71-arm64-development.dmg) · [Release notes](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.71) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
 ## Install
 
-The universal DMG supports Apple silicon and Intel Macs running macOS 13 or later. Sign in with an account that has access to this private repository, open the DMG, and drag **epicz** into Applications.
+The DMG requires an Apple silicon Mac running macOS 13 or later. Sign in with an account that has access to this private repository, open the DMG, and drag **epicz** into Applications.
 
-Version 1.0.70 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
+Version 1.0.71 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
 
-To browse, drag a photo or folder onto the window or use **File → Open**. Settings can also make epicz your default viewer for common image formats. The current release browses files and folders on disk.
+To browse, drag a photo or folder onto the window or use **File → Open**. Settings can also make epicz your default viewer for common image formats. Choose **File → Open System Photo Library** to browse Photos albums.
 
 ## Photo workflows
 
