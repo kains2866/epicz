@@ -57,6 +57,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.contentViewController = viewer
+        window.setContentSize(NSSize(width: 1500, height: 600))
         defer { viewer.stop(); window.orderOut(nil) }
         let root = viewer.view
         if CommandLine.arguments.contains("-NSForceRightToLeftWritingDirection") {
@@ -111,7 +112,17 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(rect(viewer.canvas).maxY == rect(root).maxY, "the photo extends to the window top with visible tools")
         let icon = viewer.tools.info.convert(viewer.tools.info.bounds, to: root)
         let count = viewer.position.convert(viewer.position.bounds, to: root)
+        viewer.filenameHUD.setDisplayedName(String(repeating: "Long photo filename ", count: 6) + ".jpg")
+        root.layoutSubtreeIfNeeded()
         let filename = viewer.filenameHUD.convert(viewer.filenameHUD.bounds, to: root)
+        let metadata = [viewer.albums, viewer.positionHUD, viewer.filenameHUD] as [NSView]
+        func leadingAnchor(_ frame: NSRect) -> NSPoint {
+            let x = root.userInterfaceLayoutDirection == .rightToLeft ? rect(root).maxX - frame.maxX : frame.minX - rect(root).minX
+            return NSPoint(x: x, y: rect(root).maxY - frame.midY)
+        }
+        let restingMetadata = metadata.map { leadingAnchor(rect($0)) }
+        let restingMagnifier = trailingOffset(rect(viewer.tools.search))
+        let restingMagnifierY = rect(root).maxY - rect(viewer.tools.search).midY
         check(abs((root.bounds.maxY - icon.midY) - 23) < 0.1 && abs(count.midY - filename.midY) <= 0.5,
               "the counter shares the filename centerline and Info keeps its toolbar position")
         viewer.toggleInfoPanel(nil)
@@ -125,8 +136,10 @@ enum SystemPhotoLibrarySearchSelfTest {
               let segmented = descendants(bar).compactMap({ $0 as? NSSegmentedControl }).first
         else { check(false, "missing native search controls"); return }
         root.layoutSubtreeIfNeeded()
-        check(bar.isDescendant(of: viewer.tools.corner) && viewer.tools.search.isHiddenOrHasHiddenAncestor,
-              "the field replaces the search button inside the same HUD")
+        let wideToolbar = rect(viewer.tools.corner)
+        let wideSearch = rect(bar)
+        check(wideToolbar.insetBy(dx: -0.5, dy: -0.5).contains(wideSearch) && viewer.tools.search.isHiddenOrHasHiddenAncestor,
+              "at wide widths the field replaces the magnifier inside the toolbar backing (\(wideSearch) in \(wideToolbar))")
         check(restingFrames == trailingControls.map(rect), "opening search fixes all five trailing hit targets in place")
         func rect(_ view: NSView) -> NSRect {
             // AppKit includes shadow and focus-ring outsets in the frames of legacy bezels.
@@ -156,7 +169,7 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(root.superview?.hitTest(NSPoint(x: statusFrame.midX, y: statusFrame.midY)) === viewer.canvas,
                   "\(context) delivers canvas gestures through the search status")
             let row = ([field, mode[0], status, button, exit] as [NSView]).map(rect)
-            let hudCenter = rect(viewer.tools.corner).midY
+            let hudCenter = rect(bar).midY
             check(row.allSatisfy { abs($0.midY - hudCenter) <= 0.5 },
                   "\(context) centers search controls vertically inside the shared HUD (row=\(row), center=\(hudCenter))")
             let ordered = zip(row, row.dropFirst()).allSatisfy { leading, trailing in
@@ -187,9 +200,12 @@ enum SystemPhotoLibrarySearchSelfTest {
         } else {
             screenshotDirectory = nil
         }
+        let selection = NSRange(location: 3, length: 2)
+        editor.setSelectedRange(selection)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
-            for width in [1500, 1400, 1200, 1000, 800, 640, 1500] {
+            var placements: [Bool] = []
+            for width in [1500, 1400, 1200, 1000, 800, 640, 800, 1000, 1200, 1500] {
                 let previousKeyLoopUpdates = window.keyLoopUpdates
                 let hadModeMenu = segmented.isHidden
                 let context = "\(AppLanguage.identifier ?? "default") \(appearance.rawValue) at \(width)"
@@ -210,9 +226,22 @@ enum SystemPhotoLibrarySearchSelfTest {
                     check(window.keyLoopUpdates > previousKeyLoopUpdates,
                           "\(context) recalculates keyboard navigation after changing the search layout")
                 }
-                let metadata = [viewer.albums, viewer.filenameHUD, viewer.position] as [NSView]
-                check(isInline && metadata.allSatisfy { !rect(viewer.tools.corner).intersects(rect($0)) },
-                      "\(context) keeps the search inside the shared backing and clear of album, filename and count")
+                placements.append(isInline)
+                check(metadata.allSatisfy { !rect(viewer.tools.corner).intersects(rect($0)) && !rect(bar).intersects(rect($0)) },
+                      "\(context) keeps search clear of album, filename and count")
+                let currentMetadata = metadata.map { leadingAnchor(rect($0)) }
+                check(zip(currentMetadata, restingMetadata).allSatisfy { abs($0.x - $1.x) <= 1 && abs($0.y - $1.y) <= 1 },
+                      "\(context) preserves the leading anchors and row centerlines (\(currentMetadata), expected \(restingMetadata))")
+                if !isInline {
+                    let magnifier = viewer.tools.search
+                    let frame = rect(magnifier)
+                    let hit = root.superview?.hitTest(NSPoint(x: frame.midX, y: frame.midY))
+                    check(abs(rect(bar).midX - rect(root).midX) <= 1 && rect(bar).maxY < rect(viewer.tools.corner).minY,
+                          "\(context) centers the floating search below the header")
+                    check(!magnifier.isHiddenOrHasHiddenAncestor && magnifier.state == .on && hit === magnifier
+                          && rect(root).maxY - frame.midY == restingMagnifierY && trailingOffset(frame) == restingMagnifier,
+                          "\(context) keeps an active, clickable magnifier at its resting anchor")
+                }
                 let hitFrames = trailingControls.map(rect)
                 let edgeOffsets = hitFrames.map(trailingOffset)
                 check(edgeOffsets == restingOffsets,
@@ -235,6 +264,7 @@ enum SystemPhotoLibrarySearchSelfTest {
                               && modes.first(where: { $0.tag == 1 })?.state == .on,
                               "changing the native menu resubmits the query and updates the segment and checkmark")
                         bar.restoreQuery(query, mode: .text)
+                        editor.setSelectedRange(selection)
                     }
                 }
                 if let screenshotDirectory, width == 1400 && appearance == .darkAqua {
@@ -246,13 +276,17 @@ enum SystemPhotoLibrarySearchSelfTest {
                 let next = checkRow("photoSearch.nextBatch", context: context)
                 check(abs(stop.midX - next.midX) < 1 && abs(stop.midY - next.midY) < 1,
                       "\(context) uses the same location for Stop and Next Batch (stop=\(stop), next=\(next))")
-                check(field.currentEditor() === editor && editor.string == query && segmented.selectedSegment == 2,
-                      "\(context) preserves the active field editor, query and mode")
+                check(field.currentEditor() === editor && window.firstResponder === editor && editor.string == query
+                      && editor.selectedRange() == selection && segmented.selectedSegment == 2,
+                      "\(context) preserves the active field editor, selection, query and mode")
                 if let screenshotDirectory, width == 640 {
                     let theme = appearance == .aqua ? "light" : "dark"
                     captureToolbar(root, in: screenshotDirectory, name: "photos-search-minimum-\(theme)", check: check)
                 }
             }
+            check(placements.first == true && placements[5] == false && placements.last == true
+                  && zip(placements, placements.dropFirst()).filter { $0 != $1 }.count == 2,
+                  "\(appearance.rawValue) crosses the inline threshold once in each direction (\(placements))")
         }
         if let next = descendants(bar).compactMap({ $0 as? NSButton })
             .first(where: { $0.identifier?.rawValue == "photoSearch.nextBatch" }) {
@@ -309,9 +343,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(!viewer.searchIsMounted && bar.superview == nil && rect(viewer.canvas).maxY == rect(root).maxY,
               "closing search leaves the canvas at the window top")
         viewer.toggleInfoPanel(nil)
-        // Exercise AppKit's animated constraint in a visible native window, including collapse
-        // while the compact layout is holding the metadata clear of the controls.
-        window.setContentSize(NSSize(width: 640, height: 420))
+        // Sample the trailing-anchored reveal and collapse in a visible native window.
+        window.setContentSize(NSSize(width: 1500, height: 600))
         window.orderBack(nil)
         root.layoutSubtreeIfNeeded()
         let fixed = trailingControls.map(rect)
@@ -371,6 +404,27 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(intermediate != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                   "the live transition animates between bounded widths and honors Reduce Motion (\(samples))")
         }
+        window.setContentSize(NSSize(width: 640, height: 420))
+        root.layoutSubtreeIfNeeded()
+        let narrowMetadata = metadata.map(rect)
+        let narrowCanvas = rect(viewer.canvas)
+        viewer.showLibraryPhotoSearch(nil)
+        root.layoutSubtreeIfNeeded()
+        let clip = bar.superview?.superview
+        let opening = clip?.layer?.animation(forKey: "floatingSearch")
+        check(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? opening == nil : opening?.duration == EpiczPhotoSearchBar.transitionDuration,
+              "floating search enters with a 0.30-second motion unless Reduce Motion is enabled")
+        viewer.searchController.close()
+        root.layoutSubtreeIfNeeded()
+        let closing = clip?.superview?.subviews.contains { $0 !== clip && $0.layer?.animation(forKey: "floatingSearch") != nil } == true
+        check(closing != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && narrowMetadata == metadata.map(rect)
+              && narrowCanvas == rect(viewer.canvas), "floating search exits without moving the title or canvas and honors Reduce Motion")
+        check((viewer.overlaysBelowToolbar.constant > 0) == closing, "Photos overlays clear the floating search until it has exited")
+        let exitDeadline = Date(timeIntervalSinceNow: EpiczPhotoSearchBar.transitionDuration + 0.25)
+        while viewer.overlaysBelowToolbar.constant != 0 && Date() < exitDeadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.008))
+        }
+        check(viewer.overlaysBelowToolbar.constant == 0, "Photos overlays recover their resting position after collapse")
         window.orderOut(nil)
         viewer.toggleToolbar(nil)
         viewer.showLibraryPhotoSearch(nil)
@@ -378,6 +432,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(field.currentEditor() === window.firstResponder && !bar.isHiddenOrHasHiddenAncestor
               && trailingControls.allSatisfy(\.isHiddenOrHasHiddenAncestor),
               "the search command focuses its field with the browsing toolbar hidden")
+        check(nativeControls.allSatisfy { !rect(bar).intersects(rect($0)) },
+              "minimum-width search clears the window buttons when the browsing toolbar is hidden")
         viewer.searchController.close()
         viewer.toggleToolbar(nil)
         check(trailingControls.allSatisfy { !$0.isHiddenOrHasHiddenAncestor },
@@ -563,6 +619,14 @@ enum SystemPhotoLibrarySearchSelfTest {
 
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         await eventually { viewer.searchController.status == .finished(matches: 2) }
+        let searchBar = find(EpiczPhotoSearchBar.self, in: root)
+        let mountedParent = searchBar?.superview
+        for width in [640, 1500] {
+            window.setContentSize(NSSize(width: width, height: 600))
+            root.layoutSubtreeIfNeeded()
+            check(searchBar != nil && searchBar?.superview === mountedParent && viewer.searchController.status == .finished(matches: 2)
+                  && viewer.debugVisibleIDs == ["3", "5"], "resizing to \(width) preserves the mounted Photos search and its results")
+        }
         viewer.select(1)
         viewer.showLibraryPhotoSearch(nil)
         if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),

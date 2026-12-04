@@ -12,9 +12,14 @@ enum ViewerTitleLayout {
     }
 
     static let trailingInset: CGFloat = 10
+    static let filenameBudget: CGFloat = 260
+    static let toolbarTop: CGFloat = 6
+    static let toolbarHeight: CGFloat = 34
+    static let floatingSearchGap: CGFloat = 10
+    static let floatingSearchBottom = toolbarTop + toolbarHeight + floatingSearchGap + toolbarHeight
 
     static func cornerConstraints(for corner: NSView, in row: NSView) -> [NSLayoutConstraint] {
-        [corner.topAnchor.constraint(equalTo: row.topAnchor, constant: 6),
+        [corner.topAnchor.constraint(equalTo: row.topAnchor, constant: toolbarTop),
          corner.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -trailingInset)]
     }
 }
@@ -67,12 +72,24 @@ final class ViewerFilenameHUD: NSVisualEffectView {
 
 final class ViewerCornerBar: NSVisualEffectView {
     private let stack = NSStackView()
+    private static let searchButtonWidth: CGFloat = 32
     private let searchSlot = NSView()
     private let searchItem: NSView
+    private let searchClip = LibraryChromeOverlay()
+    private let floatingBacking = NSVisualEffectView()
     private weak var searchContent: NSView?
+    private weak var closingSearch: NSView?
     private var contentWidth: NSLayoutConstraint?
-    private lazy var slotWidth = searchSlot.widthAnchor.constraint(equalToConstant: 32)
-    private var targetWidth: CGFloat = 32
+    private var inlineConstraints: [NSLayoutConstraint] = []
+    private var floatingConstraints: [NSLayoutConstraint] = []
+    private var floatingWidth: NSLayoutConstraint?
+    private lazy var slotWidth = searchSlot.widthAnchor.constraint(equalToConstant: Self.searchButtonWidth)
+    private var targetWidth = searchButtonWidth
+    private var searchFloats = false
+    private var onFloatingSearchExit: (() -> Void)?
+    var isFloatingSearchVisible: Bool {
+        (searchFloats && !searchClip.isHidden) || closingSearch?.superview != nil
+    }
     let search: ToolbarButton
     let rating: ToolbarButton
     let sort: ToolbarButton
@@ -108,8 +125,8 @@ final class ViewerCornerBar: NSVisualEffectView {
         stack.spacing = 2
         stack.edgeInsets = NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        searchSlot.wantsLayer = true
-        searchSlot.layer?.masksToBounds = true
+        searchItem.wantsLayer = true
+        searchItem.layer?.cornerRadius = 7
         searchSlot.addSubview(searchItem)
         stack.addArrangedSubview(searchSlot)
         for item in [ratingItem, sortItem, infoItem, pinItem, shareItem] { stack.addArrangedSubview(item.0) }
@@ -128,37 +145,114 @@ final class ViewerCornerBar: NSVisualEffectView {
 
     /// Width outside the search slot, including padding and the optional film control.
     var fixedControlsWidth: CGFloat {
-        CGFloat(stack.arrangedSubviews.count - 1) * (32 + stack.spacing) + stack.edgeInsets.left + stack.edgeInsets.right
+        let controls = stack.arrangedSubviews.filter { $0 !== searchSlot && !$0.isHidden }.count
+        return CGFloat(controls) * (Self.searchButtonWidth + stack.spacing) + stack.edgeInsets.left + stack.edgeInsets.right
     }
 
     func showBrowsingControls(_ visible: Bool) {
         for control in stack.arrangedSubviews where control !== searchSlot { control.isHidden = !visible }
     }
 
-    /// The caller supplies the available width. Only the clipped slot changes size, so the
-    /// buttons at the trailing edge keep their frames throughout the reveal and collapse.
-    func setSearchContent(_ content: NSView?, width: CGFloat, animated: Bool) {
-        let nextWidth = content == nil ? 32 : max(32, width.rounded(.down))
-        guard searchContent !== content || nextWidth != targetWidth else { return }
-        if searchContent !== content {
+    /// Both positions share a clipping view in the same window. Changing constraints keeps
+    /// AppKit's field editor attached and leaves the trailing buttons anchored during animation.
+    func installSearchOverlay(in host: NSView, onFloatingSearchExit: @escaping () -> Void) {
+        self.onFloatingSearchExit = onFloatingSearchExit
+        searchClip.translatesAutoresizingMaskIntoConstraints = false
+        searchClip.wantsLayer = true
+        searchClip.layer?.masksToBounds = true
+        searchClip.isHidden = true
+        floatingBacking.translatesAutoresizingMaskIntoConstraints = false
+        floatingBacking.material = .hudWindow
+        floatingBacking.blendingMode = .withinWindow
+        floatingBacking.state = .active
+        floatingBacking.wantsLayer = true
+        floatingBacking.layer?.cornerRadius = 13
+        floatingBacking.layer?.masksToBounds = true
+        searchClip.addSubview(floatingBacking)
+        host.addSubview(searchClip)
+        let width = searchClip.widthAnchor.constraint(equalToConstant: 0)
+        floatingWidth = width
+        inlineConstraints = [
+            searchClip.leadingAnchor.constraint(equalTo: searchSlot.leadingAnchor),
+            searchClip.centerYAnchor.constraint(equalTo: searchSlot.centerYAnchor),
+            searchClip.widthAnchor.constraint(equalTo: searchSlot.widthAnchor),
+        ]
+        floatingConstraints = [
+            searchClip.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            searchClip.topAnchor.constraint(equalTo: bottomAnchor, constant: ViewerTitleLayout.floatingSearchGap),
+            width,
+        ]
+        NSLayoutConstraint.activate(inlineConstraints + [
+            searchClip.heightAnchor.constraint(equalToConstant: ViewerTitleLayout.toolbarHeight),
+            floatingBacking.leadingAnchor.constraint(equalTo: searchClip.leadingAnchor),
+            floatingBacking.trailingAnchor.constraint(equalTo: searchClip.trailingAnchor),
+            floatingBacking.topAnchor.constraint(equalTo: searchClip.topAnchor),
+            floatingBacking.bottomAnchor.constraint(equalTo: searchClip.bottomAnchor),
+        ])
+        floatingBacking.isHidden = true
+    }
+
+    func searchLayout(for bar: EpiczPhotoSearchBar, inlineSpace: CGFloat, windowWidth: CGFloat,
+                      matchCapacity: Int) -> (width: CGFloat, floating: Bool) {
+        let minimum = bar.libraryMinimumWidth(compactMode: true, matchCapacity: matchCapacity)
+        let floating = inlineSpace.rounded(.down) < minimum + (searchFloats ? 12 : 0)
+        let available = floating ? windowWidth - 2 * ViewerTitleLayout.trailingInset : inlineSpace
+        let preferred = floating ? 530 : max(520, bar.libraryMinimumWidth(compactMode: false, matchCapacity: matchCapacity))
+        return (max(Self.searchButtonWidth, min(preferred, available).rounded(.down)), floating)
+    }
+
+    func setSearchVisible(_ visible: Bool) {
+        searchClip.isHidden = !visible || searchContent == nil
+    }
+
+    func setSearchContent(_ content: NSView?, width: CGFloat = 0, floating: Bool = false, animated: Bool) {
+        let floating = content != nil && floating
+        let width = max(Self.searchButtonWidth, width)
+        let nextWidth = content == nil || floating ? Self.searchButtonWidth : width
+        let changedContent = searchContent !== content
+        let changedPlacement = searchFloats != floating
+        let allowsMotion = animated && window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if content == nil, searchFloats, allowsMotion, !searchClip.isHiddenOrHasHiddenAncestor {
+            animateFloatingSearchExit()
+        }
+        if changedContent {
+            if content != nil { closingSearch?.removeFromSuperview() }
             contentWidth?.isActive = false
             searchContent?.removeFromSuperview()
             searchContent = content
             contentWidth = nil
             if let content {
-                content.translatesAutoresizingMaskIntoConstraints = false
-                searchSlot.addSubview(content)
-                let width = content.widthAnchor.constraint(equalToConstant: nextWidth)
-                contentWidth = width
-                // Reveal the field and magnifier first while the row keeps its final layout width.
-                NSLayoutConstraint.activate([width, content.leadingAnchor.constraint(equalTo: searchSlot.leadingAnchor),
-                                             content.centerYAnchor.constraint(equalTo: searchSlot.centerYAnchor)])
+                searchClip.addSubview(content)
+                let constraint = content.widthAnchor.constraint(equalToConstant: width)
+                contentWidth = constraint
+                NSLayoutConstraint.activate([constraint,
+                    content.leadingAnchor.constraint(equalTo: searchClip.leadingAnchor),
+                    content.centerYAnchor.constraint(equalTo: searchClip.centerYAnchor),
+                ])
             }
-            searchItem.isHidden = content != nil
+            setSearchVisible(true)
         }
-        contentWidth?.constant = nextWidth
+        if changedPlacement {
+            NSLayoutConstraint.deactivate(searchFloats ? floatingConstraints : inlineConstraints)
+            NSLayoutConstraint.activate(floating ? floatingConstraints : inlineConstraints)
+            floatingBacking.isHidden = !floating
+            searchFloats = floating
+        }
+        if changedContent || changedPlacement {
+            searchItem.isHidden = content != nil && !floating
+            search.state = floating ? .on : .off
+            search.contentTintColor = floating ? .controlAccentColor : .labelColor
+            searchItem.layer?.backgroundColor = floating ? NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor : nil
+        }
+        if contentWidth?.constant != width { contentWidth?.constant = width }
+        if floating, floatingWidth?.constant != width { floatingWidth?.constant = width }
+        if changedPlacement { searchClip.layer?.removeAnimation(forKey: "floatingSearch") }
+        if changedContent, floating, allowsMotion {
+            animateFloatingSearch(on: searchClip, opening: true)
+        }
+        guard nextWidth != targetWidth else { return }
         targetWidth = nextWidth
-        if animated, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if allowsMotion, !changedPlacement {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = EpiczPhotoSearchBar.transitionDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -167,6 +261,50 @@ final class ViewerCornerBar: NSVisualEffectView {
         } else {
             slotWidth.constant = nextWidth
         }
+    }
+
+    private func animateFloatingSearchExit() {
+        // Keep the closing image noninteractive while the real field editor is removed.
+        guard let host = searchClip.superview, !searchClip.bounds.isEmpty,
+              let bitmap = searchClip.bitmapImageRepForCachingDisplay(in: searchClip.bounds) else { return }
+        searchClip.cacheDisplay(in: searchClip.bounds, to: bitmap)
+        let image = NSImage(size: searchClip.bounds.size)
+        image.addRepresentation(bitmap)
+        let snapshot = LibraryChromeOverlay(frame: searchClip.frame)
+        snapshot.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        let imageView = NSImageView(frame: snapshot.bounds)
+        imageView.image = image
+        snapshot.addSubview(imageView)
+        snapshot.wantsLayer = true
+        host.addSubview(snapshot, positioned: .above, relativeTo: searchClip)
+        closingSearch = snapshot
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        snapshot.layer?.opacity = 0
+        animateFloatingSearch(on: snapshot, opening: false)
+        CATransaction.commit()
+        let cleanup = Timer(timeInterval: EpiczPhotoSearchBar.transitionDuration, repeats: false) { [weak self, weak snapshot] _ in
+            guard let snapshot, snapshot.superview != nil else { return }
+            snapshot.removeFromSuperview()
+            self?.onFloatingSearchExit?()
+        }
+        RunLoop.main.add(cleanup, forMode: .common)
+    }
+
+    private func animateFloatingSearch(on view: NSView, opening: Bool) {
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = opening ? 0 : 1
+        opacity.toValue = opening ? 1 : 0
+        opacity.duration = EpiczPhotoSearchBar.transitionDuration
+        let slide = CABasicAnimation(keyPath: "transform.translation.y")
+        slide.fromValue = opening ? 8 : 0
+        slide.toValue = opening ? 0 : 8
+        slide.duration = EpiczPhotoSearchBar.transitionDuration
+        let motion = CAAnimationGroup()
+        motion.animations = [opacity, slide]
+        motion.duration = EpiczPhotoSearchBar.transitionDuration
+        motion.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        view.layer?.add(motion, forKey: "floatingSearch")
     }
 
     @objc private func refreshInfoTooltip() {

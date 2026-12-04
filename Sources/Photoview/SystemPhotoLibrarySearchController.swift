@@ -31,8 +31,6 @@ final class LibrarySearchController {
     private weak var corner: ViewerCornerBar?
     private var mountView: MountView?
     private var needsKeyLoopUpdate = false
-    var inlineMinimumWidth: CGFloat { bar.libraryMinimumWidth(compactMode: false) }
-    var compactMinimumWidth: CGFloat { bar.libraryMinimumWidth(compactMode: true) }
     private var scope = Scope.empty
     private var requestID: UUID?
     private var progress: (processed: Int, total: Int)?
@@ -76,7 +74,7 @@ final class LibrarySearchController {
         )
     }
 
-    func mount(in host: ViewerCornerBar, width: CGFloat, focus: Bool = true) {
+    func mount(in host: ViewerCornerBar, inlineSpace: CGFloat, windowWidth: CGFloat, focus: Bool = true) {
         if corner === host, isMounted {
             if focus { bar.focusSearchField() }
             return
@@ -97,8 +95,7 @@ final class LibrarySearchController {
         bar.translatesAutoresizingMaskIntoConstraints = false
         corner = host
         overlay.addSubview(bar)
-        _ = bar.fitLibraryToolbar(width: width)
-        host.setSearchContent(overlay, width: width, animated: true)
+        fit(inlineSpace: inlineSpace, windowWidth: windowWidth, animated: true)
         needsKeyLoopUpdate = true
 
         NSLayoutConstraint.activate([
@@ -112,10 +109,12 @@ final class LibrarySearchController {
         if shouldRestore { onClear() }
     }
 
-    func fit(width: CGFloat) {
-        guard let overlay = mountView else { return }
-        if bar.fitLibraryToolbar(width: width) { needsKeyLoopUpdate = true }
-        corner?.setSearchContent(overlay, width: width, animated: false)
+    func fit(inlineSpace: CGFloat, windowWidth: CGFloat, animated: Bool = false) {
+        guard let overlay = mountView, let corner else { return }
+        let matchCapacity = min(scope.assets?.count ?? 0, Self.indexLimit)
+        let layout = corner.searchLayout(for: bar, inlineSpace: inlineSpace, windowWidth: windowWidth, matchCapacity: matchCapacity)
+        if bar.fitLibraryToolbar(width: layout.width, floating: layout.floating, matchCapacity: matchCapacity) { needsKeyLoopUpdate = true }
+        corner.setSearchContent(overlay, width: layout.width, floating: layout.floating, animated: animated)
     }
 
     func updateKeyLoopIfNeeded(in window: NSWindow?) {
@@ -379,7 +378,7 @@ final class LibrarySearchController {
         mountView = nil
         overlay.onWindowChange = nil
         overlay.onWindowClose = nil
-        corner?.setSearchContent(nil, width: 32, animated: true)
+        corner?.setSearchContent(nil, animated: true)
         corner = nil
         needsKeyLoopUpdate = true
         bar.removeFromSuperview()

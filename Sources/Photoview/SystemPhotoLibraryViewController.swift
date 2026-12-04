@@ -71,8 +71,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let strip = FilmstripView()
     let titleBar = LibraryChromeOverlay()
     let titleMetadata = LibraryChromeOverlay()
-    lazy var titleHeight = titleBar.heightAnchor.constraint(equalToConstant: 43)
-    lazy var titleBarWidth = titleBar.widthAnchor.constraint(equalToConstant: 850)
+    static let titleBarHeight: CGFloat = 43
     let albums = NSPopUpButton()
     let filenameHUD = ViewerFilenameHUD()
     var filename: NSTextField { filenameHUD.label }
@@ -331,6 +330,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
+        tools.corner.installSearchOverlay(in: browser) { [weak self] in self?.updateSearchPlacement() }
         slideHint.install(in: browser)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
@@ -343,8 +343,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NSLayoutConstraint.activate([
             titleBar.topAnchor.constraint(equalTo: view.topAnchor),
             titleBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            titleBarWidth,
-            titleHeight,
+            titleBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            titleBar.heightAnchor.constraint(equalToConstant: Self.titleBarHeight),
             titleMetadata.topAnchor.constraint(equalTo: titleBar.topAnchor),
             titleMetadata.bottomAnchor.constraint(equalTo: titleBar.bottomAnchor),
             titleMetadata.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor),
@@ -1561,7 +1561,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
         stopSlideshow()
         let wasMounted = searchController.isMounted
-        searchController.mount(in: tools.corner, width: placeTitleBar(searching: true))
+        searchController.mount(in: tools.corner, inlineSpace: placeTitleBar(), windowWidth: view.bounds.width)
         if !wasMounted { updateSearchLayout() }
     }
 
@@ -1788,8 +1788,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillLayout() {
         super.viewWillLayout()
-        let width = placeTitleBar()
-        if searchIsMounted { searchController.fit(width: width) }
+        updateSearchPlacement()
     }
 
     override func viewDidLayout() {
