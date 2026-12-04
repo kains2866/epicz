@@ -62,6 +62,12 @@ enum SystemPhotoLibraryPairSelfTest {
         }
     }
 
+    private final class PairLibrary: FakeLibrary {
+        override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+            completion(item.id == "1" ? "unpaired-fixture.jpg" : "paired-fixture.jpg")
+        }
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var checks = 0, failures: Int32 = 0
         func check(_ value: Bool, _ message: String) {
@@ -89,7 +95,7 @@ enum SystemPhotoLibraryPairSelfTest {
         do { dng = try Data(contentsOf: fixture) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { dng = nil }
         catch { NSLog("LIBRARYPAIR cannot read DNG fixture: %@", error.localizedDescription); return 1 }
-        let assets = FakeAssets(count: 2, liveIDs: ["0"]), source = FakeLibrary()
+        let assets = FakeAssets(count: 2, liveIDs: ["0"]), source = PairLibrary()
         let access = Access(assets.item(at: 0), jpeg: jpeg as Data, dng: dng)
         source.pairAccess = access
         let suite = "epicz.library.media-test.\(UUID())"
@@ -155,6 +161,23 @@ enum SystemPhotoLibraryPairSelfTest {
         viewer.toggleAFPoint(nil)
         check(!viewer.validateMenuItem(focusCommand) && focusCommand.state == .off && details.focus.isEmpty,
               "the compressed alternate cannot use focus coordinates read for the saved rendition")
+        canvas.zoom(toFitMultiple: 2)
+        let compressedViewport = canvas.viewState
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "unpaired-fixture", mode: .text)
+        var settledAnalysis = Set<Int32>()
+        let foundIndependent = wait {
+            for request in source.requests where request.size.width == 1024 && settledAnalysis.insert(request.token).inserted {
+                request.finish(.cloud)
+            }
+            return viewer.debugVisibleIDs == ["1"]
+        }
+        check(foundIndependent, "search switches from the compressed alternate to an independent asset")
+        let readsBeforeRestore = access.lock.withLock { access.reads.count }
+        viewer.searchController.close()
+        check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 24 && canvas.viewState == compressedViewport } &&
+              access.lock.withLock { access.reads.dropFirst(readsBeforeRestore).last?.0 == .jpeg },
+              "clearing search restores the local compressed member and its viewport")
         access.lock.withLock { access.pause = false; access.cloud = false }
         toggle()
         if dng != nil {

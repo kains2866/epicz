@@ -82,15 +82,20 @@ final class LibraryPairPreview {
         lookup = nil
     }
 
-    func refresh(_ item: LibraryImageItem, changed: @escaping (_ leftPreview: Bool) -> Void) {
+    func refresh(_ item: LibraryImageItem, restoring savedMember: LibraryResourcePair.Member? = nil,
+                 changed: @escaping (_ leftPreview: Bool) -> Void) {
         cancelLookup()
         guard !item.isVideo, let access else { return }
         lookup = Task { [weak self] in
             let result = await LibraryResourcePair.discover(item, access: access)
-            guard let self, !Task.isCancelled, result != pair else { return }
+            guard let self, !Task.isCancelled, result != pair || savedMember != nil else { return }
             let leftPreview = member != nil
             pair = result
-            member = nil
+            if let savedMember, let result, savedMember == result.raw || savedMember == result.compressed {
+                member = savedMember
+            } else {
+                member = nil
+            }
             changed(leftPreview)
         }
     }

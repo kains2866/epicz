@@ -525,6 +525,7 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
                                 progress: progress, finish: { completion($0, version == .original ? CGSize(width: 6000, height: 8000) : nil) }))
         return token
     }
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) { completion(nil) }
     func cancel(_ request: Int32) { cancelled.insert(request) }
     func observe(_ changed: @escaping () -> Void) { self.changed = changed }
     func stop() { stops += 1; changed = nil }

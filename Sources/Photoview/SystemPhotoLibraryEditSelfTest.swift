@@ -16,7 +16,7 @@ enum SystemPhotoLibraryEditSelfTest {
             return { self.cancellations += 1 }
         }
 
-        func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void) {
+        func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
             saves.append((input, image, completion))
         }
     }

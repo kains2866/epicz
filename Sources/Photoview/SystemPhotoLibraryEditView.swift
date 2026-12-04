@@ -332,7 +332,7 @@ final class SystemPhotoLibraryEditView: NSView {
         let token = generation
         status.stringValue = L10n.t("msg.rotSaving", "保存中…")
         updateControls()
-        provider.save(input: input, image: output) { [weak self] result in
+        provider.save(input: input, image: output, albumID: albumID) { [weak self] result in
             guard let self, self.generation == token, self.isSaving, self.checkAccess() else { return }
             switch result {
             case .success:

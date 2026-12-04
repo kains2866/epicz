@@ -201,6 +201,17 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(viewer.debugVisibleIDs == ["1", "3", "7"] && viewer.orderedSelectionIDs == selection && viewer.displayedAsset?.id == "7",
               "clearing search restores the pick filter and its original multiselection")
         check(viewer.canvas.viewState == viewport, "clearing the pick-filtered search restores canvas zoom")
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                window.makeFirstResponder(viewer.canvas)
+                viewer.toggleCompare(nil)
+                check(viewer.comparison != nil, "the filtered multiselection starts a comparison")
+            }
+        } catch { check(false, "could not activate the filtered comparison fixture") }
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.debugVisibleIDs == ["3"] }
+        check(viewer.comparison == nil, "search drops a comparison whose participants are outside the results")
+
     }
 
     @MainActor

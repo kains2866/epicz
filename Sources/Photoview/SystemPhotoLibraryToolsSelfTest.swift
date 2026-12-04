@@ -101,7 +101,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             completion(.success(LibraryEditingInput(image: image)))
             return {}
         }
-        func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void) {
+        func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
             finishSave = completion
         }
     }
@@ -764,7 +764,9 @@ enum SystemPhotoLibraryToolsSelfTest {
         let afCommand = viewer.canvas.menu?.items.first { LibraryContextTarget.command(af, in: $0) }
         if let afCommand {
             viewer.toggleHistogram(nil)
-            viewer.performLibraryContextCommand(afCommand)
+            do {
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) { viewer.performLibraryContextCommand(afCommand) }
+            } catch { check(false, "could not activate the focus command fixture") }
             let obsolete = details.focus.last
             let token = details.focus.count - 1
             source.changed?()

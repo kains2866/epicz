@@ -253,15 +253,27 @@ enum SystemPhotoLibraryMembershipSelfTest {
     private static func expiredMembershipContext() throws {
         let fixture = Fixture()
         let gallery = fixture.open(album: "a")
+        let other = fixture.open(album: "a")
+        var retainedCommand: NSMenuItem?
+        let remove = #selector(SystemPhotoLibraryViewController.removePhotosFromAlbum(_:))
         try gallery.withKey {
             try gallery.find(FilmstripView.self).collectionView.onClick?(2, .command)
-            let remove = #selector(SystemPhotoLibraryViewController.removePhotosFromAlbum(_:))
             let canvas = try gallery.find(ZoomableImageView.self)
             guard let command = canvas.menu?.items.first(where: { $0.action == remove }) else {
                 throw Failure(description: "missing canvas membership command")
             }
+            retainedCommand = command
             try expect(gallery.viewer.validateMenuItem(command) && gallery.viewer.orderedSelectionIDs == ["1", "3"],
                        "the canvas menu captures both selected assets")
+        }
+        try other.withKey {
+            try other.find(FilmstripView.self).collectionView.onClick?(2, .command)
+            guard let retainedCommand else { throw Failure(description: "missing retained membership menu item") }
+            try expect(other.viewer.orderedSelectionIDs == ["1", "3"] && !other.viewer.validateMenuItem(retainedCommand),
+                       "a different key gallery cannot accept a retained membership command even at the same scope generation")
+        }
+        try gallery.withKey {
+            guard let command = retainedCommand else { throw Failure(description: "missing retained membership menu item") }
             fixture.store.update { $0.memberships["a"]?.remove("1") }
             gallery.source.changed?()
             try wait("album reload reconciles the removed member") { gallery.viewer.orderedSelectionIDs == ["3"] }

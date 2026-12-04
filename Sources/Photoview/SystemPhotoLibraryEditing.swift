@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 protocol LibraryEditingProviding {
     func prepare(item: LibraryImageItem, progress: @escaping (Double) -> Void,
                  completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void
-    func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void)
+    func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void)
 }
 
 struct LibraryEditingInput {
@@ -46,6 +46,7 @@ enum LibraryEditingError: LocalizedError {
 protocol LibraryEditingAccess: Sendable {
     var status: PHAuthorizationStatus { get }
     func fetch(_ id: String) -> PHAsset?
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool
     func hasPairedVideo(_ asset: PHAsset) -> Bool
     func makeOutput(for input: PHContentEditingInput) -> PHContentEditingOutput
     func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws
@@ -59,6 +60,10 @@ private struct SystemEditingAccess: LibraryEditingAccess {
         options.includeHiddenAssets = false
         options.predicate = NSPredicate(format: "mediaType == %d AND hidden == NO", PHAssetMediaType.image.rawValue)
         return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: options).firstObject
+    }
+
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
+        LibraryAssetFetch.contains(asset, inAlbum: id)
     }
 
     func hasPairedVideo(_ asset: PHAsset) -> Bool {
@@ -87,7 +92,7 @@ private struct SystemEditingAccess: LibraryEditingAccess {
 }
 
 private extension LibraryEditingAccess {
-    func editableAsset(_ item: LibraryImageItem) throws -> PHAsset {
+    func editableAsset(_ item: LibraryImageItem, albumID: String? = nil) throws -> PHAsset {
         let permission = status
         guard permission == .authorized || permission == .limited else { throw LibraryEditingError.permission }
         guard let asset = fetch(item.id), asset.localIdentifier == item.id, !asset.isHidden,
@@ -99,6 +104,7 @@ private extension LibraryEditingAccess {
         }
         guard asset.mediaType == .image, asset.playbackStyle == .image, asset.canPerform(.content)
         else { throw LibraryEditingError.notEditable }
+        if let albumID, !contains(asset, inAlbum: albumID) { throw LibraryEditingError.changed }
         return asset
     }
 }
@@ -252,15 +258,15 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
         }
     }
 
-    func save(input: LibraryEditingInput, image: CGImage, completion: @escaping (Result<Void, Error>) -> Void) {
+    func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
         guard let source = input.source else { completion(.failure(LibraryEditingError.invalidInput)); return }
         Self.activeSaves += 1
         Self.saves.async { [access] in
             let result = Result {
-                _ = try access.editableAsset(source.item)
+                _ = try access.editableAsset(source.item, albumID: albumID)
                 let output = access.makeOutput(for: source.input)
                 try EditRaster.write(image, to: output)
-                try access.commit(output) { try access.editableAsset(source.item) }
+                try access.commit(output) { try access.editableAsset(source.item, albumID: albumID) }
             }
             DispatchQueue.main.async {
                 Self.activeSaves -= 1

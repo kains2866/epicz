@@ -92,6 +92,11 @@ struct LibraryImageItem: Equatable {
 }
 
 enum LibraryAssetFetch {
+    static func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
+        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return false }
+        return PHAsset.fetchAssets(in: album, options: visible()).contains(asset)
+    }
+
     static func visible() -> PHFetchOptions {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false

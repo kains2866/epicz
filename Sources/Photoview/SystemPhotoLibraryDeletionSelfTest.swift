@@ -25,6 +25,7 @@ enum SystemPhotoLibraryDeletionSelfTest {
             }
         }
         testCommands(check)
+        testWindowOwnership(check)
         for appearance in [NSAppearance.Name.darkAqua, .aqua] { testAppKitSheets(appearance, check) }
         testTransactions(check)
         NSLog("LIBRARYDELETIONTEST summary %d checks, %d failures", checks, failures)
@@ -147,6 +148,32 @@ enum SystemPhotoLibraryDeletionSelfTest {
             check(deleter.requests.count == 3, "switching to a folder before confirmation cannot dispatch deletion")
             check(source.authorizations == 0, "deletion never initiates authorization")
         } catch { check(false, "cannot activate the synthetic deletion fixture: \(error)") }
+    }
+
+    private static func testWindowOwnership(_ check: Check) {
+        let source = FakeLibrary(), otherSource = FakeLibrary()
+        source.deletionProvider = Deleter()
+        otherSource.deletionProvider = Deleter()
+        let viewer = SystemPhotoLibraryViewController(source: source)
+        let other = SystemPhotoLibraryViewController(source: otherSource)
+        let window = NSWindow(contentViewController: viewer)
+        let otherWindow = NSWindow(contentViewController: other)
+        defer { viewer.stop(); other.stop(); window.orderOut(nil); otherWindow.orderOut(nil) }
+        let snapshot = FakeAssets(count: 1)
+        let action = #selector(viewer.deleteFromPhotosLibrary(_:))
+        var command: NSMenuItem?
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                source.loads.last?.finish([], snapshot)
+                command = viewer.canvas.menu?.items.first { $0.action == action }
+                check(command.map(viewer.canDeleteFromPhotosLibrary) == true, "the originating gallery validates its canvas deletion")
+            }
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(otherWindow) {
+                otherSource.loads.last?.finish([], snapshot)
+                check(!other.canDeleteFromPhotosLibrary(command), "a different key gallery cannot accept a retained canvas deletion for the same asset")
+                check(!viewer.canDeleteFromPhotosLibrary(command), "the originating background gallery cannot accept its retained deletion")
+            }
+        } catch { check(false, "cannot activate the two deletion windows: \(error)") }
     }
 
     private struct Snapshot: LibraryAssets {

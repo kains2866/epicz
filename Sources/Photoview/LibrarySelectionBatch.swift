@@ -2,6 +2,7 @@ import AppKit
 
 /// Capture the ordered positions and their immutable album snapshot without fetching thumbnails or files.
 struct LibraryBatchScope {
+    weak var viewer: SystemPhotoLibraryViewController?
     let assets: LibraryAssets
     let members: [Int: String]
     let generation: Int

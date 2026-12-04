@@ -635,8 +635,10 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let contextItem = canvas.menu?.items.first(where: {
             ($0.representedObject as? LibraryContextTarget)?.action == histogram
         }), let dispatch = contextItem.action else { throw Failure("missing canvas inspection menu") }
-        try expect(NSApp.sendAction(dispatch, to: contextItem.target, from: contextItem) && graph.isHidden,
-                   "context menu did not toggle the Photos histogram")
+        try withKeyWindow(window) {
+            try expect(NSApp.sendAction(dispatch, to: contextItem.target, from: contextItem) && graph.isHidden,
+                       "context menu did not toggle the Photos histogram")
+        }
         let previous = Shortcuts.combo(for: .histogram)
         defer { Shortcuts.set(previous, for: .histogram) }
         let binding = KeyCombo(keyCode: 32, chars: "u")

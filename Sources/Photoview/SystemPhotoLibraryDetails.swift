@@ -147,11 +147,7 @@ struct SystemDetailsAccess: LibraryDetailsAccess {
     }
 
     func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
-        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
-        else { return false }
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = false
-        return PHAsset.fetchAssets(in: album, options: options).contains(asset)
+        LibraryAssetFetch.contains(asset, inAlbum: id)
     }
 
     func originalFilename(for asset: PHAsset) -> String? {
