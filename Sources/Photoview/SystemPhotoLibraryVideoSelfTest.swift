@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import AVKit
+import Photos
 
 @MainActor
 enum SystemPhotoLibraryVideoSelfTest {
@@ -119,6 +120,28 @@ enum SystemPhotoLibraryVideoSelfTest {
         source.mainRequest?.finish(.image(poster, final: true))
         check(viewer.validateMenuItem(share) && viewer.validateMenuItem(originals) && viewer.validateMenuItem(zoom),
               "a still keeps its existing share, original export and zoom actions")
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                window.makeFirstResponder(canvas)
+                viewer.select(2, modifiers: .command)
+                viewer.select(1, modifiers: .command)
+                let export = NSMenuItem(title: "", action: #selector(viewer.exportAs(_:)), keyEquivalent: "")
+                let compare = NSMenuItem(title: "", action: #selector(viewer.toggleCompare(_:)), keyEquivalent: "")
+                let compareFour = NSMenuItem(title: "", action: #selector(viewer.toggleCompare4(_:)), keyEquivalent: "")
+                check(viewer.displayedAsset == live && viewer.orderedSelectionIDs == [still.id, live.id, clip.id],
+                      "the mixed selection keeps a still rendition on the canvas")
+                check(!viewer.validateMenuItem(export) && !viewer.validateMenuItem(share) && !viewer.validateMenuItem(compareFour),
+                      "a video anywhere in the selection blocks photo batch export, sharing and four-photo comparison")
+                check(!viewer.validateMenuItem(compare), "two-photo comparison rejects a selection with a video beyond its leading pair")
+                viewer.toggleCompare(nil)
+                check(viewer.comparison == nil, "direct comparison dispatch also rejects the mixed selection")
+                viewer.endComparison(resume: true)
+                viewer.select(0)
+            }
+        } catch { check(false, "could not activate the mixed-selection fixture") }
+        viewer.toggleInfoPanel(nil)
+        let stillInfo = details.info.count
+        let focusBeforeVideo = details.focus.count
         viewer.navigateForward(nil)
         check(viewer.validateMenuItem(liveCommand), "the Live Photo retains the motion command")
         check(button("menu.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
@@ -131,7 +154,9 @@ enum SystemPhotoLibraryVideoSelfTest {
               !viewer.validateMenuItem(originals) && !viewer.validateMenuItem(zoom) && button("menu.edit")?.isEnabled == false,
               "a video disables Live Photo controls and still-only edit, pair, share, original export and zoom")
         check(viewer.validateMenuItem(info), "a video supports basic information")
-        viewer.toggleInfoPanel(nil)
+        check(details.info.count == stillInfo + 2 && details.info.last?.item == clip && details.focus.count == focusBeforeVideo &&
+              source.requests.filter { $0.asset == clip.id }.allSatisfy { $0.size != PHImageManagerMaximumSize && !$0.network },
+              "navigating to a video with Info open reads metadata and a bounded poster without requesting still pixels")
         check(details.info.last?.item == clip, "opening video Info requests the displayed video revision")
         details.info.last?.finish(LibraryPhotoDetails(filename: "fixture.mp4", pixelSize: size, captureDate: nil, modificationDate: nil))
         check(find(InfoPanelView.self, in: root) != nil && shows(L10n.t("ui.videoInfoTitle", "视频信息")) &&

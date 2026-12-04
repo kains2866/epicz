@@ -43,7 +43,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var shareBusy = false
     private var cancelShare: (() -> Void)?
     private var deletionOperation: UUID? {
-        didSet { editButton.isEnabled = selected != nil && deletionOperation == nil && !stopped }
+        didSet { if isViewLoaded { updateToolButtons() } }
     }
     private weak var deletionSheet: NSWindow?
     var presentDeletionAlert: (NSAlert, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { alert, window, finish in
@@ -100,6 +100,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let viewState: ZoomableImageView.ViewState
     }
     private var searchRemembered: SearchRestore?
+    private var searchScopeGeneration: UInt = 0
     private var pendingViewState: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
 
     private var albumID: String?
@@ -125,7 +126,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var selected: LibraryImageItem?
     private var membershipAlbums: [LibraryAlbum] = []
     private var membershipSnapshotReady = false
-    private var membershipContext: LibraryMenuTarget?
     lazy var membershipCommands = LibraryMembershipCommands(provider: source.membershipProvider)
     private var selection = LibraryFilmstripSelection()
     private var scopeGeneration = 0
@@ -330,8 +330,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func beginEdit() {
-        guard canEditSavedStill, let selected = displayedAsset, hasAccess(), !membershipCommands.isBusy,
-              deletionOperation == nil else { return }
+        guard canEditSavedStill, let selected = displayedAsset, hasAccess() else { return }
         stopSlideshow()
         endComparison(resume: false)
         stopLivePhoto()
@@ -507,7 +506,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.focusCanvas()
             let target = LibraryMenuTarget(assets.item(at: index))
             self.filmstripMenuTarget = target
-            self.membershipContext = target
             return self.contextMenu(for: target.item, target: target)
         }
     }
@@ -999,7 +997,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if rememberSelection, selected != nil { pausedRenditions[preview.member] = status.awaitingAction }
         if rememberSelection, let original { selection = original.selection }
         pendingViewState = nil
-        searchController.setScope(nil, scopeID: albumID ?? "", generation: UInt(loadGeneration))
+        setSearchScope(nil)
         if !rememberSelection {
             pausedRenditions.removeAll()
             selection = LibraryFilmstripSelection()
@@ -1047,7 +1045,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         closeReview()
         scopeLoadPending = true
         loadGeneration += 1
-        searchController.setScope(nil, scopeID: albumID ?? "", generation: UInt(loadGeneration))
+        setSearchScope(nil)
         let generation = loadGeneration
         showNameSortProgress(sort.key == .name)
         source.load(albumID: albumID, sort: sort) { [weak self] available, snapshot in
@@ -1135,7 +1133,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.updateSlideshow()
         }
         // Search and review track the effective (pick-filtered) snapshot.
-        self.syncSearchScope()
+        self.setSearchScope(self.assets)
     }
 
     func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
@@ -1178,6 +1176,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         membershipCommands.invalidate()
         refreshCommandMenu()
         strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
+        updateToolButtons()
     }
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true, preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false) {
@@ -1198,7 +1197,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let paused = sameStill && preview.member == nil ? status.awaitingAction : restoredPause
         restoreSelection = nil
         selected = item
-        editButton.isEnabled = canEditSavedStill && deletionOperation == nil
         index = next
         if !sameVersion {
             if !restoredVersion { pausedRenditions.removeAll() }
@@ -1215,7 +1213,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 else { self.refreshCommandMenu() }
             }
         }
-        updateToolButtons()
         if !sameVersion {
             if !item.isVideo && !isPeeking && !slideshow.active && preferences.bool(forKey: Self.pagingZoomKey) {
                 if canvas.debugHasImage { pendingZoom = canvas.viewState }
@@ -1227,7 +1224,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         restoredPeekZoom = nil
         position.stringValue = preview.position(next, of: assets.count)
-        if selectionChanged { syncSelection() }
+        if selectionChanged { syncSelection() } else { updateToolButtons() }
         strip.scrollTo(index: next)
         // Reordering the same version must preserve its request and any pending user action.
         // A remembered selection keeps the local-only display across a
@@ -1379,8 +1376,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// its items are only enumerated when a search is actually submitted. A
     /// change of album, order or snapshot generation invalidates a running
     /// search.
-    private func syncSearchScope() {
-        searchController.setScope(assets, scopeID: albumID ?? "", generation: UInt(loadGeneration))
+    private func setSearchScope(_ snapshot: LibraryAssets?) {
+        searchScopeGeneration &+= 1
+        searchController.setScope(snapshot, scopeID: albumID ?? "", generation: searchScopeGeneration)
     }
 
     // MARK: - Review
@@ -1829,7 +1827,8 @@ extension SystemPhotoLibraryViewController {
     var canUseSavedStill: Bool { displayedAsset.map(canUseSavedPhoto) == true }
 
     private var canEditSavedStill: Bool {
-        canUseSavedStill && selected?.isLivePhoto == false && !isPeeking && view.window?.attachedSheet == nil
+        canUseSavedStill && selected?.isLivePhoto == false && !isPeeking && view.window?.attachedSheet == nil &&
+            !membershipCommands.isBusy && deletionOperation == nil
     }
 
     func canUseSavedPhoto(_ item: LibraryImageItem) -> Bool {
@@ -1850,7 +1849,8 @@ extension SystemPhotoLibraryViewController {
     private var canZoom: Bool { displayedAsset?.isVideo == false }
 
     private var membershipWindow: NSWindow? {
-        guard libraryToolsAvailable, membershipSnapshotReady, !membershipCommands.isBusy,
+        guard libraryToolsAvailable, membershipSnapshotReady, !scopeLoadPending, !validatingSelection,
+              deletionOperation == nil, !membershipCommands.isBusy,
               membershipCommands.provider != nil, source.canEditAlbumMembership, let window = view.window,
               window === NSApp.keyWindow, window.attachedSheet == nil else { return nil }
         return window
@@ -1862,9 +1862,7 @@ extension SystemPhotoLibraryViewController {
 
     private func canChangeMembership(_ action: Selector?, sender: Any?) -> Bool {
         guard membershipWindow != nil else { return false }
-        let origin = (sender as? NSMenuItem)?.representedObject
-        if let target = origin as? LibraryMenuTarget, target !== filmstripMenuTarget || target !== membershipContext { return false }
-        if let item = origin as? LibraryImageItem, item != displayedAsset { return false }
+        guard validCommandScope(sender) else { return false }
         switch action {
         case #selector(reverseAlbumMembership(_:)):
             guard let reversal = membershipCommands.reversal else { return false }
@@ -1906,15 +1904,15 @@ extension SystemPhotoLibraryViewController {
         membershipCommands.start(reversal.intent, reversing: reversal, in: window)
     }
 
-    func appendMembershipCommands(to menu: NSMenu, origin: Any) {
-        guard membershipCommands.provider != nil else { return }
+    func appendMembershipCommands(to menu: NSMenu, target: LibraryMenuTarget?) {
+        guard membershipCommands.provider != nil, let scope = batchScope(target: target) else { return }
         menu.addItem(.separator())
         for (title, action) in [(LibraryMembershipText.title(for: .add), #selector(addPhotosToAlbum(_:))),
                                 (LibraryMembershipText.title(for: .remove), #selector(removePhotosFromAlbum(_:))),
                                 (LibraryMembershipText.reverse, #selector(reverseAlbumMembership(_:)))] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
-            item.representedObject = origin
+            item.representedObject = scope
         }
     }
 
@@ -2292,11 +2290,13 @@ extension SystemPhotoLibraryViewController {
     private func canStartBatch(_ sender: Any?, names: Bool = false) -> Bool {
         guard displayedAsset != nil, batch == nil, !exportBusy, !shareBusy, !originals.isBusy,
               acceptsContext(sender), validCommandScope(sender) else { return false }
-        if names { return true }
-        guard canUseSavedStill else { return false }
+        return names || (canUseSavedStill && selectionCanUseSavedPhotos)
+    }
+
+    var selectionCanUseSavedPhotos: Bool {
         if let result = selectionContainsOnlyPhotos { return result }
         guard let assets else { return false }
-        let result = selection.members.keys.allSatisfy { !assets.item(at: $0).isVideo }
+        let result = selection.members.keys.allSatisfy { canUseSavedPhoto(assets.item(at: $0)) }
         selectionContainsOnlyPhotos = result
         return result
     }
@@ -2786,27 +2786,23 @@ extension SystemPhotoLibraryViewController {
         } else if let index = LibraryPickFilterTag.colorIndex(tag), let color = TagColor(rawValue: index) {
             filter = filter.color == color ? LibraryFilter() : LibraryFilter(color: color)
         } else { return }
-        refreshPickViews()
+        refreshPickViews(reapplyFilter: true)
     }
 
     /// Re-applies local state: the active filter is recomputed from the base
     /// snapshot without refetching the library.
-    private func refreshPickViews() {
-        guard !stopped, isViewLoaded else { return }
-        updateToolButtons()
-        if let base = baseAssets {
+    private func refreshPickViews(reapplyFilter: Bool = false) {
+        guard !stopped, isViewLoaded, !scopeLoadPending, !validatingSelection else { return }
+        if let base = baseAssets, reapplyFilter || filter.isActive {
+            searchController.reset()
             integrate(visible(from: base))
-        } else if filter.isActive {
-            show(.empty)
+        } else {
+            updateToolButtons()
         }
-        if let item = selected, editor == nil { canvas.menu = picksMenu(for: item) }
-        if showsInfo, let item = selected, editor == nil { fetchDetails(item) }
+        if showsInfo, let item = displayedAsset { fetchDetails(item) }
     }
 
-    private func picksDidChange() {
-        guard !stopped else { return }
-        if filter.isActive { refreshPickViews() } else { updateToolButtons() }
-    }
+    private func picksDidChange() { refreshPickViews() }
 
     /// Self-test visibility into the currently displayed (filtered) assets.
     var debugVisibleIDs: [String] {

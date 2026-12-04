@@ -78,11 +78,14 @@ enum SystemPhotoLibraryDeletionSelfTest {
                       "cancelling the app sheet preserves the current photo and permits another attempt")
 
                 strip.onClick?(2, .command)
+                let canvasDeletion = canvas.menu?.items.first { $0.action == action }
                 let filmstrip = strip.onContextMenu?(0)?.items.first { $0.action == action }
                 check(filmstrip?.title == command.title && filmstrip?.target === viewer && filmstrip?.keyEquivalent.isEmpty == true,
                       "the filmstrip exposes the dedicated command for its own viewer")
-                let current = canvas.menu?.items.first { $0.action == action }
-                viewer.deleteFromPhotosLibrary(current)
+                if let canvasDeletion {
+                    check(NSApp.sendAction(action, to: canvasDeletion.target, from: canvasDeletion),
+                          "the retained canvas command dispatches through AppKit after a filmstrip right-click")
+                } else { check(false, "the canvas exposes its own deletion action") }
                 let firstConfirmation = sheets.last?.finish
                 firstConfirmation?(.alertFirstButtonReturn)
                 check(deleter.requests.last?.items == [initial.item(at: 2)], "the canvas confirms only the current asset even with a group selected")

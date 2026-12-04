@@ -12,6 +12,7 @@ enum SystemPhotoLibraryMembershipSelfTest {
             ("add, precise reversal and cross-window refresh", addAndReverse),
             ("remove and restore membership without deleting assets", removeAndReverse),
             ("scope and menu isolation", menuIsolation),
+            ("membership context expires when its selection loses an asset", expiredMembershipContext),
             ("cancel, no change and failed transaction", cancelAndFailure),
             ("stale confirmation and revoked permission", rejectChanges),
             ("transaction-time validation and stale reversal", rejectRaces),
@@ -246,6 +247,29 @@ enum SystemPhotoLibraryMembershipSelfTest {
             try removeOnly.sheet().finish(.alertFirstButtonReturn)
             try wait("remove-only transaction") { fixture.store.writes == 1 && !removeOnly.viewer.membershipCommands.isBusy }
             try expect(!removeOnly.enabled(#selector(SystemPhotoLibraryViewController.reverseAlbumMembership(_:))), "no reversal if inverse is disallowed")
+        }
+    }
+
+    private static func expiredMembershipContext() throws {
+        let fixture = Fixture()
+        let gallery = fixture.open(album: "a")
+        try gallery.withKey {
+            try gallery.find(FilmstripView.self).collectionView.onClick?(2, .command)
+            let remove = #selector(SystemPhotoLibraryViewController.removePhotosFromAlbum(_:))
+            let canvas = try gallery.find(ZoomableImageView.self)
+            guard let command = canvas.menu?.items.first(where: { $0.action == remove }) else {
+                throw Failure(description: "missing canvas membership command")
+            }
+            try expect(gallery.viewer.validateMenuItem(command) && gallery.viewer.orderedSelectionIDs == ["1", "3"],
+                       "the canvas menu captures both selected assets")
+            fixture.store.update { $0.memberships["a"]?.remove("1") }
+            gallery.source.changed?()
+            try wait("album reload reconciles the removed member") { gallery.viewer.orderedSelectionIDs == ["3"] }
+            try expect(gallery.enabled(remove), "the surviving asset allows a newly issued command")
+            try expect(!gallery.viewer.validateMenuItem(command), "the old menu cannot retarget the surviving selection")
+            gallery.viewer.removePhotosFromAlbum(command)
+            try expect(!gallery.viewer.membershipCommands.isBusy && gallery.sheets.isEmpty && fixture.store.writes == 0,
+                       "dispatching the expired right-click command cannot open a confirmation or write")
         }
     }
 

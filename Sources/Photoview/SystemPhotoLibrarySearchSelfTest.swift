@@ -23,6 +23,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         await testFilter(check)
         await testCleanup(check)
         await testController(check)
+        await testPickFilteredSearch(check)
         await testReviewCommand(check)
         await testSearchBatches(check)
 
@@ -157,6 +158,49 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(viewer.orderedSelectionIDs == selectedBefore, "clearing search restores the original picked IDs")
         check(find(ZoomableImageView.self, in: root)?.viewState == canvasStateBefore,
               "clearing the search preserves the canvas zoom")
+    }
+
+    private static func testPickFilteredSearch(_ check: (Bool, String) -> Void) async {
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let source = SearchFakeLibrary()
+        source.analysisResult = .cloud // Match local filenames without invoking Vision.
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        viewer.picksStore = LibraryPicksStore(libraryIdentifier: suite, defaults: preferences)
+        viewer.picksStore.setPicked(true, ids: ["1", "3", "7"])
+        viewer.picksStore.setLocalRating(4, ids: ["1", "5", "7"])
+        let window = NSWindow(contentViewController: viewer)
+        defer { viewer.stop(); window.orderOut(nil) }
+        _ = viewer.view
+        await eventually { !source.loads.isEmpty }
+        source.loads.last?.finish([], SearchFakeAssets(count: 8))
+        let filter = NSMenuItem()
+        filter.tag = LibraryPickFilterTag.rating(4)
+        viewer.setPickFilter(filter)
+        filter.tag = LibraryPickFilterTag.picked
+        viewer.setPickFilter(filter)
+        viewer.select(0)
+        viewer.select(2, modifiers: .command)
+        source.requests.last { $0.asset == "7" && $0.size == PHImageManagerMaximumSize }?.finish(.image(dummyPixel!, final: true))
+        viewer.canvas.zoomIn()
+        let selection = viewer.orderedSelectionIDs
+        let viewport = viewer.canvas.viewState
+        check(viewer.debugVisibleIDs == ["1", "3", "7"] && selection == ["1", "7"] && !viewport.fit,
+              "the pick filter fixture starts with a zoomed canvas and a multiselection")
+
+        let analysisStart = source.requests.count
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.debugVisibleIDs == ["3"] }
+        let analyzed = source.requests.dropFirst(analysisStart).filter { $0.size.width == 1024 }
+        check(viewer.debugVisibleIDs == ["3"] && Set(analyzed.map(\.asset)) == ["1", "3", "7"],
+              "search indexes the active pick filter even when the previous filter had the same count")
+        viewer.searchController.reset()
+        source.requests.last { $0.asset == "7" && $0.size == PHImageManagerMaximumSize }?.finish(.image(dummyPixel!, final: true))
+        check(viewer.debugVisibleIDs == ["1", "3", "7"] && viewer.orderedSelectionIDs == selection && viewer.displayedAsset?.id == "7",
+              "clearing search restores the pick filter and its original multiselection")
+        check(viewer.canvas.viewState == viewport, "clearing the pick-filtered search restores canvas zoom")
     }
 
     @MainActor

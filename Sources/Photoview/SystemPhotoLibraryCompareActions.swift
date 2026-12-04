@@ -3,7 +3,8 @@ import AppKit
 extension SystemPhotoLibraryViewController {
     private func comparisonTarget(_ sender: Any?) -> LibraryImageItem? {
         guard !isPeeking, let window = view.window, window === NSApp.keyWindow,
-              window.attachedSheet == nil, !(window.firstResponder is NSText) else { return nil }
+              window.attachedSheet == nil, !(window.firstResponder is NSText),
+              comparison != nil || selectionCanUseSavedPhotos else { return nil }
         return savedPhotoTarget(sender)
     }
 
