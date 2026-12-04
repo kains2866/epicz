@@ -167,6 +167,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private func display(_ controller: NSViewController) {
+        window?.appearance = controller is SystemPhotoLibraryViewController ? nil : NSAppearance(named: .darkAqua)
         let frame = window?.frame
         contentViewController = controller
         if let frame { window?.setFrame(frame, display: true) }

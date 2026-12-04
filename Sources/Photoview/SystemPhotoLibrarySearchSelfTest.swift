@@ -52,7 +52,9 @@ enum SystemPhotoLibrarySearchSelfTest {
         let source = SearchFakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         let window = SearchToolbarTestWindow(contentRect: NSRect(x: 0, y: 0, width: 1500, height: 600),
-                                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
         let root = viewer.view
@@ -62,6 +64,25 @@ enum SystemPhotoLibrarySearchSelfTest {
         source.loads.last?.finish([], SearchFakeAssets(count: 8))
         source.requests.last { $0.size == PHImageManagerMaximumSize }?.finish(.image(dummyPixel!, final: true))
         viewer.zoomIn(nil)
+        root.layoutSubtreeIfNeeded()
+        let nativeControls = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
+        let titleControls = [viewer.albums, viewer.tools.sort, viewer.tools.pickFilter, viewer.tools.search,
+                             viewer.tools.info, viewer.tools.pin, viewer.tools.share]
+        for control in nativeControls + titleControls {
+            let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: nil)
+            let hit = root.superview?.hitTest(point)
+            check(hit === control || hit?.isDescendant(of: control) == true,
+                  "window frame delivers clicks to \(control.identifier?.rawValue ?? String(describing: control))")
+        }
+        if let zoom = nativeControls.last {
+            let lights = zoom.convert(zoom.bounds, to: nil)
+            let album = viewer.titleBar.convert(viewer.albums.alignmentRect(forFrame: viewer.albums.frame), to: nil)
+            let gap = root.userInterfaceLayoutDirection == .rightToLeft ? lights.minX - album.maxX : album.minX - lights.maxX
+            check(abs(gap - 12) <= 2 && abs(lights.midY - album.midY) <= 2,
+                  "the album is aligned beside the actual traffic lights in this writing direction (gap=\(gap), album=\(album), lights=\(lights))")
+            let dragPoint = NSPoint(x: root.bounds.midX, y: lights.midY)
+            check(root.superview?.hitTest(dragPoint) is LibraryTitleBar, "unused title bar space receives native window drags")
+        }
         viewer.showLibraryPhotoSearch(nil)
 
         func descendants(_ view: NSView) -> [NSView] {
@@ -71,7 +92,13 @@ enum SystemPhotoLibrarySearchSelfTest {
               let field = descendants(bar).compactMap({ $0 as? NSSearchField }).first,
               let segmented = descendants(bar).compactMap({ $0 as? NSSegmentedControl }).first
         else { check(false, "missing native search controls"); return }
-        func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+        func rect(_ view: NSView) -> NSRect {
+            // AppKit includes shadow and focus-ring outsets in the frames of legacy bezels.
+            if view is NSControl, let parent = view.superview {
+                return parent.convert(view.alignmentRect(forFrame: view.frame), to: nil)
+            }
+            return view.convert(view.bounds, to: nil)
+        }
         func checkRow(_ action: String, context: String) -> (button: NSRect, fieldAndStatusWidth: CGFloat) {
             let controls = descendants(bar).filter { !$0.isHiddenOrHasHiddenAncestor }
             let mode = controls.filter { $0 is NSSegmentedControl || $0 is NSPopUpButton }
@@ -132,7 +159,10 @@ enum SystemPhotoLibrarySearchSelfTest {
                           "\(context) recalculates keyboard navigation after changing the search layout")
                 }
                 if width == 1500 || width == 1400 {
-                    let neighbors = [rect(viewer.albums), rect(viewer.position)].sorted { $0.midX < $1.midX }
+                    let neighbors = [rect(viewer.filename), rect(viewer.position)].sorted { $0.midX < $1.midX }
+                    let fieldRect = rect(field)
+                    let hit = root.superview?.hitTest(NSPoint(x: fieldRect.midX, y: fieldRect.midY))
+                    check(hit === field || hit?.isDescendant(of: field) == true, "inline search receives clicks through the window chrome")
                     check(abs(rect(bar).midY - rect(viewer.albums).midY) < 2 && rect(bar).minX >= neighbors[0].maxX
                           && rect(bar).maxX <= neighbors[1].minX,
                           "\(context) uses the space between albums and the browsing tools (bar=\(rect(bar)), neighbors=\(neighbors), tools=\(rect(viewer.tools)), edit=\(rect(viewer.editButton)))")
@@ -217,6 +247,14 @@ enum SystemPhotoLibrarySearchSelfTest {
         root.layoutSubtreeIfNeeded()
         check(!viewer.searchIsMounted && bar.superview == nil && rect(viewer.canvas).maxY < rect(viewer.albums).minY,
               "closing search removes its controls and restores the original toolbar boundary")
+        if let screenshotDirectory, let frameView = window.contentView?.superview {
+            for (width, appearance) in [(960, NSAppearance.Name.darkAqua), (640, .aqua)] {
+                window.appearance = NSAppearance(named: appearance)
+                window.setContentSize(NSSize(width: width, height: 420))
+                frameView.layoutSubtreeIfNeeded()
+                captureToolbar(frameView, in: screenshotDirectory, name: "photos-title-\(width)", check: check)
+            }
+        }
     }
 
     private static func captureToolbar(_ view: NSView, in directory: URL, name: String,
@@ -577,10 +615,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         await eventually { source.loads.last != nil }
         source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 10_000))
-        guard let albumMenu = root.subviews.first?.subviews.compactMap({ $0 as? NSPopUpButton }).first else {
-            check(false, "review fixture has the album picker")
-            return
-        }
+        let albumMenu = viewer.albums
         albumMenu.selectItem(at: 1)
         _ = albumMenu.sendAction(albumMenu.action, to: albumMenu.target)
         source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 3, offset: 13))

@@ -86,10 +86,8 @@ enum LibrarySelectionBatchSelfTest {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 let album = LibraryAlbum(id: "trip", title: "Synthetic Trip")
                 source.loads.last?.finish([album], FakeAssets(count: 4))
-                guard let strip = viewer.view.subviews.flatMap(\.subviews).compactMap({ $0 as? FilmstripView }).first,
-                      let popup = viewer.view.subviews.flatMap(\.subviews).compactMap({ $0 as? NSPopUpButton }).first else {
-                    throw Failure(message: "Missing filmstrip or albums")
-                }
+                let strip = viewer.strip
+                let popup = viewer.albums
                 let exportAction = #selector(viewer.exportAs(_:))
                 let previousAlbumCommand = strip.collectionView.onContextMenu?(0)?.items.first {
                     LibraryContextTarget.command(exportAction, in: $0)

@@ -40,9 +40,34 @@ extension SystemPhotoLibraryViewController {
         focusCanvas()
     }
 
+    func placeTitleBar() {
+        // The hidden controls must not increase the minimum width of a portrait peek window.
+        titleBarWidth.constant = max(640, view.bounds.width)
+        if let window = view.window, window.styleMask.contains(.fullSizeContentView),
+           !window.styleMask.contains(.fullScreen), let zoom = window.standardWindowButton(.zoomButton),
+           zoom.superview != nil, !zoom.isHiddenOrHasHiddenAncestor {
+            let light = view.convert(zoom.bounds, from: zoom)
+            let inset = view.userInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - light.minX : light.maxX
+            albumLeading.constant = (inset + 12).rounded()
+            titleCenter.constant = (view.bounds.maxY - light.midY).rounded()
+        } else {
+            albumLeading.constant = 16
+            titleCenter.constant = 16
+        }
+        let available = max(0, titleMiddleWidth)
+        filenameWidth.constant = filename.isHidden ? 0 : min(available, filename.intrinsicContentSize.width,
+                                                             searchIsMounted ? 100 : 260)
+    }
+
+    /// Available space between the album and count after reserving the trailing icon cluster and gaps.
+    private var titleMiddleWidth: CGFloat {
+        let albumWidth = min(albums.intrinsicContentSize.width, 160)
+        let countWidth = max(searchPositionMinimumWidth, position.intrinsicContentSize.width)
+        return view.bounds.width - albumLeading.constant - albumWidth - countWidth - tools.fittingSize.width - 32
+    }
+
     func updateLayout() {
-        let hideToolbar = isPeeking || !toolbarVisible
-        for control in [albums, position, tools, editButton] as [NSView] { control.isHidden = hideToolbar }
+        titleBar.isHidden = isPeeking || !toolbarVisible
         updateSearchPlacement()
         strip.isHidden = isPeeking || !stripVisible
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
@@ -61,11 +86,8 @@ extension SystemPhotoLibraryViewController {
         } else if !showsToolbar {
             placement = .belowTitleBar
         } else {
-            // The two window margins and the four gaps between toolbar groups
-            // each reserve 8 points when search joins the main row.
             let positionWidth = max(searchPositionMinimumWidth, position.intrinsicContentSize.width)
-            let middleWidth = fullWidth - 32 - albums.intrinsicContentSize.width
-                - positionWidth - tools.fittingSize.width - editButton.intrinsicContentSize.width
+            let middleWidth = titleMiddleWidth - filenameWidth.constant - 8
             placement = middleWidth >= searchController.inlineMinimumWidth ? .inline : .belowToolbar
             if placement == .inline {
                 searchWidth = middleWidth
@@ -78,7 +100,7 @@ extension SystemPhotoLibraryViewController {
         if !usesToolbarBottom { toolbarBottom.isActive = false }
         if !usesCanvasTop { canvasTop.isActive = false }
         searchPositionWidth.isActive = placement == .inline
-        searchController.place(placement, width: searchWidth, albums: albums, position: position, canvas: canvas)
+        searchController.place(placement, width: searchWidth, filename: filename, titleBar: titleBar, position: position, canvas: canvas)
         if usesToolbarBottom { toolbarBottom.isActive = true }
         if usesCanvasTop { canvasTop.isActive = true }
     }

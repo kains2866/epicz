@@ -91,7 +91,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
                     !tools.slideshow.isHiddenOrHasHiddenAncestor
                         && tools.slideshow.accessibilityLabel() == L10n.t("menu.slideshow", "幻灯片放映")
                         && viewer.view.bounds.contains(tools.convert(tools.bounds, to: viewer.view))
-                        && albums.frame.maxX < tools.frame.minX,
+                        && albums.convert(albums.bounds, to: viewer.view).maxX < tools.convert(tools.bounds, to: viewer.view).minX,
                     "localized toolbar fits \(appearance.rawValue) at \(Int(size.width))")
             }
         }

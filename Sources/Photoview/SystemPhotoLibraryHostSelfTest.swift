@@ -860,7 +860,23 @@ enum SystemPhotoLibraryHostSelfTest {
         let source = HostLibrary()
         try enterLibrary(host, source)
         let library = host.contentViewController
+        guard let photos = library as? SystemPhotoLibraryViewController, let window = host.window,
+              let frameView = window.contentView?.superview else { throw Failure("missing library window chrome") }
+        source.loadCompletion?([], FakeAssets(count: 2))
+        try expect(window.appearance == nil, "the library title bar should inherit the application appearance")
+        window.setContentSize(NSSize(width: 640, height: 420))
+        photos.view.layoutSubtreeIfNeeded()
+        let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
+        try expect(lights.count == 3, "missing a native traffic light")
+        for control in lights + [photos.albums, photos.tools.sort, photos.tools.pickFilter, photos.tools.search,
+                                 photos.tools.info, photos.tools.pin, photos.tools.share] {
+            let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: nil)
+            let target = frameView.hitTest(point)
+            try expect(target === control || target?.isDescendant(of: control) == true,
+                       "the production window intercepted \(control.identifier?.rawValue ?? control.className)")
+        }
         host.open(file)
+        try expect(window.appearance?.name == .darkAqua, "returning to folder restores its viewing appearance")
         try wait("folder did not replace active library") { shows(host, file) }
         try checkStopped(source, retaining: library)
         try expect(host.contentViewController is ViewerViewController && shows(host, file),

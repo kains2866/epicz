@@ -66,7 +66,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var lutPreviewFailure: (itemID: String, reason: String)?
     let inspect = ViewerInspectState()
     let strip = FilmstripView()
+    let titleBar = LibraryTitleBar()
+    lazy var titleBarWidth = titleBar.widthAnchor.constraint(equalToConstant: 850)
     let albums = NSPopUpButton()
+    let filename = NSTextField(labelWithString: "")
+    lazy var albumLeading = albums.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 78)
+    lazy var titleCenter = albums.centerYAnchor.constraint(equalTo: titleBar.topAnchor, constant: 16)
+    lazy var filenameWidth = filename.widthAnchor.constraint(equalToConstant: 0)
+    private var filenameGeneration = 0
     let position = NSTextField(labelWithString: "")
     lazy var searchPositionWidth = position.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     var searchPositionMinimumWidth: CGFloat {
@@ -145,7 +152,31 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var pausedCanvas: (item: LibraryImageItem, status: Status)?
     private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
     private var resumeOnAppearance = false
-    private(set) var selected: LibraryImageItem?
+    private(set) var selected: LibraryImageItem? {
+        didSet { if selected != oldValue { refreshFilename() } }
+    }
+
+    @objc private func filenameSettingChanged(_ note: Notification) {
+        if note.userInfo?["what"] as? String == "fileName" { refreshFilename() }
+    }
+
+    private func refreshFilename() {
+        filenameGeneration += 1
+        let generation = filenameGeneration
+        filename.stringValue = ""
+        filename.toolTip = nil
+        filename.isHidden = true
+        view.needsLayout = true
+        guard let selected, !stopped, preferences.object(forKey: "showFileName") as? Bool ?? true else { return }
+        source.filename(for: selected) { [weak self] name in
+            guard let self, self.filenameGeneration == generation, !self.stopped, self.source.permission == .allowed,
+                  let name, !name.isEmpty else { return }
+            self.filename.stringValue = name
+            self.filename.toolTip = name
+            self.filename.isHidden = false
+            self.view.needsLayout = true
+        }
+    }
     private var membershipAlbums: [LibraryAlbum] = []
     private var membershipSnapshotReady = false
     lazy var membershipCommands = LibraryMembershipCommands(provider: source.membershipProvider)
@@ -215,7 +246,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         view.addSubview(browser)
         editButton.identifier = NSUserInterfaceItemIdentifier("menu.edit")
         editButton.title = L10n.t("menu.edit", "编辑")
-        editButton.bezelStyle = .rounded
+        editButton.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: editButton.title)
+        editButton.imagePosition = .imageOnly
+        editButton.isBordered = false
+        editButton.toolTip = editButton.title
+        editButton.setAccessibilityLabel(editButton.title)
+        editButton.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        tools.addArrangedSubview(editButton)
         editButton.target = self
         editButton.action = #selector(beginEdit)
         editButton.isEnabled = false
@@ -223,6 +260,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         albums.action = #selector(changeAlbum(_:))
         albums.setAccessibilityLabel(L10n.t("photoLibrary.albums", "相簿"))
         albums.cell?.lineBreakMode = .byTruncatingTail
+        albums.controlSize = .small
+        filename.identifier = NSUserInterfaceItemIdentifier("library.filename")
+        filename.font = .systemFont(ofSize: 12, weight: .medium)
+        filename.lineBreakMode = .byTruncatingMiddle
+        filename.cell?.truncatesLastVisibleLine = true
+        filename.isHidden = true
+        filename.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameSortProgress.identifier = NSUserInterfaceItemIdentifier("photoLibrary.nameSortProgress")
         nameSortProgress.style = .spinning
         nameSortProgress.controlSize = .small
@@ -248,24 +292,34 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         notice.addArrangedSubview(message)
         notice.addArrangedSubview(button)
         albums.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for child in [canvas, inspect.histogramView, strip, albums, position, tools, editButton, notice] as [NSView] {
+        for child in [albums, filename, position, tools] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            titleBar.addSubview(child)
+        }
+        for child in [canvas, inspect.histogramView, strip, titleBar, notice] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
-        toolbarBottom = canvas.topAnchor.constraint(equalTo: albums.bottomAnchor, constant: 6)
+        toolbarBottom = canvas.topAnchor.constraint(equalTo: titleBar.bottomAnchor)
         canvasTop = canvas.topAnchor.constraint(equalTo: view.topAnchor)
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
+        filenameWidth.priority = .defaultHigh + 1
         NSLayoutConstraint.activate([
-            albums.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            albums.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
-            albums.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
+            titleBar.topAnchor.constraint(equalTo: view.topAnchor),
+            titleBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            titleBarWidth,
+            titleBar.bottomAnchor.constraint(equalTo: tools.bottomAnchor, constant: 3),
+            albumLeading, titleCenter,
+            albums.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
+            filename.leadingAnchor.constraint(equalTo: albums.trailingAnchor, constant: 8),
+            filename.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
+            filename.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -8),
+            filenameWidth,
             position.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             position.trailingAnchor.constraint(equalTo: tools.leadingAnchor, constant: -8),
-            tools.trailingAnchor.constraint(equalTo: editButton.leadingAnchor, constant: -8),
+            tools.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -8),
             tools.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
-            editButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            editButton.centerYAnchor.constraint(equalTo: albums.centerYAnchor),
             toolbarBottom,
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -289,6 +343,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         super.viewDidLoad()
         guard !stopped else { return }
         configureInput()
+        NotificationCenter.default.addObserver(self, selector: #selector(filenameSettingChanged(_:)),
+                                               name: SettingsWindowController.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
@@ -1022,6 +1078,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         albums.menu = menu
         let selectedIndex = albumID.flatMap { id in available.firstIndex { $0.id == id } }
         albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
+        albums.toolTip = albums.titleOfSelectedItem
     }
 
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
@@ -1624,6 +1681,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillLayout() {
         super.viewWillLayout()
+        placeTitleBar()
         if searchIsMounted { updateSearchPlacement() }
     }
 
