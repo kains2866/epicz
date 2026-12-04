@@ -17,7 +17,7 @@ enum SystemPhotoLibrarySelfTest {
         root.layoutSubtreeIfNeeded()
         photos.view.layoutSubtreeIfNeeded()
         let folderHUDs = root.subviews.compactMap { $0 as? NSVisualEffectView }
-        let tools = [photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
+        let tools = [photos.tools.search, photos.tools.pickFilter, photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
         func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
         guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
             ($0 as? NSButton)?.action == #selector(folder.showSortMenu(_:))
@@ -47,28 +47,28 @@ enum SystemPhotoLibrarySelfTest {
             let folderEdge = rtl ? original.frame.minX : root.bounds.maxX - original.frame.maxX
             check(type(of: corner) == type(of: original) && edge == folderEdge && edge == 10
                   && frame.maxY == original.frame.maxY && root.bounds.maxY - frame.maxY == 6
-                  && frame.size == NSSize(width: 142, height: 34) && corner.layer?.cornerRadius == 10,
+                  && frame.size == NSSize(width: 210, height: 34) && corner.layer?.cornerRadius == 13,
                   "both viewers mount the same corner HUD at the folder position (Photos \(frame), folder \(original.frame), edge \(edge), folder edge \(folderEdge))")
             check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
                   "shared controls use the folder hit areas and inactive tint")
-            check([photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { !$0.isDescendant(of: corner) }
-                  && !descendants(corner).contains { $0 is NSProgressIndicator },
-                  "Photos-specific controls live outside the four-button HUD")
-        } else { check(false, "Photos mounts the folder's four-button HUD") }
-        if let hud = photos.titleBar.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
+            check(!photos.tools.slideshow.isDescendant(of: corner) && !descendants(corner).contains { $0 is NSProgressIndicator },
+                  "Photos slideshow and name-sort progress stay outside the shared six-button HUD")
+            let starMenu = photos.buildPickFilterMenu()
+            let commands = starMenu.items + starMenu.items.flatMap { $0.submenu?.items ?? [] }
+            check([#selector(photos.togglePickMenu(_:)), #selector(photos.setLibraryRatingMenu(_:)),
+                   #selector(photos.toggleFavoriteMenu(_:)), #selector(photos.setPickFilter(_:))].allSatisfy { action in
+                      commands.contains { $0.action == action && $0.target === photos }
+                  } && starMenu.autoenablesItems, "the star exposes selection-bound pick, rating, favorite and filter commands")
+        } else { check(false, "Photos mounts the shared six-button HUD") }
+        if let hud = photos.titleMetadata.subviews.first(where: { $0.identifier?.rawValue == "photoLibrary.positionHUD" }),
            let background = hud.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) {
-            for control in [photos.position, photos.tools.search, photos.tools.pickFilter] as [NSView] {
-                let frame = control.convert(control.bounds, to: hud)
-                check(hud.bounds.contains(frame), "\(type(of: control)) fits within its local backdrop (control \(frame), HUD \(hud.bounds))")
-            }
-            check(hud.bounds.width < photos.titleBar.bounds.width / 2 && photos.position.textColor == .white
-                  && [photos.tools.search, photos.tools.pickFilter, photos.tools.slideshow].allSatisfy { $0.contentTintColor == .white },
-                  "only the count and auxiliary symbols share the white-on-dark treatment")
-            // With white ink and black backing, a pure white photo is the worst case, even in linear light.
+            let count = photos.titleMetadata.convert(photos.position.alignmentRect(forFrame: photos.position.frame), to: hud)
+            check(hud.bounds.contains(count) && abs(hud.bounds.width - count.width - 8) <= 1 && photos.position.textColor == .white,
+                  "the position has its own compact backdrop beside the filename (count=\(count), hud=\(hud.bounds))")
             check(background.redComponent == 0 && background.greenComponent == 0 && background.blueComponent == 0
                   && 1.05 / (1 - background.alphaComponent + 0.05) >= 4.5,
-                  "the count and auxiliary controls retain at least 4.5:1 contrast across photo luminances")
-        } else { check(false, "missing local count and filter backdrop") }
+                  "the count retains at least 4.5:1 contrast across photo luminances")
+        } else { check(false, "missing local count backdrop") }
         for button in [photos.tools.info, photos.tools.pin] {
             let inactive = button.image?.tiffRepresentation
             button.performClick(nil)
@@ -161,6 +161,21 @@ enum SystemPhotoLibrarySelfTest {
         check(filename?.stringValue == name && filename?.toolTip == name && filename?.lineBreakMode == .byTruncatingMiddle,
               "the current filename has a full tooltip and truncates in the middle")
         checkTitleChrome(viewer, window: window, check: check)
+        source.supportsNativeRatings = true
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                let ratings = viewer.buildPickFilterMenu().items.compactMap(\.submenu).first { menu in
+                    menu.items.contains { $0.action == #selector(viewer.setLibraryRatingMenu(_:)) }
+                }
+                ratings?.update()
+                if let ratings, let index = ratings.items.firstIndex(where: { $0.tag == 4 && $0.isEnabled }) {
+                    ratings.performActionForItem(at: index)
+                    check(source.ratingWrites.last?.rating == 4 && source.ratingWrites.last?.ids == ["0"],
+                          "the star menu rates the selected asset through a provider supporting native writes")
+                } else { check(false, "the star enables native ratings in the current Photos window") }
+            }
+        } catch { check(false, "the star menu test could not focus the Photos fixture") }
+        source.supportsNativeRatings = false
         preferences.set(false, forKey: "showFileName")
         SettingsWindowController.notify("fileName")
         check(filename?.isHiddenOrHasHiddenAncestor == true, "changing Show Filename hides the title immediately")

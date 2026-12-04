@@ -22,8 +22,8 @@ final class SystemPhotoLibraryToolsView: NSStackView {
     var info: ToolbarButton { corner.info }
     var pin: ToolbarButton { corner.pin }
     var share: ToolbarButton { corner.share }
-    let pickFilter = ToolbarButton(frame: .zero)
-    let search = ToolbarButton(frame: .zero)
+    var pickFilter: ToolbarButton { corner.rating }
+    var search: ToolbarButton { corner.search }
     let slideshow = ToolbarButton(frame: .zero)
 
     init(target: SystemPhotoLibraryViewController) {
@@ -33,12 +33,9 @@ final class SystemPhotoLibraryToolsView: NSStackView {
         spacing = 6
         auxiliary.appearance = NSAppearance(named: .darkAqua)
         auxiliary.spacing = 2
-        addArrangedSubview(auxiliary)
         addArrangedSubview(corner)
-        configure(pickFilter, key: "menu.pickFilter", fallback: "筛选", symbol: "line.3.horizontal.decrease.circle",
-                  target: target, action: #selector(target.showPickFilterMenu(_:)))
-        configure(search, key: "photoSearch.field", fallback: "搜索照片", symbol: "magnifyingglass",
-                  target: target, action: #selector(target.showLibraryPhotoSearch(_:)))
+        pickFilter.action = #selector(target.showPickFilterMenu(_:))
+        search.action = #selector(target.showLibraryPhotoSearch(_:))
         configure(slideshow, key: "menu.slideshow", fallback: "幻灯片放映", symbol: "play.fill",
                   target: target, action: #selector(target.toggleSlideshow(_:)))
     }

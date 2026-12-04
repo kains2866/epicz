@@ -40,27 +40,36 @@ extension SystemPhotoLibraryViewController {
         focusCanvas()
     }
 
-    func placeTitleBar() {
-        // The hidden controls must not increase the minimum width of a portrait peek window.
-        titleBarWidth.constant = max(640, view.bounds.width)
-        let position = ViewerTitleLayout.leadingPosition(in: view)
-        albumLeading.constant = position.inset
-        titleCenter.constant = position.centerY
+    /// Measure the metadata independently of the animated search slot. Keep the traffic lights
+    /// clear even when a long album name or a narrow window needs a second metadata row.
+    @discardableResult
+    func placeTitleBar(searching: Bool? = nil) -> CGFloat {
+        let searching = searching ?? searchIsMounted
+        let width = max(640, view.bounds.width)
+        titleBarWidth.constant = width
+        let lights = ViewerTitleLayout.leadingPosition(in: view)
+        albumLeading.constant = lights.inset
         filenameLeading.constant = filenameHUD.isHidden ? 0 : 8
-        filenameWidth.constant = filenameHUD.isHidden ? 0 : min(max(0, titleMiddleWidth),
-            filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding, searchIsMounted ? 100 : 260)
-    }
-
-    /// Available space between the album and count after reserving the trailing icon cluster and gaps.
-    private var titleMiddleWidth: CGFloat {
         let albumWidth = min(albums.intrinsicContentSize.width, 160)
         let countWidth = max(searchPositionMinimumWidth, position.intrinsicContentSize.width)
-        return view.bounds.width - albumLeading.constant - albumWidth - countWidth - tools.fittingSize.width
-            - ViewerTitleLayout.trailingInset - filenameLeading.constant - 2 * 8
+        searchPositionWidth.constant = countWidth
+        let fixed = toolbarVisible ? tools.corner.fixedControlsWidth : 8
+        let available = width - ViewerTitleLayout.trailingInset - fixed - lights.inset - 8
+        let metadata = albumWidth + filenameLeading.constant + 8 + countWidth + 8 + tools.auxiliary.fittingSize.width
+        let nameWidth = filenameHUD.isHidden ? 0 : min(filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding, 260)
+        let budget = available - metadata
+        let wraps = searching && toolbarVisible && budget - min(nameWidth, 80) < searchController.compactMinimumWidth
+        filenameWidth.constant = wraps ? nameWidth : min(nameWidth, max(0, budget - (searching ? searchController.compactMinimumWidth : 32)))
+        titleCenter.constant = wraps ? 54 : lights.centerY
+        countCenter.constant = wraps ? 0 : 22.5 - lights.centerY
+        titleHeight.constant = wraps ? 70 : 43
+        return min(max(520, searchController.inlineMinimumWidth), wraps || !toolbarVisible ? available : budget - filenameWidth.constant)
     }
 
     func updateLayout() {
-        titleBar.isHidden = isPeeking || !toolbarVisible
+        titleBar.isHidden = isPeeking || (!toolbarVisible && !searchIsMounted)
+        titleMetadata.isHidden = !toolbarVisible
+        tools.corner.showBrowsingControls(toolbarVisible)
         updateSearchPlacement()
         strip.isHidden = isPeeking || !stripVisible
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
@@ -69,29 +78,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     func updateSearchPlacement() {
-        let showsToolbar = toolbarVisible && !isPeeking
-        let fullWidth = view.bounds.width - 16
-        var searchWidth = fullWidth
-        let placement: LibrarySearchController.Placement
-        if !searchController.isMounted || isPeeking {
-            placement = .hidden
-            searchWidth = max(fullWidth, 624)
-        } else if !showsToolbar {
-            placement = .belowTitleBar
-        } else {
-            let positionWidth = max(searchPositionMinimumWidth, position.intrinsicContentSize.width)
-            let middleWidth = titleMiddleWidth - filenameWidth.constant - 8
-            placement = middleWidth >= searchController.inlineMinimumWidth ? .inline : .belowToolbar
-            if placement == .inline {
-                searchWidth = middleWidth
-                searchPositionWidth.constant = positionWidth
-            }
-        }
-
-        overlaysBelowToolbar.isActive = showsToolbar
-        searchPositionWidth.isActive = placement == .inline
-        searchController.place(placement, width: searchWidth, filename: filenameHUD, titleBar: titleBar,
-                               position: position, overlayArea: overlayArea)
+        overlaysBelowToolbar.isActive = !titleBar.isHidden
+        if searchIsMounted { searchController.fit(width: placeTitleBar()) }
     }
 
     @objc func toggleLibraryPagingZoom(_ sender: Any?) {

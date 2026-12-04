@@ -61,19 +61,30 @@ final class ViewerFilenameHUD: NSVisualEffectView {
 
 final class ViewerCornerBar: NSVisualEffectView {
     private let stack = NSStackView()
+    private let searchSlot = NSView()
+    private let searchItem: NSView
+    private weak var searchContent: NSView?
+    private var contentWidth: NSLayoutConstraint?
+    private lazy var slotWidth = searchSlot.widthAnchor.constraint(equalToConstant: 32)
+    private var targetWidth: CGFloat = 32
+    let search: ToolbarButton
+    let rating: ToolbarButton
     let sort: ToolbarButton
     let info: ToolbarButton
     let pin: ToolbarButton
     let share: ToolbarButton
 
     init(target: AnyObject) {
-        func control(_ symbol: String, _ tip: String, _ key: String, _ action: Selector) -> (NSView, ToolbarButton) {
+        func control(_ symbol: String, _ tip: String, _ key: String, _ action: Selector?) -> (NSView, ToolbarButton) {
             let (container, button) = ToolbarButton.iconButton(target: target, symbol: symbol, tip: tip, action: action,
                                                                size: NSSize(width: 32, height: 28), cornerRadius: 7)
             button.identifier = NSUserInterfaceItemIdentifier(key)
             button.setAccessibilityLabel(tip)
             return (container, button)
         }
+        let findItem = control("magnifyingglass", L10n.t("photoSearch.field", "搜索照片"), "photoSearch.field", nil)
+        let ratingItem = control("star", L10n.t("menu.rating", "星级"), "menu.rating", nil)
+        (searchItem, search, rating) = (findItem.0, findItem.1, ratingItem.1)
         let sortItem = control("arrow.up.arrow.down", L10n.t("menu.sort", "排序方式"), "menu.sort", #selector(ViewerViewController.showSortMenu(_:)))
         let infoItem = control("info.circle", ShortcutAction.info.title, "menu.info", #selector(ViewerViewController.toggleInfoPanel(_:)))
         let pinItem = control("pin", L10n.t("tip.pin", "窗口置顶：浮在其他软件上面"), "menu.pin", #selector(ViewerViewController.togglePinned(_:)))
@@ -84,22 +95,72 @@ final class ViewerCornerBar: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .active
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 13
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .horizontal
         stack.spacing = 2
         stack.edgeInsets = NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for item in [sortItem, infoItem, pinItem, shareItem] { stack.addArrangedSubview(item.0) }
+        searchSlot.wantsLayer = true
+        searchSlot.layer?.masksToBounds = true
+        searchSlot.addSubview(searchItem)
+        stack.addArrangedSubview(searchSlot)
+        for item in [ratingItem, sortItem, infoItem, pinItem, shareItem] { stack.addArrangedSubview(item.0) }
         addSubview(stack)
         NSLayoutConstraint.activate([
+            slotWidth, searchSlot.heightAnchor.constraint(equalToConstant: 28),
+            searchItem.trailingAnchor.constraint(equalTo: searchSlot.trailingAnchor),
+            searchItem.centerYAnchor.constraint(equalTo: searchSlot.centerYAnchor),
             heightAnchor.constraint(equalTo: infoItem.0.heightAnchor, constant: stack.edgeInsets.top + stack.edgeInsets.bottom),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         refreshInfoTooltip()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshInfoTooltip), name: Shortcuts.didChange, object: nil)
+    }
+
+    /// Width outside the search slot, including padding and the optional film control.
+    var fixedControlsWidth: CGFloat {
+        CGFloat(stack.arrangedSubviews.count - 1) * (32 + stack.spacing) + stack.edgeInsets.left + stack.edgeInsets.right
+    }
+
+    func showBrowsingControls(_ visible: Bool) {
+        for control in stack.arrangedSubviews where control !== searchSlot { control.isHidden = !visible }
+    }
+
+    /// The caller supplies the available width. Only the clipped slot changes size, so the
+    /// buttons at the trailing edge keep their frames throughout the reveal and collapse.
+    func setSearchContent(_ content: NSView?, width: CGFloat, animated: Bool) {
+        let nextWidth = content == nil ? 32 : max(32, width.rounded(.down))
+        guard searchContent !== content || nextWidth != targetWidth else { return }
+        if searchContent !== content {
+            contentWidth?.isActive = false
+            searchContent?.removeFromSuperview()
+            searchContent = content
+            contentWidth = nil
+            if let content {
+                content.translatesAutoresizingMaskIntoConstraints = false
+                searchSlot.addSubview(content)
+                let width = content.widthAnchor.constraint(equalToConstant: nextWidth)
+                contentWidth = width
+                // Reveal the field and magnifier first while the row keeps its final layout width.
+                NSLayoutConstraint.activate([width, content.leadingAnchor.constraint(equalTo: searchSlot.leadingAnchor),
+                                             content.centerYAnchor.constraint(equalTo: searchSlot.centerYAnchor)])
+            }
+            searchItem.isHidden = content != nil
+        }
+        contentWidth?.constant = nextWidth
+        targetWidth = nextWidth
+        if animated, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                slotWidth.animator().constant = nextWidth
+            }
+        } else {
+            slotWidth.constant = nextWidth
+        }
     }
 
     @objc private func refreshInfoTooltip() {
@@ -112,7 +173,7 @@ final class ViewerCornerBar: NSVisualEffectView {
     func insertFilmControl(target: ViewerViewController, tip: String, action: Selector) -> ToolbarButton {
         let (container, button) = ToolbarButton.iconButton(target: target, symbol: "film", tip: tip, action: action,
                                                           size: NSSize(width: 32, height: 28), cornerRadius: 7)
-        stack.insertArrangedSubview(container, at: 1)
+        stack.insertArrangedSubview(container, at: 3)
         return button
     }
     #endif
@@ -130,7 +191,7 @@ final class ViewerCornerBar: NSVisualEffectView {
 
 extension ToolbarButton {
     /// Size the container with Auto Layout so AppKit's button constraints do not shrink the hit target.
-    static func iconButton(target: AnyObject, symbol: String, tip: String, action: Selector,
+    static func iconButton(target: AnyObject, symbol: String, tip: String, action: Selector?,
                            size: NSSize, cornerRadius: CGFloat, symbolSize: CGFloat = 15,
                            symbolWeight: NSFont.Weight = .medium, tint: NSColor = .labelColor) -> (NSView, ToolbarButton) {
         let container = NSView(frame: NSRect(origin: .zero, size: size))

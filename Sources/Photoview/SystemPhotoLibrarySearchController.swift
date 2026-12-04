@@ -28,13 +28,11 @@ final class LibrarySearchController {
     var onEscapeFromField: (() -> Void)?
     var onUnmount: (() -> Void)?
 
-    enum Placement: Equatable { case inline, belowToolbar, belowTitleBar, hidden }
-
+    private weak var corner: ViewerCornerBar?
     private var mountView: MountView?
-    private var placement: Placement?
-    private var placementConstraints: [NSLayoutConstraint] = []
     private var needsKeyLoopUpdate = false
     var inlineMinimumWidth: CGFloat { bar.libraryMinimumWidth(compactMode: false) }
+    var compactMinimumWidth: CGFloat { bar.libraryMinimumWidth(compactMode: true) }
     private var scope = Scope.empty
     private var requestID: UUID?
     private var progress: (processed: Int, total: Int)?
@@ -78,8 +76,8 @@ final class LibrarySearchController {
         )
     }
 
-    func mount(in host: NSView, focus: Bool = true) {
-        if mountView?.superview === host {
+    func mount(in host: ViewerCornerBar, width: CGFloat, focus: Bool = true) {
+        if corner === host, isMounted {
             if focus { bar.focusSearchField() }
             return
         }
@@ -97,8 +95,11 @@ final class LibrarySearchController {
         mountView = overlay
         overlay.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(overlay, positioned: .above, relativeTo: nil)
+        corner = host
         overlay.addSubview(bar)
+        _ = bar.fitLibraryToolbar(width: width)
+        host.setSearchContent(overlay, width: width, animated: true)
+        needsKeyLoopUpdate = true
 
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: overlay.topAnchor),
@@ -111,41 +112,10 @@ final class LibrarySearchController {
         if shouldRestore { onClear() }
     }
 
-    func place(_ placement: Placement, width: CGFloat, filename: NSView, titleBar: NSView, position: NSView, overlayArea: NSLayoutGuide) {
-        guard let overlay = mountView, let host = overlay.superview else { return }
+    func fit(width: CGFloat) {
+        guard let overlay = mountView else { return }
         if bar.fitLibraryToolbar(width: width) { needsKeyLoopUpdate = true }
-        guard self.placement != placement else { return }
-        needsKeyLoopUpdate = true
-        self.placement = placement
-        NSLayoutConstraint.deactivate(placementConstraints)
-        overlay.isHidden = placement == .hidden
-        switch placement {
-        case .inline:
-            placementConstraints = [
-                overlay.leadingAnchor.constraint(equalTo: filename.trailingAnchor, constant: 8),
-                overlay.trailingAnchor.constraint(equalTo: position.leadingAnchor, constant: -8),
-                overlay.centerYAnchor.constraint(equalTo: filename.centerYAnchor),
-            ]
-        case .belowToolbar, .belowTitleBar:
-            let top = placement == .belowToolbar ? titleBar.bottomAnchor : host.safeAreaLayoutGuide.topAnchor
-            placementConstraints = [
-                overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8),
-                overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),
-                overlay.topAnchor.constraint(equalTo: top, constant: 6),
-            ]
-        case .hidden:
-            // Preview has a smaller minimum window. Keep the hidden controls at a
-            // usable width while the canvas fills the preview independently.
-            placementConstraints = [
-                overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-                overlay.topAnchor.constraint(equalTo: host.topAnchor),
-                overlay.widthAnchor.constraint(equalToConstant: width),
-            ]
-        }
-        if placement != .hidden {
-            placementConstraints.append(overlayArea.topAnchor.constraint(greaterThanOrEqualTo: overlay.bottomAnchor))
-        }
-        NSLayoutConstraint.activate(placementConstraints)
+        corner?.setSearchContent(overlay, width: width, animated: false)
     }
 
     func updateKeyLoopIfNeeded(in window: NSWindow?) {
@@ -409,10 +379,9 @@ final class LibrarySearchController {
         mountView = nil
         overlay.onWindowChange = nil
         overlay.onWindowClose = nil
-        NSLayoutConstraint.deactivate(placementConstraints)
-        placementConstraints = []
+        corner?.setSearchContent(nil, width: 32, animated: true)
+        corner = nil
         needsKeyLoopUpdate = true
-        placement = nil
         bar.removeFromSuperview()
         overlay.removeFromSuperview()
         onUnmount?()
