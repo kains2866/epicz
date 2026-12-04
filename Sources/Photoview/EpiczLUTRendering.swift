@@ -200,10 +200,11 @@ enum EpiczLUTRendering {
         let turns = ((source.turns % 4) + 4) % 4
         let turnedWidth = turns % 2 == 0 ? oriented.extent.width : oriented.extent.height
         let crop = Straighten.scaledCrop(source.crop, turnedWidth: turnedWidth)
-        let quarterTurnOnly = turns != 0 && source.degrees == 0 && crop == nil
+        let usesBitmapQuarterTurn = turns != 0 && source.degrees == 0 && crop == nil
+            && !ImageLoader.usesCoreImageForQuarterTurn(original)
         let hasGeometry = turns != 0 || source.degrees != 0 || crop != nil
-        let deep = original.bitsPerComponent > 8 && !quarterTurnOnly
-        let colorSpace = hasGeometry && (base.model != .rgb || quarterTurnOnly) ? EpiczLUT.sRGB : raster.profile
+        let deep = original.bitsPerComponent > 8
+        let colorSpace = hasGeometry && (base.model != .rgb || usesBitmapQuarterTurn) ? EpiczLUT.sRGB : raster.profile
         let gradeFormat: CIFormat = !deep ? .RGBA8 :
             (original.bitmapInfo.contains(.floatComponents) || hasGeometry ? .RGBAf : .RGBA16)
         func prepare(_ image: CIImage) -> CIImage {
@@ -249,16 +250,14 @@ enum EpiczLUTRendering {
                 .clampedToExtent().cropped(to: originalImage.extent)
             var tileInput = prepare(region)
             if hasGeometry {
-                let preparedProfile = quarterTurnOnly && base.model == .rgb ? base : colorSpace
+                let preparedProfile = usesBitmapQuarterTurn && base.model == .rgb ? base : colorSpace
                 let geometryRect = gradeRect.offsetBy(dx: origin.x, dy: origin.y)
-                let preparedFormat: CIFormat = original.bitsPerComponent > 8 && preparedProfile != EpiczLUT.sRGB
-                    ? .RGBAh : (deep ? .RGBAh : .RGBA8)
                 guard var geometry = outputContext.createCGImage(tileInput, from: geometryRect,
-                                                                 format: preparedFormat,
+                                                                 format: deep ? .RGBAh : .RGBA8,
                                                                  colorSpace: preparedProfile) else {
                     throw EpiczLUTError.renderingFailed
                 }
-                if quarterTurnOnly && preparedProfile != colorSpace {
+                if usesBitmapQuarterTurn && preparedProfile != colorSpace {
                     guard let bitmap = CGContext(data: nil, width: geometry.width, height: geometry.height,
                                                  bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {

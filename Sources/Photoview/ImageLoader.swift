@@ -517,11 +517,15 @@ final class ImageLoader {
         renderedQuarterTurn(src, quarterTurns: quarterTurns) ?? src
     }
 
+    // Keep the source profile and precision for wide-gamut and deep-color edits.
+    static func usesCoreImageForQuarterTurn(_ image: CGImage) -> Bool {
+        image.bitsPerComponent > 8 || image.colorSpace?.isWideGamutRGB == true
+    }
+
     static func renderedQuarterTurn(_ src: CGImage, quarterTurns: Int) -> CGImage? {
         let k = ((quarterTurns % 4) + 4) % 4
         guard k != 0 else { return src }
-        // Keep the source profile and precision for wide-gamut and deep-color edits.
-        if src.bitsPerComponent > 8 || src.colorSpace?.isWideGamutRGB == true {
+        if usesCoreImageForQuarterTurn(src) {
             return Straighten.render(src, quarterTurns: k, degrees: 0)
         }
         let swap = (k == 1 || k == 3)

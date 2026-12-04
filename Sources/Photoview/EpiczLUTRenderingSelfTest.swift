@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreImage
 import Darwin
 import Foundation
 import ImageIO
@@ -778,23 +779,47 @@ enum EpiczLUTRenderingSelfTest {
                                            bytesPerRow: 0, space: space,
                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                                                | CGBitmapInfo.byteOrder16Little.rawValue))
-        context.setFillColor(try unwrap(CGColor(colorSpace: space, components: [0.271, 0.592, 0.931, 0.75])))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        for row in stride(from: 0, to: height, by: height / 2) {
+            for column in stride(from: 0, to: width, by: 13) {
+                let red = 0.271 + CGFloat(column % 5) / 2048
+                let green = 0.35 + CGFloat(column % 7) / 16
+                let blue: CGFloat = row == 0 ? 0.25 : 0.875
+                let alpha: CGFloat = row == 0 ? 0.875 : 0.625
+                context.setFillColor(try unwrap(CGColor(colorSpace: space, components: [red, green, blue, alpha])))
+                context.fill(CGRect(x: column, y: row, width: 13, height: height / 2))
+            }
+        }
         let image = try unwrap(context.makeImage())
+        let readback = CIContext(options: [.cacheIntermediates: false])
+        func rgbaFloats(_ image: CGImage) -> [Float] {
+            let input = CIImage(cgImage: image)
+            var pixels = [Float](repeating: 0, count: image.width * image.height * 4)
+            pixels.withUnsafeMutableBytes { buffer in
+                readback.render(input, toBitmap: buffer.baseAddress!, rowBytes: image.width * 4 * MemoryLayout<Float>.stride,
+                                bounds: input.extent, format: .RGBAf, colorSpace: space)
+            }
+            return pixels
+        }
         let file = directory.appendingPathComponent("\(UUID().uuidString).png")
         let selection = try fixture(in: directory).selection(intensity: 0.6)
         let preview = EpiczLUTRendering.Preview()
-        for edge in [width, 800] {
-            let expected = try unwrap(ImageExporter.scaled(selection.lut.render(image, intensity: selection.intensity),
+        for (turns, edge) in [(0, width), (0, 800), (1, width), (1, 800)] {
+            let prepared = try unwrap(Straighten.applied(to: image, turns: turns, degrees: 0, crop: nil))
+            let expected = try unwrap(ImageExporter.scaled(selection.lut.render(prepared, intensity: selection.intensity),
                                                             longEdge: edge))
-            let source = EpiczLUTRendering.ViewerSource(url: file, revision: UUID(), turns: 0, degrees: 0,
+            let source = EpiczLUTRendering.ViewerSource(url: file, revision: UUID(), turns: turns, degrees: 0,
                                                         crop: nil, displayLongEdge: edge)
             var result: Result<CGImage, Error>?
             await preview.request(source: source, selection: selection, load: { _ in image }) { result = $0 }.value
             let actual = try unwrap(result).get()
-            try expect(actual.bitsPerComponent == 16 && actual.colorSpace == space,
-                       "the viewer discarded the 16-bit Display P3 format")
-            try expectPixel(actual, pixelBytes(expected))
+            try expect(actual.width == expected.width && actual.height == expected.height,
+                       "the 16-bit preview changed the rotated dimensions")
+            try expect(actual.bitsPerComponent > 8 && actual.bitsPerComponent == expected.bitsPerComponent
+                           && actual.colorSpace == space,
+                       "the viewer lost the export's deep Display P3 format at rotation \(turns), edge \(edge)")
+            let delta = zip(rgbaFloats(actual), rgbaFloats(expected)).lazy.map { abs($0 - $1) }.max() ?? 0
+            try expect(delta <= 1.0 / 1024,
+                       "deep preview differs by \(delta) at rotation \(turns), edge \(edge)")
         }
     }
 
