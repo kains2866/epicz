@@ -334,13 +334,8 @@ enum ShortcutAction: String, CaseIterable {
         case .zoomEye: return KeyCombo(keyCode: 14, chars: "e")
         case .workbench: return KeyCombo(keyCode: 11, mods: [.command, .option], chars: "b")   // ⇧⌘B 已是批量重命名
         case .copyText: return KeyCombo(keyCode: 8, mods: [.command, .option], chars: "c")   // ⇧⌘C 已是批量转换
-        case .photoSearch:
-            #if FLIPIC_PRO
-            return nil
-            #else
-            return KeyCombo(keyCode: 3, mods: .command, chars: "f")
-            #endif
-        case .searchContent: return KeyCombo(keyCode: 3, mods: .command, chars: "f")
+        case .photoSearch: return KeyCombo(keyCode: 3, mods: .command, chars: "f")
+        case .searchContent: return nil
         case .lutPanel: return KeyCombo(keyCode: 3, mods: .shift, chars: "f")
         case .filmPanel: return nil
         case .filmToggle: return KeyCombo(keyCode: 5, chars: "g")
