@@ -134,7 +134,7 @@ enum SystemPhotoLibraryCompareSelfTest {
                 strip.collectionView.onClick?(2, [])
                 strip.collectionView.onClick?(5, .command)
                 let beforeAfter = #selector(ViewerViewController.toggleBeforeAfter(_:))
-                func contextComparison(at index: Int) -> NSMenuItem? {
+                @MainActor func contextComparison(at index: Int) -> NSMenuItem? {
                     strip.collectionView.onContextMenu?(index)?.items.first {
                         LibraryContextTarget.command(beforeAfter, in: $0)
                     }

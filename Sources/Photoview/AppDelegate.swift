@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                exit(SystemPhotoLibraryCompareSelfTest.run())
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryCompareSelfTest.run()) }
             }
             return
         }
@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 exit(2)
             }
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                exit(SystemPhotoLibraryPicksSelfTest.run())
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryPicksSelfTest.run()) }
             }
             return
         }
@@ -154,7 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                exit(max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run()))
+                MainActor.assumeIsolated {
+                    exit(max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run()))
+                }
             }
             return
         }
@@ -178,9 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                let host = SystemPhotoLibraryHostSelfTest.run()
-                let viewer = SystemPhotoLibrarySelfTest.run(in: fixtures)
-                let rotation = SystemPhotoLibraryRotationSelfTest.run()
+                let (host, viewer, rotation) = MainActor.assumeIsolated {
+                    (SystemPhotoLibraryHostSelfTest.run(), SystemPhotoLibrarySelfTest.run(in: fixtures),
+                     SystemPhotoLibraryRotationSelfTest.run())
+                }
                 Task { @MainActor in
                     let translation = await SystemPhotoLibraryToolsSelfTest.runHostedTranslationCancellation()
                     let search = await SystemPhotoLibrarySearchSelfTest.run()
