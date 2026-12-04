@@ -772,6 +772,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let available = libraryToolsAvailable
         let action = (menuItem.representedObject as? LibraryContextTarget)?.action ?? menuItem.action
         switch action {
+        case #selector(changeAlbum(_:)): return available && !isPeeking
         case #selector(showPhotoReview(_:)):
             return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
         case #selector(showLibraryPhotoSearch(_:)): return acceptsLibraryMenu(menuItem) && libraryToolsAvailable
