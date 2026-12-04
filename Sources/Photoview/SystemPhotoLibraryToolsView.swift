@@ -4,6 +4,7 @@ import AppKit
 final class SystemPhotoLibraryToolsView: NSStackView {
     let sort = NSButton()
     let pickFilter = NSButton()
+    let search = NSButton()
     let info = NSButton()
     let pin = NSButton()
     let share = NSButton()
@@ -16,6 +17,8 @@ final class SystemPhotoLibraryToolsView: NSStackView {
                   target: target, action: #selector(target.showSortMenu(_:)))
         configure(pickFilter, key: "menu.pickFilter", fallback: "筛选", symbol: "line.3.horizontal.decrease.circle",
                   target: target, action: #selector(target.showPickFilterMenu(_:)))
+        configure(search, key: "photoSearch.field", fallback: "搜索照片", symbol: "magnifyingglass",
+                  target: target, action: #selector(target.showLibraryPhotoSearch(_:)))
         configure(info, key: "menu.info", fallback: "照片信息", symbol: "info.circle",
                   target: target, action: #selector(target.toggleInfoPanel(_:)))
         configure(pin, key: "menu.pin", fallback: "窗口置顶", symbol: "pin",

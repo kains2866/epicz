@@ -8,8 +8,8 @@ public final class EpiczPhotoSearch {
     public enum Mode: Equatable, Sendable {
         case all, content, text
 
-        fileprivate var includesContent: Bool { self != .text }
-        fileprivate var includesText: Bool { self != .content }
+        var includesContent: Bool { self != .text }
+        var includesText: Bool { self != .content }
     }
 
     public struct Analysis: Sendable {
@@ -96,13 +96,23 @@ public final class EpiczPhotoSearch {
     public func cancel() { active?.cancel() }
 }
 
-private struct PhotoSearchAliases: Decodable, Sendable {
+struct PhotoSearchAliases: Decodable, Sendable {
     let en: [String]?
     let hans: [String]?
     let hant: [String]?
 }
 
-private struct PhotoSearchQuery: Sendable {
+enum PhotoSearchLabels {
+    static func load(_ url: URL?) -> [String: PhotoSearchAliases] {
+        guard let url, url.isFileURL, let data = try? Data(contentsOf: url) else { return [:] }
+        let decoded = try? JSONDecoder().decode(LabelsFile.self, from: data)
+        return decoded?.labels ?? [:]
+    }
+
+    private struct LabelsFile: Decodable { let labels: [String: PhotoSearchAliases] }
+}
+
+struct PhotoSearchQuery: Sendable {
     let mode: EpiczPhotoSearch.Mode
     let isEmpty: Bool
     private let contentQuery: String
@@ -110,13 +120,17 @@ private struct PhotoSearchQuery: Sendable {
     private let hasHanCharacters: Bool
     private let labels: [String: PhotoSearchAliases]
 
-    init(raw: String, mode: EpiczPhotoSearch.Mode, cache: PhotoSearchCache) async {
+    fileprivate init(raw: String, mode: EpiczPhotoSearch.Mode, cache: PhotoSearchCache) async {
+        self.init(raw: raw, mode: mode, labels: await cache.labels())
+    }
+
+    init(raw: String, mode: EpiczPhotoSearch.Mode, labels: [String: PhotoSearchAliases]) {
         self.mode = mode
         isEmpty = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         contentQuery = mode.includesContent ? Self.contentTerm(raw) : ""
         textQuery = mode.includesText ? Self.normalizedText(raw) : ""
         hasHanCharacters = contentQuery.unicodeScalars.contains { $0.properties.isIdeographic }
-        labels = mode.includesContent && !contentQuery.isEmpty ? await cache.labels() : [:]
+        self.labels = labels
     }
 
     func matches(_ analysis: EpiczPhotoSearch.Analysis) -> Bool {
@@ -141,7 +155,7 @@ private struct PhotoSearchQuery: Sendable {
         value.folding(options: [.caseInsensitive, .widthInsensitive], locale: locale)
     }
 
-    private static func contentTerm(_ value: String) -> String {
+    static func contentTerm(_ value: String) -> String {
         fold(value).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
 
@@ -158,7 +172,7 @@ private struct PhotoSearchQuery: Sendable {
     }
 }
 
-private actor PhotoSearchPermits {
+actor PhotoSearchPermits {
     private let limit: Int
     private var active = 0
     private var waiters: [(UUID, CheckedContinuation<Bool, Never>)] = []
@@ -222,8 +236,6 @@ private struct PhotoSearchFileStamp: Equatable, Sendable {
 }
 
 private actor PhotoSearchCache {
-    private struct LabelsFile: Decodable { let labels: [String: PhotoSearchAliases] }
-
     private struct Entry {
         let stamp: PhotoSearchFileStamp
         let analysis: EpiczPhotoSearch.Analysis
@@ -251,11 +263,7 @@ private actor PhotoSearchCache {
 
     func labels() -> [String: PhotoSearchAliases] {
         if let loadedLabels { return loadedLabels }
-        let decoded: LabelsFile? = labelsURL.flatMap { url in
-            guard url.isFileURL, let data = try? Data(contentsOf: url) else { return nil }
-            return try? JSONDecoder().decode(LabelsFile.self, from: data)
-        }
-        let labels = decoded?.labels ?? [:]
+        let labels = PhotoSearchLabels.load(labelsURL)
         loadedLabels = labels
         return labels
     }
@@ -356,7 +364,7 @@ enum PhotoSearchOCRLanguages {
     }
 }
 
-private final class PhotoSearchVision: @unchecked Sendable {
+final class PhotoSearchVision: @unchecked Sendable {
     private static let workQueue = DispatchQueue(
         label: "epicz.photo-search.vision", qos: .utility, attributes: .concurrent, autoreleaseFrequency: .workItem
     )
@@ -414,11 +422,17 @@ private final class PhotoSearchVision: @unchecked Sendable {
 
     static func analyze(_ url: URL, mode: EpiczPhotoSearch.Mode) async throws -> EpiczPhotoSearch.Analysis {
         try Task.checkCancellation()
+        guard let image = thumbnail(at: url) else { return .init() }
+        return try await analyze(image, mode: mode)
+    }
+
+    static func analyze(_ image: CGImage, mode: EpiczPhotoSearch.Mode) async throws -> EpiczPhotoSearch.Analysis {
+        try Task.checkCancellation()
         let requests = PhotoSearchVision(mode: mode)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 workQueue.async {
-                    continuation.resume(with: Result { try requests.perform(on: url) })
+                    continuation.resume(with: Result { try requests.perform(on: image) })
                 }
             }
         } onCancel: {
@@ -438,9 +452,8 @@ private final class PhotoSearchVision: @unchecked Sendable {
         if cancellationLock.withLock({ isCancelled }) { throw CancellationError() }
     }
 
-    private func perform(on url: URL) throws -> EpiczPhotoSearch.Analysis {
+    private func perform(on image: CGImage) throws -> EpiczPhotoSearch.Analysis {
         try checkCancellation()
-        guard let image = Self.thumbnail(at: url) else { return .init() }
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up)
 
         try checkCancellation()

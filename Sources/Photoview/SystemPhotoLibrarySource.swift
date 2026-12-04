@@ -55,7 +55,13 @@ protocol SystemLibraryProviding: AnyObject {
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
+    /// Read-only original filename of the asset's photo resource, when it can
+    /// be read locally. The default reports no name.
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
     func observe(_ changed: @escaping () -> Void)
     func stop()
     /// Production-only PhotoKit writes; tests must inject synthetic results instead.
@@ -70,6 +76,17 @@ extension SystemLibraryProviding {
                 progress: progress) { result, _ in completion(result) }
     }
 
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        request(item: item, size: size, version: .current, resize: .fast, network: false,
+                progress: { _ in }) { result, _ in completion(result) }
+    }
+    /// Read-only original filename of the asset's photo resource, when it can
+    /// be read locally. The default reports no name.
+    func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        completion(nil)
+    }
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -80,7 +97,7 @@ extension SystemLibraryProviding {
 }
 
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
-protocol PhotoKitAccess: AnyObject {
+protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
@@ -462,9 +479,82 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
         queue.addOperation(operation)
     }
 
+func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [access] in
+            guard LibraryPermission(access.status) == .allowed,
+                  let asset = currentAsset(for: item, using: access) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let name = access.originalFilename(for: asset)
+            DispatchQueue.main.async { completion(name) }
+        }
+        queue.addOperation(operation)
+    }
+
+    /// Exact-duplicate identity for the read-only quality review. The whole
+    /// resource group is hashed from local PhotoKit data (originals, RAW
+    /// alternates, Live Photo video) without network access, so two assets
+    /// only group when every resource carries the same bytes. nil means the
+    /// group could not be verified locally and the asset is left out.
+    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? {
+        guard !Task.isCancelled else { return nil }
+        let resources: [PHAssetResource]? = await withCheckedContinuation { continuation in
+            let operation = BlockOperation()
+            operation.addExecutionBlock { [access] in
+                guard let asset = currentAsset(for: item, using: access) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let group = PHAssetResource.assetResources(for: asset)
+                continuation.resume(returning: group.isEmpty ? nil : group)
+            }
+            queue.addOperation(operation)
+        }
+        guard let resources, !Task.isCancelled else { return nil }
+        var fingerprints: [LibraryResourceFingerprint] = []
+        for resource in resources {
+            guard LibraryPermission(access.status) == .allowed, !Task.isCancelled,
+                  let fingerprint = await read(resource), !Task.isCancelled else { return nil }
+            fingerprints.append(fingerprint)
+        }
+        guard currentAsset(for: item, using: access) != nil, !Task.isCancelled else { return nil }
+        return LibraryResourceIdentity(fingerprints)
+    }
+
+    private func read(_ resource: PHAssetResource) async -> LibraryResourceFingerprint? {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        let digest = await LibraryResourceDigest().read { data, completion in
+            let request = PHAssetResourceManager.default().requestData(
+                for: resource, options: options, dataReceivedHandler: data, completionHandler: completion)
+            return { PHAssetResourceManager.default().cancelDataRequest(request) }
+        }
+        guard let digest else { return nil }
+        return LibraryResourceFingerprint(type: resource.type.rawValue,
+                                          format: resource.uniformTypeIdentifier, digest: digest)
+    }
+
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
+        requestImage(item: item, size: size, version: version, resize: resize, network: network,
+                     delivery: .opportunistic, progress: progress, completion: completion)
+    }
+
+    /// Search and the read-only review need the best local rendition rather
+    /// than the fast opportunistic preview used for browsing.
+    func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
+                              completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        requestImage(item: item, size: size, version: .current, resize: .fast, network: false,
+                     delivery: .highQualityFormat, progress: { _ in }) { result, _ in completion(result) }
+    }
+
+    private func requestImage(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                              resize: PHImageRequestOptionsResizeMode, network: Bool,
+                              delivery: PHImageRequestOptionsDeliveryMode, progress: @escaping (Double) -> Void,
+                              completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
         let pending = PendingLibraryImage()
@@ -494,7 +584,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding {
             }
             let options = PHImageRequestOptions()
             options.version = version
-            options.deliveryMode = .opportunistic
+            options.deliveryMode = delivery
             options.resizeMode = resize
             options.isNetworkAccessAllowed = network
             options.progressHandler = { [weak self, weak operation] value, _, _, _ in

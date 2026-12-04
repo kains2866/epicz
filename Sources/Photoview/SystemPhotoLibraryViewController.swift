@@ -24,6 +24,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let nameSortProgress = NSProgressIndicator()
     private(set) var showsInfo = false
     private var detailsGeneration = 0
+    private var flashGeneration = 0
     private var cancelDetails: (() -> Void)?
     var handoffEndpoints = LibraryHandoffEndpoints()
     private var handoff: LibraryPhotoHandoff?
@@ -62,6 +63,28 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private static let recentAlbumKey = "systemLibraryRecentAlbum"
     static let pagingZoomKey = "systemLibraryKeepPagingZoom"
+    lazy var searchController = LibrarySearchController(
+        engine: LibrarySearchEngine(analyzer: { [weak self] item, mode in
+            await self?.searchAnalysis(item, mode: mode) ?? nil
+        }),
+        onResults: { [weak self] in self?.applySearchResults($0) },
+        onClear: { [weak self] in self?.restoreSearchScope() },
+        onNoResults: { },
+        onError: { [weak self] _ in
+            self?.flashMessage(L10n.t("photoSearch.error", "无法搜索照片"))
+        }
+    )
+    private struct SearchRestore {
+        let assets: LibraryAssets
+        let selection: LibraryFilmstripSelection
+        let selected: LibraryImageItem?
+        let index: Int
+        let paused: Status?
+        let viewState: ZoomableImageView.ViewState
+    }
+    private var searchRemembered: SearchRestore?
+    private var pendingViewState: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
+
     private var albumID: String?
     var toolbarVisible = true
     private(set) var stripVisible = true
@@ -95,9 +118,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var index = 0
     var restoreSelection: (id: String, index: Int, paused: Status?)?
     private var loadGeneration = 0
+    private var scopeLoadPending = false
+    /// A revalidation requested while a snapshot is already in flight; the
+    /// arriving snapshot supersedes it, so only one reload runs at a time.
+    private var pendingScopeReload = false
     private var imageGeneration = 0
     private(set) var request: Int32?
     private(set) var stopped = false
+    /// The displayed frame stays local while search or review owns the canvas.
+    private var keepsDisplayLocal = false
     private var validatingSelection = false {
         didSet { clipboard.liveText?.suspendSelection(validatingSelection) }
     }
@@ -270,6 +299,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard !isPeeking, let selected = displayedAsset, hasAccess() else { return }
         stopSlideshow()
         endComparison(resume: false)
+        closeReview()
         let draft = SystemPhotoLibraryEditView(item: selected, provider: editing)
         editor = draft
         lutPanel?.close()
@@ -327,6 +357,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onSlideshow = { [weak self] in self?.toggleSlideshow(nil) }
         canvas.onEscape = { [weak self] in
             guard let self else { return }
+            if self.reviewView != nil { self.closeReview(); return }
+            if self.searchController.isMounted {
+                if !self.searchController.handleEscape() { self.searchController.close() }
+                return
+            }
             if self.isPeeking { self.canvas.endPeek(); return }
             if self.slideshow.active { self.stopSlideshow(); return }
             if let batch = self.batch { batch.stop(); return }
@@ -348,6 +383,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .exportPresets: self?.showExportPresets(nil)
             case .border: self?.addBorder(nil)
             case .copyText: self?.copyAllText(nil)
+            case .photoSearch: self?.showLibraryPhotoSearch(nil)
             default: break
             }
         }
@@ -362,7 +398,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .clipping: self?.toggleClipping(nil); return true
             case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
-                 .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText,
+                 .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText, .photoSearch,
                  .edit, .reveal, .wallpaper, .peek, .slideshow:
                 return false
             default:
@@ -494,6 +530,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         lutSelection = nil
         if isViewLoaded { finishTemporaryPreview(); stopSlideshow() }
         if presentation?.viewer === self { presentation?.viewer = nil }
+        closeReview()
+        searchController.close()
         dismissEdit()
         NotificationCenter.default.removeObserver(self)
         if let picksObserver { NotificationCenter.default.removeObserver(picksObserver) }
@@ -532,6 +570,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let available = libraryToolsAvailable
         let action = (menuItem.representedObject as? LibraryContextTarget)?.action ?? menuItem.action
         switch action {
+        case #selector(showPhotoReview(_:)):
+            return libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
+        case #selector(showLibraryPhotoSearch(_:)): return libraryToolsAvailable
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(setSortKey(_:)):
             let key = sortKey(tag: menuItem.tag)
@@ -631,7 +672,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func clearSnapshot(rememberSelection: Bool = false, preservingComparison: Bool = false) {
         if !preservingComparison { endComparison(resume: false) }
-        let previous = selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
+        let original = searchRemembered
+        searchRemembered = nil
+        let previous = original.flatMap { saved in saved.selected.map { ($0.id, saved.index, saved.paused) } }
+            ?? selected.map { ($0.id, index, status.awaitingAction) } ?? restoreSelection
+        if rememberSelection, let original { selection = original.selection }
+        pendingViewState = nil
+        searchController.setScope(nil, scopeID: albumID ?? "", generation: UInt(loadGeneration))
         if !rememberSelection { selection = LibraryFilmstripSelection() }
         filmstripMenuTarget = nil
         cancelImage()
@@ -642,11 +689,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         resetToolRequests(preservingOriginals: rememberSelection)
         editButton.isEnabled = false
         restoreSelection = rememberSelection ? previous : nil
+        closeReview()
         index = 0
         position.stringValue = ""
         thumbnails.replace(with: nil)
         canvas.set(image: nil, resetToFit: true, isNew: false)
     }
+
 
     private func showNameSortProgress(_ pending: Bool) {
         nameSortProgress.isHidden = !pending
@@ -655,13 +704,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func reload() {
         guard hasAccess() else { return }
+        if scopeLoadPending { pendingScopeReload = true; return }
         editor?.setValidating(true)
+        closeReview()
+        scopeLoadPending = true
         loadGeneration += 1
+        searchController.setScope(nil, scopeID: albumID ?? "", generation: UInt(loadGeneration))
         let generation = loadGeneration
         showNameSortProgress(sort.key == .name)
         source.load(albumID: albumID, sort: sort) { [weak self] available, snapshot in
             guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
             self.showNameSortProgress(false)
+            self.scopeLoadPending = false
             if let id = self.albumID, !available.contains(where: { $0.id == id }) {
                 self.originals.cancel()
                 if self.preferences.string(forKey: Self.recentAlbumKey) == id {
@@ -679,6 +733,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.populateMenu(available)
             self.baseAssets = snapshot
             self.integrate(self.visible(from: snapshot))
+            if pendingScopeReload {
+                pendingScopeReload = false
+                self.reload()
+            }
         }
     }
 
@@ -726,6 +784,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.reconcileComparison(in: snapshot)
             self.updateSlideshow()
         }
+        // Search and review track the effective (pick-filtered) snapshot.
+        self.syncSearchScope()
     }
 
     func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
@@ -769,12 +829,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         strip.collectionView.selectionIndexPaths = Set(selection.members.keys.map { IndexPath(item: $0, section: 0) })
     }
 
-    private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true, preservingOriginals: Bool = false) {
+    private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true, preservingOriginals: Bool = false, localOnly: Bool = false) {
         let item = assets.item(at: next)
+        if pendingViewState?.item != item { pendingViewState = nil }
         let same = selected?.id == item.id
         let sameVersion = selected == item
-        let restoredPause = restoreSelection?.id == item.id ? restoreSelection?.paused : nil
-        let paused = same ? status.awaitingAction : restoredPause
+        let restored = restoreSelection?.id == item.id ? restoreSelection : nil
+        let paused = same ? status.awaitingAction : restored?.paused
         restoreSelection = nil
         selected = item
         editButton.isEnabled = true
@@ -799,8 +860,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if selectionChanged { syncSelection() }
         strip.scrollTo(index: next)
         // Reordering the same version must preserve its request and any pending user action.
+        // A remembered selection keeps the local-only display across a
+        // refresh, so a retried review result never downloads behind the
+        // user's back.
+        let keepLocal = localOnly || (same && keepsDisplayLocal)
+            || (restored != nil && keepsDisplayLocal)
+            || searchRemembered != nil || reviewView != nil
+        if sameVersion, keepLocal { keepsDisplayLocal = true }
         guard editor == nil, comparison == nil, !sameVersion else { return }
-        requestImage(network: false, restoring: paused)
+        requestImage(network: false, restoring: paused, localOnly: keepLocal)
     }
 
     func navigate(_ delta: Int, bounce: Bool) {
@@ -824,6 +892,190 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if (0..<count).contains(next) { select(next) }
         else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
         else if bounce { canvas.bounce(direction: delta) }
+    }
+
+    private func flashMessage(_ text: String) {
+        flashGeneration += 1
+        let generation = flashGeneration
+        message.stringValue = text
+        button.isHidden = true
+        notice.isHidden = false
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, self.flashGeneration == generation else { return }
+            if case .ready = self.status { self.show(.ready) }
+        }
+    }
+
+    // MARK: - Search
+
+    @objc func showLibraryPhotoSearch(_ sender: Any?) {
+        guard libraryToolsAvailable else { return }
+        searchController.mount(in: browser)
+    }
+
+    var searchIsMounted: Bool { searchController.isMounted }
+
+    private func searchAnalysis(
+        _ item: LibraryImageItem, mode: EpiczPhotoSearch.Mode
+    ) async -> LibrarySearchAnalysis? {
+        guard hasAccess() else { return nil }
+        let name: String? = await withCheckedContinuation { continuation in
+            source.filename(for: item) { continuation.resume(returning: $0) }
+        }
+        guard !Task.isCancelled else { return nil }
+        guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: 1024, from: source) else {
+            if let name { return LibrarySearchAnalysis(filename: name) }
+            return nil
+        }
+        let vision = try? await PhotoSearchVision.analyze(pixel, mode: mode)
+        return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name)
+    }
+
+    private func applySearchResults(_ results: [LibraryImageItem]) {
+        guard let assets, searchController.isMounted, editor == nil, hasAccess() else { return }
+        closeReview()
+        if searchRemembered == nil {
+            searchRemembered = SearchRestore(assets: assets, selection: selection, selected: selected,
+                                             index: index, paused: status.awaitingAction, viewState: canvas.viewState)
+        }
+        let filter = LibrarySearchFilter(results)
+        self.assets = filter
+        filmstripMenuTarget = nil
+        thumbnails.replace(with: filter)
+        selection.reconcile(in: filter)
+        guard filter.count > 0 else {
+            cancelImage()
+            selected = nil
+            resetToolRequests()
+            editButton.isEnabled = false
+            position.stringValue = ""
+            canvas.set(image: nil, resetToFit: true, isNew: false)
+            show(.empty)
+            return
+        }
+        let next = selected.flatMap { filter.index(of: $0.id) } ?? selection.nearest(to: index) ?? 0
+        if selection.members.isEmpty { _ = selection.pick(next, modifiers: [], displayed: next, in: filter) }
+        display(next, in: filter)
+    }
+
+    private func restoreSearchScope() {
+        guard let remembered = searchRemembered else { return }
+        searchRemembered = nil
+        guard !stopped, source.permission == .allowed else { return }
+        closeReview()
+        let base = remembered.assets
+        assets = base
+        selection = remembered.selection
+        filmstripMenuTarget = nil
+        thumbnails.replace(with: base)
+        let target = remembered.index
+        // Reuse the current rendition when possible. Otherwise apply the saved view
+        // state when the original asset's first frame returns.
+        if let item = remembered.selected {
+            if selected == item {
+                canvas.applyViewState(remembered.viewState)
+            } else {
+                pendingViewState = (item, remembered.viewState)
+                restoreSelection = (item.id, target, remembered.paused)
+            }
+        }
+        if base.count > target { display(target, in: base, localOnly: true) }
+    }
+
+    /// Keeps the search aligned with the loaded scope. The snapshot stays lazy:
+    /// its items are only enumerated when a search is actually submitted. A
+    /// change of album, order or snapshot generation invalidates a running
+    /// search.
+    private func syncSearchScope() {
+        searchController.setScope(assets, scopeID: albumID ?? "", generation: UInt(loadGeneration))
+    }
+
+    // MARK: - Review
+
+    private lazy var reviewScan = LibraryCleanupScan()
+    private let reviewPermits = PhotoSearchPermits(limit: 1)
+    private(set) var reviewView: SystemPhotoLibraryReviewView?
+
+    /// Read-only review of what the gallery currently shows: the album, or the
+    /// active search results. Only the first `windowLimit` photos are inspected
+    /// and only local renditions are read; nothing is written or downloaded.
+    @objc func showPhotoReview(_ sender: Any?) {
+        guard libraryToolsAvailable, !scopeLoadPending, let scope = assets, scope.count > 0 else { return }
+        closeReview()
+        let window = min(scope.count, LibraryCleanupScan.windowLimit)
+        var items: [LibraryImageItem] = []
+        items.reserveCapacity(window)
+        for offset in 0..<window { items.append(scope.item(at: offset)) }
+        let review = SystemPhotoLibraryReviewView(scopeTitle: reviewScopeTitle, total: scope.count)
+        review.onCancel = { [weak self] in self?.cancelReview() }
+        review.onSelect = { [weak self] item in self?.displayReviewCandidate(item) }
+        review.onClose = { [weak self] in self?.closeReview(); self?.focusCanvas() }
+        review.translatesAutoresizingMaskIntoConstraints = false
+        browser.addSubview(review, positioned: .above, relativeTo: canvas)
+        NSLayoutConstraint.activate([
+            review.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            review.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -8),
+            review.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 8),
+            review.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -8),
+        ])
+        reviewView = review
+        reviewScan.run(
+            items: items,
+            sample: { [weak self] item in await self?.reviewSample(item) },
+            identity: { [weak self] item in await self?.source.reviewIdentity(for: item) }
+        ) { [weak self, weak review] event in
+            guard let self, let review, self.reviewView === review, self.hasAccess() else { return }
+            switch event {
+            case let .progress(progress): review.update(progress)
+            case let .finished(results):
+                review.finish(results, limitedTo: LibraryCleanupScan.windowLimit)
+            }
+        }
+    }
+
+    private var reviewScopeTitle: String {
+        guard searchRemembered == nil, let title = albums.titleOfSelectedItem, !title.isEmpty else {
+            return L10n.t("photoLibrary.review.searchScope", "搜索结果")
+        }
+        return title
+    }
+
+    private func reviewSample(_ item: LibraryImageItem) async -> LibraryQualitySample? {
+        guard await reviewPermits.acquire() else { return nil }
+        let sample = await analyzeReviewItem(item)
+        await reviewPermits.release()
+        return sample
+    }
+
+    private func analyzeReviewItem(_ item: LibraryImageItem) async -> LibraryQualitySample? {
+        guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: CleanupScanner.analysisMaxPixel, from: source)
+        else { return nil }
+        let name = await withCheckedContinuation { continuation in
+            source.filename(for: item) { continuation.resume(returning: $0) }
+        }
+        guard !Task.isCancelled, source.permission == .allowed else { return nil }
+        return await LibraryQualitySample.analyze(pixel, filename: name)
+    }
+
+    private func displayReviewCandidate(_ item: LibraryImageItem) {
+        guard reviewView != nil, hasAccess(), let scope = assets, let index = scope.index(of: item.id),
+              scope.item(at: index) == item, source.isCurrent(item) else { return }
+        focusCanvas()
+        select(index)
+    }
+
+    /// Cancelling keeps the bar so the user sees that the review stopped; the
+    /// in-flight local reads are cancelled and no late result can arrive.
+    private func cancelReview() {
+        reviewScan.cancel()
+        reviewView?.showCancelled()
+    }
+
+    private func closeReview() {
+        reviewScan.cancel()
+        reviewView?.removeFromSuperview()
+        reviewView = nil
     }
 
     @objc func navigateBackward(_ sender: Any?) { navigate(-1, bounce: true) }
@@ -894,9 +1146,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         request = nil
     }
 
-    func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true) {
+    func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false) {
         guard let item = selected, hasAccess() else { return }
         cancelImage()
+        keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         let generation = imageGeneration
         show(paused ?? (network ? .downloading(0) : .loading))
         request = source.request(item: item, size: PHImageManagerMaximumSize, network: network, progress: { [weak self] value in
@@ -921,11 +1174,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.returningViewport = nil
                     if returning.item == item { self.canvas.applyViewState(returning.state) }
                 }
+                if let pendingViewState = self.pendingViewState, pendingViewState.item == item {
+                    self.pendingViewState = nil
+                    self.canvas.applyViewState(pendingViewState.state)
+                }
                 if final { self.clipboard.scheduleAnalysis() }
             case .cloud:
                 self.request = nil
                 if let paused {
                     self.show(paused)
+                } else if !network && (self.keepsDisplayLocal || self.searchRemembered != nil || self.reviewView != nil) {
+                    self.keepsDisplayLocal = true
+                    self.show(.cloud)
                 } else if network {
                     self.show(.failure(network: true))
                 } else if automaticDownload || self.slideshow.active {
@@ -933,6 +1193,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 } else { self.show(.cloud) }
             case .failure:
                 self.request = nil
+                self.keepsDisplayLocal = self.keepsDisplayLocal || (!network && (self.searchRemembered != nil || self.reviewView != nil))
                 self.show(paused ?? .failure(network: network))
             }
         }
@@ -944,7 +1205,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if exportBusy { cancelExport(); return }
         switch status {
         case .cloud: requestImage(network: true)
-        case .failure(let network): requestImage(network: network)
+        case .failure(let network): requestImage(network: network && !keepsDisplayLocal, localOnly: keepsDisplayLocal)
         case .downloading:
             if slideshow.active { stopSlideshow() }
             else { cancelImage(); show(.cloud) }
@@ -1055,6 +1316,7 @@ extension SystemPhotoLibraryViewController {
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
         tools.pickFilter.state = filter.isActive ? .on : .off
+        tools.search.isEnabled = available
         let sortDescription = [L10n.t("menu.sort", "排序方式"), sortTitle(sort.key),
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
         tools.sort.toolTip = sortDescription
