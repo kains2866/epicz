@@ -102,7 +102,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     private var searchRemembered: SearchRestore?
     private var searchScopeGeneration: UInt = 0
-    private var pendingViewState: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
+    private struct SearchViewport {
+        let item: LibraryImageItem
+        let state: ZoomableImageView.ViewState
+        let member: LibraryResourcePair.Member?
+        let paused: Status?
+    }
+    private var pendingSearchViewport: SearchViewport?
 
     private var albumID: String?
     var toolbarVisible = true
@@ -801,7 +807,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             menuItem.title = handoffTitle(for: action)
             return available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(openCopyWith(_:)):
-            return available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
+            return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
              #selector(showExportPresets(_:)), #selector(addBorder(_:)):
             return canStartBatch(menuItem)
@@ -1013,8 +1019,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let previous = original.flatMap { saved in saved.selected.map { ($0, saved.index, saved.paused) } }
             ?? selected.map { ($0, index, preview.member == nil ? status.awaitingAction : pausedRenditions[nil]) } ?? restoreSelection
         if rememberSelection, selected != nil { pausedRenditions[preview.member] = status.awaitingAction }
-        if rememberSelection, let original { selection = original.selection }
-        pendingViewState = nil
+        if rememberSelection, let original {
+            selection = original.selection
+            if let item = original.selected {
+                pendingSearchViewport = SearchViewport(item: item, state: original.viewState, member: original.member, paused: original.paused)
+            }
+        } else if !rememberSelection {
+            pendingSearchViewport = nil
+        }
         setSearchScope(nil)
         if !rememberSelection {
             pausedRenditions.removeAll()
@@ -1112,7 +1124,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.validatingSelection = false
             self.membershipSnapshotReady = true
         }
-        let id = self.selected?.id ?? self.restoreSelection?.item.id
+        let id = self.restoreSelection?.item.id ?? self.selected?.id
         let previousIndex = self.restoreSelection?.index ?? self.index
         if snapshot.count < 2 { self.stopSlideshow() }
         if snapshot.count == 0 {
@@ -1198,16 +1210,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true,
-                         preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false,
-                         restoringMember: LibraryResourcePair.Member? = nil) {
+                         preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false) {
         let item = assets.item(at: next)
-        if pendingViewState?.item != item { pendingViewState = nil }
+        if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
+        let searchViewport = pendingSearchViewport
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
             stopSlideshow()
         }
         let sameVersion = selected == item
-        let restoreMember = restoringMember != nil && (!sameVersion || preview.member != restoringMember)
+        let restoreMember = searchViewport?.member != nil && (!sameVersion || preview.member != searchViewport?.member)
+        let restoreSaved = sameVersion && searchViewport != nil && searchViewport?.member == nil && preview.member != nil
         if !sameVersion {
             stopMotion()
         }
@@ -1226,17 +1239,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             resetToolRequests(preservingOriginals: preservingOriginals)
             if !selectionChanged { refreshCommandMenu() }
         }
-        if restoreMember {
+        if restoreSaved { preview.showCurrent() }
+        if restoreMember || restoreSaved {
             cancelImage()
             clearDetails()
             canvas.set(image: nil, resetToFit: true, isNew: false)
         }
-        if !sameVersion || refreshed || restoreMember {
+        if !sameVersion || refreshed || restoreMember || restoreSaved {
             if !restoreMember, showsInfo, editor == nil, canShowDetails { fetchDetails(item) }
-            preview.refresh(item, restoring: restoreMember ? restoringMember : nil) { [weak self] leftPreview in
+            preview.refresh(item, restoring: restoreMember ? searchViewport?.member : nil) { [weak self] leftPreview in
                 guard let self, self.selected == item, self.mediaScopeReady, self.hasAccess() else { return }
                 if restoreMember {
-                    self.refreshDisplayedMember(localOnly: true, restoring: self.preview.member == restoringMember ? restoredPause : nil)
+                    self.refreshDisplayedMember(localOnly: true,
+                                                restoring: self.preview.member == searchViewport?.member ? searchViewport?.paused : nil)
                 } else if leftPreview { self.refreshDisplayedMember() }
                 else { self.refreshCommandMenu() }
             }
@@ -1258,15 +1273,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // A remembered selection keeps the local-only display across a
         // refresh, so a retried review result never downloads behind the
         // user's back.
-        let keepLocal = localOnly || ((sameStill || restoredVersion) && keepsDisplayLocal)
+        let keepLocal = localOnly || searchViewport != nil || ((sameStill || restoredVersion) && keepsDisplayLocal)
             || searchRemembered != nil || reviewView != nil
         if sameVersion, keepLocal { keepsDisplayLocal = true }
         guard editor == nil, comparison == nil, !restoreMember else { return }
         if item.isVideo {
             if !sameVersion || refreshed { requestVideoPoster(for: item) }
-        } else if !sameVersion || (refreshed && preview.member != nil) {
-            requestImage(network: false, restoring: sameVersion ? pausedRenditions[preview.member] : paused,
-                         automaticDownload: preview.member == nil, localOnly: keepLocal)
+        } else if !sameVersion || restoreSaved || (refreshed && preview.member != nil) ||
+                    (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
+            let pause = searchViewport?.paused ?? (sameVersion ? pausedRenditions[preview.member] : paused)
+            requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal)
         }
     }
 
@@ -1279,6 +1295,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
             guard let self, self.imageGeneration == generation, self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
             if case let .image(image, final) = result, self.source.isCurrent(item) {
+                self.pendingSearchViewport = nil
                 self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
                 if !final { return }
             }
@@ -1326,7 +1343,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     // MARK: - Search
 
-    private func acceptsLibraryMenu(_ sender: Any?) -> Bool {
+    func acceptsLibraryMenu(_ sender: Any?) -> Bool {
         guard sender is NSMenuItem else { return true }
         return isViewLoaded && view.window != nil && view.window === NSApp.keyWindow
     }
@@ -1408,15 +1425,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if selected == item, preview.member == remembered.member, canvas.pixelSize != .zero {
                 canvas.applyViewState(remembered.viewState)
             } else {
-                pendingViewState = (item, remembered.viewState)
+                pendingSearchViewport = SearchViewport(item: item, state: remembered.viewState, member: remembered.member, paused: remembered.paused)
                 restoreSelection = (item, target, remembered.paused)
             }
         }
-        guard base.count > target else { return }
-        let returnToSavedRendition = selected == remembered.selected && remembered.member == nil && preview.member != nil
-        if returnToSavedRendition { preview.showCurrent() }
-        display(target, in: base, localOnly: true, restoringMember: remembered.member)
-        if returnToSavedRendition { refreshDisplayedMember(localOnly: true, restoring: remembered.paused) }
+        if base.count > target, !scopeLoadPending { display(target, in: base, localOnly: true) }
     }
 
     /// Keeps the search aligned with the loaded scope. The snapshot stays lazy:
@@ -1617,9 +1630,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.returningViewport = nil
                     if returning.item == item { self.canvas.applyViewState(returning.state) }
                 }
-                if let pendingViewState = self.pendingViewState, pendingViewState.item == item {
-                    self.pendingViewState = nil
-                    self.canvas.applyViewState(pendingViewState.state)
+                if let viewport = self.pendingSearchViewport, viewport.item == item {
+                    self.pendingSearchViewport = nil
+                    if viewport.member == member { self.canvas.applyViewState(viewport.state) }
                 }
                 if final { self.clipboard.scheduleAnalysis() }
             case .cloud:

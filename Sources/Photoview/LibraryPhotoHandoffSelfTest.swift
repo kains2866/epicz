@@ -86,7 +86,9 @@ enum LibraryPhotoHandoffSelfTest {
             openWith.representedObject = app
             for (index, action) in [#selector(viewer.revealInFinder(_:)), #selector(viewer.openCopyWith(_:)),
                                     #selector(viewer.setWallpaper(_:))].enumerated() {
-                check(NSApp.sendAction(action, to: viewer, from: openWith), "dispatched \(action)")
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                    check(NSApp.sendAction(action, to: viewer, from: openWith), "dispatched \(action)")
+                }
                 guard let (item, finish) = details.requests.last, details.requests.count == index + 1 else { return failures + 1 }
                 check(item.id == "0" && item.modificationDate == Date(timeIntervalSince1970: 100), "captured saved revision")
                 let file = try stage()
@@ -159,8 +161,10 @@ enum LibraryPhotoHandoffSelfTest {
             source.loads.last?.finish([], FakeAssets(count: 1, offset: 3))
             let before = details.requests.count
             for command in retained {
-                check(command.action == #selector(viewer.performLibraryContextCommand(_:)) || command.action == #selector(viewer.openCopyWith(_:)),
-                      "retained command cannot route through a folder selector")
+                guard let action = command.action else { continue }
+                let dispatchedThroughLibrary = action == #selector(viewer.performLibraryContextCommand(_:)) || action == #selector(viewer.openCopyWith(_:))
+                let directLibraryCommand = command.representedObject is LibraryBatchScope && !ViewerViewController.instancesRespond(to: action)
+                check(dispatchedThroughLibrary || directLibraryCommand, "retained command cannot route through a folder selector")
             }
             for command in retained {
                 check(!viewer.validateMenuItem(command), "stale filmstrip command is disabled: " + command.title)

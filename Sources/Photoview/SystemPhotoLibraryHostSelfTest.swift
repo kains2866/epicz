@@ -770,9 +770,18 @@ enum SystemPhotoLibraryHostSelfTest {
         }
         let oldItems = menu.items
         library.showWindow(nil)
-        try enterLibrary(library, HostLibrary())
+        let source = HostLibrary()
+        try enterLibrary(library, source)
+        source.loadCompletion?([], FakeAssets(count: 1))
         guard let photos = library.contentViewController as? SystemPhotoLibraryViewController else {
             throw Failure("missing library viewer")
+        }
+        var retained: NSMenuItem?
+        var requestedDestination = false
+        photos.handoffEndpoints.chooseFolder = { _, completion in
+            requestedDestination = true
+            completion(nil)
+            return {}
         }
         try withKeyWindow(libraryWindow) {
             delegate.menuNeedsUpdate(menu)
@@ -780,8 +789,12 @@ enum SystemPhotoLibraryHostSelfTest {
             try expect(!commands.isEmpty && commands.allSatisfy { item in
                 !oldItems.contains { $0 === item } && item.target === photos && item.action == #selector(photos.openCopyWith(_:))
             }, "Open With must offer copy commands targeting the active Photos window")
+            retained = commands.first
+            try expect(retained != nil, "missing retained Open With command")
         }
         try withKeyWindow(folderWindow) {
+            if let retained { photos.openCopyWith(retained) }
+            try expect(!requestedDestination, "a retained Open With command cannot start a handoff in the background gallery")
             delegate.menuNeedsUpdate(menu)
             let commands = menu.items.filter { !$0.isSeparatorItem }
             try expect(!commands.isEmpty && commands.allSatisfy { $0.target === viewer },

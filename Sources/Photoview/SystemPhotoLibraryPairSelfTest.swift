@@ -175,9 +175,11 @@ enum SystemPhotoLibraryPairSelfTest {
         check(foundIndependent, "search switches from the compressed alternate to an independent asset")
         let readsBeforeRestore = access.lock.withLock { access.reads.count }
         viewer.searchController.close()
+        source.changed?()
+        source.loads.last?.finish([], assets)
         check(wait { viewer.displayedAsset?.id == "0" && canvas.debugImage?.width == 24 && canvas.viewState == compressedViewport } &&
               access.lock.withLock { access.reads.dropFirst(readsBeforeRestore).last?.0 == .jpeg },
-              "clearing search restores the local compressed member and its viewport")
+              "clearing search restores the local compressed member and its viewport through a snapshot refresh")
         access.lock.withLock { access.pause = false; access.cloud = false }
         toggle()
         if dng != nil {

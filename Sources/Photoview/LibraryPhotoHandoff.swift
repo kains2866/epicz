@@ -123,6 +123,11 @@ final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDragg
     }
 }
 
+private struct LibraryOpenWithTarget {
+    weak var viewer: SystemPhotoLibraryViewController?
+    let application: URL?
+}
+
 extension SystemPhotoLibraryViewController: NSMenuDelegate {
     func handoffTitle(for action: Selector?) -> String {
         switch action {
@@ -140,9 +145,18 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
         else { chooseHandoffApp(remember: true, sender: sender) }
     }
 
+    func acceptsOpenWith(_ sender: NSMenuItem) -> Bool {
+        guard acceptsLibraryMenu(sender), acceptsContext(sender) else { return false }
+        if let target = sender.representedObject as? LibraryOpenWithTarget { return target.viewer === self }
+        return true
+    }
+
     @objc func openCopyWith(_ sender: NSMenuItem) {
-        guard acceptsContext(sender) else { return }
-        if let app = (sender.representedObject as? LibraryContextTarget)?.application ?? sender.representedObject as? URL { beginHandoff(.open(app), sender: sender) }
+        guard acceptsOpenWith(sender) else { return }
+        let application = (sender.representedObject as? LibraryContextTarget)?.application
+            ?? (sender.representedObject as? LibraryOpenWithTarget)?.application
+            ?? sender.representedObject as? URL
+        if let application { beginHandoff(.open(application), sender: sender) }
         else { chooseHandoffApp(remember: false, sender: sender) }
     }
 
@@ -158,12 +172,16 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
             let item = menu.addItem(withTitle: ViewerViewController.appName(app), action: action, keyEquivalent: "")
             item.target = self
             if let asset { item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, application: app, menuTarget: context?.target) }
-            else { item.representedObject = app }
+            else { item.representedObject = LibraryOpenWithTarget(viewer: self, application: app) }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let other = menu.addItem(withTitle: L10n.t("menu.openWithOther", "其他…"), action: action, keyEquivalent: "")
         other.target = self
-        other.representedObject = asset.map { LibraryContextTarget(viewer: self, asset: $0, action: action, menuTarget: context?.target) }
+        if let asset {
+            other.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, menuTarget: context?.target)
+        } else {
+            other.representedObject = LibraryOpenWithTarget(viewer: self, application: nil)
+        }
     }
 }
 
