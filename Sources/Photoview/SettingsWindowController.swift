@@ -71,6 +71,29 @@ final class SettingsWindowController: NSWindowController {
         (debugRecorder(for: action)?.superview as? NSStackView)?.arrangedSubviews.lazy.compactMap { $0 as? ShortcutClearButton }.first
     }
 
+    #if DEBUG
+    func checkSearchIndexRetentionControl() -> Bool {
+        root.select(0)
+        window?.layoutIfNeeded()
+        func find(_ view: NSView, id: String) -> NSView? {
+            if view.identifier?.rawValue == id { return view }
+            return view.subviews.lazy.compactMap { find($0, id: id) }.first
+        }
+        guard let content = window?.contentView,
+              let popup = find(content, id: "search-index-retention") as? NSPopUpButton,
+              let label = find(content, id: "search-index-retention-label") as? NSTextField else { return false }
+        let frame = popup.convert(popup.bounds, to: content)
+        let labelFits = label.intrinsicContentSize.width <= label.bounds.width + 1
+        popup.menu?.update()
+        let titles = ["disabled", "sevenDays", "thirtyDays", "oneYear", "forever"].compactMap {
+            L10n.optional("set.searchIndex.\($0)")
+        }
+        return popup.itemArray.map(\.tag) == [0, 7, 30, 365, -1] && popup.selectedTag() == 30
+            && popup.itemTitles == titles && popup.isEnabled && popup.itemArray.allSatisfy(\.isEnabled)
+            && frame.width >= 40 && content.bounds.contains(frame) && labelFits
+    }
+    #endif
+
     /// --settingspanes <输出文件夹>：依次打开每一页并截图，看分页后每页的内容和长度
     func debugShotAllPanes(outDir: String) {
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
@@ -665,6 +688,12 @@ func spacerRow(_ v: NSView) -> [NSView] { [NSGridCell.emptyContentView, v] }
 
 private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private let languagePopup = NSPopUpButton()
+    private let indexRetentionPopup = NSPopUpButton()
+    private let indexRetentionDescription = L10n.t("set.searchIndex.note", "识别文字和内容保存在本机。从上次打开文件夹或图库起计时。选择不存储时，已有索引移到废纸篓。")
+    private lazy var indexRetentionNote = note(indexRetentionDescription)
+    private lazy var retryIndexCleanup = pillButton(L10n.t("photoLibrary.retry", "重试"), self, #selector(retryIndexRetentionChange))
+    private var failedIndexRetention: PhotoSearchIndexRetention?
+    private var applyingIndexRetention = false
     private let sortPopup = NSPopUpButton()
     private let descending = NSButton(checkboxWithTitle: L10n.t("sort.descending", "倒序"), target: nil, action: nil)
     private let newWindow = NSButton(checkboxWithTitle: L10n.t("set.newWindowCheck", "在新窗口里打开，可以同时开几个"), target: nil, action: nil)
@@ -756,12 +785,81 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         for r in [1, 4, 6, 8, 10, 13, 15] { g.row(at: r).topPadding = -4 }
         let restartNote = note(L10n.t("set.language.restart", "更改语言后，退出并重新打开应用即可生效。"))
         restartNote.identifier = NSUserInterfaceItemIdentifier("app-language-restart")
+        let indexLabel = label(L10n.t("set.searchIndex.retention", "搜索索引保留"))
+        indexLabel.identifier = NSUserInterfaceItemIdentifier("search-index-retention-label")
+        configureIndexRetention(label: indexLabel)
+        let indexOptions = NSStackView(views: [indexRetentionPopup, retryIndexCleanup])
+        indexOptions.spacing = 8
+        retryIndexCleanup.isHidden = true
         g.insertRow(at: 0, with: [languageLabel, languagePopup])
         g.insertRow(at: 1, with: spacerRow(restartNote)).topPadding = -4
+        g.insertRow(at: 2, with: [indexLabel, indexOptions])
+        g.insertRow(at: 3, with: spacerRow(indexRetentionNote)).topPadding = -4
         view = host(g)
         reload()
         NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerChanged),
                                                name: DefaultViewer.didChange, object: nil)
+    }
+
+    private func configureIndexRetention(label: NSTextField) {
+        let options: [(PhotoSearchIndexRetention, String)] = [
+            (.disabled, L10n.t("set.searchIndex.disabled", "不存储索引")),
+            (.sevenDays, L10n.t("set.searchIndex.sevenDays", "7 天")),
+            (.thirtyDays, L10n.t("set.searchIndex.thirtyDays", "30 天")),
+            (.oneYear, L10n.t("set.searchIndex.oneYear", "一年")),
+            (.forever, L10n.t("set.searchIndex.forever", "永不清空")),
+        ]
+        indexRetentionPopup.identifier = NSUserInterfaceItemIdentifier("search-index-retention")
+        indexRetentionPopup.setAccessibilityLabel(label.stringValue)
+        for (option, title) in options {
+            indexRetentionPopup.addItem(withTitle: title)
+            indexRetentionPopup.lastItem?.tag = option.rawValue
+        }
+        indexRetentionPopup.target = self
+        indexRetentionPopup.action = #selector(indexRetentionChanged)
+    }
+
+    @objc private func indexRetentionChanged() {
+        guard let retention = PhotoSearchIndexRetention(rawValue: indexRetentionPopup.selectedTag()) else { return }
+        applyIndexRetention(retention)
+    }
+
+    @objc private func retryIndexRetentionChange() {
+        guard let failedIndexRetention else { return }
+        applyIndexRetention(failedIndexRetention)
+    }
+
+    private func applyIndexRetention(_ retention: PhotoSearchIndexRetention) {
+        guard !applyingIndexRetention else { return }
+        applyingIndexRetention = true
+        indexRetentionPopup.isEnabled = false
+        retryIndexCleanup.isEnabled = false
+        Task { @MainActor [weak self] in
+            do {
+                try await PhotoSearchIndex.shared.applyRetention(retention)
+                self?.finishIndexRetentionChange(failed: nil)
+            } catch {
+                self?.finishIndexRetentionChange(failed: retention)
+            }
+        }
+    }
+
+    private func finishIndexRetentionChange(failed: PhotoSearchIndexRetention?) {
+        applyingIndexRetention = false
+        failedIndexRetention = failed
+        indexRetentionPopup.isEnabled = true
+        indexRetentionPopup.selectItem(withTag: PhotoSearchIndexRetention.selected.rawValue)
+        retryIndexCleanup.isEnabled = true
+        retryIndexCleanup.isHidden = failed == nil
+        switch failed {
+        case .disabled:
+            indexRetentionNote.stringValue = L10n.t("set.searchIndex.trashFailed", "索引存储已关闭，但原有索引尚未移到废纸篓。")
+        case .some:
+            indexRetentionNote.stringValue = L10n.t("set.searchIndex.cleanupFailed", "无法清理搜索索引")
+        case nil:
+            indexRetentionNote.stringValue = indexRetentionDescription
+        }
+        indexRetentionNote.invalidateIntrinsicContentSize()
     }
 
     @objc private func themeChanged() {
@@ -775,6 +873,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
     func reload() {
         let language = AppLanguage.selection
         languagePopup.select(languagePopup.itemArray.first { $0.representedObject as? String == language })
+        if !applyingIndexRetention { indexRetentionPopup.selectItem(withTag: PhotoSearchIndexRetention.selected.rawValue) }
         let follows = FolderModel.followsFinder
         sortPopup.selectItem(withTag: follows ? -1 : UserDefaults.standard.integer(forKey: "sortKey"))
         descending.state = UserDefaults.standard.bool(forKey: "sortReversed") ? .on : .off

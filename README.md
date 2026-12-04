@@ -35,7 +35,9 @@ To browse, drag a photo or folder onto the window or use **File → Open**. Sett
 
 ## Data and privacy
 
-Photo search uses Apple Vision for classification and OCR on your Mac. Search results are cached in memory, and epicz does not upload your photos for recognition. The optional RAW/JPEG grouping changes how files are displayed. The existing `Flipic` Finder tag continues to identify picks.
+Photo search uses Apple Vision for classification and OCR on your Mac. epicz keeps recognized text and content classifications in a local index for folders and the system photo library. In **Settings → General → Search Index**, choose how long to keep the index after you last opened its source. The default is 30 days. **Do Not Store** moves the saved index to Trash. Search queries, search history, and photo pixels are excluded from the index. epicz does not upload photos for recognition.
+
+The optional RAW/JPEG grouping changes how files are displayed. The existing `Flipic` Finder tag continues to identify picks.
 
 The app uses its own bundle identifier, `io.github.kains2866.epicz`, for app data and preferences. The release ships without configured servers for update checks, feedback, or crash reports.
 

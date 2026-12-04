@@ -505,6 +505,15 @@ Return  إعادة تسمية الصورة الحالية
 "set.language" = "اللغة:";
 "set.language.system" = "لغة النظام";
 "set.language.restart" = "قم بإنهاء التطبيق ثم افتحه مجددًا لتطبيق تغيير اللغة.";
+"set.searchIndex.retention" = "فهرس البحث";
+"set.searchIndex.disabled" = "عدم حفظ الفهرس";
+"set.searchIndex.sevenDays" = "٧ أيام";
+"set.searchIndex.thirtyDays" = "٣٠ يومًا";
+"set.searchIndex.oneYear" = "سنة واحدة";
+"set.searchIndex.forever" = "عدم المسح أبدًا";
+"set.searchIndex.note" = "يُحفظ النص والمحتوى المتعرّف عليهما على هذا الجهاز. تبدأ المدة من آخر فتح للمجلد أو المكتبة. يؤدي إيقاف الحفظ إلى نقل الفهرس إلى سلة المهملات.";
+"set.searchIndex.cleanupFailed" = "تعذّر تنظيف فهرس البحث";
+"set.searchIndex.trashFailed" = "تم إيقاف حفظ الفهرس، لكن تعذّر نقله إلى سلة المهملات.";
 "set.theme.dark" = "داكن";
 "set.theme.light" = "فاتح";
 "set.theme.system" = "مثل النظام";

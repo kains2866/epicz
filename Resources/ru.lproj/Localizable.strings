@@ -505,6 +505,15 @@ Return  Переименовать текущее изображение
 "set.language" = "Язык:";
 "set.language.system" = "Как в системе";
 "set.language.restart" = "Чтобы сменить язык, завершите работу приложения и откройте его снова.";
+"set.searchIndex.retention" = "Индекс поиска";
+"set.searchIndex.disabled" = "Не сохранять индекс";
+"set.searchIndex.sevenDays" = "7 дней";
+"set.searchIndex.thirtyDays" = "30 дней";
+"set.searchIndex.oneYear" = "Один год";
+"set.searchIndex.forever" = "Никогда не очищать";
+"set.searchIndex.note" = "Распознанный текст и содержимое остаются на этом Mac. Срок считается с последнего открытия папки или медиатеки. При отключении хранения индекс перемещается в Корзину.";
+"set.searchIndex.cleanupFailed" = "Не удалось очистить поисковый индекс";
+"set.searchIndex.trashFailed" = "Хранение отключено, но существующий индекс не удалось переместить в Корзину.";
 "set.theme.dark" = "Тёмное";
 "set.theme.light" = "Светлое";
 "set.theme.system" = "Как в системе";
