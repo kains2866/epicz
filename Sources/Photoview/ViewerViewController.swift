@@ -844,6 +844,7 @@ final class ViewerViewController: NSViewController {
         fileNameBar.identifier = NSUserInterfaceItemIdentifier("folder.filenameHUD")
         positionBar.label.identifier = NSUserInterfaceItemIdentifier("folder.position")
         positionBar.label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        positionBar.label.alignment = .center
         positionBar.label.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleGroup.detachesHiddenViews = true
         titleGroup.orientation = .horizontal
