@@ -3,6 +3,7 @@ import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import VisionKit
 
 enum EpiczPhotoSearchSelfTest {
     @MainActor
@@ -120,6 +121,8 @@ enum EpiczPhotoSearchSelfTest {
             check(cache.revisitedFolderCalls == 1, "folder switch drops previous folder entries")
 
             if includeVision {
+                check(!ImageAnalyzer.isSupported || !PhotoSearchVision.usesLimitedOCR,
+                      "search retains multilingual OCR when the system Image Analyzer is available")
                 let sign = folder.appendingPathComponent("sign.png")
                 if makeOCRFixture(at: sign) {
                     let vision = EpiczPhotoSearch(labelsURL: labelsURL)

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import ImageIO
 import Vision
+import VisionKit
 
 @MainActor
 public final class EpiczPhotoSearch {
@@ -423,7 +424,7 @@ final class PhotoSearchVision: @unchecked Sendable {
     )
     private static let maxThumbnailPixels = 2048
     private static let minimumCategoryConfidence: VNConfidence = 0.10
-    static let usesLimitedOCR: Bool = {
+    private static let runsUnderRosetta: Bool = {
         #if arch(x86_64)
         var translated: Int32 = 0
         var size = MemoryLayout.size(ofValue: translated)
@@ -432,6 +433,9 @@ final class PhotoSearchVision: @unchecked Sendable {
         return false
         #endif
     }()
+    // Accurate Vision OCR can fail in translated processes, even with CPU compute.
+    private static let usesVisionKitOCR = runsUnderRosetta && ImageAnalyzer.isSupported
+    static let usesLimitedOCR = runsUnderRosetta && !usesVisionKitOCR
     private static let recognitionLevel: VNRequestTextRecognitionLevel = usesLimitedOCR ? .fast : .accurate
     private static let textLanguages: [String] = {
         let request = VNRecognizeTextRequest()
@@ -459,7 +463,7 @@ final class PhotoSearchVision: @unchecked Sendable {
             classification = nil
         }
 
-        if mode.includesText {
+        if mode.includesText && !Self.usesVisionKitOCR {
             let request = VNRecognizeTextRequest()
             request.revision = VNRecognizeTextRequestRevision3
             request.recognitionLevel = Self.recognitionLevel
@@ -492,7 +496,7 @@ final class PhotoSearchVision: @unchecked Sendable {
     static func analyze(_ image: CGImage, mode: EpiczPhotoSearch.Mode) async throws -> EpiczPhotoSearch.Analysis {
         try Task.checkCancellation()
         let requests = PhotoSearchVision(mode: mode)
-        return try await withTaskCancellationHandler {
+        let result = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 workQueue.async {
                     continuation.resume(with: Result { try requests.perform(on: image) })
@@ -501,6 +505,11 @@ final class PhotoSearchVision: @unchecked Sendable {
         } onCancel: {
             requests.cancel()
         }
+        guard mode.includesText, Self.usesVisionKitOCR else { return result }
+        try Task.checkCancellation()
+        let analysis = try? await ImageAnalyzer().analyze(image, orientation: .up, configuration: .init(.text))
+        try Task.checkCancellation()
+        return .init(categories: result.categories, text: analysis?.transcript)
     }
 
     private func cancel() {
