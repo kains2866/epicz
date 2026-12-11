@@ -119,8 +119,17 @@ protocol LibraryLivePhotoProviding {
                           completion: @escaping (LibraryLivePhotoResult) -> Void) -> Int32
 }
 
-enum LibraryImageStatus {
+enum LibraryImageStatus: Equatable {
     case ready, loading, empty, cloud, downloading(Int), failure(network: Bool), missingLiveResource
+
+    static var downloadFailureMessage: String { L10n.t("clip.err.network", "下载没有完成，请检查网络后重试") }
+
+    func advancingDownload(to fraction: Double) -> Self? {
+        guard case .downloading(let previous) = self, fraction.isFinite else { return nil }
+        // Wait for a usable rendition or player item before treating the download as complete.
+        let percent = min(99, Int((min(1, max(0, fraction)) * 100).rounded()))
+        return percent > previous ? .downloading(percent) : nil
+    }
 
     var awaitingAction: Self? {
         switch self {
@@ -166,6 +175,7 @@ protocol SystemLibraryProviding: AnyObject {
     /// Read-only original filename of the asset's photo resource, when it can
     /// be read locally. The default reports no name.
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
+    func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
     func observe(_ changed: @escaping () -> Void)
     func stop()
@@ -193,6 +203,9 @@ extension SystemLibraryProviding {
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         completion(nil)
     }
+    func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        filename(for: item, completion: completion)
+    }
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
     var canEditAlbumMembership: Bool { false }
@@ -211,6 +224,7 @@ extension SystemLibraryProviding {
 protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
     var searchLibraryIdentifier: String? { get }
+    func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges?
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
     func assets(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
@@ -232,6 +246,7 @@ protocol PhotoKitAccess: AnyObject, Sendable {
 
 extension PhotoKitAccess {
     var searchLibraryIdentifier: String? { nil }
+    func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges? { nil }
 }
 
 /// Native per-asset rating (macOS 27 SDK and runtime). Missing capability maps
@@ -311,6 +326,37 @@ private final class SystemPhotos: PhotoKitAccess {
         // PhotoKit's public API exposes this persistent collection ID for the current system library.
         PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil)
             .firstObject?.localIdentifier
+    }
+
+    func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges? {
+        // Limited access may omit changes to inaccessible assets. Keep the last
+        // complete token so full access can catch up later.
+        guard status == .authorized, searchLibraryIdentifier == libraryIdentifier else { return nil }
+        let library = PHPhotoLibrary.shared()
+        func save(_ token: PHPersistentChangeToken, deleted: Set<String> = [],
+                  reset: Bool = false) throws -> PhotoSearchIndex.PhotosChanges? {
+            guard status == .authorized, searchLibraryIdentifier == libraryIdentifier else { return nil }
+            let data = try NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
+            return .init(token: data, deleted: deleted, reset: reset)
+        }
+        let current = library.currentChangeToken
+        guard let checkpoint else { return try save(current) }
+        guard let previous = try? NSKeyedUnarchiver.unarchivedObject(ofClass: PHPersistentChangeToken.self, from: checkpoint)
+        else { return try save(current, reset: true) }
+        do {
+            var latest: PHPersistentChangeToken?
+            var deleted = Set<String>()
+            for change in try library.fetchPersistentChanges(since: previous) {
+                let details = try change.changeDetails(for: .asset)
+                deleted.formUnion(details.deletedLocalIdentifiers)
+                latest = change.changeToken
+            }
+            return try latest.flatMap { try save($0, deleted: deleted) }
+        } catch let error as NSError where error.domain == PHPhotosErrorDomain &&
+            [PHPhotosError.Code.persistentChangeTokenExpired.rawValue,
+             PHPhotosError.Code.persistentChangeDetailsUnavailable.rawValue].contains(error.code) {
+            return try save(current, reset: true)
+        }
     }
 
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void) {
@@ -512,6 +558,20 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         queue.maxConcurrentOperationCount = 2
         return queue
     }()
+    // PhotoKit's resource filename lookup is synchronous. A cancelled sort can
+    // still be inside one lookup, so reserve the browsing queue for other work.
+    private let nameSortQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount = 1
+        return queue
+    }()
+    private let analysisQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
     private var loadOperation: BlockOperation?
     // Main-thread cache from the most recent completed name index in this window.
     private var cachedNames: [String: CachedFilename] = [:]
@@ -641,24 +701,29 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 completion(albums, snapshot)
             }
         }
-        queue.addOperation(operation)
+        (sort.key == .name ? nameSortQueue : queue).addOperation(operation)
     }
 
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
-        readSearchMetadata(for: item) { completion($0?.filename) }
+        readSearchMetadata(for: item, on: queue) { completion($0?.filename) }
+    }
+
+    func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        readSearchMetadata(for: item, on: analysisQueue) { completion($0?.filename) }
     }
 
     @MainActor
     func searchIndexMetadata(for item: LibraryImageItem) async -> LibrarySearchMetadata? {
         guard let source = photoSearchIndexSource else { return nil }
         let metadata: LibrarySearchMetadata? = await withCheckedContinuation { continuation in
-            readSearchMetadata(for: item) { continuation.resume(returning: $0) }
+            readSearchMetadata(for: item, on: analysisQueue) { continuation.resume(returning: $0) }
         }
         guard photoSearchIndexSource === source, permission == .allowed else { return nil }
         return metadata
     }
 
-    private func readSearchMetadata(for item: LibraryImageItem, completion: @escaping (LibrarySearchMetadata?) -> Void) {
+    private func readSearchMetadata(for item: LibraryImageItem, on queue: OperationQueue,
+                                    completion: @escaping (LibrarySearchMetadata?) -> Void) {
         let operation = BlockOperation()
         operation.addExecutionBlock { [access] in
             let metadata = currentAsset(for: item, using: access).map {
@@ -686,7 +751,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 let group = PHAssetResource.assetResources(for: asset)
                 continuation.resume(returning: group.isEmpty ? nil : group)
             }
-            queue.addOperation(operation)
+            analysisQueue.addOperation(operation)
         }
         guard let resources, !Task.isCancelled else { return nil }
         var fingerprints: [LibraryResourceFingerprint] = []
@@ -724,25 +789,27 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
                               completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         requestImage(item: item, size: size, version: .current, resize: .fast, network: false,
-                     delivery: .highQualityFormat, progress: { _ in }) { result, _ in completion(result) }
+                     delivery: .highQualityFormat, operationQueue: analysisQueue,
+                     progress: { _ in }) { result, _ in completion(result) }
     }
 
     private func requestImage(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                               resize: PHImageRequestOptionsResizeMode, network: Bool,
-                              delivery: PHImageRequestOptionsDeliveryMode, progress: @escaping (Double) -> Void,
+                              delivery: PHImageRequestOptionsDeliveryMode, operationQueue: OperationQueue? = nil,
+                              progress: @escaping (Double) -> Void,
                               completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
         requestAsset(item, size: size, failure: (LibraryImageResult.failure, nil as CGSize?), progress: progress,
                      completion: { completion($0.0, $0.1) }, isFinal: { result in
                          if case .image(_, final: false) = result.0 { return false }
                          return true
-                     }) { access, asset, progress, deliver in
+                     }, operationQueue: operationQueue) { access, asset, progress, deliver in
             let options = PHImageRequestOptions()
             options.version = version
             options.deliveryMode = delivery
             options.resizeMode = resize
             let allowNetwork = network && asset.mediaType == .image
             options.isNetworkAccessAllowed = allowNetwork
-            if allowNetwork { options.progressHandler = { value, _, _, _ in progress(value) } }
+            if allowNetwork { options.progressHandler = { value, error, _, _ in progress(value, error) } }
             let originalSize = version == .original ? access.originalSize(for: asset) : nil
             return access.request(asset, size: size, options: options) { image, info in
                 deliver(Self.renditionResults(image, info: info, network: allowNetwork).map { ($0, originalSize) })
@@ -759,7 +826,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             options.version = .current
             options.deliveryMode = .highQualityFormat
             options.isNetworkAccessAllowed = network
-            if network { options.progressHandler = { value, _, _, _ in progress(value) } }
+            if network { options.progressHandler = { value, error, _, _ in progress(value, error) } }
             return access.requestLivePhoto(asset, size: size, options: options) { photo, info in
                 guard let result = Self.livePhotoResult(photo, info: info, network: network) else { return }
                 deliver([currentAsset(for: item, using: access) == nil ? .failure : result])
@@ -775,7 +842,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             let options = PHVideoRequestOptions()
             options.version = .current
             options.isNetworkAccessAllowed = network
-            if network { options.progressHandler = { value, _, _, _ in progress(value) } }
+            if network { options.progressHandler = { value, error, _, _ in progress(value, error) } }
             return access.requestVideo(asset, options: options) { playerItem, info in
                 if info?[PHImageCancelledKey] as? Bool == true { deliver([.failure]); return }
                 let error = info?[PHImageErrorKey] as? NSError
@@ -792,7 +859,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private func requestAsset<Result>(_ item: LibraryImageItem, size: CGSize? = nil, failure: Result,
                                       progress: @escaping (Double) -> Void,
                                       completion: @escaping (Result) -> Void, isFinal: @escaping (Result) -> Bool,
-                                      start: @escaping (PhotoKitAccess, PHAsset, @escaping (Double) -> Void,
+                                      operationQueue: OperationQueue? = nil,
+                                      start: @escaping (PhotoKitAccess, PHAsset, @escaping (Double, Error?) -> Void,
                                                         @escaping ([Result]) -> Void) -> Int32) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
@@ -809,10 +877,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
-        let reportProgress: (Double) -> Void = { [weak self, weak operation] value in
+        let reportProgress: (Double, Error?) -> Void = { [weak self, weak operation] value, error in
             DispatchQueue.main.async {
                 guard let self, let operation, self.requests[token]?.operation === operation else { return }
-                progress(value)
+                if error != nil {
+                    self.cancel(token)
+                    completion(failure)
+                } else {
+                    progress(value)
+                }
             }
         }
         operation.addExecutionBlock { [weak pending, access] in
@@ -839,7 +912,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
-        queue.addOperation(operation)
+        (operationQueue ?? queue).addOperation(operation)
         return token
     }
 
@@ -957,7 +1030,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let observer = LibraryChangeObserver { [weak self, generation] in
             guard let self, self.generation == generation else { return }
             self.invalidateCachedNames()
-            self.refreshSearchIndexSource()
+            self.refreshSearchIndexSource(synchronizeChanges: true)
             self.changed?()
         }
         self.observer = observer
@@ -966,18 +1039,28 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     }
 
     func searchIndexSourceForScan() -> PhotoSearchIndex.OpenSource? {
-        refreshSearchIndexSource()
+        refreshSearchIndexSource(synchronizeChanges: true)
         return photoSearchIndexSource
     }
 
-    private func refreshSearchIndexSource() {
+    private func refreshSearchIndexSource(synchronizeChanges: Bool = false) {
         guard observer != nil, let photoSearchIndex else { return }
-        let source = permission == .allowed ? access.searchLibraryIdentifier.flatMap { identifier in
+        let identifier = permission == .allowed ? access.searchLibraryIdentifier : nil
+        let source = identifier.flatMap { identifier in
             identifier.isEmpty ? nil : PhotoSearchIndex.Source.photos(identifier)
-        } : nil
-        guard source != photoSearchIndexSource?.source else { return }
-        photoSearchIndexSource?.close()
-        photoSearchIndexSource = source.map(photoSearchIndex.open)
+        }
+        let changedSource = source != photoSearchIndexSource?.source
+        if changedSource {
+            photoSearchIndexSource?.close()
+            photoSearchIndexSource = source.map(photoSearchIndex.open)
+        }
+        if (changedSource || synchronizeChanges), let identifier, let lease = photoSearchIndexSource {
+            Task(priority: .utility) { [access] in
+                try? await lease.synchronizePhotos { token in
+                    try access.photosIndexChanges(since: token, libraryIdentifier: identifier)
+                }
+            }
+        }
     }
 
     private func invalidateCachedNames() {

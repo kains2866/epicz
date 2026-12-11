@@ -98,7 +98,7 @@ final class VideoBar: NSVisualEffectView {
     private let slider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let timeLabel = NSTextField(labelWithString: "0:00 / 0:00")
     private let muteButton = VideoTransportButton()
-    private let statusLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private lazy var playIconWidth = playButton.widthAnchor.constraint(equalToConstant: 22)
 
     init() {
@@ -143,7 +143,7 @@ final class VideoBar: NSVisualEffectView {
 
         statusLabel.isHidden = true
         statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.maximumNumberOfLines = 2
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let stack = NSStackView(views: [playButton, statusLabel, slider, timeLabel, muteButton, volumeSlider])
         stack.spacing = 10

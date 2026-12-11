@@ -1,6 +1,19 @@
 import AppKit
 import Foundation
 
+enum LibraryPickMenu {
+    static let ratingIdentifier = NSUserInterfaceItemIdentifier("menu.rating")
+    static var ratingTitle: String { L10n.t("menu.rating", "评分") }
+    static var folderOnly: String { L10n.t("lib.culling.folderOnly", "仅适用于文件夹中的照片") }
+
+    static func describe(_ item: NSMenuItem, title: String, reason: String?) {
+        // AppKit exposes the native title to accessibility clients even for a disabled item.
+        item.title = reason.map { L10n.f("lib.culling.commandWithReason", "%1$@（%2$@）", title, $0) } ?? title
+        item.toolTip = reason
+        item.setAccessibilityHelp(reason)
+    }
+}
+
 // Issue #39: local culling state for Photos assets. Picks, color labels and local
 // ratings are Flipic's own data: they are scoped to one library plus the asset
 // localIdentifier, and they stay separate from the Photos favorite flag and from

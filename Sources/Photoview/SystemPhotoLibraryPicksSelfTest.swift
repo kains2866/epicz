@@ -65,6 +65,7 @@ enum SystemPhotoLibraryPicksSelfTest {
         let ids: [String]
         let natives: [String: Int]
         let favorites: Set<String>
+        private(set) var reads = 0
         var count: Int { ids.count }
         init(_ ids: [String], natives: [String: Int] = [:], favorites: Set<String> = []) {
             self.ids = ids
@@ -72,9 +73,10 @@ enum SystemPhotoLibraryPicksSelfTest {
             self.favorites = favorites
         }
         func item(at index: Int) -> LibraryImageItem {
-            LibraryImageItem(id: ids[index], pixelSize: CGSize(width: 24, height: 16),
-                             modificationDate: nil, isFavorite: favorites.contains(ids[index]),
-                             nativeRating: natives[ids[index]])
+            reads += 1
+            return LibraryImageItem(id: ids[index], pixelSize: CGSize(width: 24, height: 16),
+                                    modificationDate: nil, isFavorite: favorites.contains(ids[index]),
+                                    nativeRating: natives[ids[index]])
         }
         func index(of id: String) -> Int? { ids.firstIndex(of: id) }
     }
@@ -103,6 +105,18 @@ enum SystemPhotoLibraryPicksSelfTest {
         return nil
     }
 
+    private static func expectMenuReason(_ item: NSMenuItem?, _ reason: String, _ surface: String) throws {
+        let accessibleTitle = item?.accessibilityTitle()
+        try expect(accessibleTitle?.contains(reason) == true && item?.title.contains(reason) == true && item?.toolTip == reason
+                   && item?.accessibilityLabel()?.contains(reason) == true && item?.accessibilityHelp() == reason,
+                   "\(surface) exposes the reason in its native title, tooltip and accessibility text")
+    }
+
+    private static func prepareMenu(_ menu: NSMenu) {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+    }
+
     static func run() -> Int32 {
         var failures: Int32 = 0
         let cases: [(String, () throws -> Void)] = [
@@ -111,6 +125,7 @@ enum SystemPhotoLibraryPicksSelfTest {
             ("a pre-existing local rating survives an upgrade and migrates on user write", upgradePreservation),
             ("bulk commands cover the ordered selection", bulkSelection),
             ("a filmstrip context command targets only the clicked asset", contextTargeting),
+            ("Photos picking menus explain unavailable writes and show stored ratings", pickingMenus),
             ("picks stay distinct from the Photos favorite", favoriteDistinction),
             ("the app menu dispatches only writable Photos commands", appMenu),
             ("inactive viewers reject retained actions and shortcuts", inactiveViewer),
@@ -181,19 +196,22 @@ enum SystemPhotoLibraryPicksSelfTest {
     private static func upgradePreservation() throws {
         let (defaults, suite) = try isolatedDefaults()
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let store = LibraryPicksStore(libraryIdentifier: "upgrade", defaults: defaults)
-        store.setLocalRating(4, ids: ["a"])
+        defaults.set(["4\na", "0\ne"], forKey: "library.picks.upgrade.ratings")
         // The runtime gains native ratings (macOS 27); the local value must remain visible.
-        let (viewer, source, window) = try makeViewer(library: "upgrade", defaults: defaults)
+        let (viewer, source, window) = try makeViewer(library: "upgrade", defaults: defaults,
+            assets: Assets(["a", "b", "c", "d", "e"], natives: ["a": 0, "b": 5, "c": 0, "e": 5]))
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = true
-        try expect(viewer.effectiveRating(for: viewer.displayedAsset!) == 4,
+        try expect(viewer.effectiveRating(for: viewer.displayedAsset) == 4,
                    "the preserved local rating wins until the user rewrites it")
-        source.loads.removeAll()
-        source.changed?()
-        source.loads.last?.finish([], Assets(["a", "b", "c"], natives: ["b": 5]))
-        try drainMainQueue()
-        try drainMainQueue()
+        guard let assets = viewer.assets else { throw Failure("missing rating fixture assets") }
+        try expect(viewer.effectiveRating(for: assets.item(at: 2)) == 0
+                   && viewer.picksSummary(for: assets.item(at: 2)) == L10n.t("rating.none", "未评分")
+                   && viewer.effectiveRating(for: assets.item(at: 3)) == nil
+                   && viewer.picksSummary(for: assets.item(at: 3)).isEmpty,
+                   "native zero is shown as No Rating while an absent rating has no summary entry")
+        try expect(viewer.effectiveRating(for: assets.item(at: 4)) == 0,
+                   "an explicit legacy zero takes precedence over native stars")
         try KeyWindowShim.withKey(window) { viewer.setRatingSelection(2) }
         try drainMainQueue()
         try expect(source.ratingWrites.map(\.rating) == [2] && source.ratingWrites[0].ids == ["a"],
@@ -251,6 +269,59 @@ enum SystemPhotoLibraryPicksSelfTest {
         }
     }
 
+    private static func pickingMenus() throws {
+        let (defaults, suite) = try isolatedDefaults()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let assets = Assets(["a", "b", "c"])
+        let (viewer, source, window) = try makeViewer(library: "menu-help", defaults: defaults, assets: assets)
+        defer { viewer.stop(); window.orderOut(nil) }
+        source.supportsNativeRatings = false
+        viewer.picksStore.setLocalRating(4, ids: ["a"])
+        let folderOnly = L10n.t("lib.culling.folderOnly", "仅适用于文件夹中的照片")
+        let requiresSupport = L10n.t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持")
+        let readOnly = L10n.t("lib.rating.readOnlySelection", "所选照片在系统图库中为只读")
+        try KeyWindowShim.withKey(window) {
+            for (surface, menu) in [("canvas", viewer.canvas.menu),
+                                    ("filmstrip", viewer.strip.collectionView.onContextMenu?(0)),
+                                    ("culling button", viewer.buildPickFilterMenu())] {
+                guard let menu else { throw Failure("missing \(surface) menu") }
+                prepareMenu(menu)
+                for key in ["lib.pick.mark", "menu.tags"] {
+                    let item = menu.items.first { $0.identifier?.rawValue == key }
+                    try expectMenuReason(item, folderOnly, "\(surface) \(key)")
+                    try expect(item?.isEnabled == false && item?.action == nil, "\(surface) \(key) has no write action")
+                }
+                guard let rating = findItem(menu, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 4) else {
+                    throw Failure("missing \(surface) rating command")
+                }
+                try expectMenuReason(rating.parent, requiresSupport, "\(surface) Rating")
+                rating.menu?.update()
+                try expect(!rating.isEnabled && rating.state == .on, "\(surface) shows the legacy rating as read-only")
+            }
+            source.supportsNativeRatings = true
+            source.readOnly[.properties] = ["a"]
+            let menu = viewer.buildPickFilterMenu()
+            guard let rating = findItem(menu, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 4) else {
+                throw Failure("missing read-only rating command")
+            }
+            prepareMenu(menu)
+            rating.menu?.update()
+            try expectMenuReason(rating.parent, readOnly, "read-only selection")
+            try expect(!rating.isEnabled && rating.state == .on, "read-only selection shows the legacy rating")
+            try expect(source.ratingWrites.isEmpty, "inspecting disabled ratings performs no writes")
+            source.supportsNativeRatings = false
+            viewer.selectAll(nil)
+            let bulkMenu = viewer.buildPickFilterMenu()
+            guard let bulkRating = findItem(bulkMenu, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 4) else {
+                throw Failure("missing bulk rating command")
+            }
+            let reads = assets.reads
+            bulkRating.menu?.update()
+            try expect(!bulkRating.isEnabled && bulkRating.state == .mixed && assets.reads == reads,
+                       "older systems show mixed legacy ratings without reading the Photos asset snapshot again")
+        }
+    }
+
     private static func favoriteDistinction() throws {
         let (defaults, suite) = try isolatedDefaults()
         defer { UserDefaults().removePersistentDomain(forName: suite) }
@@ -297,6 +368,15 @@ enum SystemPhotoLibraryPicksSelfTest {
                 item.menu?.update()
                 return item.isEnabled
             }
+            guard let photoMenu = favorite.menu,
+                  let mark = findItem(photoMenu, action: #selector(ViewerViewController.toggleMark(_:)), tag: 0),
+                  let label = findItem(photoMenu, action: #selector(ViewerViewController.setTagColorMenu(_:)), tag: TagColor.orange.index)
+            else { throw Failure("missing Photos menu actions") }
+            prepareMenu(photoMenu)
+            let folderOnly = L10n.t("lib.culling.folderOnly", "仅适用于文件夹中的照片")
+            try expectMenuReason(mark, folderOnly, "Photo menu Mark")
+            try expectMenuReason(label.parent, folderOnly, "Photo menu Color Tags")
+            try expectMenuReason(rating.parent, L10n.t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持"), "Photo menu Rating")
             try expect(!enabled(rating) && enabled(favorite), "older runtimes offer only the native favorite")
             viewer.picksStore.setColor(.orange, ids: ["c"])
             guard let filter = findItem(main, action: #selector(ViewerViewController.setTagFilter(_:)), tag: TagColor.orange.index),
@@ -306,22 +386,23 @@ enum SystemPhotoLibraryPicksSelfTest {
             filterMenu.performActionForItem(at: filterMenu.index(of: filter))
             viewer.strip.collectionView.onClick?(0, [])
             source.supportsNativeRatings = true
+            prepareMenu(photoMenu)
+            try expect(rating.parent?.title == L10n.t("menu.rating", "评分") && rating.parent?.toolTip == nil,
+                       "native rating support clears the version explanation")
             try expect(enabled(rating), "the real star menu resolves to an enabled Photos target")
             guard let ratings = rating.menu else { throw Failure("missing rating submenu") }
             ratings.performActionForItem(at: ratings.index(of: rating))
             try expect(source.ratingWrites.last?.ids == ["a"], "app menu dispatch reached the Photos source")
-            guard let photoMenu = favorite.menu else { throw Failure("missing Photos menu") }
             photoMenu.performActionForItem(at: photoMenu.index(of: favorite))
             try expect(source.favoriteWrites.map(\.ids) == [["a"]], "the actual favorite item reached the Photos source")
             viewer.selectAll(nil)
             source.readOnly[.properties] = ["b"]
+            prepareMenu(photoMenu)
+            try expectMenuReason(rating.parent, L10n.t("lib.rating.readOnlySelection", "所选照片在系统图库中为只读"), "Photo menu read-only selection")
             try expect(!enabled(rating) && !enabled(favorite), "one unavailable asset disables the whole selection")
             viewer.setRatingSelection(2)
             viewer.toggleFavoriteSelection()
             try expect(source.ratingWrites.count == 1 && source.favoriteWrites.count == 1, "dispatch rechecks every selected asset")
-            guard let label = findItem(main, action: #selector(ViewerViewController.setTagColorMenu(_:)), tag: TagColor.orange.index) else {
-                throw Failure("missing app color command")
-            }
             try expect(!enabled(label) && viewer.picksStore.color(of: "c") == .orange, "legacy labels remain read-only")
             for action in [#selector(ViewerViewController.toggleMark(_:)), #selector(ViewerViewController.clearTagColors(_:)),
                            #selector(ViewerViewController.renameCurrent(_:)), #selector(ViewerViewController.trashCurrent(_:)),
@@ -329,6 +410,20 @@ enum SystemPhotoLibraryPicksSelfTest {
                 guard let item = findItem(main, action: action, tag: 0) else { throw Failure("missing app command \(action)") }
                 try expect(!enabled(item), "unavailable Photos command enabled: \(action)")
             }
+        }
+        let folderWindow = NSWindow(contentViewController: ViewerViewController())
+        defer { folderWindow.orderOut(nil) }
+        try KeyWindowShim.withKey(folderWindow) {
+            guard let main = NSApp.mainMenu,
+                  let mark = findItem(main, action: #selector(ViewerViewController.toggleMark(_:)), tag: 0), let photoMenu = mark.menu,
+                  let label = findItem(main, action: #selector(ViewerViewController.setTagColorMenu(_:)), tag: TagColor.orange.index),
+                  let rating = findItem(main, action: #selector(ViewerViewController.setRatingMenu(_:)), tag: 4)
+            else { throw Failure("missing folder culling menu actions") }
+            prepareMenu(photoMenu)
+            try expect(mark.title == L10n.t("menu.mark", "标记这张") && mark.toolTip == nil
+                       && label.parent?.title == L10n.t("menu.tags", "颜色标签") && label.parent?.toolTip == nil
+                       && rating.parent?.title == L10n.t("menu.rating", "评分") && rating.parent?.toolTip == nil,
+                       "switching to a folder clears the Photos explanations")
         }
     }
 

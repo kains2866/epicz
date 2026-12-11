@@ -8917,7 +8917,10 @@ extension ViewerViewController: NSMenuItemValidation {
         if let parent = menuItem.menu?.supermenu, parent === imageView.menu,
            [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))].contains(menuItem.action),
            filmstrip.collectionView.selectionIndexPaths.count > 1 { return false }
-        if menuItem.action == #selector(showPhotoSearch(_:)) { return canMountPhotoSearch }
+        if menuItem.action == #selector(showPhotoSearch(_:)) {
+            menuItem.title = L10n.t("photoSearch.field", "搜索照片")
+            return canMountPhotoSearch
+        }
         if cleanup != nil {
             // 清理模式里只留退出清理和打开别的文件夹，其余看图操作都停用
             return menuItem.action == #selector(toggleCleanup(_:)) || menuItem.action == #selector(showSettings(_:))

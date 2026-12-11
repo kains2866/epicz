@@ -74,8 +74,9 @@ extension SystemPhotoLibraryViewController {
         session.onActivate = { [weak self] in self?.displayComparisonItem($0) }
         session.onNavigate = { [weak self] in self?.navigate($0, bounce: true) }
         session.onBoundary = { [weak self] first in
-            if self?.comparison?.overlay != nil { self?.endComparison(resume: true) }
+            let wasOverlay = self?.comparison?.overlay != nil
             if first { self?.goFirst(nil) } else { self?.goLast(nil) }
+            if wasOverlay { self?.focusCanvas() }
         }
         session.onInput = { [weak self] in self?.handleComparisonKey($0) ?? true }
         session.onFilmstrip = { [weak self] in self?.toggleFilmstrip(nil) }

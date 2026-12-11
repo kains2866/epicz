@@ -113,9 +113,23 @@ enum SystemPhotoLibraryCompareSelfTest {
                     press(download)
                     let cloud = requests().last!
                     check(cloud.asset == "2" && cloud.network, "download button targets and activates its pane")
+                    cloud.progress(0.999)
+                    cloud.progress(0.5)
+                    check(download.title.contains(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
+                          "comparison download progress does not move backward")
+                    cloud.finish(.failure)
+                    check(download.title == L10n.t("photoLibrary.retry", "重试") &&
+                          download.toolTip == L10n.t("clip.err.network", "下载没有完成，请检查网络后重试"),
+                          "a failed comparison download offers Retry with connection guidance")
+                    press(download)
+                    let retry = requests().last!
+                    cloud.progress(0.8)
+                    check(retry.token != cloud.token && retry.asset == cloud.asset && retry.network &&
+                          download.title.contains(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 0)),
+                          "comparison retries the same rendition and ignores old progress")
                     perform(.comparePane)
-                    check(source.cancelled.contains(cloud.token), "switching panes cancels the inactive transfer")
-                    cloud.finish(.image(pixels, final: true))
+                    check(source.cancelled.contains(retry.token), "switching panes cancels the inactive transfer")
+                    retry.finish(.image(pixels, final: true))
                 }
                 let custom = KeyCombo(keyCode: 8, mods: [.command, .control], chars: "c")
                 let saved = Shortcuts.combo(for: .compare4)
@@ -225,9 +239,37 @@ enum SystemPhotoLibraryCompareSelfTest {
                 check(source.requests.filter(\.network).count == transfers, "closing comparison preserves explicit canvas download cancellation")
                 perform(.beforeAfter)
                 let pending = Array(requests().suffix(2))
+                let requestCount = source.requests.count
+                if let activeOverlay = find(EpiczBeforeAfterView.self, in: viewer.view),
+                   let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                    wheel1: ZoomableImageView.wheelNavInverted ? 1 : -1, wheel2: 0, wheel3: 0),
+                   let wheel = NSEvent(cgEvent: cg) {
+                    activeOverlay.afterView.scrollWheel(with: wheel)
+                    let newCanvasRequests = source.requests.dropFirst(requestCount).filter { $0.size == PHImageManagerMaximumSize }
+                    check(viewer.comparison == nil && viewer.displayedAsset?.id == "3" && newCanvasRequests.map(\.asset) == ["3"],
+                          "wheel paging out of Before/After only requests the destination photo")
+                    pending.forEach { $0.finish(.image(pixels, final: true)) }
+                    check(pending.allSatisfy { source.cancelled.contains($0.token) }
+                          && activeOverlay.afterView.currentImage == nil && activeOverlay.beforeView.currentImage == nil
+                          && viewer.canvas.currentImage == nil,
+                          "wheel paging cancels both Before/After requests and rejects late frames")
+                } else { check(false, "missing Before/After wheel fixture") }
+                strip.collectionView.onClick?(2, [])
+                perform(.beforeAfter)
+                let beforeJump = source.requests.count
+                if let activeOverlay = find(EpiczBeforeAfterView.self, in: viewer.view) {
+                    _ = window.makeFirstResponder(activeOverlay.afterView)
+                    perform(.first)
+                    let canvasRequests = source.requests.dropFirst(beforeJump).filter { $0.size == PHImageManagerMaximumSize }
+                    check(viewer.comparison == nil && viewer.displayedAsset?.id == "0" && canvasRequests.map(\.asset) == ["0"],
+                          "jumping out of Before/After only requests the destination photo")
+                } else { check(false, "missing Before/After jump fixture") }
+                strip.collectionView.onClick?(2, [])
+                perform(.beforeAfter)
+                let pendingOnRevocation = Array(requests().suffix(2))
                 source.permission = .denied
-                pending[1].finish(.image(pixels, final: false))
-                check(source.stops == 1 && find(EpiczBeforeAfterView.self, in: viewer.view) == nil && pending.allSatisfy { source.cancelled.contains($0.token) },
+                pendingOnRevocation[1].finish(.image(pixels, final: false))
+                check(source.stops == 1 && find(EpiczBeforeAfterView.self, in: viewer.view) == nil && pendingOnRevocation.allSatisfy { source.cancelled.contains($0.token) },
                       "revocation releases both versions before a late image can appear")
             }
         } catch { check(false, String(describing: error)) }

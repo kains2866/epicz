@@ -168,6 +168,16 @@ enum SystemPhotoLibraryPairSelfTest {
         toggle()
         check(wait { button("photoLibrary.download") != nil } && access.lock.withLock { access.pending == nil }, "reactivation preserves canceled RAW for the same asset version")
         check(press("photoLibrary.download") && wait { access.lock.withLock { access.pending != nil } }, "resume targets same resource")
+        let disconnected = access.lock.withLock {
+            defer { access.pending = nil }
+            return access.pending
+        }
+        disconnected?(NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkError.rawValue))
+        check(wait { button("photoLibrary.retry") != nil } && canvas.debugImage == nil,
+              "interrupted RAW download offers Retry without displaying partial data")
+        check(press("photoLibrary.retry") && wait { access.lock.withLock { access.pending != nil } } &&
+              access.lock.withLock { access.reads.last?.0 != .jpeg && access.reads.last?.1 == true },
+              "retry requests the same RAW over the network")
         toggle()
         check(wait { canvas.debugImage?.width == 24 && canvas.pixelSize.height == 48 }, "compressed alternate uses its own upright full size")
         check(access.lock.withLock { access.reads.last?.0 == .jpeg && access.reads.last?.1 == false && access.cancellations == 2 }, "switch cancels RAW and reads only local JPEG")

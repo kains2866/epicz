@@ -1579,6 +1579,7 @@ Esc  先关掉右上角的照片信息
 "photoSearch.stoppedMatches" = "已停止 · %1$@ 张匹配";
 "photoSearch.error" = "无法搜索照片";
 "photoSearch.field" = "搜索照片";
+"photoSearch.limitedOCR" = "Rosetta 下的图中文字识别仅支持部分语言。请以 Apple 芯片原生模式打开 epicz，以识别更多语言。";
 "photoSearch.mode.all" = "全部";
 "photoSearch.mode.content" = "内容";
 "photoSearch.mode.text" = "文字";
@@ -1653,6 +1654,10 @@ Esc  先关掉右上角的照片信息
 "lib.filter.color" = "按颜色标签筛选";
 "menu.favorite" = "Photos 收藏";
 "lib.rating.failed" = "无法保存星级评分";
+"lib.culling.commandWithReason" = "%1$@（%2$@）";
+"lib.culling.folderOnly" = "仅适用于文件夹中的照片";
+"lib.rating.requiresSupport" = "需要 macOS 27+ 的 Photos 评分支持";
+"lib.rating.readOnlySelection" = "所选照片在系统图库中为只读";
 "lib.favorite.failed" = "无法修改 Photos 收藏";
 "photoSearch.library" = "搜索图库照片";
 "menu.reviewQuality" = "复查照片质量…";

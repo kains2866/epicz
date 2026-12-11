@@ -1562,6 +1562,7 @@ Return  Переименовать текущее изображение
 "photoSearch.stoppedMatches" = "Поиск остановлен · найдено %1$@";
 "photoSearch.error" = "Не удалось выполнить поиск фото";
 "photoSearch.field" = "Поиск фото";
+"photoSearch.limitedOCR" = "При работе через Rosetta распознаётся меньше языков. Запустите epicz в нативном режиме на чипе Apple, чтобы распознавать больше языков.";
 "photoSearch.mode.all" = "Всё";
 "photoSearch.mode.content" = "Содержимое";
 "photoSearch.mode.text" = "Текст";
@@ -1636,6 +1637,10 @@ Return  Переименовать текущее изображение
 "lib.filter.color" = "Фильтр по цветной метке";
 "menu.favorite" = "Избранное в Photos";
 "lib.rating.failed" = "Не удалось сохранить оценку";
+"lib.culling.commandWithReason" = "%1$@ (%2$@)";
+"lib.culling.folderOnly" = "Только для фото в папках";
+"lib.rating.requiresSupport" = "Требует поддержки оценок в «Фото» начиная с macOS 27";
+"lib.rating.readOnlySelection" = "Выбранные фото доступны в «Фото» только для чтения";
 "lib.favorite.failed" = "Не удалось изменить избранное в Photos";
 "photoSearch.library" = "Поиск по фото медиатеки";
 "menu.reviewQuality" = "Проверить качество фото…";

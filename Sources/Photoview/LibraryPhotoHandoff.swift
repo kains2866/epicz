@@ -160,7 +160,13 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
         else { chooseHandoffApp(remember: false, sender: sender) }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) { populateOpenWithMenu(menu) }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu is LibraryOpenWithMenu {
+            populateOpenWithMenu(menu)
+        } else if let rating = menu.items.first(where: { $0.identifier == LibraryPickMenu.ratingIdentifier }) {
+            LibraryPickMenu.describe(rating, title: LibraryPickMenu.ratingTitle, reason: ratingUnavailableReason(for: rating))
+        }
+    }
 
     func populateOpenWithMenu(_ menu: NSMenu) {
         menu.removeAllItems()

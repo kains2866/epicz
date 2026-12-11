@@ -236,6 +236,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private static let libraryFieldMinimum: CGFloat = 96
     private static let compactModeWidth: CGFloat = 36
     private lazy var stopTitle = L10n.t("photoSearch.stop", "停止搜索")
+    private lazy var limitedOCRHelp = PhotoSearchVision.usesLimitedOCR
+        ? L10n.t("photoSearch.limitedOCR", "Rosetta 下的图中文字识别仅支持部分语言。请以 Apple 芯片原生模式打开 epicz，以识别更多语言。") : nil
+    private var currentOCRHelp: String? { modes[modeControl.selectedSegment].includesText ? limitedOCRHelp : nil }
     private lazy var controlsTop = controlsRow.topAnchor.constraint(equalTo: topAnchor, constant: 6)
     private lazy var controlsRowInsets = [
         controlsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -390,7 +393,14 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         for item in compactMode.itemArray.dropFirst() { item.state = item.tag == index ? .on : .off }
         let title = modeControl.label(forSegment: index) ?? ""
         compactMode.setAccessibilityValue(title)
-        compactMode.toolTip = (compactMode.accessibilityLabel() ?? "") + " · " + title
+        let help = currentOCRHelp
+        let name = (compactMode.accessibilityLabel() ?? "") + " · " + title
+        compactMode.toolTip = [name, help].compactMap { $0 }.joined(separator: "\n")
+        searchField.toolTip = help
+        modeControl.toolTip = help
+        for control in [searchField, modeControl, compactMode] as [NSControl] {
+            control.setAccessibilityHelp(help)
+        }
     }
 
     private func updateLibraryAction() {
@@ -511,9 +521,10 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     private func renderStatus(previous: Status) {
         let message = status.text + statusSuffix
-        statusLabel.toolTip = message.isEmpty ? nil : message
+        let detail = [message.isEmpty ? nil : message, currentOCRHelp].compactMap { $0 }.joined(separator: "\n")
+        statusLabel.toolTip = detail.isEmpty ? nil : detail
         if onLibraryExit != nil {
-            statusLabel.setAccessibilityLabel(message.isEmpty ? nil : message)
+            statusLabel.setAccessibilityLabel(detail.isEmpty ? nil : detail)
             statusLabel.isHidden = message.isEmpty
         } else {
             statusLabel.stringValue = message
@@ -548,7 +559,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         if let window, window.isVisible, hasStatus, !isHiddenOrHasHiddenAncestor,
            !isSearching || !previous.isSearching {
             NSAccessibility.post(element: window, notification: .announcementRequested,
-                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+                                 userInfo: [.announcement: detail, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }
     }
 }

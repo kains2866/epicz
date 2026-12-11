@@ -1567,6 +1567,7 @@ Return  重新命名目前圖片
 "photoSearch.stoppedMatches" = "已停止 · %1$@ 張相符";
 "photoSearch.error" = "無法搜尋照片";
 "photoSearch.field" = "搜尋照片";
+"photoSearch.limitedOCR" = "透過 Rosetta 執行時，圖片文字辨識只支援部分語言。請在 Apple 晶片上以原生模式開啟 epicz，以辨識更多語言。";
 "photoSearch.mode.all" = "全部";
 "photoSearch.mode.content" = "內容";
 "photoSearch.mode.text" = "文字";
@@ -1641,6 +1642,10 @@ Return  重新命名目前圖片
 "lib.filter.color" = "依顏色標籤篩選";
 "menu.favorite" = "Photos 收藏";
 "lib.rating.failed" = "無法儲存星級評分";
+"lib.culling.commandWithReason" = "%1$@（%2$@）";
+"lib.culling.folderOnly" = "僅適用於資料夾中的照片";
+"lib.rating.requiresSupport" = "需要 macOS 27+ 的 Photos 評分支援";
+"lib.rating.readOnlySelection" = "所選照片在系統圖庫中為唯讀";
 "lib.favorite.failed" = "無法修改 Photos 收藏";
 "photoSearch.library" = "搜尋圖庫照片";
 "menu.reviewQuality" = "複查照片品質…";

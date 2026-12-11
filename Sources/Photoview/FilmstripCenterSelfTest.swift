@@ -306,6 +306,21 @@ enum FilmstripCenterSelfTest {
         }
         spin(0.45)
         check(abs(strip.debugScrollX - end) <= 1, "\(name) settles at \(end), actual \(strip.debugScrollX)")
+        if !reduced, let window = strip.window, let contentView = window.contentView {
+            let originalSize = contentView.bounds.size
+            position(start)
+            click(index, in: strip)
+            spin(0.04)
+            window.setContentSize(NSSize(width: 640, height: 420))
+            contentView.layoutSubtreeIfNeeded()
+            spin(0.4)
+            let resizedTarget = target(index)
+            check(displayed() == index && abs(strip.debugScrollX - resizedTarget) <= 1,
+                  "\(name) finishes centering after resizing to 640×420 (expected \(resizedTarget), actual \(strip.debugScrollX))")
+            window.setContentSize(originalSize)
+            contentView.layoutSubtreeIfNeeded()
+            position(end)
+        }
         click(index + 3, in: strip)
         spin(0.045)
         let turn = strip.debugScrollX

@@ -5,13 +5,12 @@ import Photos
 /// deliver a degraded image or a terminal callback after its native cancellation.
 @MainActor
 final class LibraryComparisonRendition: NSObject {
-    private enum State { case loading, ready, cloud, downloading, failed }
     let source: SystemLibraryProviding
     let image: ZoomableImageView
     let version: PHImageRequestOptionsVersion
     let button = NSButton()
     private(set) var item: LibraryImageItem
-    private var state = State.loading
+    private var state = LibraryImageStatus.loading
     private var request: Int32?
     private var generation = 0
     private var edge = 0
@@ -44,19 +43,19 @@ final class LibraryComparisonRendition: NSObject {
         let zoom = active ? max(1, image.viewState.zoom) : 1
         let requested = Int(ceil(min(active ? 3072 : 1536, viewport * zoom) / 256)) * 256
         guard requested != edge else { return }
-        if state == .downloading { return }
+        if case .downloading = state { return }
         if requested < edge, let pixels = image.currentImage, max(pixels.width, pixels.height) > requested,
            let smaller = ImageExporter.scaled(pixels, longEdge: requested) {
             place?(smaller, image.pixelSize, image.isShowingDraft)
         }
         edge = requested
         // Explicitly paused or failed transfers stay paused when the viewport changes.
-        if state == .cloud || state == .failed { return }
+        if state.awaitingAction != nil { return }
         load(network: false)
     }
 
     func deactivate() {
-        if state == .downloading { cancel(); show(.cloud) }
+        if case .downloading = state { cancel(); show(.cloud) }
     }
 
     func replace(with next: LibraryImageItem) {
@@ -95,7 +94,7 @@ final class LibraryComparisonRendition: NSObject {
         guard canRead?() == true else { return }
         onActivate?()
         switch state {
-        case .cloud, .failed: load(network: true)
+        case .cloud, .failure: load(network: true)
         case .downloading: deactivate()
         default: break
         }
@@ -105,11 +104,12 @@ final class LibraryComparisonRendition: NSObject {
         guard edge > 0, canRead?() == true else { return }
         cancel()
         let token = generation
-        show(network ? .downloading : .loading)
+        show(network ? .downloading(0) : .loading)
         let id = source.request(item: item, size: CGSize(width: edge, height: edge), version: version,
                                 resize: .exact, network: network, progress: { [weak self] progress in
-            guard let self, self.generation == token, self.canRead?() == true, progress.isFinite else { return }
-            self.show(.downloading, percent: Int(min(1, max(0, progress)) * 100))
+            guard let self, self.generation == token, self.canRead?() == true,
+                  let next = self.state.advancingDownload(to: progress) else { return }
+            self.show(next)
         }) { [weak self, edge] result, originalSize in
             guard let self, self.generation == token, self.canRead?() == true else { return }
             guard self.source.isCurrent(self.item) else {
@@ -121,7 +121,7 @@ final class LibraryComparisonRendition: NSObject {
             case let .image(pixels, final):
                 guard let bounded = ImageExporter.scaled(pixels, longEdge: edge) else {
                     self.cancel()
-                    self.show(.failed)
+                    self.show(.failure(network: network))
                     return
                 }
                 var size = originalSize ?? self.item.pixelSize
@@ -131,8 +131,8 @@ final class LibraryComparisonRendition: NSObject {
                 self.place?(bounded, size, !final)
                 if !final { return }
                 self.show(.ready)
-            case .cloud: self.show(network ? .failed : .cloud)
-            case .failure: self.show(.failed)
+            case .cloud: self.show(network ? .failure(network: true) : .cloud)
+            case .failure: self.show(.failure(network: network))
             }
             self.generation += 1
             self.request = nil
@@ -140,16 +140,17 @@ final class LibraryComparisonRendition: NSObject {
         if generation == token { request = id }
     }
 
-    private func show(_ next: State, percent: Int = 0) {
+    private func show(_ next: LibraryImageStatus) {
         state = next
+        button.toolTip = next == .failure(network: true) ? LibraryImageStatus.downloadFailureMessage : nil
         let label: String
         switch next {
         case .loading: label = L10n.t("photoLibrary.loading", "正在载入…")
-        case .ready: label = ""
         case .cloud: label = L10n.t("photoLibrary.download", "下载以查看")
-        case .failed: label = L10n.t("photoLibrary.retry", "重试")
-        case .downloading:
+        case .failure: label = L10n.t("photoLibrary.retry", "重试")
+        case .downloading(let percent):
             label = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent) + " · " + L10n.t("alert.cancel", "取消")
+        default: label = ""
         }
         button.isHidden = next == .ready
         button.isEnabled = next != .loading

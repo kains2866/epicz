@@ -169,7 +169,12 @@ final class FilmstripView: NSScrollView {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             scrollClip(to: end)
         } else {
-            let animation = FilmstripCenterAnimation(index: index, start: start, end: end) { [weak self] x in
+            let viewportWidth = contentView.bounds.width
+            let animation = FilmstripCenterAnimation(index: index, start: start, destination: { [weak self] in
+                // The rest of the animation must follow the new viewport after a resize.
+                guard let self, self.contentView.bounds.width != viewportWidth else { return end }
+                return self.centerOffset(for: index) ?? end
+            }) { [weak self] x in
                 self?.scrollClip(to: x)
             }
             centering = animation
@@ -238,14 +243,15 @@ final class FilmstripView: NSScrollView {
 /// Drive the actual clip bounds so hit testing, thumbnail reuse and the scrollbar track each frame.
 private final class FilmstripCenterAnimation: NSAnimation {
     let index: Int
-    let end: CGFloat
+    var end: CGFloat { destination() }
     private let startX: CGFloat
+    private let destination: () -> CGFloat
     private let update: (CGFloat) -> Void
 
-    init(index: Int, start: CGFloat, end: CGFloat, update: @escaping (CGFloat) -> Void) {
+    init(index: Int, start: CGFloat, destination: @escaping () -> CGFloat, update: @escaping (CGFloat) -> Void) {
         self.index = index
         self.startX = start
-        self.end = end
+        self.destination = destination
         self.update = update
         super.init(duration: 0.24, animationCurve: .easeInOut)
         animationBlockingMode = .nonblocking

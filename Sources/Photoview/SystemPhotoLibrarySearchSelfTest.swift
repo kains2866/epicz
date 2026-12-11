@@ -135,6 +135,18 @@ enum SystemPhotoLibrarySearchSelfTest {
               let field = descendants(bar).compactMap({ $0 as? NSSearchField }).first,
               let segmented = descendants(bar).compactMap({ $0 as? NSSegmentedControl }).first
         else { check(false, "missing native search controls"); return }
+        if PhotoSearchVision.usesLimitedOCR {
+            let warning = L10n.t("photoSearch.limitedOCR", "")
+            check(!warning.isEmpty && field.toolTip == warning && field.accessibilityHelp() == warning,
+                  "the search field explains the Rosetta text recognition limit")
+            bar.restoreQuery("", mode: .content)
+            check(field.toolTip == nil && field.accessibilityHelp() == nil && segmented.toolTip == nil,
+                  "Content search hides help unrelated to its recognition mode")
+            bar.restoreQuery("", mode: .text)
+            check(field.toolTip == warning && segmented.toolTip == warning && segmented.accessibilityHelp() == warning,
+                  "Text search explains the Rosetta recognition limit in the field and scope controls")
+            bar.restoreQuery("", mode: .all)
+        }
         root.layoutSubtreeIfNeeded()
         let wideToolbar = rect(viewer.tools.corner)
         let wideSearch = rect(bar)

@@ -918,7 +918,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(changeAlbum(_:)): return available && !isPeeking
         case #selector(showPhotoReview(_:)):
             return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
-        case #selector(showLibraryPhotoSearch(_:)): return acceptsLibraryMenu(menuItem) && libraryToolsAvailable
+        case #selector(showLibraryPhotoSearch(_:)):
+            menuItem.title = L10n.t("photoSearch.library", "搜索图库照片")
+            return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !isPeeking
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(rotateCW(_:)), #selector(rotateCCW(_:)):
             return editCommandsAvailable && editor?.canAdjust == true
@@ -966,14 +968,23 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return canCopy(action, sender: menuItem)
         case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
         case #selector(setLibraryRatingMenu(_:)), #selector(ViewerViewController.setRatingMenu(_:)):
-            guard source.supportsNativeRatings, let stars = ratingValue(tag: menuItem.tag),
-                  let items = writableProperties(menuItem) else { return false }
+            guard let stars = ratingValue(tag: menuItem.tag), hasPropertyCommandSelection(menuItem) else {
+                menuItem.state = .off
+                return false
+            }
             let state = picksStore.state()
-            let matches = items.lazy.filter { item in
-                LibraryRatingResolver.effective(local: state.rating(of: item.id), native: item.nativeRating) == stars
-            }.count
-            menuItem.state = matches == 0 ? .off : (matches == items.count ? .on : .mixed)
-            return true
+            let supportsNativeRatings = source.supportsNativeRatings
+            let items = supportsNativeRatings ? selectedVersions() : []
+            let matches: Int
+            if supportsNativeRatings {
+                matches = items.lazy.filter { item in
+                    LibraryRatingResolver.effective(local: state.rating(of: item.id), native: item.nativeRating) == stars
+                }.count
+            } else {
+                matches = selection.members.values.lazy.filter { state.rating(of: $0) == stars }.count
+            }
+            menuItem.state = matches == 0 ? .off : (matches == selection.members.count ? .on : .mixed)
+            return !items.isEmpty && source.canPerform(.properties, on: items)
         case #selector(toggleFavoriteMenu(_:)):
             guard writableProperties(menuItem) != nil else { return false }
             menuItem.state = menuTargetItem?.isFavorite == true ? .on : .off
@@ -1515,10 +1526,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func navigate(_ delta: Int, bounce: Bool) {
         guard selectionAvailable || editor?.canLeavePreparation == true, let assets, delta != 0 else { return }
-        if let comparison {
-            if comparison.grid != nil { navigateComparison(delta, in: assets); return }
-            endComparison(resume: true)
-        }
+        if comparison?.grid != nil { navigateComparison(delta, in: assets); return }
+        let wasComparing = comparison != nil
+        defer { if wasComparing { focusCanvas() } }
         let count = assets.count
         if selection.members.count > 1 {
             let picked = selection.members.keys
@@ -1530,14 +1540,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     dismissEdit()
                 }
                 filmstripMenuTarget = nil
+                endComparison(resume: false)
                 display(next, in: assets, selectionChanged: false)
-            } else if bounce { canvas.bounce(direction: delta) }
+            } else {
+                endComparison(resume: true)
+                if bounce { canvas.bounce(direction: delta) }
+            }
             return
         }
         let next = index + delta
         if (0..<count).contains(next) { select(next) }
         else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
-        else if bounce { canvas.bounce(direction: delta) }
+        else {
+            endComparison(resume: true)
+            if bounce { canvas.bounce(direction: delta) }
+        }
     }
 
     private func flashMessage(_ text: String) {
@@ -1560,7 +1577,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         return isViewLoaded && view.window != nil && view.window === NSApp.keyWindow
     }
 
-    @objc func showLibraryPhotoSearch(_ sender: Any?) {
+    @objc(showPhotoSearch:) func showLibraryPhotoSearch(_ sender: Any?) {
         guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
         stopSlideshow()
         let wasMounted = searchController.isMounted
@@ -1581,7 +1598,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     ) async -> LibrarySearchAnalysis? {
         guard hasAccess() else { return nil }
         let name: String? = await withCheckedContinuation { continuation in
-            source.filename(for: item) { continuation.resume(returning: $0) }
+            source.analysisFilename(for: item) { continuation.resume(returning: $0) }
         }
         guard !Task.isCancelled else { return nil }
         guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: 1024, from: source) else {
@@ -1589,7 +1606,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return nil
         }
         let vision = try? await recognizeSearchImage(pixel, mode)
-        return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name)
+        return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name,
+                                     isTextLimited: vision?.isTextLimited == true)
     }
 
     private func rememberSearchScope(_ assets: LibraryAssets) {
@@ -1746,7 +1764,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: CleanupScanner.analysisMaxPixel, from: source)
         else { return nil }
         let name = await withCheckedContinuation { continuation in
-            source.filename(for: item) { continuation.resume(returning: $0) }
+            source.analysisFilename(for: item) { continuation.resume(returning: $0) }
         }
         guard !Task.isCancelled, source.permission == .allowed else { return nil }
         return await LibraryQualitySample.analyze(pixel, filename: name)
@@ -1858,8 +1876,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         show(paused ?? (network ? .downloading(0) : .loading))
         let member = preview.member
         let progress: (Double) -> Void = { [weak self] value in
-            guard let self, self.imageGeneration == generation, network, value.isFinite, self.hasAccess() else { return }
-            self.show(.downloading(Int((min(1, max(0, value)) * 100).rounded())))
+            guard let self, self.imageGeneration == generation, network, self.hasAccess(),
+                  let next = self.status.advancingDownload(to: value) else { return }
+            self.show(next)
         }
         let finish: (LibraryImageResult) -> Void = { [weak self] result in
             guard let self, self.imageGeneration == generation, self.selected == item, self.hasAccess() else { return }
@@ -1968,8 +1987,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case .missingLiveResource:
             text = L10n.t("photoLibrary.liveMissingResource", "照片图库缺少播放此实况照片所需的资源。")
             action = L10n.t("dp.close", "关闭")
-        case .failure:
-            if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
+        case .failure(let network):
+            if network { text = Status.downloadFailureMessage }
+            else if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
             else { text = L10n.t("photoLibrary.failure", "无法载入此照片。") }
             action = L10n.t("photoLibrary.retry", "重试")
         }
@@ -2062,8 +2082,9 @@ extension SystemPhotoLibraryViewController {
         let backing = canvas.convertToBacking(canvas.bounds).size
         let size = CGSize(width: max(1, backing.width.rounded(.up)), height: max(1, backing.height.rounded(.up)))
         let token = provider.requestLivePhoto(item, size: size, network: network) { [weak self] value in
-            guard let self, self.isCurrentLiveRequest(generation, item), network, value.isFinite else { return }
-            self.liveStatus = .downloading(Int((min(1, max(0, value)) * 100).rounded()))
+            guard let self, self.isCurrentLiveRequest(generation, item), network,
+                  let next = self.liveStatus?.advancingDownload(to: value) else { return }
+            self.liveStatus = next
             self.renderNotice()
         } completion: { [weak self] result in
             guard let self, self.isCurrentLiveRequest(generation, item) else { return }
@@ -2850,11 +2871,31 @@ extension SystemPhotoLibraryViewController {
 // MARK: - Picks, local ratings, color labels and filters (issue #39)
 
 extension SystemPhotoLibraryViewController {
-    private func writableProperties(_ sender: Any?) -> [LibraryImageItem]? {
+    private func hasPropertyCommandSelection(_ sender: Any?) -> Bool {
         guard selectionAvailable, !scopeLoadPending, let window = view.window, window === NSApp.keyWindow,
-              window.attachedSheet == nil, validCommandScope(sender) else { return nil }
+              window.attachedSheet == nil, !selection.members.isEmpty else { return false }
+        return validCommandScope(sender)
+    }
+
+    private func propertyCommandItems(_ sender: Any?) -> [LibraryImageItem]? {
+        guard hasPropertyCommandSelection(sender) else { return nil }
         let items = selectedVersions()
-        return source.canPerform(.properties, on: items) ? items : nil
+        return items.isEmpty ? nil : items
+    }
+
+    private func writableProperties(_ sender: Any?) -> [LibraryImageItem]? {
+        guard let items = propertyCommandItems(sender), source.canPerform(.properties, on: items) else { return nil }
+        return items
+    }
+
+    func ratingUnavailableReason(for item: NSMenuItem) -> String? {
+        if !source.supportsNativeRatings {
+            return L10n.t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持")
+        }
+        if let items = propertyCommandItems(item), !source.canPerform(.properties, on: items) {
+            return L10n.t("lib.rating.readOnlySelection", "所选照片在系统图库中为只读")
+        }
+        return nil
     }
 
     private var menuTargetItem: LibraryImageItem? {
@@ -2892,6 +2933,7 @@ extension SystemPhotoLibraryViewController {
     /// Adds native Photos properties and read-only filters to a snapshot-bound menu.
     func addPicksCommands(to menu: NSMenu, target: LibraryMenuTarget?) {
         guard let scope = batchScope(target: target) else { return }
+        menu.delegate = self
         func bind(_ command: NSMenuItem) {
             command.target = self
             command.representedObject = scope
@@ -2900,12 +2942,13 @@ extension SystemPhotoLibraryViewController {
 
         // Keep the familiar folder commands visible without attaching a write action to them.
         for (key, fallback) in [("lib.pick.mark", "标记 / 取消标记"), ("menu.tags", "颜色标签")] {
-            let unavailable = menu.addItem(withTitle: L10n.t(key, fallback), action: nil, keyEquivalent: "")
+            let unavailable = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
             unavailable.identifier = NSUserInterfaceItemIdentifier(key)
+            LibraryPickMenu.describe(unavailable, title: L10n.t(key, fallback), reason: LibraryPickMenu.folderOnly)
             unavailable.isEnabled = false
         }
 
-        let ratings = NSMenu(title: L10n.t("menu.rating", "星级"))
+        let ratings = NSMenu(title: LibraryPickMenu.ratingTitle)
         for stars in (0...5).reversed() {
             let entry = NSMenuItem(title: stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars),
                                    action: #selector(setLibraryRatingMenu(_:)), keyEquivalent: "")
@@ -2913,7 +2956,9 @@ extension SystemPhotoLibraryViewController {
             bind(entry)
             ratings.addItem(entry)
         }
-        let ratingEntry = menu.addItem(withTitle: L10n.t("menu.rating", "星级"), action: nil, keyEquivalent: "")
+        let ratingEntry = menu.addItem(withTitle: ratings.title, action: nil, keyEquivalent: "")
+        ratingEntry.identifier = LibraryPickMenu.ratingIdentifier
+        ratingEntry.representedObject = scope
         ratingEntry.submenu = ratings
 
         let favorite = NSMenuItem(title: L10n.t("menu.favorite", "Photos 收藏"),

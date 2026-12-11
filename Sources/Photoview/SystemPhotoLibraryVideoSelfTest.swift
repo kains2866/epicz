@@ -5,6 +5,53 @@ import Photos
 
 @MainActor
 enum SystemPhotoLibraryVideoSelfTest {
+    private final class InterruptedDownload: PhotoKitAccess, @unchecked Sendable {
+        final class Asset: PHAsset, @unchecked Sendable {
+            override var localIdentifier: String { "interrupted-clip" }
+            override var mediaType: PHAssetMediaType { .video }
+            override var duration: TimeInterval { 8 }
+        }
+
+        let asset = Asset()
+        let url: URL
+        private let lock = NSLock()
+        private var attempts = 0
+        private var cancelledIDs: [Int32] = []
+        var status: PHAuthorizationStatus { .limited }
+        var nativeCancellation: Bool { lock.withLock { cancelledIDs == [17] } }
+        init(url: URL) { self.url = url }
+
+        func asset(id: String) -> PHAsset? { id == asset.localIdentifier ? asset : nil }
+        func requestVideo(_ asset: PHAsset, options: PHVideoRequestOptions,
+                          result: @escaping (AVPlayerItem?, [AnyHashable: Any]?) -> Void) -> Int32 {
+            if lock.withLock({ attempts += 1; return attempts }) > 1 {
+                result(AVPlayerItem(url: url), nil)
+                return 18
+            }
+            var stop = ObjCBool(false)
+            options.progressHandler?(0.42, nil, &stop, nil)
+            let error = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkError.rawValue)
+            options.progressHandler?(0.42, error, &stop, nil)
+            options.progressHandler?(0.8, nil, &stop, nil)
+            return 17
+        }
+
+        func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void) { callback(status) }
+        func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection> { preconditionFailure() }
+        func assets(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset> { preconditionFailure() }
+        func originalFilename(for asset: PHAsset) -> String? { nil }
+        func originalSize(for asset: PHAsset) -> CGSize? { nil }
+        func assets(ids: [String]) -> PHFetchResult<PHAsset> { preconditionFailure() }
+        func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
+                     result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 { preconditionFailure() }
+        func requestLivePhoto(_ asset: PHAsset, size: CGSize, options: PHLivePhotoRequestOptions,
+                              result: @escaping (PHLivePhoto?, [AnyHashable: Any]?) -> Void) -> Int32 { preconditionFailure() }
+        func cancel(_ id: Int32) { lock.withLock { cancelledIDs.append(id) } }
+        func register(_ observer: PHPhotoLibraryChangeObserver) {}
+        func unregister(_ observer: PHPhotoLibraryChangeObserver) {}
+        func transact(_ changes: @escaping () throws -> Void) throws { preconditionFailure() }
+    }
+
     private final class VideoLibrary: FakeLibrary, LibraryVideoProviding {
         struct VideoRequest {
             let token: Int32
@@ -54,6 +101,24 @@ enum SystemPhotoLibraryVideoSelfTest {
             let deadline = Date(timeIntervalSinceNow: 5)
             while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
             return condition()
+        }
+        do {
+            let access = InterruptedDownload(url: fixtures.appendingPathComponent("independent-video.mp4"))
+            let source = SystemPhotoLibrarySource(access: access)
+            let item = LibraryImageItem(asset: access.asset)
+            var updates: [Double] = [], failures = 0
+            let token = source.requestVideo(item, network: true, progress: { updates.append($0) }) { result in
+                if case .failure = result { failures += 1 }
+            }
+            check(wait { failures == 1 && access.nativeCancellation } && updates == [0.42],
+                  "a PhotoKit progress error fails and cancels video preparation once, even before a native request ID is published")
+            var retried = false
+            let retry = source.requestVideo(item, network: true, progress: { _ in }) { result in
+                if case .item = result { retried = true }
+            }
+            check(wait { retried } && failures == 1 && updates == [0.42], "a new request succeeds after a PhotoKit progress error")
+            source.cancel(token)
+            source.cancel(retry)
         }
         func find<T: NSView>(_ type: T.Type, in root: NSView, where matches: (T) -> Bool = { _ in true }) -> T? {
             guard !root.isHidden else { return nil }
@@ -268,6 +333,13 @@ enum SystemPhotoLibraryVideoSelfTest {
         func latestPoster() -> FakeLibrary.Request? {
             source.requests.last { $0.asset == clip.id && $0.size.width != FilmstripView.thumbPixel }
         }
+        func wheel(_ view: NSView, forward: Bool) {
+            let down = forward != ZoomableImageView.wheelNavInverted
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                   wheel1: down ? -1 : 1, wheel2: 0, wheel3: 0),
+                  let event = NSEvent(cgEvent: cg) else { check(false, "cannot create a scroll event"); return }
+            view.scrollWheel(with: event)
+        }
 
         source.loads.last?.finish(albums, all)
         check(viewer.canStartSlideshow, "stills and Live Photos can be played together in a slideshow")
@@ -310,14 +382,19 @@ enum SystemPhotoLibraryVideoSelfTest {
         viewer.toggleInfoPanel(nil)
         let stillInfo = details.info.count
         let focusBeforeVideo = details.focus.count
-        viewer.navigateForward(nil)
+        wheel(canvas, forward: true)
         check(viewer.validateMenuItem(liveCommand), "the Live Photo retains the motion command")
         check(button("photoLibrary.browse.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
         viewer.playLivePhoto(liveCommand)
         let liveRequest = source.liveRequests.last
-        viewer.navigateForward(nil)
-        check(liveRequest.map { source.cancelled.contains($0.token) } == true, "switching from Live Photo to video cancels live motion")
+        let liveStill = source.mainRequest
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.075))
+        wheel(canvas, forward: true)
+        check(viewer.displayedAsset == clip && liveRequest.map { source.cancelled.contains($0.token) } == true,
+              "wheel paging from Live Photo to video cancels live motion")
         liveRequest?.finish(.cloud)
+        liveStill?.finish(.image(poster, final: false))
+        check(canvas.currentImage == nil, "a late Live Photo still cannot replace the video poster")
         check(!viewer.validateMenuItem(liveCommand) && !viewer.validateMenuItem(share) && !viewer.validateMenuItem(pair) &&
               !viewer.validateMenuItem(originals) && !viewer.validateMenuItem(zoom) && button("photoLibrary.browse.edit") == nil,
               "a video disables Live Photo controls and still-only edit, pair, share, original export and zoom")
@@ -474,8 +551,21 @@ enum SystemPhotoLibraryVideoSelfTest {
                       "user-initiated download reports progress for the selected video")
                 checkStatus(cancel, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 42))
                 try snapshot("download", in: window)
+                cloud.progress(0.999)
+                cloud.progress(0.5)
+                cloud.progress(1)
+                check(shows(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
+                      "video progress stays below completion until a result and never moves backward")
                 cloud.finish(.failure)
-                checkStatus(L10n.t("photoLibrary.retry", "重试"), L10n.t("photoLibrary.videoFailure", "无法播放此视频。"))
+                let connectionHint = L10n.t("clip.err.network", "下载没有完成，请检查网络后重试")
+                checkStatus(L10n.t("photoLibrary.retry", "重试"), connectionHint)
+                if let label = find(NSTextField.self, in: root, where: { $0.stringValue == connectionHint }),
+                   let cell = label.cell?.copy() as? NSCell {
+                    cell.stringValue = "Der Download wurde nicht abgeschlossen. Prüfe die Internetverbindung und versuche es erneut."
+                    let needed = cell.cellSize(forBounds: label.bounds)
+                    check(cell.wraps && needed.height <= transport.bounds.height && needed.width <= label.bounds.width,
+                          "the connection hint has room to wrap inside the fixed video transport")
+                } else { check(false, "the connection hint is visible") }
                 check(click(L10n.t("photoLibrary.retry", "重试")), "a failed cloud download can retry")
                 guard let retry = source.videoRequests.last else { return }
                 check(retry.network && retry.token != cloud.token, "Retry keeps the explicit cloud intent")
@@ -540,6 +630,26 @@ enum SystemPhotoLibraryVideoSelfTest {
                 } else { check(false, "native player does not expose the dedicated video's duration") }
                 press(53, "\u{1B}")
                 check(player() == nil && playing?.currentItem == nil && playing?.rate == 0, "Escape detaches the player and releases its item")
+                for _ in 0..<4 {
+                    check(play(), "video can play again after teardown")
+                    weak var detachedPlayer: AVPlayer?
+                    autoreleasepool {
+                        source.videoRequests.last?.finish(.item(AVPlayerItem(url: file)))
+                        guard let view = player() else { check(false, "wheel fixture needs a player"); return }
+                        detachedPlayer = view.player
+                        let oldPoster = latestPoster()
+                        wheel(view, forward: false)
+                        oldPoster?.finish(.image(poster, final: true))
+                        check(viewer.displayedAsset == live && view.player == nil && detachedPlayer?.currentItem == nil
+                              && player() == nil && canvas.currentImage == nil,
+                              "wheel paging detaches the video and rejects its late poster")
+                    }
+                    check(wait { detachedPlayer == nil }, "the detached AVPlayer deallocates")
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.075))
+                    wheel(canvas, forward: true)
+                    check(viewer.displayedAsset == clip, "wheel paging returns to the video")
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.075))
+                }
                 source.immediateVideoResult = .item(AVPlayerItem(url: fixtures.appendingPathComponent("absent.mp4")))
                 if let transport = button("video.play") {
                     check(transport.sendAction(transport.action, to: transport.target), "transport dispatches the same playback command")

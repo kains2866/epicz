@@ -1562,6 +1562,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoSearch.stoppedMatches" = "توقف البحث · %1$@ نتيجة";
 "photoSearch.error" = "تعذّر البحث عن الصور";
 "photoSearch.field" = "البحث عن صور";
+"photoSearch.limitedOCR" = "يدعم التعرف على النص في الصور لغات أقل عند استخدام Rosetta. افتح epicz كتطبيق أصلي لشريحة Apple للتعرف على مزيد من اللغات.";
 "photoSearch.mode.all" = "الكل";
 "photoSearch.mode.content" = "المحتوى";
 "photoSearch.mode.text" = "النص";
@@ -1636,6 +1637,10 @@ Return  إعادة تسمية الصورة الحالية
 "lib.filter.color" = "تصفية حسب الوسم اللوني";
 "menu.favorite" = "المفضلة في Photos";
 "lib.rating.failed" = "تعذّر حفظ التقييم";
+"lib.culling.commandWithReason" = "%1$@ (%2$@)";
+"lib.culling.folderOnly" = "لصور المجلدات فقط";
+"lib.rating.requiresSupport" = "يتطلب دعم التقييم في تطبيق الصور على macOS 27 أو أحدث";
+"lib.rating.readOnlySelection" = "الصور المحددة للقراءة فقط في تطبيق الصور";
 "lib.favorite.failed" = "تعذّر تغيير المفضلة في Photos";
 "photoSearch.library" = "البحث في صور المكتبة";
 "menu.reviewQuality" = "مراجعة جودة الصور…";
