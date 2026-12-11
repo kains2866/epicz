@@ -1562,6 +1562,7 @@ Return  表示中の画像を名称変更
 "photoSearch.stoppedMatches" = "検索を停止しました · %1$@ 件一致";
 "photoSearch.error" = "写真を検索できません";
 "photoSearch.field" = "写真を検索";
+"photoSearch.limitedOCR" = "Rosetta ではテキスト認識に対応する言語が限られます。より多くの言語を認識するには、Appleシリコンで epicz をネイティブ実行してください。";
 "photoSearch.mode.all" = "すべて";
 "photoSearch.mode.content" = "内容";
 "photoSearch.mode.text" = "テキスト";

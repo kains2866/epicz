@@ -15,10 +15,16 @@ public final class EpiczPhotoSearch {
     public struct Analysis: Sendable {
         public let categories: [String]?
         public let text: String?
+        let isTextLimited: Bool
 
         public init(categories: [String]? = nil, text: String? = nil) {
+            self.init(categories: categories, text: text, isTextLimited: false)
+        }
+
+        init(categories: [String]?, text: String?, isTextLimited: Bool) {
             self.categories = categories
             self.text = text
+            self.isTextLimited = isTextLimited
         }
     }
 
@@ -368,7 +374,8 @@ private enum PhotoSearchWorker {
             await permits.release()
             if let recognized {
                 let result = EpiczPhotoSearch.Analysis(categories: recognized.categories,
-                                                      text: recognized.text.map(PhotoSearchQuery.normalizedText))
+                                                      text: recognized.text.map(PhotoSearchQuery.normalizedText),
+                                                      isTextLimited: recognized.isTextLimited)
                 fresh = result
                 analysis = .init(categories: result.categories ?? analysis.categories, text: result.text ?? analysis.text)
             }
@@ -416,10 +423,20 @@ final class PhotoSearchVision: @unchecked Sendable {
     )
     private static let maxThumbnailPixels = 2048
     private static let minimumCategoryConfidence: VNConfidence = 0.10
+    static let usesLimitedOCR: Bool = {
+        #if arch(x86_64)
+        var translated: Int32 = 0
+        var size = MemoryLayout.size(ofValue: translated)
+        return sysctlbyname("sysctl.proc_translated", &translated, &size, nil, 0) == 0 && translated == 1
+        #else
+        return false
+        #endif
+    }()
+    private static let recognitionLevel: VNRequestTextRecognitionLevel = usesLimitedOCR ? .fast : .accurate
     private static let textLanguages: [String] = {
         let request = VNRecognizeTextRequest()
         request.revision = VNRecognizeTextRequestRevision3
-        request.recognitionLevel = .accurate
+        request.recognitionLevel = recognitionLevel
         let supported = (try? request.supportedRecognitionLanguages()) ?? []
         return PhotoSearchOCRLanguages.resolve(preferred: Locale.preferredLanguages, supported: supported)
     }()
@@ -445,7 +462,7 @@ final class PhotoSearchVision: @unchecked Sendable {
         if mode.includesText {
             let request = VNRecognizeTextRequest()
             request.revision = VNRecognizeTextRequestRevision3
-            request.recognitionLevel = .accurate
+            request.recognitionLevel = Self.recognitionLevel
             request.automaticallyDetectsLanguage = true
             if !Self.textLanguages.isEmpty { request.recognitionLanguages = Self.textLanguages }
             if #available(macOS 14, *), let stages = try? request.supportedComputeStageDevices {
@@ -515,7 +532,7 @@ final class PhotoSearchVision: @unchecked Sendable {
         }
 
         try checkCancellation()
-        return .init(categories: categories, text: text)
+        return .init(categories: categories, text: text, isTextLimited: Self.usesLimitedOCR)
     }
 
     static func thumbnail(from input: FileImageSource) -> CGImage? {

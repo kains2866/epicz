@@ -1562,6 +1562,7 @@ Déposez un dossier ou une image pour ouvrir";
 "photoSearch.stoppedMatches" = "Recherche arrêtée · %1$@ résultats";
 "photoSearch.error" = "Impossible de rechercher des photos";
 "photoSearch.field" = "Rechercher des photos";
+"photoSearch.limitedOCR" = "La reconnaissance de texte prend en charge moins de langues sous Rosetta. Ouvrez epicz en mode natif sur une puce Apple pour reconnaître davantage de langues.";
 "photoSearch.mode.all" = "Tout";
 "photoSearch.mode.content" = "Contenu";
 "photoSearch.mode.text" = "Texte";

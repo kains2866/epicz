@@ -1562,6 +1562,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoSearch.stoppedMatches" = "Gestoppt · %1$@ Treffer";
 "photoSearch.error" = "Fotosuche fehlgeschlagen";
 "photoSearch.field" = "Fotos suchen";
+"photoSearch.limitedOCR" = "Unter Rosetta erkennt die Suche Text in weniger Sprachen. Öffne epicz nativ auf Apple-Chips, um mehr Sprachen zu erkennen.";
 "photoSearch.mode.all" = "Alle";
 "photoSearch.mode.content" = "Inhalt";
 "photoSearch.mode.text" = "Text";

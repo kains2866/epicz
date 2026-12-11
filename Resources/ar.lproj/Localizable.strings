@@ -1562,6 +1562,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoSearch.stoppedMatches" = "توقف البحث · %1$@ نتيجة";
 "photoSearch.error" = "تعذّر البحث عن الصور";
 "photoSearch.field" = "البحث عن صور";
+"photoSearch.limitedOCR" = "يدعم التعرف على النص في الصور لغات أقل عند استخدام Rosetta. افتح epicz كتطبيق أصلي لشريحة Apple للتعرف على مزيد من اللغات.";
 "photoSearch.mode.all" = "الكل";
 "photoSearch.mode.content" = "المحتوى";
 "photoSearch.mode.text" = "النص";

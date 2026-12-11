@@ -7,11 +7,13 @@ struct LibrarySearchAnalysis: Sendable {
     let categories: [String]?
     let text: String?
     let filename: String?
+    let isTextLimited: Bool
 
-    init(categories: [String]? = nil, text: String? = nil, filename: String? = nil) {
+    init(categories: [String]? = nil, text: String? = nil, filename: String? = nil, isTextLimited: Bool = false) {
         self.categories = categories
         self.text = text
         self.filename = filename
+        self.isTextLimited = isTextLimited
     }
 }
 
@@ -248,7 +250,8 @@ private enum LibrarySearchWorker {
                 await cache.remember(analysis, for: item)
             }
             if let index, let version {
-                await index.remember(.init(categories: fresh.categories, text: text), asset: item.id, version: version)
+                await index.remember(.init(categories: fresh.categories, text: text, isTextLimited: fresh.isTextLimited),
+                                     asset: item.id, version: version)
             }
         }
         return deliver(analysis, item: item, matcher: matcher)

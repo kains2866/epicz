@@ -1579,6 +1579,7 @@ Esc  先关掉右上角的照片信息
 "photoSearch.stoppedMatches" = "已停止 · %1$@ 张匹配";
 "photoSearch.error" = "无法搜索照片";
 "photoSearch.field" = "搜索照片";
+"photoSearch.limitedOCR" = "Rosetta 下的图中文字识别仅支持部分语言。请以 Apple 芯片原生模式打开 epicz，以识别更多语言。";
 "photoSearch.mode.all" = "全部";
 "photoSearch.mode.content" = "内容";
 "photoSearch.mode.text" = "文字";

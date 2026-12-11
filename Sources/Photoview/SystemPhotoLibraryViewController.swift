@@ -1589,7 +1589,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return nil
         }
         let vision = try? await recognizeSearchImage(pixel, mode)
-        return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name)
+        return LibrarySearchAnalysis(categories: vision?.categories, text: vision?.text, filename: name,
+                                     isTextLimited: vision?.isTextLimited == true)
     }
 
     private func rememberSearchScope(_ assets: LibraryAssets) {

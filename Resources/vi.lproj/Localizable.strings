@@ -1562,6 +1562,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoSearch.stoppedMatches" = "Đã dừng · %1$@ ảnh phù hợp";
 "photoSearch.error" = "Không thể tìm kiếm ảnh";
 "photoSearch.field" = "Tìm kiếm ảnh";
+"photoSearch.limitedOCR" = "Khi chạy qua Rosetta, tính năng nhận dạng văn bản hỗ trợ ít ngôn ngữ hơn. Hãy chạy epicz ở chế độ gốc trên chip Apple để nhận dạng thêm ngôn ngữ.";
 "photoSearch.mode.all" = "Tất cả";
 "photoSearch.mode.content" = "Nội dung";
 "photoSearch.mode.text" = "Văn bản";

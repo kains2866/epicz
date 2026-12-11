@@ -124,9 +124,17 @@ enum EpiczPhotoSearchSelfTest {
                 if makeOCRFixture(at: sign) {
                     let vision = EpiczPhotoSearch(labelsURL: labelsURL)
                     let english = await collect(vision, query: "boarding pass 7319", mode: .all, urls: [photo, sign])
-                    let chinese = await collect(vision, query: "请出示图书馆会员卡", mode: .text, urls: [sign])
                     check(english == [sign], "Vision searches a generated raster and skips a corrupt image")
-                    check(chinese == [sign], "Vision reads traditional Chinese and matches a simplified query")
+                    if let input = FileImageSource(sign) {
+                        let result = try await PhotoSearchVision.analyze(input, mode: .text)
+                        check(result.text?.contains("BOARDING PASS 7319") == true
+                              && result.isTextLimited == PhotoSearchVision.usesLimitedOCR,
+                              "Vision returns English text and identifies limited OCR for the index")
+                    } else { check(false, "could not open OCR fixture") }
+                    if !PhotoSearchVision.usesLimitedOCR {
+                        let chinese = await collect(vision, query: "请出示图书馆会员卡", mode: .text, urls: [sign])
+                        check(chinese == [sign], "Vision reads traditional Chinese and matches a simplified query")
+                    }
                 } else {
                     check(false, "could not create OCR fixture")
                 }
@@ -136,7 +144,7 @@ enum EpiczPhotoSearchSelfTest {
                     ("japanese", "しろいねこがいます", "ja")
                 ]
                 let vision = EpiczPhotoSearch(labelsURL: labelsURL)
-                for (name, text, language) in automaticLanguageFixtures {
+                for (name, text, language) in automaticLanguageFixtures where !PhotoSearchVision.usesLimitedOCR {
                     let fixture = folder.appendingPathComponent("\(name).png")
                     guard makeOCRFixture(at: fixture, lines: [(text, language, 550)]) else {
                         check(false, "could not create \(name) OCR fixture")

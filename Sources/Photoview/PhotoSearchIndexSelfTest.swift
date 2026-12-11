@@ -17,6 +17,8 @@ enum PhotoSearchIndexSelfTest {
         let scan = try require(first.beginScan())
         await scan.remember(.init(categories: ["airplane"]), asset: "a", version: "1")
         await scan.remember(.init(text: "boarding pass"), asset: "a", version: "1")
+        await scan.remember(.init(categories: ["train"], text: "fast recognition", isTextLimited: true), asset: "a", version: "1")
+        await scan.remember(.init(categories: nil, text: "fast recognition", isTextLimited: true), asset: "transient", version: "1")
         await scan.remember(.init(), asset: "failed", version: "1")
         await scan.remember(.init(categories: [], text: ""), asset: "empty", version: "1")
         first.close()
@@ -27,8 +29,9 @@ enum PhotoSearchIndexSelfTest {
         let second = reopened.open(source)
         let repeated = try require(second.beginScan())
         let restored = await repeated.analysis(asset: "a", version: "1")
-        check(restored?.categories == ["airplane"] && restored?.text == "boarding pass",
-              "persistent search reopens and merges independently recognized fields")
+        let transient = await repeated.analysis(asset: "transient", version: "1")
+        check(restored?.categories == ["train"] && restored?.text == "boarding pass" && transient == nil,
+              "persistent search can update categories while keeping fast OCR in memory and preserving native text")
         let stale = await repeated.analysis(asset: "a", version: "2")
         let failed = await repeated.analysis(asset: "failed", version: "1")
         let empty = await repeated.analysis(asset: "empty", version: "1")

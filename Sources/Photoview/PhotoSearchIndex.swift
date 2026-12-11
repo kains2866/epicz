@@ -274,14 +274,16 @@ actor PhotoSearchIndex {
     }
 
     private func remember(_ result: EpiczPhotoSearch.Analysis, in scan: Scan, asset: String, version: String) {
-        guard canUseDisk, (result.categories != nil || result.text != nil), !Task.isCancelled,
+        // Fast OCR under Rosetta covers fewer languages. Preserve the native OCR entry.
+        let durable = EpiczPhotoSearch.Analysis(categories: result.categories, text: result.isTextLimited ? nil : result.text)
+        guard canUseDisk, (durable.categories != nil || durable.text != nil), !Task.isCancelled,
               activity.ticket(for: scan.window) == scan.generation else { return }
         // Each successful result is committed immediately. Cancellation and close
         // prevent pending workers from adding rows, with no write buffer at quit.
         do {
             try flushOpenTimes()
             guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return }
-            try database?.remember(result, source: scan.source.key, asset: asset,
+            try database?.remember(durable, source: scan.source.key, asset: asset,
                                    version: Self.recognitionVersion + "|" + version)
         } catch {
             // Recognition remains usable in memory when the optional index is unavailable.

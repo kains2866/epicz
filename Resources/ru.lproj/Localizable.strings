@@ -1562,6 +1562,7 @@ Return  Переименовать текущее изображение
 "photoSearch.stoppedMatches" = "Поиск остановлен · найдено %1$@";
 "photoSearch.error" = "Не удалось выполнить поиск фото";
 "photoSearch.field" = "Поиск фото";
+"photoSearch.limitedOCR" = "При работе через Rosetta распознаётся меньше языков. Запустите epicz в нативном режиме на чипе Apple, чтобы распознавать больше языков.";
 "photoSearch.mode.all" = "Всё";
 "photoSearch.mode.content" = "Содержимое";
 "photoSearch.mode.text" = "Текст";
