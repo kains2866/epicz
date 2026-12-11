@@ -286,7 +286,12 @@ enum SystemPhotoLibrarySelfTest {
         cv.onBlankClick?()
         check(strip.debugScrollX == scrolled, "blank click preserves the scroll position with a single selection")
         check(large.reads < 150 && source.requests.allSatisfy { !$0.network },
-              "ordinary selection keeps the large snapshot lazy and local (reads=\(large.reads), requests=\(source.requests.count), network=\(source.requests.filter(\.network).count))")
+               "ordinary selection keeps the large snapshot lazy and local (reads=\(large.reads), requests=\(source.requests.count), network=\(source.requests.filter(\.network).count))")
+        let readsBeforeValidation = large.reads
+        let slideAction = #selector(viewer.toggleSlideshow(_:))
+        let slideshowCommand = NSMenuItem(title: "", action: slideAction, keyEquivalent: "")
+        check(viewer.validateMenuItem(slideshowCommand) && viewer.validateMenuItem(slideshowCommand)
+              && large.reads == readsBeforeValidation, "slideshow validation reuses the current snapshot's photo count check")
         strip.collectionView.onClick?(20, [])
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")
@@ -298,29 +303,36 @@ enum SystemPhotoLibrarySelfTest {
                        #selector(viewer.revealInFinder(_:)), #selector(viewer.openInEditor(_:)), #selector(viewer.setWallpaper(_:)),
                        #selector(viewer.toggleCompare(_:)), #selector(viewer.toggleCompare4(_:)), #selector(viewer.toggleBeforeAfter(_:))]
             + (TextRecognition.isAvailable ? [#selector(viewer.copyAllText(_:))] : [])
-        let picksDirectActions: Set<String> = [NSStringFromSelector(#selector(viewer.toggleFavoriteMenu(_:)))]
         check(strip.collectionView.dragURLs == nil && strip.collectionView.prepareDrag != nil,
-              "library filmstrip prepares file promises for dragging")
-        check([thumbnailMenu, canvas.menu].allSatisfy { (menu: NSMenu?) in
-            guard let items = menu?.items else { return false }
+               "library filmstrip prepares file promises for dragging")
+        func checkContextMenu(_ menu: NSMenu?, expectedActions: [Selector], surface: String) {
+            guard let items = menu?.items, let displayed = viewer.displayedAsset else {
+                check(false, "\(surface) exposes a menu for the displayed photo")
+                return
+            }
             let leaves = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
             let unavailable = leaves.filter { $0.action == nil }
-            guard Set(unavailable.compactMap { $0.identifier?.rawValue }) == ["lib.pick.mark", "menu.tags"],
-                  unavailable.allSatisfy({ !$0.isEnabled }) else { return false }
+            check(unavailable.count == 2 && Set(unavailable.compactMap { $0.identifier?.rawValue }) == ["lib.pick.mark", "menu.tags"]
+                  && unavailable.allSatisfy { !$0.isEnabled }, "\(surface) exposes each unsupported culling command disabled")
             let commands = leaves.filter { $0.action != nil }
             let submenus = items.compactMap(\.submenu)
             let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
-            let direct = commands.filter { $0.representedObject is LibraryContextTarget == false }
-            return commands.count == origins.count + direct.count
-                && Set(origins.map(\.action)) == Set(actions)
-                && Set(direct.map { NSStringFromSelector($0.action!) }) == picksDirectActions
-                && origins.allSatisfy { $0.viewer === viewer && $0.asset.id == "20" }
-                && commands.allSatisfy { ($0.representedObject as? LibraryContextTarget) != nil
-                    ? ($0.target === viewer && $0.action == #selector(viewer.performLibraryContextCommand(_:)))
-                    : ($0.target === viewer) }
-                && submenus.count == 3
-                && submenus.compactMap { $0 as? LibraryOpenWithMenu }.first?.asset?.id == "20"
-        }, "filmstrip and canvas expose each library and culling command once and target the library viewer and revision")
+            let direct = commands.filter { !($0.representedObject is LibraryContextTarget) }
+            check(origins.count == expectedActions.count && Set(origins.map(\.action)) == Set(expectedActions),
+                  "\(surface) exposes each library command once")
+            check(origins.allSatisfy { $0.viewer === viewer && $0.asset == displayed } && commands.allSatisfy { command in
+                command.target === viewer && (!(command.representedObject is LibraryContextTarget)
+                    || (command.action == #selector(viewer.performLibraryContextCommand(_:)) && viewer.acceptsContext(command)))
+            }, "\(surface) routes commands to the library viewer and displayed revision")
+            let favoriteScope = direct.first?.representedObject as? LibraryBatchScope
+            check(direct.count == 1 && direct.first?.action == #selector(viewer.toggleFavoriteMenu(_:))
+                  && favoriteScope?.viewer === viewer && favoriteScope?.items == [displayed],
+                  "\(surface) exposes one favorite command bound to its selection")
+            check(submenus.count == 3 && submenus.compactMap { $0 as? LibraryOpenWithMenu }.first?.asset == displayed,
+                  "\(surface) exposes three submenus with Open With bound to the displayed revision")
+        }
+        checkContextMenu(thumbnailMenu, expectedActions: actions, surface: "filmstrip")
+        checkContextMenu(canvas.menu, expectedActions: actions + [slideAction], surface: "canvas")
         first.finish(.image(pixel, final: true))
         check(canvas.pixelSize == .zero, "late old image ignored")
         selected.finish(.image(pixel, final: false))
@@ -340,22 +352,25 @@ enum SystemPhotoLibrarySelfTest {
         thumbnail?.finish(.image(pixel, final: true))
         check(thumbnail.map { source.cancelled.contains($0.token) } == true && cell.thumbnailImage == nil,
               "offscreen request is cancelled and cannot populate a recycled cell")
-        func button(in view: NSView, named title: String) -> NSButton? {
+        func button(in view: NSView, matching matches: (NSButton) -> Bool) -> NSButton? {
             if view.isHidden { return nil }
-            if let button = view as? NSButton, button.title == title { return button }
+            if let button = view as? NSButton, matches(button) { return button }
             for child in view.subviews {
-                if let button = button(in: child, named: title) { return button }
+                if let button = button(in: child, matching: matches) { return button }
             }
             return nil
         }
         func press(_ key: String, _ fallback: String) {
-            guard let button = button(in: root, named: L10n.t(key, fallback)) else {
+            let title = L10n.t(key, fallback)
+            guard let button = button(in: root, matching: { $0.title == title }) else {
                 check(false, "missing button \(key)")
                 return
             }
             _ = button.sendAction(button.action, to: button.target)
         }
-        check(button(in: root, named: L10n.t("menu.edit", "编辑")) != nil, "selected photo offers in-app Edit")
+        let edit = button(in: root) { $0.identifier?.rawValue == "photoLibrary.browse.edit" }
+        check(edit?.isEnabled == true && edit?.target === viewer && edit?.action == #selector(viewer.beginEdit)
+              && edit?.accessibilityLabel() == L10n.t("menu.edit", "编辑"), "selected photo offers accessible in-app Edit")
         selected.finish(.cloud)
         guard let download = source.mainRequest else { return failures + 1 }
         check(download.network && download.asset == selected.asset && download.size == PHImageManagerMaximumSize && selected.size == download.size &&

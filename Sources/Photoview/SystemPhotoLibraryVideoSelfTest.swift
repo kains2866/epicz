@@ -29,10 +29,17 @@ enum SystemPhotoLibraryVideoSelfTest {
         }
     }
 
-    private struct Assets: LibraryAssets {
+    private final class Assets: LibraryAssets {
         let items: [LibraryImageItem]
+        private(set) var reads = 0
         var count: Int { items.count }
-        func item(at index: Int) -> LibraryImageItem { items[index] }
+
+        init(items: [LibraryImageItem]) { self.items = items }
+
+        func item(at index: Int) -> LibraryImageItem {
+            reads += 1
+            return items[index]
+        }
         func index(of id: String) -> Int? { items.firstIndex { $0.id == id } }
     }
 
@@ -263,6 +270,21 @@ enum SystemPhotoLibraryVideoSelfTest {
         }
 
         source.loads.last?.finish(albums, all)
+        check(viewer.canStartSlideshow, "stills and Live Photos can be played together in a slideshow")
+        source.changed?()
+        source.loads.last?.finish(albums, Assets(items: [still, clip]))
+        check(!viewer.canStartSlideshow, "a refreshed album with one photo and a clip disables slideshow")
+        let leadingClips = (0..<10_000).map {
+            LibraryImageItem(id: "clip-\($0)", pixelSize: size, modificationDate: nil, media: clip.media)
+        }
+        let photosAfterVideos = Assets(items: leadingClips + [still, live])
+        source.changed?()
+        source.loads.last?.finish(albums, photosAfterVideos)
+        check(viewer.displayedAsset == still && viewer.canStartSlideshow && photosAfterVideos.reads < 100,
+              "a long video prefix does not delay slideshow eligibility for two adjacent photos (reads=\(photosAfterVideos.reads))")
+        source.changed?()
+        source.loads.last?.finish(albums, all)
+        check(viewer.canStartSlideshow, "slideshow becomes available when another photo returns to the album")
         source.mainRequest?.finish(.image(poster, final: true))
         check(viewer.validateMenuItem(share) && viewer.validateMenuItem(originals) && viewer.validateMenuItem(zoom),
               "a still keeps its existing share, original export and zoom actions")

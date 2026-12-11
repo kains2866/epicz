@@ -1070,9 +1070,7 @@ final class ViewerViewController: NSViewController {
 
     private func updateSlideshowButton() {
         guard let button = slideshowButton else { return }
-        let symbol = slideshowActive ? "stop.fill" : "play.fill"
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        ViewerActionBar.updateSlideshowControl(button, active: slideshowActive)
     }
 
     private func buildHUD() {
