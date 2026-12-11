@@ -225,9 +225,37 @@ enum SystemPhotoLibraryCompareSelfTest {
                 check(source.requests.filter(\.network).count == transfers, "closing comparison preserves explicit canvas download cancellation")
                 perform(.beforeAfter)
                 let pending = Array(requests().suffix(2))
+                let requestCount = source.requests.count
+                if let activeOverlay = find(EpiczBeforeAfterView.self, in: viewer.view),
+                   let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                    wheel1: ZoomableImageView.wheelNavInverted ? 1 : -1, wheel2: 0, wheel3: 0),
+                   let wheel = NSEvent(cgEvent: cg) {
+                    activeOverlay.afterView.scrollWheel(with: wheel)
+                    let newCanvasRequests = source.requests.dropFirst(requestCount).filter { $0.size == PHImageManagerMaximumSize }
+                    check(viewer.comparison == nil && viewer.displayedAsset?.id == "3" && newCanvasRequests.map(\.asset) == ["3"],
+                          "wheel paging out of Before/After only requests the destination photo")
+                    pending.forEach { $0.finish(.image(pixels, final: true)) }
+                    check(pending.allSatisfy { source.cancelled.contains($0.token) }
+                          && activeOverlay.afterView.currentImage == nil && activeOverlay.beforeView.currentImage == nil
+                          && viewer.canvas.currentImage == nil,
+                          "wheel paging cancels both Before/After requests and rejects late frames")
+                } else { check(false, "missing Before/After wheel fixture") }
+                strip.collectionView.onClick?(2, [])
+                perform(.beforeAfter)
+                let beforeJump = source.requests.count
+                if let activeOverlay = find(EpiczBeforeAfterView.self, in: viewer.view) {
+                    _ = window.makeFirstResponder(activeOverlay.afterView)
+                    perform(.first)
+                    let canvasRequests = source.requests.dropFirst(beforeJump).filter { $0.size == PHImageManagerMaximumSize }
+                    check(viewer.comparison == nil && viewer.displayedAsset?.id == "0" && canvasRequests.map(\.asset) == ["0"],
+                          "jumping out of Before/After only requests the destination photo")
+                } else { check(false, "missing Before/After jump fixture") }
+                strip.collectionView.onClick?(2, [])
+                perform(.beforeAfter)
+                let pendingOnRevocation = Array(requests().suffix(2))
                 source.permission = .denied
-                pending[1].finish(.image(pixels, final: false))
-                check(source.stops == 1 && find(EpiczBeforeAfterView.self, in: viewer.view) == nil && pending.allSatisfy { source.cancelled.contains($0.token) },
+                pendingOnRevocation[1].finish(.image(pixels, final: false))
+                check(source.stops == 1 && find(EpiczBeforeAfterView.self, in: viewer.view) == nil && pendingOnRevocation.allSatisfy { source.cancelled.contains($0.token) },
                       "revocation releases both versions before a late image can appear")
             }
         } catch { check(false, String(describing: error)) }

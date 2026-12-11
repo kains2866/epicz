@@ -1526,10 +1526,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func navigate(_ delta: Int, bounce: Bool) {
         guard selectionAvailable || editor?.canLeavePreparation == true, let assets, delta != 0 else { return }
-        if let comparison {
-            if comparison.grid != nil { navigateComparison(delta, in: assets); return }
-            endComparison(resume: true)
-        }
+        if comparison?.grid != nil { navigateComparison(delta, in: assets); return }
+        let wasComparing = comparison != nil
+        defer { if wasComparing { focusCanvas() } }
         let count = assets.count
         if selection.members.count > 1 {
             let picked = selection.members.keys
@@ -1541,14 +1540,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     dismissEdit()
                 }
                 filmstripMenuTarget = nil
+                endComparison(resume: false)
                 display(next, in: assets, selectionChanged: false)
-            } else if bounce { canvas.bounce(direction: delta) }
+            } else {
+                endComparison(resume: true)
+                if bounce { canvas.bounce(direction: delta) }
+            }
             return
         }
         let next = index + delta
         if (0..<count).contains(next) { select(next) }
         else if ViewerViewController.wrapAround { select(delta < 0 ? count - 1 : 0) }
-        else if bounce { canvas.bounce(direction: delta) }
+        else {
+            endComparison(resume: true)
+            if bounce { canvas.bounce(direction: delta) }
+        }
     }
 
     private func flashMessage(_ text: String) {
