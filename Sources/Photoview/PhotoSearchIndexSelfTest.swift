@@ -258,18 +258,27 @@ enum PhotoSearchIndexSelfTest {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         }
         let photo = input.appendingPathComponent("photo.jpg")
+        let limitedPhoto = input.appendingPathComponent("limited.jpg").standardizedFileURL
         let otherPhoto = other.appendingPathComponent(photo.lastPathComponent)
         try Data([1]).write(to: photo)
+        try Data([1]).write(to: limitedPhoto)
         try FileManager.default.linkItem(at: photo, to: otherPhoto)
 
         func seed() async {
             let model = FolderModel(photoSearchIndex: PhotoSearchIndex(root: root))
             model.open(url: photo)
-            let engine = EpiczPhotoSearch(labelsURL: nil) { _, _ in .init(text: "Synthetic OCR Text") }
+            let engine = EpiczPhotoSearch(labelsURL: nil) { url, _ in
+                url == limitedPhoto ? .init(categories: nil, text: "Temporary text", isTextLimited: true)
+                    : .init(text: "Synthetic OCR Text")
+            }
             let results = await EpiczPhotoSearchSelfTest.collect(engine, query: "synthetic", mode: .text,
                                                                 urls: model.photoSearchCandidates,
                                                                 indexSource: model.photoSearchIndexSource)
             check(results == [photo.standardizedFileURL], "folder search writes successful local recognition")
+            let limited = await EpiczPhotoSearchSelfTest.collect(engine, query: "temporary", mode: .text,
+                                                                urls: model.photoSearchCandidates,
+                                                                indexSource: model.photoSearchIndexSource)
+            check(limited == [limitedPhoto], "folder search finds limited OCR in memory")
             model.clear()
         }
         await seed()
@@ -281,6 +290,10 @@ enum PhotoSearchIndexSelfTest {
                                                             urls: model.photoSearchCandidates,
                                                             indexSource: model.photoSearchIndexSource)
         check(results == [photo.standardizedFileURL], "folder search restores OCR with a new engine and store")
+        let limited = await EpiczPhotoSearchSelfTest.collect(engine, query: "temporary", mode: .text,
+                                                            urls: model.photoSearchCandidates,
+                                                            indexSource: model.photoSearchIndexSource)
+        check(limited.isEmpty, "folder search does not store limited OCR")
         model.open(url: other)
         let isolated = await EpiczPhotoSearchSelfTest.collect(engine, query: "synthetic", mode: .text,
                                                              urls: model.photoSearchCandidates,
@@ -303,14 +316,19 @@ enum PhotoSearchIndexSelfTest {
         let asset = LibraryImageItem(id: "asset", pixelSize: dimensions, modificationDate: date)
         let cloud = LibraryImageItem(id: "cloud", pixelSize: dimensions, modificationDate: date)
         let undated = LibraryImageItem(id: "undated", pixelSize: dimensions, modificationDate: nil)
+        let limited = LibraryImageItem(id: "limited", pixelSize: dimensions, modificationDate: date)
 
         func seed() async {
             let lease = PhotoSearchIndex(root: root).open(source)
             let engine = LibrarySearchEngine(indexSource: { lease }, analyzer: { item, _ in
-                item == cloud ? .init(filename: "cloud-only.jpg") : .init(text: "Recovered OCR", filename: "old filename.jpg")
+                if item == cloud { return .init(filename: "cloud-only.jpg") }
+                if item == limited { return .init(text: "Temporary text", isTextLimited: true) }
+                return .init(text: "Recovered OCR", filename: "old filename.jpg")
             })
             let matches = await libraryMatches(engine, items: [asset, cloud, undated], query: "recovered")
             check(matches == [asset.id, undated.id], "Photos searches fresh local recognition")
+            let limitedMatches = await libraryMatches(engine, items: [asset, limited], query: "temporary")
+            check(limitedMatches == [limited.id], "Photos search finds limited OCR in memory")
             lease.close()
         }
         await seed()
@@ -319,6 +337,8 @@ enum PhotoSearchIndexSelfTest {
         let reopened = LibrarySearchEngine(indexSource: { lease }, readIndexMetadata: { _ in .init(filename: "new filename.jpg") })
         let matches = await libraryMatches(reopened, items: [asset, cloud, undated], query: "recovered")
         check(matches == [asset.id], "Photos reopens recognition for local versioned assets only")
+        let limitedMatches = await libraryMatches(reopened, items: [asset, limited], query: "temporary")
+        check(limitedMatches.isEmpty, "Photos search does not store limited OCR")
         let oldName = await libraryMatches(reopened, items: [asset, cloud], query: "old filename")
         let newName = await libraryMatches(reopened, items: [asset, cloud], query: "new filename")
         check(oldName.isEmpty && newName == [asset.id], "Photos reads the current filename separately from persisted recognition")
