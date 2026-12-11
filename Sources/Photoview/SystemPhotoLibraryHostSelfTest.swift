@@ -11,7 +11,7 @@ enum SystemPhotoLibraryHostSelfTest {
         init(_ message: String) { description = message }
     }
 
-    static func run() -> Int32 {
+    static func run(searchChromeOnly: Bool = false) -> Int32 {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("epicz-library-host-\(UUID().uuidString)", isDirectory: true)
         var failures: Int32 = 0
@@ -52,7 +52,10 @@ enum SystemPhotoLibraryHostSelfTest {
             let nested = originals.appendingPathComponent("private.png")
             try png.write(to: nested)
 
-            let cases: [(String, () throws -> Void)] = [
+            let searchChrome = ("search keys follow the active folder or Photos viewer", {
+                try routeSearchKeys(files[0], verifyFullscreen: searchChromeOnly)
+            })
+            let cases: [(String, () throws -> Void)] = searchChromeOnly ? [searchChrome] : [
                 ("source panel cancellation preserves folder state", { try panelCancellation(files) }),
                 ("confirming the marked package opens the injected library", { try packageSheet(packages[0], file: files[0], confirm: true) }),
                 ("cancelling a marked package preserves the folder", { try packageSheet(packages[0], file: files[0], confirm: false) }),
@@ -73,6 +76,7 @@ enum SystemPhotoLibraryHostSelfTest {
                 ("Finder opens a new window beside the active library", { try finderOpen([files[1]]) }),
                 ("Finder multi-selection opens together beside the library", { try finderOpen(files) }),
                 ("returning to a folder stops the library", { try leaveLibrary(files[1]) }),
+                searchChrome,
                 ("window close invalidates pending authorization", closeDuringAuthorization),
                 ("window close stops the active source", closeDuringLoad)
             ]
@@ -850,6 +854,87 @@ enum SystemPhotoLibraryHostSelfTest {
         }
         try expect(NSApp.keyWindow === window, "key window simulation unavailable")
         try check()
+    }
+
+    private static func routeSearchKeys(_ file: URL, verifyFullscreen: Bool) throws {
+        let folderHost = ViewerWindowController()
+        let photosHost = ViewerWindowController()
+        defer { photosHost.close(); folderHost.close() }
+        let source = HostLibrary()
+        guard let folderWindow = folderHost.window, let photosWindow = photosHost.window,
+              let folder = folderHost.contentViewController as? ViewerViewController else { throw Failure("missing folder window") }
+        folderHost.showWindow(nil)
+        folderHost.open(file)
+        try wait("folder failed to open") { shows(folderHost, file) }
+        photosHost.showWindow(nil)
+        try enterLibrary(photosHost, source)
+        source.loadCompletion?([], FakeAssets(count: 2))
+        guard let photos = photosHost.contentViewController as? SystemPhotoLibraryViewController else { throw Failure("missing Photos viewer") }
+        for (mode, window, root, canvas) in [("folder", folderWindow, folder.view, folder.imageView), ("Photos", photosWindow, photos.view, photos.canvas)] {
+            window.setContentSize(NSSize(width: 640, height: 420))
+            root.layoutSubtreeIfNeeded()
+            try withKeyWindow(window) {
+                @MainActor func press(_ characters: String, keyCode: UInt16) -> Bool {
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode) else { return false }
+                    return NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+                }
+                @MainActor func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+                    (view as? T) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+                }
+                window.makeFirstResponder(canvas)
+                try expect(press("f", keyCode: 3), "Command-F was unhandled in \(mode)")
+                root.layoutSubtreeIfNeeded()
+                guard let bar = find(EpiczPhotoSearchBar.self, in: root),
+                      let field = find(NSSearchField.self, in: bar), let editor = field.currentEditor() else {
+                    let targets = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items)
+                        .filter { $0.keyEquivalent == "f" && $0.keyEquivalentModifierMask == .command }
+                        .map { item in
+                            "\(item.action.map(NSStringFromSelector) ?? "nil") enabled=\(item.isEnabled) target=\(String(describing: item.action.flatMap { NSApp.target(forAction: $0, to: item.target, from: item) }))"
+                        } ?? []
+                    throw Failure("Command-F did not focus the \(mode) search (responder=\(String(describing: window.firstResponder)); \(targets))")
+                }
+                bar.restoreQuery("fixture", mode: .text)
+                try expect(press("a", keyCode: 0) && editor.selectedRange.length == 7,
+                           "Command-A did not select the focused search text")
+                if verifyFullscreen {
+                    try verifyFullscreenSearch(window: window, root: root, bar: bar, field: field, editor: editor)
+                }
+                let exit = bar.subviews.lazy.compactMap(findSearchExit).first
+                exit?.performClick(nil)
+                try expect(bar.window == nil && window.firstResponder === canvas,
+                           "closing search did not restore keyboard navigation")
+            }
+        }
+    }
+
+    private static func findSearchExit(in view: NSView) -> NSButton? {
+        if view.identifier?.rawValue == "photoSearch.exit" { return view as? NSButton }
+        return view.subviews.lazy.compactMap { findSearchExit(in: $0) }.first
+    }
+
+    private static func verifyFullscreenSearch(window: NSWindow, root: NSView, bar: EpiczPhotoSearchBar,
+                                               field: NSSearchField, editor: NSText) throws {
+        let originalFrame = window.frame
+        let originalAlpha = window.alphaValue
+        window.alphaValue = 0
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        defer { window.alphaValue = originalAlpha }
+        let originalSelection = editor.selectedRange
+        for (notification, fullScreen) in [(NSWindow.didEnterFullScreenNotification, true), (NSWindow.didExitFullScreenNotification, false)] {
+            var completed = false
+            let token = NotificationCenter.default.addObserver(forName: notification, object: window, queue: .main) { _ in completed = true }
+            defer { NotificationCenter.default.removeObserver(token) }
+            window.toggleFullScreen(nil)
+            try wait("native fullscreen \(fullScreen ? "entry" : "exit") did not finish") { completed }
+            root.layoutSubtreeIfNeeded()
+            try expect(window.styleMask.contains(.fullScreen) == fullScreen && root.bounds.contains(bar.convert(bar.bounds, to: root)),
+                       "search did not stay in the canvas during fullscreen transition")
+            try expect(window.firstResponder === editor && field.currentEditor() === editor && editor.string == "fixture"
+                       && editor.selectedRange == originalSelection, "fullscreen transition lost the focused search text")
+        }
+        try expect(window.frame == originalFrame, "fullscreen exit did not restore the 640×420 window")
     }
 
     private static func leaveLibrary(_ file: URL) throws {

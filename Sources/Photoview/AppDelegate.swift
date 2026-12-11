@@ -119,6 +119,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("SEARCHINDEXSETTINGS summary failures=%d", passed ? 0 : 1)
             exit(passed ? 0 : 1)
         }
+        if photoWorkflowFixtures(for: "--epicz-search-chrome-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryHostSelfTest.run(searchChromeOnly: true)) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--filmstrip-center-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated { exit(FilmstripCenterSelfTest.run(in: fixtures)) }
@@ -1970,7 +1978,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.toggleBeforeAfter(_:)): .beforeAfter,
         #selector(ViewerViewController.copyAllText(_:)): .copyText,
         #selector(ViewerViewController.showPhotoSearch(_:)): .photoSearch,
-        #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:)): .photoSearch,
     ]
     /// App 菜单里的「设为默认看图软件」：App Store 版改不了默认打开方式，没有这一项
     private static let appMenuActions: [Selector: ShortcutAction] = [
@@ -2327,7 +2334,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(tagFilterItem)
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
             item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
-            item(m, L10n.t("photoSearch.library", "搜索图库照片"), #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))

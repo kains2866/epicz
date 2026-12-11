@@ -166,6 +166,15 @@ struct PhotoSearchIntegrationTests {
         bar.restoreQuery("fixture", mode: .text)
         let selection = NSRange(location: 2, length: 3)
         editor.setSelectedRange(selection)
+        let searchFrame = rect(bar)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            viewer.view.layoutSubtreeIfNeeded()
+            check(rect(bar) == searchFrame && fixed.map(rect) == fixedFrames && metadata.map(rect) == metadataFrames,
+                  "changing to \(appearance.rawValue) keeps the narrow header and search in place")
+            check(window.firstResponder === editor && editor.string == "fixture" && editor.selectedRange() == selection,
+                  "changing to \(appearance.rawValue) preserves the focused search query and selection")
+        }
         func trailingOffset(_ frame: NSRect) -> CGFloat {
             viewer.view.userInterfaceLayoutDirection == .rightToLeft ? frame.minX : viewer.view.bounds.maxX - frame.maxX
         }
@@ -186,6 +195,7 @@ struct PhotoSearchIntegrationTests {
         exitButton?.performClick(nil)
         check(bar.superview == nil && viewer.folder.current?.url == first && metadata.map(rect) == metadataFrames,
               "Exit Search collapses the field, preserves the photo and keeps the header in place")
+        check(window.firstResponder === viewer.imageView, "Exit Search returns keyboard navigation to the folder canvas")
         viewer.filmstrip.collectionView.selectionIndexPaths = [IndexPath(item: 0, section: 0), IndexPath(item: 1, section: 0)]
         let ratingMenu = buttons.compactMap(\.menu).first { $0.items.contains(where: { $0.tag == 5 }) }
         let rate = ratingMenu?.items.first { $0.tag == 4 }

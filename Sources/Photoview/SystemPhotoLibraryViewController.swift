@@ -918,7 +918,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(changeAlbum(_:)): return available && !isPeeking
         case #selector(showPhotoReview(_:)):
             return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
-        case #selector(showLibraryPhotoSearch(_:)): return acceptsLibraryMenu(menuItem) && libraryToolsAvailable
+        case #selector(showLibraryPhotoSearch(_:)):
+            menuItem.title = L10n.t("photoSearch.library", "搜索图库照片")
+            return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !isPeeking
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(rotateCW(_:)), #selector(rotateCCW(_:)):
             return editCommandsAvailable && editor?.canAdjust == true
@@ -1569,7 +1571,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         return isViewLoaded && view.window != nil && view.window === NSApp.keyWindow
     }
 
-    @objc func showLibraryPhotoSearch(_ sender: Any?) {
+    @objc(showPhotoSearch:) func showLibraryPhotoSearch(_ sender: Any?) {
         guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
         stopSlideshow()
         let wasMounted = searchController.isMounted
