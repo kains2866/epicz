@@ -1792,9 +1792,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// 「打开方式」子菜单每次展开时按当前照片现列可用的软件
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
+        if menu === photoMenu {
+            let photos = keyPhotosViewer
+            let folderOnly = photos == nil ? nil : LibraryPickMenu.folderOnly
+            if let mark = menu.items.first(where: { $0.identifier?.rawValue == "menu.mark" }),
+               folderOnly != nil || mark.toolTip != nil {
+                let title = photos == nil ? ViewerViewController.markMenuTitle(false)
+                    : L10n.t("lib.pick.mark", "标记 / 取消标记")
+                LibraryPickMenu.describe(mark, title: title, reason: folderOnly)
+            }
+            if let tags = menu.items.first(where: { $0.identifier?.rawValue == "menu.tags" }) {
+                LibraryPickMenu.describe(tags, title: L10n.t("menu.tags", "颜色标签"), reason: folderOnly)
+            }
+            if let rating = menu.items.first(where: { $0.identifier == LibraryPickMenu.ratingIdentifier }) {
+                LibraryPickMenu.describe(rating, title: LibraryPickMenu.ratingTitle, reason: photos?.ratingUnavailableReason(for: rating))
+            }
+            return
+        }
         if menu === sortMenu {
             let inLibrary = activeController?.contentViewController is SystemPhotoLibraryViewController
             menu.items.first { $0.action == #selector(ViewerViewController.toggleSortReversed(_:)) }?.title =
@@ -1808,6 +1824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        // 「打开方式」子菜单每次展开时按当前照片现列可用的软件
         let window = NSApp.keyWindow ?? NSApp.mainWindow
         if let library = window?.contentViewController as? SystemPhotoLibraryViewController {
             library.populateOpenWithMenu(menu)
@@ -1824,6 +1841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 「文件 › 最近打开」：系统记下的最近打开过的文件夹，点一下在当前窗口打开
     private let recentMenu = NSMenu()
+    private weak var photoMenu: NSMenu?
     private weak var sortMenu: NSMenu?
 
     private func populateRecentMenu() {
@@ -2272,7 +2290,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 照片：挑片（评星、标记、筛选、对比）
         addMenu(L10n.t("menu.photo", "照片")) { m in
-            let ratingItem = NSMenuItem(title: L10n.t("menu.rating", "评分"), action: nil, keyEquivalent: "")
+            photoMenu = m
+            m.delegate = self
+            let ratingItem = NSMenuItem(title: LibraryPickMenu.ratingTitle, action: nil, keyEquivalent: "")
+            ratingItem.identifier = LibraryPickMenu.ratingIdentifier
             let ratingMenu = NSMenu(title: ratingItem.title)
             for n in stride(from: 5, through: 1, by: -1) {
                 let rating = item(ratingMenu, Rating.stars(n), #selector(setRatingMenu(_:)))
@@ -2285,9 +2306,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(ratingItem)
             item(m, L10n.t("menu.favorite", "Photos 收藏"), #selector(toggleFavoriteMenu(_:))).target = self
             let tagsItem = NSMenuItem(title: L10n.t("menu.tags", "颜色标签"), action: nil, keyEquivalent: "")
+            tagsItem.identifier = NSUserInterfaceItemIdentifier("menu.tags")
             tagsItem.submenu = ViewerViewController.buildTagMenu()
             m.addItem(tagsItem)
             item(m, L10n.t("menu.mark", "标记这张"), #selector(ViewerViewController.toggleMark(_:)))
+                .identifier = NSUserInterfaceItemIdentifier("menu.mark")
             m.addItem(.separator())
             let filterItem = NSMenuItem(title: L10n.t("menu.ratingFilter", "只看星级"), action: nil, keyEquivalent: "")
             let filterMenu = NSMenu(title: filterItem.title)

@@ -1637,6 +1637,10 @@ Return  表示中の画像を名称変更
 "lib.filter.color" = "カラータグで絞り込み";
 "menu.favorite" = "Photosのお気に入り";
 "lib.rating.failed" = "評価を保存できませんでした";
+"lib.culling.commandWithReason" = "%1$@（%2$@）";
+"lib.culling.folderOnly" = "フォルダ内の写真のみ";
+"lib.rating.requiresSupport" = "macOS 27 以降の「写真」の評価機能が必要";
+"lib.rating.readOnlySelection" = "選択した写真は「写真」で読み取り専用";
 "lib.favorite.failed" = "Photosのお気に入りを変更できませんでした";
 "photoSearch.library" = "写真ライブラリを検索";
 "menu.reviewQuality" = "写真の品質をチェック…";

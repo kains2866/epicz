@@ -966,14 +966,23 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return canCopy(action, sender: menuItem)
         case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
         case #selector(setLibraryRatingMenu(_:)), #selector(ViewerViewController.setRatingMenu(_:)):
-            guard source.supportsNativeRatings, let stars = ratingValue(tag: menuItem.tag),
-                  let items = writableProperties(menuItem) else { return false }
+            guard let stars = ratingValue(tag: menuItem.tag), hasPropertyCommandSelection(menuItem) else {
+                menuItem.state = .off
+                return false
+            }
             let state = picksStore.state()
-            let matches = items.lazy.filter { item in
-                LibraryRatingResolver.effective(local: state.rating(of: item.id), native: item.nativeRating) == stars
-            }.count
-            menuItem.state = matches == 0 ? .off : (matches == items.count ? .on : .mixed)
-            return true
+            let supportsNativeRatings = source.supportsNativeRatings
+            let items = supportsNativeRatings ? selectedVersions() : []
+            let matches: Int
+            if supportsNativeRatings {
+                matches = items.lazy.filter { item in
+                    LibraryRatingResolver.effective(local: state.rating(of: item.id), native: item.nativeRating) == stars
+                }.count
+            } else {
+                matches = selection.members.values.lazy.filter { state.rating(of: $0) == stars }.count
+            }
+            menuItem.state = matches == 0 ? .off : (matches == selection.members.count ? .on : .mixed)
+            return !items.isEmpty && source.canPerform(.properties, on: items)
         case #selector(toggleFavoriteMenu(_:)):
             guard writableProperties(menuItem) != nil else { return false }
             menuItem.state = menuTargetItem?.isFavorite == true ? .on : .off
@@ -2851,11 +2860,31 @@ extension SystemPhotoLibraryViewController {
 // MARK: - Picks, local ratings, color labels and filters (issue #39)
 
 extension SystemPhotoLibraryViewController {
-    private func writableProperties(_ sender: Any?) -> [LibraryImageItem]? {
+    private func hasPropertyCommandSelection(_ sender: Any?) -> Bool {
         guard selectionAvailable, !scopeLoadPending, let window = view.window, window === NSApp.keyWindow,
-              window.attachedSheet == nil, validCommandScope(sender) else { return nil }
+              window.attachedSheet == nil, !selection.members.isEmpty else { return false }
+        return validCommandScope(sender)
+    }
+
+    private func propertyCommandItems(_ sender: Any?) -> [LibraryImageItem]? {
+        guard hasPropertyCommandSelection(sender) else { return nil }
         let items = selectedVersions()
-        return source.canPerform(.properties, on: items) ? items : nil
+        return items.isEmpty ? nil : items
+    }
+
+    private func writableProperties(_ sender: Any?) -> [LibraryImageItem]? {
+        guard let items = propertyCommandItems(sender), source.canPerform(.properties, on: items) else { return nil }
+        return items
+    }
+
+    func ratingUnavailableReason(for item: NSMenuItem) -> String? {
+        if !source.supportsNativeRatings {
+            return L10n.t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持")
+        }
+        if let items = propertyCommandItems(item), !source.canPerform(.properties, on: items) {
+            return L10n.t("lib.rating.readOnlySelection", "所选照片在系统图库中为只读")
+        }
+        return nil
     }
 
     private var menuTargetItem: LibraryImageItem? {
@@ -2893,6 +2922,7 @@ extension SystemPhotoLibraryViewController {
     /// Adds native Photos properties and read-only filters to a snapshot-bound menu.
     func addPicksCommands(to menu: NSMenu, target: LibraryMenuTarget?) {
         guard let scope = batchScope(target: target) else { return }
+        menu.delegate = self
         func bind(_ command: NSMenuItem) {
             command.target = self
             command.representedObject = scope
@@ -2901,12 +2931,13 @@ extension SystemPhotoLibraryViewController {
 
         // Keep the familiar folder commands visible without attaching a write action to them.
         for (key, fallback) in [("lib.pick.mark", "标记 / 取消标记"), ("menu.tags", "颜色标签")] {
-            let unavailable = menu.addItem(withTitle: L10n.t(key, fallback), action: nil, keyEquivalent: "")
+            let unavailable = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
             unavailable.identifier = NSUserInterfaceItemIdentifier(key)
+            LibraryPickMenu.describe(unavailable, title: L10n.t(key, fallback), reason: LibraryPickMenu.folderOnly)
             unavailable.isEnabled = false
         }
 
-        let ratings = NSMenu(title: L10n.t("menu.rating", "星级"))
+        let ratings = NSMenu(title: LibraryPickMenu.ratingTitle)
         for stars in (0...5).reversed() {
             let entry = NSMenuItem(title: stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars),
                                    action: #selector(setLibraryRatingMenu(_:)), keyEquivalent: "")
@@ -2914,7 +2945,9 @@ extension SystemPhotoLibraryViewController {
             bind(entry)
             ratings.addItem(entry)
         }
-        let ratingEntry = menu.addItem(withTitle: L10n.t("menu.rating", "星级"), action: nil, keyEquivalent: "")
+        let ratingEntry = menu.addItem(withTitle: ratings.title, action: nil, keyEquivalent: "")
+        ratingEntry.identifier = LibraryPickMenu.ratingIdentifier
+        ratingEntry.representedObject = scope
         ratingEntry.submenu = ratings
 
         let favorite = NSMenuItem(title: L10n.t("menu.favorite", "Photos 收藏"),

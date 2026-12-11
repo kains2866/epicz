@@ -1637,6 +1637,10 @@ Return  현재 이미지 이름 변경
 "lib.filter.color" = "색상 태그로 필터";
 "menu.favorite" = "Photos 즐겨찾기";
 "lib.rating.failed" = "등급을 저장할 수 없습니다";
+"lib.culling.commandWithReason" = "%1$@(%2$@)";
+"lib.culling.folderOnly" = "폴더에 있는 사진에만 사용 가능";
+"lib.rating.requiresSupport" = "macOS 27 이상에서 사진 앱의 등급 기능 필요";
+"lib.rating.readOnlySelection" = "선택한 사진은 사진 앱에서 읽기 전용";
 "lib.favorite.failed" = "Photos 즐겨찾기를 변경할 수 없습니다";
 "photoSearch.library" = "보관함 사진 검색";
 "menu.reviewQuality" = "사진 품질 검사…";
