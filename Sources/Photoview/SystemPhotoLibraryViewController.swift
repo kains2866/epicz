@@ -162,7 +162,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     lazy var canvasAboveStrip = canvas.bottomAnchor.constraint(equalTo: strip.topAnchor)
     lazy var canvasToBottom = canvas.bottomAnchor.constraint(equalTo: view.bottomAnchor)
 
-    private(set) var assets: LibraryAssets?
+    private(set) var assets: LibraryAssets? {
+        didSet { slideshowHasMultiplePhotos = nil }
+    }
+    var slideshowHasMultiplePhotos: Bool?
     var comparison: LibraryPhotoComparison? { didSet { updateBrowseBar() } }
     var beforeAfterSubject: LibraryImageItem?
     private var pausedCanvas: (item: LibraryImageItem, status: Status)?

@@ -286,7 +286,12 @@ enum SystemPhotoLibrarySelfTest {
         cv.onBlankClick?()
         check(strip.debugScrollX == scrolled, "blank click preserves the scroll position with a single selection")
         check(large.reads < 150 && source.requests.allSatisfy { !$0.network },
-              "ordinary selection keeps the large snapshot lazy and local (reads=\(large.reads), requests=\(source.requests.count), network=\(source.requests.filter(\.network).count))")
+               "ordinary selection keeps the large snapshot lazy and local (reads=\(large.reads), requests=\(source.requests.count), network=\(source.requests.filter(\.network).count))")
+        let readsBeforeValidation = large.reads
+        let slideAction = #selector(viewer.toggleSlideshow(_:))
+        let slideshowCommand = NSMenuItem(title: "", action: slideAction, keyEquivalent: "")
+        check(viewer.validateMenuItem(slideshowCommand) && viewer.validateMenuItem(slideshowCommand)
+              && large.reads == readsBeforeValidation, "slideshow validation reuses the current snapshot's photo count check")
         strip.collectionView.onClick?(20, [])
         guard let selected = source.mainRequest else { return failures + 1 }
         check(selected.asset == "20" && source.cancelled.contains(first.token), "select and cancel old request")

@@ -137,7 +137,14 @@ extension SystemPhotoLibraryViewController {
 
     var canStartSlideshow: Bool {
         guard canUseSavedStill, reviewView == nil, let assets, assets.count > 1 else { return false }
-        return nextSlideshowPhoto(in: assets) != nil
+        if let slideshowHasMultiplePhotos { return slideshowHasMultiplePhotos }
+        // Eligibility belongs to the visible snapshot. Start near the displayed photo to avoid scanning earlier videos.
+        let count = assets.count
+        let positions = (0..<count).lazy.map { (self.index + $0) % count }
+        var photos = positions.filter { !assets.item(at: $0).isVideo }.makeIterator()
+        let hasMultiplePhotos = photos.next() != nil && photos.next() != nil
+        slideshowHasMultiplePhotos = hasMultiplePhotos
+        return hasMultiplePhotos
     }
 
     private func nextSlideshowPhoto(in assets: LibraryAssets) -> Int? {
