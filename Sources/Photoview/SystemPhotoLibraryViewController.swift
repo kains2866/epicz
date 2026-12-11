@@ -2297,9 +2297,7 @@ extension SystemPhotoLibraryViewController {
             case #selector(exportAs(_:)): button.isEnabled = canStartBatch(nil)
             case #selector(toggleSlideshow(_:)):
                 button.isEnabled = slideshow.active || canStartSlideshow
-                let title = slideshow.active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : ShortcutAction.slideshow.title
-                button.image = NSImage(systemSymbolName: slideshow.active ? "stop.fill" : "play.fill", accessibilityDescription: title)
-                button.setAccessibilityLabel(title)
+                let title = ViewerActionBar.updateSlideshowControl(button, active: slideshow.active)
                 button.toolTip = slideshow.active ? title + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : title
             case #selector(toggleFilmstrip(_:)): button.state = stripVisible ? .on : .off
             default: button.isEnabled = canZoom && canvas.currentImage != nil

@@ -68,7 +68,7 @@ final class ViewerActionBar: NSVisualEffectView {
                     Action("zoomOut", "minus.magnifyingglass", L10n.t("menu.zoomOut", "缩小"), #selector(Viewer.zoomOut(_:))),
                     Action("fit", "arrow.down.right.and.arrow.up.left", L10n.t("menu.fit", "适应窗口"), #selector(Viewer.zoomFit(_:))),
                     Action("actualSize", "1.magnifyingglass", L10n.t("menu.actualSize", "实际大小"), #selector(Viewer.zoomActual(_:)))]
-        let presentation = [Action("slideshow", "play.fill", L10n.t("menu.slideshow", "幻灯片放映"), #selector(Viewer.toggleSlideshow(_:))),
+        let presentation = [Action("slideshow", "play.fill", ShortcutAction.slideshow.title, #selector(Viewer.toggleSlideshow(_:))),
                             Action("strip", "photo.on.rectangle", L10n.t("menu.filmstrip", "缩略图栏"), #selector(Viewer.toggleFilmstrip(_:)))]
         let export = Action("export", "square.and.arrow.down", L10n.t("menu.exportAs", "导出为…"), #selector(Viewer.exportAs(_:)))
         for (index, group) in [zoom, geometry, presentation, [export] + sourceActions].enumerated() {
@@ -79,6 +79,16 @@ final class ViewerActionBar: NSVisualEffectView {
                 browseButtons.append(control.button)
             }
         }
+    }
+
+    @discardableResult
+    static func updateSlideshowControl(_ button: NSButton, active: Bool) -> String {
+        let title = active ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : ShortcutAction.slideshow.title
+        if let image = NSImage(systemSymbolName: active ? "stop.fill" : "play.fill", accessibilityDescription: title) {
+            button.image = image.withSymbolConfiguration(.init(pointSize: 15, weight: .medium)) ?? image
+        }
+        button.setAccessibilityLabel(title)
+        return title
     }
 
     private func addGroupSpace() {
