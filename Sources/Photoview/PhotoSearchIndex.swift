@@ -26,6 +26,12 @@ enum PhotoSearchIndexRetention: Int, CaseIterable, Sendable {
 /// Actor-owned database. Window registration and scan tickets are synchronous so an
 /// open or a disable cannot be missed while a search task waits to be scheduled.
 actor PhotoSearchIndex {
+    struct PhotosChanges: Sendable {
+        let token: Data
+        let deleted: Set<String>
+        var reset = false
+    }
+
     struct Source: Hashable, Sendable {
         fileprivate let key: String
         let folderDevice: dev_t?
@@ -63,6 +69,10 @@ actor PhotoSearchIndex {
 
         func beginScan() -> Scan? {
             index.activity.ticket(for: id).map { Scan(index: index, source: source, window: id, generation: $0) }
+        }
+
+        func synchronizePhotos(using read: @Sendable (Data?) throws -> PhotosChanges?) async throws {
+            try await index.synchronizePhotos(in: self, using: read)
         }
 
         func close() { index.activity.close(id) }
@@ -105,6 +115,7 @@ actor PhotoSearchIndex {
 
     private nonisolated let activity: Activity
     private let root: URL?
+    private let databaseByteLimit: Int
     private let now: @Sendable () -> Date
     private let trash: @Sendable (URL) throws -> Void
     private let persistRetention: Bool
@@ -120,11 +131,13 @@ actor PhotoSearchIndex {
         now: @escaping @Sendable () -> Date = { Date() },
         persistRetention: Bool = false,
         requireProcessLock: Bool = false,
+        databaseByteLimit: Int = 256 * 1024 * 1024,
         trash: @escaping @Sendable (URL) throws -> Void = {
             try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
         }
     ) {
         self.root = root
+        self.databaseByteLimit = databaseByteLimit
         self.retention = retention
         self.now = now
         self.persistRetention = persistRetention
@@ -137,7 +150,7 @@ actor PhotoSearchIndex {
     nonisolated func open(_ source: Source) -> OpenSource {
         let id = activity.open(source, at: now())
         if root != nil {
-            Task(priority: .utility) { try? await self.recordOpen() }
+            Task(priority: .utility) { try? await self.recordOpen(source) }
         }
         return OpenSource(source: source, id: id, index: self)
     }
@@ -167,15 +180,22 @@ actor PhotoSearchIndex {
             try trashRoot()
             return
         }
-        try flushOpenTimes()
-        guard let database = try connect(create: false), let cutoff = retention.cutoff(at: now()) else { return }
-        // Opens registered before this snapshot are protected even if their usage
-        // update has yet to reach the actor. Later opens follow this purge.
-        let protected = activity.protectedSources()
-        let exclusion = protected.isEmpty ? "" : " AND key NOT IN (\(protected.map { _ in "?" }.joined(separator: ",")))"
-        if try database.run("DELETE FROM sources WHERE last_open < ?" + exclusion,
-                            [.number(cutoff.timeIntervalSince1970)] + protected.map { .text($0.key) }) > 0 {
-            try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        if let database = try connect(create: false), let cutoff = retention.cutoff(at: now()) {
+            // Opens registered before this snapshot are protected even if their usage
+            // update has yet to reach the actor. Later opens follow this purge.
+            let protected = activity.protectedSources()
+            let exclusion = protected.isEmpty ? "" : " AND key NOT IN (\(protected.map { _ in "?" }.joined(separator: ",")))"
+            if try database.run("DELETE FROM sources WHERE last_open < ?" + exclusion,
+                                [.number(cutoff.timeIntervalSince1970)] + protected.map { .text($0.key) }) > 0 {
+                try database.reclaimExpiredSpace()
+            }
+        }
+        for source in activity.pendingSources() {
+            do { try flushOpenTimes(for: source) }
+            catch let error as NSError where error.domain == "PhotoSearchIndex" && error.code == Int(SQLITE_FULL) {
+                // This source can retry if a later expiry frees space.
+                continue
+            }
         }
     }
 
@@ -190,15 +210,27 @@ actor PhotoSearchIndex {
         activity.select(retention)
     }
 
-    private func recordOpen() throws {
+    private func recordOpen(_ source: Source) throws {
         try acquireOwnership()
-        try flushOpenTimes()
+        try flushOpenTimes(for: source)
     }
 
     private func prepare(_ scan: Scan) -> Bool {
         guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return false }
-        do { try acquireOwnership() } catch { return false }
+        do {
+            try acquireOwnership()
+            try flushOpenTimes(for: scan.source)
+        } catch { return false }
         return canUseDisk && activity.ticket(for: scan.window) == scan.generation
+    }
+
+    private func synchronizePhotos(in source: OpenSource, using read: @Sendable (Data?) throws -> PhotosChanges?) throws {
+        guard source.source.folderDevice == nil, let scan = source.beginScan(), prepare(scan) else { return }
+        guard let database, let changes = try read(database.photosToken(source: scan.source.key)),
+              !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return }
+        let removed = try database.apply(changes, source: scan.source.key)
+        if changes.reset || !changes.deleted.isEmpty { activity.invalidate(scan.source) }
+        if removed { try database.reclaimExpiredSpace() }
     }
 
     private func select(_ retention: PhotoSearchIndexRetention) {
@@ -220,9 +252,9 @@ actor PhotoSearchIndex {
         try trash(root)
     }
 
-    private func flushOpenTimes() throws {
+    private func flushOpenTimes(for source: Source) throws {
         guard retention != .disabled else { return }
-        let pending = activity.pendingOpens()
+        let pending = activity.pendingOpens(for: source)
         guard !pending.isEmpty, let database = try connect(create: true) else { return }
         var removedExpiredSource = false
         try database.execute("BEGIN IMMEDIATE")
@@ -243,8 +275,8 @@ actor PhotoSearchIndex {
             try? database.execute("ROLLBACK")
             throw error
         }
-        activity.saved(pending.count)
-        if removedExpiredSource { try database.execute("PRAGMA wal_checkpoint(TRUNCATE)") }
+        activity.saved(pending.count, for: source)
+        if removedExpiredSource { try database.reclaimExpiredSpace() }
     }
 
     private func connect(create: Bool) throws -> PhotoSearchIndexDatabase? {
@@ -256,7 +288,7 @@ actor PhotoSearchIndex {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
         }
-        let database = try PhotoSearchIndexDatabase(file: file)
+        let database = try PhotoSearchIndexDatabase(file: file, byteLimit: databaseByteLimit)
         self.database = database
         return database
     }
@@ -264,7 +296,7 @@ actor PhotoSearchIndex {
     private func analysis(in scan: Scan, asset: String, version: String) -> EpiczPhotoSearch.Analysis? {
         guard canUseDisk, !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return nil }
         do {
-            try flushOpenTimes()
+            try flushOpenTimes(for: scan.source)
             guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return nil }
             return try database?.analysis(source: scan.source.key, asset: asset,
                                           version: Self.recognitionVersion + "|" + version)
@@ -281,7 +313,7 @@ actor PhotoSearchIndex {
         // Each successful result is committed immediately. Cancellation and close
         // prevent pending workers from adding rows, with no write buffer at quit.
         do {
-            try flushOpenTimes()
+            try flushOpenTimes(for: scan.source)
             guard !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return }
             try database?.remember(durable, source: scan.source.key, asset: asset,
                                    version: Self.recognitionVersion + "|" + version)
@@ -302,6 +334,8 @@ actor PhotoSearchIndex {
         // nil until a process that requires the lock loads the persisted setting.
         private var retention: PhotoSearchIndexRetention?
         private var generation: UInt = 0
+        private var retentionGeneration: UInt = 0
+        private var sourceGenerations: [Source: UInt] = [:]
         private var windows: [UUID: Opening] = [:]
         private var pending: [Opening] = []
 
@@ -318,16 +352,35 @@ actor PhotoSearchIndex {
             }
         }
 
-        func close(_ id: UUID) { lock.withLock { _ = windows.removeValue(forKey: id) } }
+        func close(_ id: UUID) {
+            lock.withLock {
+                if let source = windows.removeValue(forKey: id)?.source,
+                   sourceGenerations[source] != nil, !windows.values.contains(where: { $0.source == source }) {
+                    sourceGenerations.removeValue(forKey: source)
+                }
+            }
+        }
 
         func ticket(for id: UUID) -> UInt? {
-            lock.withLock { retention != .disabled && windows[id] != nil ? generation : nil }
+            lock.withLock {
+                guard retention != .disabled, let source = windows[id]?.source else { return nil }
+                return sourceGenerations[source] ?? retentionGeneration
+            }
+        }
+
+        func invalidate(_ source: Source) {
+            lock.withLock {
+                generation &+= 1
+                if windows.values.contains(where: { $0.source == source }) { sourceGenerations[source] = generation }
+            }
         }
 
         func select(_ retention: PhotoSearchIndexRetention) {
             lock.withLock {
                 if retention == .disabled {
                     generation &+= 1
+                    retentionGeneration = generation
+                    sourceGenerations.removeAll()
                     pending.removeAll()
                 } else if self.retention == .disabled {
                     // The empty database still needs timestamps for existing windows.
@@ -337,9 +390,20 @@ actor PhotoSearchIndex {
             }
         }
 
-        func pendingOpens() -> [Opening] { lock.withLock { pending } }
+        func pendingSources() -> Set<Source> { lock.withLock { Set(pending.map(\.source)) } }
 
-        func saved(_ count: Int) { lock.withLock { pending.removeFirst(count) } }
+        func pendingOpens(for source: Source) -> [Opening] { lock.withLock { pending.filter { $0.source == source } } }
+
+        func saved(_ count: Int, for source: Source) {
+            lock.withLock {
+                var remaining = count
+                pending.removeAll { open in
+                    guard remaining > 0, open.source == source else { return false }
+                    remaining -= 1
+                    return true
+                }
+            }
+        }
 
         func protectedSources() -> Set<Source> {
             lock.withLock { Set(windows.values.map(\.source)).union(pending.map(\.source)) }
@@ -376,15 +440,16 @@ private final class PhotoSearchIndexProcessLock {
 
 private final class PhotoSearchIndexDatabase {
     enum Value {
-        case text(String), number(Double), null
+        case text(String), number(Double), blob(Data), null
 
         init(_ text: String?) { self = text.map(Self.text) ?? .null }
     }
 
     private let handle: OpaquePointer
+    private let byteLimit: Int
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    init(file: URL) throws {
+    init(file: URL, byteLimit: Int) throws {
         var pointer: OpaquePointer?
         let status = sqlite3_open_v2(file.path, &pointer, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
         guard status == SQLITE_OK, let pointer else {
@@ -393,13 +458,21 @@ private final class PhotoSearchIndexDatabase {
             throw error
         }
         handle = pointer
+        self.byteLimit = byteLimit
         sqlite3_busy_timeout(handle, 2000)
+        // The journal size limit applies at WAL reset. Transactions can temporarily use more space.
         try execute("""
+            PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
+            PRAGMA journal_size_limit = 4194304;
             PRAGMA synchronous = FULL;
             PRAGMA foreign_keys = ON;
             PRAGMA secure_delete = ON;
             CREATE TABLE IF NOT EXISTS sources (key TEXT PRIMARY KEY, last_open REAL NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS photos_checkpoints (
+                source TEXT PRIMARY KEY REFERENCES sources(key) ON DELETE CASCADE,
+                token BLOB NOT NULL
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS recognition (
                 source TEXT NOT NULL REFERENCES sources(key) ON DELETE CASCADE,
                 asset TEXT NOT NULL,
@@ -411,8 +484,9 @@ private final class PhotoSearchIndexDatabase {
             """)
         // Entries from the old shared Photos namespace have no library provenance.
         if try run("DELETE FROM sources WHERE key = 'photos:system'", []) > 0 {
-            try execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            try reclaimExpiredSpace()
         }
+        try limitPageCount()
     }
 
     deinit { sqlite3_close(handle) }
@@ -420,6 +494,36 @@ private final class PhotoSearchIndexDatabase {
     func execute(_ sql: String) throws {
         let status = sqlite3_exec(handle, sql, nil, nil, nil)
         guard status == SQLITE_OK else { throw Self.error(status, handle) }
+    }
+
+    func reclaimExpiredSpace() throws {
+        let freePages = try pragmaInteger("freelist_count")
+        if freePages > 0 {
+            if try pragmaInteger("auto_vacuum") == 0 {
+                // Older databases need one rebuild to enable incremental vacuum.
+                try execute("PRAGMA auto_vacuum = INCREMENTAL; VACUUM")
+            } else {
+                try execute("PRAGMA incremental_vacuum(\(freePages))")
+            }
+            try limitPageCount()
+        }
+        try execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
+    private func limitPageCount() throws {
+        let pageSize = try pragmaInteger("page_size")
+        let limit = max(1, byteLimit / pageSize)
+        // SQLite rejects growth at this bound while retaining prior entries.
+        // For older, oversized indexes it clamps to their current page count.
+        try execute("PRAGMA max_page_count = \(limit)")
+    }
+
+    private func pragmaInteger(_ name: String) throws -> Int {
+        try statement("PRAGMA \(name)", []) { statement in
+            let status = sqlite3_step(statement)
+            guard status == SQLITE_ROW else { throw Self.error(status, handle) }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
     }
 
     @discardableResult
@@ -442,6 +546,40 @@ private final class PhotoSearchIndexDatabase {
                 try? JSONDecoder().decode([String].self, from: Data($0.utf8))
             }
             return .init(categories: categories, text: Self.text(at: 1, in: statement))
+        }
+    }
+
+    func photosToken(source: String) throws -> Data? {
+        try statement("SELECT token FROM photos_checkpoints WHERE source = ?", [.text(source)]) { statement in
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { return nil }
+            guard status == SQLITE_ROW else { throw Self.error(status, handle) }
+            guard let bytes = sqlite3_column_blob(statement, 0) else { return nil }
+            return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+        }
+    }
+
+    func apply(_ changes: PhotoSearchIndex.PhotosChanges, source: String) throws -> Bool {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            var removed = false
+            if changes.reset {
+                removed = try run("DELETE FROM recognition WHERE source = ?", [.text(source)]) > 0
+            } else {
+                for asset in changes.deleted {
+                    let count = try run("DELETE FROM recognition WHERE source = ? AND asset = ?", [.text(source), .text(asset)])
+                    removed = removed || count > 0
+                }
+            }
+            try run("""
+                INSERT INTO photos_checkpoints (source, token) VALUES (?, ?)
+                ON CONFLICT(source) DO UPDATE SET token = excluded.token
+                """, [.text(source), .blob(changes.token)])
+            try execute("COMMIT")
+            return removed
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
         }
     }
 
@@ -468,6 +606,8 @@ private final class PhotoSearchIndexDatabase {
             case .text(let text):
                 status = text.withCString { sqlite3_bind_text(pointer, index, $0, Int32(text.utf8.count), Self.transient) }
             case .number(let number): status = sqlite3_bind_double(pointer, index, number)
+            case .blob(let data):
+                status = data.withUnsafeBytes { sqlite3_bind_blob(pointer, index, $0.baseAddress, Int32($0.count), Self.transient) }
             case .null: status = sqlite3_bind_null(pointer, index)
             }
             guard status == SQLITE_OK else { throw Self.error(status, handle) }

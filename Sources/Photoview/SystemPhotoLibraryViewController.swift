@@ -1598,7 +1598,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     ) async -> LibrarySearchAnalysis? {
         guard hasAccess() else { return nil }
         let name: String? = await withCheckedContinuation { continuation in
-            source.filename(for: item) { continuation.resume(returning: $0) }
+            source.analysisFilename(for: item) { continuation.resume(returning: $0) }
         }
         guard !Task.isCancelled else { return nil }
         guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: 1024, from: source) else {
@@ -1764,7 +1764,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: CleanupScanner.analysisMaxPixel, from: source)
         else { return nil }
         let name = await withCheckedContinuation { continuation in
-            source.filename(for: item) { continuation.resume(returning: $0) }
+            source.analysisFilename(for: item) { continuation.resume(returning: $0) }
         }
         guard !Task.isCancelled, source.permission == .allowed else { return nil }
         return await LibraryQualitySample.analyze(pixel, filename: name)

@@ -1,4 +1,5 @@
-// Compile this file together with Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Deletion}.swift.
+// From the repository root:
+// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndex,EpiczPhotoSearch,FileImageSource}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Deletion,Search}.swift scripts/test_system_photo_library_source.swift -o .build/library-provider-test
 import AppKit
 import AVFoundation
 import Photos
@@ -65,17 +66,25 @@ private final class Collections: PHFetchResult<PHCollection>, @unchecked Sendabl
 
 private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     var status: PHAuthorizationStatus = .authorized
+    var searchLibraryIdentifier: String?
+    let indexChanges = IndexChanges()
+    func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) -> PhotoSearchIndex.PhotosChanges? {
+        precondition(!Thread.isMainThread && libraryIdentifier == searchLibraryIdentifier)
+        return indexChanges.changes(since: checkpoint)
+    }
     var prompts = 0
     let assets = Assets()
     let dateAssets = Assets()
     var dateDescriptors: [NSSortDescriptor] = []
     var filenames = [1: "IMG_2.JPG", 2: "IMG_2.JPG", 3: "IMG_1.JPG", 7: "IMG_10.JPG", 4: ""]
-    var filenameReads = 0
+    private let filenameLock = NSLock()
+    private var filenameReadCount = 0
+    var filenameReads: Int { filenameLock.withLock { filenameReadCount } }
     var onFilename: (() -> Void)?
     func originalSize(for asset: PHAsset) -> CGSize? { CGSize(width: 3000, height: 4000) }
     func originalFilename(for asset: PHAsset) -> String? {
         precondition(!Thread.isMainThread)
-        filenameReads += 1
+        filenameLock.withLock { filenameReadCount += 1 }
         onFilename?()
         return filenames[(asset as! Asset).number]
     }
@@ -94,6 +103,7 @@ private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     var targetSize: CGSize?
     var options: PHImageRequestOptions?
     var result: ((NSImage?, [AnyHashable: Any]?) -> Void)?
+    var onAnalysis: (() -> Void)?
     var liveOptions: PHLivePhotoRequestOptions?
     var liveResult: ((PHLivePhoto?, [AnyHashable: Any]?) -> Void)?
     var videoOptions: PHVideoRequestOptions?
@@ -142,6 +152,10 @@ private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
                  result: @escaping (NSImage?, [AnyHashable: Any]?) -> Void) -> Int32 {
         precondition(!Thread.isMainThread)
+        if options.deliveryMode == .highQualityFormat, let onAnalysis {
+            onAnalysis()
+            return PHInvalidImageRequestID
+        }
         targetSize = size
         self.options = options
         self.result = result
@@ -173,6 +187,19 @@ private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     func unregister(_ observer: PHPhotoLibraryChangeObserver) {
         precondition(self.observer === observer)
         self.observer = nil
+    }
+}
+
+private final class IndexChanges: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = PhotoSearchIndex.PhotosChanges(token: Data([1]), deleted: [])
+
+    func changes(since checkpoint: Data?) -> PhotoSearchIndex.PhotosChanges? {
+        lock.withLock { current.token == checkpoint ? nil : current }
+    }
+
+    func delete(_ id: String) {
+        lock.withLock { current = .init(token: Data([2]), deleted: [id]) }
     }
 }
 
@@ -278,6 +305,9 @@ private struct ProviderTests {
         photos.onFilename = nil
         photos.assets.albumOrder = Array(0..<40_000)
         photos.dateAssets.albumOrder = photos.assets.albumOrder
+        photos.filenames.merge(Dictionary(uniqueKeysWithValues: (10..<50_003).map {
+            ($0, "IMG_\(($0 * 7_919) % 100_003).JPG")
+        }), uniquingKeysWith: { original, _ in original })
         let assetReads = photos.assets.reads + photos.dateAssets.reads
         let cold = photos.filenameReads
         precondition(load(LibrarySortOrder(key: .captureDate)).count == 40_000)
@@ -296,12 +326,127 @@ private struct ProviderTests {
             check(snapshot, expected)
         }
         let name = LibrarySortOrder(key: .name)
+        let coldStart = ProcessInfo.processInfo.systemUptime
         precondition(load(name).count == 40_000 && photos.filenameReads == cold + 40_000)
+        let warmStart = ProcessInfo.processInfo.systemUptime
         precondition(load(name).count == 40_000 && photos.filenameReads == cold + 40_000)
+        print(String(format: "40,000 synthetic assets: cold %.3fs, warm %.3fs, 40,000/0 filename reads",
+                     warmStart - coldStart, ProcessInfo.processInfo.systemUptime - warmStart))
         photos.assets.albumOrder = Array(0..<50_003)
         precondition(load(name).count == 50_003)
         let overLimit = photos.filenameReads
         precondition(load(name).count == 50_003 && photos.filenameReads == overLimit + 3)
+    }
+
+    static func testForegroundWhileChangingSort() {
+        let photos = FakePhotos()
+        photos.assets.albumOrder = Array(0..<40_000)
+        let source = SystemPhotoLibrarySource(access: photos)
+        let filenameStarted = DispatchSemaphore(value: 0)
+        let releaseFilename = DispatchSemaphore(value: 0)
+        photos.onFilename = {
+            filenameStarted.signal()
+            _ = releaseFilename.wait(timeout: .now() + 4)
+        }
+        defer {
+            releaseFilename.signal()
+            releaseFilename.signal()
+            source.stop()
+        }
+        let byName = LibrarySortOrder(key: .name)
+        source.load(albumID: nil, sort: byName) { _, _ in preconditionFailure("obsolete sort delivered") }
+        precondition(filenameStarted.wait(timeout: .now() + 2) == .success)
+        source.load(albumID: "two", sort: byName) { _, _ in preconditionFailure("obsolete album delivered") }
+        let overlappingLookups = filenameStarted.wait(timeout: .now() + .milliseconds(100)) == .success
+
+        let replacedAt = ProcessInfo.processInfo.systemUptime
+        var dated: LibraryAssets?
+        source.load(albumID: "two", sort: LibrarySortOrder(key: .captureDate)) { _, assets in dated = assets }
+        let item = LibraryImageItem(asset: Asset(0))
+        let request = source.request(item: item, size: CGSize(width: 30, height: 30), network: false,
+                                     progress: { _ in }, completion: { _ in })
+        let imageStarted = photos.imageStarted.wait(timeout: .now() + 1) == .success
+        let imageLatency = ProcessInfo.processInfo.systemUptime - replacedAt
+        let deadline = Date().addingTimeInterval(1)
+        while dated == nil && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.003))
+        }
+        let dateLatency = ProcessInfo.processInfo.systemUptime - replacedAt
+        print(String(format: "Held filename lookup: duplicate lookup %@; image %.3fs (started: %@); date %.3fs (completed: %@)",
+                     String(overlappingLookups), imageLatency, String(imageStarted), dateLatency, String(dated != nil)))
+        source.cancel(request)
+        precondition(imageStarted && dated != nil, "obsolete name indexing blocked foreground browsing and the replacement date sort")
+        precondition(!overlappingLookups && photos.filenameReads == 1, "superseded name sorts launched independent filename lookups")
+    }
+
+    static func testForegroundDuringSearchIndexing() {
+        let photos = FakePhotos()
+        let source = SystemPhotoLibrarySource(access: photos)
+        let analysisStarted = DispatchSemaphore(value: 0)
+        let releaseAnalysis = DispatchSemaphore(value: 0)
+        photos.onAnalysis = {
+            analysisStarted.signal()
+            _ = releaseAnalysis.wait(timeout: .now() + 3)
+        }
+        photos.onFilename = photos.onAnalysis
+        defer {
+            releaseAnalysis.signal()
+            releaseAnalysis.signal()
+            source.stop()
+        }
+        let size = CGSize(width: 30, height: 30)
+        _ = source.requestLocalAnalysis(item: LibraryImageItem(asset: Asset(0)), size: size) { _ in }
+        precondition(analysisStarted.wait(timeout: .now() + 1) == .success)
+        source.analysisFilename(for: LibraryImageItem(asset: Asset(1))) { _ in }
+        precondition(analysisStarted.wait(timeout: .now() + 1) == .success)
+        let started = ProcessInfo.processInfo.systemUptime
+        _ = source.request(item: LibraryImageItem(asset: Asset(2)), size: size, network: false,
+                           progress: { _ in }, completion: { _ in })
+        let foregroundStarted = photos.imageStarted.wait(timeout: .now() + 1) == .success
+        print(String(format: "Held analysis image and filename lookups: foreground image %.3fs (started: %@)",
+                     ProcessInfo.processInfo.systemUptime - started, String(foregroundStarted)))
+        precondition(foregroundStarted, "search indexing occupied both browsing slots")
+    }
+
+    static func testPhotosChangeObservation() {
+        let photos = FakePhotos()
+        photos.searchLibraryIdentifier = "synthetic library"
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let index = PhotoSearchIndex(root: folder)
+        let source = SystemPhotoLibrarySource(access: photos, photoSearchIndex: index)
+        defer {
+            source.stop()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        source.observe {}
+        guard let lease = source.searchIndexSourceForScan(), let scan = lease.beginScan() else {
+            preconditionFailure("missing synthetic search index source")
+        }
+        var finished = false
+        Task { @MainActor in
+            // Seed the initial checkpoint through the same fake used by the source.
+            do {
+                try await lease.synchronizePhotos { photos.photosIndexChanges(since: $0, libraryIdentifier: "synthetic library") }
+            } catch {
+                preconditionFailure("could not seed the synthetic search checkpoint: \(error)")
+            }
+            await scan.remember(.init(text: "to delete"), asset: "asset-0", version: "1")
+            await scan.remember(.init(text: "to keep"), asset: "asset-1", version: "1")
+            photos.indexChanges.delete("asset-0")
+            photos.observer?.photoLibraryDidChange(PHChange())
+            let deadline = Date().addingTimeInterval(2)
+            repeat {
+                guard let refreshed = lease.beginScan() else { break }
+                let removed = await refreshed.analysis(asset: "asset-0", version: "1")
+                let kept = await refreshed.analysis(asset: "asset-1", version: "1")
+                if removed == nil, kept?.text == "to keep" {
+                    finished = true
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            } while Date() < deadline
+        }
+        wait { finished }
     }
 
     static func testLiveRequests() {
@@ -505,6 +650,13 @@ private struct ProviderTests {
     }
 
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--sort-only" {
+            testSorting()
+            testForegroundWhileChangingSort()
+            testForegroundDuringSearchIndexing()
+            print("PhotoKit sort provider checks passed")
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--live-only" {
             testLiveRequests()
             print("Live Photo provider checks passed")
@@ -512,6 +664,9 @@ private struct ProviderTests {
         }
         testPropertyTransactions()
         testSorting()
+        testForegroundWhileChangingSort()
+        testForegroundDuringSearchIndexing()
+        testPhotosChangeObservation()
         testLiveRequests()
         if let path = CommandLine.arguments.dropFirst().first { testVideoRequests(file: URL(fileURLWithPath: path)) }
         let photos = FakePhotos()
