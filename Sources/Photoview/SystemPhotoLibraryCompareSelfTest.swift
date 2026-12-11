@@ -113,9 +113,23 @@ enum SystemPhotoLibraryCompareSelfTest {
                     press(download)
                     let cloud = requests().last!
                     check(cloud.asset == "2" && cloud.network, "download button targets and activates its pane")
+                    cloud.progress(0.999)
+                    cloud.progress(0.5)
+                    check(download.title.contains(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
+                          "comparison download progress does not move backward")
+                    cloud.finish(.failure)
+                    check(download.title == L10n.t("photoLibrary.retry", "重试") &&
+                          download.toolTip == L10n.t("clip.err.network", "下载没有完成，请检查网络后重试"),
+                          "a failed comparison download offers Retry with connection guidance")
+                    press(download)
+                    let retry = requests().last!
+                    cloud.progress(0.8)
+                    check(retry.token != cloud.token && retry.asset == cloud.asset && retry.network &&
+                          download.title.contains(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 0)),
+                          "comparison retries the same rendition and ignores old progress")
                     perform(.comparePane)
-                    check(source.cancelled.contains(cloud.token), "switching panes cancels the inactive transfer")
-                    cloud.finish(.image(pixels, final: true))
+                    check(source.cancelled.contains(retry.token), "switching panes cancels the inactive transfer")
+                    retry.finish(.image(pixels, final: true))
                 }
                 let custom = KeyCombo(keyCode: 8, mods: [.command, .control], chars: "c")
                 let saved = Shortcuts.combo(for: .compare4)

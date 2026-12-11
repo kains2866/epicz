@@ -388,6 +388,10 @@ enum SystemPhotoLibrarySelfTest {
             return (view as? NSTextField)?.stringValue == text || view.subviews.contains { hasText($0, text) }
         }
         check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 40)), "download progress is visible")
+        download.progress(0.999)
+        download.progress(0.5)
+        check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
+              "still download progress neither rounds up to completion nor moves backward")
         press("alert.cancel", "取消")
         check(source.cancelled.contains(download.token), "cancel cloud request")
         check(canvas.isShowingDraft && canvas.pixelSize.width > 0, "cancel keeps the local preview")
@@ -411,6 +415,7 @@ enum SystemPhotoLibrarySelfTest {
         check(source.requests.filter(\.network).count == 1, "a changed modification date respects cancellation")
         press("photoLibrary.download", "下载以查看")
         source.mainRequest?.finish(.failure)
+        check(hasText(root, L10n.t("clip.err.network", "下载没有完成，请检查网络后重试")), "an interrupted still download shows connection guidance")
         refreshAfterPause(updated)
         check(source.requests.filter(\.network).count == 2, "refresh and reactivation preserve failure")
         press("photoLibrary.retry", "重试")

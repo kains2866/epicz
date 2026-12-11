@@ -119,6 +119,10 @@ enum SystemPhotoLibraryLiveSelfTest {
         cloud.progress(0.42)
         check(cloud.network && cloud.asset == "0" && showsText(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 42)),
               "download displays progress for the selected asset")
+        cloud.progress(0.999)
+        cloud.progress(0.5)
+        check(showsText(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
+              "Live Photo download progress neither rounds up to completion nor moves backward")
         check(click(cancel) && source.cancelled.contains(cloud.token), "Cancel interrupts the explicit download")
         cloud.progress(0.99)
         cloud.finish(.failure)
@@ -165,6 +169,7 @@ enum SystemPhotoLibraryLiveSelfTest {
         source.liveRequests.last?.finish(.cloud)
         check(click(download), "explicit retry can request cloud motion again")
         source.liveRequests.last?.finish(.failure)
+        check(showsText(L10n.t("clip.err.network", "下载没有完成，请检查网络后重试")), "an interrupted motion download shows connection guidance")
         check(click(retry) && source.liveRequests.last?.network == true, "retry after a cloud failure is explicit")
 
         if let live {

@@ -28,7 +28,10 @@ final class LibraryVideoPlayback {
             case .downloading(let progress):
                 bar.showStatus((L10n.f("photoLibrary.downloading", "正在下载… %d%%", progress), L10n.t("alert.cancel", "取消")))
             case .failure:
-                bar.showStatus((L10n.t("photoLibrary.videoFailure", "无法播放此视频。"), L10n.t("photoLibrary.retry", "重试")))
+                let message: String
+                if case .downloading = oldValue { message = LibraryImageStatus.downloadFailureMessage }
+                else { message = L10n.t("photoLibrary.videoFailure", "无法播放此视频。") }
+                bar.showStatus((message, L10n.t("photoLibrary.retry", "重试")))
             default: bar.showStatus(nil)
             }
             refreshTransport()
@@ -120,8 +123,9 @@ final class LibraryVideoPlayback {
         let generation = generation
         status = network ? .downloading(0) : .loading
         let token = provider.requestVideo(item, network: network) { [weak self] value in
-            guard let self, self.generation == generation, network, value.isFinite, isCurrent() else { return }
-            self.status = .downloading(Int((min(1, max(0, value)) * 100).rounded()))
+            guard let self, self.generation == generation, network, isCurrent(),
+                  let next = self.status?.advancingDownload(to: value) else { return }
+            self.status = next
         } completion: { [weak self] result in
             guard let self, self.generation == generation, isCurrent() else { return }
             self.generation += 1

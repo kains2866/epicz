@@ -1876,8 +1876,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         show(paused ?? (network ? .downloading(0) : .loading))
         let member = preview.member
         let progress: (Double) -> Void = { [weak self] value in
-            guard let self, self.imageGeneration == generation, network, value.isFinite, self.hasAccess() else { return }
-            self.show(.downloading(Int((min(1, max(0, value)) * 100).rounded())))
+            guard let self, self.imageGeneration == generation, network, self.hasAccess(),
+                  let next = self.status.advancingDownload(to: value) else { return }
+            self.show(next)
         }
         let finish: (LibraryImageResult) -> Void = { [weak self] result in
             guard let self, self.imageGeneration == generation, self.selected == item, self.hasAccess() else { return }
@@ -1986,8 +1987,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case .missingLiveResource:
             text = L10n.t("photoLibrary.liveMissingResource", "照片图库缺少播放此实况照片所需的资源。")
             action = L10n.t("dp.close", "关闭")
-        case .failure:
-            if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
+        case .failure(let network):
+            if network { text = Status.downloadFailureMessage }
+            else if isLive { text = L10n.t("photoLibrary.liveFailure", "无法载入实况照片的动态内容。") }
             else { text = L10n.t("photoLibrary.failure", "无法载入此照片。") }
             action = L10n.t("photoLibrary.retry", "重试")
         }
@@ -2080,8 +2082,9 @@ extension SystemPhotoLibraryViewController {
         let backing = canvas.convertToBacking(canvas.bounds).size
         let size = CGSize(width: max(1, backing.width.rounded(.up)), height: max(1, backing.height.rounded(.up)))
         let token = provider.requestLivePhoto(item, size: size, network: network) { [weak self] value in
-            guard let self, self.isCurrentLiveRequest(generation, item), network, value.isFinite else { return }
-            self.liveStatus = .downloading(Int((min(1, max(0, value)) * 100).rounded()))
+            guard let self, self.isCurrentLiveRequest(generation, item), network,
+                  let next = self.liveStatus?.advancingDownload(to: value) else { return }
+            self.liveStatus = next
             self.renderNotice()
         } completion: { [weak self] result in
             guard let self, self.isCurrentLiveRequest(generation, item) else { return }

@@ -119,8 +119,17 @@ protocol LibraryLivePhotoProviding {
                           completion: @escaping (LibraryLivePhotoResult) -> Void) -> Int32
 }
 
-enum LibraryImageStatus {
+enum LibraryImageStatus: Equatable {
     case ready, loading, empty, cloud, downloading(Int), failure(network: Bool), missingLiveResource
+
+    static var downloadFailureMessage: String { L10n.t("clip.err.network", "下载没有完成，请检查网络后重试") }
+
+    func advancingDownload(to fraction: Double) -> Self? {
+        guard case .downloading(let previous) = self, fraction.isFinite else { return nil }
+        // Wait for a usable rendition or player item before treating the download as complete.
+        let percent = min(99, Int((min(1, max(0, fraction)) * 100).rounded()))
+        return percent > previous ? .downloading(percent) : nil
+    }
 
     var awaitingAction: Self? {
         switch self {
@@ -742,7 +751,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             options.resizeMode = resize
             let allowNetwork = network && asset.mediaType == .image
             options.isNetworkAccessAllowed = allowNetwork
-            if allowNetwork { options.progressHandler = { value, _, _, _ in progress(value) } }
+            if allowNetwork { options.progressHandler = { value, error, _, _ in progress(value, error) } }
             let originalSize = version == .original ? access.originalSize(for: asset) : nil
             return access.request(asset, size: size, options: options) { image, info in
                 deliver(Self.renditionResults(image, info: info, network: allowNetwork).map { ($0, originalSize) })
@@ -759,7 +768,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             options.version = .current
             options.deliveryMode = .highQualityFormat
             options.isNetworkAccessAllowed = network
-            if network { options.progressHandler = { value, _, _, _ in progress(value) } }
+            if network { options.progressHandler = { value, error, _, _ in progress(value, error) } }
             return access.requestLivePhoto(asset, size: size, options: options) { photo, info in
                 guard let result = Self.livePhotoResult(photo, info: info, network: network) else { return }
                 deliver([currentAsset(for: item, using: access) == nil ? .failure : result])
@@ -775,7 +784,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             let options = PHVideoRequestOptions()
             options.version = .current
             options.isNetworkAccessAllowed = network
-            if network { options.progressHandler = { value, _, _, _ in progress(value) } }
+            if network { options.progressHandler = { value, error, _, _ in progress(value, error) } }
             return access.requestVideo(asset, options: options) { playerItem, info in
                 if info?[PHImageCancelledKey] as? Bool == true { deliver([.failure]); return }
                 let error = info?[PHImageErrorKey] as? NSError
@@ -792,7 +801,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private func requestAsset<Result>(_ item: LibraryImageItem, size: CGSize? = nil, failure: Result,
                                       progress: @escaping (Double) -> Void,
                                       completion: @escaping (Result) -> Void, isFinal: @escaping (Result) -> Bool,
-                                      start: @escaping (PhotoKitAccess, PHAsset, @escaping (Double) -> Void,
+                                      start: @escaping (PhotoKitAccess, PHAsset, @escaping (Double, Error?) -> Void,
                                                         @escaping ([Result]) -> Void) -> Int32) -> Int32 {
         repeat { nextID = nextID == Int32.max ? 1 : nextID + 1 } while requests[nextID] != nil
         let token = nextID
@@ -809,10 +818,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
-        let reportProgress: (Double) -> Void = { [weak self, weak operation] value in
+        let reportProgress: (Double, Error?) -> Void = { [weak self, weak operation] value, error in
             DispatchQueue.main.async {
                 guard let self, let operation, self.requests[token]?.operation === operation else { return }
-                progress(value)
+                if error != nil {
+                    self.cancel(token)
+                    completion(failure)
+                } else {
+                    progress(value)
+                }
             }
         }
         operation.addExecutionBlock { [weak pending, access] in
