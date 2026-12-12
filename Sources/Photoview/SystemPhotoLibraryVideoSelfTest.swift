@@ -196,6 +196,24 @@ enum SystemPhotoLibraryVideoSelfTest {
                           clickable(button) else { return false }
                     return button.sendAction(button.action, to: button.target)
                 }
+                folder.setControlsVisible(true)
+                folder.cancelControlsHide()
+                check(wait { (folder.imageView.debugOverlayLayer as? AVPlayerLayer)?.isReadyForDisplay == true },
+                      "folder video presents its paused first frame")
+                guard let folderPosition = find(NSSlider.self, in: folder.video.bar, where: { $0.identifier?.rawValue == "video.position" }),
+                      let folderTime = find(NSTextField.self, in: folder.video.bar, where: { $0.stringValue.contains(" / ") }) else {
+                    check(false, "folder position slider or time label is missing"); return
+                }
+                let readyToSeek = wait { player.rate == 0 && folderTime.stringValue == "0:00 / 0:08" && folderPosition.isEnabled }
+                check(readyToSeek, "folder transport shows duration and enables seeking before playback (label: \(folderTime.stringValue), item duration: \(player.currentItem?.duration.seconds ?? .nan))")
+                try snapshot("folder-before-play", in: transportWindow)
+                folderPosition.doubleValue = 0.5
+                check(folderPosition.isEnabled && folderPosition.sendAction(folderPosition.action, to: folderPosition.target)
+                      && wait { abs(player.currentTime().seconds - 4) < 0.1 && folderTime.stringValue == "0:04 / 0:08" } && player.rate == 0,
+                      "folder transport seeks on the first paused frame without starting playback")
+                folderPosition.doubleValue = 0
+                _ = folderPosition.sendAction(folderPosition.action, to: folderPosition.target)
+                check(wait { player.currentTime().seconds == 0 }, "folder transport seeks back to the first frame before playback")
                 for hidden in [false, true] {
                     if folder.filmstrip.isHidden != hidden { folder.toggleFilmstrip(nil) }
                     folder.setControlsVisible(true)

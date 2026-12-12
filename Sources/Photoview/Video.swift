@@ -230,13 +230,14 @@ final class VideoPlayback {
     let bar = VideoBar()
     private(set) var url: URL?
     private var player: AVPlayer?
+    private var metadataDuration: Double = 0
     private var volume: Float = 1
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var atEnd = false
     private var readyObservation: NSKeyValueObservation?
     /// 控制条上次显示的内容：没变就不碰它（播放时每 0.1 秒来一次，别每次都换图标、重排文字）
-    private var lastBarState: (Int, Int, Int, Bool, Bool)?
+    private var lastBarState: (Int, Double, Int, Bool, Bool)?
     /// 这台 Mac 播放不了：提示一次，回车也只是再提示
     private(set) var unplayable = false
     var onMessage: ((String) -> Void)?
@@ -331,6 +332,7 @@ final class VideoPlayback {
             }
         }
         imageView?.setOverlayLayer(layer)
+        metadataDuration = max(0, meta.duration)
         player = p
         timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self] _ in
             self?.refresh()
@@ -358,6 +360,7 @@ final class VideoPlayback {
         setPlayingFlag(false)
         player?.pause()
         player = nil
+        metadataDuration = 0
         url = nil
         playWhenReady = false
         atEnd = false
@@ -390,20 +393,28 @@ final class VideoPlayback {
 
     func pause() { player?.pause(); refresh(); onActiveChange?() }
 
+    /// 播放器暂停加载时可能还没有时长，先用后台已读到的文件时长。
+    private var duration: Double {
+        guard let seconds = player?.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 else { return metadataDuration }
+        return seconds
+    }
+
     func seek(by seconds: Double) {
         guard let p = player else { return }
-        let d = p.currentItem?.duration.seconds ?? 0
+        let dur = duration
         var t = p.currentTime().seconds + seconds
-        if d.isFinite, d > 0 { t = min(t, d) }
+        if dur > 0 { t = min(t, dur) }
         atEnd = false
         p.seek(to: CMTime(seconds: max(t, 0), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         refresh()
     }
 
     private func seek(fraction: Double) {
-        guard let p = player, let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 else { return }
+        guard let p = player else { return }
+        let dur = duration
+        guard dur > 0 else { return }
         atEnd = false
-        p.seek(to: CMTime(seconds: d * fraction, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        p.seek(to: CMTime(seconds: dur * fraction, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         refresh()
     }
 
@@ -416,11 +427,10 @@ final class VideoPlayback {
     private func refresh() {
         guard let p = player else { return }
         setPlayingFlag(isPlaying)
-        let d = p.currentItem?.duration.seconds ?? 0
-        let dur = d.isFinite ? d : 0
+        let dur = duration
         let time = p.currentTime().seconds
         // 进度条按 420 点宽，千分之一足够；时间按秒显示
-        let state = (Int(time.rounded(.down)), Int(dur), dur > 0 ? Int(time / dur * 1000) : 0, isPlaying, p.isMuted)
+        let state = (Int(time.rounded(.down)), dur, dur > 0 ? Int(time / dur * 1000) : 0, isPlaying, p.isMuted)
         if let last = lastBarState, last == state { return }
         lastBarState = state
         bar.update(time: time, duration: dur, playing: isPlaying, muted: p.isMuted, volume: p.volume)
