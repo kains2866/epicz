@@ -51,6 +51,7 @@ enum SystemPhotoLibraryEditSelfTest {
             visible(NSButton.self, in: root) { $0.identifier?.rawValue == key }
         }
         func press(_ key: String) {
+            if key.hasPrefix("photoLibrary.browse.") { SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer) }
             guard let b = button(key), b.isEnabled else {
                 check(false, "missing enabled " + key)
                 return
@@ -71,6 +72,7 @@ enum SystemPhotoLibraryEditSelfTest {
         let strip = visible(FilmstripView.self, in: root) { _ in true }
         let assets = FakeAssets(count: 3, liveIDs: ["0"])
         source.loads.last?.finish([], assets)
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         let play = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
         let liveEdit = button("photoLibrary.browse.edit")
         viewer.playLivePhoto(play)
@@ -85,6 +87,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
               "navigation to the editable still cancels pending Live Photo playback")
         source.readOnly[.content] = ["1"]
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         viewer.updateToolButtons()
         viewer.beginEdit()
         check(button("photoLibrary.browse.edit")?.isEnabled == false && editor.prepares.isEmpty,
@@ -128,7 +131,7 @@ enum SystemPhotoLibraryEditSelfTest {
         let folderBar = folder.toolbarForTest
         check(!folderBar.isHidden && folder.imageView.currentImage != nil, "folder shows the still toolbar for a decoded file")
         folder.view.layoutSubtreeIfNeeded()
-        root.layoutSubtreeIfNeeded()
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         guard let photosBar = visible(NSVisualEffectView.self, in: root, matching: { $0.identifier?.rawValue == "photoLibrary.browse" }) else { return failures + 1 }
         check(type(of: folderBar) == type(of: photosBar) && folderBar.bounds.height == 46 && photosBar.bounds.height == 46,
               "folder and Photos mount the same 46-point browse bar")
@@ -324,7 +327,7 @@ enum SystemPhotoLibraryEditSelfTest {
         source.mainRequest?.finish(.cloud)
         guard let download = source.mainRequest, download.network else { return failures + 1 }
         let cancelledBeforeEdit = editor.cancellations
-        viewer.movePagingPointer(to: CGPoint(x: root.bounds.maxX - 4, y: root.bounds.midY))
+        viewer.moveBrowsePointer(to: CGPoint(x: root.bounds.maxX - 4, y: root.bounds.midY))
         let pagingButton = visible(ToolbarButton.self, in: root) { $0.action == #selector(viewer.navigateForward(_:)) }
         check(pagingButton?.isEnabled == true, "browse paging is available before edit preparation")
         press("photoLibrary.browse.edit")
@@ -390,6 +393,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(source.mainRequest?.network == false && source.mainRequest?.token != failedDownload?.token &&
               visible(NSButton.self, in: root) { $0.title == L10n.t("photoLibrary.retry", "重试") } != nil,
               "returning from edits preserves the failed download until explicit retry")
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(editor.saves.isEmpty && button("photoLibrary.browse.edit") != nil, "cancel after a visible edit writes nothing")
 
         func pressBrowseAction(_ title: String) {
@@ -473,6 +477,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(editor.saves.count == 2 && button("photoLibrary.edit.save")?.isEnabled != true, "stale save cannot end retry")
         editor.saves.last?.finish(.success(()))
         source.loads.last?.finish([], assets)
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(button("photoLibrary.browse.edit") != nil && source.mainRequest?.asset == "1" &&
               window.standardWindowButton(.closeButton)?.isEnabled == true, "success returns to same asset and restores Close")
 
@@ -482,6 +487,7 @@ enum SystemPhotoLibraryEditSelfTest {
         source.changed?()
         let narrowed = FakeAssets(count: 2, offset: 8)
         source.loads.last?.finish([], narrowed)
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(button("photoLibrary.browse.edit") != nil && editor.saves.count == 2, "asset removal abandons draft")
         press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
@@ -686,6 +692,7 @@ enum SystemPhotoLibraryEditSelfTest {
             return sent
         }
         source.loads.last?.finish([], FakeAssets(count: 1))
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         press("photoLibrary.browse.edit")
         editing.prepares.last?.finish(.success(LibraryEditingInput(image: image)))
         guard let draft = visible(ZoomableImageView.self, in: root) else { return failures + 1 }

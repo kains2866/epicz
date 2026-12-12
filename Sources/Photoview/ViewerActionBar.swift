@@ -141,23 +141,25 @@ struct ViewerPagingControls {
 @MainActor
 final class ViewerControlVisibility {
     enum Zone: CaseIterable { case bottom, top, left, right }
-    private let zones: Set<Zone>
+    private let availableZones: () -> Set<Zone>
     private let targets: (Zone) -> [NSView]
     private let requiredZones: () -> Set<Zone>
     private let keepsHoveredControls: () -> Bool
+    private let targetFrame: (NSView) -> NSRect
     private let onChange: (Set<Zone>, Set<Zone>) -> Void
     private(set) var shownZones = Set<Zone>()
     private var timers: [Zone: Timer] = [:]
     private var lastPointer: CGPoint?
     private var lastPointerZones = Set<Zone>()
 
-    init(zones: Set<Zone> = Set(Zone.allCases), targets: @escaping (Zone) -> [NSView],
-         requiredZones: @escaping () -> Set<Zone> = { [] }, keepsHoveredControls: @escaping () -> Bool = { true },
-         onChange: @escaping (Set<Zone>, Set<Zone>) -> Void) {
-        self.zones = zones
+    init(targets: @escaping (Zone) -> [NSView], requiredZones: @escaping () -> Set<Zone> = { [] },
+         keepsHoveredControls: @escaping () -> Bool = { true }, availableZones: @escaping () -> Set<Zone> = { Set(Zone.allCases) },
+         targetFrame: @escaping (NSView) -> NSRect = { $0.frame }, onChange: @escaping (Set<Zone>, Set<Zone>) -> Void) {
+        self.availableZones = availableZones
         self.targets = targets
         self.requiredZones = requiredZones
         self.keepsHoveredControls = keepsHoveredControls
+        self.targetFrame = targetFrame
         self.onChange = onChange
     }
 
@@ -181,6 +183,7 @@ final class ViewerControlVisibility {
             showTemporarily()
             return
         }
+        let zones = availableZones()
         let hovered = Set(zones.filter { isOverControl($0, at: point) })
         let inside = Self.zones(at: point, in: area).intersection(zones).union(hovered)
         let departed = lastPointerZones.subtracting(inside)
@@ -199,6 +202,7 @@ final class ViewerControlVisibility {
     }
 
     func showTemporarily() {
+        let zones = availableZones()
         setZones(zones)
         for zone in zones { scheduleHide(zone, after: 3) }
     }
@@ -206,7 +210,7 @@ final class ViewerControlVisibility {
     func setVisible(_ visible: Bool) {
         cancelHide()
         if !visible { lastPointerZones = [] }
-        setZones(visible ? zones : [])
+        setZones(visible ? availableZones() : [])
     }
 
     func reset(to zones: Set<Zone> = []) {
@@ -217,9 +221,10 @@ final class ViewerControlVisibility {
     }
 
     func setZones(_ requested: Set<Zone>) {
-        let updated = requested.union(requiredZones())
+        let updated = requested.intersection(availableZones()).union(requiredZones())
         let showing = updated.subtracting(shownZones), hiding = shownZones.subtracting(updated)
         guard !showing.isEmpty || !hiding.isEmpty else { return }
+        for zone in hiding { cancelHide(zone) }
         shownZones = updated
         onChange(showing, hiding)
     }
@@ -230,7 +235,7 @@ final class ViewerControlVisibility {
     }
 
     private func isOverControl(_ zone: Zone, at point: CGPoint) -> Bool {
-        targets(zone).contains { $0.frame.insetBy(dx: -6, dy: -6).contains(point) }
+        targets(zone).contains { targetFrame($0).insetBy(dx: -6, dy: -6).contains(point) }
     }
 
     private func cancelHide(_ zone: Zone) {

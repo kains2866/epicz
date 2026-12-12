@@ -66,7 +66,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         source.loads.last?.finish([], SearchFakeAssets(count: 8))
         source.requests.last { $0.size == PHImageManagerMaximumSize }?.finish(.image(dummyPixel!, final: true))
         viewer.zoomIn(nil)
-        root.layoutSubtreeIfNeeded()
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         let nativeControls = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
         let titleControls = [viewer.albums, viewer.tools.sort, viewer.tools.pickFilter, viewer.tools.search,
                              viewer.tools.info, viewer.tools.pin, viewer.tools.share]
@@ -437,7 +437,6 @@ enum SystemPhotoLibrarySearchSelfTest {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.008))
         }
         check(viewer.overlaysBelowToolbar.constant == 0, "Photos overlays recover their resting position after collapse")
-        window.orderOut(nil)
         viewer.toggleToolbar(nil)
         viewer.showLibraryPhotoSearch(nil)
         root.layoutSubtreeIfNeeded()
@@ -448,6 +447,7 @@ enum SystemPhotoLibrarySearchSelfTest {
               "minimum-width search clears the window buttons when the browsing toolbar is hidden")
         viewer.searchController.close()
         viewer.toggleToolbar(nil)
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         check(trailingControls.allSatisfy { !$0.isHiddenOrHasHiddenAncestor },
               "showing the toolbar again restores the five browsing controls")
         if let screenshotDirectory, let frameView = window.contentView?.superview {

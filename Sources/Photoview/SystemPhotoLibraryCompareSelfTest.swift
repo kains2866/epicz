@@ -52,7 +52,7 @@ enum SystemPhotoLibraryCompareSelfTest {
                 guard let grid = find(CompareView.self, in: viewer.view), grid.panes.count == 2 else {
                     check(false, "two selected assets open two comparison panes"); return
                 }
-                viewer.view.layoutSubtreeIfNeeded()
+                SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
                 let info = viewer.tools.info
                 let center = info.convert(NSPoint(x: info.bounds.midX, y: info.bounds.midY), to: viewer.view.superview)
                 check(viewer.view.hitTest(center) === info && grid.convert(grid.bounds, to: viewer.view).maxY == viewer.view.bounds.maxY,

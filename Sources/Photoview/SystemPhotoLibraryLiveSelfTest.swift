@@ -79,7 +79,8 @@ enum SystemPhotoLibraryLiveSelfTest {
         let still = source.mainRequest?.token
         let zoom = canvas.displayedScale
         check(source.liveRequests.isEmpty && player() == nil && viewer.validateMenuItem(command), "browsing shows the still without requesting motion")
-        root.layoutSubtreeIfNeeded()
+        check(badge() == nil, "the Live Photo badge starts hidden with the rest of the top zone")
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         check(badge().map { root.bounds.contains($0.convert($0.bounds, to: root)) && !$0.bounds.isEmpty } == true,
               "the displayed Live Photo has a visible native LIVE button")
         check(click(badgeTitle) && source.liveRequests.last?.network == false, "LIVE requests local motion")
@@ -203,6 +204,7 @@ enum SystemPhotoLibraryLiveSelfTest {
             check(details.focus.count == focusRequests + 1 && viewer.validateMenuItem(focus) && focus.state == .on,
                   "returning from playback restores local focus inspection for the saved still")
             viewer.toggleAFPoint(nil)
+            SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
             check(click(badgeTitle), "the LIVE button can start native playback after Escape")
             source.liveRequests.last?.finish(.photo(live))
             check(player() != nil && badge() == nil && wait { player() == nil } && badge() != nil && saved === canvas.debugImage,
@@ -213,7 +215,7 @@ enum SystemPhotoLibraryLiveSelfTest {
 
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
-            root.layoutSubtreeIfNeeded()
+            SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
             if let button = badge() {
                 let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: root)
                 check(root.hitTest(center) === button, "LIVE accepts pointer input in \(appearance.rawValue)")
@@ -244,6 +246,7 @@ enum SystemPhotoLibraryLiveSelfTest {
         canvas.onEscape?()
         viewer.playLivePhoto(command)
         let albumRequest = source.liveRequests.last
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         if let popup = visible(NSPopUpButton.self, in: root, where: { $0.numberOfItems == 2 }) {
             popup.selectItem(at: 1)
             _ = popup.sendAction(popup.action, to: popup.target)

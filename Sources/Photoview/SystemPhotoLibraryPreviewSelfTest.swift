@@ -106,7 +106,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
             window.appearance = NSAppearance(named: appearance)
             for size in [NSSize(width: 640, height: 420), NSSize(width: 1000, height: 700)] {
                 window.setContentSize(size)
-                viewer.view.layoutSubtreeIfNeeded()
+                SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
                 guard let tools = find(SystemPhotoLibraryToolsView.self, viewer.view) else { return 1 }
                 let albumFrame = albums.convert(albums.bounds, to: viewer.view)
                 let toolsFrame = tools.convert(tools.bounds, to: viewer.view)

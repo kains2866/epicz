@@ -62,9 +62,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     func updateLayout() {
-        titleBar.isHidden = isPeeking || slideshow.active || (!toolbarVisible && !searchIsMounted)
-        titleMetadata.isHidden = !toolbarVisible
-        tools.corner.showBrowsingControls(toolbarVisible)
+        tools.corner.showBrowsingControls(toolbarVisible && ViewerViewController.showToolbar)
+        updateBrowseBar()
         updateSearchPlacement()
         strip.isHidden = isPeeking || !stripVisible || (slideshow.active && !slideControlsVisible)
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
@@ -165,7 +164,6 @@ extension SystemPhotoLibraryViewController {
         updateLayout()
         canvas.fit()
         refreshInspection()
-        updatePagingControls()
         updatePointerTracking()
         NotificationCenter.default.addObserver(self, selector: #selector(slideMenuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(slideMenuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
@@ -206,7 +204,7 @@ extension SystemPhotoLibraryViewController {
 
     override func mouseMoved(with event: NSEvent) {
         let point = view.convert(event.locationInWindow, from: nil)
-        guard slideshow.active else { movePagingPointer(to: point); return }
+        guard slideshow.active else { moveBrowsePointer(to: point); return }
         guard NSEvent.pressedMouseButtons == 0 else { return }
         let mode = ViewerViewController.toolbarMode
         let inZone = ViewerControlVisibility.zones(at: point, in: view.bounds).contains(.bottom)
@@ -220,7 +218,7 @@ extension SystemPhotoLibraryViewController {
     override func mouseExited(with event: NSEvent) {
         guard let pointerTracking, event.trackingArea === pointerTracking else { super.mouseExited(with: event); return }
         if slideshow.active { scheduleSlideControlsHide(after: 1) }
-        else { exitPagingPointer() }
+        else { exitBrowsePointer() }
     }
 
     private func scheduleSlideControlsHide(after seconds: Double) {
@@ -234,7 +232,6 @@ extension SystemPhotoLibraryViewController {
         guard slideControlsVisible != visible else { return }
         slideControlsVisible = visible
         updateLayout()
-        updateBrowseBar()
     }
 
     @objc private func slideMenuOpened(_ note: Notification) {

@@ -5,6 +5,13 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
+    static func hoverBar(_ zone: ViewerControlVisibility.Zone, in viewer: SystemPhotoLibraryViewController) {
+        viewer.view.layoutSubtreeIfNeeded()
+        let frame = viewer.canvas.frame
+        let y = zone == .top ? frame.maxY - 4 : frame.minY + 8
+        viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: y))
+    }
+
     private static func checkTitleChrome(_ photos: SystemPhotoLibraryViewController, window: NSWindow,
                                          check: (Bool, String) -> Void) {
         let folder = ViewerViewController()
@@ -127,7 +134,12 @@ enum SystemPhotoLibrarySelfTest {
         ViewerViewController.toolbarMode = .edges
         ViewerViewController.wrapAround = false
         let folder = ViewerViewController()
-        let source = FakeLibrary()
+        final class PagingLibrary: FakeLibrary {
+            override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+                completion("\(item.id).png")
+            }
+        }
+        let source = PagingLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)
         func place(_ viewer: NSViewController) -> NSWindow {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
@@ -221,8 +233,29 @@ enum SystemPhotoLibrarySelfTest {
         }
         func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let width = photos.view.bounds.width
+        let browseBar = photos.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }.first
+        func checkBars(_ expected: [Bool], _ description: String) {
+            func shown(_ view: NSView?) -> Bool {
+                guard let view else { return false }
+                return !view.isHiddenOrHasHiddenAncestor && view.alphaValue > 0.99
+            }
+            let top = folder.zoneViewsForTest(.top)
+            let folderState = [shown(top.first), shown(top.last), shown(folder.zoneViewsForTest(.bottom).first)]
+            let photosState = [shown(photos.tools), shown(photos.titleMetadata) && shown(photos.filenameHUD), shown(browseBar)]
+            check(folderState == expected && photosState == expected,
+                  "\(description) (folder \(folderState), Photos \(photosState))")
+        }
         checkVisible([false, false], "loading a photo leaves paging arrows hidden in both viewers")
+        checkBars([false, false, false], "loading a photo leaves top and bottom controls hidden")
+        moveBoth(x: width / 2)
+        checkBars([false, false, false], "the center does not reveal bars in edges mode")
+        moveBoth(x: width / 2, y: photos.canvas.frame.minY + 100)
+        wait(0.2)
+        checkBars([false, false, true], "the bottom edge only reveals photo actions")
+        check(photos.strip.isHidden == false, "the docked filmstrip remains independent of photo actions")
         moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
+        wait(1.5)
+        checkBars([true, true, false], "the top edge reveals only the title and corner buttons after departure")
         checkVisible([false, false], "top corner belongs to the top zone in both viewers")
         moveBoth(x: 4)
         wait(0.2)
@@ -258,9 +291,19 @@ enum SystemPhotoLibrarySelfTest {
         moveBoth(x: width / 2)
         wait(0.2)
         checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center")
-        wait(3.3)
-        checkVisible([false, false], "mouseMove mode hides both buttons after the idle delay")
+        checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center")
         ViewerViewController.toolbarMode = .never
+        SettingsWindowController.notify("toolbar")
+        checkBars([false, true, false], "switching to never hides ordinary buttons immediately and preserves the title")
+        wait(3.5)
+        checkVisible([false, false], "mouseMove mode hides both buttons after the idle delay")
+        checkBars([false, false, false], "both bars time out after idle motion")
+        moveBoth(x: width / 2, y: photos.canvas.frame.minY + 100)
+        wait(0.2)
+        checkBars([false, false, false], "never mode leaves the photo action bar hidden at the bottom edge")
+        moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
+        wait(0.2)
+        checkBars([false, true, false], "never mode reveals the title at the top edge")
         moveBoth(x: width - 4)
         wait(0.2)
         checkVisible([false, true], "never mode keeps the side-edge arrow behavior")
@@ -294,6 +337,22 @@ enum SystemPhotoLibrarySelfTest {
         source.changed?()
         source.loads.last?.finish([], FakeAssets(count: 0))
         check(unavailable(photosArrows), "empty Photos snapshot hides and disables both paging buttons")
+        photos.view.layoutSubtreeIfNeeded()
+        check(hitTest(photos.albums, in: photos), "the empty album picker remains clickable in never mode")
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow) {
+                photos.showLibraryPhotoSearch(nil)
+                move(photos, to: CGPoint(x: width / 2, y: photos.canvas.frame.midY))
+                wait(1.5)
+                func searchField(in view: NSView) -> NSSearchField? {
+                    (view as? NSSearchField) ?? view.subviews.lazy.compactMap { searchField(in: $0) }.first
+                }
+                let field = searchField(in: photos.view)
+                check(photos.searchIsMounted && field?.isHiddenOrHasHiddenAncestor == false && field?.currentEditor() === photosWindow.firstResponder &&
+                      photos.tools.info.isHiddenOrHasHiddenAncestor, "never mode keeps mounted search focused and ordinary corner buttons hidden")
+                photos.searchController.close()
+            }
+        } catch { check(false, "cannot focus the paging fixture for search: \(error)") }
         source.permission = .denied
         source.changed?()
         check(unavailable(photosArrows) && photos.stopped, "losing Photos access disables paging controls and stops the source")
@@ -347,6 +406,7 @@ enum SystemPhotoLibrarySelfTest {
         func toolButtons(in view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { toolButtons(in: $0) }
         }
+        hoverBar(.top, in: viewer)
         for key in ["menu.info", "menu.share", "menu.sort", "menu.pin"] {
             let matches = toolButtons(in: root).filter { $0.identifier?.rawValue == key }
             check(matches.count == 1 && matches.first?.isHiddenOrHasHiddenAncestor == false,
@@ -402,6 +462,7 @@ enum SystemPhotoLibrarySelfTest {
         check(filename?.isHidden == true && source.filenameRequests.count == requestsBeforePaging + 1 && source.filenameRequests.last?.0 == "12",
               "only the latest title is requested when the outstanding lookup completes")
         source.filenameRequests.last?.1("next.JPG")
+        hoverBar(.top, in: viewer)
         check(filename?.stringValue == "next.JPG" && filename?.isHiddenOrHasHiddenAncestor == false,
               "an older filename callback cannot replace the newly displayed asset")
         let clip = LibraryImageItem(id: "clip", pixelSize: CGSize(width: 1920, height: 1080), modificationDate: nil,
@@ -581,6 +642,7 @@ enum SystemPhotoLibrarySelfTest {
             }
             _ = button.sendAction(button.action, to: button.target)
         }
+        hoverBar(.bottom, in: viewer)
         let edit = button(in: root) { $0.identifier?.rawValue == "photoLibrary.browse.edit" }
         check(edit?.isEnabled == true && edit?.target === viewer && edit?.action == #selector(viewer.beginEdit)
               && edit?.accessibilityLabel() == L10n.t("menu.edit", "编辑"), "selected photo offers accessible in-app Edit")
