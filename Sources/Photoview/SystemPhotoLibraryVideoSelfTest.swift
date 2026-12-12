@@ -632,6 +632,30 @@ enum SystemPhotoLibraryVideoSelfTest {
                 check(player()?.player?.currentItem === item && player()?.frame == canvas.frame,
                       "the exact provider item is attached to a native player within the canvas")
                 check(wait { (player()?.player?.currentTime().seconds ?? 0) > 0.1 }, "the dedicated independent video advances during playback")
+                let savedDocking = UserDefaults.standard.object(forKey: "infoPanelDocked")
+                let originalSize = root.bounds.size
+                ViewerViewController.infoPanelDocked = true
+                let activePlayer = player()?.player
+                window.setContentSize(NSSize(width: 680, height: originalSize.height))
+                viewer.toggleInfoPanel(nil)
+                root.layoutSubtreeIfNeeded()
+                if let panel = find(InfoPanelView.self, in: root),
+                   let volume = find(NSSlider.self, in: transport, where: { $0.identifier?.rawValue == "video.volume" }) {
+                    // Floating search may still be finishing its close animation.
+                    check(wait { panel.docked }, "Info docks once floating search has closed")
+                    hoverTransport(in: viewer)
+                    root.layoutSubtreeIfNeeded()
+                    let point = volume.convert(NSPoint(x: volume.bounds.midX, y: volume.bounds.midY), to: root.superview)
+                    check(abs(root.bounds.width - 680) < 1 && !panel.frame.intersects(transport.frame)
+                          && root.hitTest(point)?.isDescendant(of: volume) == true,
+                          "docked Info clears the wider video transport and its volume slider (window \(root.bounds.width), panel \(panel.frame), transport \(transport.frame))")
+                    check(activePlayer != nil && player()?.player === activePlayer && player()?.frame == canvas.frame,
+                          "opening docked Info resizes the same playing view with the canvas")
+                } else { check(false, "missing docked Info or active video transport") }
+                viewer.toggleInfoPanel(nil)
+                window.setContentSize(originalSize)
+                UserDefaults.standard.set(savedDocking, forKey: "infoPanelDocked")
+                root.layoutSubtreeIfNeeded()
                 if let player = player(), window.makeFirstResponder(player), let event = keyEvent(KeyCombo(keyCode: 17, chars: "t")),
                    let strip = find(FilmstripView.self, in: root) {
                     NSApp.sendEvent(event)

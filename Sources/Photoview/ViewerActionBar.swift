@@ -257,7 +257,8 @@ final class ViewerControlVisibility {
         timers[zone] = timer
     }
 
-    static func animate(_ targets: [NSView], visible: Bool, canReveal: Bool = true, alongside: () -> Void = {}) {
+    static func animate(_ targets: [NSView], visible: Bool, canReveal: Bool = true, alongside: () -> Void = {},
+                        completion: (() -> Void)? = nil) {
         if visible && canReveal {
             for target in targets { target.isHidden = false }
         }
@@ -268,6 +269,7 @@ final class ViewerControlVisibility {
             alongside()
         }, completionHandler: {
             for target in targets { target.isHidden = target.alphaValue < 0.01 }
+            completion?()
         })
     }
 }

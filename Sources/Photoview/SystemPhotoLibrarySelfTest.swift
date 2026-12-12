@@ -423,6 +423,133 @@ enum SystemPhotoLibrarySelfTest {
         check(unavailable(photosArrows) && photos.stopped, "losing Photos access disables paging controls and stops the source")
     }
 
+    private static func checkInfoDocking(check: (Bool, String) -> Void) {
+        let defaults = UserDefaults.standard
+        let settings = ["infoPanelDocked", "toolbarMode", "toolbarHidden"]
+        let savedSettings = settings.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedSettings { defaults.set(value, forKey: key) } }
+        defaults.removeObject(forKey: "infoPanelDocked")
+        ViewerViewController.toolbarMode = .edges
+        let source = FakeLibrary()
+        let details = SystemPhotoLibraryToolsSelfTest.Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, details: details)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 520),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        func find<T: NSView>(_ type: T.Type, in view: NSView, where matches: (T) -> Bool = { _ in true }) -> T? {
+            if let match = view as? T, matches(match) { return match }
+            for child in view.subviews {
+                if let match = find(type, in: child, where: matches) { return match }
+            }
+            return nil
+        }
+        func frame(_ child: NSView) -> NSRect { child.convert(child.bounds, to: root) }
+        func resize(_ width: CGFloat) {
+            window.setContentSize(NSSize(width: width, height: 520))
+            root.layoutSubtreeIfNeeded()
+        }
+        func setDocking(_ enabled: Bool) {
+            ViewerViewController.infoPanelDocked = enabled
+            SettingsWindowController.notify("infoDock")
+            root.layoutSubtreeIfNeeded()
+        }
+        func near(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) < 1 }
+        let rtl = root.userInterfaceLayoutDirection == .rightToLeft
+        func distanceFromTrailingEdge(_ child: NSView) -> CGFloat {
+            rtl ? frame(child).minX - root.bounds.minX : root.bounds.maxX - frame(child).maxX
+        }
+
+        source.loads.last?.finish([], FakeAssets(count: 2))
+        resize(900)
+        check(near(frame(viewer.canvas).width, 900), "closed Info leaves the full canvas")
+        let request = source.mainRequest
+        let pixels = CGContext(data: nil, width: 80, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        guard let request, let pixels else { check(false, "missing Info docking image fixture"); return }
+        request.finish(.image(pixels, final: false))
+        viewer.canvas.zoom(toFitMultiple: 2)
+        viewer.canvas.debugPan(dx: -50, dy: -40)
+        let scale = viewer.canvas.displayedScale
+        let viewport = viewer.canvas.viewState
+        viewer.toggleInfoPanel(nil)
+        root.layoutSubtreeIfNeeded()
+        guard let panel = find(InfoPanelView.self, in: root), let bar = find(ViewerActionBar.self, in: root) else {
+            check(false, "missing native Info panel or browse bar"); return
+        }
+        func checkDocked(_ width: CGFloat, _ scenario: String) {
+            check(panel.docked && !panel.isHidden && near(distanceFromTrailingEdge(panel), 0)
+                  && near(frame(viewer.canvas).width, width - InfoPanelView.width)
+                  && !frame(viewer.canvas).insetBy(dx: 0.5, dy: 0).intersects(frame(panel)),
+                  "\(scenario) (window \(root.bounds.width), canvas \(frame(viewer.canvas)), panel \(frame(panel)), docked \(panel.docked))")
+        }
+        checkDocked(900, "default Info docks and releases exactly its width from the canvas")
+        check(near(frame(panel).maxY, root.bounds.maxY) && near(frame(panel).minY, frame(viewer.strip).maxY),
+              "ordinary wide browsing docks flush with the top, trailing edge and filmstrip")
+        hoverBar(.top, in: viewer)
+        root.layoutSubtreeIfNeeded()
+        let info = viewer.tools.info
+        let infoPoint = info.convert(NSPoint(x: info.bounds.midX, y: info.bounds.midY), to: root.superview)
+        check(root.hitTest(infoPoint) === info, "the title Info button remains clickable over a docked panel")
+
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            resize(640)
+            check(!panel.docked && !panel.isHidden && distanceFromTrailingEdge(panel) > 0
+                  && near(frame(viewer.canvas).width, 640), "narrow Info floats over the full canvas in \(appearance.rawValue) "
+                  + "(window \(root.bounds.width), canvas \(frame(viewer.canvas)), panel \(frame(panel)), docked \(panel.docked))")
+            resize(660)
+            checkDocked(660, "Info re-docks at the folder's minimum canvas width in \(appearance.rawValue)")
+            hoverBar(.bottom, in: viewer)
+            root.layoutSubtreeIfNeeded()
+            check(!bar.isHidden && root.bounds.contains(frame(bar)) && !frame(panel).intersects(frame(bar)),
+                  "the browse bar stays in the window and clears Info at the docking threshold")
+        }
+        resize(900)
+        setDocking(false)
+        check(!panel.docked && !panel.isHidden && near(frame(viewer.canvas).width, 900), "changing the setting immediately floats open Info")
+        setDocking(true)
+        checkDocked(900, "changing the setting immediately re-docks open Info")
+        let resizedViewport = viewer.canvas.viewState
+        check(!resizedViewport.fit && abs(viewer.canvas.displayedScale - scale) < 0.01
+              && abs(resizedViewport.center.x - viewport.center.x) < 0.01 && abs(resizedViewport.center.y - viewport.center.y) < 0.01,
+              "docking and fallback preserve the pixel scale and off-center zoom (\(viewport.center) → \(resizedViewport.center))")
+        check(source.mainRequest?.token == request.token && details.info.count == 1,
+              "layout changes reuse the pending pixel and metadata requests")
+
+        resize(660)
+        viewer.showLibraryPhotoSearch(nil)
+        root.layoutSubtreeIfNeeded()
+        if let search = find(EpiczPhotoSearchBar.self, in: root) {
+            check(!panel.docked && frame(panel).maxY < frame(search).minY && frame(viewer.canvas).contains(frame(search)),
+                  "floating search keeps its full canvas for gestures and leaves Info below it")
+            resize(1500)
+            checkDocked(1500, "Info docks when search moves inline in a wide window")
+            check(frame(panel).maxY < frame(search).minY, "wide inline search also clears the Info panel")
+            resize(660)
+        } else { check(false, "missing mounted Photos search bar") }
+        viewer.searchController.close()
+        root.layoutSubtreeIfNeeded()
+        checkDocked(660, "closing floating search restores the shared dock preference")
+        request.finish(.cloud)
+        if let cancel = find(NSButton.self, in: root, where: { !$0.isHiddenOrHasHiddenAncestor && $0.title == L10n.t("alert.cancel", "取消") }),
+           let download = source.mainRequest, download.network {
+            for (width, docked) in [(900.0, true), (640.0, false)] {
+                resize(width)
+                let point = cancel.convert(NSPoint(x: cancel.bounds.midX, y: cancel.bounds.midY), to: root.superview)
+                check(panel.docked == docked && frame(viewer.canvas).contains(frame(cancel)) && !frame(panel).intersects(frame(cancel))
+                      && root.hitTest(point)?.isDescendant(of: cancel) == true, "cloud action is clickable with \(docked ? "docked" : "floating") Info")
+            }
+            cancel.performClick(nil)
+            check(source.cancelled.contains(download.token), "the visible cloud action still cancels the correct transfer")
+        } else { check(false, "missing active cloud action with Info open") }
+        viewer.toggleInfoPanel(nil)
+        resize(900)
+        check(panel.isHidden && !panel.docked && near(frame(viewer.canvas).width, 900), "hiding Info restores the full canvas")
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -433,6 +560,7 @@ enum SystemPhotoLibrarySelfTest {
         }
 
         checkPagingControls(in: fixtures, record: check)
+        checkInfoDocking(check: check)
 
         final class FilenameLibrary: FakeLibrary {
             var filenameRequests: [(String, (String?) -> Void)] = []

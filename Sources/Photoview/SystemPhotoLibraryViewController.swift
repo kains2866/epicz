@@ -12,6 +12,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas, canAnalyze: { [weak self] in self?.canUseCanvasPhoto == true })
     private(set) lazy var tools = SystemPhotoLibraryToolsView(target: self)
     private var detailsPanel: InfoPanelView?
+    private var floatingDetailsConstraints: [NSLayoutConstraint] = []
+    private var dockedDetailsConstraints: [NSLayoutConstraint] = []
+    private var dockedDetailsTop: NSLayoutConstraint?
     private var detailsAboveVideoBar: NSLayoutConstraint?
     /// Flipic-local picks, color labels and fallback ratings (issue #39); tests inject an isolated store.
     var picksStore: LibraryPicksStore
@@ -55,6 +58,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     var presentShare: (LibraryShareFiles, NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
+    private static let playbackBarInset: CGFloat = 8
+    private lazy var canvasTrailing = canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor)
     private var pagingControls: ViewerPagingControls!
     private let pagingHint = ViewerMessageHUD(interactive: false)
     private var hidePagingHint: DispatchWorkItem?
@@ -203,6 +208,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             view.layoutSubtreeIfNeeded()
             strip.restoreViewport(offset, for: index)
         case "rating": updateRatingBadge()
+        case "infoDock":
+            updateDetailsLayout()
+            view.layoutSubtreeIfNeeded()
         default: break
         }
     }
@@ -366,7 +374,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         pagingControls = ViewerPagingControls(target: self, previous: #selector(navigateBackward(_:)),
                                               next: #selector(navigateForward(_:)), in: browser, canvas: canvas)
-        tools.corner.installSearchOverlay(in: browser) { [weak self] in self?.updateSearchPlacement() }
+        tools.corner.installSearchOverlay(in: browser) { [weak self] in
+            self?.updateSearchPlacement()
+            self?.updateDetailsLayout()
+        }
         slideHint.install(in: browser)
         browser.addSubview(pagingHint, positioned: .below, relativeTo: notice)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
@@ -410,9 +421,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             overlayArea.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
             overlayArea.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             canvas.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            canvasTrailing,
             canvasAboveStrip,
-            video.bar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             video.bar.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
             inspect.histogramView.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
             histogramBottom,
@@ -420,9 +430,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             stripHeight,
-            browseBar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             browseBar.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -8),
             ratingBadge.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 12),
+            ratingBadge.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -12),
             ratingCenter, ratingBottom,
             pagingHintTop,
             pagingHint.leadingAnchor.constraint(equalTo: overlayArea.leadingAnchor, constant: 12),
@@ -431,6 +441,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
             notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
         ] + ViewerTitleLayout.cornerConstraints(for: tools, in: titleBar))
+        // Keep fixed-width controls in the window even when the docked canvas is narrower.
+        for bar in [browseBar, video.bar] as [NSView] {
+            let leading = bar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: Self.playbackBarInset)
+            let trailing = bar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -Self.playbackBarInset)
+            let center = bar.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
+            leading.priority = .dragThatCannotResizeWindow
+            trailing.priority = .dragThatCannotResizeWindow
+            center.priority = .dragThatCannotResizeWindow - 1
+            NSLayoutConstraint.activate([leading, trailing, center])
+        }
         tools.corner.showBrowsingControls(ViewerViewController.showToolbar)
         updateToolButtons()
         refreshShortcutTips()
@@ -445,6 +465,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         updatePointerTracking()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshShortcutTips),
                                                name: Shortcuts.didChange, object: nil)
+        view.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateDetailsLayout),
+                                               name: NSView.frameDidChangeNotification, object: view)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange(_:)),
                                                name: SettingsWindowController.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
@@ -1709,12 +1732,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func updateSearchLayout() {
+        let canvasSize = canvas.bounds.size
         let viewport = canvas.viewState
         if !searchIsMounted && controlVisibility.shownZones.contains(.top) {
             controlVisibility.scheduleHide(.top, after: 1)
         }
         updateLayout()
-        if canvas.debugHasImage { canvas.applyViewState(viewport) }
+        // On a size change the canvas preserves absolute zoom and the image center itself.
+        if canvas.debugHasImage, canvas.bounds.size == canvasSize { canvas.applyViewState(viewport) }
     }
 
     var searchIsMounted: Bool { searchController.isMounted }
@@ -1944,6 +1969,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillLayout() {
         super.viewWillLayout()
         updateSearchPlacement()
+        updateDetailsLayout()
     }
 
     override func viewDidLayout() {
@@ -2548,20 +2574,27 @@ extension SystemPhotoLibraryViewController {
             let showing = overlays.filter { $0.1 && ($0.0.isHidden || $0.0.alphaValue < 1) }.map(\.0)
             let hiding = overlays.filter { !$0.1 && !$0.0.isHidden && $0.0.alphaValue > 0 }.map(\.0)
             if !showing.isEmpty { ViewerControlVisibility.animate(showing, visible: true) }
-            if !hiding.isEmpty { ViewerControlVisibility.animate(hiding, visible: false) }
+            if !hiding.isEmpty {
+                ViewerControlVisibility.animate(hiding, visible: false, completion: { [weak self] in
+                    self?.syncBrowseClearance()
+                })
+            }
         } else {
             for (view, visible) in overlays {
                 view.alphaValue = visible ? 1 : 0
                 view.isHidden = !visible
             }
         }
-        pagingHintBelowLive.isActive = showTitle && top && allowsLiveBadge
-        ratingAboveBar.isActive = photoActions
+        syncBrowseClearance()
         updateRatingBadge()
-        histogramAboveBar.isActive = photoActions
-        detailsAboveBar?.isActive = photoActions
-        detailsAboveVideoBar?.isActive = transport
-        reviewAboveTransport?.isActive = transport
+    }
+
+    private func syncBrowseClearance() {
+        pagingHintBelowLive.isActive = !liveButton.isHidden
+        ratingAboveBar.isActive = !browseBar.isHidden
+        histogramAboveBar.isActive = !browseBar.isHidden
+        reviewAboveTransport?.isActive = !video.bar.isHidden
+        updateDetailsClearance()
     }
 
     func updateBrowseBar() {
@@ -2593,8 +2626,8 @@ extension SystemPhotoLibraryViewController {
 
     func updateToolButtons() {
         let available = libraryToolsAvailable
-        updateBrowseBar()
         video.setPosterDuration(mediaScopeReady ? displayedAsset?.videoDuration : nil)
+        updateBrowseBar()
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
         tools.pickFilter.state = filter.isActive ? .on : .off
@@ -2706,33 +2739,66 @@ extension SystemPhotoLibraryViewController {
 
     private func setDetailsVisible(_ visible: Bool, panel: InfoPanelView) {
         panel.isHidden = !visible
-        if visible {
+        updateDetailsLayout()
+    }
+
+    @objc private func updateDetailsLayout() {
+        guard let panel = detailsPanel else { return }
+        // The floating search row spans the window. Keep its noninteractive area above the canvas for gestures.
+        let docked = !panel.isHidden && ViewerViewController.infoPanelDocked && !tools.corner.isFloatingSearchVisible
+            && view.bounds.width - InfoPanelView.width >= ViewerViewController.dockMinImageWidth
+        if panel.docked != docked {
+            NSLayoutConstraint.deactivate(docked ? floatingDetailsConstraints : dockedDetailsConstraints)
+            NSLayoutConstraint.activate(docked ? dockedDetailsConstraints : floatingDetailsConstraints)
+            canvasTrailing.constant = docked ? -InfoPanelView.width : 0
+            panel.docked = docked
+        }
+        dockedDetailsTop?.constant = searchIsMounted && !titleBar.isHidden ? Self.titleBarHeight + 8 : 0
+        let besidePanel = !panel.isHidden && !docked
+        if besidePanel && centeredNotice.isActive {
             centeredNotice.isActive = false
             NSLayoutConstraint.activate(noticeBesideDetails + feedbackBesideDetails)
-        } else {
+        } else if !besidePanel && !centeredNotice.isActive {
             NSLayoutConstraint.deactivate(noticeBesideDetails + feedbackBesideDetails)
             centeredNotice.isActive = true
         }
+        updateDetailsClearance()
+    }
+
+    private func updateDetailsClearance() {
+        guard let panel = detailsPanel else { return }
+        let canvasWidth = view.bounds.width - InfoPanelView.width
+        // A docked panel normally reaches the filmstrip. Leave room vertically when a bar crosses its edge.
+        detailsAboveBar?.isActive = !panel.isHidden && !browseBar.isHidden
+            && (!panel.docked || canvasWidth < browseBar.fittingSize.width + 2 * Self.playbackBarInset)
+        detailsAboveVideoBar?.isActive = !panel.isHidden && !video.bar.isHidden
+            && (!panel.docked || canvasWidth < video.bar.fittingSize.width + 2 * Self.playbackBarInset)
     }
 
     private func makeDetailsPanel() -> InfoPanelView {
         let panel = InfoPanelView(frame: .zero)
         panel.identifier = NSUserInterfaceItemIdentifier("photoLibrary.details")
         panel.onReleaseFocus = { [weak self] in self?.focusCanvas() }
-        browser.addSubview(panel, positioned: .below, relativeTo: notice)
+        browser.addSubview(panel, positioned: .below, relativeTo: titleBar)
         detailsAboveBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
-        updateBrowseBar()
-        NSLayoutConstraint.activate([
-            panel.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 8),
-            panel.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -8),
-            panel.bottomAnchor.constraint(lessThanOrEqualTo: canvas.bottomAnchor, constant: -8),
-        ])
         detailsAboveVideoBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: video.bar.topAnchor, constant: -8)
-        detailsAboveVideoBar?.isActive = !video.bar.isHidden
+        floatingDetailsConstraints = [
+            panel.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 8),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            panel.bottomAnchor.constraint(lessThanOrEqualTo: canvas.bottomAnchor, constant: -8),
+        ]
+        let dockedTop = panel.topAnchor.constraint(equalTo: view.topAnchor)
+        let dockedBottom = panel.bottomAnchor.constraint(equalTo: strip.topAnchor)
+        dockedBottom.priority = .defaultHigh
+        dockedDetailsTop = dockedTop
+        dockedDetailsConstraints = [dockedTop, dockedBottom,
+                                    panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                                    panel.bottomAnchor.constraint(lessThanOrEqualTo: strip.topAnchor)]
+        NSLayoutConstraint.activate(floatingDetailsConstraints)
         let visibleCanvas = NSLayoutGuide()
         browser.addLayoutGuide(visibleCanvas)
         NSLayoutConstraint.activate([
-            visibleCanvas.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 8),
+            visibleCanvas.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             visibleCanvas.trailingAnchor.constraint(equalTo: panel.leadingAnchor, constant: -8),
             visibleCanvas.topAnchor.constraint(equalTo: canvas.topAnchor),
             visibleCanvas.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),

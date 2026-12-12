@@ -83,6 +83,26 @@ enum SystemPhotoLibraryCompareSelfTest {
                       "an oversized returned bitmap is reduced before the pane retains it")
                 initial[0].finish(.image(pixels, final: false))
                 initial[1].finish(.image(pixels, final: true))
+                let savedDocking = UserDefaults.standard.object(forKey: "infoPanelDocked")
+                defer { UserDefaults.standard.set(savedDocking, forKey: "infoPanelDocked") }
+                ViewerViewController.infoPanelDocked = true
+                let initialSize = viewer.view.bounds.size
+                window.setContentSize(NSSize(width: 900, height: 520))
+                viewer.view.layoutSubtreeIfNeeded()
+                let fullComparison = grid.frame
+                viewer.toggleInfoPanel(nil)
+                viewer.view.layoutSubtreeIfNeeded()
+                if let panel = find(InfoPanelView.self, in: viewer.view) {
+                    check(panel.docked && grid.frame == viewer.canvas.frame && !grid.frame.intersects(panel.frame),
+                          "comparison uses the docked canvas without overlapping Info")
+                    check(grid.panes[1].imageView.currentImage === pixels, "docking keeps the loaded comparison image")
+                    viewer.toggleInfoPanel(nil)
+                    viewer.view.layoutSubtreeIfNeeded()
+                    check(panel.isHidden && grid.frame == fullComparison && viewer.comparison?.grid === grid,
+                          "closing Info restores the same comparison to full width")
+                } else { check(false, "comparison can open Info") }
+                window.setContentSize(initialSize)
+                viewer.view.layoutSubtreeIfNeeded()
                 viewer.zoomActual(nil)
                 let zoom = grid.panes[1].imageView.viewState
                 check(!zoom.fit && abs(grid.panes[0].imageView.viewState.zoom - zoom.zoom) < 0.02, "Zoom menu synchronizes both panes")

@@ -591,9 +591,9 @@ final class ViewerViewController: NSViewController {
 
     private func animateZones(_ zones: Set<ControlZone>, visible: Bool) {
         guard !zones.isEmpty else { return }
-        ViewerControlVisibility.animate(zones.flatMap(zoneTargets), visible: visible, canReveal: folder.current != nil) {
+        ViewerControlVisibility.animate(zones.flatMap(zoneTargets), visible: visible, canReveal: folder.current != nil, alongside: {
             if zones.contains(.bottom) { ratingBadgeBottom?.animator().constant = ratingBadgeOffset(controls: visible) }
-        }
+        })
     }
 
     /// 控件按现在该不该出来直接摆好（不叫出任何一组）：开了 / 关了照片、换了设置、开始放映时用
