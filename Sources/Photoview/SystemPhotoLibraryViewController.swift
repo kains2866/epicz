@@ -625,7 +625,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if self.exportBusy { self.cancelExport(preservingPublishedResult: true); return }
             if self.originals.isBusy { self.originals.cancel(); return }
             if self.selection.members.count > 1 { self.select(self.index) }
-            else if self.showsInfo { self.toggleInfoPanel(nil) }
+            else if self.detailsPanel?.isHiddenOrHasHiddenAncestor == false { self.toggleInfoPanel(nil) }
             else if self.preview.member != nil { self.showSavedPhoto(nil) }
             else if case .downloading = self.status { self.statusAction(nil) }
             else { ViewerViewController.finishBrowsingEscape(in: window, imageView: self.canvas) }

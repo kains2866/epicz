@@ -955,7 +955,7 @@ enum SystemPhotoLibrarySelfTest {
         check(source.mainRequest?.asset == "102", "removal selects nearest surviving index")
 
         func choose(_ index: Int) {
-            guard let popup = menu.menu, let item = popup.item(at: index) else {
+            guard let popup = menu.menu, popup.items.indices.contains(index), let item = popup.item(at: index) else {
                 check(false, "missing album \(index)")
                 return
             }
@@ -993,7 +993,7 @@ enum SystemPhotoLibrarySelfTest {
         source.loads.last?.finish([], FakeAssets(count: 8, offset: 99))
         check(source.mainRequest?.asset == "102", "deleted album restores accessible ID in All Photos")
         source.changed?()
-        source.loads.last?.finish([], FakeAssets(count: 5))
+        source.loads.last?.finish(albums, FakeAssets(count: 5))
         viewer.goFirst(nil)
         source.mainRequest?.finish(.image(pixel, final: true))
 
@@ -1053,6 +1053,20 @@ enum SystemPhotoLibrarySelfTest {
             check(canvas.isFit && window.closeRequests == 0, "Escape fits before closing the window")
             pressEscape()
             check(window.closeRequests == 1, "Escape requests the native close of the gallery window when already fitted")
+
+            viewer.toggleInfoPanel(nil)
+            check(find(InfoPanelView.self, in: root)?.isHidden == false, "Info is visible before changing albums")
+            choose(2)
+            source.loads.last?.finish(albums, FakeAssets(count: 0))
+            check(source.loads.last?.album == "b" && viewer.displayedAsset == nil &&
+                  find(InfoPanelView.self, in: root)?.isHidden == true, "switching to an empty album hides Info")
+            let before = window.closeRequests
+            pressEscape()
+            pressEscape()
+            check(window.closeRequests == before + 2, "hidden Info does not swallow Escape in an empty album")
+            choose(0)
+            source.loads.last?.finish(albums, FakeAssets(count: 5))
+            if viewer.tools.info.state == .on { viewer.toggleInfoPanel(nil) }
         } else { check(false, "could not create an Escape key event") }
         viewer.navigateForward(nil)
         viewer.navigateBackward(nil)
