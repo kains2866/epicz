@@ -477,7 +477,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func beginEdit() { openDraft(intent: .edit) }
 
     func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
-        guard canEditSavedStill, let selected = displayedAsset, hasAccess() else { return }
+        let canOpen = intent == .edit ? canEditSavedStill : canEditBrowseGeometry
+        guard canOpen, let selected = displayedAsset, hasAccess() else { return }
         stopSlideshow()
         endComparison(resume: false)
         stopLivePhoto()
@@ -599,6 +600,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .playLive: return event.isARepeat
+            case .rotateCW:
+                if !event.isARepeat { self?.rotateCW(nil) }
+                return true
+            case .rotateCCW:
+                if !event.isARepeat { self?.rotateCCW(nil) }
+                return true
+            case .straighten:
+                if !event.isARepeat { self?.straighten(nil) }
+                return true
             case .histogram: self?.toggleHistogram(nil); return true
             case .clipping: self?.toggleClipping(nil); return true
             case .focusPeaking: self?.toggleFocusPeaking(nil); return true
@@ -919,9 +929,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         NSApp.sendAction(target.action, to: self, from: sender)
     }
 
-    @objc func rotateCW(_ sender: Any?) { if editCommandsAvailable { editor?.turnRight() } }
-    @objc func rotateCCW(_ sender: Any?) { if editCommandsAvailable { editor?.turnLeft() } }
-    @objc func straighten(_ sender: Any?) { if editCommandsAvailable { editor?.beginCrop() } }
+    @objc func rotateCW(_ sender: Any?) {
+        guard editCommandsAvailable else { return }
+        if let editor { editor.turnRight() } else { browseRotateRight() }
+    }
+
+    @objc func rotateCCW(_ sender: Any?) {
+        guard editCommandsAvailable else { return }
+        if let editor { editor.turnLeft() } else { browseRotateLeft() }
+    }
+
+    @objc func straighten(_ sender: Any?) {
+        guard editCommandsAvailable else { return }
+        if let editor { editor.beginCrop() } else { browseCrop() }
+    }
+
     @objc func saveRotation(_ sender: Any?) { if editCommandsAvailable { editor?.saveEdit() } }
     @objc func exportDraftCopy(_ sender: Any?) { if editCommandsAvailable { editor?.exportDraftCopy() } }
 
@@ -944,9 +966,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !isPeeking
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(rotateCW(_:)), #selector(rotateCCW(_:)):
-            return editCommandsAvailable && editor?.canAdjust == true
+            return editCommandsAvailable && (editor?.canAdjust ?? canEditBrowseGeometry)
         case #selector(straighten(_:)):
-            return editCommandsAvailable && editor?.canStartCrop == true
+            return editCommandsAvailable && (editor?.canStartCrop ?? canEditBrowseGeometry)
         case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.canSaveDraft == true
         case #selector(exportDraftCopy(_:)): return editCommandsAvailable && editor?.canSubmitDraft == true
         case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
@@ -2185,6 +2207,10 @@ extension SystemPhotoLibraryViewController {
         guard canUseSavedStill, let selected, !selected.isLivePhoto, !isPeeking, view.window?.attachedSheet == nil,
               !membershipCommands.isBusy, deletionOperation == nil, !exportBusy, batch == nil, !shareBusy, !originals.isBusy else { return false }
         return source.canPerform(.content, on: [selected])
+    }
+
+    private var canEditBrowseGeometry: Bool {
+        comparison == nil && reviewView == nil && canEditSavedStill
     }
 
     func canUseSavedPhoto(_ item: LibraryImageItem) -> Bool {

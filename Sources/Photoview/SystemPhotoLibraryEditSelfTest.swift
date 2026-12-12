@@ -510,6 +510,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(source.stops == 1 && editor.saves.count == 3 && canvas()?.unfilteredDisplayImage == nil,
               "permission loss clears draft and rejects late input")
         failures += testSearchRefreshPreservesDraft(image: image)
+        failures += testBrowseGeometryShortcuts(image: image)
         failures += testEditorCommandsAndIncompleteRender(image: image)
         failures += testDraftCopy(image: image)
         NSLog("LIBRARYEDITTEST summary failures=%d", failures)
@@ -551,6 +552,108 @@ enum SystemPhotoLibraryEditSelfTest {
         }
         save.finish(.success(()))
         return 0
+    }
+
+    private static func testBrowseGeometryShortcuts(image: CGImage) -> Int32 {
+        let source = FakeLibrary()
+        let editing = Editor()
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing)
+        let host = ViewerWindowController()
+        guard let window = host.window else { return 1 }
+        window.contentViewController = viewer
+        host.showWindow(nil)
+        defer { viewer.stop(); host.close() }
+        let assets = FakeAssets(count: 2)
+        let input = LibraryEditingInput(image: image)
+        let geometry: [(action: ShortcutAction, selector: Selector, turns: Int, cropping: Bool)] = [
+            (.rotateCW, #selector(viewer.rotateCW(_:)), 1, false),
+            (.rotateCCW, #selector(viewer.rotateCCW(_:)), 3, false),
+            (.straighten, #selector(viewer.straighten(_:)), 0, true),
+        ]
+        var failures: Int32 = 0
+        func check(_ result: Bool, _ label: String) {
+            if !result { failures += 1; NSLog("LIBRARYEDITTEST FAIL %@", label) }
+        }
+        func sendKey(_ combo: KeyCombo) {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+                                              timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                              characters: combo.chars, charactersIgnoringModifiers: combo.chars,
+                                              isARepeat: false, keyCode: combo.keyCode) else {
+                check(false, "could not construct \(combo.display)")
+                return
+            }
+            if combo.isMenuCombo {
+                check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "menu handles \(combo.display)")
+            } else {
+                window.sendEvent(event)
+            }
+        }
+        func cancelButton(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.identifier?.rawValue == "alert.cancel" { return button }
+            return view.subviews.lazy.compactMap(cancelButton).first
+        }
+        func verifyDraft(turns: Int, cropping: Bool, with combo: KeyCombo) {
+            source.mainRequest?.finish(.image(image, final: false))
+            viewer.focusCanvas()
+            let before = editing.prepares.count
+            sendKey(combo)
+            check(viewer.canvas.rotationTurns == 0 && !viewer.canvas.isCropping, "\(combo.display) leaves the browse canvas unchanged")
+            guard editing.prepares.count == before + 1, let request = editing.prepares.last else {
+                check(false, "\(combo.display) requests the editable original")
+                return
+            }
+            check(request.item == assets.item(at: 0) && !request.network && editing.saves.isEmpty,
+                  "\(combo.display) prepares only the current asset, local-first and without writing")
+            request.finish(.success(input))
+            let draft = window.firstResponder as? ZoomableImageView
+            check(draft !== viewer.canvas && draft?.rotationTurns == turns && draft?.isCropping == cropping && editing.saves.isEmpty,
+                  "\(combo.display) applies geometry only to the unsaved draft")
+            if let editor = viewer.view.subviews.compactMap({ $0 as? SystemPhotoLibraryEditView }).first,
+               let cancel = cancelButton(in: editor) {
+                _ = cancel.sendAction(cancel.action, to: cancel.target)
+            } else { check(false, "missing draft Cancel for \(combo.display)") }
+            source.loads.last?.finish([], assets)
+        }
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                source.loads.last?.finish([], assets)
+                for (action, _, turns, cropping) in geometry {
+                    guard let combo = action.defaultCombo else { continue }
+                    verifyDraft(turns: turns, cropping: cropping, with: combo)
+                }
+                let custom = KeyCombo(keyCode: 15, mods: [.command, .option], chars: "r")
+                let original = Shortcuts.combo(for: .rotateCW)
+                Shortcuts.set(custom, for: .rotateCW)
+                verifyDraft(turns: 1, cropping: false, with: custom)
+                Shortcuts.set(original, for: .rotateCW)
+
+                let before = editing.prepares.count
+                source.readOnly[.content] = [assets.item(at: 0).id]
+                source.mainRequest?.finish(.image(image, final: false))
+                viewer.focusCanvas()
+                for (action, selector, _, _) in geometry {
+                    let menu = NSMenuItem(title: "Fixture", action: selector, keyEquivalent: "")
+                    check(!viewer.validateMenuItem(menu), "read-only still disables \(action)")
+                    if let combo = action.defaultCombo { sendKey(combo) }
+                    check(editing.prepares.count == before && viewer.canvas.rotationTurns == 0 && !viewer.canvas.isCropping,
+                          "read-only still rejects \(action) without changing the canvas")
+                }
+                source.readOnly[.content] = []
+                viewer.toggleCompare(nil)
+                if let comparison = viewer.comparison, let grid = comparison.grid {
+                    for (action, selector, _, _) in geometry {
+                        let menu = NSMenuItem(title: "Fixture", action: selector, keyEquivalent: "")
+                        check(!viewer.validateMenuItem(menu), "comparison disables \(action)")
+                        _ = NSApp.sendAction(selector, to: viewer, from: menu)
+                        if let combo = action.defaultCombo { sendKey(combo) }
+                        check(viewer.comparison === comparison && editing.prepares.count == before && editing.saves.isEmpty &&
+                              grid.panes.allSatisfy { $0.imageView.rotationTurns == 0 && !$0.imageView.isCropping },
+                              "\(action) leaves comparison and its panes intact")
+                    }
+                } else { check(false, "missing comparison for geometry shortcut test") }
+            }
+        } catch { check(false, "could not focus geometry shortcut window: \(error)") }
+        return failures
     }
 
     private static func testEditorCommandsAndIncompleteRender(image: CGImage) -> Int32 {
