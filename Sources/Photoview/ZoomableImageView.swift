@@ -1474,6 +1474,14 @@ final class ZoomableImageView: NSView {
         var center: CGPoint
     }
 
+    /// A viewport for the same image, whose fit scale may change as the canvas resizes.
+    struct ImageViewport {
+        let viewState: ViewState
+        fileprivate let pixelScale: CGFloat
+    }
+
+    var imageViewport: ImageViewport { ImageViewport(viewState: viewState, pixelScale: scale) }
+
     private var applyingViewState = false
     var viewStateUsesEffectiveFitScale = false
 
@@ -1511,6 +1519,16 @@ final class ZoomableImageView: NSView {
 
     /// 照搬别的格子的缩放和位置，不再回传
     func applyViewState(_ s: ViewState, animated: Bool = false) {
+        applyViewState(s, pixelScale: nil, animated: animated)
+    }
+
+    func applyImageViewport(_ viewport: ImageViewport) {
+        // The saved center is placed in the current bounds, so layout should only offset later size changes.
+        lastLayoutSize = bounds.size
+        applyViewState(viewport.viewState, pixelScale: viewport.pixelScale, animated: false)
+    }
+
+    private func applyViewState(_ s: ViewState, pixelScale: CGFloat?, animated: Bool) {
         guard image != nil, contentSize.width > 0, !isCropping else { return }
         applyingViewState = true
         defer { applyingViewState = false }
@@ -1520,7 +1538,7 @@ final class ZoomableImageView: NSView {
         }
         let c = contentSize
         mode = .free
-        scale = min(max(viewStateFitScale * s.zoom, minScale), maxScale)
+        scale = pixelScale ?? min(max(viewStateFitScale * s.zoom, minScale), maxScale)
         origin = CGPoint(x: bounds.midX - s.center.x * c.width * scale,
                          y: bounds.midY - s.center.y * c.height * scale)
         apply(animated: animated)

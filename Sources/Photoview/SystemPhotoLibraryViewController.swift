@@ -150,7 +150,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let selected: LibraryImageItem?
         let index: Int
         let paused: Status?
-        let viewState: ZoomableImageView.ViewState
+        let viewport: ZoomableImageView.ImageViewport
         let member: LibraryResourcePair.Member?
     }
     private var searchRemembered: SearchRestore?
@@ -158,7 +158,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var searchScopeGeneration: UInt = 0
     private struct SearchViewport {
         let item: LibraryImageItem
-        let state: ZoomableImageView.ViewState
+        let state: ZoomableImageView.ImageViewport
         let member: LibraryResourcePair.Member?
         let paused: Status?
     }
@@ -191,7 +191,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var comparison: LibraryPhotoComparison? { didSet { updateBrowseBar() } }
     var beforeAfterSubject: LibraryImageItem?
     private var pausedCanvas: (item: LibraryImageItem, status: Status)?
-    private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ViewState)?
+    private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ImageViewport)?
     private var resumeOnAppearance = false
     private(set) var selected: LibraryImageItem? {
         didSet { if selected != oldValue { refreshFilename() } }
@@ -561,7 +561,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
         draft.canWriteContent = { [weak self] in self?.source.canPerform(.content, on: [selected]) == true }
         let paused = status.awaitingAction
-        let viewport = canvas.viewState
+        let viewport = canvas.imageViewport
         draft.onFinish = { [weak self] in
             guard let self else { return }
             self.dismissEdit()
@@ -1297,7 +1297,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if rememberSelection, let original {
             selection = original.selection
             if let item = original.selected {
-                pendingSearchViewport = SearchViewport(item: item, state: original.viewState, member: original.member, paused: original.paused)
+                pendingSearchViewport = SearchViewport(item: item, state: original.viewport, member: original.member, paused: original.paused)
             }
         } else if !rememberSelection {
             pendingSearchViewport = nil
@@ -1769,10 +1769,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func rememberSearchScope(_ assets: LibraryAssets) {
         guard searchRemembered == nil else { return }
         let pending = pendingSearchViewport.flatMap { $0.item == selected ? $0 : nil }
-        let viewport = pending?.state ?? returningViewport.flatMap { $0.item == selected ? $0.state : nil } ?? canvas.viewState
+        let viewport = pending?.state ?? returningViewport.flatMap { $0.item == selected ? $0.state : nil } ?? canvas.imageViewport
         searchRemembered = SearchRestore(assets: assets, selection: selection, selected: selected, index: index,
                                          paused: pending == nil ? status.awaitingAction : pending?.paused,
-                                         viewState: viewport, member: pending == nil ? preview.member : pending?.member)
+                                         viewport: viewport, member: pending == nil ? preview.member : pending?.member)
     }
 
     private func applySearchResults(_ results: [LibraryImageItem]) {
@@ -1828,14 +1828,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if beforeIntegration {
             restoreSelection = (item, target, item.id == remembered.selected?.id ? remembered.paused : nil)
         }
-        // Reuse the current rendition when possible. Otherwise apply the saved view
-        // state when the original asset's first frame returns.
+        // Reuse the current rendition when possible. Otherwise restore the viewport with
+        // the first frame. Info can re-dock before or after that frame changes the canvas contents.
         if item == remembered.selected {
             if selected == item, preview.member == remembered.member, canvas.pixelSize != .zero {
                 pendingSearchViewport = nil
-                canvas.applyViewState(remembered.viewState)
+                canvas.applyImageViewport(remembered.viewport)
             } else {
-                pendingSearchViewport = SearchViewport(item: item, state: remembered.viewState, member: remembered.member, paused: remembered.paused)
+                pendingSearchViewport = SearchViewport(item: item, state: remembered.viewport, member: remembered.member, paused: remembered.paused)
                 restoreSelection = (item, target, remembered.paused)
             }
         }
@@ -1986,7 +1986,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func suspendCanvas(preserveViewport: Bool) {
         stopMotion()
-        if preserveViewport, let selected, canvas.currentImage != nil { returningViewport = (selected, canvas.viewState) }
+        if preserveViewport, let selected, canvas.currentImage != nil { returningViewport = (selected, canvas.imageViewport) }
         else { returningViewport = nil }
         if let selected, let pause = status.awaitingAction { pausedCanvas = (selected, pause) }
         cancelImage()
@@ -2080,11 +2080,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 if let returning = self.returningViewport {
                     self.returningViewport = nil
-                    if returning.item == item { self.canvas.applyViewState(returning.state) }
+                    if returning.item == item { self.canvas.applyViewState(returning.state.viewState) }
                 }
                 if let viewport = self.pendingSearchViewport, viewport.item == item {
                     self.pendingSearchViewport = nil
-                    if viewport.member == member { self.canvas.applyViewState(viewport.state) }
+                    if viewport.member == member { self.canvas.applyImageViewport(viewport.state) }
                 }
                 if final { self.clipboard.scheduleAnalysis() }
             case .cloud:

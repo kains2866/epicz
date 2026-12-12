@@ -25,6 +25,7 @@ enum SystemPhotoLibrarySearchSelfTest {
             await testFilter(check)
             await testCleanup(check)
             await testController(check)
+            await testDockedSearchViewport(check)
             await testPickFilteredSearch(check)
             await testReviewCommand(check)
             await testSearchBatches(check)
@@ -862,6 +863,100 @@ enum SystemPhotoLibrarySearchSelfTest {
             if condition() { return }
             await Task.yield()
             try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private static func testDockedSearchViewport(_ check: (Bool, String) -> Void) async {
+        let defaults = UserDefaults.standard
+        let savedSettings = ["infoPanelDocked", "toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedSettings { defaults.set(value, forKey: key) } }
+        ViewerViewController.infoPanelDocked = true
+        ViewerViewController.toolbarMode = .edges
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let source = SearchFakeLibrary()
+        source.analysisResult = .cloud
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
+        let size = NSSize(width: 660, height: 600)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        let canvas = viewer.canvas
+        let pixelSize = CGSize(width: 1600, height: 900)
+        let pixels = CGContext(data: nil, width: Int(pixelSize.width), height: Int(pixelSize.height), bitsPerComponent: 8,
+                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        func originalRequest() -> SearchFakeLibrary.Request? {
+            source.requests.last { $0.asset == "0" && $0.size == PHImageManagerMaximumSize }
+        }
+        func findInfo(in view: NSView) -> InfoPanelView? {
+            (view as? InfoPanelView) ?? view.subviews.lazy.compactMap { findInfo(in: $0) }.first
+        }
+        await eventually { !source.loads.isEmpty }
+        source.loads.last?.finish([], FakeAssets(count: 4, size: pixelSize))
+        guard let firstRequest = originalRequest(), let pixels else { check(false, "missing viewport fixture"); return }
+        firstRequest.finish(.image(pixels, final: true))
+        viewer.toggleInfoPanel(nil)
+        guard let panel = findInfo(in: root) else { check(false, "missing viewport Info panel"); return }
+
+        let cases = [
+            (name: "without a close animation", visible: false, deliverAfterDocking: true, resize: false),
+            (name: "after the close animation and a resize", visible: true, deliverAfterDocking: true, resize: true),
+            (name: "before the close animation finishes", visible: true, deliverAfterDocking: false, resize: false),
+        ]
+        for scenario in cases {
+            if scenario.visible { window.orderBack(nil) } else { window.orderOut(nil) }
+            window.setContentSize(size)
+            root.layoutSubtreeIfNeeded()
+            check(panel.docked && !panel.isHidden && canvas.bounds.width < size.width, "Info starts docked \(scenario.name)")
+            canvas.fit()
+            canvas.actualSize()
+            canvas.debugPan(dx: 125, dy: -90)
+            let scale = canvas.displayedScale
+            let center = canvas.viewState.center
+            check(!canvas.isFit && abs(center.x - 0.5) > 0.05 && abs(center.y - 0.5) > 0.05,
+                  "the viewport fixture starts at an off-center zoom \(scenario.name)")
+            func checkViewport(_ step: String) {
+                let current = canvas.viewState.center
+                check(canvas.currentImage === pixels && !canvas.isFit && abs(canvas.displayedScale - scale) < 1e-9
+                      && abs(current.x - center.x) < 1e-9 && abs(current.y - center.y) < 1e-9,
+                      "\(step) preserves pixel scale and center \(scenario.name) (\(scale) → \(canvas.displayedScale), \(center) → \(current))")
+            }
+
+            viewer.showLibraryPhotoSearch(nil)
+            root.layoutSubtreeIfNeeded()
+            check(!panel.docked && viewer.tools.corner.isFloatingSearchVisible && canvas.bounds.width == size.width,
+                  "floating search undocks Info \(scenario.name)")
+            viewer.searchController.submit(query: "IMG_0003", mode: .text)
+            await eventually { viewer.displayedAsset?.id == "3" }
+            check(viewer.displayedAsset?.id == "3" && canvas.currentImage == nil, "search replaces the original photo \(scenario.name)")
+            if scenario.resize {
+                window.setContentSize(NSSize(width: 720, height: 650))
+                root.layoutSubtreeIfNeeded()
+                check(!panel.docked && canvas.bounds.width == 720, "resizing leaves the open search and Info floating")
+            }
+            let previous = originalRequest()?.token
+            viewer.searchController.close()
+            if scenario.deliverAfterDocking {
+                await eventually { root.layoutSubtreeIfNeeded(); return panel.docked }
+                check(panel.docked, "Info re-docks before the first restored frame \(scenario.name)")
+            } else {
+                let animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                check(panel.docked != animates, "Info waits for floating search to finish closing when motion is enabled")
+            }
+            guard let restored = originalRequest(), restored.token != previous, viewer.displayedAsset?.id == "0" else {
+                check(false, "search exit requests the original photo \(scenario.name)"); return
+            }
+            restored.finish(.image(pixels, final: false))
+            checkViewport("the first restored frame")
+            await eventually { root.layoutSubtreeIfNeeded(); return panel.docked }
+            check(panel.docked, "Info is docked when search has closed \(scenario.name)")
+            restored.finish(.image(pixels, final: true))
+            checkViewport("the final restored frame")
         }
     }
 
