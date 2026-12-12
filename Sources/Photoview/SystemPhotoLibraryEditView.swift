@@ -17,6 +17,8 @@ final class SystemPhotoLibraryEditView: NSView {
     private let statusBar = NSVisualEffectView()
     enum Intent { case edit, left, right, crop }
     private var pendingIntent: Intent?
+    // A rotation shortcut from browsing has already supplied the draft's initial turn.
+    var openingRotationKey: UInt16?
     private let bar = ViewerActionBar()
     private let rotationBar = RotationBar(allowsSplit: false)
     private let bottomControls = NSStackView()
@@ -70,6 +72,7 @@ final class SystemPhotoLibraryEditView: NSView {
         canvas.onMouseDown = { [weak self] in self?.focus() }
         canvas.onRotate = { [weak self] in self?.geometryChanged() }
         canvas.onKeyIntercept = { [weak self] in self?.handleKey($0) ?? false }
+        canvas.onKeyUp = { [weak self] in self?.handleOpeningRotationKey($0) ?? false }
 
         rotationBar.onDegrees = { [weak self] in self?.setAngle($0) }
         rotationBar.onReset = { [weak self] in self?.setAngle(0) }
@@ -194,6 +197,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if handleOpeningRotationKey(event) { return }
         if canLeavePreparation, let action = Shortcuts.action(for: event) {
             let selector: Selector
             switch action {
@@ -207,6 +211,17 @@ final class SystemPhotoLibraryEditView: NSView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if !handleOpeningRotationKey(event) { super.keyUp(with: event) }
+    }
+
+    func handleOpeningRotationKey(_ event: NSEvent) -> Bool {
+        guard openingRotationKey == event.keyCode else { return false }
+        if event.type == .keyDown && event.isARepeat { return true }
+        openingRotationKey = nil
+        return event.type == .keyUp
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -318,6 +333,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        if handleOpeningRotationKey(event) { return true }
         let modifiers = event.modifierFlags.intersection(KeyCombo.relevantMods)
         if canvas.isCropping, modifiers.isEmpty || modifiers == .shift {
             switch event.keyCode {

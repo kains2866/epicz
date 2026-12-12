@@ -580,15 +580,15 @@ enum SystemPhotoLibraryEditSelfTest {
         func check(_ result: Bool, _ label: String) {
             if !result { failures += 1; NSLog("LIBRARYEDITTEST FAIL %@", label) }
         }
-        func sendKey(_ combo: KeyCombo) {
-            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+        func sendKey(_ combo: KeyCombo, type: NSEvent.EventType = .keyDown, repeating: Bool = false) {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: combo.modifiers,
                                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                               characters: combo.chars, charactersIgnoringModifiers: combo.chars,
-                                              isARepeat: false, keyCode: combo.keyCode) else {
+                                              isARepeat: repeating, keyCode: combo.keyCode) else {
                 check(false, "could not construct \(combo.display)")
                 return
             }
-            if combo.isMenuCombo {
+            if combo.isMenuCombo && type == .keyDown {
                 check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "menu handles \(combo.display)")
             } else {
                 window.sendEvent(event)
@@ -610,10 +610,23 @@ enum SystemPhotoLibraryEditSelfTest {
             }
             check(request.item == assets.item(at: 0) && !request.network && editing.saves.isEmpty,
                   "\(combo.display) prepares only the current asset, local-first and without writing")
+            if !cropping { sendKey(combo, repeating: true) }
             request.finish(.success(input))
             let draft = window.firstResponder as? ZoomableImageView
             check(draft !== viewer.canvas && draft?.rotationTurns == turns && draft?.isCropping == cropping && editing.saves.isEmpty,
                   "\(combo.display) applies geometry only to the unsaved draft")
+            if !cropping {
+                sendKey(combo, repeating: true)
+                sendKey(combo, repeating: true)
+                check(draft?.rotationTurns == turns, "holding \(combo.display) across draft preparation rotates only once")
+                sendKey(combo, type: .keyUp)
+                let before = draft?.rotationTurns ?? 0
+                sendKey(combo)
+                check(draft?.rotationTurns == (before + turns) % 4, "pressing \(combo.display) again rotates the open draft")
+                sendKey(combo, repeating: true)
+                check(draft?.rotationTurns == (before + 2 * turns) % 4, "holding \(combo.display) in the open draft still repeats")
+            }
+            sendKey(combo, type: .keyUp)
             if let editor = viewer.view.subviews.compactMap({ $0 as? SystemPhotoLibraryEditView }).first,
                let cancel = cancelButton(in: editor) {
                 _ = cancel.sendAction(cancel.action, to: cancel.target)

@@ -669,12 +669,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let action = Shortcuts.action(for: event) else { return false }
             switch action {
             case .playLive: return event.isARepeat
-            case .rotateCW:
-                if !event.isARepeat { self?.rotateCW(nil) }
-                return true
-            case .rotateCCW:
-                if !event.isARepeat { self?.rotateCCW(nil) }
-                return true
+            case .rotateCW, .rotateCCW:
+                guard let self else { return true }
+                return self.performRotationShortcut(event) {
+                    if action == .rotateCW { self.rotateCW(nil) } else { self.rotateCCW(nil) }
+                    return true
+                }
             case .straighten:
                 if !event.isARepeat { self?.straighten(nil) }
                 return true
@@ -996,6 +996,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard view.window != nil, view.window === NSApp.keyWindow,
               let target = sender.representedObject as? LibraryContextTarget, validateMenuItem(sender) else { return }
         NSApp.sendAction(target.action, to: self, from: sender)
+    }
+
+    func performRotationShortcut(_ event: NSEvent, dispatch: () -> Bool) -> Bool {
+        if let editor { return editor.handleOpeningRotationKey(event) || dispatch() }
+        guard !event.isARepeat else { return true }
+        let handled = dispatch()
+        if handled { editor?.openingRotationKey = event.keyCode }
+        return handled
     }
 
     @objc func rotateCW(_ sender: Any?) {
