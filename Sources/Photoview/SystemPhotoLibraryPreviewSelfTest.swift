@@ -81,6 +81,86 @@ enum SystemPhotoLibraryPreviewSelfTest {
         func send(_ selector: Selector) -> Bool {
             viewer.responds(to: selector) && NSApp.sendAction(selector, to: viewer, from: nil)
         }
+        func cancelButton(in view: NSView) -> NSButton? {
+            if view.isHidden { return nil }
+            if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
+            return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
+        }
+        // PhotoKit can complete later with a draft, a cloud result, or a failure.
+        do {
+            let fadeKey = "fadeTransition"
+            let savedFade = UserDefaults.standard.object(forKey: fadeKey)
+            defer { UserDefaults.standard.set(savedFade, forKey: fadeKey) }
+            guard let draft = CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
+            ZoomableImageView.fadeTransition = true
+            finish()
+            canvas.zoom(toFitMultiple: 2)
+            let outgoingFrame = canvas.imageFrame
+            var firstFrames: [Bool] = []
+            canvas.debugOnSet = { image, isNew in
+                if image != nil { firstFrames.append(isNew) }
+            }
+            press(.next)
+            check(source.mainRequest?.asset == "1" && viewer.status == .loading && canvas.currentImage == nil
+                && canvas.pixelSize == .zero && canvas.debugGhostFrame == nil,
+                "paging clears the old photo while the new local request is pending")
+            source.mainRequest?.finish(.image(draft, final: false))
+            let firstDuration = canvas.debugFadeDuration
+            check(canvas.unrotatedImage === draft && canvas.isShowingDraft && firstDuration == 0.25
+                && canvas.debugGhostFrame == outgoingFrame && canvas.imageFrame != outgoingFrame,
+                "the first target draft crossfades using the outgoing photo's original frame")
+            finish()
+            canvas.debugOnSet = nil
+            check(canvas.unrotatedImage === pixel && !canvas.isShowingDraft && viewer.status == .ready
+                && firstFrames == [true, false] && canvas.debugFadeDuration == firstDuration
+                && canvas.debugGhostFrame == outgoingFrame,
+                "the final target rendition replaces the draft without restarting the fade")
+
+            press(.next)
+            let superseded = source.mainRequest
+            viewer.goFirst(nil)
+            superseded?.finish(.image(draft, final: true))
+            check(superseded.map { source.cancelled.contains($0.token) } == true && canvas.currentImage == nil
+                && canvas.debugGhostFrame == nil, "rapid paging cancels the old request and ignores late pixels")
+            finish()
+            check(canvas.debugGhostFrame == nil, "a skipped page cannot supply the next fade")
+
+            press(.next)
+            source.mainRequest?.finish(.failure)
+            check(viewer.status == .failure(network: false) && canvas.currentImage == nil && canvas.debugGhostFrame == nil,
+                  "a failed page leaves the canvas empty")
+            viewer.requestImage(network: false)
+            finish()
+            check(canvas.currentImage != nil && canvas.debugGhostFrame == nil, "retry cannot resurrect the previous page")
+
+            press(.next)
+            source.mainRequest?.finish(.image(draft, final: false))
+            source.mainRequest?.finish(.cloud)
+            let download = source.mainRequest
+            download?.progress(0.42)
+            check(download?.network == true && viewer.status == .downloading(42) && canvas.unrotatedImage === draft
+                && canvas.debugGhostFrame == nil, "cloud fallback keeps the target draft and drops the outgoing photo")
+            if let cancel = cancelButton(in: viewer.view) { _ = cancel.sendAction(cancel.action, to: cancel.target) }
+            download?.finish(.image(pixel, final: true))
+            check(download.map { source.cancelled.contains($0.token) } == true && viewer.status == .cloud
+                && canvas.unrotatedImage === draft && canvas.debugGhostFrame == nil,
+                "a cancelled download rejects the late final frame")
+
+            viewer.goFirst(nil)
+            viewer.revalidateSnapshot()
+            source.loads.last?.finish([album], assets)
+            finish()
+            check(canvas.currentImage != nil && canvas.debugGhostFrame == nil,
+                  "revalidating access discards the outgoing frame even when the target stays selected")
+            ZoomableImageView.fadeTransition = false
+            press(.next)
+            finish()
+            check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
+                  "disabling the shared setting skips the transition")
+            viewer.goFirst(nil)
+        }
         finish()
         let frame = window.frame
         let minimum = window.minSize
@@ -343,11 +423,6 @@ enum SystemPhotoLibraryPreviewSelfTest {
             "exit during the local lookup prevents a late cloud download")
         press(.slideshow)
         source.mainRequest?.finish(.cloud)
-        func cancelButton(in view: NSView) -> NSButton? {
-            if view.isHidden { return nil }
-            if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
-            return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
-        }
         if let cancel = cancelButton(in: viewer.view) { _ = cancel.sendAction(cancel.action, to: cancel.target) }
         let item = NSMenuItem(title: "", action: slideAction, keyEquivalent: "")
         check(

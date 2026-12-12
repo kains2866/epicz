@@ -244,6 +244,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// arriving snapshot supersedes it, so only one reload runs at a time.
     private var pendingScopeReload = false
     private var imageGeneration = 0
+    // Only the current local paging request may use this detached outgoing frame.
+    private var pageFadeSource: ZoomableImageView.FadeFrame?
     private(set) var request: Int32?
     private(set) var stopped = false
     /// The displayed frame stays local while search or review owns the canvas.
@@ -466,6 +468,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         suspendsOverlays = true
+        endPageFade()
         updateBrowseBar()
         finishTemporaryPreview()
         stopSlideshow()
@@ -665,7 +668,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             let next = self.selection.adopt(paths, preferred: preferred, displayed: self.index, in: assets)
             if self.comparison?.grid != nil, !assets.item(at: next).isVideo { self.showComparisonItem(next, in: assets); return }
             self.endComparison(resume: self.selected == assets.item(at: next))
-            self.display(next, in: assets)
+            self.display(next, in: assets, paging: true)
         }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
         strip.onWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
@@ -1278,6 +1281,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func reload(preservingSearch: Bool = false) {
         guard hasAccess() else { return }
         // Limited access can change the accessible assets without changing permission.
+        endPageFade()
         mediaScopeReady = false
         stopLivePhoto()
         stopVideo()
@@ -1426,7 +1430,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if needsRendition { resumeCanvas() }
     }
 
-    func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = []) {
+    func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = [], paging: Bool = true) {
         guard let assets, (0..<assets.count).contains(clicked), !validatingSelection else { return }
         if editor != nil {
             var updated = selection
@@ -1443,14 +1447,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         endComparison(resume: false)
         let next = selection.pick(clicked, modifiers: modifiers, displayed: index, in: assets)
         let resume = wasComparing && selected == assets.item(at: next)
-        display(next, in: assets)
+        display(next, in: assets, paging: paging && !wasComparing)
         if resume { resumeCanvas() }
     }
 
     func restorePreviewItem(_ next: Int) {
         guard selectionAvailable, let assets else { return }
         if selection.members[next] != nil { display(next, in: assets, selectionChanged: false) }
-        else { select(next) }
+        else { select(next, paging: false) }
     }
 
     private var canSelectAll: Bool {
@@ -1483,10 +1487,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true,
                          preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false,
-                         revealInStrip: Bool = true) {
+                         revealInStrip: Bool = true, paging: Bool = false) {
+        if !paging { endPageFade() }
         let item = assets.item(at: next)
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
+        var fadeFrom: ZoomableImageView.FadeFrame?
+        if paging, ZoomableImageView.fadeTransition, mediaScopeReady, let selected, selected.id != item.id,
+           selected.media == .photo, item.media == .photo, preview.member == nil, editor == nil, comparison == nil,
+           !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil {
+            fadeFrom = canvas.fadeFrame()
+        }
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
             stopSlideshow()
@@ -1536,6 +1547,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if !item.isVideo && !isPeeking && !slideshow.active && preferences.bool(forKey: Self.pagingZoomKey) {
                 if canvas.debugHasImage { pendingZoom = canvas.viewState }
             } else { pendingZoom = nil }
+            pageFadeSource = nil
             canvas.set(image: nil, resetToFit: true, isNew: false)
         }
         if !item.isVideo, let restored = restoredPeekZoom, restored.id == item.id {
@@ -1558,7 +1570,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         } else if !sameVersion || restoreSaved || (refreshed && preview.member != nil) ||
                     (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
             let pause = searchViewport?.paused ?? (sameVersion ? pausedRenditions[preview.member] : paused)
-            requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal)
+            requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal,
+                         fadeFrom: fadeFrom)
         }
     }
 
@@ -1598,7 +1611,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 filmstripMenuTarget = nil
                 endComparison(resume: false)
-                display(next, in: assets, selectionChanged: false)
+                display(next, in: assets, selectionChanged: false, paging: !wasComparing)
             } else {
                 endComparison(resume: true)
                 if bounce { canvas.bounce(direction: delta) }
@@ -1929,16 +1942,24 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         return comparison.renditions[comparison.active].image
     }
 
+    func endPageFade() {
+        pageFadeSource = nil
+        canvas.endFade()
+    }
+
     func cancelImage() {
         imageGeneration += 1
+        endPageFade()
         preview.cancelTransfer()
         if let request { source.cancel(request) }
         request = nil
     }
 
-    func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false) {
+    func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false,
+                      fadeFrom: ZoomableImageView.FadeFrame? = nil) {
         guard let item = selected, !item.isVideo, comparison == nil, hasAccess() else { return }
         cancelImage()
+        pageFadeSource = fadeFrom
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         let generation = imageGeneration
         show(paused ?? (network ? .downloading(0) : .loading))
@@ -1958,7 +1979,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.show(.ready)
                 }
                 let first = self.canvas.pixelSize == .zero
-                self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first, isNew: first, draft: !final)
+                let fadeFrom = self.pageFadeSource
+                self.pageFadeSource = nil
+                self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
+                                isNew: first, draft: !final, fadeFrom: fadeFrom)
                 if first {
                     if self.isPeeking { self.fitPeekWindow() }
                     else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
@@ -1976,6 +2000,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .cloud:
                 self.imageGeneration += 1
                 self.request = nil
+                self.endPageFade()
                 if let paused {
                     self.show(paused)
                 } else if !network && (self.keepsDisplayLocal || self.searchRemembered != nil || self.reviewView != nil) {
@@ -1989,6 +2014,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .failure:
                 self.imageGeneration += 1
                 self.request = nil
+                self.endPageFade()
                 self.keepsDisplayLocal = self.keepsDisplayLocal || (!network && (self.searchRemembered != nil || self.reviewView != nil))
                 self.show(paused ?? .failure(network: network))
             }

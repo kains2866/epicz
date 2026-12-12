@@ -227,7 +227,8 @@ final class ZoomableImageView: NSView {
     /// resetToFit 时重置为适应窗口；isNew 标记换了新图（重置旋转角度）。
     /// logicalSize 是原图尺寸，newSrc 可以是它的降采样版本；不传则按 newSrc 本身尺寸。
     /// draft：低清草图，随后会被同一张的清晰图（isNew = false）原位替换
-    func set(image newSrc: CGImage?, logicalSize size: CGSize? = nil, resetToFit: Bool, isNew: Bool, draft: Bool = false) {
+    func set(image newSrc: CGImage?, logicalSize size: CGSize? = nil, resetToFit: Bool, isNew: Bool, draft: Bool = false,
+             fadeFrom previousFrame: FadeFrame? = nil) {
         stopAnimation()
         debugOnSet?(newSrc, isNew)
         showingDraft = draft
@@ -258,17 +259,16 @@ final class ZoomableImageView: NSView {
         if isNew { pendingFadeDuration = nil }
         // 草图换清晰图是同一张照片原位替换：翻页渐变还没走完就让它接着走
         if isNew || newSrc == nil { endFade() }
-        let oldContents = imageLayer.contents
-        let oldFrame = imageLayer.frame
+        let outgoing = fade == nil ? nil : previousFrame ?? fadeFrame()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = ImageLoader.surface(for: displayed) ?? displayed
         setEDR(imageLayer, ImageLoader.isHDR(displayed))
-        CATransaction.commit()
-        if let fade, let oldContents, !imageLayer.isHidden {
-            crossfade(from: oldContents, frame: oldFrame, duration: fade)
-        }
         imageLayer.isHidden = (displayed == nil)
+        CATransaction.commit()
+        if let fade, let outgoing {
+            crossfade(from: outgoing, duration: fade)
+        }
         if isNew || displayed == nil { refreshBackdrop(fade: fade) }
         // 换了新图一律适应窗口并居中；只有预览换原图（isNew = false）时保持当前缩放
         if resetToFit || isNew || mode == .fit || displayed == nil {
@@ -423,17 +423,31 @@ final class ZoomableImageView: NSView {
     /// 不能在同一个图层上换内容做渐变：竖图换横图时旧图会被塞进变宽的框里，人脸被横向拉宽
     private var fadeGhost: CALayer?
 
-    private func crossfade(from oldContents: Any, frame: CGRect, duration: TimeInterval) {
+    struct FadeFrame {
+        fileprivate let contents: Any
+        fileprivate let frame: CGRect
+        fileprivate let usesEDR: Bool
+    }
+
+    /// Retains the rendered contents without keeping the photo on the canvas.
+    func fadeFrame() -> FadeFrame? {
+        guard !imageLayer.isHidden, let contents = imageLayer.contents else { return nil }
+        var usesEDR = false
+        if #available(macOS 14, *) { usesEDR = imageLayer.wantsExtendedDynamicRangeContent }
+        return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR)
+    }
+
+    private func crossfade(from previous: FadeFrame, duration: TimeInterval) {
         guard let host = imageLayer.superlayer else { return }
         let ghost = CALayer()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.frame = frame
-        ghost.contents = oldContents
+        ghost.frame = previous.frame
+        ghost.contents = previous.contents
         ghost.contentsScale = imageLayer.contentsScale
         ghost.magnificationFilter = imageLayer.magnificationFilter
         ghost.minificationFilter = imageLayer.minificationFilter
-        if #available(macOS 14, *) { ghost.wantsExtendedDynamicRangeContent = imageLayer.wantsExtendedDynamicRangeContent }
+        setEDR(ghost, previous.usesEDR)
         ghost.opacity = 0
         host.insertSublayer(ghost, above: imageLayer)
         CATransaction.commit()
@@ -488,7 +502,7 @@ final class ZoomableImageView: NSView {
     }
 
     /// 渐变途中又换图（比如幻灯片放映时手动翻页）：直接收掉，不接着淡
-    private func endFade() {
+    func endFade() {
         imageLayer.removeAnimation(forKey: "fade")
         fadeGhost?.removeFromSuperlayer()
         fadeGhost = nil
