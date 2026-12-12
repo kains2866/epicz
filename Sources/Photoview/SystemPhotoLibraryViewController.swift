@@ -2553,6 +2553,9 @@ extension SystemPhotoLibraryViewController {
             case #selector(zoomIn(_:)): action = .zoomIn
             case #selector(zoomOut(_:)): action = .zoomOut
             case #selector(zoomActual(_:)): action = .actualSize
+            case #selector(browseRotateLeft): action = .rotateCCW
+            case #selector(browseRotateRight): action = .rotateCW
+            case #selector(browseCrop): action = .straighten
             case #selector(toggleFilmstrip(_:)): action = .filmstrip
             case #selector(exportAs(_:)): action = .exportAs
             case #selector(zoomFit(_:)):

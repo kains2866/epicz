@@ -176,6 +176,28 @@ enum SystemPhotoLibraryEditSelfTest {
                       "36 × 32 hit target \(bar.identifier?.rawValue ?? "").\(key) at \(rect)")
             }
         }
+        let geometryTips: [(String, ShortcutAction)] = [("rotateLeft", .rotateCCW), ("rotateRight", .rotateCW), ("crop", .straighten)]
+        let customGeometryKey = KeyCombo(keyCode: 15, mods: [.command, .option], chars: "r")
+        for (key, action) in geometryTips {
+            guard let control = button("photoLibrary.browse." + key), let title = control.accessibilityLabel(),
+                  let defaultCombo = action.defaultCombo else {
+                check(false, "missing Photos geometry control or default binding for " + key)
+                continue
+            }
+            let original = Shortcuts.combo(for: action)
+            defer { Shortcuts.set(original, for: action) }
+            let otherButtons = photosButtons.filter { $0 !== control }
+            let otherTips = otherButtons.map(\.toolTip)
+            check(control.toolTip == L10n.f("tip.format", "%1$@（%2$@）", title, defaultCombo.display),
+                  "Photos \(key) shows the default \(defaultCombo.display) shortcut")
+            Shortcuts.set(customGeometryKey, for: action)
+            check(control.toolTip == L10n.f("tip.format", "%1$@（%2$@）", title, customGeometryKey.display),
+                  "Photos \(key) updates to the configured shortcut")
+            check(otherButtons.map(\.toolTip) == otherTips, "changing \(key) leaves other Photos browse tips intact")
+            Shortcuts.set(nil, for: action)
+            check(control.toolTip == title, "Photos \(key) shows only its title after the shortcut is cleared")
+            check(otherButtons.map(\.toolTip) == otherTips, "clearing \(key) leaves other Photos browse tips intact")
+        }
         for action in [#selector(folder.exportToFolder(_:)), #selector(folder.renameCurrent(_:)), #selector(folder.trashCurrent(_:))] {
             check(folderButtons.contains { $0.action == action } && !photosButtons.contains { $0.action == action }, "folder-only action stays in folder")
         }
