@@ -178,6 +178,8 @@ final class VideoBar: NSVisualEffectView {
 
     private var shownIcons: (Bool, Bool)?
 
+    var showsStatusAction: Bool { !statusLabel.isHidden }
+
     func showStatus(_ status: (message: String, action: String)?) {
         let playback = status == nil
         if statusLabel.isHidden != playback {

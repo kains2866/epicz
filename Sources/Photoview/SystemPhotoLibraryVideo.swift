@@ -20,6 +20,7 @@ final class LibraryVideoPlayback {
     private var playerView: LibraryVideoPlayerView?
     private(set) var status: LibraryImageStatus? {
         didSet {
+            let showedStatusAction = bar.showsStatusAction
             switch status {
             case .loading:
                 bar.showStatus((L10n.t("photoLibrary.videoLoading", "正在准备视频…"), L10n.t("alert.cancel", "取消")))
@@ -35,7 +36,9 @@ final class LibraryVideoPlayback {
             default: bar.showStatus(nil)
             }
             refreshTransport()
-            if (status == nil) != (oldValue == nil) { onActivityChanged?() }
+            if (status == nil) != (oldValue == nil) || bar.showsStatusAction != showedStatusAction {
+                onActivityChanged?()
+            }
         }
     }
     var onActivityChanged: (() -> Void)?

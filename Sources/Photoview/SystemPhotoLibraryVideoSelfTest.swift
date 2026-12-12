@@ -368,9 +368,22 @@ enum SystemPhotoLibraryVideoSelfTest {
         func button(_ key: String) -> NSButton? {
             find(NSButton.self, in: root) { $0.identifier?.rawValue == key }
         }
-        func click(_ title: String) -> Bool {
-            guard let action = find(NSButton.self, in: root, where: { $0.title == title && $0.isEnabled }) else { return false }
-            return action.sendAction(action.action, to: action.target)
+        func click(_ button: NSButton) -> Bool {
+            root.layoutSubtreeIfNeeded()
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            guard root.hitTest(root.superview?.convert(point, from: nil) ?? point) === button,
+                  let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
+                  let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.1,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0) else { return false }
+            // Older AppKit tracking loops consume mouse-up during mouse-down. Newer SDKs
+            // return to the window's event loop for mouse-up before dispatching the action.
+            NSApp.postEvent(up, atStart: true)
+            window.sendEvent(down)
+            if let release = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                window.sendEvent(release)
+            }
+            return true
         }
         func shows(_ text: String) -> Bool { find(NSTextField.self, in: root) { $0.stringValue == text } != nil }
         func player() -> AVPlayerView? { find(AVPlayerView.self, in: root) }
@@ -569,19 +582,8 @@ enum SystemPhotoLibraryVideoSelfTest {
                 root.layoutSubtreeIfNeeded()
                 check(window.firstResponder is NSText && !viewer.validateMenuItem(playCommand), "search owns typing before clicking the transport")
                 let initialVideoCount = source.videoRequests.count
-                let point = primary.convert(NSPoint(x: primary.bounds.midX, y: primary.bounds.midY), to: nil)
-                let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-                let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.1, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
-                if let down, let up, root.hitTest(root.superview?.convert(point, from: nil) ?? point) === primary {
-                    // Older AppKit tracking loops consume mouse-up during mouse-down. Newer SDKs
-                    // return to the window's event loop for mouse-up before dispatching the action.
-                    NSApp.postEvent(up, atStart: true)
-                    window.sendEvent(down)
-                    if let release = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
-                        window.sendEvent(release)
-                    }
-                }
-                check(source.videoRequests.count == initialVideoCount + 1 && !(window.firstResponder is NSText), "the first mouse click leaves search and starts local preparation")
+                check(click(primary) && source.videoRequests.count == initialVideoCount + 1 && !(window.firstResponder is NSText),
+                      "the first mouse click leaves search and starts local preparation")
                 viewer.showLibraryPhotoSearch(nil)
                 check(window.firstResponder is NSText, "search can regain focus during preparation")
                 checkStatus(cancel, L10n.t("photoLibrary.videoLoading", "正在准备视频…"))
@@ -608,11 +610,14 @@ enum SystemPhotoLibraryVideoSelfTest {
                       "user-initiated download reports progress for the selected video")
                 checkStatus(cancel, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 42))
                 try snapshot("download", in: window)
+                viewer.exitBrowsePointer()
+                // Let the bottom zone expire, including its fade, while the request is still pending.
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5))
                 cloud.progress(0.999)
                 cloud.progress(0.5)
                 cloud.progress(1)
                 check(shows(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
-                      "video progress stays below completion until a result and never moves backward")
+                      "download progress stays visible after pointer exit, stays below completion and never moves backward")
                 cloud.finish(.failure)
                 let connectionHint = L10n.t("clip.err.network", "下载没有完成，请检查网络后重试")
                 checkStatus(L10n.t("photoLibrary.retry", "重试"), connectionHint)
@@ -623,7 +628,8 @@ enum SystemPhotoLibraryVideoSelfTest {
                     check(cell.wraps && needed.height <= transport.bounds.height && needed.width <= label.bounds.width,
                           "the connection hint has room to wrap inside the fixed video transport")
                 } else { check(false, "the connection hint is visible") }
-                check(click(L10n.t("photoLibrary.retry", "重试")), "a failed cloud download can retry")
+                check(primary.title == L10n.t("photoLibrary.retry", "重试") && click(primary),
+                      "a failed cloud download can retry by mouse after pointer exit")
                 guard let retry = source.videoRequests.last else { return }
                 check(retry.network && retry.token != cloud.token, "Retry keeps the explicit cloud intent")
                 cloud.progress(0.99)
@@ -634,21 +640,38 @@ enum SystemPhotoLibraryVideoSelfTest {
                       primary.accessibilityLabel() == L10n.t("video.playTip", "播放 / 暂停（回车）") &&
                       transport.convert(transport.bounds, to: root) == posterFrame,
                       "focused Return cancels preparation and restores Play in place")
+                check(transport.isHidden && window.firstResponder === canvas,
+                      "cancel returns the poster transport to edge visibility and restores canvas focus")
                 retry.finish(.item(AVPlayerItem(url: file)))
                 check(player() == nil, "an item delivered after cancellation cannot play")
 
+                viewer.moveBrowsePointer(to: canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: root))
+                check(transport.isHidden, "the ordinary poster transport stays hidden at the center of the canvas")
                 let count = source.videoRequests.count
                 press(36, "\r")
                 press(36, "\r", repeated: true)
-                check(source.videoRequests.count == count + 1, "Return starts preparation once when held")
+                check(source.videoRequests.count == count + 1 && source.videoRequests.last?.network == false,
+                      "canvas Return starts local preparation once when held")
+                checkStatus(cancel, L10n.t("photoLibrary.videoLoading", "正在准备视频…"))
+                source.videoRequests.last?.finish(.cloud)
+                checkStatus(download, L10n.t("photoLibrary.videoCloud", "此视频储存在 iCloud 中。"))
+                check(window.firstResponder === canvas && source.videoRequests.count == count + 1,
+                      "cloud status appears without moving focus or requesting network access")
+                check(!transport.isHidden && window.makeFirstResponder(primary), "the visible Download action accepts keyboard focus")
+                press(36, "\r")
+                check(source.videoRequests.count == count + 2 && source.videoRequests.last?.network == true,
+                      "focused Return explicitly starts the cloud download")
                 let item = AVPlayerItem(url: file)
                 viewer.showLibraryPhotoSearch(nil)
-                check(window.firstResponder is NSText, "editing search does not invalidate an active local request")
+                check(window.firstResponder is NSText, "editing search does not invalidate an active video download")
                 source.videoRequests.last?.finish(.item(item))
+                check(transport.isHidden, "playing video returns to pointer-driven transport visibility")
                 viewer.searchController.close()
                 viewer.focusCanvas()
                 check(player()?.player?.currentItem === item && player()?.frame == canvas.frame,
                       "the exact provider item is attached to a native player within the canvas")
+                hoverTransport(in: viewer)
+                check(!transport.isHidden && primary.title.isEmpty, "the bottom zone reveals ordinary playback controls after download")
                 check(wait { (player()?.player?.currentTime().seconds ?? 0) > 0.1 }, "the dedicated independent video advances during playback")
                 let savedDocking = UserDefaults.standard.object(forKey: "infoPanelDocked")
                 let originalSize = root.bounds.size

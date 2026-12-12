@@ -2572,7 +2572,7 @@ extension SystemPhotoLibraryViewController {
         let metadata = showTitle && (empty || top || !nameSortProgress.isHidden)
         let showTools = showTitle && ((top && ViewerViewController.showToolbar) || showsSearchChrome)
         let photoActions = allowsPhotoActions && (slideshow.active ? slideControlsVisible : canTrackBrowseControls && bottom)
-        let transport = allowsVideoTransport && bottom
+        let transport = allowsVideoTransport && (bottom || video.bar.showsStatusAction)
         let canPage = canUsePagingControls
         titleBar.isHidden = !showTitle
         let overlays: [(NSView, Bool)] = [
