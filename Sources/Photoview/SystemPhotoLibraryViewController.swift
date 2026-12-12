@@ -262,8 +262,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// arriving snapshot supersedes it, so only one reload runs at a time.
     private var pendingScopeReload = false
     private var imageGeneration = 0
+    typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
-    private var pageFadeSource: ZoomableImageView.FadeFrame?
+    private var pageFadeSource: PageFadeSource?
     private(set) var request: Int32?
     private(set) var stopped = false
     /// The displayed frame stays local while search or review owns the canvas.
@@ -1545,11 +1546,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let item = assets.item(at: next)
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
-        var fadeFrom: ZoomableImageView.FadeFrame?
+        var fadeFrom: PageFadeSource?
         if paging, ZoomableImageView.fadeTransition, mediaScopeReady, let selected, selected.id != item.id,
            selected.media == .photo, item.media == .photo, preview.member == nil, editor == nil, comparison == nil,
-           !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil {
-            fadeFrom = canvas.fadeFrame()
+           !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil, let frame = canvas.fadeFrame() {
+            fadeFrom = (selected, frame)
         }
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
@@ -2040,7 +2041,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false,
-                      fadeFrom: ZoomableImageView.FadeFrame? = nil) {
+                      fadeFrom: PageFadeSource? = nil) {
         guard let item = selected, !item.isVideo, comparison == nil, hasAccess() else { return }
         cancelImage()
         pageFadeSource = fadeFrom
@@ -2063,8 +2064,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.show(.ready)
                 }
                 let first = self.canvas.pixelSize == .zero
-                let fadeFrom = self.pageFadeSource
+                let outgoing = self.pageFadeSource
                 self.pageFadeSource = nil
+                // PhotoKit can stop returning the outgoing asset before its change reaches this window.
+                var fadeFrom: ZoomableImageView.FadeFrame?
+                if first, ZoomableImageView.fadeTransition, let outgoing, self.source.isCurrent(outgoing.item) {
+                    fadeFrom = outgoing.frame
+                }
                 self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
                                 isNew: first, draft: !final, fadeFrom: fadeFrom)
                 if first {

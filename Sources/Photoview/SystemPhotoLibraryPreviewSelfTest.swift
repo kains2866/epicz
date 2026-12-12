@@ -154,6 +154,24 @@ enum SystemPhotoLibraryPreviewSelfTest {
             finish()
             check(canvas.currentImage != nil && canvas.debugGhostFrame == nil,
                   "revalidating access discards the outgoing frame even when the target stays selected")
+
+            press(.next)
+            check(source.mainRequest?.asset == "1" && viewer.status == .loading,
+                  "the second photo is already requested when the first loses access")
+            let loadCount = source.loads.count
+            // Model a narrowed accessible set before the observer delivers its change.
+            source.staleAssetIDs.insert("0")
+            source.mainRequest?.finish(.image(draft, final: false))
+            check(canvas.unrotatedImage === draft && canvas.isShowingDraft && canvas.debugGhostFrame == nil,
+                  "an inaccessible outgoing photo cannot fade over the next draft before a change notification")
+            finish()
+            check(canvas.unrotatedImage === pixel && viewer.status == .ready && canvas.debugGhostFrame == nil
+                  && source.loads.count == loadCount,
+                  "the accessible target finishes without a fade or a scope reload")
+            source.staleAssetIDs.remove("0")
+            viewer.goFirst(nil)
+            finish()
+
             ZoomableImageView.fadeTransition = false
             press(.next)
             finish()
