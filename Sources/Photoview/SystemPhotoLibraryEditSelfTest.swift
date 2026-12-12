@@ -324,7 +324,15 @@ enum SystemPhotoLibraryEditSelfTest {
         source.mainRequest?.finish(.cloud)
         guard let download = source.mainRequest, download.network else { return failures + 1 }
         let cancelledBeforeEdit = editor.cancellations
+        viewer.movePagingPointer(to: CGPoint(x: root.bounds.maxX - 4, y: root.bounds.midY))
+        let pagingButton = visible(ToolbarButton.self, in: root) { $0.action == #selector(viewer.navigateForward(_:)) }
+        check(pagingButton?.isEnabled == true, "browse paging is available before edit preparation")
         press("photoLibrary.browse.edit")
+        if let pagingButton {
+            _ = pagingButton.sendAction(pagingButton.action, to: pagingButton.target)
+            check(pagingButton.isHiddenOrHasHiddenAncestor && !pagingButton.isEnabled && viewer.isEditingLibraryPhoto,
+                  "a browse paging action cannot leave edit preparation")
+        }
         check(source.cancelled.contains(download.token) && browseCanvas?.unfilteredDisplayImage == nil,
               "Edit cancels the full browse download and releases its displayed pixels")
         download.finish(.image(image, final: true))

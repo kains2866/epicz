@@ -121,10 +121,9 @@ final class ViewerViewController: NSViewController {
         image.addRepresentation(rep)
         return NSColor(patternImage: image).cgColor
     }()
-    private var prevArrowContainer: NSView!
-    private var nextArrowContainer: NSView!
-    private var prevArrowButton: ToolbarButton!
-    private var nextArrowButton: ToolbarButton!
+    private var pagingControls: ViewerPagingControls!
+    private var prevArrowContainer: NSView { pagingControls.previous.container }
+    private var nextArrowContainer: NSView { pagingControls.next.container }
     var filmstripHeight: NSLayoutConstraint!
     /// 平时图片停在缩略图栏上方；幻灯片放映时图片铺到底，缩略图栏浮在上面，跟着控件一起自动隐藏
     private var imageAboveFilmstrip: NSLayoutConstraint!
@@ -273,7 +272,7 @@ final class ViewerViewController: NSViewController {
             self?.open(url: url)
         }
         dropView.onMouseMoved = { [weak self] p in self?.pointerMoved(to: p) }
-        dropView.onMouseExited = { [weak self] in self?.scheduleControlsHide() }
+        dropView.onMouseExited = { [weak self] in self?.controlVisibility.pointerExited() }
         view = dropView
 
         glassView.material = .hudWindow
@@ -479,11 +478,6 @@ final class ViewerViewController: NSViewController {
             video.bar.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
             video.bar.bottomAnchor.constraint(equalTo: filmstrip.topAnchor, constant: -8),
 
-            prevArrowContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            prevArrowContainer.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            nextArrowContainer.trailingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: -12),
-            nextArrowContainer.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-
             emptyState.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -30),
         ] + infoFloatingConstraints)
@@ -493,24 +487,8 @@ final class ViewerViewController: NSViewController {
 
     // 左右两侧的翻页大箭头
     private func buildArrows() {
-        let defs: [(symbol: String, tip: String, action: Selector)] = [
-            ("chevron.left", L10n.t("tip.prev", "上一张（←）"), #selector(navigateBackward(_:))),
-            ("chevron.right", L10n.t("tip.next", "下一张（→）"), #selector(navigateForward(_:))),
-        ]
-        for (i, d) in defs.enumerated() {
-            let (container, button) = ToolbarButton.iconButton(target: self, symbol: d.symbol, tip: d.tip, action: d.action,
-                                                 size: NSSize(width: 44, height: 56), cornerRadius: 11,
-                                                 symbolSize: 20, symbolWeight: .semibold)
-            if let a = Self.shortcutAction(for: d.action) { shortcutTips.append((button, d.tip, a)) }
-            if i == 0 {
-                prevArrowContainer = container
-                prevArrowButton = button
-            } else {
-                nextArrowContainer = container
-                nextArrowButton = button
-            }
-            view.addSubview(container)
-        }
+        pagingControls = ViewerPagingControls(target: self, previous: #selector(navigateBackward(_:)),
+                                              next: #selector(navigateForward(_:)), in: view, canvas: imageView)
     }
 
     // MARK: - 控件自动隐藏
@@ -538,20 +516,17 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    /// 控件分四组，各管照片区的一条边
-    enum ControlZone: CaseIterable { case bottom, top, left, right }
+    typealias ControlZone = ViewerControlVisibility.Zone
 
-    /// 点 p 落在照片区 area 的哪些边上（同一坐标系，y 朝上）。
-    /// 底部 25%（至少 120 点）、顶部 18%（至少 80 点）、左右各 12% 宽（至少 80 点）；角落算上下，不算两侧
-    static func controlZones(at p: CGPoint, in area: NSRect) -> Set<ControlZone> {
-        guard area.width > 0, area.height > 0, area.contains(p) else { return [] }
-        if p.y < area.minY + max(area.height * 0.25, 120) { return [.bottom] }
-        if p.y > area.maxY - max(area.height * 0.18, 80) { return [.top] }
-        let side = max(area.width * 0.12, 80)
-        var z = Set<ControlZone>()
-        if p.x < area.minX + side { z.insert(.left) }
-        if p.x > area.maxX - side { z.insert(.right) }
-        return z
+    private lazy var controlVisibility = ViewerControlVisibility(
+        targets: { [weak self] in self?.zoneTargets($0) ?? [] },
+        requiredZones: { [weak self] in self?.showingFolderSearch == true ? [.top] : [] },
+        keepsHoveredControls: { [weak self] in self?.peekSaved == nil && self?.compareView == nil }
+    ) { [weak self] showing, hiding in
+        guard let self else { return }
+        if showing.contains(.top) { self.placeFileName() }
+        self.animateZones(showing, visible: true)
+        self.animateZones(hiding, visible: false)
     }
 
     /// 这一组现在由哪些控件组成
@@ -578,17 +553,6 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    /// 鼠标在 view 坐标 p 时算在哪些组里：照片区边上的区域，或者正指着那一组的控件（控件可能伸出照片区，比如贴边的信息面板上方的右上角按钮）
-    func controlZones(at p: CGPoint) -> Set<ControlZone> {
-        var z = Self.controlZones(at: p, in: imageView.frame)
-        for zone in ControlZone.allCases where pointerOverControls(zone, p) { z.insert(zone) }
-        return z
-    }
-
-    private func pointerOverControls(_ z: ControlZone, _ p: CGPoint) -> Bool {
-        zoneTargets(z).contains { $0.frame.insetBy(dx: -6, dy: -6).contains(p) }
-    }
-
     /// 测试用：每组固定的那几个控件（底部工具条 / 右上角按钮和文件名 / 左箭头 / 右箭头）
     func zoneViewsForTest(_ z: ControlZone) -> [NSView] {
         switch z {
@@ -604,119 +568,39 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    /// 现在出来的是哪几组
-    private(set) var shownZones = Set<ControlZone>()
+    var shownZones: Set<ControlZone> { controlVisibility.shownZones }
     /// 底部工具条（或视频控制条）出来了：星级要让到它上面
     private var bottomShown: Bool { shownZones.contains(.bottom) }
-    private var zoneTimers: [ControlZone: Timer] = [:]
-    /// 上一次鼠标移动时所在的位置和组；鼠标离开窗口后为 nil
-    private var lastPointer: CGPoint?
-    private var lastPointerZones = Set<ControlZone>()
 
     /// 鼠标在窗口里移动（p 是 view 坐标）。滚轮、触控板轻扫、按键都不走这里
     func pointerMoved(to p: CGPoint) {
         guard peekSaved == nil, compareView == nil, folder.current != nil else { return }
-        // 按着键拖动（平移照片、拖窗口）时不闪控件
-        guard NSEvent.pressedMouseButtons == 0 else { return }
-        lastPointer = p
-        if Self.toolbarMode == .mouseMove {
-            lastPointerZones = []
-            pokeControls()
-            return
-        }
-        let inside = controlZones(at: p)
-        let left = lastPointerZones.subtracting(inside)
-        lastPointerZones = inside
-        setZones(shownZones.union(inside))
-        for z in inside {
-            // 指着控件时一直留着；在区域里但没指着控件，3 秒不动就收起
-            if pointerOverControls(z, p) { cancelZoneHide(z) } else { scheduleZoneHide(z, after: 3.0) }
-        }
-        // 刚离开区域：1 秒后收起
-        for z in left where shownZones.contains(z) { scheduleZoneHide(z, after: 1.0) }
+        controlVisibility.pointerMoved(to: p, in: imageView.frame)
     }
 
-    /// 全部控件出来，3 秒后收起。鼠标移动在「移动鼠标就显示」时走这里；自测截图前也用它
+    /// 全部控件出来，3 秒后收起。自测截图前用它
     func pokeControls() {
         guard peekSaved == nil, compareView == nil else { return }
-        setZones(Set(ControlZone.allCases))
-        for z in ControlZone.allCases { scheduleZoneHide(z, after: 3.0) }
+        controlVisibility.showTemporarily()
     }
 
-    /// 鼠标离开窗口：出来的控件 1 秒后收起
-    private func scheduleControlsHide() {
-        lastPointer = nil
-        lastPointerZones = []
-        for z in shownZones { scheduleZoneHide(z, after: 1.0) }
-    }
-
-    func cancelControlsHide() {
-        for t in zoneTimers.values { t.invalidate() }
-        zoneTimers.removeAll()
-    }
-
-    private func cancelZoneHide(_ z: ControlZone) {
-        zoneTimers[z]?.invalidate()
-        zoneTimers[z] = nil
-    }
-
-    private func scheduleZoneHide(_ z: ControlZone, after seconds: TimeInterval) {
-        zoneTimers[z]?.invalidate()
-        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            self.zoneTimers[z] = nil
-            // 鼠标停在控件上（比如正要点）时不收
-            if Self.toolbarMode != .mouseMove, let p = self.lastPointer, self.pointerOverControls(z, p),
-               self.peekSaved == nil, self.compareView == nil { return }
-            self.setZones(self.shownZones.subtracting([z]))
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        zoneTimers[z] = timer
-    }
+    func cancelControlsHide() { controlVisibility.cancelHide() }
 
     /// 全部出来 / 全部收起（进出预览、对比等用）
-    func setControlsVisible(_ visible: Bool) {
-        cancelControlsHide()
-        if !visible { lastPointerZones = [] }
-        setZones(visible ? Set(ControlZone.allCases) : [])
-    }
-
-    /// 换成这几组出来：新出来的淡入，收起的淡出，动画和时长同原来一样
-    private func setZones(_ requested: Set<ControlZone>) {
-        let zones = showingFolderSearch ? requested.union([.top]) : requested
-        let showing = zones.subtracting(shownZones), hiding = shownZones.subtracting(zones)
-        guard !showing.isEmpty || !hiding.isEmpty else { return }
-        shownZones = zones
-        if showing.contains(.top) { placeFileName() }
-        animateZones(showing, visible: true)
-        animateZones(hiding, visible: false)
-    }
+    func setControlsVisible(_ visible: Bool) { controlVisibility.setVisible(visible) }
 
     private func animateZones(_ zones: Set<ControlZone>, visible: Bool) {
         guard !zones.isEmpty else { return }
-        let targets = zones.flatMap { zoneTargets($0) }
-        if visible {
-            for t in targets where folder.current != nil { t.isHidden = false }
-        }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = visible ? 0.15 : 0.4
-            ctx.allowsImplicitAnimation = true
-            for t in targets {
-                t.animator().alphaValue = visible ? 1 : 0
-            }
+        ViewerControlVisibility.animate(zones.flatMap(zoneTargets), visible: visible, canReveal: folder.current != nil) {
             if zones.contains(.bottom) { ratingBadgeBottom?.animator().constant = ratingBadgeOffset(controls: visible) }
-        }, completionHandler: {
-            for t in targets {
-                t.isHidden = t.alphaValue < 0.01
-            }
-        })
+        }
     }
 
     /// 控件按现在该不该出来直接摆好（不叫出任何一组）：开了 / 关了照片、换了设置、开始放映时用
     private func syncControls() {
         let present = folder.current != nil
         fileNameBar.isHidden = !Self.showFileName || !present
-        for t in [toolbarView, titleGroup, prevArrowContainer!, nextArrowContainer!] as [NSView] {
+        for t in [toolbarView, titleGroup, prevArrowContainer, nextArrowContainer] as [NSView] {
             t.isHidden = true; t.alphaValue = 0
         }
         let showCorner = showingFolderSearch || (present && Self.showToolbar && shownZones.contains(.top))
@@ -739,8 +623,7 @@ final class ViewerViewController: NSViewController {
 
     func updateControlsPresence() {
         if folder.current == nil {
-            cancelControlsHide()
-            shownZones = folderSearchOpen ? [.top] : []
+            controlVisibility.reset(to: folderSearchOpen ? [.top] : [])
         }
         syncControls()
     }
@@ -784,7 +667,7 @@ final class ViewerViewController: NSViewController {
         filmstripHeight.constant = saved.filmstripHidden ? 0 : FilmstripView.stripHeight
         exifPanel.isHidden = saved.infoHidden
         if !saved.infoHidden { updateExifPanel() }
-        if showingFolderSearch { setZones(shownZones.union([.top])) }
+        if showingFolderSearch { controlVisibility.setZones(shownZones.union([.top])) }
         updateHUD()
         updateRatingLabel()
         imageView.fit()
@@ -1249,12 +1132,12 @@ final class ViewerViewController: NSViewController {
             syncControls()
             updateMarkedOnlyPill()
             view.window?.makeFirstResponder(imageView)
-            scheduleZoneHide(.top, after: 1)
+            controlVisibility.scheduleHide(.top, after: 1)
         }
         cornerBar.showBrowsingControls(Self.showToolbar)
         controller.mount { content in
             placeFileName(searchContent: content, animated: opening)
-            setZones(shownZones.union([.top]))
+            controlVisibility.setZones(shownZones.union([.top]))
             syncControls()
         }
         refreshPhotoSearchScope()
@@ -1999,7 +1882,7 @@ final class ViewerViewController: NSViewController {
             NSLog("SELFTEST hit frame=\(hit.frame) hidden=\(hit.isHidden) alpha=\(hit.alphaValue)")
         }
         NSLog("SELFTEST prevContainer frame=\(prevArrowContainer.frame) hidden=\(prevArrowContainer.isHidden)")
-        NSLog("SELFTEST prevButton frame=\(prevArrowButton.frame) hidden=\(prevArrowButton.isHidden)")
+        NSLog("SELFTEST prevButton frame=\(pagingControls.previous.button.frame) hidden=\(pagingControls.previous.button.isHidden)")
         if let button = hit as? NSButton {
             button.performClick(nil)
             NSLog("SELFTEST performClick 完成")
@@ -2958,13 +2841,12 @@ final class ViewerViewController: NSViewController {
     #endif
 
     @objc private func refreshShortcutTips() {
+        pagingControls?.refreshShortcutTips()
         for t in shortcutTips { t.button.toolTip = Shortcuts.tooltip(t.base, t.action) }
     }
 
     private static func shortcutAction(for selector: Selector) -> ShortcutAction? {
         switch selector {
-        case #selector(navigateBackward(_:)): return .prev
-        case #selector(navigateForward(_:)): return .next
         case #selector(zoomIn(_:)): return .zoomIn
         case #selector(zoomOut(_:)): return .zoomOut
         case #selector(zoomActual(_:)): return .actualSize
@@ -4697,7 +4579,7 @@ final class ViewerViewController: NSViewController {
         imageView.isHidden = false
         showImage(resetToFit: true)
         view.window?.makeFirstResponder(imageView)
-        if showingFolderSearch { setZones(shownZones.union([.top])) }
+        if showingFolderSearch { controlVisibility.setZones(shownZones.union([.top])) }
         updateRatingLabel()
         refreshInspectOverlays()
     }
@@ -8484,7 +8366,7 @@ final class ViewerViewController: NSViewController {
         shot("04-slideshow.png", at: 9.2, capture: 13.4, showControls: false) {
             self.imageView.fit()
             self.view.window?.toggleFullScreen(nil)
-            self.scheduleControlsHide()
+            self.controlVisibility.pointerExited()
         }
         // 5 导出面板（sheet 打开 + 预估大小就绪）
         shot("05-export.png", at: 13.8, capture: 19.6, include: { self.shotBatchAlert?.window }) {

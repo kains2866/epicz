@@ -35,8 +35,10 @@ final class LibraryVideoPlayback {
             default: bar.showStatus(nil)
             }
             refreshTransport()
+            if (status == nil) != (oldValue == nil) { onActivityChanged?() }
         }
     }
+    var onActivityChanged: (() -> Void)?
     var onPlayerKey: ((NSEvent) -> Bool)?
 
     init(source: SystemLibraryProviding, canvas: ZoomableImageView, titleBar: NSView) {

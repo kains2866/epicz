@@ -165,9 +165,8 @@ extension SystemPhotoLibraryViewController {
         updateLayout()
         canvas.fit()
         refreshInspection()
-        let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited], owner: self)
-        slideTracking = tracking
-        view.addTrackingArea(tracking)
+        updatePagingControls()
+        updatePointerTracking()
         NotificationCenter.default.addObserver(self, selector: #selector(slideMenuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(slideMenuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
         flashSlideshowHint(.started(slideshowInterval))
@@ -195,12 +194,22 @@ extension SystemPhotoLibraryViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + hint.duration, execute: hide)
     }
 
+    func updatePointerTracking() {
+        if let pointerTracking { view.removeTrackingArea(pointerTracking) }
+        pointerTracking = nil
+        guard !stopped else { return }
+        let activity: NSTrackingArea.Options = slideshow.active ? .activeInKeyWindow : .activeAlways
+        let tracking = NSTrackingArea(rect: .zero, options: [activity, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+        pointerTracking = tracking
+        view.addTrackingArea(tracking)
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        guard slideshow.active else { super.mouseMoved(with: event); return }
-        guard NSEvent.pressedMouseButtons == 0 else { return }
         let point = view.convert(event.locationInWindow, from: nil)
+        guard slideshow.active else { movePagingPointer(to: point); return }
+        guard NSEvent.pressedMouseButtons == 0 else { return }
         let mode = ViewerViewController.toolbarMode
-        let inZone = ViewerViewController.controlZones(at: point, in: view.bounds).contains(.bottom)
+        let inZone = ViewerControlVisibility.zones(at: point, in: view.bounds).contains(.bottom)
         hideSlideControls?.cancel()
         if mode == .mouseMove || inZone { setSlideControlsVisible(true) }
         guard slideControlsVisible else { return }
@@ -209,8 +218,9 @@ extension SystemPhotoLibraryViewController {
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard slideshow.active, event.trackingArea === slideTracking else { super.mouseExited(with: event); return }
-        scheduleSlideControlsHide(after: 1)
+        guard let pointerTracking, event.trackingArea === pointerTracking else { super.mouseExited(with: event); return }
+        if slideshow.active { scheduleSlideControlsHide(after: 1) }
+        else { exitPagingPointer() }
     }
 
     private func scheduleSlideControlsHide(after seconds: Double) {
@@ -250,8 +260,7 @@ extension SystemPhotoLibraryViewController {
     func stopSlideshow() {
         guard slideshow.active else { return }
         slideshow.stop()
-        if let slideTracking { view.removeTrackingArea(slideTracking) }
-        slideTracking = nil
+        updatePointerTracking()
         hideSlideControls?.cancel()
         slideControlsVisible = false
         NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)

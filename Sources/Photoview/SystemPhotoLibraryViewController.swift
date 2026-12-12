@@ -54,6 +54,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     var presentShare: (LibraryShareFiles, NSView, @escaping () -> Void) -> () -> Void = LibrarySharePresentation.present
     private let browser = NSView()
+    private var pagingControls: ViewerPagingControls!
+    private lazy var pagingVisibility = ViewerControlVisibility(zones: [.left, .right], targets: { [weak self] in
+        self?.pagingTargets($0) ?? []
+    }) { [weak self] showing, hiding in
+        guard let self else { return }
+        ViewerControlVisibility.animate(showing.flatMap(self.pagingTargets), visible: true)
+        ViewerControlVisibility.animate(hiding.flatMap(self.pagingTargets), visible: false)
+    }
     private lazy var browseBar = buildBrowseBar()
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
@@ -156,7 +164,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let slideshow = LibrarySlideshow()
     let slideHint = ViewerMessageHUD()
     var hideSlideHint: DispatchWorkItem?
-    var slideTracking: NSTrackingArea?
+    var pointerTracking: NSTrackingArea?
     var hideSlideControls: DispatchWorkItem?
     var slideControlsVisible = false
     lazy var canvasAboveStrip = canvas.bottomAnchor.constraint(equalTo: strip.topAnchor)
@@ -321,6 +329,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             toggleVideoPlayback(video.bar)
         }
         video.bar.focusFallback = canvas
+        video.onActivityChanged = { [weak self] in self?.updatePagingControls() }
         for child in [albums, positionHUD, filenameHUD, tools.auxiliary] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             titleMetadata.addSubview(child)
@@ -333,6 +342,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             child.translatesAutoresizingMaskIntoConstraints = false
             browser.addSubview(child)
         }
+        pagingControls = ViewerPagingControls(target: self, previous: #selector(navigateBackward(_:)),
+                                              next: #selector(navigateForward(_:)), in: browser, canvas: canvas)
         tools.corner.installSearchOverlay(in: browser) { [weak self] in self?.updateSearchPlacement() }
         slideHint.install(in: browser)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
@@ -395,6 +406,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         super.viewDidLoad()
         guard !stopped else { return }
         configureInput()
+        updatePointerTracking()
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshPagingShortcutTips),
+                                               name: Shortcuts.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(filenameSettingChanged(_:)),
                                                name: SettingsWindowController.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
@@ -439,6 +453,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         suspendsOverlays = true
+        updatePagingControls()
         finishTemporaryPreview()
         stopSlideshow()
         stopLivePhoto()
@@ -470,6 +485,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details, intent: intent)
         draft.exportDirectory = exportDirectory
         editor = draft
+        updatePagingControls()
         lutPanel?.close()
         filmstripMenuTarget = nil
         showsInfo = false
@@ -506,6 +522,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.stop()
         draft.removeFromSuperview()
         browser.isHidden = false
+        updatePagingControls()
         focusCanvas()
     }
 
@@ -855,7 +872,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         lutPanel?.close()
         lutPanel = nil
         lutSelection = nil
-        if isViewLoaded { finishTemporaryPreview(); stopSlideshow() }
+        if isViewLoaded {
+            finishTemporaryPreview()
+            stopSlideshow()
+            updatePointerTracking()
+        }
         if presentation?.viewer === self { presentation?.viewer = nil }
         closeReview()
         searchController.stop()
@@ -1791,8 +1812,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         reviewView = nil
     }
 
-    @objc func navigateBackward(_ sender: Any?) { navigate(-1, bounce: true) }
-    @objc func navigateForward(_ sender: Any?) { navigate(1, bounce: true) }
+    @objc func navigateBackward(_ sender: Any?) { navigateFromSender(sender, delta: -1) }
+    @objc func navigateForward(_ sender: Any?) { navigateFromSender(sender, delta: 1) }
+
+    private func navigateFromSender(_ sender: Any?, delta: Int) {
+        if let button = sender as? ToolbarButton,
+           button === pagingControls?.previous.button || button === pagingControls?.next.button {
+            guard hasAccess(), canUsePagingControls else { return }
+        }
+        navigate(delta, bounce: true)
+    }
     @objc func goFirst(_ sender: Any?) { select(0) }
     @objc func goLast(_ sender: Any?) { select((assets?.count ?? 0) - 1) }
     @objc func zoomIn(_ sender: Any?) { if canZoom { zoomTarget.zoomIn() } }
@@ -2300,7 +2329,44 @@ extension SystemPhotoLibraryViewController {
         [browseBar, strip].contains { !$0.isHidden && $0.bounds.contains($0.convert(point, from: view)) }
     }
 
+    private var canUsePagingControls: Bool {
+        displayedAsset != nil && mediaScopeReady && !suspendsOverlays && !isPeeking && !slideshow.active &&
+            comparison == nil && reviewView == nil && liveStatus == nil && video.status == nil && view.window?.attachedSheet == nil
+    }
+
+    private func pagingTargets(_ zone: ViewerControlVisibility.Zone) -> [NSView] {
+        guard let pagingControls else { return [] }
+        switch zone {
+        case .left: return [pagingControls.previous.container]
+        case .right: return [pagingControls.next.container]
+        case .bottom, .top: return []
+        }
+    }
+
+    func movePagingPointer(to point: CGPoint) {
+        guard canUsePagingControls else { updatePagingControls(); return }
+        pagingVisibility.pointerMoved(to: browser.convert(point, from: view), in: canvas.frame)
+    }
+
+    func exitPagingPointer() { pagingVisibility.pointerExited() }
+
+    @objc private func refreshPagingShortcutTips() { pagingControls?.refreshShortcutTips() }
+
+    func updatePagingControls() {
+        guard let pagingControls else { return }
+        let enabled = canUsePagingControls
+        if !enabled { pagingVisibility.reset() }
+        for control in [pagingControls.previous, pagingControls.next] {
+            control.button.isEnabled = enabled
+            if !enabled {
+                control.container.alphaValue = 0
+                control.container.isHidden = true
+            }
+        }
+    }
+
     func updateBrowseBar() {
+        updatePagingControls()
         let showDuringPlayback = slideControlsVisible && ViewerViewController.showToolbar
         let visible = displayedAsset?.isVideo == false && toolbarVisible && !isPeeking && (!slideshow.active || showDuringPlayback) &&
             comparison == nil && reviewView == nil && liveStatus == nil && liveView == nil

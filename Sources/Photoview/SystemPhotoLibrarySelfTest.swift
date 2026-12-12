@@ -88,6 +88,217 @@ enum SystemPhotoLibrarySelfTest {
         } else { check(false, "Photos mounts the folder's filename HUD") }
     }
 
+    private static func checkPagingControls(in fixtures: URL, record: (Bool, String) -> Void) {
+        var checks = 0, failures = 0
+        func check(_ result: Bool, _ description: String) {
+            checks += 1
+            if !result { failures += 1 }
+            record(result, description)
+        }
+        defer { NSLog("LIBRARYPAGING summary %d checks, %d failures", checks, failures) }
+        let directory = fixtures.appendingPathComponent("paging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = (0..<3).map { directory.appendingPathComponent("\($0).png") }
+        var images: [CGImage] = []
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            for (index, file) in files.enumerated() {
+                guard let context = CGContext(data: nil, width: 24, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                else { check(false, "cannot create paging fixture bitmap"); return }
+                context.setFillColor(red: CGFloat(index) / 2, green: 0.5, blue: 0.2, alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: 24, height: 16))
+                guard let image = context.makeImage(),
+                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                else { check(false, "cannot encode paging fixture bitmap"); return }
+                try png.write(to: file)
+                images.append(image)
+            }
+        } catch { check(false, "cannot write paging fixtures: \(error)"); return }
+
+        let defaults = UserDefaults.standard
+        let keys = ["toolbarMode", "toolbarHidden", "wrapAround"]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        let savedShortcuts = [ShortcutAction.prev, .next].map { ($0, Shortcuts.combo(for: $0)) }
+        defer {
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+            for (action, shortcut) in savedShortcuts { Shortcuts.set(shortcut, for: action) }
+        }
+        ViewerViewController.toolbarMode = .edges
+        ViewerViewController.wrapAround = false
+        let folder = ViewerViewController()
+        let source = FakeLibrary()
+        let photos = SystemPhotoLibraryViewController(source: source)
+        func place(_ viewer: NSViewController) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                                  styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.titlebarAppearsTransparent = true
+            window.contentViewController = viewer
+            window.setContentSize(NSSize(width: 640, height: 420))
+            viewer.view.updateTrackingAreas()
+            return window
+        }
+        let folderWindow = place(folder), photosWindow = place(photos)
+        defer { photos.stop(); photosWindow.orderOut(nil); folderWindow.orderOut(nil) }
+        folder.open(url: files[0])
+        func arrows(in root: NSView) -> [NSButton] {
+            if let button = root as? NSButton, let action = button.action,
+               [#selector(folder.navigateBackward(_:)), #selector(folder.navigateForward(_:))].contains(action) {
+                return [button]
+            }
+            return root.subviews.flatMap(arrows)
+        }
+        let folderArrows = arrows(in: folder.view), photosArrows = arrows(in: photos.view)
+        guard folderArrows.count == 2, photosArrows.count == 2 else {
+            check(false, "both viewers mount two paging buttons (folder \(folderArrows.count), Photos \(photosArrows.count))")
+            return
+        }
+        func unavailable(_ buttons: [NSButton]) -> Bool {
+            buttons.allSatisfy { $0.isHiddenOrHasHiddenAncestor && !$0.isEnabled }
+        }
+        check(unavailable(photosArrows), "paging buttons are hidden and disabled before a Photos snapshot arrives")
+        source.loads.last?.finish([], FakeAssets(count: 3, size: CGSize(width: 24, height: 16)))
+        func finishPhoto() {
+            guard let request = source.mainRequest, let index = Int(request.asset) else { return }
+            request.finish(.image(images[index], final: true))
+        }
+        finishPhoto()
+        for (size, theme) in [(NSSize(width: 640, height: 420), NSAppearance.Name.aqua),
+                              (NSSize(width: 1280, height: 860), NSAppearance.Name.darkAqua)] {
+            for window in [folderWindow, photosWindow] {
+                window.appearance = NSAppearance(named: theme)
+                window.setContentSize(size)
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            for (index, pair) in zip(folderArrows, photosArrows).enumerated() {
+                let (folderButton, photosButton) = pair
+                let frame = folderButton.convert(folderButton.bounds, to: folder.view)
+                check(frame == photosButton.convert(photosButton.bounds, to: photos.view) &&
+                      frame.size == NSSize(width: 44, height: 56) && frame.midY == folder.view.bounds.midY &&
+                      (index == 0 ? frame.minX == 12 : folder.view.bounds.maxX - frame.maxX == 12),
+                      "both paging buttons match the folder edge, centerline and 44 × 56 hit area at \(size)")
+                check(folderButton.layer?.cornerRadius == 11 && photosButton.layer?.cornerRadius == 11 &&
+                      folderButton.image?.tiffRepresentation == photosButton.image?.tiffRepresentation,
+                      "each paging button uses the same glyph and rounded hit area")
+            }
+        }
+        for (index, action) in [ShortcutAction.prev, .next].enumerated() {
+            let base = index == 0 ? L10n.t("tip.prev", "上一张（←）") : L10n.t("tip.next", "下一张（→）")
+            Shortcuts.set(KeyCombo(keyCode: index == 0 ? 43 : 47, mods: [.option], chars: index == 0 ? "," : "."), for: action)
+            for button in [folderArrows[index], photosArrows[index]] {
+                check(button.toolTip == Shortcuts.tooltip(base, action), "paging tooltip follows a changed shortcut in both viewers")
+                check(button.accessibilityLabel() == action.title, "paging accessibility name is the localized command")
+            }
+            Shortcuts.set(nil, for: action)
+            check([folderArrows[index], photosArrows[index]].allSatisfy { $0.toolTip == Shortcuts.tooltip(base, action) },
+                  "clearing a paging shortcut removes its key hint in both viewers")
+        }
+
+        func move(_ viewer: NSViewController, to point: CGPoint) {
+            let root = viewer.view
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: root.convert(point, to: nil), modifierFlags: [],
+                                                 timestamp: 0, windowNumber: root.window?.windowNumber ?? 0,
+                                                 context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
+            guard let responder = root.trackingAreas.first(where: { $0.options.contains(.mouseMoved) })?.owner as? NSResponder
+            else { check(false, "viewer has no mouse-movement tracking owner"); return }
+            responder.mouseMoved(with: event)
+        }
+        func moveBoth(x: CGFloat, y: CGFloat? = nil) {
+            for viewer in [folder, photos] as [NSViewController] {
+                move(viewer, to: CGPoint(x: x, y: y ?? viewer.view.bounds.midY))
+            }
+        }
+        func visible(_ buttons: [NSButton]) -> [Bool] {
+            buttons.map { !$0.isHiddenOrHasHiddenAncestor && ($0.superview?.alphaValue ?? 0) > 0.99 }
+        }
+        func checkVisible(_ expected: [Bool], _ description: String) {
+            let folderState = visible(folderArrows), photosState = visible(photosArrows)
+            check(folderState == expected && photosState == expected, "\(description) (folder \(folderState), Photos \(photosState))")
+        }
+        func hitTest(_ button: NSButton, in viewer: NSViewController) -> Bool {
+            let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view.superview)
+            return viewer.view.hitTest(point) === button
+        }
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        let width = photos.view.bounds.width
+        checkVisible([false, false], "loading a photo leaves paging arrows hidden in both viewers")
+        moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
+        checkVisible([false, false], "top corner belongs to the top zone in both viewers")
+        moveBoth(x: 4)
+        wait(0.2)
+        checkVisible([true, false], "edges mode only reveals the approached arrow")
+        check(hitTest(folderArrows[0], in: folder) && hitTest(photosArrows[0], in: photos),
+              "left paging buttons receive clicks above the two canvases")
+        photosArrows[0].performClick(nil)
+        folderArrows[0].performClick(nil)
+        check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0], "previous at the first photo stops at the boundary")
+        moveBoth(x: width - 4)
+        wait(1.5)
+        checkVisible([false, true], "crossing to the opposite edge reveals only that arrow after the departure delay")
+        photosArrows[1].performClick(nil)
+        folderArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "1" && folder.folder.current?.url == files[1], "next button advances both viewers")
+        finishPhoto()
+        photosArrows[1].performClick(nil)
+        folderArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "2" && folder.folder.current?.url == files[2], "next button reaches the last photo")
+        ViewerViewController.wrapAround = true
+        photosArrows[1].performClick(nil)
+        folderArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0], "next wraps from the last photo when enabled")
+        finishPhoto()
+        moveBoth(x: 34)
+        wait(3.2)
+        checkVisible([true, false], "holding the pointer over the left button keeps it visible past the idle delay")
+        photosArrows[0].performClick(nil)
+        folderArrows[0].performClick(nil)
+        check(photos.displayedAsset?.id == "2" && folder.folder.current?.url == files[2], "previous wraps from the first photo when enabled")
+        finishPhoto()
+        ViewerViewController.toolbarMode = .mouseMove
+        moveBoth(x: width / 2)
+        wait(0.2)
+        checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center")
+        wait(3.3)
+        checkVisible([false, false], "mouseMove mode hides both buttons after the idle delay")
+        ViewerViewController.toolbarMode = .never
+        moveBoth(x: width - 4)
+        wait(0.2)
+        checkVisible([false, true], "never mode keeps the side-edge arrow behavior")
+        photos.strip.collectionView.onClick?(0, [])
+        photos.strip.collectionView.onClick?(2, .command)
+        photosArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "0" && photos.orderedSelectionIDs == ["0", "2"],
+              "paging button wraps within the selection and skips the unselected photo")
+        finishPhoto()
+        func checkBlocked(_ description: String) {
+            let previous = photos.displayedAsset?.id
+            move(photos, to: CGPoint(x: width - 4, y: photos.view.bounds.midY))
+            _ = photosArrows[1].sendAction(photosArrows[1].action, to: photosArrows[1].target)
+            check(unavailable(photosArrows) && photos.displayedAsset?.id == previous, description)
+        }
+        check(photos.beginPeek(), "paging fixture opens temporary preview")
+        checkBlocked("temporary preview hides and disables the paging buttons")
+        photos.endPeek()
+        photos.toggleSlideshow(nil)
+        check(photos.slideshow.active, "paging fixture starts a slideshow")
+        checkBlocked("slideshow keeps control of pointer motion and disables browse paging buttons")
+        photos.stopSlideshow()
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow) {
+                photos.toggleCompare(nil)
+                check(photos.comparison != nil, "paging fixture opens comparison")
+                checkBlocked("comparison owns navigation while the browse paging buttons are disabled")
+                photos.endComparison(resume: true)
+            }
+        } catch { check(false, "cannot focus the paging fixture for comparison: \(error)") }
+        source.changed?()
+        source.loads.last?.finish([], FakeAssets(count: 0))
+        check(unavailable(photosArrows), "empty Photos snapshot hides and disables both paging buttons")
+        source.permission = .denied
+        source.changed?()
+        check(unavailable(photosArrows) && photos.stopped, "losing Photos access disables paging controls and stops the source")
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -96,6 +307,8 @@ enum SystemPhotoLibrarySelfTest {
                 NSLog("LIBRARYTEST FAIL %@", description)
             }
         }
+
+        checkPagingControls(in: fixtures, record: check)
 
         final class FilenameLibrary: FakeLibrary {
             var filenameRequests: [(String, (String?) -> Void)] = []

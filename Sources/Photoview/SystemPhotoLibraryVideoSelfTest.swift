@@ -225,6 +225,11 @@ enum SystemPhotoLibraryVideoSelfTest {
                 provider.loads.last?.finish([], Assets(items: [clip, still]))
                 provider.mainRequest?.finish(.image(poster, final: true))
                 guard let bar = find(VideoBar.self, in: library.view) else { check(false, "Photos poster has a persistent video transport"); return }
+                library.view.layoutSubtreeIfNeeded()
+                library.movePagingPointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY))
+                let paging = find(ToolbarButton.self, in: library.view, where: { $0.action == #selector(library.navigateForward(_:)) })
+                check(paging?.isHiddenOrHasHiddenAncestor == false && paging?.isEnabled == true,
+                      "Photos video poster can page to the next asset")
                 guard let scrub = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.position" }),
                       let volume = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.volume" }) else { check(false, "transport has position and volume sliders"); return }
                 for hidden in [false, true] {
@@ -243,6 +248,12 @@ enum SystemPhotoLibraryVideoSelfTest {
                               "poster scrubbing sets the starting time without fetching video")
                     }
                     check(clickPlay(bar), "Photos Play is reachable from the poster or finished frame")
+                    if let paging {
+                        library.movePagingPointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY))
+                        _ = paging.sendAction(paging.action, to: paging.target)
+                        check(paging.isHiddenOrHasHiddenAncestor && !paging.isEnabled && library.displayedAsset?.id == clip.id,
+                              "video preparation and playback disable browse paging controls")
+                    }
                     if find(AVPlayerView.self, in: library.view) == nil {
                         guard let request = provider.videoRequests.last, !request.network else { check(false, "poster Play requests local video"); return }
                         request.finish(.item(AVPlayerItem(url: file)))
