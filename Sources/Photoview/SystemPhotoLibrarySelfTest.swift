@@ -126,7 +126,11 @@ enum SystemPhotoLibrarySelfTest {
         let defaults = UserDefaults.standard
         let keys = ["toolbarMode", "toolbarHidden", "wrapAround"]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
-        let savedShortcuts = [ShortcutAction.prev, .next].map { ($0, Shortcuts.combo(for: $0)) }
+        let browseShortcuts: [(String, ShortcutAction)] = [
+            ("zoomIn", .zoomIn), ("zoomOut", .zoomOut), ("actualSize", .actualSize),
+            ("slideshow", .slideshow), ("strip", .filmstrip), ("export", .exportAs),
+        ]
+        let savedShortcuts = ([ShortcutAction.prev, .next] + browseShortcuts.map(\.1)).map { ($0, Shortcuts.combo(for: $0)) }
         defer {
             for (key, value) in saved { defaults.set(value, forKey: key) }
             for (action, shortcut) in savedShortcuts { Shortcuts.set(shortcut, for: action) }
@@ -206,6 +210,25 @@ enum SystemPhotoLibrarySelfTest {
                   "clearing a paging shortcut removes its key hint in both viewers")
         }
 
+        func descendants(_ root: NSView) -> [NSView] { root.subviews.flatMap { [$0] + descendants($0) } }
+        func hasVisibleText(_ text: String) -> Bool {
+            descendants(photos.view).contains {
+                ($0 as? NSTextField)?.stringValue == text && !$0.isHiddenOrHasHiddenAncestor
+            }
+        }
+        let browseButtons = descendants(photos.view).compactMap { $0 as? NSButton }
+        for (id, action) in browseShortcuts {
+            guard let button = browseButtons.first(where: { $0.identifier?.rawValue == "photoLibrary.browse.\(id)" }),
+                  let title = button.accessibilityLabel() else { check(false, "missing Photos browse button \(id)"); continue }
+            let binding = KeyCombo(keyCode: 40, mods: [.option], chars: "k")
+            Shortcuts.set(binding, for: action)
+            check(button.toolTip == L10n.f("tip.format", "%1$@（%2$@）", title, binding.display),
+                  "Photos \(id) displays its new binding and keeps the complete title")
+            Shortcuts.set(nil, for: action)
+            check(button.toolTip == title && button.accessibilityLabel() == title,
+                  "clearing Photos \(id) removes the key hint and preserves its accessibility name")
+        }
+
         func move(_ viewer: NSViewController, to point: CGPoint) {
             let root = viewer.view
             guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: root.convert(point, to: nil), modifierFlags: [],
@@ -265,6 +288,21 @@ enum SystemPhotoLibrarySelfTest {
         photosArrows[0].performClick(nil)
         folderArrows[0].performClick(nil)
         check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0], "previous at the first photo stops at the boundary")
+        let first = L10n.t("msg.atFirst", "已是第一张")
+        check(hasVisibleText(first), "the edge button shows the first-photo hint")
+        photos.show(.cloud)
+        photos.strip.onWheelNavigate?(-1)
+        let downloadTitle = L10n.t("photoLibrary.download", "下载以查看")
+        if let download = browseButtons.first(where: { $0.title == downloadTitle }) {
+            photos.view.layoutSubtreeIfNeeded()
+            check(hasVisibleText(first) && hasVisibleText(L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")) &&
+                  !download.isHiddenOrHasHiddenAncestor && hitTest(download, in: photos),
+                  "wheel boundary feedback leaves the cloud notice and download hit target available")
+            download.performClick(nil)
+            check(source.mainRequest?.network == true && photos.status == .downloading(0),
+                  "the download action still starts a cloud request while feedback is visible")
+            finishPhoto()
+        } else { check(false, "the cloud notice keeps its download action after paging") }
         moveBoth(x: width - 4)
         wait(1.5)
         checkVisible([false, true], "crossing to the opposite edge reveals only that arrow after the departure delay")
@@ -275,10 +313,14 @@ enum SystemPhotoLibrarySelfTest {
         photosArrows[1].performClick(nil)
         folderArrows[1].performClick(nil)
         check(photos.displayedAsset?.id == "2" && folder.folder.current?.url == files[2], "next button reaches the last photo")
+        photos.canvas.onNavigate?(1)
+        let last = L10n.t("msg.atLast", "已是最后一张")
+        check(hasVisibleText(last), "canvas navigation shows the last-photo hint")
         ViewerViewController.wrapAround = true
         photosArrows[1].performClick(nil)
         folderArrows[1].performClick(nil)
-        check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0], "next wraps from the last photo when enabled")
+        check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0] && !hasVisibleText(last),
+              "next wraps from the last photo and clears its boundary hint when enabled")
         finishPhoto()
         moveBoth(x: 34)
         wait(3.2)
@@ -323,8 +365,18 @@ enum SystemPhotoLibrarySelfTest {
         photos.strip.collectionView.onClick?(0, [])
         photos.strip.collectionView.onClick?(2, .command)
         photosArrows[1].performClick(nil)
-        check(photos.displayedAsset?.id == "0" && photos.orderedSelectionIDs == ["0", "2"],
-              "paging button wraps within the selection and skips the unselected photo")
+        let pickedPosition: (Int) -> String = { L10n.f("msg.pickedPos", "选中的第 %1$d / %2$d 张", $0, 2) }
+        check(photos.displayedAsset?.id == "0" && photos.orderedSelectionIDs == ["0", "2"] && hasVisibleText(pickedPosition(1)),
+              "paging wraps within the selection and reports its first position")
+        ViewerViewController.wrapAround = false
+        photos.canvas.onNavigate?(-1)
+        check(hasVisibleText(L10n.t("msg.atFirstPicked", "已是选中的第一张")), "selection stops at its first photo")
+        photos.strip.onWheelNavigate?(1)
+        check(photos.displayedAsset?.id == "2" && hasVisibleText(pickedPosition(2)),
+              "filmstrip wheel skips the unselected photo and reports its second selected position")
+        photos.canvas.onNavigate?(1)
+        check(hasVisibleText(L10n.t("msg.atLastPicked", "已是选中的最后一张")), "selection stops at its last photo")
+        photos.strip.collectionView.onClick?(0, [])
         finishPhoto()
         func checkBlocked(_ description: String) {
             let previous = photos.displayedAsset?.id

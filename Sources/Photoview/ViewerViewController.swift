@@ -1952,7 +1952,7 @@ final class ViewerViewController: NSViewController {
         if target == cur { target = nil }
         guard let target else {
             if bounceAtBoundary { imageView.bounce(direction: delta) }
-            flash(delta > 0 ? L10n.t("msg.atLastPicked", "已是选中的最后一张") : L10n.t("msg.atFirstPicked", "已是选中的第一张"), seconds: 1.0)
+            flashPagingHint(.boundary(forward: delta > 0, picked: true))
             return true
         }
         lastNavDirection = delta
@@ -1966,7 +1966,7 @@ final class ViewerViewController: NSViewController {
         showImage(resetToFit: false)
         keepStripSelection = false
         if let pos = picked.firstIndex(of: target) {
-            flash(L10n.f("msg.pickedPos", "选中的第 %1$d / %2$d 张", pos + 1, picked.count), seconds: 0.8)
+            flashPagingHint(.pickedPosition(pos + 1, of: picked.count))
         }
         if CommandLine.arguments.contains("--multiselecttest") { NSLog("MULTI picked-nav delta=%d -> %d sel=%d", delta, target, picked.count) }
         return true
@@ -2637,9 +2637,11 @@ final class ViewerViewController: NSViewController {
     /// 到头了：照片朝按的方向挪一点再弹回来，并提示已是第一张 / 最后一张
     private func showBoundaryFeedback(_ delta: Int, bounce: Bool) {
         if bounce { imageView.bounce(direction: delta) }
-        flash(delta > 0 ? L10n.t("msg.atLast", "已是最后一张") : L10n.t("msg.atFirst", "已是第一张"), seconds: 1.0)
+        flashPagingHint(.boundary(forward: delta > 0, picked: false))
         if CommandLine.arguments.contains("--wraptest") { NSLog("WRAPTEST bounce delta=%d index=%d", delta, folder.index) }
     }
+
+    private func flashPagingHint(_ hint: ViewerPagingHint) { flash(hint.text, seconds: hint.duration) }
 
     @objc func navigateForward(_ sender: Any?) { navigate(1) }
     @objc func navigateBackward(_ sender: Any?) { navigate(-1) }
@@ -3720,7 +3722,7 @@ final class ViewerViewController: NSViewController {
 
     /// 底部居中常驻的星级：评过分的照片一直显示。工具条出来时它往上让到工具条上方，工具条隐藏后落回原位；
     /// 设置里可以关掉，关掉后改在工具条里显示
-    private let ratingBadge = NSVisualEffectView()
+    private let ratingBadge = ViewerRatingBadge()
     private var ratingBadgeBottom: NSLayoutConstraint!
 
     func ratingBadgeOffset(controls: Bool) -> CGFloat {
@@ -3728,7 +3730,6 @@ final class ViewerViewController: NSViewController {
         // 放映时缩略图栏隐藏了，星级落到屏幕底部
         return filmstripFloating ? filmstripHeight.constant - 14 : -14
     }
-    private let ratingBadgeLabel = NSTextField(labelWithString: "")
 
     /// 底部工具条和右上角按钮会不会出来（工具条设置不是「不显示」）；关掉后只用快捷键和菜单，文件名、左右翻页箭头照常按区域出现
     static var showToolbar: Bool {
@@ -3744,24 +3745,6 @@ final class ViewerViewController: NSViewController {
     }
 
     private func buildRatingBadge() {
-        ratingBadge.material = .hudWindow
-        ratingBadge.blendingMode = .withinWindow
-        ratingBadge.state = .active
-        ratingBadge.wantsLayer = true
-        ratingBadge.layer?.cornerRadius = 8
-        ratingBadge.layer?.masksToBounds = true
-        ratingBadge.translatesAutoresizingMaskIntoConstraints = false
-        ratingBadge.isHidden = true
-        ratingBadgeLabel.font = .systemFont(ofSize: 16, weight: .medium)
-        ratingBadgeLabel.textColor = Self.starColor
-        ratingBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        ratingBadge.addSubview(ratingBadgeLabel)
-        NSLayoutConstraint.activate([
-            ratingBadgeLabel.leadingAnchor.constraint(equalTo: ratingBadge.leadingAnchor, constant: 10),
-            ratingBadgeLabel.trailingAnchor.constraint(equalTo: ratingBadge.trailingAnchor, constant: -10),
-            ratingBadgeLabel.topAnchor.constraint(equalTo: ratingBadge.topAnchor, constant: 5),
-            ratingBadgeLabel.bottomAnchor.constraint(equalTo: ratingBadge.bottomAnchor, constant: -5),
-        ])
         view.addSubview(ratingBadge)
         buildMarkBadge()
         buildTagBadge()
@@ -3773,8 +3756,7 @@ final class ViewerViewController: NSViewController {
     func updateRatingLabel() {
         let r = currentRating
         let badge = Self.showRatingBadge
-        ratingBadgeLabel.stringValue = String(repeating: "★", count: r)
-        ratingBadge.isHidden = r == 0 || !badge || peekSaved != nil || cleanup != nil || compareView != nil
+        ratingBadge.showRating(r, visible: badge && peekSaved == nil && cleanup == nil && compareView == nil)
         // 刚出现时按当前工具条状态放，免得工具条正显示着却落在它下面
         if !ratingBadge.isHidden { ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown) }
         // 标记固定在左下角，不随工具条移动，也不受「底部显示星级」开关影响
@@ -7245,7 +7227,7 @@ final class ViewerViewController: NSViewController {
         at(1.5) { NSLog("RSHOT unrated rated=%d badgeVisible=%d", self.currentRating, self.ratingBadge.isHidden ? 0 : 1) }
         at(0.2) { self.setRating(5) }
         at(4.5) {
-            NSLog("RSHOT after key5 badge=%@ visible=%d", self.ratingBadgeLabel.stringValue, self.ratingBadge.isHidden ? 0 : 1)
+            NSLog("RSHOT after key5 badge=%@ visible=%d", self.ratingBadge.label.stringValue, self.ratingBadge.isHidden ? 0 : 1)
             self.captureWindow(to: "\(outDir)/after-rate.png", raw: true)
             self.setRating(0)
         }
