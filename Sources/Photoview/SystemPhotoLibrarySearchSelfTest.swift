@@ -46,6 +46,10 @@ enum SystemPhotoLibrarySearchSelfTest {
     }
 
     private static func testToolbarLayout(_ check: (Bool, String) -> Void) {
+        let defaults = UserDefaults.standard
+        let savedToolbar = ["toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedToolbar { defaults.set(value, forKey: key) } }
+        ViewerViewController.toolbarMode = .edges
         let suite = UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { return }
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -336,10 +340,18 @@ enum SystemPhotoLibrarySearchSelfTest {
               && !rect(viewer.filenameHUD).intersects(rect(bar)), "restoring the filename keeps the search clear")
         window.setContentSize(NSSize(width: 1500, height: 600))
         root.layoutSubtreeIfNeeded()
+        viewer.showLibraryPhotoSearch(nil)
+        let mountedEditor = field.currentEditor()
         viewer.toggleToolbar(nil)
-        check(!bar.isHiddenOrHasHiddenAncestor && rect(viewer.canvas).maxY == rect(root).maxY,
-              "search floats over the image when the toolbar is hidden")
+        check(ViewerViewController.toolbarMode == .never && !bar.isHiddenOrHasHiddenAncestor &&
+              mountedEditor != nil && field.currentEditor() === mountedEditor && window.firstResponder === mountedEditor &&
+              !viewer.filenameHUD.isHiddenOrHasHiddenAncestor && !viewer.albums.isHiddenOrHasHiddenAncestor &&
+              trailingControls.allSatisfy(\.isHiddenOrHasHiddenAncestor) && metadata.allSatisfy { !rect(bar).intersects(rect($0)) },
+              "turning off the shared toolbar preserves the mounted search field, focus and title metadata")
         viewer.toggleToolbar(nil)
+        check(ViewerViewController.toolbarMode == .edges && field.currentEditor() === mountedEditor &&
+              window.firstResponder === mountedEditor && trailingControls.allSatisfy { !$0.isHiddenOrHasHiddenAncestor },
+              "restoring the shared toolbar keeps focus and restores the browsing controls")
         let originalViewport = viewer.canvas.viewState
         if viewer.beginPeek() {
             check(rect(viewer.canvas) == rect(root), "peek fills the entire window")

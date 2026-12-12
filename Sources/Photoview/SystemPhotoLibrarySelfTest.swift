@@ -292,9 +292,22 @@ enum SystemPhotoLibrarySelfTest {
         wait(0.2)
         checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center")
         checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center")
-        ViewerViewController.toolbarMode = .never
-        SettingsWindowController.notify("toolbar")
-        checkBars([false, true, false], "switching to never hides ordinary buttons immediately and preserves the title")
+        let toolbarAction = #selector(ViewerViewController.toggleToolbar(_:))
+        let toolbarMenu = NSMenuItem(title: "", action: toolbarAction, keyEquivalent: "")
+        func menusMatch(_ state: NSControl.StateValue) -> Bool {
+            let photosMatch = photos.validateMenuItem(toolbarMenu) && toolbarMenu.state == state
+            let folderMatch = folder.validateMenuItem(toolbarMenu) && toolbarMenu.state == state
+            return photosMatch && folderMatch
+        }
+        check(menusMatch(.on), "both View menus are checked while the global mode is mouseMove")
+        check(NSApp.sendAction(toolbarAction, to: photos, from: toolbarMenu) && ViewerViewController.toolbarMode == .never && menusMatch(.off),
+              "the Photos View menu disables the global toolbar and unchecks both menus")
+        checkBars([false, true, false], "the Photos command immediately hides ordinary buttons in both open windows and preserves the titles")
+        check(hitTest(photos.albums, in: photos), "the top zone keeps the populated album picker clickable in never mode")
+        check(NSApp.sendAction(toolbarAction, to: folder, from: toolbarMenu) && ViewerViewController.toolbarMode == .edges && menusMatch(.on),
+              "the folder View menu restores edges mode and checks both menus")
+        checkBars([true, true, true], "the folder command restores currently revealed ordinary controls in both windows")
+        _ = NSApp.sendAction(toolbarAction, to: photos, from: toolbarMenu)
         wait(3.5)
         checkVisible([false, false], "mouseMove mode hides both buttons after the idle delay")
         checkBars([false, false, false], "both bars time out after idle motion")

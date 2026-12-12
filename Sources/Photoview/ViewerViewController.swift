@@ -2626,7 +2626,11 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc func toggleToolbar(_ sender: Any?) {
-        Self.showToolbar.toggle()
+        Self.toggleToolbarSetting()
+    }
+
+    static func toggleToolbarSetting() {
+        showToolbar.toggle()
         SettingsWindowController.notify("toolbar")
     }
 

@@ -34,10 +34,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func toggleToolbar(_ sender: Any?) {
-        guard libraryToolsAvailable, !isPeeking else { return }
-        toolbarVisible.toggle()
-        updateLayout()
-        focusCanvas()
+        guard libraryToolsAvailable else { return }
+        ViewerViewController.toggleToolbarSetting()
     }
 
     /// Size the first row against the resting magnifier. Use the same filename allowance
@@ -58,11 +56,11 @@ extension SystemPhotoLibraryViewController {
         let budget = available - metadata
         let nameWidth = filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding
         filenameWidth.constant = filenameHUD.isHidden ? 0 : min(nameWidth, ViewerTitleLayout.filenameBudget, max(0, budget - 32))
-        return toolbarVisible ? budget - (showsFilename ? ViewerTitleLayout.filenameBudget : 0) : available - lights.inset
+        return budget - (showsFilename ? ViewerTitleLayout.filenameBudget : 0)
     }
 
     func updateLayout() {
-        tools.corner.showBrowsingControls(toolbarVisible && ViewerViewController.showToolbar)
+        tools.corner.showBrowsingControls(ViewerViewController.showToolbar)
         updateBrowseBar()
         updateSearchPlacement()
         strip.isHidden = isPeeking || !stripVisible || (slideshow.active && !slideControlsVisible)

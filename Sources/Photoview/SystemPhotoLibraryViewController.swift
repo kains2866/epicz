@@ -151,7 +151,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var pendingSearchViewport: SearchViewport?
 
     private var albumID: String?
-    var toolbarVisible = true
     private(set) var stripVisible = true { didSet { updateBrowseBar() } }
     let overlayArea = NSLayoutGuide()
     lazy var overlaysBelowToolbar = overlayArea.topAnchor.constraint(greaterThanOrEqualTo: titleBar.bottomAnchor)
@@ -1055,8 +1054,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return onClose != nil && !protectsEditDraft
         case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
         case #selector(toggleToolbar(_:)):
-            menuItem.state = toolbarVisible ? .on : .off
-            return available && !isPeeking
+            menuItem.state = ViewerViewController.showToolbar ? .on : .off
+            return available
         case #selector(toggleLibraryPagingZoom(_:)):
             menuItem.state = preferences.bool(forKey: Self.pagingZoomKey) ? .on : .off
             return available
@@ -2389,11 +2388,11 @@ extension SystemPhotoLibraryViewController {
 
     private var showsSearchChrome: Bool { canTrackBrowseControls && searchIsMounted }
     private var allowsPhotoActions: Bool {
-        toolbarVisible && ViewerViewController.showToolbar && displayedAsset?.isVideo == false &&
+        ViewerViewController.showToolbar && displayedAsset?.isVideo == false &&
             comparison == nil && reviewView == nil && liveStatus == nil && liveView == nil
     }
     private var allowsLiveBadge: Bool {
-        toolbarVisible && liveStatus == nil && liveView == nil && comparison == nil && reviewView == nil && livePhotoAvailable
+        liveStatus == nil && liveView == nil && comparison == nil && reviewView == nil && livePhotoAvailable
     }
     private var allowsVideoTransport: Bool {
         canTrackBrowseControls && mediaScopeReady && displayedAsset?.isVideo == true && video.isSupported
@@ -2402,8 +2401,8 @@ extension SystemPhotoLibraryViewController {
     private func browseHoverTargets(_ zone: ViewerControlVisibility.Zone) -> [NSView] {
         switch zone {
         case .top:
-            var targets: [NSView] = toolbarVisible ? [albums, positionHUD, filenameHUD].filter { !$0.isHidden } : []
-            if toolbarVisible && ViewerViewController.showToolbar || showsSearchChrome { targets.append(tools) }
+            var targets: [NSView] = [albums, positionHUD, filenameHUD].filter { !$0.isHidden }
+            if ViewerViewController.showToolbar || showsSearchChrome { targets.append(tools) }
             if allowsLiveBadge { targets.append(liveButton) }
             return targets
         case .bottom:
@@ -2427,9 +2426,9 @@ extension SystemPhotoLibraryViewController {
         let top = controlVisibility.shownZones.contains(.top)
         let bottom = controlVisibility.shownZones.contains(.bottom)
         let empty = selected == nil
-        let showTitle = canTrackBrowseControls && (toolbarVisible || showsSearchChrome || empty)
-        let metadata = showTitle && (empty || (toolbarVisible && (top || !nameSortProgress.isHidden)))
-        let showTools = showTitle && ((top && toolbarVisible && ViewerViewController.showToolbar) || showsSearchChrome)
+        let showTitle = canTrackBrowseControls
+        let metadata = showTitle && (empty || top || !nameSortProgress.isHidden)
+        let showTools = showTitle && ((top && ViewerViewController.showToolbar) || showsSearchChrome)
         let photoActions = allowsPhotoActions && (slideshow.active ? slideControlsVisible : canTrackBrowseControls && bottom)
         let transport = allowsVideoTransport && bottom
         let canPage = canUsePagingControls

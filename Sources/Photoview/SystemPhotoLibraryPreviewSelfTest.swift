@@ -22,6 +22,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
     static func run() -> Int32 {
         var checks = 0
         var failures: Int32 = 0
+        let defaults = UserDefaults.standard
+        let savedToolbar = ["toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedToolbar { defaults.set(value, forKey: key) } }
+        ViewerViewController.toolbarMode = .edges
         func check(_ ok: Bool, _ message: String) {
             checks += 1
             if !ok {
@@ -84,6 +88,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
         check(
             canvas.isPeeking && window.frame != frame && strip.isHidden && albums.isHiddenOrHasHiddenAncestor,
             "Space fits the window and hides browser controls")
+        let toolbarAction = #selector(ViewerViewController.toggleToolbar(_:))
+        check(send(toolbarAction) && ViewerViewController.toolbarMode == .never && canvas.isPeeking && albums.isHiddenOrHasHiddenAncestor,
+              "the View menu changes the shared setting while preview keeps its controls hidden")
+        _ = send(toolbarAction)
         check(
             abs(canvas.bounds.width / canvas.bounds.height - 1.5) < 0.01, "landscape peek canvas matches the photo aspect ratio"
         )
@@ -98,10 +106,11 @@ enum SystemPhotoLibraryPreviewSelfTest {
         check(
             !canvas.isPeeking && window.frame == frame && window.minSize == minimum && !strip.isHidden
                 && source.mainRequest?.asset == "0", "leaving peek restores the window, controls and original asset")
-        check(
-            send(#selector(ViewerViewController.toggleToolbar(_:))) && albums.isHiddenOrHasHiddenAncestor,
-            "View menu hides the toolbar")
-        _ = send(#selector(ViewerViewController.toggleToolbar(_:)))
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
+        check(send(toolbarAction) && ViewerViewController.toolbarMode == .never &&
+              viewer.tools.sort.isHiddenOrHasHiddenAncestor && !albums.isHiddenOrHasHiddenAncestor,
+              "the View menu hides the shared toolbar buttons while the album picker stays visible")
+        _ = send(toolbarAction)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             for size in [NSSize(width: 640, height: 420), NSSize(width: 1000, height: 700)] {
@@ -241,8 +250,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
         viewer.toggleFilmstrip(nil)
         viewer.toggleSlideshow(nil)
         host.windowDidFailToEnterFullScreen(window)
-        check(!viewer.slideshow.active && viewer.titleBar.isHidden && strip.isHidden,
-              "failed full-screen entry restores the user's hidden toolbar and filmstrip")
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
+        check(!viewer.slideshow.active && ViewerViewController.toolbarMode == .never && strip.isHidden &&
+              viewer.tools.sort.isHiddenOrHasHiddenAncestor && !albums.isHiddenOrHasHiddenAncestor,
+              "failed full-screen entry preserves the shared toolbar setting and the hidden filmstrip")
         viewer.stopSlideshow()
         viewer.toggleToolbar(nil)
         viewer.toggleFilmstrip(nil)
