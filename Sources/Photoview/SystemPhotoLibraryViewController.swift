@@ -188,6 +188,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         switch note.userInfo?["what"] as? String {
         case "fileName": refreshFilename()
         case "toolbar": updateLayout()
+        case "thumbs":
+            let offset = strip.contentView.bounds.minX
+            strip.cancelCentering()
+            thumbnails.reloadThumbnails()
+            if !strip.isHidden { stripHeight.constant = FilmstripView.stripHeight }
+            strip.applyThumbSize()
+            view.layoutSubtreeIfNeeded()
+            strip.restoreViewport(offset, for: index)
         default: break
         }
     }

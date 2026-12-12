@@ -150,7 +150,7 @@ final class FilmstripView: NSScrollView {
         lastScrollTime = CFAbsoluteTimeGetCurrent()
     }
 
-    fileprivate func cancelCentering() {
+    func cancelCentering() {
         centering?.stop()
         centering = nil
     }

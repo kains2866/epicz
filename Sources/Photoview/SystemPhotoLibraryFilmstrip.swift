@@ -35,14 +35,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             viewportBeforeValidation = nil
         }
         strip.collectionView.invalidatePendingDrag(keepingPlainClickAt: index)
-        let previous = pending
-        pending.removeAll()
-        for thumbnail in previous.values {
-            if let request = thumbnail.request { source.cancel(request) }
-        }
-        for case let item as FilmstripItem in strip.collectionView.visibleItems() {
-            item.setThumbnail(nil)
-        }
+        discardThumbnails()
         self.assets = assets
         strip.collectionView.selectionIndexPaths = []
         strip.collectionView.reloadData()
@@ -52,6 +45,27 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             return true
         }
         return false
+    }
+
+    @MainActor
+    func reloadThumbnails() {
+        let collection = strip.collectionView
+        let selection = collection.selectionIndexPaths
+        discardThumbnails()
+        collection.reloadData()
+        collection.selectionIndexPaths = selection
+    }
+
+    @MainActor
+    private func discardThumbnails() {
+        let previous = pending
+        pending.removeAll()
+        for thumbnail in previous.values {
+            if let request = thumbnail.request { source.cancel(request) }
+        }
+        for case let item as FilmstripItem in strip.collectionView.visibleItems() {
+            item.setThumbnail(nil)
+        }
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
