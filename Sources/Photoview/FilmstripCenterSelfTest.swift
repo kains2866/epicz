@@ -309,8 +309,15 @@ enum FilmstripCenterSelfTest {
             check(strip.debugScrollX > 0 && inkRows(in: bar, at: drag.x) == expanded && inkRows(in: bar, at: start.x).isEmpty
                 && strip.subviews.allSatisfy { !($0 is NSScroller) }, "\(label) drags one expanded knob outside the lane")
             bar.mouseUp(with: event(.leftMouseUp, drag))
-            spin(0.16)
-            check(inkRows(in: bar, at: drag.x) == idle, "\(label) contracts after release outside")
+            // AppKit can deliver the last animation update after its nominal duration.
+            let releaseDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+            var released = inkRows(in: bar, at: drag.x)
+            while released != idle, ProcessInfo.processInfo.systemUptime < releaseDeadline {
+                spin(0.01)
+                released = inkRows(in: bar, at: drag.x)
+            }
+            check(released == idle,
+                  "\(label) contracts after release outside (expected \(Array(idle)), got \(Array(released)))")
             if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -60, wheel3: 0),
                let wheel = NSEvent(cgEvent: cg) {
                 let before = strip.debugScrollX
