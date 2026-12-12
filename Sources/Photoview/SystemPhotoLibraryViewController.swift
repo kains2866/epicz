@@ -137,9 +137,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self?.flashMessage(L10n.t("photoSearch.error", "无法搜索照片"))
             }
         )
-        controller.onExit = { [weak self] in self?.restoreSearchScope(keepingCurrentPhoto: true) }
-        controller.onEscapeFromField = { [weak self] in self?.focusCanvas() }
-        controller.onUnmount = { [weak self] in self?.updateSearchLayout() }
+        controller.onUnmount = { [weak self] in
+            guard let self else { return }
+            self.updateSearchLayout()
+            if !self.stopped { self.focusCanvas() }
+        }
         return controller
     }()
     private struct SearchRestore {
@@ -152,7 +154,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let member: LibraryResourcePair.Member?
     }
     private var searchRemembered: SearchRestore?
-    private var pendingSearchExit: Bool?
+    private var searchRestorePending = false
     private var searchScopeGeneration: UInt = 0
     private struct SearchViewport {
         let item: LibraryImageItem
@@ -611,7 +613,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onPeekEnd = { [weak self] in self?.endPeek() }
         canvas.onSlideshow = { [weak self] in self?.toggleSlideshow(nil) }
         canvas.onEscape = { [weak self] in
-            guard let self else { return }
+            guard let self, let window = self.view.window, self.hasAccess() else { return }
             if self.video.status != nil { self.stopVideo(); return }
             if self.liveStatus != nil { self.stopLivePhoto(); return }
             if self.reviewView != nil { self.closeReview(); return }
@@ -624,6 +626,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if self.selection.members.count > 1 { self.select(self.index) }
             else if self.showsInfo { self.toggleInfoPanel(nil) }
             else if self.preview.member != nil { self.showSavedPhoto(nil) }
+            else if case .downloading = self.status { self.statusAction(nil) }
+            else { ViewerViewController.finishBrowsingEscape(in: window, imageView: self.canvas) }
         }
         video.onPlayerKey = { [weak self] event in
             guard let self, KeyCombo(event: event)?.isMenuCombo == false else { return false }
@@ -1284,7 +1288,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let original = preservingSearch ? nil : searchRemembered
         if !preservingSearch {
             searchRemembered = nil
-            pendingSearchExit = nil
+            searchRestorePending = false
         }
         let previous = original.flatMap { saved in saved.selected.map { ($0, saved.index, saved.paused) } }
             ?? selected.map { ($0, index, preview.member == nil ? status.awaitingAction : pausedRenditions[nil]) } ?? restoreSelection
@@ -1388,9 +1392,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             if searchSnapshot != nil { self.rememberSearchScope(visible) }
             self.searchRemembered?.assets = visible
-            if let keepingCurrentPhoto = self.pendingSearchExit {
-                self.pendingSearchExit = nil
-                self.restoreSearchScope(keepingCurrentPhoto: keepingCurrentPhoto, beforeIntegration: true)
+            if self.searchRestorePending {
+                self.searchRestorePending = false
+                self.restoreSearchScope(beforeIntegration: true)
             }
             self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
             if pendingScopeReload {
@@ -1802,37 +1806,39 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if resumeStill { requestImage(network: false, localOnly: true) }
     }
 
-    private func restoreSearchScope(keepingCurrentPhoto: Bool = false, beforeIntegration: Bool = false) {
-        guard !stopped, source.permission == .allowed, let remembered = searchRemembered else { return }
+    private func restoreSearchScope(beforeIntegration: Bool = false) {
+        guard let remembered = searchRemembered, hasAccess() else { return }
         if scopeLoadPending {
-            pendingSearchExit = keepingCurrentPhoto
+            searchRestorePending = true
             return
         }
         searchRemembered = nil
         closeReview()
         let base = remembered.assets
-        let currentIndex = keepingCurrentPhoto ? selected.flatMap { base.index(of: $0.id) } : nil
-        if currentIndex == nil { selection = remembered.selection }
+        selection = remembered.selection
         selection.reconcile(in: base)
         assets = base
         filmstripMenuTarget = nil
         if !beforeIntegration { thumbnails.replace(with: base) }
-        let target = currentIndex ?? remembered.selected.flatMap { base.index(of: $0.id) }
-            ?? min(remembered.index, base.count - 1)
-        if beforeIntegration, target >= 0 {
-            restoreSelection = (base.item(at: target), target, currentIndex == nil ? remembered.paused : status.awaitingAction)
+        let target = remembered.selected.flatMap { base.index(of: $0.id) }
+            ?? selection.nearest(to: remembered.index) ?? min(remembered.index, base.count - 1)
+        guard target >= 0 else { return }
+        let item = base.item(at: target)
+        if beforeIntegration {
+            restoreSelection = (item, target, item.id == remembered.selected?.id ? remembered.paused : nil)
         }
         // Reuse the current rendition when possible. Otherwise apply the saved view
         // state when the original asset's first frame returns.
-        if currentIndex == nil, let item = remembered.selected, target >= 0, base.item(at: target) == item {
+        if item == remembered.selected {
             if selected == item, preview.member == remembered.member, canvas.pixelSize != .zero {
+                pendingSearchViewport = nil
                 canvas.applyViewState(remembered.viewState)
             } else {
                 pendingSearchViewport = SearchViewport(item: item, state: remembered.viewState, member: remembered.member, paused: remembered.paused)
                 restoreSelection = (item, target, remembered.paused)
             }
         }
-        if target >= 0, !beforeIntegration {
+        if !beforeIntegration {
             if selection.members.isEmpty { _ = selection.pick(target, modifiers: [], displayed: target, in: base) }
             display(target, in: base, localOnly: true)
         }
@@ -1963,7 +1969,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard !isPeeking else { return }
         stripVisible.toggle()
         updateLayout()
-        if !strip.isHidden { strip.scrollTo(index: index) }
     }
 
     override func viewWillLayout() {

@@ -362,13 +362,8 @@ final class ViewerViewController: NSViewController {
                 self.updateRatingLabel()
             } else if !self.exifPanel.isHidden {
                 self.exifPanel.isHidden = true   // 右上角的照片信息面板开着时，Esc 先关它
-            } else if Self.escCloses {
-                // 像快速查看一样用：放大时先回到适应窗口，已经适应窗口再按就关掉回访达
-                if self.imageView.isFit { window.performClose(nil) } else { self.imageView.fit(animate: true) }
-            } else if window.styleMask.contains(.fullScreen) {
-                window.toggleFullScreen(window)
             } else {
-                self.imageView.fit(animate: true)
+                Self.finishBrowsingEscape(in: window, imageView: self.imageView)
             }
         }
         imageView.menu = buildContextMenu()
@@ -2073,6 +2068,16 @@ final class ViewerViewController: NSViewController {
     static var escCloses: Bool {
         get { UserDefaults.standard.bool(forKey: "escCloses") }
         set { UserDefaults.standard.set(newValue, forKey: "escCloses") }
+    }
+
+    static func finishBrowsingEscape(in window: NSWindow, imageView: ZoomableImageView) {
+        if escCloses {
+            if imageView.isFit { window.performClose(nil) } else { imageView.fit(animate: true) }
+        } else if window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(window)
+        } else {
+            imageView.fit(animate: true)
+        }
     }
 
     @objc func toggleEscCloses(_ sender: Any?) {

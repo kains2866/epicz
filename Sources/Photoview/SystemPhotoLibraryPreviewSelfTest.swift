@@ -280,10 +280,15 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 viewer.stopSlideshow()
                 check(window.styleMask.contains(.fullScreen) && !viewer.titleBar.isHidden && !strip.isHidden,
                       "stopping playback restores browsing inside an existing full-screen space")
-                window.toggleFullScreen(nil)
+                let savedEscCloses = ViewerViewController.escCloses
+                ViewerViewController.escCloses = false
+                canvas.zoom(toFitMultiple: 2)
+                canvas.onEscape?()
+                ViewerViewController.escCloses = savedEscCloses
                 wait { exited }
             }
-            check(exited && window.frame == normalFrame, "native fullscreen exit restores the exact frame")
+            check(exited && window.frame == normalFrame,
+                  "Escape leaves native fullscreen and restores the exact frame with Esc to close off")
             entered = false
             exited = false
             _ = send(#selector(viewer.toggleSlideshow(_:)))

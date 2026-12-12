@@ -533,7 +533,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(strip.collectionView.numberOfItems(inSection: 0) == 8, "search fixture loads the scope")
         check(source.requests.allSatisfy { $0.size.width != 1024 && !$0.network },
               "opening the library triggers no search-sized or network scans")
-        viewer.goLast(nil)
+        viewer.select(1)
+        viewer.select(7, modifiers: .command)
         finishRenditions()
         root.layoutSubtreeIfNeeded()
         check(!viewer.canvas.bounds.isEmpty, "the original photo has a laid-out viewport before setting zoom")
@@ -542,6 +543,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         let canvasFrameBefore = viewer.canvas.frame
         let displayedBefore = viewer.displayedAsset?.id
         let selectedBefore = viewer.orderedSelectionIDs
+        check(displayedBefore == "7" && selectedBefore == ["1", "7"], "the original album starts with a multiselection")
 
         let searchAction = #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:))
         let searchMenu = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items)
@@ -556,6 +558,23 @@ enum SystemPhotoLibrarySearchSelfTest {
         } else { check(false, "library search has a dedicated menu command") }
         check(viewer.searchIsMounted, "the viewer mounts the library search bar")
         root.layoutSubtreeIfNeeded()
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { source.requests.contains { $0.size.width == 1024 } }
+        let pendingReads = source.requests.filter { $0.size.width == 1024 }
+        window.makeFirstResponder(viewer.canvas)
+        canvasEscape(viewer)
+        check(viewer.searchIsMounted && viewer.searchController.status == .stopped(matches: 0)
+              && viewer.debugVisibleIDs.count == 8 && viewer.orderedSelectionIDs == selectedBefore,
+              "Escape stops an in-flight search before its first match without replacing the album")
+        await eventually { pendingReads.allSatisfy { source.cancelled.contains($0.token) } }
+        check(!pendingReads.isEmpty && pendingReads.allSatisfy { source.cancelled.contains($0.token) },
+              "Escape cancels pending local analysis requests")
+        finishRenditions()
+        check(viewer.searchController.status == .stopped(matches: 0), "a stopped search ignores late renditions")
+        canvasEscape(viewer)
+        check(viewer.searchIsMounted && viewer.searchController.status == .idle,
+              "the next canvas Escape clears stopped search and leaves the bar mounted")
+
         // Two assets share one filename; both must surface as distinct IDs.
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         let deadline = Date().addingTimeInterval(40)
@@ -653,12 +672,29 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         viewer.select(1)
         viewer.showLibraryPhotoSearch(nil)
-        if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),
+        if let bar = searchBar, let field = find(NSSearchField.self, in: bar),
            let editor = field.currentEditor() as? NSTextView {
-            let handled = bar.control(field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
-            check(handled && window.firstResponder === viewer.canvas && viewer.debugVisibleIDs == ["3", "5"],
-                  "Escape moves focus to the canvas without changing the search results")
+            let escape = #selector(NSResponder.cancelOperation(_:))
+            editor.setMarkedText("未", selectedRange: NSRange(location: 1, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            check(editor.hasMarkedText() && bar.control(field, textView: editor, doCommandBy: escape)
+                  && window.firstResponder === editor && viewer.debugVisibleIDs == ["3", "5"],
+                  "Escape belongs to the input method while the search field has marked text")
+            editor.unmarkText()
+            let handled = bar.control(field, textView: editor, doCommandBy: escape)
+            check(handled && window.firstResponder === editor && editor.string.isEmpty
+                  && viewer.searchIsMounted && viewer.searchController.status == .idle
+                  && viewer.displayedAsset?.id == displayedBefore && viewer.orderedSelectionIDs == selectedBefore,
+                  "Escape clears finished results and restores the original photo and selection with the field focused")
+            check(bar.control(field, textView: editor, doCommandBy: escape)
+                  && window.firstResponder === viewer.canvas && !viewer.searchIsMounted,
+                  "Escape closes idle search and returns focus to the canvas")
         } else { check(false, "could not focus the search field") }
+
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.searchController.status == .finished(matches: 2) }
+        viewer.select(1)
 
         func actionButton(_ id: String, in view: NSView) -> NSButton? {
             if view.identifier?.rawValue == id { return view as? NSButton }
@@ -677,8 +713,10 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         window.appearance = originalAppearance
         exit?.performClick(nil)
-        check(exit != nil && !viewer.searchIsMounted && viewer.debugVisibleIDs.count == 8 && viewer.displayedAsset?.id == "5",
-              "Exit Search restores the album around the currently viewed photo")
+        check(exit != nil && !viewer.searchIsMounted && window.firstResponder === viewer.canvas
+              && viewer.debugVisibleIDs.count == 8 && viewer.displayedAsset?.id == displayedBefore
+              && viewer.orderedSelectionIDs == selectedBefore,
+              "Exit Search restores the original photo and selection and returns focus to the canvas")
         viewer.showLibraryPhotoSearch(nil)
         check(find(NSSearchField.self, in: root)?.stringValue.isEmpty == true, "a new search starts with an empty field")
         if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),
@@ -699,6 +737,13 @@ enum SystemPhotoLibrarySearchSelfTest {
                   "deleting the last character clears the search filter")
         } else { check(false, "could not exercise a query submitted while validating the scope") }
 
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        canvasEscape(viewer)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 8))
+        check(viewer.searchIsMounted && viewer.searchController.status == .idle && viewer.debugVisibleIDs.count == 8,
+              "Escape clears a deferred submission before scope validation finishes")
+        viewer.showLibraryPhotoSearch(nil)
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         await eventually { viewer.searchController.status == .finished(matches: 2) }
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
@@ -713,33 +758,47 @@ enum SystemPhotoLibrarySearchSelfTest {
         await eventually { viewer.debugVisibleIDs == ["3", "5"] }
         let reanalysis = source.requests.dropFirst(analysisStart).filter { $0.size.width == 1024 }
         check(reanalysis.map(\.asset) == ["0"], "a refreshed batch analyzes only the changed version")
-        let stop = actionButton("photoSearch.stop", in: root)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         viewer.searchController.submit(query: "different query", mode: .content)
-        stop?.performClick(nil)
-        check(stop != nil && viewer.searchController.status == .stopped(matches: 2) && viewer.debugVisibleIDs == ["3", "5"],
-              "Stop Search during revalidation leaves the matches already found")
+        canvasEscape(viewer)
+        check(viewer.searchController.status == .stopped(matches: 2) && viewer.debugVisibleIDs == ["3", "5"],
+              "Escape during an in-flight scope refresh stops search and keeps the matches already found")
         check(find(NSSearchField.self, in: root)?.stringValue == "IMG_0003"
               && find(NSSegmentedControl.self, in: root)?.selectedSegment == 2,
-              "Stop restores the query and mode that produced the partial results")
+              "stopping restores the query and mode that produced the partial results")
         finishRenditions()
         source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 5, editedID: "0"))
         check(viewer.searchController.status == .stopped(matches: 1) && viewer.debugVisibleIDs == ["3"],
               "refreshing a stopped search removes inaccessible matches without starting another scan")
 
         viewer.searchController.reset()
-        viewer.goFirst(nil)
+        viewer.select(1)
+        viewer.select(4, modifiers: .command)
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
-        await eventually { viewer.searchController.status == .finished(matches: 1) }
+        await eventually {
+            finishRenditions()
+            return viewer.searchController.status == .finished(matches: 1)
+        }
+        check(viewer.debugVisibleIDs == ["3"], "the refresh fixture starts from the search result")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         actionButton("photoSearch.exit", in: root)?.performClick(nil)
-        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 3, editedID: "0"))
-        check(!viewer.searchIsMounted && viewer.debugVisibleIDs == ["0", "1", "2"] && viewer.displayedAsset?.id == "0",
-              "exiting during refresh restores the original photo when the current result disappeared")
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 4, editedID: "0"))
+        check(!viewer.searchIsMounted && viewer.debugVisibleIDs == ["0", "1", "2", "3"]
+              && viewer.displayedAsset?.id == "1" && viewer.orderedSelectionIDs == ["1"],
+              "exiting during refresh restores the surviving original selection instead of the still-accessible result")
         viewer.showLibraryPhotoSearch(nil)
-        source.permission = .denied
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually {
+            finishRenditions()
+            return viewer.searchController.status == .finished(matches: 1)
+        }
+        check(viewer.debugVisibleIDs == ["3"], "permission loss fixture starts with a projected result")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        check(!viewer.searchIsMounted && viewer.debugVisibleIDs.isEmpty, "revoked access clears the active search")
+        actionButton("photoSearch.exit", in: root)?.performClick(nil)
+        source.permission = .denied
+        source.loads.last?.finish([], SearchFakeAssets(count: 4))
+        check(!viewer.searchIsMounted && viewer.debugVisibleIDs.isEmpty && viewer.orderedSelectionIDs.isEmpty,
+              "permission loss before a deferred restore clears the scope and selection")
     }
 
     private static func testPickFilteredSearch(_ check: (Bool, String) -> Void) async {

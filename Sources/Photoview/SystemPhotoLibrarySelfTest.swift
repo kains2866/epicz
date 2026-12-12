@@ -568,6 +568,11 @@ enum SystemPhotoLibrarySelfTest {
                 filenameRequests.append((item.id, completion))
             }
         }
+        final class EscapeTestWindow: NSWindow {
+            var closeRequests = 0
+
+            override func performClose(_ sender: Any?) { closeRequests += 1 }
+        }
         let source = FilenameLibrary()
         let suite = UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
@@ -576,8 +581,8 @@ enum SystemPhotoLibrarySelfTest {
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
               "Photos viewer receives the active window's RAW/JPEG command")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
-                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let window = EscapeTestWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+                                      styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
@@ -626,6 +631,15 @@ enum SystemPhotoLibrarySelfTest {
         check(filename?.stringValue == name && filename?.toolTip == name && filename?.lineBreakMode == .byTruncatingMiddle,
               "the current filename has a full tooltip and truncates in the middle")
         checkTitleChrome(viewer, window: window, check: check)
+        strip.restoreViewport(strip.debugMaxScrollX, for: 0)
+        let offset = strip.contentView.bounds.minX
+        check(offset > 1 && viewer.displayedAsset?.id == "0", "the filmstrip fixture is scrolled away from its selection")
+        viewer.toggleFilmstrip(nil)
+        check(strip.isHidden, "toggle hides the filmstrip")
+        viewer.toggleFilmstrip(nil)
+        check(!strip.isHidden && abs(strip.contentView.bounds.minX - offset) < 1,
+              "showing the filmstrip preserves its viewport without centering the selection")
+        strip.scrollTo(index: 0)
         source.supportsNativeRatings = true
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
@@ -901,6 +915,16 @@ enum SystemPhotoLibrarySelfTest {
         source.mainRequest?.progress(0.5)
         check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 50)),
               "the previous rendition cannot finish the replacement download")
+        let downloading = source.mainRequest
+        let savedEscCloses = ViewerViewController.escCloses
+        ViewerViewController.escCloses = true
+        canvas.onEscape?()
+        ViewerViewController.escCloses = savedEscCloses
+        check(downloading.map { source.cancelled.contains($0.token) } == true && window.closeRequests == 0,
+              "Escape cancels a saved-rendition download before requesting window close")
+        if button(in: root, matching: { $0.title == L10n.t("photoLibrary.download", "下载以查看") }) != nil {
+            press("photoLibrary.download", "下载以查看")
+        }
 
         source.changed?()
         source.loads.last?.finish(albums, FakeAssets(count: 25, size: CGSize(width: 1600, height: 2400),
@@ -1005,6 +1029,31 @@ enum SystemPhotoLibrarySelfTest {
         viewer.zoomFit(nil)
         check(canvas.viewState.fit, "fit menu restores fit")
         check(source.mainRequest?.token == fitRequest?.token, "all zoom levels reuse the full rendition")
+        if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
+                                         charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+            let savedEscCloses = ViewerViewController.escCloses
+            defer { ViewerViewController.escCloses = savedEscCloses }
+            func pressEscape() {
+                window.makeFirstResponder(canvas)
+                window.sendEvent(escape)
+            }
+            ViewerViewController.escCloses = false
+            viewer.zoomActual(nil)
+            viewer.toggleInfoPanel(nil)
+            pressEscape()
+            check(viewer.tools.info.state == .off && !canvas.isFit && window.closeRequests == 0,
+                  "Escape hides Info before changing the viewport")
+            pressEscape()
+            pressEscape()
+            check(canvas.isFit && window.closeRequests == 0, "windowed Escape fits the photo with Esc to close off")
+            ViewerViewController.escCloses = true
+            viewer.zoomActual(nil)
+            pressEscape()
+            check(canvas.isFit && window.closeRequests == 0, "Escape fits before closing the window")
+            pressEscape()
+            check(window.closeRequests == 1, "Escape requests the native close of the gallery window when already fitted")
+        } else { check(false, "could not create an Escape key event") }
         viewer.navigateForward(nil)
         viewer.navigateBackward(nil)
         check(source.mainRequest?.asset == "0", "menu navigation returns to first asset")
@@ -1021,10 +1070,6 @@ enum SystemPhotoLibrarySelfTest {
         viewer.goLast(nil)
         canvas.onMouseWheelNavigate?(1)
         check(source.mainRequest?.asset == (ViewerViewController.wrapAround ? "0" : "4"), "wheel honors wrap preference")
-        viewer.toggleFilmstrip(nil)
-        check(strip.isHidden, "toggle hides strip")
-        viewer.toggleFilmstrip(nil)
-        check(!strip.isHidden, "toggle shows strip")
         viewer.goLast(nil)
         source.mainRequest?.finish(.image(pixel, final: false))
         let previousPhoto = source.mainRequest

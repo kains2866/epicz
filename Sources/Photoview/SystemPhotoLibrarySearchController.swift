@@ -24,8 +24,6 @@ final class LibrarySearchController {
     private let onClear: () -> Void
     private let onNoResults: () -> Void
     private let onError: (SearchError) -> Void
-    var onExit: (() -> Void)?
-    var onEscapeFromField: (() -> Void)?
     var onUnmount: (() -> Void)?
 
     private weak var corner: ViewerCornerBar?
@@ -69,7 +67,7 @@ final class LibrarySearchController {
         bar.onCancel = { [weak self] in self?.cancel() }
         bar.onNextBatch = { [weak self] in self?.searchNextBatch() }
         bar.configureForLibrary(
-            onExit: { [weak self] in self?.exitSearch() },
+            onExit: { [weak self] in self?.close() },
             onEscape: { [weak self] in self?.escapeFromSearch() }
         )
     }
@@ -158,7 +156,7 @@ final class LibrarySearchController {
         let previousMatches = Dictionary(uniqueKeysWithValues: matchedItems.map { ($0.id, $0) })
         matchedItems = items.filter { previousMatches[$0.id] == $0 }
         matches = Set(matchedItems.map(\.id))
-        let visible = published != nil || wasStopped || !matchedItems.isEmpty ? matchedItems : nil
+        let visible = published != nil || !matchedItems.isEmpty ? matchedItems : nil
         published = visible?.count
         scopeTotal = assets.count
         if deferredQuery == nil && !items.isEmpty && (wasRunning || (batchChanged && !wasStopped)) {
@@ -244,7 +242,7 @@ final class LibrarySearchController {
         let counts = progress
         endProgress()
         if scopeRefreshPending { bar.updateStatus(.stopped(matches: published ?? 0)) }
-        else { publish(includeEmpty: true, counts: counts) { .stopped(matches: $0) } }
+        else { publish(counts: counts) { .stopped(matches: $0) } }
     }
 
     func reset() {
@@ -257,16 +255,10 @@ final class LibrarySearchController {
         if shouldRestore { onClear() }
     }
 
-    private func exitSearch() {
-        let shouldRestore = discardSearch()
-        unmount()
-        if shouldRestore { onExit?() }
-        onEscapeFromField?()
-    }
-
     private func escapeFromSearch() {
-        if currentQuery == nil && !bar.hasEnteredQuery { close() }
-        onEscapeFromField?()
+        if progress != nil { cancel() }
+        else if deferredQuery != nil || bar.hasEnteredQuery || status != .idle { reset() }
+        else { close() }
     }
 
     func stop() {
