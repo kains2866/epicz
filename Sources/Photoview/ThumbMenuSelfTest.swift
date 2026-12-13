@@ -351,9 +351,10 @@ extension ViewerViewController {
 
         backdrop.close()
         do {
-            let fixture = root.appendingPathComponent("export-selection", isDirectory: true).standardizedFileURL
+            let directory = root.appendingPathComponent("export-selection", isDirectory: true)
             let files = FileManager.default
-            try files.createDirectory(at: fixture, withIntermediateDirectories: false)
+            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+            let fixture = directory.standardizedFileURL
             let input = root.appendingPathComponent("photos/a1.jpg")
             let photos = try (0..<1_000).map { index in
                 let photo = fixture.appendingPathComponent(String(format: "%04d.jpg", index))
