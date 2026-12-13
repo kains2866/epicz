@@ -1,6 +1,7 @@
 #!/bin/bash
 # 构建 App Store 之外分发的 epicz：通用二进制 + Developer ID 签名 + 公证 + DMG
 # 不开沙盒：沙盒下双击单张图拿不到同文件夹其他图片的读取权限，核心的连续翻页会失效
+# 签名前的构建、组包和检查见 scripts/release_preflight.sh，可单独运行
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,21 +16,10 @@ KEY_PATH="${KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8}"
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)
 APP_NAME=$(/usr/libexec/PlistBuddy -c "Print CFBundleName" Resources/Info.plist)
 OUT="build/devid"
-APP="$OUT/$APP_NAME.app"
 DMG="$OUT/$APP_NAME-$VERSION.dmg"
 
-release_args=(-c release --arch arm64 --arch x86_64)
-swift build "${release_args[@]}"
-bin_dir=$(swift build "${release_args[@]}" --show-bin-path)
-
-xcrun lipo "$bin_dir/Flipic" -verify_arch arm64
-xcrun lipo "$bin_dir/Flipic" -verify_arch x86_64
-test -s Resources/Flipic.icns
-rm -rf "$OUT"
-bash scripts/assemble_app_bundle.sh "$bin_dir/Flipic" "$APP"
-strip -x "$APP/Contents/MacOS/Flipic"
-bash scripts/test_app_identity.sh "$APP"
-bash scripts/test_content_labels.sh "$APP"
+# 预检通过后 App 已带 ad-hoc 签名，下面换成 Developer ID 签名
+APP=$(bash scripts/release_preflight.sh "$OUT")
 
 codesign --force --options runtime --entitlements Flipic-standalone.entitlements --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"

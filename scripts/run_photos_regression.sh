@@ -11,6 +11,7 @@ suites=(
     library-picks-core
     library-batch-core
     photokit-protocol-core
+    export-preset-core
     system-photo-library-test
     system-photo-library-viewer-test
     system-photo-library-preview-test
@@ -56,6 +57,13 @@ is_suite() {
     return 1
 }
 
+# SwiftPM 套件和打包检查不启动隔离应用
+uses_isolated_app() {
+    ! printf '%s\n' "${requested[@]}" | grep -Fxv \
+        -e packaging -e lut-core -e photo-search-index -e library-picks-core -e library-batch-core \
+        -e photokit-protocol-core -e export-preset-core >/dev/null
+}
+
 requested=()
 while (( $# > 0 )); do
     case "$1" in
@@ -95,7 +103,8 @@ cd "$repo"
 run_root=$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)epicz-photos-regression.XXXXXX")
 run_root=$(cd "$run_root" && pwd -P)
 printf 'Logs and fixtures: %s\n' "$run_root"
-if printf '%s\n' "${requested[@]}" | grep -Fxv -e lut-core -e photo-search-index -e library-picks-core -e library-batch-core -e photokit-protocol-core >/dev/null; then
+# 只有隔离 Debug 应用里的自测需要构建可执行文件，SwiftPM 和打包检查各自构建
+if uses_isolated_app; then
     if ! { swift build -c debug && bin_dir=$(swift build -c debug --show-bin-path); } > "$run_root/build.log" 2>&1; then
         printf 'FAIL build. Log: %s/build.log\n' "$run_root" >&2
         tail -n 40 "$run_root/build.log" >&2
@@ -104,17 +113,13 @@ if printf '%s\n' "${requested[@]}" | grep -Fxv -e lut-core -e photo-search-index
     binary="$bin_dir/Flipic"
 fi
 
-# The packaging checks inspect the shipping identifier on disk.
 package_checks() {
-    local package_app="$1/epicz.app"
-    bash scripts/assemble_app_bundle.sh "$binary" "$package_app" &&
-        codesign --force --options runtime --entitlements Flipic-standalone.entitlements --sign - "$package_app" &&
-        cmp Resources/Flipic.icns "$package_app/Contents/Resources/Flipic.icns" &&
-        bash -n build.sh &&
-        bash -n scripts/build_devid.sh &&
-        bash scripts/test_app_identity.sh "$package_app" &&
-        bash scripts/test_content_labels.sh "$package_app" &&
-        python3 scripts/test_photo_library_packaging.py manual "$package_app"
+    # 走正式分发包的 Release 双架构构建、组包和检查，不需要签名与公证凭据
+    local script
+    for script in $(git ls-files '*.sh'); do bash -n "$script" || return; done
+    bash scripts/release_preflight.sh "$1/release" > "$1/preflight.log" 2>&1 ||
+        { cat "$1/preflight.log" >&2; return 1; }
+    tail -n 1 "$1/preflight.log"
 }
 
 app="$run_root/epicz Tests.app"
@@ -133,7 +138,7 @@ prepare_app() {
     codesign --force --entitlements Flipic-standalone.entitlements --sign - "$app" &&
         codesign --verify --strict "$app"
 }
-if printf '%s\n' "${requested[@]}" | grep -Fxv -e packaging -e lut-core -e photo-search-index -e library-picks-core -e library-batch-core -e photokit-protocol-core >/dev/null; then
+if uses_isolated_app; then
     prepare_app > "$run_root/sign.log" 2>&1 || app_status=$?
 fi
 
@@ -231,6 +236,7 @@ run_suite() {
         library-picks-core) run_xctest "$suite" LibraryPicksCoreTests "$home"; return ;;
         library-batch-core) run_xctest "$suite" LibrarySelectionBatchCoreTests "$home"; return ;;
         photokit-protocol-core) run_xctest "$suite" PhotoKitProtocolCoreTests "$home"; return ;;
+        export-preset-core) run_xctest "$suite" EpiczExportPresetsCoreTests "$home"; return ;;
     esac
     if (( app_status != 0 )); then
         printf 'Could not prepare the isolated app. Log: %s/sign.log\n' "$run_root" >&2
