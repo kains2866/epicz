@@ -3,10 +3,16 @@ import Foundation
 
 /// Content fingerprint of one PhotoKit resource: type, format and SHA-256 of
 /// its bytes, read from local data only.
-struct LibraryResourceFingerprint: Hashable, Sendable {
+package struct LibraryResourceFingerprint: Hashable, Sendable {
     let type: Int
     let format: String
     let digest: SHA256.Digest
+
+    package init(type: Int, format: String, digest: SHA256.Digest) {
+        self.type = type
+        self.format = format
+        self.digest = digest
+    }
 
     var key: String {
         "\(type)|\(format)|" + digest.map { String(format: "%02x", $0) }.joined()
@@ -18,19 +24,19 @@ struct LibraryResourceFingerprint: Hashable, Sendable {
 /// alternate, paired Live Photo video, adjustment data — carries the same
 /// bytes. Assets whose group cannot be verified locally never receive an
 /// identity and therefore never become exact candidates.
-struct LibraryResourceIdentity: Hashable, Sendable {
+package struct LibraryResourceIdentity: Hashable, Sendable {
     private let resources: [LibraryResourceFingerprint: Int]
 
-    init?(_ fingerprints: [LibraryResourceFingerprint]) {
+    package init?(_ fingerprints: [LibraryResourceFingerprint]) {
         guard !fingerprints.isEmpty else { return nil }
         resources = Dictionary(grouping: fingerprints, by: { $0 }).mapValues(\.count)
     }
 
-    static func == (lhs: LibraryResourceIdentity, rhs: LibraryResourceIdentity) -> Bool {
+    package static func == (lhs: LibraryResourceIdentity, rhs: LibraryResourceIdentity) -> Bool {
         lhs.resources == rhs.resources
     }
 
-    func hash(into hasher: inout Hasher) {
+    package func hash(into hasher: inout Hasher) {
         for fingerprint in resources.keys.sorted(by: { $0.key < $1.key }) {
             hasher.combine(fingerprint)
             hasher.combine(resources[fingerprint] ?? 0)
@@ -40,7 +46,7 @@ struct LibraryResourceIdentity: Hashable, Sendable {
 
 /// Accumulates a SHA-256 while PhotoKit streams one resource, and settles the
 /// continuation even when the request is cancelled before PhotoKit replies.
-final class LibraryResourceDigest: @unchecked Sendable {
+package final class LibraryResourceDigest: @unchecked Sendable {
     private let lock = NSLock()
     private var hasher = SHA256()
     private var readBytes = false
@@ -48,8 +54,10 @@ final class LibraryResourceDigest: @unchecked Sendable {
     private var cancelRequest: (() -> Void)?
     private var isCancelled = false
 
+    package init() {}
+
     /// `start` begins the read and returns a closure that cancels it.
-    func read(start: (@escaping (Data) -> Void, @escaping (Error?) -> Void) -> () -> Void) async -> SHA256.Digest? {
+    package func read(start: (@escaping (Data) -> Void, @escaping (Error?) -> Void) -> () -> Void) async -> SHA256.Digest? {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let started = lock.withLock {

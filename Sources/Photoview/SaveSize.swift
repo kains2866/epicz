@@ -1,5 +1,9 @@
 import AppKit
 
+#if SWIFT_PACKAGE
+import EpiczExportPresetsCore
+#endif
+
 /// 保存修改（裁剪、拉直、旋转）时顺带选输出尺寸，比如裁成 3:4 发小红书时直接存成长边 1440。
 /// 只用于「另存一份」：原图永远保持原尺寸，选了会缩小的尺寸时「覆盖原图」点不了。不放大：裁出来已经比所选的小，就按原样存。
 /// 记住上次选的尺寸（连着存一组照片时方便）；记住了「以后都这样保存」、不弹框的保存一律按原尺寸
@@ -18,7 +22,7 @@ enum SaveSize {
     }
 
     static let presets = [4096, 2560, 2048, 1440, 1080]
-    static let minEdge = 64
+    static let minEdge = ExportSizeLimits.minimumLongEdge
 
     /// 测试用：换成临时的偏好设置，不碰真实的
     static var defaults: UserDefaults = .standard

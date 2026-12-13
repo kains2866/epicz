@@ -1,3 +1,4 @@
+#if DEBUG
 import CoreGraphics
 import CoreText
 import Foundation
@@ -44,7 +45,7 @@ enum EpiczPhotoSearchSelfTest {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: folder) }
-            try await PhotoSearchIndexSelfTest.run(in: folder, check: check)
+            try await PhotoSearchIndexIntegrationSelfTest.run(in: folder, check: check)
             let photo = folder.appendingPathComponent("photo.jpg")
             try Data([1]).write(to: photo)
 
@@ -397,3 +398,4 @@ enum EpiczPhotoSearchSelfTest {
         }
     }
 }
+#endif

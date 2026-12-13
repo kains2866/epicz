@@ -1,0 +1,58 @@
+name: macOS regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check shell syntax
+        shell: bash
+        run: |
+          while IFS= read -r -d '' script; do
+            bash -n "$script" || exit
+          done < <(git ls-files -z '*.sh')
+      - name: Build, test and inspect the app bundle
+        shell: bash
+        run: |
+          xcodebuild -version
+          swift --version
+          set +e
+          bash scripts/run_photos_regression.sh packaging lut-core photo-search-index library-picks-core \
+            library-batch-core photokit-protocol-core export-preset-core | tee regression.log
+          status=${PIPESTATUS[0]}
+          set -e
+          mkdir -p regression-logs
+          root=$(sed -n 's/^Logs and fixtures: //p' regression.log | head -n 1)
+          if [[ -n "$root" && -d "$root" ]]; then
+            for report in "$root"/*.log "$root"/*/*.log "$root"/*/xunit.xml; do
+              [[ -f "$report" && ! -L "$report" ]] || continue
+              target="regression-logs/${report#"$root"/}"
+              mkdir -p "$(dirname "$target")"
+              cp "$report" "$target"
+            done
+          else
+            printf 'The runner did not report a log directory.\n' >&2
+          fi
+          exit "$status"
+      - name: Upload regression logs and XCTest reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-logs
+          path: |
+            regression.log
+            regression-logs
+          if-no-files-found: error
+          retention-days: 14

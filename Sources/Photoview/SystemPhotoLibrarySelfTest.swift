@@ -152,7 +152,7 @@ enum SystemPhotoLibrarySelfTest {
             }
         }
         let source = PagingLibrary()
-        let photos = SystemPhotoLibraryViewController(source: source)
+        let photos = SystemPhotoLibraryViewController(source: source, details: SystemPhotoLibraryToolsSelfTest.Details())
         func place(_ viewer: NSViewController) -> NSWindow {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
                                   styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -597,7 +597,8 @@ enum SystemPhotoLibrarySelfTest {
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set(true, forKey: "showFileName")
-        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
         check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
               "Photos viewer receives the active window's RAW/JPEG command")
         let window = EscapeTestWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),

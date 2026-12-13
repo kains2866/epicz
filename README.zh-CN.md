@@ -53,7 +53,23 @@ open build/epicz.app
 bash scripts/test_app_identity.sh build/epicz.app
 ```
 
-安装 XcodeGen 后，可运行 `xcodegen generate` 从 `project.yml` 生成 Xcode 工程。`swift build` 可编译开发用可执行文件。持有 Developer ID 证书和 Apple 公证凭据时，可用 `scripts/build_devid.sh` 打包，配置见 [`scripts/devid.env.example`](scripts/devid.env.example)。
+安装 XcodeGen 后，可运行 `xcodegen generate` 从 `project.yml` 生成 Xcode 工程。`swift build` 可编译开发用可执行文件。持有 Developer ID 证书和 Apple 公证凭据时，可用 `scripts/build_devid.sh` 打包，配置见 [`scripts/devid.env.example`](scripts/devid.env.example)。单独运行 `bash scripts/release_preflight.sh` 可在不具备签名凭据时构建通用 Release 应用并检查包内容。
+
+### 运行图库回归测试
+
+在安装了 Swift 工具链和 Python 3 的 macOS 上运行 `bash scripts/run_photos_regression.sh`。脚本串行执行 SwiftPM 测试、隔离 Debug 应用内的图库与查看器自测，以及打包检查，并打印日志和夹具所在的临时目录。原生导出面板测试需要为测试运行环境授予辅助功能访问权限。
+
+媒体测试默认使用仓库同级 `assets/photos-library-acceptance` 中的 `independent-video.mp4`、`LIVE_0001.jpg`、`LIVE_0001.mov` 和 `pair.dng`。在 Git 关联工作树中，脚本也会到主检出目录旁查找夹具。可用 `--fixtures /path/to/fixtures` 指定独立媒体样本目录。脚本会拒绝解析后位于 Photos 图库包内的文件。用 `--list` 查看可运行的测试名称，也可指定名称只运行部分测试。单项失败后脚本继续运行，最后列出失败项并以状态码 1 退出。
+
+用 `swift test --filter EpiczLUTCoreTests` 运行 LUT 解析、渲染和预设存储测试。回归脚本中的对应入口是 `lut-core`。用 `epicz-lut-viewer-test` 验证 AppKit 查看器和导出路径中的渲染。
+
+用 `swift test --filter PhotoSearchIndexCoreTests` 验证搜索索引持久化、保留期限和 Photos 删除同步。回归脚本中的对应入口是 `photo-search-index`。`epicz-photo-search-test` 覆盖文件夹搜索、图库搜索和 OCR 的集成行为。
+
+用 `swift test --filter LibraryPicksCoreTests` 验证图库本地挑片、颜色标签、评分和筛选规则。回归脚本中的对应入口是 `library-picks-core`。
+
+用 `library-batch-core` 验证批量任务取消与交付校验，用 `photokit-protocol-core` 验证资源标识与摘要，用 `export-preset-core` 验证导出预设存储。`epicz-export-preset-test` 在隔离应用中覆盖预设面板与批量导出。
+
+`packaging` 套件运行 `scripts/release_preflight.sh`，因此会构建通用 Release 应用，并检查签名前的包内容。macOS CI 会运行 SwiftPM 测试和这项打包检查，并把日志与 XCTest 报告保存为构建产物。
 
 ## 鸣谢
 

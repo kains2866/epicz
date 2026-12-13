@@ -252,7 +252,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
         let revision = sourceRevision
         let panel = makeSourcePanel()
         sourcePanel = panel
-        weak var previousFocus = window.firstResponder
+        weak let previousFocus = window.firstResponder
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, self.sourcePanel === panel else { return }
             self.sourcePanel = nil

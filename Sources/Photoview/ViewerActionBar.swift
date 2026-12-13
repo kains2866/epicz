@@ -154,7 +154,7 @@ final class ViewerControlVisibility {
     private let targets: (Zone) -> [NSView]
     private let requiredZones: () -> Set<Zone>
     private let keepsHoveredControls: () -> Bool
-    private let targetFrame: (NSView) -> NSRect
+    private let targetFrame: @MainActor (NSView) -> NSRect
     private let onChange: (Set<Zone>, Set<Zone>) -> Void
     private(set) var shownZones = Set<Zone>()
     private var timers: [Zone: Timer] = [:]
@@ -163,7 +163,7 @@ final class ViewerControlVisibility {
 
     init(targets: @escaping (Zone) -> [NSView], requiredZones: @escaping () -> Set<Zone> = { [] },
          keepsHoveredControls: @escaping () -> Bool = { true }, availableZones: @escaping () -> Set<Zone> = { Set(Zone.allCases) },
-         targetFrame: @escaping (NSView) -> NSRect = { $0.frame }, onChange: @escaping (Set<Zone>, Set<Zone>) -> Void) {
+         targetFrame: @escaping @MainActor (NSView) -> NSRect = { $0.frame }, onChange: @escaping (Set<Zone>, Set<Zone>) -> Void) {
         self.availableZones = availableZones
         self.targets = targets
         self.requiredZones = requiredZones

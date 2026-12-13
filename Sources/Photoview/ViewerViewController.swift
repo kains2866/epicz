@@ -2325,12 +2325,24 @@ final class ViewerViewController: NSViewController {
                 }
             }
         }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let info = ExifReader.info(url: url)
-            let tags = FinderTags.listing(of: url)
-            DispatchQueue.main.async {
-                guard let self, self.generation == gen, !self.exifPanel.isHidden, self.folder.current?.url == url else { return }
-                self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
+        // 图片走 ImageIO 的同步读取，留在 GCD 队列上，不占 Swift 协作线程池；视频走异步 AVFoundation
+        let show: @MainActor (PhotoInfo, [(name: String, color: TagColor?)]) -> Void = { [weak self] info, tags in
+            guard let self, self.generation == gen, !self.exifPanel.isHidden, self.folder.current?.url == url else { return }
+            self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
+        }
+        if Video.isVideo(url) {
+            Task.detached(priority: .userInitiated) {
+                let info = await ExifReader.mediaInfo(url: url)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let tags = FinderTags.listing(of: url)
+                    DispatchQueue.main.async { show(info, tags) }
+                }
+            }
+        } else {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let info = ExifReader.info(url: url)
+                let tags = FinderTags.listing(of: url)
+                DispatchQueue.main.async { show(info, tags) }
             }
         }
     }
@@ -7956,7 +7968,7 @@ final class ViewerViewController: NSViewController {
         }
         var countAtOff = 0
         step(0.01) { countAtOff = lt.analysisCount }
-        step(2.0) { [self] in
+        step(2.0) {
             log("SETTING off: analyses \(countAtOff)→\(lt.analysisCount) visible=\(lt.debugVisible ? 1 : 0)")
             copyViaMenu("screenshot-settingOff", then: {})
         }

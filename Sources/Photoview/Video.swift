@@ -446,43 +446,52 @@ final class VideoPlayback {
 
 /// 信息面板（I）里的视频信息：从文件头读，不解码画面。别在主线程调
 enum VideoInfo {
-    static func read(url: URL) -> [ExifEntry] {
+    static func read(url: URL) async -> [ExifEntry] {
         let asset = AVURLAsset(url: url)
         var out: [ExifEntry] = []
         func add(_ key: String, _ zh: String, _ v: String?) {
             if let v, !v.isEmpty { out.append(ExifEntry(label: L10n.t(key, zh), value: v)) }
         }
-        let meta = asset.commonMetadata + asset.metadata
-        func string(_ ids: [String]) -> String? {
+        let commonMetadata = (try? await asset.load(.commonMetadata)) ?? []
+        let metadata = commonMetadata + ((try? await asset.load(.metadata)) ?? [])
+        func string(_ ids: [String]) async -> String? {
             for id in ids {
-                if let item = meta.first(where: { $0.identifier?.rawValue == id || ($0.key as? String) == id }),
-                   let s = item.stringValue?.trimmingCharacters(in: .whitespaces), !s.isEmpty { return s }
+                if let item = metadata.first(where: { $0.identifier?.rawValue == id || ($0.key as? String) == id }),
+                   let value = try? await item.load(.stringValue) {
+                    let trimmed = value.trimmingCharacters(in: .whitespaces)
+                    if !trimmed.isEmpty { return trimmed }
+                }
             }
             return nil
         }
 
         // 设备：手机和不少相机写 QuickTime 的 make / model
-        let make = string(["mdta/com.apple.quicktime.make", "com.apple.quicktime.make"])
-        let model = string(["mdta/com.apple.quicktime.model", "com.apple.quicktime.model"])
+        let make = await string(["mdta/com.apple.quicktime.make", "com.apple.quicktime.make"])
+        let model = await string(["mdta/com.apple.quicktime.model", "com.apple.quicktime.model"])
         if let model {
             add("exif.camera", "相机", (make.map { model.hasPrefix($0) } ?? false) ? model : [make, model].compactMap { $0 }.joined(separator: " "))
         }
-        if let date = asset.creationDate?.dateValue {
+        if let creation = try? await asset.load(.creationDate), let date = try? await creation.load(.dateValue) {
             let f = DateFormatter()
             f.dateFormat = "yyyy-MM-dd HH:mm"
             add("exif.date", "拍摄时间", f.string(from: date))
         }
-        let d = asset.duration.seconds
-        if d.isFinite, d > 0 { add("video.duration", "时长", Video.timeText(d)) }
+        if let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds > 0 {
+            add("video.duration", "时长", Video.timeText(duration.seconds))
+        }
 
-        if let v = asset.tracks(withMediaType: .video).first {
-            let r = CGRect(origin: .zero, size: v.naturalSize).applying(v.preferredTransform)
-            let w = Int(abs(r.width).rounded()), h = Int(abs(r.height).rounded())
-            var res = "\(w) × \(h)"
-            if let label = resolutionLabel(w, h) { res += " · " + label }
-            add("exif.size", "尺寸", res)
-            if v.nominalFrameRate > 0 { add("video.fps", "帧率", fpsText(Double(v.nominalFrameRate))) }
-            if let fd = (v.formatDescriptions as? [CMFormatDescription])?.first {
+        if let video = (try? await asset.loadTracks(withMediaType: .video))?.first {
+            if let (size, transform) = try? await video.load(.naturalSize, .preferredTransform) {
+                let r = CGRect(origin: .zero, size: size).applying(transform)
+                let w = Int(abs(r.width).rounded()), h = Int(abs(r.height).rounded())
+                var res = "\(w) × \(h)"
+                if let label = resolutionLabel(w, h) { res += " · " + label }
+                add("exif.size", "尺寸", res)
+            }
+            if let rate = try? await video.load(.nominalFrameRate), rate > 0 {
+                add("video.fps", "帧率", fpsText(Double(rate)))
+            }
+            if let fd = (try? await video.load(.formatDescriptions))?.first {
                 var parts = [codecName(CMFormatDescriptionGetMediaSubType(fd))]
                 let ext = CMFormatDescriptionGetExtensions(fd) as? [String: Any] ?? [:]
                 if let bits = ext[kCMFormatDescriptionExtension_BitsPerComponent as String] as? Int, bits > 8 { parts.append(L10n.f("exif.bits", "%d 位", bits)) }
@@ -491,10 +500,12 @@ enum VideoInfo {
                 else if transfer == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String) { parts.append("HDR (HLG)") }
                 add("video.codec", "视频编码", parts.joined(separator: " · "))
             }
-            if v.estimatedDataRate > 0 { add("video.bitrate", "码率", String(format: "%.1f Mbps", Double(v.estimatedDataRate) / 1_000_000)) }
+            if let rate = try? await video.load(.estimatedDataRate), rate > 0 {
+                add("video.bitrate", "码率", String(format: "%.1f Mbps", Double(rate) / 1_000_000))
+            }
         }
-        if let a = asset.tracks(withMediaType: .audio).first,
-           let fd = (a.formatDescriptions as? [CMFormatDescription])?.first,
+        if let audio = (try? await asset.loadTracks(withMediaType: .audio))?.first,
+           let fd = (try? await audio.load(.formatDescriptions))?.first,
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fd)?.pointee {
             var parts = [codecName(CMFormatDescriptionGetMediaSubType(fd))]
             if asbd.mSampleRate > 0 { parts.append(String(format: "%.1f kHz", asbd.mSampleRate / 1000)) }
@@ -505,10 +516,16 @@ enum VideoInfo {
         } else {
             add("video.audio", "音频", L10n.t("video.noAudio", "无"))
         }
-        if let iso = string(["mdta/com.apple.quicktime.location.ISO6709", "com.apple.quicktime.location.ISO6709"]),
+        if let iso = await string(["mdta/com.apple.quicktime.location.ISO6709", "com.apple.quicktime.location.ISO6709"]),
            let entry = location(iso) { out.append(entry) }
-        if let sw = string(["mdta/com.apple.quicktime.software", "com.apple.quicktime.software"]) { add("exif.software", "软件", sw) }
-        if let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int {
+        if let sw = await string(["mdta/com.apple.quicktime.software", "com.apple.quicktime.software"]) { add("exif.software", "软件", sw) }
+        let fileSize: Int? = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+                continuation.resume(returning: attributes?[.size] as? Int)
+            }
+        }
+        if let bytes = fileSize {
             out.append(ExifEntry(label: L10n.t("exif.file", "文件"),
                                  value: url.lastPathComponent + " · " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)))
         }

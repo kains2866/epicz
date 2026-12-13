@@ -747,6 +747,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         newWindow.target = self; newWindow.action = #selector(newWindowChanged)
         autoUpdate.target = self; autoUpdate.action = #selector(autoUpdateChanged)
         let checkNow = pillButton(L10n.t("set.checkNow", "现在检查"), self, #selector(checkNow))
+        checkNow.isEnabled = UpdateChecker.feedURL != nil
         crashAsk.target = self; crashAsk.action = #selector(crashAskChanged)
         let updateRow = NSStackView(views: [autoUpdate, checkNow])
         updateRow.spacing = 12

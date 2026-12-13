@@ -207,8 +207,12 @@ enum SystemPhotoLibraryLiveSelfTest {
             SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
             check(click(badgeTitle), "the LIVE button can start native playback after Escape")
             source.liveRequests.last?.finish(.photo(live))
-            check(player() != nil && badge() == nil && wait { player() == nil } && badge() != nil && saved === canvas.debugImage,
-                  "native playback completion returns to the still")
+            check(player() != nil && badge() == nil, "native replay replaces the LIVE button with playback")
+            let completed = wait { player() == nil }
+            check(completed && saved === canvas.debugImage, "native playback completion returns to the still")
+            if !completed { canvas.onEscape?() }
+            SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
+            check(badge() != nil, "the LIVE button is available after playback")
         } else {
             canvas.onEscape?()
         }

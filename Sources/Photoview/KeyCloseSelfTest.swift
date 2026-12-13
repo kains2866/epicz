@@ -141,7 +141,7 @@ extension ViewerViewController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
                     check(w.frame == before, "翻到竖图：窗口大小没被改（\(Int(w.frame.width))x\(Int(w.frame.height))）")
                     navigateForward(nil)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         check(w.frame == before, "再翻一张：窗口大小没被改")
                         NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: w)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {

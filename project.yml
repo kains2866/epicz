@@ -10,6 +10,12 @@ targets:
     platform: macOS
     sources:
       - path: Sources/Photoview
+      - path: Sources/EpiczLUTCore
+      - path: Sources/EpiczExportPresetsCore
+      - path: Sources/LibraryPicksCore
+      - path: Sources/LibrarySelectionBatchCore
+      - path: Sources/PhotoSearchIndexCore
+      - path: Sources/PhotoKitProtocolCore
       - path: LICENSE
         buildPhase: resources
       - path: Resources/Flipic.icns
@@ -55,6 +61,7 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY: YES
         SWIFT_VERSION: "5.0"
+        OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
         MACOSX_DEPLOYMENT_TARGET: "13.0"
         LSApplicationCategoryType: public.app-category.photography
         CODE_SIGN_STYLE: Automatic

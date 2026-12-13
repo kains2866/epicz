@@ -9,8 +9,18 @@ let package = Package(
     name: "Flipic",
     platforms: [.macOS(.v13)],
     targets: [
+        .target(name: "EpiczLUTCore"),
+        .target(name: "EpiczExportPresetsCore", dependencies: ["EpiczLUTCore"]),
+        .target(name: "LibraryPicksCore"),
+        .target(name: "LibrarySelectionBatchCore"),
+        .target(name: "PhotoSearchIndexCore"),
+        .target(name: "PhotoKitProtocolCore"),
         .executableTarget(
             name: "Flipic",
+            dependencies: [
+                "EpiczLUTCore", "EpiczExportPresetsCore", "LibraryPicksCore", "LibrarySelectionBatchCore",
+                "PhotoSearchIndexCore", "PhotoKitProtocolCore"
+            ],
             path: "Sources/Photoview",
             swiftSettings: [
                 .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
@@ -18,6 +28,12 @@ let package = Package(
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
             ]
-        )
+        ),
+        .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
+        .testTarget(name: "EpiczExportPresetsCoreTests", dependencies: ["EpiczExportPresetsCore"]),
+        .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),
+        .testTarget(name: "LibrarySelectionBatchCoreTests", dependencies: ["LibrarySelectionBatchCore"]),
+        .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"]),
+        .testTarget(name: "PhotoKitProtocolCoreTests", dependencies: ["PhotoKitProtocolCore"])
     ]
 )

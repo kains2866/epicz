@@ -99,194 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastSearchIndexMaintenance: TimeInterval?
     private var maintainingSearchIndex = false
 
-    #if DEBUG
-    private func photoWorkflowFixtures(for flag: String) -> URL? {
-        let arguments = CommandLine.arguments
-        guard let index = arguments.firstIndex(of: flag) else { return nil }
-        guard arguments.indices.contains(index + 1),
-              let fixtures = RawPairSelfTest.isolatedFixtures(at: arguments[index + 1]) else {
-            fputs("This self-test requires quiet mode, an isolated test bundle, and temporary fixtures.\n", stderr)
-            exit(2)
-        }
-        return fixtures
-    }
-    #endif
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
-        if photoWorkflowFixtures(for: "--epicz-search-index-settings-test") != nil {
-            let passed = SettingsWindowController.shared.checkSearchIndexRetentionControl()
-            NSLog("SEARCHINDEXSETTINGS summary failures=%d", passed ? 0 : 1)
-            exit(passed ? 0 : 1)
-        }
-        if photoWorkflowFixtures(for: "--epicz-search-chrome-test") != nil {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryHostSelfTest.run(searchChromeOnly: true)) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--filmstrip-center-test") {
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(FilmstripCenterSelfTest.run(in: fixtures)) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-share-test") {
-            exit(SystemPhotoLibraryToolsSelfTest.runShareTest(in: fixtures))
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-readback") {
-            exit(LibraryPhotoHandoffSelfTest.readback(in: fixtures))
-        }
-        if photoWorkflowFixtures(for: "--system-photo-library-compare-test") != nil {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryCompareSelfTest.run()) }
-            }
-            return
-        }
-        if photoWorkflowFixtures(for: "--system-photo-library-preview-test") != nil {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryPreviewSelfTest.run()) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-live-test") {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryLiveSelfTest.run(in: fixtures)) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-video-test") {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryVideoSelfTest.run(in: fixtures)) }
-            }
-            return
-        }
-        if CommandLine.arguments.contains("--system-photo-library-picks-test") {
-            // Issue #39 self-test: quiet mode plus an isolated app home; the test
-            // itself only uses fakes and an isolated defaults suite.
-            let arguments = CommandLine.arguments
-            guard QuietTest.on, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]?.hasPrefix("/") == true,
-                  let index = arguments.firstIndex(of: "--system-photo-library-picks-test"),
-                  arguments.indices.contains(index + 1) else {
-                fputs("The picks self-test requires quiet mode, an isolated app home, and a fixture directory.\n", stderr)
-                exit(2)
-            }
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryPicksSelfTest.run()) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-edit-test") {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryEditSelfTest.run(captures: fixtures)) }
-            }
-            return
-        }
-        let lutLayoutOnly = CommandLine.arguments.contains("--system-photo-library-lut-layout-test")
-        if photoWorkflowFixtures(for: lutLayoutOnly ? "--system-photo-library-lut-layout-test" : "--system-photo-library-lut-test") != nil {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryLUTSelfTest.run(layoutOnly: lutLayoutOnly)) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-viewer-test") {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    exit(max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run()))
-                }
-            }
-            return
-        }
-        if photoWorkflowFixtures(for: "--system-photo-library-membership-test") != nil {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryMembershipSelfTest.run()) }
-            }
-            return
-        }
-        if photoWorkflowFixtures(for: "--system-photo-library-deletion-test") != nil {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryDeletionSelfTest.run()) }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-test") {
-            Theme.apply()
-            buildMenu()
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                let (host, viewer, rotation) = MainActor.assumeIsolated {
-                    (SystemPhotoLibraryHostSelfTest.run(), SystemPhotoLibrarySelfTest.run(in: fixtures),
-                     SystemPhotoLibraryRotationSelfTest.run())
-                }
-                Task { @MainActor in
-                    let translation = await SystemPhotoLibraryToolsSelfTest.runHostedTranslationCancellation()
-                    let search = await SystemPhotoLibrarySearchSelfTest.run()
-                    exit(max(host, viewer, rotation, search, translation))
-                }
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-test") {
-            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: false) { _ in
-                let model = EpiczExportPresetsSelfTest.run(in: fixtures)
-                let ui = EpiczExportPresetUISelfTest.run(in: fixtures)
-                exit(model == 0 && ui == 0 ? 0 : 1)
-            }
-            return
-        }
-        if let fixtures = photoWorkflowFixtures(for: "--epicz-export-preset-native-test") {
-            Theme.apply()
-            buildMenu()
-            let window = newViewerWindow()
-            guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
-            viewer.runNativePresetConfirmationTest(outDir: fixtures.path)
-            return
-        }
-        if let directory = photoWorkflowFixtures(for: "--epicz-lut-keyboard-test") {
-            Theme.apply()
-            buildMenu()
-            Task { @MainActor in exit(await ViewerLUTKeyboardSelfTest.run(in: directory)) }
-            return
-        }
-        if let directory = photoWorkflowFixtures(for: "--epicz-lut-viewer-test") {
-            Theme.apply()
-            buildMenu()
-            let controller = newViewerWindow()
-            guard let viewer = controller.contentViewController as? ViewerViewController else { exit(1) }
-            Task { @MainActor in
-                let viewerResult = await EpiczLUTRenderingSelfTest.runViewer(viewer, in: directory)
-                let renderingResult = await EpiczLUTRenderingSelfTest.run(in: directory)
-                let modelResult = EpiczLUTSelfTest.run(in: directory)
-                exit(max(viewerResult, renderingResult, modelResult))
-            }
-            return
-        }
+        if dispatchPhotoWorkflowSelfTest(buildMenu: buildMenu) { return }
         #endif
         if let root = RawPairSelfTest.requestedFixtures {
             Theme.apply()
@@ -309,16 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         Theme.apply()
         #if DEBUG
-        if CommandLine.arguments.contains("--epicz-photo-search-test") {
-            guard QuietTest.on else { exit(2) }
-            Task { @MainActor in exit(await EpiczPhotoSearchSelfTest.run(includeVision: true)) }
-            return
-        }
-        if photoWorkflowFixtures(for: "--epicz-library-search-test") != nil {
-            buildMenu()
-            Task { @MainActor in exit(await SystemPhotoLibrarySearchSelfTest.run()) }
-            return
-        }
+        if dispatchPhotoSearchSelfTest(buildMenu: buildMenu) { return }
         #endif
         #if DEBUG && !FLIPIC_PRO
         if CommandLine.arguments.contains("--beforeafterviewertest") {
@@ -575,15 +381,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--exifdump") {
             // --exifdump <文件...>：打印照片信息面板会显示的各项（诊断用）
-            for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") && !path.hasPrefix("(") {
-                print("== " + (path as NSString).lastPathComponent)
-                // 底部信息条用的摘要：拍摄时间要和面板里的一致
-                print("  [summary date] \(ExifReader.summary(url: URL(fileURLWithPath: path)).date ?? "-")")
-                for e in ExifReader.read(url: URL(fileURLWithPath: path)) {
-                    print("  \(e.label): \(e.value)" + (e.link != nil ? "  [link]" : ""))
+            Task {
+                for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") && !path.hasPrefix("(") {
+                    let url = URL(fileURLWithPath: path)
+                    print("== " + (path as NSString).lastPathComponent)
+                    // 底部信息条用的摘要：拍摄时间要和面板里的一致
+                    print("  [summary date] \(ExifReader.summary(url: url).date ?? "-")")
+                    for e in await ExifReader.read(url: url) {
+                        print("  \(e.label): \(e.value)" + (e.link != nil ? "  [link]" : ""))
+                    }
                 }
+                exit(0)
             }
-            exit(0)
+            return
         }
         if let i = CommandLine.arguments.firstIndex(of: "--crashprompttest"), i + 1 < CommandLine.arguments.count {
             let out = CommandLine.arguments[i + 1]
@@ -698,10 +508,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--info-dump") {
             // 测试用：把信息面板里的字段打出来
-            for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") {
-                for e in ExifReader.read(url: URL(fileURLWithPath: path)) { NSLog("INFODUMP %@ | %@ | %@", (path as NSString).lastPathComponent, e.label, e.value) }
+            Task {
+                for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") {
+                    for e in await ExifReader.read(url: URL(fileURLWithPath: path)) {
+                        NSLog("INFODUMP %@ | %@ | %@", (path as NSString).lastPathComponent, e.label, e.value)
+                    }
+                }
+                NSApp.terminate(nil)
             }
-            NSApp.terminate(nil)
             return
         }
         if let i = CommandLine.arguments.firstIndex(of: "--feedback-test"), i + 1 < CommandLine.arguments.count {

@@ -1,4 +1,7 @@
 import AppKit
+#if SWIFT_PACKAGE
+import LibrarySelectionBatchCore
+#endif
 
 /// Capture the ordered positions and their immutable album snapshot without fetching thumbnails or files.
 struct LibraryBatchScope {
@@ -61,44 +64,15 @@ final class LibrarySelectionBatch {
     }
 
     let flag = AtomicFlag()
+    private lazy var requests = LibraryBatchRequests(isCancelled: { [flag] in flag.isSet })
     private(set) var copyingNames = false
-    private var interrupt: (() -> Void)?
     private(set) var validatingHandoff = false
     weak var sheet: NSWindow?
 
     func stop() {
         flag.set()
-        let pending = interrupt
-        interrupt = nil
-        pending?()
+        requests.cancelPending()
         if let sheet { sheet.sheetParent?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
-    }
-
-    /// Providers can reply synchronously, omit a callback after cancellation, or deliver late files.
-    private func request<T>(_ start: (@escaping (Swift.Result<T, Error>) -> Void) -> () -> Void,
-                            discard: @escaping (T, T?) -> Void = { _, _ in }) async throws -> T {
-        guard !flag.isSet else { throw CancellationError() }
-        return try await withCheckedThrowingContinuation { continuation in
-            var waiting = true
-            var accepted: T?
-            let cancel = start { [weak self] result in
-                guard waiting else {
-                    if case .success(let value) = result { discard(value, accepted) }
-                    return
-                }
-                waiting = false
-                accepted = try? result.get()
-                self?.interrupt = nil
-                continuation.resume(with: result)
-            }
-            if waiting {
-                interrupt = {
-                    waiting = false
-                    cancel()
-                    continuation.resume(throwing: CancellationError())
-                }
-            }
-        }
     }
 
     func run(_ operation: Operation, items: [LibraryImageItem], albumID: String? = nil,
@@ -110,7 +84,7 @@ final class LibrarySelectionBatch {
             progress(index + 1)
             do {
                 if case .names = operation {
-                    let name: String = try await request { reply in
+                    let name: String = try await requests.request { reply in
                         provider.filename(item: item) { name in
                             if let name, !name.isEmpty { reply(.success(name)) }
                             else { reply(.failure(CocoaError(.fileReadUnknown))) }
@@ -118,10 +92,9 @@ final class LibrarySelectionBatch {
                     }
                     result.names.append((item, name))
                 } else {
-                    let file = try await request({ provider.prepareCurrentFile(item: item, completion: $0) }, discard: { url, accepted in
-                        if url != accepted { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-                    })
-                    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                    let file = try await requests.request({ provider.prepareCurrentFile(item: item, completion: $0) },
+                                                          discard: LibraryBatchHandoff.discardStagedFile)
+                    defer { LibraryBatchHandoff.discardStagedFile(file) }
                     guard !flag.isSet else { break }
                     switch operation {
                     case .export(let settings, let destination):
@@ -165,17 +138,13 @@ final class LibrarySelectionBatch {
         validatingHandoff = true
         let files = result.files, names = result.names
         let valid = await Task.detached(priority: .userInitiated) { [flag] in
-            let files = files.filter { item, url in
-                if !flag.isSet, (try? provider.validateCurrent(item, albumID: albumID)) != nil { return true }
-                try? FileManager.default.removeItem(at: url)
-                return false
+            LibraryBatchHandoff.revalidate(files: files, names: names, isCancelled: { flag.isSet }) { item in
+                try provider.validateCurrent(item, albumID: albumID)
             }
-            return (files, names.filter { !flag.isSet && (try? provider.validateCurrent($0.0, albumID: albumID)) != nil })
         }.value
-        let removed = files.count + names.count - valid.0.count - valid.1.count
-        result.failed += removed
-        result.completed -= removed
-        (result.files, result.names) = valid
+        result.failed += valid.removed
+        result.completed -= valid.removed
+        (result.files, result.names) = (valid.files, valid.names)
         return result
     }
 }

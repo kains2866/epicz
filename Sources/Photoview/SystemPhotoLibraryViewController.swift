@@ -301,10 +301,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         button.setAccessibilityLabel(ShortcutAction.playLive.title)
         return button
     }()
-    private var liveStatus: LibraryImageStatus?
-    private var liveRequest: Int32?
-    private var liveGeneration = 0
-    private var liveView: LibraryLivePhotoView?
+    private lazy var livePlayback = LibraryLivePhotoPlayback(source: source)
+    private var liveStatus: LibraryImageStatus? { livePlayback.status }
+    private var liveView: LibraryLivePhotoView? { livePlayback.view }
 
     convenience init(source: SystemLibraryProviding, preferences: UserDefaults = .standard) {
         self.init(source: source, editing: SystemPhotoLibraryEditing(), details: SystemPhotoLibraryDetails(), preferences: preferences)
@@ -2335,38 +2334,16 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func requestLivePhoto(network: Bool) {
-        guard editor == nil, hasAccess(), livePhotoAvailable, let item = selected,
-              let provider = source as? LibraryLivePhotoProviding else { return }
+        guard editor == nil, hasAccess(), livePhotoAvailable, let item = selected else { return }
         stopLivePhoto()
-        let generation = liveGeneration
-        liveStatus = network ? .downloading(0) : .loading
-        renderNotice()
-        let backing = canvas.convertToBacking(canvas.bounds).size
-        let size = CGSize(width: max(1, backing.width.rounded(.up)), height: max(1, backing.height.rounded(.up)))
-        let token = provider.requestLivePhoto(item, size: size, network: network) { [weak self] value in
-            guard let self, self.isCurrentLiveRequest(generation, item), network,
-                  let next = self.liveStatus?.advancingDownload(to: value) else { return }
-            self.liveStatus = next
-            self.renderNotice()
-        } completion: { [weak self] result in
-            guard let self, self.isCurrentLiveRequest(generation, item) else { return }
-            self.liveGeneration += 1
-            self.liveRequest = nil
-            switch result {
-            case .photo(let photo):
-                if self.source.isCurrent(item) { self.presentLivePhoto(photo) }
-                else { self.stopLivePhoto() }
-            case .cloud: self.liveStatus = network ? .failure(network: true) : .cloud
-            case .missingResource: self.liveStatus = .missingLiveResource
-            case .failure: self.liveStatus = .failure(network: network)
-            }
-            self.renderNotice()
-        }
-        if liveGeneration == generation { liveRequest = token } else { source.cancel(token) }
-    }
-
-    private func isCurrentLiveRequest(_ generation: Int, _ item: LibraryImageItem) -> Bool {
-        liveGeneration == generation && selected == item && hasAccess() && livePhotoAvailable
+        livePlayback.request(item, canvas: canvas, network: network, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.selected == item && self.hasAccess() && self.livePhotoAvailable
+        }, present: { [weak self] photo in
+            guard let self else { return }
+            if self.source.isCurrent(item) { self.presentLivePhoto(photo) }
+            else { self.stopLivePhoto() }
+        }, didChange: { [weak self] in self?.renderNotice() })
     }
 
     private func presentLivePhoto(_ photo: PHLivePhoto) {
@@ -2382,8 +2359,7 @@ extension SystemPhotoLibraryViewController {
             player.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
         ])
         browser.layoutSubtreeIfNeeded()
-        liveView = player
-        liveStatus = .ready
+        livePlayback.setPlaying(player)
         clipboard.reset()
         refreshInspection()
         player.play(photo) { [weak self, weak player] in
@@ -2393,16 +2369,9 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func stopLivePhoto() {
-        liveGeneration += 1
-        guard liveStatus != nil else { return }
-        liveStatus = nil
-        let request = liveRequest
-        liveRequest = nil
-        if let request { source.cancel(request) }
-        let player = liveView
-        liveView = nil
-        player?.dismiss()
-        if player != nil {
+        let wasPlaying = liveView != nil
+        guard livePlayback.stop() else { return }
+        if wasPlaying {
             if canUseCanvasPhoto { clipboard.scheduleAnalysis() }
             refreshInspection()
         }

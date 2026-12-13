@@ -392,7 +392,10 @@ private enum PhotoSearchWorker {
             if loadedIndex || fresh?.categories != nil || fresh?.text != nil {
                 await cache.remember(analysis, for: url, stamp: stamp, scope: scope)
             }
-            if let index, let version, let fresh { await index.remember(fresh, asset: asset, version: version) }
+            if let index, let version, let fresh {
+                await index.remember(.init(categories: fresh.categories, text: fresh.text, isTextLimited: fresh.isTextLimited),
+                                     asset: asset, version: version)
+            }
         }
         return PhotoSearchMatch(url: url, isMatch: query.matches(analysis))
     }

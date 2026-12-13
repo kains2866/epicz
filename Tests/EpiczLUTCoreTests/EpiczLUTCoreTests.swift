@@ -2,50 +2,26 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import XCTest
+import EpiczLUTCore
 
-enum EpiczLUTSelfTest {
+final class EpiczLUTCoreTests: XCTestCase {
     private struct Failure: Error, CustomStringConvertible {
         let description: String
     }
 
-    static func run(in directory: URL) -> Int32 {
-        let checks: [(String, () throws -> Void)] = [
-            ("all four dimensions parse and render an identity cube", sizes),
-            ("standard headers, comments, BOM, and line endings", headers),
-            ("reject unsupported sizes, unknown directives, and duplicate headers", invalidHeaders),
-            ("reject invalid domains, nonfinite values, and invalid encoding", invalidValues),
-            ("reject short, long, and oversized cubes", invalidCounts),
-            ("lookup order, domain clipping, and strength", rendering),
-            ("render preserves Display P3, alpha, and deep pixels", colorProfile),
-            ("grayscale expands to RGB and retains LUT chroma, depth, and alpha", grayscale),
-            ("indexed PNG expands palette entries into the base RGB profile", indexedPNG),
-            ("reject invalid strength", invalidStrength),
-            ("managed copies survive source removal and duplicate filenames", { try copying(in: directory) }),
-            ("reject invalid, oversized, linked, and non-regular imports", { try invalidImports(in: directory) }),
-            ("named presets survive reload, replace, and removal", { try presets(in: directory) }),
-            ("preset writes are serialized across store instances", { try concurrentPresets(in: directory) }),
-            ("missing or corrupt cube and corrupt preset data throw", { try brokenStorage(in: directory) }),
-            ("reject symlinked managed directories and preset files", { try linkedStorage(in: directory) })
-        ]
-        var failures = 0
-        for (name, check) in checks {
-            do {
-                try check()
-                print("LUTTEST ok \(name)")
-            } catch {
-                failures += 1
-                print("LUTTEST FAIL \(name): \(error)")
-            }
-        }
-        print("LUTTEST summary \(checks.count) checks, \(failures) failures")
-        return failures == 0 ? 0 : 1
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return directory
     }
 
-    private static func expect(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+    private func expect(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
         guard try condition() else { throw Failure(description: message) }
     }
 
-    private static func rejects(
+    private func rejects(
         _ matches: (EpiczLUTError) -> Bool = { _ in true },
         _ action: () throws -> Void
     ) throws {
@@ -58,7 +34,7 @@ enum EpiczLUTSelfTest {
         throw Failure(description: "expected a LUT error")
     }
 
-    private static func identity(_ size: Int) -> String {
+    private func identity(_ size: Int) -> String {
         let levels = (0..<size).map { String(Double($0) / Double(size - 1)) }
         var text = "LUT_3D_SIZE \(size)\n"
         for blue in levels {
@@ -71,13 +47,13 @@ enum EpiczLUTSelfTest {
         return text
     }
 
-    private static let constant = "LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17)
+    private let constant = "LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17)
 
-    private static func parse(_ text: String) throws -> EpiczLUT {
+    private func parse(_ text: String) throws -> EpiczLUT {
         try EpiczLUT.parse(Data(text.utf8))
     }
 
-    private static func makeImage(_ bytes: [UInt8], space: CGColorSpace? = nil) throws -> CGImage {
+    private func makeImage(_ bytes: [UInt8], space: CGColorSpace? = nil) throws -> CGImage {
         let colorSpace = space ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let provider = CGDataProvider(data: Data(bytes) as CFData),
               let image = CGImage(width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: bytes.count * 8,
@@ -90,7 +66,7 @@ enum EpiczLUTSelfTest {
         return image
     }
 
-    private static func pixels(_ image: CGImage, in space: CGColorSpace? = nil) throws -> [UInt8] {
+    private func pixels(_ image: CGImage, in space: CGColorSpace? = nil) throws -> [UInt8] {
         let colorSpace = space ?? image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         var bytes = [UInt8](repeating: 0, count: 4)
         try bytes.withUnsafeMutableBytes { buffer in
@@ -105,13 +81,13 @@ enum EpiczLUTSelfTest {
         return bytes
     }
 
-    private static func expectPixel(_ image: CGImage, _ expected: [UInt8], tolerance: Int = 2) throws {
+    private func expectPixel(_ image: CGImage, _ expected: [UInt8], tolerance: Int = 2) throws {
         let actual = try pixels(image)
         try expect(zip(actual, expected).allSatisfy { abs(Int($0) - Int($1)) <= tolerance },
                    "expected pixel \(expected), got \(actual)")
     }
 
-    private static func sizes() throws {
+    func testSupportedSizesRenderIdentity() throws {
         let original = try makeImage([43, 115, 207, 255])
         for size in [17, 33, 64, 65] {
             let lut = try parse(identity(size))
@@ -121,7 +97,7 @@ enum EpiczLUTSelfTest {
         }
     }
 
-    private static func headers() throws {
+    func testStandardHeadersAndLineEndings() throws {
         let source = "\u{FEFF}# comment\r\nTITLE \"Look #2\" # trailing comment\r"
             + "DOMAIN_MIN -0.2 0.1 0.2\nDOMAIN_MAX 1.2 0.9 1.0\n"
             + identity(17)
@@ -134,7 +110,7 @@ enum EpiczLUTSelfTest {
         try expect(resolve.domainMax == SIMD3<Float>(repeating: 0.8), "wrong Resolve input range")
     }
 
-    private static func invalidHeaders() throws {
+    func testRejectsInvalidHeaders() throws {
         try rejects({ $0 == .unsupportedDimension(16) }) { _ = try parse("LUT_3D_SIZE 16\n") }
         for source in [
             "LUT_1D_SIZE 17\n", "UNKNOWN 7\n", "TITLE \"unfinished\n", "TITLE \"valid\" junk\n",
@@ -148,7 +124,7 @@ enum EpiczLUTSelfTest {
         try rejects({ $0 == .missingDimension }) { _ = try parse("# empty\n") }
     }
 
-    private static func invalidValues() throws {
+    func testRejectsInvalidValues() throws {
         try rejects({ $0 == .invalidEncoding }) { _ = try EpiczLUT.parse(Data([0xff])) }
         try rejects({ $0 == .invalidDomain }) { _ = try parse("DOMAIN_MIN 0 1 0\n" + constant) }
         try rejects({ $0 == .invalidDomain }) { _ = try parse("LUT_3D_INPUT_RANGE 1 0\n" + constant) }
@@ -159,7 +135,7 @@ enum EpiczLUTSelfTest {
         _ = try parse("LUT_3D_SIZE 17\n" + String(repeating: "-0.5 1.5 0.4\n", count: 17 * 17 * 17))
     }
 
-    private static func invalidCounts() throws {
+    func testRejectsInvalidSampleCounts() throws {
         try rejects({ $0 == .sampleCount(expected: 4913, actual: 1) }) {
             _ = try parse("LUT_3D_SIZE 17\n0 0 0\n")
         }
@@ -172,7 +148,7 @@ enum EpiczLUTSelfTest {
         }
     }
 
-    private static func rendering() throws {
+    func testRenderingOrderDomainAndStrength() throws {
         let image = try makeImage([51, 153, 230, 255])
         let lut = try parse("DOMAIN_MIN 0.3 0.2 0.1\nDOMAIN_MAX 0.7 1.0 0.7\n" + identity(17))
         try expect(lut.render(image, intensity: 0) === image, "zero strength should return the source image")
@@ -192,7 +168,7 @@ enum EpiczLUTSelfTest {
         try expectPixel(lut.render(partial, intensity: 1), [0, 23, 86, 128])
     }
 
-    private static func colorProfile() throws {
+    func testRenderingPreservesColorProfileAndDepth() throws {
         let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
         let lut = try parse(identity(17))
         let image = try makeImage([35, 47, 57, 128], space: p3)
@@ -208,7 +184,7 @@ enum EpiczLUTSelfTest {
         try expect(deep.bitsPerComponent >= 16 && deep.colorSpace == p3, "deep pixels or profile were lost")
     }
 
-    private static func grayscale() throws {
+    func testGrayscaleExpandsToRGB() throws {
         let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
         let samples: [UInt16] = [12452, 32768]
@@ -233,7 +209,7 @@ enum EpiczLUTSelfTest {
                    "grayscale changed from \(before) to \(after)")
     }
 
-    private static func indexedPNG() throws {
+    func testIndexedPNGExpandsToRGB() throws {
         let png = try unwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAMAAAAoyzS7AAAAAXNSR0IArs4c6QAAAAZQTFRFDCI4K3PPZ+qJiwAAAApJREFUeJxjYAQAAAMAAkv13eoAAAAASUVORK5CYII="))
         let source = try unwrap(CGImageSourceCreateWithData(png as CFData, nil))
         let image = try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -260,7 +236,7 @@ enum EpiczLUTSelfTest {
         try expectPixel(wideResult, [70, 115, 175, 255])
     }
 
-    private static func invalidStrength() throws {
+    func testRejectsInvalidStrength() throws {
         let lut = try parse(constant)
         let image = try makeImage([0, 0, 0, 255])
         for strength in [-0.1, 1.1, Double.nan, Double.infinity] {
@@ -268,12 +244,12 @@ enum EpiczLUTSelfTest {
         }
     }
 
-    private static func unwrap<Value>(_ value: Value?) throws -> Value {
+    private func unwrap<Value>(_ value: Value?) throws -> Value {
         guard let value else { throw Failure(description: "could not create test fixture") }
         return value
     }
 
-    private static func fixture(_ directory: URL, _ name: String) throws -> (store: EpiczLUTStore, source: URL) {
+    private func fixture(_ directory: URL, _ name: String) throws -> (store: EpiczLUTStore, source: URL) {
         let path = directory.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         let source = path.appendingPathComponent("Original.CUBE")
@@ -281,7 +257,8 @@ enum EpiczLUTSelfTest {
         return (EpiczLUTStore(rootDirectory: path.appendingPathComponent("Managed")), source)
     }
 
-    private static func copying(in directory: URL) throws {
+    func testManagedCopiesSurviveSourceRemoval() throws {
+        let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "copy")
         let original = try Data(contentsOf: source)
         let first = try store.importCube(from: source)
@@ -296,7 +273,8 @@ enum EpiczLUTSelfTest {
         try expect(EpiczLUTStore.applicationSupport().rootDirectory.lastPathComponent == "LUTs", "wrong App Support directory")
     }
 
-    private static func invalidImports(in directory: URL) throws {
+    func testRejectsInvalidImports() throws {
+        let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "invalid-import")
         let wrongExtension = source.deletingPathExtension().appendingPathExtension("txt")
         try Data(constant.utf8).write(to: wrongExtension)
@@ -316,7 +294,8 @@ enum EpiczLUTSelfTest {
         try expect(!FileManager.default.fileExists(atPath: store.rootDirectory.path), "failed imports created managed data")
     }
 
-    private static func presets(in directory: URL) throws {
+    func testNamedPresetsPersistReplaceAndRemove() throws {
+        let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "presets")
         let imported = try store.importCube(from: source)
         try expect(store.loadPresets().isEmpty, "new preset store is not empty")
@@ -336,7 +315,8 @@ enum EpiczLUTSelfTest {
         try expect(reopened.load(imported.asset).dimension == 17, "preset removal deleted an imported cube")
     }
 
-    private static func concurrentPresets(in directory: URL) throws {
+    func testPresetWritesAreSerialized() throws {
+        let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "concurrent")
         let imported = try store.importCube(from: source)
         let names = ["Morning", "Evening", "Studio", "Portrait"]
@@ -347,7 +327,8 @@ enum EpiczLUTSelfTest {
         try expect(Set(store.loadPresets().map(\.name)) == Set(names), "concurrent saves lost presets")
     }
 
-    private static func brokenStorage(in directory: URL) throws {
+    func testRejectsMissingAndCorruptStoredFiles() throws {
+        let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "broken")
         let imported = try store.importCube(from: source)
         let preset = try store.savePreset(named: "Look", lut: imported.asset, intensity: 0)
@@ -368,7 +349,8 @@ enum EpiczLUTSelfTest {
         try expect(Data(contentsOf: presetFile) == broken, "invalid preset data was overwritten")
     }
 
-    private static func linkedStorage(in directory: URL) throws {
+    func testRejectsSymlinkedStorage() throws {
+        let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "linked")
         let outside = source.deletingLastPathComponent().appendingPathComponent("Outside")
         let fm = FileManager.default

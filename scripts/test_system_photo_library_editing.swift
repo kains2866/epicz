@@ -1,5 +1,10 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndex,EpiczPhotoSearch,FileImageSource}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Search,Editing,Deletion}.swift scripts/test_system_photo_library_editing.swift -o .build/edit-provider-test && .build/edit-provider-test
+// swiftc -package-name Flipic -Xfrontend -enable-actor-data-race-checks \
+//   Sources/PhotoSearchIndexCore/PhotoSearchIndex.swift \
+//   Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndexApp,EpiczPhotoSearch,FileImageSource}.swift \
+//   Sources/PhotoKitProtocolCore/SystemPhotoLibraryResourceIdentity.swift \
+//   Sources/Photoview/SystemPhotoLibrary{Source,Membership,Search,Editing,Deletion}.swift \
+//   scripts/test_system_photo_library_editing.swift -o .build/edit-provider-test && .build/edit-provider-test
 import AppKit
 @preconcurrency import Photos
 import ImageIO

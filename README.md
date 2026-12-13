@@ -53,7 +53,23 @@ open build/epicz.app
 bash scripts/test_app_identity.sh build/epicz.app
 ```
 
-With XcodeGen installed, `xcodegen generate` generates the Xcode project from `project.yml`. `swift build` builds the development executable. `scripts/build_devid.sh` is the packaging path for distributors with a Developer ID certificate and Apple notarization credentials. See [`scripts/devid.env.example`](scripts/devid.env.example).
+With XcodeGen installed, `xcodegen generate` generates the Xcode project from `project.yml`. `swift build` builds the development executable. `scripts/build_devid.sh` is the packaging path for distributors with a Developer ID certificate and Apple notarization credentials. See [`scripts/devid.env.example`](scripts/devid.env.example). Run `bash scripts/release_preflight.sh` on its own to build the universal Release app and run the bundle checks without signing credentials.
+
+### Run the Photos regression suite
+
+Run `bash scripts/run_photos_regression.sh` on macOS with the Swift toolchain and Python 3. The script runs the SwiftPM tests, the viewer self-tests in an isolated Debug app, and packaging checks in sequence. It prints the temporary directory that holds logs and fixtures. The native export panel test requires Accessibility access for the test runner.
+
+The media tests use `independent-video.mp4`, `LIVE_0001.jpg`, `LIVE_0001.mov`, and `pair.dng` from the sibling `assets/photos-library-acceptance` directory. Linked Git worktrees also look next to the main checkout. Use `--fixtures /path/to/fixtures` to specify another directory of standalone media samples. Paths that resolve inside a Photos library bundle are rejected. Use `--list` to see the suite names, or pass specific names to run a subset. If a suite fails, the runner continues, lists failures at the end, and exits with status 1.
+
+Run `swift test --filter EpiczLUTCoreTests` for the LUT parser, renderer, and preset storage tests. The regression runner includes these tests as `lut-core`. Use `epicz-lut-viewer-test` to check rendering through the AppKit viewer and export paths.
+
+Run `swift test --filter PhotoSearchIndexCoreTests` for search index persistence, retention, and Photos deletion synchronization. The runner includes these tests as `photo-search-index`. `epicz-photo-search-test` covers integration with folder and Photos search, plus OCR.
+
+Run `swift test --filter LibraryPicksCoreTests` for local picks, color labels, ratings, and filter rules. The runner includes these tests as `library-picks-core`.
+
+Use `library-batch-core` to check batch cancellation and handoff validation, `photokit-protocol-core` to check resource identity and digesting, and `export-preset-core` to check the export preset store. `epicz-export-preset-test` covers the preset panels and batch export in the isolated app.
+
+The `packaging` suite runs `scripts/release_preflight.sh`, so it builds the universal Release app and checks the bundle that signing would receive. The macOS CI workflow runs the SwiftPM suites and this packaging check, and keeps the logs and XCTest reports as an artifact.
 
 ## Acknowledgments
 

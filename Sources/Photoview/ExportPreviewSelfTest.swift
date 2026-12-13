@@ -14,7 +14,8 @@ extension ViewerViewController {
         typealias T = WatermarkSelfTest
         typealias X = ExportSelfTest
         let fm = FileManager.default
-        let id = store.styles.first { $0.builtIn == "id" }!, proof = store.styles.first { $0.builtIn == "proof" }!, sign = store.styles.first { $0.builtIn == "sign" }!
+        let id = store.styles.first { $0.builtIn == "id" }!
+        let sign = store.styles.first { $0.builtIn == "sign" }!
         func accessory(_ url: URL) -> ExportAccessory {
             let a = ExportAccessory(formats: ["JPEG", "PNG", "HEIC"], formatIndex: 0, quality: 85) {}
             a.preview.delay = 0.02

@@ -1,5 +1,10 @@
 // From the repository root:
-// swiftc -Xfrontend -enable-actor-data-race-checks Sources/Photoview/{AppInfo,L10n,CaptionBoilerplate}.swift Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Details,Deletion}.swift scripts/test_system_photo_library_details.swift -o /tmp/epicz-details-test && /tmp/epicz-details-test
+// swiftc -package-name Flipic -Xfrontend -enable-actor-data-race-checks \
+//   Sources/PhotoSearchIndexCore/PhotoSearchIndex.swift \
+//   Sources/Photoview/{AppInfo,L10n,CaptionBoilerplate,QuietTest,PhotoSearchIndexApp,EpiczPhotoSearch,FileImageSource}.swift \
+//   Sources/PhotoKitProtocolCore/SystemPhotoLibraryResourceIdentity.swift \
+//   Sources/Photoview/SystemPhotoLibrary{Source,Membership,Details,Deletion,Search}.swift \
+//   scripts/test_system_photo_library_details.swift -o .build/details-provider-test && .build/details-provider-test
 import AppKit
 import CoreLocation
 import ImageIO
