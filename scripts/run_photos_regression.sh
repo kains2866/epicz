@@ -43,19 +43,30 @@ Logs and test outputs are retained in the temporary directory printed at startup
 HELP
 }
 
+is_suite() {
+    local suite
+    for suite in "${suites[@]}"; do
+        if [[ "$suite" == "$1" ]]; then return 0; fi
+    done
+    return 1
+}
+
 requested=()
 while (( $# > 0 )); do
     case "$1" in
         --list) printf '%s\n' "${suites[@]}"; exit 0 ;;
         --help|-h) usage; exit 0 ;;
         --fixtures)
-            if (( $# < 2 )); then usage >&2; exit 2; fi
+            if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                printf '%s\n' '--fixtures requires a directory path.' >&2
+                exit 2
+            fi
             fixture_source=$2
             shift
             ;;
         *)
-            if ! printf '%s\n' "${suites[@]}" | grep -Fxq -- "$1"; then
-                printf 'Unknown suite: %s. Use --list to see the available suites.\n' "$1" >&2
+            if ! is_suite "$1"; then
+                printf 'Unknown suite: %q. Use --list to see the available suites.\n' "$1" >&2
                 exit 2
             fi
             requested+=("$1")
