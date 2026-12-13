@@ -77,11 +77,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var ratingAboveBar = ratingBadge.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -8)
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
-    private var editor: SystemPhotoLibraryEditView?
+    private lazy var editorHost = LibraryEditHost(browser: browser)
+    private var editor: SystemPhotoLibraryEditView? { editorHost.current }
     private let writebackHint = ViewerMessageHUD(interactive: false)
     private var writebackAssetID: String?
     private var hideWritebackHint: DispatchWorkItem?
-    var isEditingLibraryPhoto: Bool { editor != nil }
+    var isEditingLibraryPhoto: Bool { editorHost.isEditing }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
     let preferences: UserDefaults
     let source: SystemLibraryProviding
@@ -582,7 +583,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         closeReview()
         let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details, intent: intent)
         draft.exportDirectory = exportDirectory
-        editor = draft
+        editorHost.adopt(draft)
         updateBrowseBar()
         lutPanel?.close()
         filmstripMenuTarget = nil
@@ -603,15 +604,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         cancelImage()
         canvas.set(image: nil, resetToFit: true, isNew: true)
-        browser.isHidden = true
-        draft.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(draft)
-        NSLayoutConstraint.activate([
-            draft.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            draft.bottomAnchor.constraint(equalTo: strip.topAnchor),
-            draft.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            draft.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        editorHost.mount(in: view, above: strip.topAnchor)
         draft.prepare()
     }
 
@@ -636,11 +629,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func dismissEdit() {
-        guard let draft = editor else { return }
-        editor = nil
-        draft.stop()
-        draft.removeFromSuperview()
-        browser.isHidden = false
+        guard editorHost.isEditing else { return }
+        editorHost.dismiss()
         updateBrowseBar()
         focusCanvas()
     }
