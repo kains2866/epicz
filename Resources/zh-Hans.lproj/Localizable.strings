@@ -890,9 +890,10 @@ Esc  先关掉右上角的照片信息
 "rot.discard" = "不保存";
 "rot.unsaved.dontAsk" = "以后不再提醒";
 "rot.ask.title" = "保存修改";
-"rot.ask.info" = "覆盖原图会直接改这个文件；另存一份会在同一个文件夹里新建「%@」，原图不动。";
+"rot.ask.info" = "「覆盖原文件」直接修改这个文件。「导出副本」在同一文件夹中新建一份文件，原文件保持原样。";
 "rot.ask.reencode" = "裁剪或拉直过的照片要重新编码，会用高画质保存，拍摄信息保留。";
-"rot.overwrite" = "覆盖原图";
+"rot.overwrite" = "覆盖原文件";
+"rot.exportCopy" = "导出副本";
 "rot.copy" = "另存一份";
 "rot.ask.remember" = "以后都这样保存，不再询问";
 "rot.size.label" = "尺寸：";
@@ -910,7 +911,7 @@ Esc  先关掉右上角的照片信息
 "set.rotSave" = "保存修改：";
 "set.rotSave.ask" = "每次询问";
 "set.rotRemind" = "翻到别的照片时，提醒没保存的修改";
-"set.rotSaveNote" = "选「每次询问」时，旋转（R / L）、裁剪和拉直（⇧R）先只改显示，按 ⌘⌥S 或底部的「保存…」才写进文件；选覆盖原图或另存一份，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。";
+"set.rotSaveNote" = "选「每次询问」时，旋转（R / L）、裁剪和拉直（⇧R）先只改显示，按 ⌘⌥S 或底部的「保存…」才写进文件；选「覆盖原文件」或「导出副本」，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。";
 "msg.atLastPicked" = "已是选中的最后一张";
 "msg.atFirstPicked" = "已是选中的第一张";
 "msg.pickedPos" = "选中的第 %1$d / %2$d 张";
@@ -1629,8 +1630,10 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.notEditable" = "这张照片无法编辑。";
 "photoLibrary.edit.livePhotoUnsupported" = "实况照片仅支持查看。";
 "photoLibrary.edit.invalidInput" = "无法获取编辑所需的全分辨率照片。";
-"photoLibrary.edit.save" = "保存到照片";
-"photoLibrary.edit.exportDraft" = "导出草稿副本…";
+"photoLibrary.edit.save" = "保存并写回图库";
+"photoLibrary.edit.unsaved" = "未保存的编辑";
+"photoLibrary.edit.writtenBack" = "已写回图库";
+"photoLibrary.edit.exportDraft" = "导出副本…";
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
 "photoLibrary.reverseOrder" = "反向排序";

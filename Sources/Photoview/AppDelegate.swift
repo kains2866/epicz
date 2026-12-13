@@ -1802,6 +1802,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
+        if menu === fileMenu {
+            let window = NSApp.keyWindow
+            let inLibrary = (window?.sheetParent ?? window)?.contentViewController is SystemPhotoLibraryViewController
+            menu.items.first { $0.action == #selector(ViewerViewController.saveRotation(_:)) }?.title = inLibrary
+                ? SystemPhotoLibraryEditView.saveTitle : L10n.t("menu.saveRotation", "保存修改")
+            menu.items.first { $0.action == #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:)) }?.isHidden = !inLibrary
+            return
+        }
         if menu === photoMenu {
             let photos = keyPhotosViewer
             let folderOnly = photos == nil ? nil : LibraryPickMenu.folderOnly
@@ -1849,6 +1857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 「文件 › 最近打开」：系统记下的最近打开过的文件夹，点一下在当前窗口打开
     private let recentMenu = NSMenu()
+    private weak var fileMenu: NSMenu?
     private weak var photoMenu: NSMenu?
     private weak var sortMenu: NSMenu?
 
@@ -2170,6 +2179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 文件：打开、交出去、改动文件本身
         addMenu(L10n.t("menu.file", "文件")) { m in
+            fileMenu = m
+            m.delegate = self
             item(m, L10n.t("menu.newWindow", "新建窗口"), #selector(AppDelegate.newWindowAction(_:)), "n").target = self
             item(m, L10n.t("menu.open", "打开…"), #selector(ViewerViewController.openFolderPanel(_:)), "o")
             item(m, L10n.t("library.open", "打开系统照片图库"), #selector(openSystemPhotoLibrary(_:)))
@@ -2220,7 +2231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.rename", "重命名…"), #selector(ViewerViewController.renameCurrent(_:)))
             item(m, L10n.t("menu.saveRotation", "保存修改"), #selector(ViewerViewController.saveRotation(_:)))
-            item(m, L10n.t("photoLibrary.edit.exportDraft", "导出草稿副本…"), #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:)))
+            item(m, SystemPhotoLibraryEditView.exportTitle, #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:))).isHidden = true
             item(m, L10n.t("menu.trash", "移到废纸篓"), #selector(ViewerViewController.trashCurrent(_:)))
             item(m, L10n.t("menu.restoreTrash", "放回刚才删掉的照片"), #selector(ViewerViewController.restoreLastTrash(_:)))
             item(m, L10n.t("menu.revealTrash", "在 Finder 中显示刚才删掉的照片"), #selector(ViewerViewController.revealLastTrash(_:)))

@@ -51,7 +51,7 @@ final class SinglePhotoExportPanel {
             panel.message = L10n.t("exp.resizeMessage", "填长边的像素数，导出一份缩小后的副本，原图不变")
             suffix = "-resized.jpg"
         case .draft:
-            panel.title = L10n.t("photoLibrary.edit.exportDraft", "导出草稿副本…")
+            panel.title = SystemPhotoLibraryEditView.exportTitle
             panel.message = location
             suffix = "-draft.jpg"
         default:

@@ -5493,14 +5493,13 @@ final class ViewerViewController: NSViewController {
             guard let window = view.window else { return }
             let a = NSAlert()
             a.messageText = L10n.t("rot.ask.title", "保存修改")
-            var info = L10n.f("rot.ask.info", "覆盖原图会直接改这个文件；另存一份会在同一个文件夹里新建「%@」，原图不动。",
-                              Straighten.copyURL(for: url, ext: url.pathExtension, cropped: crop != nil).lastPathComponent)
+            var info = L10n.t("rot.ask.info", "「覆盖原文件」直接修改这个文件。「导出副本」在同一文件夹中新建一份文件，原文件保持原样。")
             if degrees != 0 || crop != nil {
                 info += "\n\n" + L10n.t("rot.ask.reencode", "裁剪或拉直过的照片要重新编码，会用高画质保存，拍摄信息保留。")
             }
             a.informativeText = info
-            a.addButton(withTitle: L10n.t("rot.overwrite", "覆盖原图"))
-            a.addButton(withTitle: L10n.t("rot.copy", "另存一份"))
+            a.addButton(withTitle: L10n.t("rot.overwrite", "覆盖原文件"))
+            a.addButton(withTitle: L10n.t("rot.exportCopy", "导出副本"))
             a.addButton(withTitle: L10n.t("rot.bar.cancel", "取消"))
             // 已经记住「覆盖原图」、只是因为裁剪才问的这一次：不再给「以后都这样」，勾了也不会让裁剪不问
             a.showsSuppressionButton = !cropNeedsAsking

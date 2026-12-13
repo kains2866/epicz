@@ -59,6 +59,12 @@ enum SystemPhotoLibraryEditSelfTest {
             _ = b.sendAction(b.action, to: b.target)
         }
         func canvas() -> ZoomableImageView? { visible(ZoomableImageView.self, in: root) { _ in true } }
+        let saveTitle = L10n.t("photoLibrary.edit.save", "保存并写回图库")
+        let unsavedTitle = L10n.t("photoLibrary.edit.unsaved", "未保存的编辑")
+        let writtenBackTitle = L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
+        func showsText(_ text: String) -> Bool {
+            visible(NSTextField.self, in: root) { $0.stringValue == text } != nil
+        }
         guard let p3 = CGColorSpace(name: CGColorSpace.displayP3),
               let context = CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 16, bytesPerRow: 0,
                                       space: p3, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return failures + 1 }
@@ -437,8 +443,9 @@ enum SystemPhotoLibraryEditSelfTest {
 
         press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
-        check(button("photoLibrary.edit.save")?.isEnabled == false, "pristine draft cannot save")
+        check(button("photoLibrary.edit.save")?.isEnabled == false && !showsText(unsavedTitle), "pristine draft cannot save and has no unsaved status")
         press("menu.rotateCCW")
+        check(showsText(unsavedTitle), "rotated draft exposes the unsaved status")
         viewer.goLast(nil)
         viewer.navigateBackward(nil)
         var hostActions = 0
@@ -455,20 +462,65 @@ enum SystemPhotoLibraryEditSelfTest {
         press("rot.bar.done")
         let output = canvas()?.unfilteredDisplayImage
         check(output?.width == 32 && output?.height == 48 && editor.saves.isEmpty, "crop Done only updates visible pixels")
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            window.appearance = NSAppearance(named: appearance)
-            root.layoutSubtreeIfNeeded()
-            for key in ["menu.rotateCW", "menu.rotateCCW", "split.mode.crop", "alert.cancel", "photoLibrary.edit.save", "photoLibrary.edit.exportDraft"] {
-                guard let b = button(key) else { check(false, key); continue }
-                let frame = b.convert(b.bounds, to: root)
-                check(root.bounds.contains(frame) && frame.width >= 20, "640×420 control " + key)
+        check(showsText(unsavedTitle) && !showsText(writtenBackTitle), "completed crop is still an unsaved draft")
+        check(button("photoLibrary.edit.save")?.title == saveTitle, "editor and menu use the same writeback title")
+        for size in [NSSize(width: 640, height: 420), NSSize(width: 1280, height: 860)] {
+            window.setContentSize(size)
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                root.layoutSubtreeIfNeeded()
+                var frames: [NSRect] = []
+                for key in ["menu.rotateCW", "menu.rotateCCW", "split.mode.crop", "alert.cancel", "photoLibrary.edit.save", "photoLibrary.edit.exportDraft"] {
+                    guard let b = button(key), let parent = b.superview else { check(false, key); continue }
+                    let frame = b.convert(b.bounds, to: root)
+                    // AppKit includes extra outer padding in some native button frames.
+                    let alignment = parent.convert(b.alignmentRect(forFrame: b.frame), to: root)
+                    let overlaps = frames.contains { $0.intersects(alignment) }
+                    check(root.bounds.contains(frame) && frame.width >= max(20, b.intrinsicContentSize.width - 1) && !overlaps,
+                          "\(size) fits complete \(key) without overlap (frame \(frame), intrinsic \(b.intrinsicContentSize.width), overlap \(overlaps))")
+                    frames.append(alignment)
+                }
+                capture("writeback-draft-\(Int(size.width))-\(appearance == .aqua ? "light" : "dark")")
             }
         }
+        window.setContentSize(NSSize(width: 640, height: 420))
         check(viewer.protectsEditDraft && AppDelegate().applicationShouldTerminate(NSApp) == .terminateCancel,
               "Quit cannot discard a dirty library draft")
-        press("photoLibrary.edit.save")
+        let saveAction = #selector(ViewerViewController.saveRotation(_:))
+        let draftExportAction = #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:))
+        let fileMenu = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.items.contains { $0.action == saveAction } }
+        if let fileMenu, let saveItem = fileMenu.items.first(where: { $0.action == saveAction }),
+           let draftExportItem = fileMenu.items.first(where: { $0.action == draftExportAction }) {
+            do {
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                    fileMenu.delegate?.menuNeedsUpdate?(fileMenu)
+                    fileMenu.update()
+                    check(saveItem.title == saveTitle && viewer.validateMenuItem(saveItem) && !draftExportItem.isHidden && viewer.validateMenuItem(draftExportItem),
+                          "front Photos editor advertises writeback and draft export in File")
+                }
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(folderWindow) {
+                    fileMenu.delegate?.menuNeedsUpdate?(fileMenu)
+                    fileMenu.update()
+                    check(saveItem.title == L10n.t("menu.saveRotation", "保存修改") && draftExportItem.isHidden && !viewer.validateMenuItem(saveItem),
+                          "switching to a folder restores its save label and hides the library draft command")
+                    viewer.saveRotation(saveItem)
+                    check(editor.saves.isEmpty, "folder focus cannot write to the background Photos draft")
+                }
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                    fileMenu.delegate?.menuNeedsUpdate?(fileMenu)
+                    fileMenu.update()
+                    check(saveItem.title == saveTitle, "switching back restores the library writeback title")
+                    viewer.focusCanvas()
+                    check(NSApp.target(forAction: saveAction, to: nil, from: saveItem) as? SystemPhotoLibraryViewController === viewer &&
+                          NSApp.sendAction(saveAction, to: nil, from: saveItem),
+                          "File menu routes explicit writeback to the current library draft after switching back")
+                }
+            } catch { check(false, "could not switch focus between save menus: \(error)") }
+        } else { check(false, "File menu lacks save or draft export") }
+        if editor.saves.isEmpty { press("photoLibrary.edit.save") }
         guard let first = editor.saves.first else { return failures + 1 }
-        check(first.input.image === image && first.image === output, "save receives prepared input and displayed output")
+        check(editor.saves.count == 1 && editor.prepares.last?.item == assets.item(at: 1) && first.input.image === image && first.image === output,
+              "explicit save submits only the current asset's prepared input and completed crop")
         func sample(_ y: Int) -> NSColor? {
             guard let pixel = first.image.cropping(to: CGRect(x: 4, y: y, width: 1, height: 1)) else { return nil }
             return NSBitmapImageRep(cgImage: pixel).colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB)
@@ -489,23 +541,31 @@ enum SystemPhotoLibraryEditSelfTest {
         host.open(file)
         check(host.contentViewController === viewer && viewer.isEditingLibraryPhoto,
               "host cannot switch to a file during save")
-        first.finish(.failure(CocoaError(.fileWriteUnknown)))
+        check(!showsText(writtenBackTitle), "pending writeback has no success message")
+        let writeError = CocoaError(.fileWriteUnknown)
+        first.finish(.failure(writeError))
         check(button("photoLibrary.edit.save")?.isEnabled == true && button("alert.cancel")?.isEnabled == true &&
               !viewer.validateMenuItem(close) && window.standardWindowButton(.closeButton)?.isEnabled == false &&
               canvas()?.unfilteredDisplayImage === output,
               "failed save keeps edited pixels for retry")
+        check(showsText(unsavedTitle) && showsText(L10n.f("msg.rotFailed", "保存失败： %@", writeError.localizedDescription)) &&
+              !showsText(writtenBackTitle), "failed save shows the existing error and unsaved status without confirmation")
         press("photoLibrary.edit.save")
         first.finish(.success(()))
-        check(editor.saves.count == 2 && button("photoLibrary.edit.save")?.isEnabled != true, "stale save cannot end retry")
+        check(editor.saves.count == 2 && button("photoLibrary.edit.save")?.isEnabled != true && !showsText(writtenBackTitle),
+              "stale save cannot end or announce a retry")
         editor.saves.last?.finish(.success(()))
         source.loads.last?.finish([], assets)
         SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(button("photoLibrary.browse.edit") != nil && source.mainRequest?.asset == "1" &&
               window.standardWindowButton(.closeButton)?.isEnabled == true, "success returns to same asset and restores Close")
+        check(showsText(writtenBackTitle) && !showsText(unsavedTitle), "only successful writeback shows confirmation")
+        capture("writeback-success")
 
         press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
         press("menu.rotateCW")
+        check(!showsText(writtenBackTitle), "the next draft has no stale writeback confirmation")
         source.changed?()
         let narrowed = FakeAssets(count: 2, offset: 8)
         source.loads.last?.finish([], narrowed)
@@ -537,12 +597,68 @@ enum SystemPhotoLibraryEditSelfTest {
         revoked?.finish(.success(input))
         check(source.stops == 1 && editor.saves.count == 3 && canvas()?.unfilteredDisplayImage == nil,
               "permission loss clears draft and rejects late input")
+        failures += testFolderCropSave(folder, window: folderWindow, original: folderPhoto)
         failures += testSearchRefreshPreservesDraft(image: image)
         failures += testBrowseGeometryShortcuts(image: image)
         failures += testEditorCommandsAndIncompleteRender(image: image)
         failures += testDraftCopy(image: image)
         NSLog("LIBRARYEDITTEST summary failures=%d", failures)
         return failures
+    }
+
+    private static func testFolderCropSave(_ folder: ViewerViewController, window: NSWindow, original: URL) -> Int32 {
+        let previousTarget = Straighten.saveTarget
+        let previousSize = SaveSize.last
+        Straighten.saveTarget = .ask
+        SaveSize.last = .original
+        defer { Straighten.saveTarget = previousTarget; SaveSize.last = previousSize }
+
+        func check(_ condition: Bool, _ label: String) -> Bool {
+            if !condition { NSLog("LIBRARYEDITTEST FAIL folder crop: %@", label) }
+            return condition
+        }
+        func wait(_ ready: () -> Bool) -> Bool {
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while !ready() && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            return ready()
+        }
+        guard let originalBytes = try? Data(contentsOf: original) else { return 1 }
+        let directory = original.deletingLastPathComponent()
+        window.makeKeyAndOrderFront(nil)
+        func showCropSave() -> NSWindow? {
+            folder.straighten(nil)
+            folder.rotationBar.debugSelectAspect(.free)
+            guard let overlay = folder.imageView.debugCropOverlay else { return nil }
+            overlay.onChange?(CropGeometry.Crop(center: .zero, size: CGSize(width: 32, height: 40)))
+            folder.finishStraighten(apply: true, explicit: true)
+            folder.saveRotation(nil)
+            return window.attachedSheet
+        }
+        guard let copySheet = showCropSave(), let row = SaveSizeRow.current else {
+            _ = check(false, "missing save confirmation")
+            return 1
+        }
+        guard check(row.overwriteButton?.title == L10n.t("rot.overwrite", "覆盖原文件") &&
+                    row.copyButton?.title == L10n.t("rot.exportCopy", "导出副本"), "confirmation names both write destinations") else {
+            window.endSheet(copySheet, returnCode: .alertThirdButtonReturn)
+            return 1
+        }
+        let cropSize = folder.imageView.pixelSize
+        let expected = (Int(cropSize.width), Int(cropSize.height))
+        window.endSheet(copySheet, returnCode: .alertSecondButtonReturn)
+        func files() -> [URL] {
+            (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        }
+        let copied = wait { !folder.imageView.hasPendingRotation && files().count == 2 }
+        let copySize = files().first { $0.lastPathComponent != original.lastPathComponent }.map(ExportSelfTest.size)
+        guard check(copied && (try? Data(contentsOf: original)) == originalBytes &&
+                    ExportSelfTest.size(original) != expected && copySize.map { $0 == expected } == true,
+                    "export preserves the source and writes the cropped copy (expected \(expected), got \(String(describing: copySize)))"),
+              let overwriteSheet = showCropSave() else { return 1 }
+        let overwriteSize = folder.imageView.pixelSize
+        window.endSheet(overwriteSheet, returnCode: .alertFirstButtonReturn)
+        return check(wait { ExportSelfTest.size(original) == (Int(overwriteSize.width), Int(overwriteSize.height)) } && files().count == 2,
+                     "overwrite updates the original file without creating another copy") ? 0 : 1
     }
 
     private static func testSearchRefreshPreservesDraft(image: CGImage) -> Int32 {
@@ -869,6 +985,7 @@ enum SystemPhotoLibraryEditSelfTest {
             press("menu.rotateCW")
             return viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first
         }
+        let exportTitle = L10n.t("photoLibrary.edit.exportDraft", "导出副本…")
         func sheet(for draft: SystemPhotoLibraryEditView, name: String) throws -> SinglePhotoExportPanel? {
             let destination = directory.appendingPathComponent(name, isDirectory: true)
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
@@ -877,6 +994,7 @@ enum SystemPhotoLibraryEditSelfTest {
             guard wait({ draft.draftExport?.sheet != nil }), let sheet = draft.draftExport?.sheet else {
                 check(false, "draft export did not open the shared save panel"); return nil
             }
+            check(sheet.panel.title == exportTitle, "draft export sheet carries the same copy title")
             sheet.accessory.popup.selectItem(at: BatchExportUI.exportFormats.firstIndex { $0.ext == "jpg" } ?? 0)
             _ = sheet.accessory.popup.sendAction(sheet.accessory.popup.action, to: sheet.accessory.popup.target)
             sheet.accessory.options.apply(ExportOptions(stripGPS: true))
@@ -906,6 +1024,10 @@ enum SystemPhotoLibraryEditSelfTest {
             _ = albums.sendAction(albums.action, to: albums.target)
             source.loads.last?.finish([album], snapshot)
             guard let draft = openDraft() else { return failures + 1 }
+            press("split.mode.crop")
+            guard let overlay = find(CropOverlayView.self, in: draft) else { return failures + 1 }
+            overlay.onChange?(CropGeometry.Crop(center: .zero, size: CGSize(width: 40, height: 56)))
+            press("rot.bar.done")
             guard let cancelled = try sheet(for: draft, name: "cancelled.jpg") else { return failures + 1 }
             cancelled.cancel()
             check(wait { draft.draftExport == nil && window.attachedSheet == nil } && viewer.protectsEditDraft,
@@ -949,7 +1071,7 @@ enum SystemPhotoLibraryEditSelfTest {
             let output = try confirm(successful, name: "confirmed.jpg")
             check(wait { draft.draftExport == nil } && !manager.fileExists(atPath: staleURL.path), "cancelled older export cannot publish during retry")
             let props = ExportSelfTest.props(output)
-            check(ExportSelfTest.size(output) == (image.height, image.width) &&
+            check(ExportSelfTest.size(output) == (40, 56) &&
                   (props[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1 &&
                   (props[kCGImagePropertyProfileName as String] as? String)?.contains("P3") == true &&
                   props[kCGImagePropertyGPSDictionary as String] == nil &&
@@ -957,6 +1079,11 @@ enum SystemPhotoLibraryEditSelfTest {
                   "confirmed draft export uses the edited pixels and carries color and requested metadata")
             check((try Data(contentsOf: original)) == originalBytes && editing.saves.isEmpty && details.renditionRequests == 0 && draft.canSubmitDraft,
                   "export leaves the original and draft intact and never calls Photos writeback or saved-rendition download")
+            let unsaved = L10n.t("photoLibrary.edit.unsaved", "未保存的编辑")
+            func showsUnsaved(in view: NSView) -> Bool {
+                !view.isHidden && ((view as? NSTextField)?.stringValue == unsaved || view.subviews.contains(where: showsUnsaved))
+            }
+            check(showsUnsaved(in: draft), "exporting the cropped copy still leaves an unsaved edit")
             check(details.validation.withLock { $0.checked.allSatisfy { $0 == snapshot.item(at: 0) } },
                   "each publication validates the original asset identity and revision")
 
@@ -992,7 +1119,7 @@ enum SystemPhotoLibraryEditSelfTest {
             check(wait { refreshingDraft.draftExport == nil } && manager.fileExists(atPath: refreshOutput.path) &&
                   details.validation.withLock { $0.checked.count >= firstValidation + 2 },
                   "a matching snapshot resumes draft publication with a fresh album and revision check")
-            viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first?.onFinish?()
+            press("alert.cancel")
             source.loads.last?.finish([album], revisedSnapshot)
 
             guard let removedAlbumDraft = openDraft(), let removedAlbumSheet = try sheet(for: removedAlbumDraft, name: "removed-album.jpg")

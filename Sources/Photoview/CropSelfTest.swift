@@ -883,8 +883,16 @@ extension ViewerViewController {
                     CGImageDestinationAddImage(dest, img, nil)
                     CGImageDestinationFinalize(dest)
                 }
-                func checkbox(_ v: NSView) -> Bool { ((v as? NSButton)?.title == L10n.t("rot.ask.remember", "以后都这样保存，不再询问") && !v.isHidden) || v.subviews.contains(where: checkbox) }
-                expect(!(sheet.contentView.map(checkbox) ?? false), "that dialog has no remember checkbox")
+                func hasButton(_ title: String, in view: NSView) -> Bool {
+                    (view as? NSButton)?.title == title || view.subviews.contains { hasButton(title, in: $0) }
+                }
+                if let content = sheet.contentView {
+                    expect(hasButton(L10n.t("rot.overwrite", "覆盖原文件"), in: content) &&
+                           hasButton(L10n.t("rot.exportCopy", "导出副本"), in: content),
+                           "crop save dialog distinguishes Overwrite Original File and Export Copy")
+                    expect(!hasButton(L10n.t("rot.ask.remember", "以后都这样保存，不再询问"), in: content),
+                           "that dialog has no remember checkbox")
+                }
                 self.view.window?.endSheet(sheet, returnCode: .alertThirdButtonReturn)
             }
         }

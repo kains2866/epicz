@@ -78,6 +78,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
     private var editor: SystemPhotoLibraryEditView?
+    private let writebackHint = ViewerMessageHUD(interactive: false)
+    private var writebackAssetID: String?
+    private var hideWritebackHint: DispatchWorkItem?
     var isEditingLibraryPhoto: Bool { editor != nil }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
     let preferences: UserDefaults
@@ -383,6 +386,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         slideHint.install(in: browser)
         browser.addSubview(pagingHint, positioned: .below, relativeTo: notice)
+        browser.addSubview(writebackHint, positioned: .below, relativeTo: notice)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
         // The saved-edit confirmation uses the first row of the overlay.
@@ -446,6 +450,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             pagingHintTop,
             pagingHint.leadingAnchor.constraint(equalTo: overlayArea.leadingAnchor, constant: 12),
             pagingHint.trailingAnchor.constraint(lessThanOrEqualTo: overlayArea.trailingAnchor, constant: -12),
+            writebackHint.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 4),
+            writebackHint.centerXAnchor.constraint(equalTo: overlayArea.centerXAnchor),
+            writebackHint.widthAnchor.constraint(lessThanOrEqualTo: overlayArea.widthAnchor, constant: -24),
             centeredNotice,
             notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
             notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
@@ -527,6 +534,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         super.viewWillDisappear()
         suspendsOverlays = true
         clearLUTPreview()
+        clearWritebackHint()
         endPageFade()
         updateBrowseBar()
         finishTemporaryPreview()
@@ -554,6 +562,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
         let canOpen = intent == .edit ? canEditSavedStill : canEditBrowseGeometry
         guard canOpen, let selected = displayedAsset, hasAccess() else { return }
+        clearWritebackHint()
         stopSlideshow()
         endComparison(resume: false)
         stopLivePhoto()
@@ -570,12 +579,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.canWriteContent = { [weak self] in self?.source.canPerform(.content, on: [selected]) == true }
         let paused = status.awaitingAction
         let viewport = canvas.imageViewport
-        draft.onFinish = { [weak self] in
+        draft.onFinish = { [weak self] writtenBack in
             guard let self else { return }
             self.dismissEdit()
             if self.searchController.isMounted {
                 self.pendingSearchViewport = SearchViewport(item: selected, state: viewport, member: nil, paused: paused)
             }
+            if writtenBack { self.showWritebackHint(for: selected.id) }
             self.refreshScope(restoring: (selected.id, paused))
         }
         cancelImage()
@@ -590,6 +600,26 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             draft.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         draft.prepare()
+    }
+
+    private func showWritebackHint(for assetID: String) {
+        let text = L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
+        writebackAssetID = assetID
+        writebackHint.message.stringValue = text
+        writebackHint.isHidden = false
+        NSAccessibility.post(element: view, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        let hide = DispatchWorkItem { [weak self] in self?.clearWritebackHint() }
+        hideWritebackHint?.cancel()
+        hideWritebackHint = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: hide)
+    }
+
+    private func clearWritebackHint() {
+        hideWritebackHint?.cancel()
+        hideWritebackHint = nil
+        writebackAssetID = nil
+        writebackHint.isHidden = true
     }
 
     private func dismissEdit() {
@@ -956,6 +986,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        clearWritebackHint()
         lutPanel?.close()
         lutPanel = nil
         lutSelection = nil
@@ -1289,6 +1320,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
         let next = sender.selectedItem?.representedObject as? String
         guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
+        clearWritebackHint()
         stopSlideshow()
         albumID = next
         preferences.set(next, forKey: Self.recentAlbumKey)
@@ -1562,6 +1594,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !paging { endPageFade() }
         clearPagingHint()
         let item = assets.item(at: next)
+        if let writebackAssetID, writebackAssetID != item.id { clearWritebackHint() }
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
         var fadeFrom: PageFadeSource?

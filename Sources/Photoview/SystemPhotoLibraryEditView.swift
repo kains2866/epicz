@@ -7,12 +7,16 @@ final class SystemPhotoLibraryEditView: NSView {
     private let albumID: String?
     var checkAccess: () -> Bool = { false }
     var canWriteContent: () -> Bool = { false }
-    var onFinish: (() -> Void)?
+    var onFinish: ((_ writtenBack: Bool) -> Void)?
     var exportDirectory: URL?
+
+    nonisolated static var saveTitle: String { L10n.t("photoLibrary.edit.save", "保存并写回图库") }
+    nonisolated static var exportTitle: String { L10n.t("photoLibrary.edit.exportDraft", "导出副本…") }
 
     private let provider: LibraryEditingProviding
     private let details: LibraryDetailsProviding
     private let canvas = ZoomableImageView()
+    private let unsaved = NSTextField(labelWithString: L10n.t("photoLibrary.edit.unsaved", "未保存的编辑"))
     private let status = NSTextField(wrappingLabelWithString: "")
     private let statusBar = NSVisualEffectView()
     enum Intent { case edit, left, right, crop }
@@ -53,8 +57,8 @@ final class SystemPhotoLibraryEditView: NSView {
     private lazy var retry = control("photoLibrary.retry", "重试", #selector(retryPreparation))
     private lazy var download = control("update.download", "下载", #selector(downloadOriginal))
     private lazy var dismiss = control("trashhelp.ok", "好", #selector(discard))
-    private lazy var save = control("photoLibrary.edit.save", "保存到照片", #selector(saveEdit))
-    private lazy var export = control("photoLibrary.edit.exportDraft", "导出草稿副本…", #selector(exportDraftCopy))
+    private lazy var save = localizedControl("photoLibrary.edit.save", Self.saveTitle, #selector(saveEdit))
+    private lazy var export = localizedControl("photoLibrary.edit.exportDraft", Self.exportTitle, #selector(exportDraftCopy))
     private weak var lockedCloseButton: NSButton?
     private var previousCloseEnabled = false
 
@@ -90,8 +94,16 @@ final class SystemPhotoLibraryEditView: NSView {
         for control in [cancelExport] + geometry.map(\.view) + [download, retry, cancel, export, save, dismiss] {
             bar.stack.addArrangedSubview(control)
         }
-        status.textColor = .labelColor
-        status.alignment = .center
+        unsaved.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let statusLabels = NSStackView(views: [unsaved, status])
+        statusLabels.orientation = .vertical
+        statusLabels.alignment = .centerX
+        statusLabels.spacing = 3
+        statusLabels.translatesAutoresizingMaskIntoConstraints = false
+        for label in [unsaved, status] {
+            label.textColor = .labelColor
+            label.alignment = .center
+        }
         status.maximumNumberOfLines = 3
         statusBar.material = .hudWindow
         statusBar.blendingMode = .withinWindow
@@ -99,7 +111,7 @@ final class SystemPhotoLibraryEditView: NSView {
         statusBar.wantsLayer = true
         statusBar.layer?.cornerRadius = 8
         status.translatesAutoresizingMaskIntoConstraints = false
-        statusBar.addSubview(status)
+        statusBar.addSubview(statusLabels)
         bottomControls.orientation = .vertical
         bottomControls.alignment = .centerX
         bottomControls.spacing = 6
@@ -114,10 +126,10 @@ final class SystemPhotoLibraryEditView: NSView {
             bottomControls.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
             bottomControls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             statusBar.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -16),
-            status.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
-            status.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
-            status.topAnchor.constraint(equalTo: statusBar.topAnchor, constant: 4),
-            status.bottomAnchor.constraint(equalTo: statusBar.bottomAnchor, constant: -4),
+            statusLabels.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 10),
+            statusLabels.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
+            statusLabels.topAnchor.constraint(equalTo: statusBar.topAnchor, constant: 4),
+            statusLabels.bottomAnchor.constraint(equalTo: statusBar.bottomAnchor, constant: -4),
             canvas.topAnchor.constraint(equalTo: topAnchor),
             canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -128,7 +140,11 @@ final class SystemPhotoLibraryEditView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func control(_ key: String, _ fallback: String, _ action: Selector) -> NSButton {
-        let button = NSButton(title: L10n.t(key, fallback), target: self, action: action)
+        localizedControl(key, L10n.t(key, fallback), action)
+    }
+
+    private func localizedControl(_ key: String, _ title: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
         button.identifier = NSUserInterfaceItemIdentifier(key)
         button.bezelStyle = .rounded
         return button
@@ -165,7 +181,9 @@ final class SystemPhotoLibraryEditView: NSView {
         }
         save.isEnabled = canSaveDraft
         export.isEnabled = canSubmitDraft
-        statusBar.isHidden = status.stringValue.isEmpty
+        unsaved.isHidden = !ready || validating || !(cropping || canvas.hasPendingRotation)
+        status.isHidden = status.stringValue.isEmpty
+        statusBar.isHidden = unsaved.isHidden && status.isHidden
         if case .unavailable = phase {
             dismiss.isHidden = false
         } else {
@@ -413,7 +431,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     @objc private func discard() {
-        if draftExport == nil && !isSaving { onFinish?() }
+        if draftExport == nil && !isSaving { onFinish?(false) }
     }
 
     @objc func saveEdit() {
@@ -428,7 +446,7 @@ final class SystemPhotoLibraryEditView: NSView {
             guard let self, self.generation == token, self.isSaving, self.checkAccess() else { return }
             switch result {
             case .success:
-                self.onFinish?()
+                self.onFinish?(true)
             case let .failure(error):
                 switch error as? LibraryEditingError {
                 case .changed, .permission:
