@@ -403,9 +403,21 @@ enum SystemPhotoLibrarySelfTest {
             _ = photosArrows[1].sendAction(photosArrows[1].action, to: photosArrows[1].target)
             check(unavailable(photosArrows) && photos.displayedAsset?.id == previous, description)
         }
+        // The menu and the buttons read the same capability, so a visible control is never enabled while its action would refuse.
+        let infoItem = NSMenuItem(title: "", action: #selector(photos.toggleInfoPanel(_:)), keyEquivalent: "")
+        let stripItem = NSMenuItem(title: "", action: #selector(photos.toggleFilmstrip(_:)), keyEquivalent: "")
+        photos.updateToolButtons()
+        check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "Info is available before a temporary preview")
         check(photos.beginPeek(), "paging fixture opens temporary preview")
         checkBlocked("temporary preview hides and disables the paging buttons")
+        photos.updateToolButtons()
+        check(!photos.tools.info.isEnabled && !photos.validateMenuItem(infoItem),
+              "temporary preview disables the Info button and menu item together")
+        check(!photos.validateMenuItem(stripItem), "temporary preview disables the filmstrip menu item")
         photos.endPeek()
+        photos.updateToolButtons()
+        check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "ending the temporary preview restores Info")
+        check(photos.validateMenuItem(stripItem), "ending the temporary preview restores the filmstrip menu item")
         photos.toggleSlideshow(nil)
         check(photos.slideshow.active, "paging fixture starts a slideshow")
         checkBlocked("slideshow keeps control of pointer motion and disables browse paging buttons")
@@ -415,6 +427,11 @@ enum SystemPhotoLibrarySelfTest {
                 photos.toggleCompare(nil)
                 check(photos.comparison != nil, "paging fixture opens comparison")
                 checkBlocked("comparison owns navigation while the browse paging buttons are disabled")
+                // Geometry editing is unavailable while a comparison owns the canvas, as its browse button is hidden.
+                for action in [#selector(photos.rotateCCW(_:)), #selector(photos.rotateCW(_:)), #selector(photos.straighten(_:))] {
+                    let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                    check(!photos.validateMenuItem(item), "comparison disables the \(action) menu item like its browse button")
+                }
                 photos.endComparison(resume: true)
             }
         } catch { check(false, "cannot focus the paging fixture for comparison: \(error)") }
