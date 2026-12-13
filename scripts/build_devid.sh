@@ -22,19 +22,14 @@ release_args=(-c release --arch arm64 --arch x86_64)
 swift build "${release_args[@]}"
 bin_dir=$(swift build "${release_args[@]}" --show-bin-path)
 
+xcrun lipo "$bin_dir/Flipic" -verify_arch arm64
+xcrun lipo "$bin_dir/Flipic" -verify_arch x86_64
+test -s Resources/Flipic.icns
 rm -rf "$OUT"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$bin_dir/Flipic" "$APP/Contents/MacOS/Flipic"
+bash scripts/assemble_app_bundle.sh "$bin_dir/Flipic" "$APP"
 strip -x "$APP/Contents/MacOS/Flipic"
-cp "Resources/Info.plist" "$APP/Contents/Info.plist"
-cp "Resources/Flipic.icns" "$APP/Contents/Resources/"
-cp LICENSE "$APP/Contents/Resources/"
-cp Resources/ContentLabels.json "$APP/Contents/Resources/"
-LANGS="zh-Hans zh-Hant en ja ko fr de es it pt-BR ru ar tr vi"
-for lang in $LANGS; do
-    mkdir -p "$APP/Contents/Resources/$lang.lproj"
-    cp "Resources/$lang.lproj/"{Localizable,InfoPlist}.strings "$APP/Contents/Resources/$lang.lproj/"
-done
+bash scripts/test_app_identity.sh "$APP"
+bash scripts/test_content_labels.sh "$APP"
 
 codesign --force --options runtime --entitlements Flipic-standalone.entitlements --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
