@@ -170,6 +170,19 @@ final class LibraryPhotoComparison {
         resize()
     }
 
+    var zoomTarget: ZoomableImageView? {
+        if let overlay {
+            let before = overlay.beforeView
+            let after = overlay.afterView
+            if view.window?.firstResponder === after, after.currentImage != nil { return after }
+            if before.currentImage != nil { return before }
+            return after.currentImage != nil ? after : nil
+        }
+        guard renditions.indices.contains(active) else { return nil }
+        let image = renditions[active].image
+        return image.currentImage != nil ? image : nil
+    }
+
     func focus() {
         if let overlay { overlay.focusImage() }
         else if renditions.indices.contains(active) { view.window?.makeFirstResponder(renditions[active].image) }

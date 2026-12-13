@@ -2026,10 +2026,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     @objc func goFirst(_ sender: Any?) { select(0) }
     @objc func goLast(_ sender: Any?) { select((assets?.count ?? 0) - 1) }
-    @objc func zoomIn(_ sender: Any?) { if canZoom { zoomTarget.zoomIn() } }
-    @objc func zoomOut(_ sender: Any?) { if canZoom { zoomTarget.zoomOut() } }
-    @objc func zoomFit(_ sender: Any?) { if canZoom { zoomTarget.fit(animate: true) } }
-    @objc func zoomActual(_ sender: Any?) { if canZoom { zoomTarget.actualSize() } }
+    @objc func zoomIn(_ sender: Any?) { zoomTarget?.zoomIn() }
+    @objc func zoomOut(_ sender: Any?) { zoomTarget?.zoomOut() }
+    @objc func zoomFit(_ sender: Any?) { zoomTarget?.fit(animate: true) }
+    @objc func zoomActual(_ sender: Any?) { zoomTarget?.actualSize() }
     @objc func toggleFilmstrip(_ sender: Any?) {
         guard editor == nil else { return }
         guard !isPeeking else { return }
@@ -2088,9 +2088,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         display(next, in: assets)
     }
 
-    private var zoomTarget: ZoomableImageView {
-        guard let comparison, !comparison.renditions.isEmpty else { return canvas }
-        return comparison.renditions[comparison.active].image
+    private var zoomTarget: ZoomableImageView? {
+        guard displayedAsset?.isVideo == false else { return nil }
+        if let comparison { return comparison.zoomTarget }
+        return canvas.currentImage != nil ? canvas : nil
     }
 
     func endPageFade() {
@@ -2397,8 +2398,7 @@ extension SystemPhotoLibraryViewController {
         mediaScopeReady && displayedAsset?.isVideo == false && comparison == nil && !isPeeking && !slideshow.active &&
             !exportBusy && batch == nil && !shareBusy && !originals.isBusy
     }
-    /// Zoom acts on the comparison pane while a comparison is open, so it follows the target rather than the main canvas.
-    private var canZoom: Bool { displayedAsset?.isVideo == false && zoomTarget.currentImage != nil }
+    private var canZoom: Bool { zoomTarget != nil }
 
     private var membershipWindow: NSWindow? {
         guard libraryToolsAvailable, membershipSnapshotReady, !scopeLoadPending, !validatingSelection,

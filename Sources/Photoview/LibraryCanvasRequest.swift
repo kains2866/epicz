@@ -19,8 +19,7 @@ final class LibraryCanvasRequest {
         token = nil
     }
 
-    /// Takes the ID returned after `begin()`. Returns `false` and leaves the ID to the caller when the
-    /// generation already ended.
+    /// Stores the ID if its captured generation is still current. Otherwise the caller cancels it.
     func accept(_ token: Int32, for generation: Int) -> Bool {
         guard isCurrent(generation) else { return false }
         self.token = token
