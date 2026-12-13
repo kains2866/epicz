@@ -1,0 +1,31 @@
+name: macOS regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check shell syntax
+        shell: bash
+        run: |
+          while IFS= read -r -d '' script; do
+            bash -n "$script" || exit
+          done < <(git ls-files -z '*.sh')
+      - name: Build, test and inspect the app bundle
+        shell: bash
+        run: |
+          xcodebuild -version
+          swift --version
+          bash scripts/run_photos_regression.sh packaging lut-core photo-search-index library-picks-core
