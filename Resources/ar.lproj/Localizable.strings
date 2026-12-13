@@ -1513,6 +1513,8 @@ Return  إعادة تسمية الصورة الحالية
 "lut.preview.title" = "معاينة LUT";
 "lut.preview.close" = "إغلاق المعاينة";
 "lut.preview.photosSaved" = "تستخدم المشاركة والنسخ النسخة المحفوظة.";
+"lut.preview.photosSavedCompact" = "المشاركة والنسخ من النسخة المحفوظة.";
+"lut.preview.titleCompact" = "معاينة LUT";
 "menu.exportCopy" = "تصدير نسخة…";
 "exp.copy.lutHint" = "استخدم قائمة LUT لتغيير الفلتر في النسخة أو إزالته.";
 "lut.panel.imported" = "جداول LUT المستوردة";

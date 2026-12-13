@@ -19,12 +19,12 @@ enum SystemPhotoLibraryLUTSelfTest {
         nonisolated func validateCurrent(_ item: LibraryImageItem) throws {}
     }
 
-    static func run() -> Int32 {
+    static func run(layoutOnly: Bool = false) -> Int32 {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("epicz-library-lut-\(UUID())")
         do {
             try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: scratch) }
-            try preview(in: scratch)
+            try preview(in: scratch, layoutOnly: layoutOnly)
             NSLog("LIBRARYLUTTEST summary 0 failures")
             return 0
         } catch {
@@ -33,8 +33,11 @@ enum SystemPhotoLibraryLUTSelfTest {
         }
     }
 
+    private static func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+
     private static func verifyNarrowPreview(_ viewer: SystemPhotoLibraryViewController, window: NSWindow, hud: NSView,
-                                            title: NSTextField, note: NSTextField, close: NSButton) throws {
+                                            title: NSTextField, note: NSTextField, close: NSButton,
+                                            savedVersion: String, previewTitle: String, minimumHeight: Bool) throws {
         let root = viewer.view
         let canvas = viewer.canvas
         let originalSize = root.bounds.size
@@ -52,9 +55,17 @@ enum SystemPhotoLibraryLUTSelfTest {
         func findPanel(in view: NSView) -> InfoPanelView? {
             (view as? InfoPanelView) ?? view.subviews.lazy.compactMap { findPanel(in: $0) }.first
         }
-        guard let noteCell = note.cell else { throw Failure(description: "missing preview note cell") }
+        guard let noteCell = note.cell, let overlayHost = viewer.overlayArea.owningView else {
+            throw Failure(description: "missing preview note cell or overlay host")
+        }
+        let rtl = root.userInterfaceLayoutDirection == .rightToLeft
+        if CommandLine.arguments.contains("-AppleTextDirection"), !rtl {
+            throw Failure(description: "the fixture did not exercise AppKit right-to-left layout")
+        }
+        let compactText = L10n.t("lut.preview.photosSavedCompact", "分享和拷贝均使用已存版本。")
+        let compactTitle = L10n.t("lut.preview.titleCompact", "LUT 预览")
         var failures: [String] = []
-        func checkLayout(_ scenario: String, width: CGFloat, docked: Bool? = nil) {
+        func checkLayout(_ scenario: String, width: CGFloat, height: CGFloat? = nil, docked: Bool? = nil) {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 window.appearance = NSAppearance(named: appearance)
                 root.layoutSubtreeIfNeeded()
@@ -69,28 +80,51 @@ enum SystemPhotoLibraryLUTSelfTest {
                 let buttonFits = close.bounds.width + 1 >= close.intrinsicContentSize.width
                 let panelFits = docked.map { info?.isHidden == false && info?.docked == $0 && !frame.intersects(infoFrame) }
                     ?? (info?.isHidden != false)
-                let contained = [title as NSView, note, close].allSatisfy { hud.bounds.contains($0.convert($0.bounds, to: hud)) }
-                let status = "\(scenario) \(appearance.rawValue) canvas=\(canvas.bounds.width) HUD=\(frame) "
-                    + "Info=\(infoFrame) closeHit=\(reachesClose) titleFits=\(titleFits) buttonFits=\(buttonFits) "
-                    + "note=\(note.bounds.size) requiredHeight=\(noteHeight)"
-                if abs(canvas.bounds.width - width) < 1 && panelFits && reachesClose && close.isEnabled
-                    && canvas.bounds.contains(hud.convert(hud.bounds, to: canvas)) && contained && noteFits && titleFits && buttonFits {
+                let titleFrame = title.convert(title.bounds, to: hud)
+                let closeFrame = close.convert(close.bounds, to: hud)
+                let noteFrame = note.convert(note.bounds, to: hud)
+                let contained = [titleFrame, closeFrame, noteFrame].allSatisfy(hud.bounds.contains)
+                let closeFollowsTitle = rtl ? closeFrame.maxX <= titleFrame.minX : titleFrame.maxX <= closeFrame.minX
+                let peekControlsFit = closeFollowsTitle && !titleFrame.union(closeFrame).intersects(noteFrame)
+                    && closeFrame.width >= 24 && closeFrame.height >= 24
+                    && close.imagePosition == .imageOnly && close.toolTip == close.title && close.accessibilityLabel() == close.title
+                let copyMatches = canvas.isPeeking
+                    ? title.stringValue == compactTitle && note.stringValue == compactText && peekControlsFit
+                    : title.stringValue == previewTitle && note.stringValue == savedVersion && close.imagePosition != .imageOnly
+                let overlayFrame = viewer.overlayArea.frame
+                let overlayHUD = hud.convert(hud.bounds, to: overlayHost)
+                let topOffset = overlayHost.isFlipped ? overlayHUD.minY - overlayFrame.minY : overlayFrame.maxY - overlayHUD.maxY
+                let offsetFits = abs(topOffset - (canvas.isPeeking ? 6 : 48)) < 1
+                let histogram = viewer.inspect.histogramView
+                let histogramClear = !canvas.isPeeking || histogram.isHidden || !frame.intersects(histogram.convert(histogram.bounds, to: root))
+                let heightFits = height.map { abs(canvas.bounds.height - $0) < 1 && abs(window.frame.height - $0) < 1 } ?? true
+                let status = "\(scenario) \(appearance.rawValue) window=\(window.frame.size) canvas=\(canvas.bounds.size) HUD=\(frame) "
+                    + "offset=\(topOffset) Info=\(infoFrame) closeHit=\(reachesClose) titleFits=\(titleFits) buttonFits=\(buttonFits) "
+                    + "note=\(note.bounds.size) requiredHeight=\(noteHeight) copy=\(copyMatches) histogramClear=\(histogramClear) rtl=\(rtl)"
+                if abs(canvas.bounds.width - width) < 1 && heightFits && panelFits && reachesClose && close.isEnabled
+                    && canvas.bounds.contains(hud.convert(hud.bounds, to: canvas)) && contained && titleFits && noteFits && buttonFits
+                    && copyMatches && offsetFits && histogramClear {
                     NSLog("LIBRARYLUTTEST ok %@", status)
                 } else {
                     failures.append(status)
                 }
             }
         }
-        func checkPeek(_ scenario: String) {
+        func checkPeek(_ scenario: String, minimumHeight: Bool = false) {
             canvas.enterPeek()
             if canvas.isPeeking {
-                checkLayout(scenario, width: 160)
+                if minimumHeight {
+                    // Resize the full-size content window while Space preview owns its minimum frame.
+                    window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 160, height: 120)), display: true)
+                }
+                checkLayout(scenario, width: 160, height: minimumHeight ? 120 : nil)
                 canvas.endPeek()
             } else {
                 failures.append("could not enter Space preview")
             }
         }
         checkPeek("Space preview")
+        if minimumHeight { checkPeek("Minimum Space preview", minimumHeight: true) }
         window.setContentSize(NSSize(width: 640, height: 420))
         viewer.toggleInfoPanel(nil)
         info = findPanel(in: root)
@@ -101,7 +135,53 @@ enum SystemPhotoLibraryLUTSelfTest {
         if !failures.isEmpty { throw Failure(description: failures.joined(separator: "\nLIBRARYLUTTEST FAIL ")) }
     }
 
-    private static func preview(in scratch: URL) throws {
+    private static func verifyKeyboardDismissal(_ viewer: SystemPhotoLibraryViewController, window: NSWindow, hud: NSView,
+                                               close: NSButton, savedVersion: String, restorePreview: () throws -> Void) throws {
+        let canvas = viewer.canvas
+        let originalFrame = window.frame
+        let minimumSize = NSSize(width: 160, height: 120)
+        defer { canvas.endPeek() }
+        func press(_ code: UInt16, _ chars: String) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, characters: chars,
+                                               charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else {
+                throw Failure(description: "missing keyboard event")
+            }
+            window.sendEvent(event)
+        }
+        func enterMinimumPeek() throws {
+            canvas.enterPeek()
+            window.setFrame(NSRect(origin: window.frame.origin, size: minimumSize), display: true)
+            try restorePreview()
+            viewer.view.layoutSubtreeIfNeeded()
+            guard canvas.isPeeking, canvas.bounds.size == minimumSize, window.makeFirstResponder(canvas) else {
+                throw Failure(description: "could not focus the minimum Space preview")
+            }
+        }
+        for (code, chars) in [(UInt16(36), "\r"), (UInt16(49), " ")] {
+            try enterMinimumPeek()
+            let source = canvas.unfilteredDisplayImage
+            try press(48, "\t")
+            guard window.firstResponder === close else {
+                throw Failure(description: "Tab did not focus Close Preview in the minimum Space preview")
+            }
+            try press(code, chars)
+            guard canvas.isPeeking, canvas.lutPreviewImage == nil, canvas.unfilteredDisplayImage === source,
+                  hud.isHiddenOrHasHiddenAncestor, window.firstResponder === canvas else {
+                throw Failure(description: "key \(code) did not close the LUT preview and restore canvas focus")
+            }
+            canvas.endPeek()
+        }
+        try enterMinimumPeek()
+        try press(53, "\u{1B}")
+        let labels = descendants(hud).compactMap { ($0 as? NSTextField)?.stringValue }
+        guard !canvas.isPeeking, window.frame.size == originalFrame.size, canvas.lutPreviewImage != nil,
+              !hud.isHiddenOrHasHiddenAncestor, labels.contains(savedVersion), close.imagePosition != .imageOnly else {
+            throw Failure(description: "Escape did not restore the regular LUT indicator after the minimum Space preview")
+        }
+    }
+
+    private static func preview(in scratch: URL, layoutOnly: Bool) throws {
         func expect(_ success: Bool, _ message: String) throws {
             if !success { throw Failure(description: message) }
         }
@@ -112,7 +192,6 @@ enum SystemPhotoLibraryLUTSelfTest {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
         }
-        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         func previewHUD(in view: NSView) -> NSView? {
             descendants(view).first { $0.identifier?.rawValue == "viewer.lutPreview" && !$0.isHiddenOrHasHiddenAncestor }
         }
@@ -151,7 +230,12 @@ enum SystemPhotoLibraryLUTSelfTest {
         let source = FakeLibrary()
         let details = Details()
         let viewer = SystemPhotoLibraryViewController(source: source, details: details)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        let style: NSWindow.StyleMask = layoutOnly ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : [.titled]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: style, backing: .buffered, defer: false)
+        if layoutOnly {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+        }
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
         let root = viewer.view
@@ -232,7 +316,19 @@ enum SystemPhotoLibraryLUTSelfTest {
               let title = descendants(hud).compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == previewTitle }) else {
             throw Failure(description: "missing LUT preview labels")
         }
-        try verifyNarrowPreview(viewer, window: window, hud: hud, title: title, note: note, close: close)
+        try verifyNarrowPreview(viewer, window: window, hud: hud, title: title, note: note, close: close,
+                                savedVersion: savedVersion, previewTitle: previewTitle, minimumHeight: layoutOnly)
+        if layoutOnly {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                try verifyKeyboardDismissal(viewer, window: window, hud: hud, close: close, savedVersion: savedVersion) {
+                    popup.selectItem(withTitle: preset.name)
+                    _ = popup.sendAction(popup.action, to: popup.target)
+                    try wait("the minimum Space preview did not show the LUT indicator") { previewHUD(in: root) != nil }
+                }
+            }
+            NSLog("LIBRARYLUTTEST ok minimum Space preview keyboard activation and Escape")
+            return
+        }
         let defaults = UserDefaults.standard
         let previousFormat = defaults.object(forKey: "export.format")
         defer { defaults.set(previousFormat, forKey: "export.format") }
@@ -269,6 +365,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         try FileManager.default.copyItem(at: saved, to: folderSource)
         details.deliver?(.success(saved))
         guard let sheet = viewer.photoExport?.sheet else { throw Failure(description: "library export sheet missing") }
+        // The save panel service mirrors its title asynchronously once the sheet attaches.
         try expect(sheet.panel.title == copyTitle, "the Photos export sheet did not identify the copy")
         try wait("export did not inherit the live LUT strength") { sheet.accessory.options.selectedLUT?.intensity == 0.75 }
         try wait("save sheet did not select the fixture directory") {

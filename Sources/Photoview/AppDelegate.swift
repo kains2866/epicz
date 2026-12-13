@@ -201,6 +201,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        let lutLayoutOnly = CommandLine.arguments.contains("--system-photo-library-lut-layout-test")
+        if photoWorkflowFixtures(for: lutLayoutOnly ? "--system-photo-library-lut-layout-test" : "--system-photo-library-lut-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryLUTSelfTest.run(layoutOnly: lutLayoutOnly)) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-viewer-test") {
             Theme.apply()
             buildMenu()

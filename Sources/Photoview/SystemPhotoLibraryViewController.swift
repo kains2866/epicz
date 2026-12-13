@@ -87,6 +87,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let source: SystemLibraryProviding
     let canvas = ZoomableImageView()
     private var lutPreviewHUD: ViewerLUTPreviewHUD!
+    private static let lutPreviewOffset: CGFloat = 48
+    private lazy var lutPreviewTop = lutPreviewHUD.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: Self.lutPreviewOffset)
     private let lutPreview = EpiczLUTRendering.Preview()
     private var lutPanel: EpiczLUTPanel?
     private var lutSelection: EpiczLUTPanel.Selection?
@@ -172,7 +174,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var stripVisible = true { didSet { updateBrowseBar() } }
     let overlayArea = NSLayoutGuide()
     lazy var overlaysBelowToolbar = overlayArea.topAnchor.constraint(greaterThanOrEqualTo: titleBar.bottomAnchor)
-    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)? { didSet { updateBrowseBar() } }
+    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)? {
+        didSet {
+            lutPreviewHUD.usesPhotosPeekLayout = isPeeking
+            lutPreviewTop.constant = isPeeking ? 6 : Self.lutPreviewOffset
+            writebackHint.isHidden = isPeeking || writebackAssetID == nil
+            updateBrowseBar()
+        }
+    }
     var restoresPeekItem = true
     var peekKey: (code: UInt16, time: TimeInterval)?
     var pendingZoom: ZoomableImageView.ViewState?
@@ -391,11 +400,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
         // The saved-edit confirmation uses the first row of the overlay.
-        lutPreviewHUD = canvas.installLUTPreviewHUD(below: overlayArea.topAnchor, offset: 48, showsSavedVersion: true) { [weak self] in
+        lutPreviewHUD = canvas.installLUTPreviewHUD(showsSavedVersion: true) { [weak self] in
             guard let self, self.hasAccess() else { return }
             self.lutPanel?.clearSelection()
             self.focusCanvas()
         }
+        lutPreviewTop.isActive = true
         let preferredTop = overlayArea.topAnchor.constraint(equalTo: canvas.topAnchor)
         preferredTop.priority = .defaultLow
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
@@ -607,7 +617,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let text = L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
         writebackAssetID = assetID
         writebackHint.message.stringValue = text
-        writebackHint.isHidden = false
+        writebackHint.isHidden = isPeeking
         NSAccessibility.post(element: view, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         let hide = DispatchWorkItem { [weak self] in self?.clearWritebackHint() }
@@ -834,9 +844,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         refreshInspection()
     }
 
+    private func updateHistogramVisibility() {
+        let histogram = inspect.histogramView
+        // Keep a floating histogram from covering the LUT controls in short Space previews.
+        let overlapsLUT = isPeeking && !lutPreviewHUD.isHiddenOrHasHiddenAncestor
+            && histogram.frame.intersects(lutPreviewHUD.convert(lutPreviewHUD.bounds, to: browser))
+        let hidden = !inspect.showHistogram || !canInspect || canvas.inspectedImage == nil || overlapsLUT
+        if histogram.isHidden != hidden { histogram.isHidden = hidden }
+    }
+
     func refreshInspection(notifyMissingFocus: Bool = false) {
         let image = canInspect ? canvas.inspectedImage : nil
-        inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
+        updateHistogramVisibility()
         inspect.refresh(on: canvas, image: image, preservesAF: true, canApply: { [weak self] in
             guard let self else { return false }
             return self.hasAccess() && self.canInspect
@@ -2034,6 +2053,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        updateHistogramVisibility()
         searchController.updateKeyLoopIfNeeded(in: view.window)
         comparison?.resize()
     }

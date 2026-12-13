@@ -58,6 +58,34 @@ final class ViewerLUTPreviewHUD: ViewerMessageHUD {
     private let actions = NSStackView()
     private var savedVersion: NSTextField?
     private var actionWidth: CGFloat = 0
+    private lazy var peekCloseSize = [closeButton.widthAnchor.constraint(equalToConstant: 24),
+                                      closeButton.heightAnchor.constraint(equalToConstant: 24)]
+
+    var usesPhotosPeekLayout = false {
+        didSet {
+            guard usesPhotosPeekLayout != oldValue, let savedVersion else { return }
+            let close = closeButton
+            if usesPhotosPeekLayout {
+                // A short canvas cannot hold the full sentence beside a titled button.
+                savedVersion.stringValue = L10n.t("lut.preview.photosSavedCompact", "分享和拷贝均使用已存版本。")
+                message.stringValue = L10n.t("lut.preview.titleCompact", "LUT 预览")
+                close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: close.title)
+                close.imagePosition = .imageOnly
+                close.isBordered = false
+                close.toolTip = close.title
+                NSLayoutConstraint.activate(peekCloseSize)
+            } else {
+                savedVersion.stringValue = L10n.t("lut.preview.photosSaved", "分享和拷贝使用已保存的版本。")
+                message.stringValue = L10n.t("lut.preview.title", "LUT 预览")
+                close.imagePosition = .noImage
+                close.image = nil
+                close.isBordered = true
+                close.toolTip = nil
+                NSLayoutConstraint.deactivate(peekCloseSize)
+            }
+            needsLayout = true
+        }
+    }
 
     init(showsSavedVersion: Bool, onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -70,6 +98,7 @@ final class ViewerLUTPreviewHUD: ViewerMessageHUD {
         close.controlSize = .small
         close.bezelStyle = .rounded
         close.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        close.setAccessibilityLabel(close.title)
         stack.removeArrangedSubview(message)
         actions.orientation = .horizontal
         actions.alignment = .centerY
@@ -100,16 +129,23 @@ final class ViewerLUTPreviewHUD: ViewerMessageHUD {
 
     override func layout() {
         super.layout()
-        let compact = bounds.width < actionWidth + 26
-        let orientation: NSUserInterfaceLayoutOrientation = compact ? .vertical : .horizontal
-        let inset: CGFloat = compact ? 6 : 13
+        let stacked = !usesPhotosPeekLayout && bounds.width < actionWidth + 26
+        let orientation: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
+        let inset: CGFloat = stacked || usesPhotosPeekLayout ? 6 : 13
+        let verticalInset: CGFloat = usesPhotosPeekLayout ? 5 : 9
+        let actionSpacing: CGFloat = usesPhotosPeekLayout ? 4 : (stacked ? 5 : 12)
+        let bezel: NSButton.BezelStyle = stacked ? .inline : .rounded
         if actions.orientation != orientation {
             actions.orientation = orientation
-            actions.alignment = compact ? .leading : .centerY
-            actions.spacing = compact ? 5 : 12
-            closeButton.bezelStyle = compact ? .inline : .rounded
-            stack.edgeInsets = NSEdgeInsets(top: 9, left: inset, bottom: 9, right: inset)
+            actions.alignment = stacked ? .leading : .centerY
         }
+        if actions.spacing != actionSpacing { actions.spacing = actionSpacing }
+        if !usesPhotosPeekLayout, closeButton.bezelStyle != bezel { closeButton.bezelStyle = bezel }
+        if stack.edgeInsets.left != inset || stack.edgeInsets.top != verticalInset {
+            stack.edgeInsets = NSEdgeInsets(top: verticalInset, left: inset, bottom: verticalInset, right: inset)
+        }
+        let stackSpacing: CGFloat = usesPhotosPeekLayout ? 4 : 5
+        if stack.spacing != stackSpacing { stack.spacing = stackSpacing }
         if let savedVersion {
             let width = max(1, floor(bounds.width - 2 * inset))
             if savedVersion.preferredMaxLayoutWidth != width {

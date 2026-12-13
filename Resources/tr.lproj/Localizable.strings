@@ -1513,6 +1513,8 @@ Açmak için klasör veya resim sürükleyin";
 "lut.preview.title" = "LUT Önizlemesi";
 "lut.preview.close" = "Önizlemeyi Kapat";
 "lut.preview.photosSaved" = "Paylaşma ve kopyalama işlemleri kayıtlı sürümü kullanır.";
+"lut.preview.photosSavedCompact" = "Paylaşma ve kopyalama kayıtlı fotoğrafı kullanır.";
+"lut.preview.titleCompact" = "LUT Önizleme";
 "menu.exportCopy" = "Kopyayı Dışa Aktar…";
 "exp.copy.lutHint" = "Kopyanın filtresini değiştirmek veya kaldırmak için LUT menüsünü kullanın.";
 "lut.panel.imported" = "İçe aktarılan LUT’lar";

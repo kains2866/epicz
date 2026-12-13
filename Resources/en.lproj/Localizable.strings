@@ -1525,6 +1525,8 @@ Drop a folder or image to open";
 "lut.preview.title" = "LUT Preview";
 "lut.preview.close" = "Close Preview";
 "lut.preview.photosSaved" = "Share and Copy use the saved version.";
+"lut.preview.photosSavedCompact" = "Share and Copy use the saved photo.";
+"lut.preview.titleCompact" = "LUT Preview";
 "menu.exportCopy" = "Export Copy…";
 "exp.copy.lutHint" = "Use the LUT menu to change or remove the filter for the copy.";
 "lut.panel.imported" = "Imported LUTs";

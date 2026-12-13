@@ -1513,6 +1513,8 @@ Return  Переименовать текущее изображение
 "lut.preview.title" = "Предпросмотр LUT";
 "lut.preview.close" = "Закрыть предпросмотр";
 "lut.preview.photosSaved" = "При отправке и копировании используется сохранённая версия.";
+"lut.preview.photosSavedCompact" = "Отправка и копирование из сохранённой версии.";
+"lut.preview.titleCompact" = "Превью LUT";
 "menu.exportCopy" = "Экспортировать копию…";
 "exp.copy.lutHint" = "В меню LUT можно изменить или убрать фильтр для копии.";
 "lut.panel.imported" = "Импортированные LUT";

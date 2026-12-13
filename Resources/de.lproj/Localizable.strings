@@ -1513,6 +1513,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "lut.preview.title" = "LUT-Vorschau";
 "lut.preview.close" = "Vorschau schließen";
 "lut.preview.photosSaved" = "Beim Teilen und Kopieren wird die gespeicherte Version verwendet.";
+"lut.preview.photosSavedCompact" = "Teilen und Kopieren nutzen die gespeicherte Version.";
+"lut.preview.titleCompact" = "LUT-Vorschau";
 "menu.exportCopy" = "Kopie exportieren …";
 "exp.copy.lutHint" = "Im LUT-Menü lässt sich der Filter für die Kopie ändern oder entfernen.";
 "lut.panel.imported" = "Importierte LUTs";

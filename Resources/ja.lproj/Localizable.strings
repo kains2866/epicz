@@ -1513,6 +1513,8 @@ Return  表示中の画像を名称変更
 "lut.preview.title" = "LUTプレビュー";
 "lut.preview.close" = "プレビューを閉じる";
 "lut.preview.photosSaved" = "共有とコピーには保存済みのバージョンが使われます。";
+"lut.preview.photosSavedCompact" = "共有とコピーは保存済みの写真を使います。";
+"lut.preview.titleCompact" = "LUTプレビュー";
 "menu.exportCopy" = "コピーを書き出す…";
 "exp.copy.lutHint" = "コピーのフィルタを変更または削除するには、LUTメニューを使用します。";
 "lut.panel.imported" = "読み込み済みの LUT";

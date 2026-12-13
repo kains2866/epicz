@@ -1513,6 +1513,8 @@ Trascina una cartella o un'immagine per aprire";
 "lut.preview.title" = "Anteprima LUT";
 "lut.preview.close" = "Chiudi anteprima";
 "lut.preview.photosSaved" = "La condivisione e la copia usano la versione salvata.";
+"lut.preview.photosSavedCompact" = "Condivisione e copia usano la foto salvata.";
+"lut.preview.titleCompact" = "Anteprima LUT";
 "menu.exportCopy" = "Esporta copia…";
 "exp.copy.lutHint" = "Usa il menu LUT per modificare o rimuovere il filtro della copia.";
 "lut.panel.imported" = "LUT importate";

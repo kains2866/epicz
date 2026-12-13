@@ -1513,6 +1513,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "lut.preview.title" = "Xem trước LUT";
 "lut.preview.close" = "Đóng bản xem trước";
 "lut.preview.photosSaved" = "Chia sẻ và sao chép sử dụng phiên bản đã lưu.";
+"lut.preview.photosSavedCompact" = "Chia sẻ và sao chép dùng ảnh đã lưu.";
+"lut.preview.titleCompact" = "Xem LUT";
 "menu.exportCopy" = "Xuất bản sao…";
 "exp.copy.lutHint" = "Dùng menu LUT để đổi hoặc gỡ bộ lọc của bản sao.";
 "lut.panel.imported" = "LUT đã nhập";

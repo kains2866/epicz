@@ -422,9 +422,10 @@ final class ViewerViewController: NSViewController {
         filmstrip.collectionView.onSelectAll = { [weak self] in self?.selectAll(nil) }
         view.addSubview(filmstrip)
 
-        let lutHUD = imageView.installLUTPreviewHUD(below: view.topAnchor, offset: 44) { [weak self] in
+        let lutHUD = imageView.installLUTPreviewHUD { [weak self] in
             self?.closeLUTPreview()
         }
+        lutHUD.topAnchor.constraint(equalTo: view.topAnchor, constant: 44).isActive = true
         buildHUD(below: lutHUD)
         buildExifPanel()
         buildEmptyState()

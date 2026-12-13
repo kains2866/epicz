@@ -484,15 +484,13 @@ final class ZoomableImageView: NSView {
     var unfilteredDisplayImage: CGImage? { image }
     var debugImage: CGImage? { unfilteredDisplayImage }
 
-    func installLUTPreviewHUD(below top: NSLayoutYAxisAnchor, offset: CGFloat, showsSavedVersion: Bool = false,
-                              onClose: @escaping () -> Void) -> ViewerLUTPreviewHUD {
+    func installLUTPreviewHUD(showsSavedVersion: Bool = false, onClose: @escaping () -> Void) -> ViewerLUTPreviewHUD {
         let hud = ViewerLUTPreviewHUD(showsSavedVersion: showsSavedVersion, onClose: onClose)
         lutPreviewHUD = hud
         addSubview(hud)
         let center = hud.centerXAnchor.constraint(equalTo: centerXAnchor)
         center.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            hud.topAnchor.constraint(equalTo: top, constant: offset),
             center,
             hud.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 6),
             hud.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
