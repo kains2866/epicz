@@ -16,6 +16,7 @@ final class ViewerViewController: NSViewController {
     private var lutSourceRevision = UUID()
     let filmstrip = FilmstripView()
     private let hudView = ViewerMessageHUD()
+    private var lutHUDObservation: NSKeyValueObservation?
     /// 拉直 / 旋转没保存时底部那一条
     let rotationBar = RotationBar()
     /// 正在拉直时记着进来之前的角度（取消时回到它）；nil = 没在拉直
@@ -421,10 +422,10 @@ final class ViewerViewController: NSViewController {
         filmstrip.collectionView.onSelectAll = { [weak self] in self?.selectAll(nil) }
         view.addSubview(filmstrip)
 
-        buildHUD()
-        imageView.installLUTPreviewHUD(below: view.topAnchor, offset: 44) { [weak self] in
+        let lutHUD = imageView.installLUTPreviewHUD(below: view.topAnchor, offset: 44) { [weak self] in
             self?.closeLUTPreview()
         }
+        buildHUD(below: lutHUD)
         buildExifPanel()
         buildEmptyState()
         buildToolbar()
@@ -954,8 +955,15 @@ final class ViewerViewController: NSViewController {
         ViewerActionBar.updateSlideshowControl(button, active: slideshowActive)
     }
 
-    private func buildHUD() {
-        hudView.install(in: view)
+    private func buildHUD(below lutHUD: ViewerLUTPreviewHUD) {
+        let firstRow = hudView.install(in: view)
+        let secondRow = hudView.topAnchor.constraint(equalTo: lutHUD.bottomAnchor, constant: 8)
+        lutHUDObservation = lutHUD.observe(\.isHidden, options: [.new]) { preview, _ in
+            let row = preview.isHidden ? firstRow : secondRow
+            guard !row.isActive else { return }
+            NSLayoutConstraint.deactivate([firstRow, secondRow])
+            row.isActive = true
+        }
         let hudStack = hudView.stack
         let labels: [(NSTextField, NSFont, NSColor)] = [
             (hudDimsLabel, .monospacedDigitSystemFont(ofSize: 12, weight: .regular), .labelColor),

@@ -43,18 +43,21 @@ class ViewerMessageHUD: NSVisualEffectView {
         interactive ? super.hitTest(point) : nil
     }
 
-    func install(in view: NSView) {
+    @discardableResult
+    func install(in view: NSView) -> NSLayoutConstraint {
         view.addSubview(self)
-        NSLayoutConstraint.activate([
-            leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
-        ])
+        let top = topAnchor.constraint(equalTo: view.topAnchor, constant: 44)
+        NSLayoutConstraint.activate([leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12), top])
+        return top
     }
 }
 
 final class ViewerLUTPreviewHUD: ViewerMessageHUD {
     let closeButton: NSButton = LUTPreviewCloseButton(title: L10n.t("lut.preview.close", "关闭预览"), target: nil, action: nil)
     private let onClose: () -> Void
+    private let actions = NSStackView()
+    private var savedVersion: NSTextField?
+    private var actionWidth: CGFloat = 0
 
     init(showsSavedVersion: Bool, onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -66,22 +69,55 @@ final class ViewerLUTPreviewHUD: ViewerMessageHUD {
         close.action = #selector(closePreview)
         close.controlSize = .small
         close.bezelStyle = .rounded
+        close.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
         stack.removeArrangedSubview(message)
-        let actions = NSStackView(views: [message, close])
+        actions.orientation = .horizontal
         actions.alignment = .centerY
         actions.spacing = 12
+        actions.addArrangedSubview(message)
+        actions.addArrangedSubview(close)
         stack.addArrangedSubview(actions)
+        actionWidth = ceil(message.intrinsicContentSize.width + close.intrinsicContentSize.width + actions.spacing)
+        var preferredWidth = actionWidth
         if showsSavedVersion {
             let saved = NSTextField(wrappingLabelWithString: L10n.t("lut.preview.photosSaved", "分享和拷贝使用已保存的版本。"))
             saved.font = .systemFont(ofSize: 12)
             saved.textColor = .secondaryLabelColor
-            saved.preferredMaxLayoutWidth = 360
+            saved.maximumNumberOfLines = 0
+            saved.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            saved.setContentCompressionResistancePriority(.required, for: .vertical)
             stack.addArrangedSubview(saved)
-            saved.trailingAnchor.constraint(lessThanOrEqualTo: stack.trailingAnchor, constant: -stack.edgeInsets.right).isActive = true
+            savedVersion = saved
+            let naturalWidth = saved.cell?.cellSize.width ?? 0
+            preferredWidth = max(preferredWidth, min(360, ceil(naturalWidth)))
         }
+        let width = widthAnchor.constraint(equalToConstant: preferredWidth + stack.edgeInsets.left + stack.edgeInsets.right)
+        width.priority = .dragThatCannotResizeWindow
+        width.isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let compact = bounds.width < actionWidth + 26
+        let orientation: NSUserInterfaceLayoutOrientation = compact ? .vertical : .horizontal
+        let inset: CGFloat = compact ? 6 : 13
+        if actions.orientation != orientation {
+            actions.orientation = orientation
+            actions.alignment = compact ? .leading : .centerY
+            actions.spacing = compact ? 5 : 12
+            closeButton.bezelStyle = compact ? .inline : .rounded
+            stack.edgeInsets = NSEdgeInsets(top: 9, left: inset, bottom: 9, right: inset)
+        }
+        if let savedVersion {
+            let width = max(1, floor(bounds.width - 2 * inset))
+            if savedVersion.preferredMaxLayoutWidth != width {
+                savedVersion.preferredMaxLayoutWidth = width
+                savedVersion.invalidateIntrinsicContentSize()
+            }
+        }
+    }
 
     @objc private func closePreview() { onClose() }
 }

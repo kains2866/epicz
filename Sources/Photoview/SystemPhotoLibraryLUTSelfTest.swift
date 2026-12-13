@@ -33,6 +33,74 @@ enum SystemPhotoLibraryLUTSelfTest {
         }
     }
 
+    private static func verifyNarrowPreview(_ viewer: SystemPhotoLibraryViewController, window: NSWindow, hud: NSView,
+                                            title: NSTextField, note: NSTextField, close: NSButton) throws {
+        let root = viewer.view
+        let canvas = viewer.canvas
+        let originalSize = root.bounds.size
+        let originalAppearance = window.appearance
+        let originalDocking = UserDefaults.standard.object(forKey: "infoPanelDocked")
+        ViewerViewController.infoPanelDocked = true
+        var info: InfoPanelView?
+        defer {
+            canvas.endPeek()
+            if info != nil { viewer.toggleInfoPanel(nil) }
+            window.setContentSize(originalSize)
+            window.appearance = originalAppearance
+            UserDefaults.standard.set(originalDocking, forKey: "infoPanelDocked")
+        }
+        func findPanel(in view: NSView) -> InfoPanelView? {
+            (view as? InfoPanelView) ?? view.subviews.lazy.compactMap { findPanel(in: $0) }.first
+        }
+        guard let noteCell = note.cell else { throw Failure(description: "missing preview note cell") }
+        var failures: [String] = []
+        func checkLayout(_ scenario: String, width: CGFloat, docked: Bool? = nil) {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                root.layoutSubtreeIfNeeded()
+                let frame = hud.convert(hud.bounds, to: root)
+                let infoFrame = info.map { $0.convert($0.bounds, to: root) } ?? .zero
+                let closePoint = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: root.superview)
+                let hit = root.hitTest(closePoint)
+                let reachesClose = hit === close || hit?.isDescendant(of: close) == true
+                let noteHeight = noteCell.cellSize(forBounds: CGRect(x: 0, y: 0, width: note.bounds.width, height: 10_000)).height
+                let noteFits = note.bounds.width > 0 && note.bounds.height >= floor(noteHeight)
+                let titleFits = title.bounds.width + 1 >= title.intrinsicContentSize.width
+                let buttonFits = close.bounds.width + 1 >= close.intrinsicContentSize.width
+                let panelFits = docked.map { info?.isHidden == false && info?.docked == $0 && !frame.intersects(infoFrame) }
+                    ?? (info?.isHidden != false)
+                let contained = [title as NSView, note, close].allSatisfy { hud.bounds.contains($0.convert($0.bounds, to: hud)) }
+                let status = "\(scenario) \(appearance.rawValue) canvas=\(canvas.bounds.width) HUD=\(frame) "
+                    + "Info=\(infoFrame) closeHit=\(reachesClose) titleFits=\(titleFits) buttonFits=\(buttonFits) "
+                    + "note=\(note.bounds.size) requiredHeight=\(noteHeight)"
+                if abs(canvas.bounds.width - width) < 1 && panelFits && reachesClose && close.isEnabled
+                    && canvas.bounds.contains(hud.convert(hud.bounds, to: canvas)) && contained && noteFits && titleFits && buttonFits {
+                    NSLog("LIBRARYLUTTEST ok %@", status)
+                } else {
+                    failures.append(status)
+                }
+            }
+        }
+        func checkPeek(_ scenario: String) {
+            canvas.enterPeek()
+            if canvas.isPeeking {
+                checkLayout(scenario, width: 160)
+                canvas.endPeek()
+            } else {
+                failures.append("could not enter Space preview")
+            }
+        }
+        checkPeek("Space preview")
+        window.setContentSize(NSSize(width: 640, height: 420))
+        viewer.toggleInfoPanel(nil)
+        info = findPanel(in: root)
+        checkLayout("floating Info", width: 640, docked: false)
+        window.setContentSize(NSSize(width: ViewerViewController.dockMinImageWidth + InfoPanelView.width, height: 420))
+        checkLayout("docked Info", width: ViewerViewController.dockMinImageWidth, docked: true)
+        checkPeek("Space preview with Info hidden")
+        if !failures.isEmpty { throw Failure(description: failures.joined(separator: "\nLIBRARYLUTTEST FAIL ")) }
+    }
+
     private static func preview(in scratch: URL) throws {
         func expect(_ success: Bool, _ message: String) throws {
             if !success { throw Failure(description: message) }
@@ -58,8 +126,8 @@ enum SystemPhotoLibraryLUTSelfTest {
             try? store.removePreset(id: preset.id)
             try? FileManager.default.removeItem(at: store.rootDirectory.appendingPathComponent("Cubes/\(asset.id.uuidString).cube"))
         }
-        func image(_ color: CGColor, width: Int) throws -> CGImage {
-            guard let ctx = CGContext(data: nil, width: width, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+        func image(_ color: CGColor, width: Int, height: Int = 2) throws -> CGImage {
+            guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: EpiczLUT.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
                 throw Failure(description: "missing fixture context")
             }
@@ -78,7 +146,8 @@ enum SystemPhotoLibraryLUTSelfTest {
             return Data(bytes: data, count: ctx.bytesPerRow * ctx.height)
         }
         let draft = try image(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), width: 2)
-        let final = try image(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), width: 4)
+        let final = try image(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), width: 4, height: 9)
+        let assetSize = CGSize(width: final.width, height: final.height)
         let source = FakeLibrary()
         let details = Details()
         let viewer = SystemPhotoLibraryViewController(source: source, details: details)
@@ -89,7 +158,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         let action = #selector(ViewerViewController.toggleLUTPanel(_:))
         let command = NSMenuItem(title: "", action: action, keyEquivalent: "")
         try expect(!viewer.validateMenuItem(command), "empty library enabled LUT Filters")
-        source.loads.last?.finish([], FakeAssets(count: 2))
+        source.loads.last?.finish([], FakeAssets(count: 2, size: assetSize))
         guard let canvas = descendants(root).compactMap({ $0 as? ZoomableImageView }).first,
               let request = source.mainRequest,
               let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
@@ -159,6 +228,11 @@ enum SystemPhotoLibraryLUTSelfTest {
         request.finish(.image(final, final: true))
         try checkGrade(final, 0.25)
         try EpiczLUTRenderingSelfTest.verifyPreviewLayout(hud, close: close, in: canvas, named: "photos")
+        guard let note = descendants(hud).compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == savedVersion }),
+              let title = descendants(hud).compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == previewTitle }) else {
+            throw Failure(description: "missing LUT preview labels")
+        }
+        try verifyNarrowPreview(viewer, window: window, hud: hud, title: title, note: note, close: close)
         let defaults = UserDefaults.standard
         let previousFormat = defaults.object(forKey: "export.format")
         defer { defaults.set(previousFormat, forKey: "export.format") }
@@ -176,7 +250,7 @@ enum SystemPhotoLibraryLUTSelfTest {
             try expect(viewer.validateMenuItem(copy), "missing copy before export scope refresh")
             NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
             try expect(!viewer.validateMenuItem(copy), "export reactivation permits copy of unvalidated pixels")
-            source.loads.last?.finish([], FakeAssets(count: 2))
+            source.loads.last?.finish([], FakeAssets(count: 2, size: assetSize))
             try expect(viewer.validateMenuItem(copy) && viewer.photoExport != nil, "validated export did not restore Copy")
         }
         // A cloud-only saved rendition can arrive after the user changes the preview.
@@ -282,7 +356,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         try checkGrade(draft, 0.4)
         strength(0.9)
         source.changed?()
-        let revised = FakeAssets(count: 2, modificationDate: Date(timeIntervalSinceReferenceDate: 5000))
+        let revised = FakeAssets(count: 2, size: assetSize, modificationDate: Date(timeIntervalSinceReferenceDate: 5000))
         source.loads.last?.finish([], revised)
         try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage == nil, "same-size edit retained the old rendition")
         guard let cmyk = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0,

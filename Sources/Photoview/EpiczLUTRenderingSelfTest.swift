@@ -394,6 +394,7 @@ enum EpiczLUTRenderingSelfTest {
         panel.cancel(nil)
         try await waitForPreview("the save panel did not dismiss") { viewer.exportAccessory == nil }
         try expect(options.effect == fixture.token(0.625), "the single export lost the active LUT or intensity")
+        try await verifyFolderExportHUD(viewer, source: files[0], in: directory)
         let original = try unwrap(ImageLoader.decodedFull(url: files[0]), "export source could not be decoded")
         let preview = try unwrap(viewer.imageView.lutPreviewImage)
         let output = try unwrap(ImageExporter.encode(original, source: nil, uti: "public.png", quality: 85,
@@ -423,6 +424,48 @@ enum EpiczLUTRenderingSelfTest {
         batch.options.apply(limited, lut: batch.options.selectedLUT)
         try await waitForPreview("batch export did not preview the inherited LUT with a byte limit") {
             batch.preview.debugOutputSize?.w == 64
+        }
+    }
+
+    @MainActor
+    private static func verifyFolderExportHUD(_ viewer: ViewerViewController, source: URL, in directory: URL) async throws {
+        let window = try unwrap(viewer.view.window)
+        let content = try unwrap(window.contentView)
+        let originalSize = content.bounds.size
+        let originalAppearance = window.appearance
+        defer {
+            window.setContentSize(originalSize)
+            window.appearance = originalAppearance
+        }
+        let destination = directory.appendingPathComponent("HUD-Copy.png")
+        let originalSizeInBytes = Int64(try Data(contentsOf: source).count)
+        viewer.runExport(sourceURL: source, turns: 0, destURL: destination, uti: "public.png", quality: 1,
+                         options: ExportOptions(), currentBytes: originalSizeInBytes) { message in
+            viewer.flash(message, seconds: 4)
+        }
+        try await waitForPreview("the export did not display its result") {
+            viewer.debugLastFlash.contains(destination.lastPathComponent)
+        }
+        try expect(FileManager.default.fileExists(atPath: destination.path), "the export did not create its copy")
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let hud = try unwrap(lutPreviewHUD(in: content), "export dismissed the LUT preview")
+        let result = try unwrap(descendants(content).compactMap { $0 as? ViewerMessageHUD }.first {
+            $0.message.stringValue == viewer.debugLastFlash && !$0.isHiddenOrHasHiddenAncestor
+        }, "the export result is not visible")
+        let close = try unwrap(descendants(hud).compactMap { $0 as? NSButton }.first, "missing Close Preview")
+        window.setContentSize(NSSize(width: 640, height: 460))
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            content.layoutSubtreeIfNeeded()
+            let previewFrame = hud.convert(hud.bounds, to: content)
+            let resultFrame = result.convert(result.bounds, to: content)
+            let closePoint = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: content.superview)
+            let hit = content.hitTest(closePoint)
+            try expect(!result.isHiddenOrHasHiddenAncestor && content.bounds.contains(resultFrame) && !resultFrame.isEmpty
+                       && content.bounds.contains(previewFrame) && !previewFrame.intersects(resultFrame)
+                       && (hit === close || hit?.isDescendant(of: close) == true),
+                       "native export result \(resultFrame) covers the LUT preview \(previewFrame) in \(appearance.rawValue)")
+            print("LUTVIEWERTEST ok \(appearance.rawValue) export result=\(resultFrame) preview=\(previewFrame) closeHit=true")
         }
     }
 

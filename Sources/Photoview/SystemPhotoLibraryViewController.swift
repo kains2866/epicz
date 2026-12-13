@@ -86,6 +86,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let preferences: UserDefaults
     let source: SystemLibraryProviding
     let canvas = ZoomableImageView()
+    private var lutPreviewHUD: ViewerLUTPreviewHUD!
     private let lutPreview = EpiczLUTRendering.Preview()
     private var lutPanel: EpiczLUTPanel?
     private var lutSelection: EpiczLUTPanel.Selection?
@@ -390,7 +391,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
         // The saved-edit confirmation uses the first row of the overlay.
-        canvas.installLUTPreviewHUD(below: overlayArea.topAnchor, offset: 48, showsSavedVersion: true) { [weak self] in
+        lutPreviewHUD = canvas.installLUTPreviewHUD(below: overlayArea.topAnchor, offset: 48, showsSavedVersion: true) { [weak self] in
             guard let self, self.hasAccess() else { return }
             self.lutPanel?.clearSelection()
             self.focusCanvas()
@@ -2869,16 +2870,20 @@ extension SystemPhotoLibraryViewController {
         NSLayoutConstraint.activate(floatingDetailsConstraints)
         let visibleCanvas = NSLayoutGuide()
         browser.addLayoutGuide(visibleCanvas)
-        NSLayoutConstraint.activate([
+        noticeBesideDetails = [notice.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
+                               notice.widthAnchor.constraint(lessThanOrEqualTo: visibleCanvas.widthAnchor)]
+        // Only reserve space for the floating panel while it is visible. Space preview can be narrower than Info.
+        feedbackBesideDetails = [
             visibleCanvas.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             visibleCanvas.trailingAnchor.constraint(equalTo: panel.leadingAnchor, constant: -8),
             visibleCanvas.topAnchor.constraint(equalTo: canvas.topAnchor),
             visibleCanvas.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
-        ])
-        noticeBesideDetails = [notice.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
-                               notice.widthAnchor.constraint(lessThanOrEqualTo: visibleCanvas.widthAnchor)]
-        feedbackBesideDetails = [pagingHint.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
-                                 ratingBadge.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor)]
+            pagingHint.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
+            ratingBadge.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
+            lutPreviewHUD.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
+            lutPreviewHUD.leadingAnchor.constraint(greaterThanOrEqualTo: visibleCanvas.leadingAnchor),
+            lutPreviewHUD.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
+        ]
         detailsPanel = panel
         return panel
     }
