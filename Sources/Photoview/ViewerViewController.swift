@@ -2325,12 +2325,22 @@ final class ViewerViewController: NSViewController {
                 }
             }
         }
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let info = await ExifReader.mediaInfo(url: url)
-            let tags = FinderTags.listing(of: url)
-            await MainActor.run { [weak self] in
-                guard let self, self.generation == gen, !self.exifPanel.isHidden, self.folder.current?.url == url else { return }
-                self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
+        // 图片走 ImageIO 的同步读取，留在 GCD 队列上，不占 Swift 协作线程池；视频走异步 AVFoundation
+        let show: @MainActor (PhotoInfo, [(name: String, color: TagColor?)]) -> Void = { [weak self] info, tags in
+            guard let self, self.generation == gen, !self.exifPanel.isHidden, self.folder.current?.url == url else { return }
+            self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
+        }
+        if Video.isVideo(url) {
+            Task.detached(priority: .userInitiated) {
+                let info = await ExifReader.mediaInfo(url: url)
+                let tags = FinderTags.listing(of: url)
+                await show(info, tags)
+            }
+        } else {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let info = ExifReader.info(url: url)
+                let tags = FinderTags.listing(of: url)
+                DispatchQueue.main.async { show(info, tags) }
             }
         }
     }
