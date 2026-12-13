@@ -272,6 +272,9 @@ enum SystemPhotoLibraryPicksSelfTest {
         source.changed?()
         source.loads.last?.finish([], Assets(ids, natives: ["0": 2, "1": 5], favorites: ["1"]))
         try expect(viewer.displayedAsset?.id == "1" && showsStars(5), "a refreshed native rating follows the same asset")
+        let oldToolbarMode = ViewerViewController.toolbarMode
+        ViewerViewController.toolbarMode = .edges
+        defer { ViewerViewController.toolbarMode = oldToolbarMode }
         viewer.toggleInfoPanel(nil)
         viewer.view.layoutSubtreeIfNeeded()
         let chrome = descendants(viewer.view)
@@ -280,11 +283,40 @@ enum SystemPhotoLibraryPicksSelfTest {
               let bar = chrome.first(where: { $0.identifier?.rawValue == "photoLibrary.browse" }) else {
             throw Failure("missing Photos browse controls, details or rating badge")
         }
-        let ratingFrame = rating.convert(rating.bounds, to: viewer.view)
-        try expect(!rating.isHiddenOrHasHiddenAncestor && !panel.isHiddenOrHasHiddenAncestor &&
-                   !ratingFrame.intersects(panel.convert(panel.bounds, to: viewer.view)) &&
-                   !ratingFrame.intersects(bar.convert(bar.bounds, to: viewer.view)),
-                   "the rating badge avoids the info panel and bottom controls in a 640-point window")
+        func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: viewer.view) }
+        /// A hidden bar is neither drawn nor hit-tested, so only a visible one constrains the badge.
+        func expectRatingClearance(barShown: Bool, _ stage: String) throws {
+            viewer.view.layoutSubtreeIfNeeded()
+            let ratingFrame = frame(rating)
+            let barIsVisible = !bar.isHiddenOrHasHiddenAncestor && bar.alphaValue > 0.99
+            try expect(barIsVisible == barShown, "the photo actions are \(barShown ? "visible" : "hidden") (\(stage))")
+            try expect(!rating.isHiddenOrHasHiddenAncestor && !panel.isHiddenOrHasHiddenAncestor &&
+                       !ratingFrame.intersects(frame(panel)) &&
+                       (!barShown || !ratingFrame.intersects(frame(bar))),
+                       "the rating badge avoids the info panel and bottom controls in a 640-point window (\(stage): " +
+                       "rating \(ratingFrame), panel \(frame(panel)), bar \(frame(bar)))")
+        }
+        let restingY = frame(rating).minY
+        // Hover the bottom edge so the bar is really shown; a hidden bar has no layout meaning.
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
+        try wait("the bottom edge did not reveal the Photos photo actions") { !bar.isHiddenOrHasHiddenAncestor }
+        try expect(bar.alphaValue > 0.99, "the revealed photo actions finish their fade-in (\(bar.alphaValue))")
+        // Root coordinates are not flipped: a badge above the bar has minY >= bar.maxY.
+        // The badge rises with the bar's fade, so wait until it has cleared the bar's top edge.
+        try wait("the rating badge did not rise above the shown photo actions (rating \(frame(rating)), bar \(frame(bar)))") {
+            frame(rating).minY >= frame(bar).maxY
+        }
+        try expectRatingClearance(barShown: true, "bar shown")
+        // Leaving the bottom zone hides the bar again; the badge drops back to where it rests
+        // when no bar has ever been shown, and still avoids the floating panel.
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.midY))
+        try wait("the photo actions did not hide after leaving the bottom zone") { bar.isHiddenOrHasHiddenAncestor }
+        try wait("the rating badge did not drop back to its resting position (rating \(frame(rating)), expected y \(restingY))") {
+            abs(frame(rating).minY - restingY) <= 1
+        }
+        try expectRatingClearance(barShown: false, "bar hidden")
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
+        try wait("the bottom edge did not reveal the Photos photo actions again") { !bar.isHiddenOrHasHiddenAncestor }
         viewer.toggleInfoPanel(nil)
         ViewerViewController.showRatingBadge = false
         SettingsWindowController.notify("rating")
