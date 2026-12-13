@@ -19,7 +19,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// Flipic-local picks, color labels and fallback ratings (issue #39); tests inject an isolated store.
     var picksStore: LibraryPicksStore
     private var browsingPicks = LibraryPicksState()
-    private var filter = LibraryFilter()
+    private var filterSelection = LibraryPickFilterSelection()
     private var baseAssets: LibraryAssets?
     private var picksObserver: NSObjectProtocol?
     private(set) var lastWriteFailure: String?
@@ -1483,6 +1483,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     /// Applies the active pick filter to a snapshot; inactive filters pass it through.
     private func visible(from base: LibraryAssets) -> LibraryAssets {
+        let filter = filterSelection.filter
         guard filter.isActive else { return base }
         return LibraryFilteredAssets(base: base, filter: filter, state: picksStore.state()) ?? base
     }
@@ -2699,7 +2700,7 @@ extension SystemPhotoLibraryViewController {
         updateBrowseBar()
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
-        tools.pickFilter.state = filter.isActive ? .on : .off
+        tools.pickFilter.state = filterSelection.filter.isActive ? .on : .off
         tools.search.isEnabled = available
         let sortDescription = [L10n.t("menu.sort", "排序方式"), sortTitle(sort.key),
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
@@ -3331,13 +3332,7 @@ extension SystemPhotoLibraryViewController {
     private func ratingValue(tag: Int) -> Int? { (0...5).contains(tag) ? tag : nil }
 
     private func filterMatchesTag(_ tag: Int) -> Bool {
-        if tag == LibraryPickFilterTag.all { return !filter.isActive }
-        if tag == LibraryPickFilterTag.picked { return filter.picksOnly }
-        if let stars = LibraryPickFilterTag.ratingValue(tag) { return filter.minRating == stars }
-        if let index = LibraryPickFilterTag.colorIndex(tag), let color = TagColor(rawValue: index) {
-            return filter.color == color
-        }
-        return false
+        filterSelection.matches(tag: tag)
     }
 
     // MARK: Menus
@@ -3462,14 +3457,14 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func libraryFilterTag(_ sender: NSMenuItem) -> Int? {
+        let source: LibraryPickFilterSelection.TagSource
         switch sender.action {
-        case #selector(setRatingFilter(_:)):
-            return sender.tag == 0 ? LibraryPickFilterTag.all : ratingValue(tag: sender.tag).map(LibraryPickFilterTag.rating)
-        case #selector(setTagFilter(_:)):
-            return sender.tag == 0 ? LibraryPickFilterTag.all : TagColor(rawValue: sender.tag).map { LibraryPickFilterTag.color($0.index) }
-        case #selector(toggleMarkedOnly(_:)): return LibraryPickFilterTag.picked
-        default: return sender.tag
+        case #selector(setRatingFilter(_:)): source = .legacyRating
+        case #selector(setTagFilter(_:)): source = .legacyColor
+        case #selector(toggleMarkedOnly(_:)): source = .legacyMarkedOnly
+        default: source = .menu
         }
+        return LibraryPickFilterSelection.tag(sender.tag, from: source)
     }
 
     @objc func setRatingFilter(_ sender: NSMenuItem) { setPickFilter(sender) }
@@ -3478,18 +3473,8 @@ extension SystemPhotoLibraryViewController {
 
     @objc func setPickFilter(_ sender: NSMenuItem) {
         guard libraryToolsAvailable, validCommandScope(sender), sender.menu == nil || acceptsLibraryMenu(sender),
-              let tag = libraryFilterTag(sender) else { return }
-        // The menu items are mutually exclusive: choosing one replaces the
-        // active criterion, choosing it again clears the filter entirely.
-        if tag == LibraryPickFilterTag.all {
-            filter = LibraryFilter()
-        } else if tag == LibraryPickFilterTag.picked {
-            filter = filter.picksOnly ? LibraryFilter() : LibraryFilter(picksOnly: true)
-        } else if let stars = LibraryPickFilterTag.ratingValue(tag) {
-            filter = filter.minRating == stars ? LibraryFilter() : LibraryFilter(minRating: stars)
-        } else if let index = LibraryPickFilterTag.colorIndex(tag), let color = TagColor(rawValue: index) {
-            filter = filter.color == color ? LibraryFilter() : LibraryFilter(color: color)
-        } else { return }
+              let tag = libraryFilterTag(sender), filterSelection.select(tag: tag) else { return }
+        // The menu items are mutually exclusive: choosing one replaces the active criterion, choosing it again clears it.
         searchController.reset()
         refreshPickViews(reapplyFilter: true)
     }
@@ -3498,7 +3483,7 @@ extension SystemPhotoLibraryViewController {
     /// snapshot without refetching the library.
     private func refreshPickViews(reapplyFilter: Bool = false) {
         guard !stopped, isViewLoaded, !scopeLoadPending, !validatingSelection else { return }
-        if let base = baseAssets, reapplyFilter || filter.isActive {
+        if let base = baseAssets, reapplyFilter || filterSelection.filter.isActive {
             searchController.reset()
             integrate(visible(from: base))
         } else {
