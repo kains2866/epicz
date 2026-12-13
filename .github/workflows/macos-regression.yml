@@ -28,4 +28,5 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-          bash scripts/run_photos_regression.sh packaging lut-core photo-search-index library-picks-core
+          bash scripts/run_photos_regression.sh packaging lut-core photo-search-index library-picks-core \
+            library-batch-core photokit-protocol-core

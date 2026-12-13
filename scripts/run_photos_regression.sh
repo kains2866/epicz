@@ -9,6 +9,8 @@ suites=(
     lut-core
     photo-search-index
     library-picks-core
+    library-batch-core
+    photokit-protocol-core
     system-photo-library-test
     system-photo-library-viewer-test
     system-photo-library-preview-test
@@ -93,7 +95,7 @@ cd "$repo"
 run_root=$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)epicz-photos-regression.XXXXXX")
 run_root=$(cd "$run_root" && pwd -P)
 printf 'Logs and fixtures: %s\n' "$run_root"
-if printf '%s\n' "${requested[@]}" | grep -Fxv -e lut-core -e photo-search-index -e library-picks-core >/dev/null; then
+if printf '%s\n' "${requested[@]}" | grep -Fxv -e lut-core -e photo-search-index -e library-picks-core -e library-batch-core -e photokit-protocol-core >/dev/null; then
     if ! { swift build -c debug && bin_dir=$(swift build -c debug --show-bin-path); } > "$run_root/build.log" 2>&1; then
         printf 'FAIL build. Log: %s/build.log\n' "$run_root" >&2
         tail -n 40 "$run_root/build.log" >&2
@@ -131,7 +133,7 @@ prepare_app() {
     codesign --force --entitlements Flipic-standalone.entitlements --sign - "$app" &&
         codesign --verify --strict "$app"
 }
-if printf '%s\n' "${requested[@]}" | grep -Fxv -e packaging -e lut-core -e photo-search-index -e library-picks-core >/dev/null; then
+if printf '%s\n' "${requested[@]}" | grep -Fxv -e packaging -e lut-core -e photo-search-index -e library-picks-core -e library-batch-core -e photokit-protocol-core >/dev/null; then
     prepare_app > "$run_root/sign.log" 2>&1 || app_status=$?
 fi
 
@@ -227,6 +229,8 @@ run_suite() {
         lut-core) run_xctest "$suite" EpiczLUTCoreTests "$home"; return ;;
         photo-search-index) run_xctest "$suite" PhotoSearchIndexCoreTests "$home"; return ;;
         library-picks-core) run_xctest "$suite" LibraryPicksCoreTests "$home"; return ;;
+        library-batch-core) run_xctest "$suite" LibrarySelectionBatchCoreTests "$home"; return ;;
+        photokit-protocol-core) run_xctest "$suite" PhotoKitProtocolCoreTests "$home"; return ;;
     esac
     if (( app_status != 0 )); then
         printf 'Could not prepare the isolated app. Log: %s/sign.log\n' "$run_root" >&2

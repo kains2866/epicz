@@ -57,7 +57,7 @@ With XcodeGen installed, `xcodegen generate` generates the Xcode project from `p
 
 ### Run the Photos regression suite
 
-Run `bash scripts/run_photos_regression.sh` on macOS with the Swift toolchain and Python 3. The script runs the LUT, search index, and library picks tests, the viewer self-tests in an isolated Debug app, and packaging checks in sequence. It prints the temporary directory that holds logs and fixtures. The native export panel test requires Accessibility access for the test runner.
+Run `bash scripts/run_photos_regression.sh` on macOS with the Swift toolchain and Python 3. The script runs the SwiftPM tests, the viewer self-tests in an isolated Debug app, and packaging checks in sequence. It prints the temporary directory that holds logs and fixtures. The native export panel test requires Accessibility access for the test runner.
 
 The media tests use `independent-video.mp4`, `LIVE_0001.jpg`, `LIVE_0001.mov`, and `pair.dng` from the sibling `assets/photos-library-acceptance` directory. Linked Git worktrees also look next to the main checkout. Use `--fixtures /path/to/fixtures` to specify another directory of standalone media samples. Paths that resolve inside a Photos library bundle are rejected. Use `--list` to see the suite names, or pass specific names to run a subset. If a suite fails, the runner continues, lists failures at the end, and exits with status 1.
 
@@ -66,6 +66,8 @@ Run `swift test --filter EpiczLUTCoreTests` for the LUT parser, renderer, and pr
 Run `swift test --filter PhotoSearchIndexCoreTests` for search index persistence, retention, and Photos deletion synchronization. The runner includes these tests as `photo-search-index`. `epicz-photo-search-test` covers integration with folder and Photos search, plus OCR.
 
 Run `swift test --filter LibraryPicksCoreTests` for local picks, color labels, ratings, and filter rules. The runner includes these tests as `library-picks-core`.
+
+Use `library-batch-core` to check batch cancellation and handoff validation, and `photokit-protocol-core` to check resource identity and digesting. The macOS CI workflow runs the SwiftPM suites and packaging checks.
 
 ## Acknowledgments
 
