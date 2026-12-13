@@ -19,17 +19,18 @@ OUT="build/devid"
 DMG="$OUT/$APP_NAME-$VERSION.dmg"
 
 # 预检通过后 App 已带 ad-hoc 签名，下面换成 Developer ID 签名
-APP=$(bash scripts/release_preflight.sh "$OUT")
+bash scripts/release_preflight.sh "$OUT"
+APP="$OUT/$APP_NAME.app"
+test -d "$APP"
 
 codesign --force --options runtime --entitlements Flipic-standalone.entitlements --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
-STAGE="$OUT/dmg-stage"
-mkdir -p "$STAGE"
+STAGE=$(mktemp -d "$OUT/dmg-stage.XXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
 xcrun notarytool submit "$DMG" --key "$KEY_PATH" --key-id "$KEY_ID" --issuer "$ISSUER" --wait

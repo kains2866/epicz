@@ -136,7 +136,10 @@ fi
 package_checks() {
     # 走正式分发包的 Release 双架构构建、组包和检查，不需要签名与公证凭据
     local script
-    for script in $(git ls-files '*.sh'); do bash -n "$script" || return; done
+    while IFS= read -r -d '' script; do
+        bash -n -- "$script" || return
+    done < <(git ls-files -z '*.sh')
+    bash scripts/test_release_preflight.sh || return
     bash scripts/release_preflight.sh "$1/release" > "$1/preflight.log" 2>&1 ||
         { cat "$1/preflight.log" >&2; return 1; }
     tail -n 1 "$1/preflight.log"
