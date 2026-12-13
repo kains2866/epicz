@@ -10,9 +10,10 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .target(name: "EpiczLUTCore"),
+        .target(name: "PhotoSearchIndexCore"),
         .executableTarget(
             name: "Flipic",
-            dependencies: ["EpiczLUTCore"],
+            dependencies: ["EpiczLUTCore", "PhotoSearchIndexCore"],
             path: "Sources/Photoview",
             swiftSettings: [
                 .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
@@ -21,6 +22,7 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
             ]
         ),
-        .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"])
+        .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
+        .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"])
     ]
 )

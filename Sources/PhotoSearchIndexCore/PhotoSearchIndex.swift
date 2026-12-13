@@ -3,12 +3,12 @@ import Darwin
 import Foundation
 import SQLite3
 
-enum PhotoSearchIndexRetention: Int, CaseIterable, Sendable {
+package enum PhotoSearchIndexRetention: Int, CaseIterable, Sendable {
     case disabled = 0, sevenDays = 7, thirtyDays = 30, oneYear = 365, forever = -1
 
     fileprivate static let preferenceKey = "photoSearchIndexRetention"
 
-    static var selected: Self {
+    package static var selected: Self {
         let value = UserDefaults.standard.object(forKey: preferenceKey) as? Int
         return value.flatMap(Self.init(rawValue:)) ?? .thirtyDays
     }
@@ -25,22 +25,40 @@ enum PhotoSearchIndexRetention: Int, CaseIterable, Sendable {
 
 /// Actor-owned database. Window registration and scan tickets are synchronous so an
 /// open or a disable cannot be missed while a search task waits to be scheduled.
-actor PhotoSearchIndex {
-    struct PhotosChanges: Sendable {
-        let token: Data
-        let deleted: Set<String>
-        var reset = false
+package actor PhotoSearchIndex {
+    package struct Analysis: Sendable {
+        package let categories: [String]?
+        package let text: String?
+        let isTextLimited: Bool
+
+        package init(categories: [String]? = nil, text: String? = nil, isTextLimited: Bool = false) {
+            self.categories = categories
+            self.text = text
+            self.isTextLimited = isTextLimited
+        }
     }
 
-    struct Source: Hashable, Sendable {
+    package struct PhotosChanges: Sendable {
+        package let token: Data
+        let deleted: Set<String>
+        let reset: Bool
+
+        package init(token: Data, deleted: Set<String>, reset: Bool = false) {
+            self.token = token
+            self.deleted = deleted
+            self.reset = reset
+        }
+    }
+
+    package struct Source: Hashable, Sendable {
         fileprivate let key: String
         let folderDevice: dev_t?
 
-        static func photos(_ identifier: String) -> Self {
+        package static func photos(_ identifier: String) -> Self {
             Self(key: "photos-library:" + identifier, folderDevice: nil)
         }
 
-        static func folder(_ url: URL) -> Self? {
+        package static func folder(_ url: URL) -> Self? {
             guard url.isFileURL else { return nil }
             let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
             var info = stat()
@@ -56,8 +74,8 @@ actor PhotoSearchIndex {
         }
     }
 
-    final class OpenSource: Sendable {
-        let source: Source
+    package final class OpenSource: Sendable {
+        package let source: Source
         fileprivate let id: UUID
         private let index: PhotoSearchIndex
 
@@ -67,46 +85,38 @@ actor PhotoSearchIndex {
             self.index = index
         }
 
-        func beginScan() -> Scan? {
+        package func beginScan() -> Scan? {
             index.activity.ticket(for: id).map { Scan(index: index, source: source, window: id, generation: $0) }
         }
 
-        func synchronizePhotos(using read: @Sendable (Data?) throws -> PhotosChanges?) async throws {
+        package func synchronizePhotos(using read: @Sendable (Data?) throws -> PhotosChanges?) async throws {
             try await index.synchronizePhotos(in: self, using: read)
         }
 
-        func close() { index.activity.close(id) }
+        package func close() { index.activity.close(id) }
         deinit { close() }
     }
 
-    struct Scan: Sendable {
+    package struct Scan: Sendable {
         fileprivate let index: PhotoSearchIndex
         fileprivate let source: Source
         fileprivate let window: UUID
         fileprivate let generation: UInt
 
-        var folderDevice: dev_t? { source.folderDevice }
+        package var folderDevice: dev_t? { source.folderDevice }
 
-        func prepared() async -> Self? {
+        package func prepared() async -> Self? {
             await index.prepare(self) ? self : nil
         }
 
-        func analysis(asset: String, version: String) async -> EpiczPhotoSearch.Analysis? {
+        package func analysis(asset: String, version: String) async -> Analysis? {
             await index.analysis(in: self, asset: asset, version: version)
         }
 
-        func remember(_ result: EpiczPhotoSearch.Analysis, asset: String, version: String) async {
+        package func remember(_ result: Analysis, asset: String, version: String) async {
             await index.remember(result, in: self, asset: asset, version: version)
         }
     }
-
-    static let shared = PhotoSearchIndex(
-        root: QuietTest.on ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kains2866.epicz", isDirectory: true)
-            .appendingPathComponent("PhotoSearchIndex", isDirectory: true),
-        persistRetention: !QuietTest.on,
-        requireProcessLock: true
-    )
 
     /// Bump this revision when recognition inputs or stored normalization change.
     private static let recognitionVersion = (
@@ -126,7 +136,7 @@ actor PhotoSearchIndex {
 
     private var canUseDisk: Bool { root != nil && (!requireProcessLock || processLock != nil) }
 
-    init(
+    package init(
         root: URL?, retention: PhotoSearchIndexRetention = .thirtyDays,
         now: @escaping @Sendable () -> Date = { Date() },
         persistRetention: Bool = false,
@@ -147,7 +157,7 @@ actor PhotoSearchIndex {
         activity = Activity(retention: root != nil ? initialRetention : .disabled)
     }
 
-    nonisolated func open(_ source: Source) -> OpenSource {
+    package nonisolated func open(_ source: Source) -> OpenSource {
         let id = activity.open(source, at: now())
         if root != nil {
             Task(priority: .utility) { try? await self.recordOpen(source) }
@@ -155,12 +165,12 @@ actor PhotoSearchIndex {
         return OpenSource(source: source, id: id, index: self)
     }
 
-    nonisolated func openFolder(_ url: URL) -> OpenSource? {
+    package nonisolated func openFolder(_ url: URL) -> OpenSource? {
         guard root != nil, let source = Source.folder(url) else { return nil }
         return open(source)
     }
 
-    func applyRetention(_ retention: PhotoSearchIndexRetention) throws {
+    package func applyRetention(_ retention: PhotoSearchIndexRetention) throws {
         try acquireOwnership()
         if retention == .disabled {
             select(.disabled)
@@ -174,7 +184,7 @@ actor PhotoSearchIndex {
         }
     }
 
-    func maintain() throws {
+    package func maintain() throws {
         try acquireOwnership()
         guard retention != .disabled else {
             try trashRoot()
@@ -293,7 +303,7 @@ actor PhotoSearchIndex {
         return database
     }
 
-    private func analysis(in scan: Scan, asset: String, version: String) -> EpiczPhotoSearch.Analysis? {
+    private func analysis(in scan: Scan, asset: String, version: String) -> Analysis? {
         guard canUseDisk, !Task.isCancelled, activity.ticket(for: scan.window) == scan.generation else { return nil }
         do {
             try flushOpenTimes(for: scan.source)
@@ -305,9 +315,9 @@ actor PhotoSearchIndex {
         }
     }
 
-    private func remember(_ result: EpiczPhotoSearch.Analysis, in scan: Scan, asset: String, version: String) {
+    private func remember(_ result: Analysis, in scan: Scan, asset: String, version: String) {
         // Fast OCR under Rosetta covers fewer languages. Preserve the native OCR entry.
-        let durable = EpiczPhotoSearch.Analysis(categories: result.categories, text: result.isTextLimited ? nil : result.text)
+        let durable = Analysis(categories: result.categories, text: result.isTextLimited ? nil : result.text)
         guard canUseDisk, (durable.categories != nil || durable.text != nil), !Task.isCancelled,
               activity.ticket(for: scan.window) == scan.generation else { return }
         // Each successful result is committed immediately. Cancellation and close
@@ -535,7 +545,7 @@ private final class PhotoSearchIndexDatabase {
         }
     }
 
-    func analysis(source: String, asset: String, version: String) throws -> EpiczPhotoSearch.Analysis? {
+    func analysis(source: String, asset: String, version: String) throws -> PhotoSearchIndex.Analysis? {
         try statement("""
             SELECT categories, recognized_text FROM recognition WHERE source = ? AND asset = ? AND version = ?
             """, [.text(source), .text(asset), .text(version)]) { statement in
@@ -583,7 +593,7 @@ private final class PhotoSearchIndexDatabase {
         }
     }
 
-    func remember(_ result: EpiczPhotoSearch.Analysis, source: String, asset: String, version: String) throws {
+    func remember(_ result: PhotoSearchIndex.Analysis, source: String, asset: String, version: String) throws {
         let categories = try result.categories.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         try run("""
             INSERT INTO recognition (source, asset, version, categories, recognized_text) VALUES (?, ?, ?, ?, ?)
