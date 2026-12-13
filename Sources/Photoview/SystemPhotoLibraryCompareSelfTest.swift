@@ -228,8 +228,13 @@ enum SystemPhotoLibraryCompareSelfTest {
                 _ = NSApp.sendAction(actualSize, to: viewer, from: actualSizeCommand)
                 check(abs(overlay.afterView.debugImageFrame.width / overlay.afterView.pixelSize.width - 1) < 0.01,
                       "an unloaded original does not cap Actual Size on the edited rendition")
-                versions.first?.finish(.image(pixels, final: true))
-                check(abs(overlay.beforeView.viewState.zoom - overlay.afterView.viewState.zoom) < 0.02,
+                // Resizing can replace the pending PhotoKit request with one sized for the new viewport.
+                let pendingOriginal = requests().last {
+                    $0.asset == "2" && $0.version == .original && !source.cancelled.contains($0.token)
+                }
+                pendingOriginal?.finish(.image(pixels, final: true))
+                check(overlay.beforeView.currentImage != nil &&
+                      abs(overlay.beforeView.viewState.zoom - overlay.afterView.viewState.zoom) < 0.02,
                       "the late original adopts the zoom of the edited rendition")
                 check(window.makeFirstResponder(overlay.afterView) && viewer.comparison?.zoomTarget === overlay.afterView,
                       "zoom follows the edited pane when both renditions are loaded and the edited pane has focus")
