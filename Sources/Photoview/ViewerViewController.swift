@@ -6278,11 +6278,9 @@ extension ViewerViewController: PHLivePhotoViewDelegate {
     }
 }
 
-// MARK: - 诊断与截图模式的只读视图
+// MARK: - 诊断与截图模式的状态和操作
 
 extension ViewerViewController {
-    /// Read-only snapshot of the state the real-window self-tests and screenshot modes log or drive.
-    /// Members stay `private` on the controller; this is the only surface the diagnostics file uses.
     @MainActor
     struct ViewerDiagnostics {
         private let owner: ViewerViewController
@@ -6324,8 +6322,9 @@ extension ViewerViewController {
 
         /// Treats Option as held for one synchronous operation, matching a user dragging a pane.
         func withOptionHeld(_ body: () -> Void) {
+            let previous = owner.debugOptionHeld
             owner.debugOptionHeld = true
-            defer { owner.debugOptionHeld = false }
+            defer { owner.debugOptionHeld = previous }
             body()
         }
 
