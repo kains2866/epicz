@@ -958,6 +958,12 @@ extension ViewerViewController {
                           let presetButton = inspector.popup(in: accessory.view) else { return }
                     T.check(presetButton.window?.firstResponder !== presetButton,
                             "ordinary export leaves the presets menu unfocused")
+                    let nextFormat = BatchExportUI.exportFormats[0].uti == panel.allowedContentTypes.first ? 1 : 0
+                    panel.nameFieldStringValue = ""
+                    accessory.popup.selectItem(at: nextFormat)
+                    accessory.popup.sendAction(accessory.popup.action, to: accessory.popup.target)
+                    T.check(panel.nameFieldStringValue.isEmpty && panel.allowedContentTypes == [BatchExportUI.exportFormats[nextFormat].uti],
+                            "changing format leaves an empty export filename empty")
                     inspector.phase = .cancel
                 case .cancel:
                     inspector.press("Cancel") { inspector.phase = .verifyCancel }

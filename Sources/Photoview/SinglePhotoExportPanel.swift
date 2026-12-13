@@ -105,7 +105,7 @@ final class SinglePhotoExportPanel {
         if panel.allowedContentTypes != [format.uti] {
             let name: String? = panel.nameFieldStringValue
             panel.allowedContentTypes = [format.uti]
-            if let name {
+            if let name, !name.isEmpty {
                 panel.nameFieldStringValue = (name as NSString).deletingPathExtension + "." + format.ext
             }
         }
