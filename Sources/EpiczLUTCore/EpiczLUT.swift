@@ -4,13 +4,19 @@ import CoreImage.CIFilterBuiltins
 import Darwin
 import Foundation
 
-struct EpiczLUTReference: Codable, Equatable {
-    let assetID: UUID
-    let assetName: String
-    let intensity: Double
+package struct EpiczLUTReference: Codable, Equatable {
+    package let assetID: UUID
+    package let assetName: String
+    package let intensity: Double
+
+    package init(assetID: UUID, assetName: String, intensity: Double) {
+        self.assetID = assetID
+        self.assetName = assetName
+        self.intensity = intensity
+    }
 }
 
-enum EpiczLUTError: LocalizedError, Equatable {
+package enum EpiczLUTError: LocalizedError, Equatable {
     case fileTooLarge(limit: Int)
     case invalidEncoding
     case invalidLine(Int, String)
@@ -28,7 +34,7 @@ enum EpiczLUTError: LocalizedError, Equatable {
     case invalidPreset
     case invalidPresetStore
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .fileTooLarge(let limit): return "The file exceeds the \(limit)-byte size limit."
         case .invalidEncoding: return "The LUT is not valid UTF-8 text."
@@ -50,16 +56,16 @@ enum EpiczLUTError: LocalizedError, Equatable {
     }
 }
 
-struct EpiczLUT: Sendable {
-    static let maximumFileBytes = 32 * 1024 * 1024
+package struct EpiczLUT: Sendable {
+    package static let maximumFileBytes = 32 * 1024 * 1024
     private static let supportedDimensions = [17, 33, 64, 65]
     private static let defaultMin = SIMD3<Float>(repeating: 0)
     private static let defaultMax = SIMD3<Float>(repeating: 1)
-    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    package static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)!
     private static let context = makeContext()
 
-    static func makeContext() -> CIContext {
+    package static func makeContext() -> CIContext {
         CIContext(options: [
             .workingColorSpace: extendedSRGB,
             .workingFormat: CIFormat.RGBAf.rawValue,
@@ -67,17 +73,17 @@ struct EpiczLUT: Sendable {
         ])
     }
 
-    static func outputProfile(for source: CGColorSpace) -> CGColorSpace {
+    package static func outputProfile(for source: CGColorSpace) -> CGColorSpace {
         source.model == .rgb ? source : (CGColorSpaceUsesExtendedRange(source) ? extendedSRGB : sRGB)
     }
 
-    let title: String?
-    let dimension: Int
-    let domainMin: SIMD3<Float>
-    let domainMax: SIMD3<Float>
+    package let title: String?
+    package let dimension: Int
+    package let domainMin: SIMD3<Float>
+    package let domainMax: SIMD3<Float>
     private let cubeData: Data
 
-    static func parse(_ data: Data) throws -> Self {
+    package static func parse(_ data: Data) throws -> Self {
         guard data.count <= maximumFileBytes else { throw EpiczLUTError.fileTooLarge(limit: maximumFileBytes) }
         guard let text = String(data: data, encoding: .utf8) else { throw EpiczLUTError.invalidEncoding }
         var remaining = text[...]
@@ -179,7 +185,7 @@ struct EpiczLUT: Sendable {
         guard (0...1).contains(intensity) else { throw EpiczLUTError.invalidIntensity }
     }
 
-    func render(_ image: CGImage, intensity: Double, context: CIContext? = nil) throws -> CGImage {
+    package func render(_ image: CGImage, intensity: Double, context: CIContext? = nil) throws -> CGImage {
         try Self.validateIntensity(intensity)
         if intensity == 0 { return image }
         guard let profile = image.colorSpace else { throw EpiczLUTError.unsupportedColorSpace }
@@ -212,7 +218,7 @@ struct EpiczLUT: Sendable {
         return output
     }
 
-    func gradedImage(_ input: CIImage, intensity: Double) throws -> CIImage {
+    package func gradedImage(_ input: CIImage, intensity: Double) throws -> CIImage {
         try Self.validateIntensity(intensity)
         if intensity == 0 { return input }
         var lookupInput = input
@@ -259,29 +265,38 @@ struct EpiczLUT: Sendable {
     }
 }
 
-struct EpiczLUTAsset: Codable, Equatable, Sendable {
-    let id: UUID
-    let name: String
+package struct EpiczLUTAsset: Codable, Equatable, Sendable {
+    package let id: UUID
+    package let name: String
+
+    package init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
 }
 
-struct EpiczLUTPreset: Codable, Equatable, Sendable {
-    let id: UUID
-    let name: String
-    let lut: EpiczLUTAsset
-    let intensity: Double
+package struct EpiczLUTPreset: Codable, Equatable, Sendable {
+    package let id: UUID
+    package let name: String
+    package let lut: EpiczLUTAsset
+    package let intensity: Double
 }
 
-struct EpiczLUTStore: Sendable {
-    let rootDirectory: URL
+package struct EpiczLUTStore: Sendable {
+    package let rootDirectory: URL
     private static let presetsFilename = "Presets.json"
     private static let maximumPresetBytes = 1024 * 1024
+
+    package init(rootDirectory: URL) {
+        self.rootDirectory = rootDirectory
+    }
 
     private struct PresetFile: Codable {
         let version: Int
         let presets: [EpiczLUTPreset]
     }
 
-    static func applicationSupport() throws -> Self {
+    package static func applicationSupport() throws -> Self {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw EpiczLUTError.applicationSupportUnavailable
         }
@@ -290,7 +305,7 @@ struct EpiczLUTStore: Sendable {
         return Self(rootDirectory: appDirectory.appendingPathComponent("LUTs", isDirectory: true))
     }
 
-    func importCube(from source: URL) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
+    package func importCube(from source: URL) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
         guard source.isFileURL, source.pathExtension.lowercased() == "cube" else {
             throw EpiczLUTError.invalidFile(source)
         }
@@ -309,7 +324,7 @@ struct EpiczLUTStore: Sendable {
 
     private static func filename(for asset: EpiczLUTAsset) -> String { "\(asset.id.uuidString).cube" }
 
-    func load(_ asset: EpiczLUTAsset) throws -> EpiczLUT {
+    package func load(_ asset: EpiczLUTAsset) throws -> EpiczLUT {
         do {
             return try withCubes(create: false) { directory, url in
                 let data = try Self.read(url.appendingPathComponent(Self.filename(for: asset)), at: directory,
@@ -321,7 +336,7 @@ struct EpiczLUTStore: Sendable {
         }
     }
 
-    func loadPresets() throws -> [EpiczLUTPreset] {
+    package func loadPresets() throws -> [EpiczLUTPreset] {
         do {
             return try withRoot(create: false, readPresets)
         } catch EpiczLUTError.fileAccess(_, ENOENT) {
@@ -349,7 +364,7 @@ struct EpiczLUTStore: Sendable {
         return file.presets
     }
 
-    func savePreset(named name: String, lut: EpiczLUTAsset, intensity: Double) throws -> EpiczLUTPreset {
+    package func savePreset(named name: String, lut: EpiczLUTAsset, intensity: Double) throws -> EpiczLUTPreset {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw EpiczLUTError.invalidPreset }
         try EpiczLUT.validateIntensity(intensity)
@@ -369,7 +384,7 @@ struct EpiczLUTStore: Sendable {
         }
     }
 
-    func removePreset(id: UUID) throws {
+    package func removePreset(id: UUID) throws {
         do {
             try withPresetLock { directory in
                 let presets = try readPresets(at: directory)

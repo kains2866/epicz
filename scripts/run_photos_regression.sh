@@ -6,6 +6,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 fixture_source=
 suites=(
     packaging
+    lut-core
     system-photo-library-test
     system-photo-library-viewer-test
     system-photo-library-preview-test
@@ -90,12 +91,14 @@ cd "$repo"
 run_root=$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)epicz-photos-regression.XXXXXX")
 run_root=$(cd "$run_root" && pwd -P)
 printf 'Logs and fixtures: %s\n' "$run_root"
-if ! { swift build -c debug && bin_dir=$(swift build -c debug --show-bin-path); } > "$run_root/build.log" 2>&1; then
-    printf 'FAIL build. Log: %s/build.log\n' "$run_root" >&2
-    tail -n 40 "$run_root/build.log" >&2
-    exit 1
+if printf '%s\n' "${requested[@]}" | grep -Fxv lut-core >/dev/null; then
+    if ! { swift build -c debug && bin_dir=$(swift build -c debug --show-bin-path); } > "$run_root/build.log" 2>&1; then
+        printf 'FAIL build. Log: %s/build.log\n' "$run_root" >&2
+        tail -n 40 "$run_root/build.log" >&2
+        exit 1
+    fi
+    binary="$bin_dir/Flipic"
 fi
-binary="$bin_dir/Flipic"
 
 # The packaging checks inspect the shipping identifier on disk.
 package_checks() {
@@ -126,7 +129,7 @@ prepare_app() {
     codesign --force --entitlements Flipic-standalone.entitlements --sign - "$app" &&
         codesign --verify --strict "$app"
 }
-if printf '%s\n' "${requested[@]}" | grep -Fxv packaging >/dev/null; then
+if printf '%s\n' "${requested[@]}" | grep -Fxv -e packaging -e lut-core >/dev/null; then
     prepare_app > "$run_root/sign.log" 2>&1 || app_status=$?
 fi
 
@@ -171,10 +174,10 @@ PY
 
 run_suite() {
     local suite=$1 home=$2 fixtures="$2/fixtures"
-    if [[ "$suite" == packaging ]]; then
-        package_checks "$home"
-        return
-    fi
+    case "$suite" in
+        packaging) package_checks "$home"; return ;;
+        lut-core) swift test --filter EpiczLUTCoreTests; return ;;
+    esac
     if (( app_status != 0 )); then
         printf 'Could not prepare the isolated app. Log: %s/sign.log\n' "$run_root" >&2
         return "$app_status"

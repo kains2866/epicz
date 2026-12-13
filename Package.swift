@@ -9,8 +9,10 @@ let package = Package(
     name: "Flipic",
     platforms: [.macOS(.v13)],
     targets: [
+        .target(name: "EpiczLUTCore"),
         .executableTarget(
             name: "Flipic",
+            dependencies: ["EpiczLUTCore"],
             path: "Sources/Photoview",
             swiftSettings: [
                 .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
@@ -18,6 +20,7 @@ let package = Package(
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
             ]
-        )
+        ),
+        .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"])
     ]
 )

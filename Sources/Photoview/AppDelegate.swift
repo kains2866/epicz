@@ -283,8 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in
                 let viewerResult = await EpiczLUTRenderingSelfTest.runViewer(viewer, in: directory)
                 let renderingResult = await EpiczLUTRenderingSelfTest.run(in: directory)
-                let modelResult = EpiczLUTSelfTest.run(in: directory)
-                exit(max(viewerResult, renderingResult, modelResult))
+                exit(max(viewerResult, renderingResult))
             }
             return
         }
