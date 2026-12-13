@@ -1,0 +1,206 @@
+#if DEBUG
+import AppKit
+import ImageIO
+
+@MainActor
+enum ViewerLUTKeyboardSelfTest {
+    private struct Failure: Error, CustomStringConvertible { let description: String }
+
+    static func run(in directory: URL) async -> Int32 {
+        let checks: [(String, () async throws -> Void)] = [
+            ("folder", { try await folder(in: directory) }),
+            ("Photos", { try await photos(in: directory) }),
+        ]
+        var failures: Int32 = 0
+        for (name, check) in checks {
+            do {
+                try await check()
+                NSLog("LUTKEYBOARD ok %@", name)
+            } catch {
+                failures += 1
+                NSLog("LUTKEYBOARD FAIL %@: %@", name, String(describing: error))
+            }
+        }
+        NSLog("LUTKEYBOARD summary %d viewers, %d failures", checks.count, failures)
+        return failures == 0 ? 0 : 1
+    }
+
+    private static func folder(in directory: URL) async throws {
+        let root = directory.appendingPathComponent("Folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let pixels = try image()
+        for name in ["A.png", "B.png"] {
+            let url = root.appendingPathComponent(name)
+            let destination = try unwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil), "missing fixture encoder")
+            CGImageDestinationAddImage(destination, pixels, nil)
+            try expect(CGImageDestinationFinalize(destination), "could not write synthetic photo")
+        }
+        let cube = try writeCube(in: directory, name: "Folder.cube")
+        let imported = try EpiczLUTStore(rootDirectory: root.appendingPathComponent("LUTs")).importCube(from: cube)
+        let controller = ViewerWindowController()
+        let window = try unwrap(controller.window, "missing folder window")
+        let viewer = try unwrap(controller.contentViewController as? ViewerViewController, "missing folder viewer")
+        controller.showWindow(nil)
+        defer { window.close() }
+        viewer.open(url: root.appendingPathComponent("A.png"))
+        let canvas = viewer.imageView
+        try await wait("folder photo did not load") { canvas.unfilteredDisplayImage != nil && !canvas.isShowingDraft }
+        let strip = try unwrap(descendant(FilmstripView.self, in: viewer.view), "missing folder filmstrip")
+        try await verify(window: window, canvas: canvas, strip: strip, toggleGrid: { viewer.toggleCompare(nil) }, grid: { viewer.compareView }) { intensity in
+            let task = try unwrap(viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity)), "folder did not start rendering the LUT")
+            await task.value
+        }
+    }
+
+    private static func photos(in directory: URL) async throws {
+        let file = try writeCube(in: directory, name: "Photos.cube")
+        let store = try EpiczLUTStore.applicationSupport()
+        let imported = try store.importCube(from: file)
+        let preset = try store.savePreset(named: "Keyboard fixture", lut: imported.asset, intensity: 0.5)
+        let source = FakeLibrary()
+        let viewer = SystemPhotoLibraryViewController(source: source, details: SystemPhotoLibraryToolsSelfTest.Details())
+        let window = NSWindow(contentViewController: viewer)
+        defer { viewer.stop(); window.orderOut(nil) }
+        try unwrap(source.loads.last, "missing Photos library request").finish([], FakeAssets(count: 2))
+        try unwrap(source.mainRequest, "missing Photos image request").finish(.image(try image(), final: true))
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) { viewer.toggleLUTPanel(nil) }
+        let panel = try unwrap(window.childWindows?.first { $0.windowController is EpiczLUTPanel }, "missing Photos LUT panel")
+        let content = try unwrap(panel.contentView, "missing panel content")
+        let popup = try unwrap(descendant(NSPopUpButton.self, in: content), "missing preset picker")
+        let slider = try unwrap(descendant(NSSlider.self, in: content), "missing strength slider")
+        try await wait("LUT preset did not load") { popup.itemTitles.contains(preset.name) }
+        panel.close()
+        let canvas = viewer.canvas
+        try await verify(window: window, canvas: canvas, strip: viewer.strip, toggleGrid: { viewer.toggleCompare(nil) }, grid: { viewer.comparison?.grid }) { intensity in
+            popup.selectItem(withTitle: preset.name)
+            _ = popup.sendAction(popup.action, to: popup.target)
+            try await wait("Photos LUT strength control did not become ready") { slider.isEnabled }
+            slider.doubleValue = intensity
+            _ = slider.sendAction(slider.action, to: slider.target)
+            let original = try unwrap(canvas.unfilteredDisplayImage, "missing Photos source pixels")
+            try await wait("Photos LUT did not render at strength \(intensity)") {
+                guard let preview = canvas.lutPreviewImage else { return false }
+                return (preview === original) == (intensity == 0)
+            }
+        }
+    }
+
+    private static func verify(window: NSWindow, canvas: ZoomableImageView, strip: FilmstripView,
+                               toggleGrid: () -> Void, grid: () -> CompareView?, showPreview: (Double) async throws -> Void) async throws {
+        let tab = KeyCombo(keyCode: 48, chars: "\t")
+        let backTab = KeyCombo(keyCode: 48, mods: .shift, chars: "\t")
+        let customPane = KeyCombo(keyCode: 41, chars: ";")
+        let savedPane = Shortcuts.combo(for: .comparePane)
+        let savedStrip = Shortcuts.combo(for: .filmstrip)
+        defer {
+            Shortcuts.set(savedStrip, for: .filmstrip)
+            Shortcuts.set(savedPane, for: .comparePane)
+        }
+        Shortcuts.set(tab, for: .comparePane)
+        let hud = try unwrap(canvas.subviews.first { $0.identifier?.rawValue == "viewer.lutPreview" }, "missing LUT HUD")
+        let close = try unwrap(descendant(NSButton.self, in: hud), "missing Close Preview button")
+        let source = try unwrap(canvas.unfilteredDisplayImage, "missing original pixels")
+        func press(_ combo: KeyCombo, from responder: NSView? = nil) throws {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                if let responder { try expect(window.makeFirstResponder(responder), "could not establish starting focus") }
+                let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+                                                        timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                        characters: combo == backTab ? "\u{19}" : combo.chars,
+                                                        charactersIgnoringModifiers: combo.chars, isARepeat: false,
+                                                        keyCode: combo.keyCode), "could not create keyboard event")
+                window.sendEvent(event)
+            }
+        }
+        func expectHiddenHUD() throws {
+            try press(tab, from: canvas)
+            try expect(close.isHiddenOrHasHiddenAncestor && window.firstResponder !== close, "Tab focused a hidden Close Preview button")
+        }
+
+        try expectHiddenHUD()
+        try await showPreview(0.5)
+        try press(tab, from: canvas)
+        try expect(window.firstResponder === close && grid() == nil, "default Tab did not focus Close Preview from the browsing canvas")
+        try press(backTab)
+        try expect(window.firstResponder !== close && canvas.lutPreviewImage != nil, "Shift-Tab did not leave Close Preview")
+        try press(tab, from: canvas)
+        try press(KeyCombo(keyCode: 36, chars: "\r"))
+        try expect(window.firstResponder === canvas && canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage === source,
+                   "Return did not close the preview and restore canvas focus")
+        try expectHiddenHUD()
+
+        try await showPreview(0.5)
+        Shortcuts.set(customPane, for: .comparePane)
+        Shortcuts.set(tab, for: .filmstrip)
+        let wasHidden = strip.isHidden
+        try press(tab, from: canvas)
+        try expect(strip.isHidden != wasHidden && window.firstResponder !== close && canvas.lutPreviewImage != nil,
+                   "Tab did not honor the user's binding for the filmstrip")
+        try press(tab, from: canvas)
+        Shortcuts.set(savedStrip, for: .filmstrip)
+        try press(tab, from: canvas)
+        try expect(window.firstResponder === close, "Tab did not focus Close Preview after rebinding the comparison key")
+        try press(KeyCombo(keyCode: 49, chars: " "))
+        try expect(window.firstResponder === canvas && canvas.lutPreviewImage == nil && !canvas.isPeeking,
+                   "Space did not close the preview and restore canvas focus")
+
+        try await showPreview(0.5)
+        try press(tab, from: canvas)
+        try expect(window.firstResponder === close, "could not focus Close Preview before changing the strength")
+        try await showPreview(0)
+        try expect(window.firstResponder === canvas, "hiding the focused Close Preview did not restore canvas focus")
+        try expectHiddenHUD()
+
+        try await showPreview(0.5)
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            _ = window.makeFirstResponder(canvas)
+            toggleGrid()
+        }
+        let comparison = try unwrap(grid(), "could not open the comparison grid")
+        try expect(close.isHiddenOrHasHiddenAncestor, "side-by-side comparison left the LUT close button visible")
+        let first = comparison.panes[0].imageView
+        let second = comparison.panes[1].imageView
+        try expect(window.firstResponder === second, "comparison did not focus its candidate")
+        try press(customPane)
+        try expect(window.firstResponder === first, "comparison did not honor its custom pane shortcut")
+        Shortcuts.set(tab, for: .comparePane)
+        try press(tab)
+        try expect(window.firstResponder === second, "default Tab did not cycle the comparison pane")
+    }
+
+    private static func image() throws -> CGImage {
+        let context = try unwrap(CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: EpiczLUT.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), "missing fixture image context")
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.7, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
+        return try unwrap(context.makeImage(), "missing fixture pixels")
+    }
+
+    private static func writeCube(in directory: URL, name: String) throws -> URL {
+        let file = directory.appendingPathComponent(name)
+        let cube = "LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17)
+        try cube.write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+
+    private static func descendant<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        (view as? T) ?? view.subviews.lazy.compactMap { descendant(type, in: $0) }.first
+    }
+
+    private static func wait(_ message: String, until ready: () -> Bool) async throws {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !ready() {
+            try expect(deadline > Date(), message)
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    private static func expect(_ condition: Bool, _ message: String) throws {
+        guard condition else { throw Failure(description: message) }
+    }
+
+    private static func unwrap<T>(_ value: T?, _ message: String) throws -> T {
+        guard let value else { throw Failure(description: message) }
+        return value
+    }
+}
+#endif

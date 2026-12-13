@@ -259,6 +259,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             viewer.runNativePresetConfirmationTest(outDir: fixtures.path)
             return
         }
+        if let directory = photoWorkflowFixtures(for: "--epicz-lut-keyboard-test") {
+            Theme.apply()
+            buildMenu()
+            Task { @MainActor in exit(await ViewerLUTKeyboardSelfTest.run(in: directory)) }
+            return
+        }
         if let directory = photoWorkflowFixtures(for: "--epicz-lut-viewer-test") {
             Theme.apply()
             buildMenu()

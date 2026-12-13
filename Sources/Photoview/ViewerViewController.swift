@@ -2702,7 +2702,6 @@ final class ViewerViewController: NSViewController {
         case .markedOnly: toggleMarkedOnly(nil)
         case .compare: toggleCompare(nil)
         case .compare4: toggleCompare4(nil)
-        case .comparePane: compareCyclePane()
         case .compareSync: toggleCompareSync(nil)
         case .beforeAfter: toggleBeforeAfter(nil)
         case .mergePairs: if cleanup == nil { toggleRawJPEGMerge(nil) }
@@ -4592,6 +4591,7 @@ final class ViewerViewController: NSViewController {
             self?.compareNavigate(d)
         }
         iv.onEscape = { [weak self] in self?.exitCompare() }
+        iv.onComparePane = { [weak self] in self?.compareCyclePane() }
         // 删除键设成单个键（比如 ⌫）时对比里也能删，和 ⌘⌫ 走菜单一样
         iv.onTrash = { [weak self] in self?.trashCurrent(nil) }
         iv.onCommand = { [weak self] action in self?.perform(action) }

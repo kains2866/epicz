@@ -30,6 +30,7 @@ final class ZoomableImageView: NSView {
     var onPeekEnd: (() -> Void)?
     /// 并排对比：鼠标按下（用来切换当前格）、缩放或位置变了（同步给其他格）
     var onMouseDown: (() -> Void)?
+    var onComparePane: (() -> Void)?
     var onViewChange: ((ViewState, Bool) -> Void)?
     /// 照片在视图里的位置变了（缩放、平移、换图、视图变大小）：叠在照片上的实况文本跟着对齐
     var onImageFrameChange: (() -> Void)?
@@ -62,7 +63,7 @@ final class ZoomableImageView: NSView {
     private var image: CGImage? {        // 当前显示（已应用旋转）的图
         didSet {
             lutPreviewImage = nil
-            lutPreviewHUD?.isHidden = true
+            setLUTPreviewHUDVisible(false)
             if !animationActive { onLUTSourceChange?() }
         }
     }
@@ -496,9 +497,17 @@ final class ZoomableImageView: NSView {
         ])
     }
 
+    private func setLUTPreviewHUDVisible(_ visible: Bool) {
+        guard let hud = lutPreviewHUD else { return }
+        if !visible, !isHiddenOrHasHiddenAncestor, let window, window.firstResponder === hud.closeButton {
+            window.makeFirstResponder(self)
+        }
+        hud.isHidden = !visible
+    }
+
     func setLUTPreview(_ preview: CGImage?, for source: CGImage, intensity: Double = 1) {
         guard image === source else { return }
-        lutPreviewHUD?.isHidden = preview == nil || intensity == 0
+        setLUTPreviewHUDVisible(preview != nil && intensity != 0)
         guard preview !== lutPreviewImage else { return }
         lutPreviewImage = preview
         let displayed = preview ?? source
@@ -1638,9 +1647,22 @@ final class ZoomableImageView: NSView {
     override func keyDown(with event: NSEvent) {
         onActivity?()
         if onKeyIntercept?(event) == true { return }
-        if let action = Shortcuts.action(for: event) {
+        if let action = Shortcuts.action(for: event), action != .comparePane || onComparePane != nil {
             perform(action, event)
             return
+        }
+        if event.keyCode == 48, let window {
+            switch event.modifierFlags.intersection(KeyCombo.relevantMods) {
+            case []:
+                if let close = lutPreviewHUD?.closeButton, close.acceptsFirstResponder,
+                   window.makeFirstResponder(close) { return }
+                window.selectNextKeyView(self)
+                return
+            case .shift:
+                window.selectPreviousKeyView(self)
+                return
+            default: break
+            }
         }
         // 固定按键：= / - 同 ↑ / ↓ 缩放，Esc 逐级退出
         switch event.charactersIgnoringModifiers ?? "" {
@@ -1685,6 +1707,7 @@ final class ZoomableImageView: NSView {
         case .rotateCCW: rotate(clockwise: -1)
         case .rename: onRename?()
         case .trash: onTrash?()
+        case .comparePane: onComparePane?()
         default: onCommand?(action)
         }
     }

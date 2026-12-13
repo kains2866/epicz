@@ -53,6 +53,7 @@ class ViewerMessageHUD: NSVisualEffectView {
 }
 
 final class ViewerLUTPreviewHUD: ViewerMessageHUD {
+    let closeButton: NSButton = LUTPreviewCloseButton(title: L10n.t("lut.preview.close", "关闭预览"), target: nil, action: nil)
     private let onClose: () -> Void
 
     init(showsSavedVersion: Bool, onClose: @escaping () -> Void) {
@@ -60,7 +61,9 @@ final class ViewerLUTPreviewHUD: ViewerMessageHUD {
         super.init()
         identifier = NSUserInterfaceItemIdentifier("viewer.lutPreview")
         message.stringValue = L10n.t("lut.preview.title", "LUT 预览")
-        let close = NSButton(title: L10n.t("lut.preview.close", "关闭预览"), target: self, action: #selector(closePreview))
+        let close = closeButton
+        close.target = self
+        close.action = #selector(closePreview)
         close.controlSize = .small
         close.bezelStyle = .rounded
         stack.removeArrangedSubview(message)
@@ -81,6 +84,19 @@ final class ViewerLUTPreviewHUD: ViewerMessageHUD {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @objc private func closePreview() { onClose() }
+}
+
+private final class LUTPreviewCloseButton: NSButton {
+    override var acceptsFirstResponder: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode), event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty,
+           acceptsFirstResponder {
+            if !event.isARepeat { performClick(nil) }
+        } else {
+            super.keyDown(with: event)
+        }
+    }
 }
 
 final class ViewerRatingBadge: NSVisualEffectView {
