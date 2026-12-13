@@ -1807,7 +1807,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let inLibrary = (window?.sheetParent ?? window)?.contentViewController is SystemPhotoLibraryViewController
             menu.items.first { $0.action == #selector(ViewerViewController.saveRotation(_:)) }?.title = inLibrary
                 ? SystemPhotoLibraryEditView.saveTitle : L10n.t("menu.saveRotation", "保存修改")
-            menu.items.first { $0.action == #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:)) }?.isHidden = !inLibrary
             return
         }
         if menu === photoMenu {
@@ -2231,7 +2230,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.rename", "重命名…"), #selector(ViewerViewController.renameCurrent(_:)))
             item(m, L10n.t("menu.saveRotation", "保存修改"), #selector(ViewerViewController.saveRotation(_:)))
-            item(m, SystemPhotoLibraryEditView.exportTitle, #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:))).isHidden = true
             item(m, L10n.t("menu.trash", "移到废纸篓"), #selector(ViewerViewController.trashCurrent(_:)))
             item(m, L10n.t("menu.restoreTrash", "放回刚才删掉的照片"), #selector(ViewerViewController.restoreLastTrash(_:)))
             item(m, L10n.t("menu.revealTrash", "在 Finder 中显示刚才删掉的照片"), #selector(ViewerViewController.revealLastTrash(_:)))

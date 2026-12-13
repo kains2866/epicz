@@ -487,22 +487,26 @@ enum SystemPhotoLibraryEditSelfTest {
         check(viewer.protectsEditDraft && AppDelegate().applicationShouldTerminate(NSApp) == .terminateCancel,
               "Quit cannot discard a dirty library draft")
         let saveAction = #selector(ViewerViewController.saveRotation(_:))
-        let draftExportAction = #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:))
+        let copyExportAction = #selector(ViewerViewController.exportAs(_:))
         let fileMenu = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.items.contains { $0.action == saveAction } }
         if let fileMenu, let saveItem = fileMenu.items.first(where: { $0.action == saveAction }),
-           let draftExportItem = fileMenu.items.first(where: { $0.action == draftExportAction }) {
+           let copyExportItem = fileMenu.items.first(where: { $0.action == copyExportAction }) {
             do {
                 try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                     fileMenu.delegate?.menuNeedsUpdate?(fileMenu)
                     fileMenu.update()
-                    check(saveItem.title == saveTitle && viewer.validateMenuItem(saveItem) && !draftExportItem.isHidden && viewer.validateMenuItem(draftExportItem),
-                          "front Photos editor advertises writeback and draft export in File")
+                    check(saveItem.title == saveTitle && viewer.validateMenuItem(saveItem),
+                          "front Photos editor advertises writeback in File")
+                    let copyItems = fileMenu.items.filter { !$0.isHidden && $0.title == SystemPhotoLibraryEditView.exportTitle }
+                    check(copyItems.count == 1 && copyItems.first === copyExportItem && viewer.validateMenuItem(copyExportItem),
+                          "File offers one enabled Export Copy command for the Photos draft")
                 }
                 try SystemPhotoLibraryHostSelfTest.withKeyWindow(folderWindow) {
                     fileMenu.delegate?.menuNeedsUpdate?(fileMenu)
                     fileMenu.update()
-                    check(saveItem.title == L10n.t("menu.saveRotation", "保存修改") && draftExportItem.isHidden && !viewer.validateMenuItem(saveItem),
-                          "switching to a folder restores its save label and hides the library draft command")
+                    check(saveItem.title == L10n.t("menu.saveRotation", "保存修改") && !viewer.validateMenuItem(saveItem) &&
+                          !copyExportItem.isHidden && !viewer.validateMenuItem(copyExportItem),
+                          "switching to a folder restores its save label and blocks background Photos export")
                     viewer.saveRotation(saveItem)
                     check(editor.saves.isEmpty, "folder focus cannot write to the background Photos draft")
                 }
@@ -986,11 +990,26 @@ enum SystemPhotoLibraryEditSelfTest {
             return viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first
         }
         let exportTitle = L10n.t("photoLibrary.edit.exportDraft", "导出副本…")
-        func sheet(for draft: SystemPhotoLibraryEditView, name: String) throws -> SinglePhotoExportPanel? {
+        func sheet(for draft: SystemPhotoLibraryEditView, name: String, usingShortcut: Bool = false) throws -> SinglePhotoExportPanel? {
             let destination = directory.appendingPathComponent(name, isDirectory: true)
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
             draft.exportDirectory = destination
-            press("photoLibrary.edit.exportDraft")
+            if usingShortcut {
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                    guard let combo = ShortcutAction.exportAs.defaultCombo,
+                          let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+                                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                       characters: combo.chars, charactersIgnoringModifiers: combo.chars,
+                                                       isARepeat: false, keyCode: combo.keyCode) else {
+                        throw CocoaError(.featureUnsupported)
+                    }
+                    draft.focus()
+                    check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true,
+                          "the standard export shortcut opens a copy of the active Photos draft")
+                }
+            } else {
+                press("photoLibrary.edit.exportDraft")
+            }
             guard wait({ draft.draftExport?.sheet != nil }), let sheet = draft.draftExport?.sheet else {
                 check(false, "draft export did not open the shared save panel"); return nil
             }
@@ -1028,7 +1047,7 @@ enum SystemPhotoLibraryEditSelfTest {
             guard let overlay = find(CropOverlayView.self, in: draft) else { return failures + 1 }
             overlay.onChange?(CropGeometry.Crop(center: .zero, size: CGSize(width: 40, height: 56)))
             press("rot.bar.done")
-            guard let cancelled = try sheet(for: draft, name: "cancelled.jpg") else { return failures + 1 }
+            guard let cancelled = try sheet(for: draft, name: "cancelled.jpg", usingShortcut: true) else { return failures + 1 }
             cancelled.cancel()
             check(wait { draft.draftExport == nil && window.attachedSheet == nil } && viewer.protectsEditDraft,
                   "cancelling the destination preserves the draft")

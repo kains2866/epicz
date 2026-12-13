@@ -369,6 +369,7 @@ final class SystemPhotoLibraryEditView: NSView {
         case .rotateCCW: turnLeft()
         case .straighten: beginCrop()
         case .saveRotation: saveEdit()
+        case .exportAs: exportDraftCopy()
         case .zoomIn, .zoomOut, .zoomAtPointer, .actualSize: return false
         default: break
         }

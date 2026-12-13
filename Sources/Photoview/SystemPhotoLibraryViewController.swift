@@ -1061,7 +1061,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc func saveRotation(_ sender: Any?) { if editCommandsAvailable { editor?.saveEdit() } }
-    @objc func exportDraftCopy(_ sender: Any?) { if editCommandsAvailable { editor?.exportDraftCopy() } }
 
     private var editCommandsAvailable: Bool {
         guard !stopped, source.permission == .allowed, let window = view.window else { return false }
@@ -1086,7 +1085,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(straighten(_:)):
             return editCommandsAvailable && (editor?.canStartCrop ?? canEditBrowseGeometry)
         case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.canSaveDraft == true
-        case #selector(exportDraftCopy(_:)): return editCommandsAvailable && editor?.canSubmitDraft == true
         case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
             return canChangeMembership(menuItem.action, sender: menuItem)
         case #selector(setSortKey(_:)):
@@ -1116,6 +1114,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(openCopyWith(_:)):
             return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(exportAs(_:)):
+            if let editor {
+                menuItem.title = SystemPhotoLibraryEditView.exportTitle
+                return menuItem.representedObject == nil && editCommandsAvailable && editor.canSubmitDraft
+            }
             menuItem.title = photoExportCommandTitle
             return canStartBatch(menuItem)
         case #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)), #selector(showExportPresets(_:)), #selector(addBorder(_:)):
@@ -3180,6 +3182,13 @@ extension SystemPhotoLibraryViewController {
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {
+        if let editor {
+            // A retained browse context must not export a different rendition from the draft.
+            if mode == .export, (sender as? NSMenuItem)?.representedObject == nil, editCommandsAvailable {
+                editor.exportDraftCopy()
+            }
+            return
+        }
         guard canStartBatch(sender), let item = displayedAsset,
               let window = view.window, window.attachedSheet == nil else { return }
         if beginBatch(.export(mode), sender: sender) { return }
