@@ -45,7 +45,8 @@ final class ViewerViewController: NSViewController {
     let exifPanel = InfoPanelView()
     private var exifClearPending = false
     /// The pending full-panel read. Only the request for the current URL may fill the panel.
-    private let exifRequest = InfoRequestSlot<URL>()
+    private let exifRequest = InfoRequestSlot()
+    var loadPanelInfo = ExifReader.loadPanelInfo
     /// 后缀与真实格式不符时的轻提示胶囊（如 .jpg 实际为 PNG）
     let mismatchBanner = FormatMismatchBannerView()
     private(set) var currentMismatch: FormatMismatch.Info?
@@ -2308,13 +2309,11 @@ final class ViewerViewController: NSViewController {
         hudView.isHidden = true
     }
 
-    /// 异步读取当前图的 EXIF 摘要与文件大小，读完后刷新信息条
-
     /// 面板打开时才读完整 EXIF，在后台读完再回主线程排版
     func updateExifPanel() {
         guard !exifPanel.isHidden, let item = folder.current else { return }
         let url = item.url
-        let request = exifRequest.begin(url)
+        let request = exifRequest.begin()
         if exifPanel.shownURL != nil, exifPanel.shownURL != url, !exifClearPending {
             // 一般几毫秒就读完，直接换成新的；大 RAW、网络盘读得慢，或者按住方向键连翻时，
             // 面板里的字超过一会儿还不是当前这张就先清空，不让别的照片的字留在旁边
@@ -2327,27 +2326,10 @@ final class ViewerViewController: NSViewController {
                 }
             }
         }
-        // 图片走 ImageIO 的同步读取，留在 GCD 队列上，不占 Swift 协作线程池；视频走异步 AVFoundation
-        let show: @MainActor (PhotoInfo, [(name: String, color: TagColor?)]) -> Void = { [weak self] info, tags in
-            guard let self, self.exifRequest.accepts(request, for: url), !self.exifPanel.isHidden,
+        loadPanelInfo(url) { [weak self] info, tags in
+            guard let self, self.exifRequest.finish(request), !self.exifPanel.isHidden,
                   self.folder.current?.url == url else { return }
-            self.exifRequest.finish(request)
             self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
-        }
-        if Video.isVideo(url) {
-            Task.detached(priority: .userInitiated) {
-                let info = await ExifReader.mediaInfo(url: url)
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let tags = FinderTags.listing(of: url)
-                    DispatchQueue.main.async { show(info, tags) }
-                }
-            }
-        } else {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let info = ExifReader.infoProvider(url)
-                let tags = FinderTags.listing(of: url)
-                DispatchQueue.main.async { show(info, tags) }
-            }
         }
     }
 
@@ -4957,7 +4939,7 @@ final class ViewerViewController: NSViewController {
         video.clear()
         prefetchedURLs.removeAll()
         imageView.set(image: nil, resetToFit: true, isNew: true)
-        exifPanel.isHidden = true
+        hideExifPanel()
         emptyHint.stringValue = L10n.t("ui.emptyHint", "把文件夹或图片拖进这个窗口，或点击「打开…」")
         emptyState.isHidden = false
         filmstrip.collectionView.reloadData()

@@ -30,7 +30,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var showsInfo = false
     private var suspendsOverlays = false
     /// The pending panel read. Only the request for the current asset may fill the panel.
-    private let detailsRequest = InfoRequestSlot<LibraryImageItem>()
+    private let detailsRequest = InfoRequestSlot()
     private var flashGeneration = 0
     private var cancelDetails: (() -> Void)?
     var handoffEndpoints = LibraryHandoffEndpoints()
@@ -2878,17 +2878,16 @@ extension SystemPhotoLibraryViewController {
 
     private func fetchDetails(_ item: LibraryImageItem) {
         guard canShowDetails, !suspendsOverlays, displayedAsset == item, hasAccess() else { return }
+        let request = detailsRequest.begin()
         cancelDetails?()
         cancelDetails = nil
-        let request = detailsRequest.begin(item)
         let panel = detailsPanel ?? makeDetailsPanel()
         panel.emptyMessage = L10n.t("photoLibrary.loading", "正在载入…")
         updateDetailsPresentation()
         let cancel = details.details(item: item) { [weak self, weak panel] details in
-            guard let self, let panel, self.detailsRequest.accepts(request, for: item), self.showsInfo, self.canShowDetails,
-                  self.displayedAsset == item, self.hasAccess() else { return }
-            self.detailsRequest.finish(request)
+            guard let self, self.detailsRequest.finish(request) else { return }
             self.cancelDetails = nil
+            guard let panel, self.showsInfo, self.canShowDetails, self.displayedAsset == item, self.hasAccess() else { return }
             guard let details, self.source.isCurrent(item) else {
                 panel.emptyMessage = item.isVideo ? L10n.t("photoLibrary.detailsFailure", "无法载入信息。")
                     : L10n.t("photoLibrary.failure", "无法载入此照片。")
@@ -2897,7 +2896,7 @@ extension SystemPhotoLibraryViewController {
             panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration), isVideo: item.isVideo, summary: self.picksSummary(for: item))
         }
         // PhotoKit may complete before `details` returns its cancel closure.
-        if detailsRequest.accepts(request, for: item) { cancelDetails = cancel }
+        if detailsRequest.current === request { cancelDetails = cancel }
     }
 
     private func canStartOriginals(_ sender: Any?) -> Bool {

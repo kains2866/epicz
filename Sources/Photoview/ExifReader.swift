@@ -89,8 +89,23 @@ enum ExifReader {
         return info
     }
 
-    /// Reads the full panel content for a still image. Tests replace this to control completion order.
-    static var infoProvider: (URL) -> PhotoInfo = info(url:)
+    typealias PanelCompletion = @MainActor (PhotoInfo, [(name: String, color: TagColor?)]) -> Void
+
+    /// Keep synchronous ImageIO and Finder reads off the Swift cooperative pool.
+    static func loadPanelInfo(_ url: URL, completion: @escaping PanelCompletion) {
+        @Sendable func readFile(_ videoInfo: PhotoInfo?) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let info = videoInfo ?? ExifReader.info(url: url)
+                let tags = FinderTags.listing(of: url)
+                DispatchQueue.main.async { completion(info, tags) }
+            }
+        }
+        if Video.isVideo(url) {
+            Task.detached(priority: .userInitiated) { readFile(await mediaInfo(url: url)) }
+        } else {
+            readFile(nil)
+        }
+    }
 
     /// 照片信息面板要的全部内容：顶部的说明块、「常用」的各行、「全部」的各组
     static func info(url: URL) -> PhotoInfo {
