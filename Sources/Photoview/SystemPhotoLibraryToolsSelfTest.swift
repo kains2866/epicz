@@ -364,6 +364,14 @@ enum SystemPhotoLibraryToolsSelfTest {
                     check(false, "missing thumbnail export command \(action)"); continue
                 }
                 check(viewer.validateMenuItem(command), "current thumbnail command enables \(action)")
+                if action == #selector(ViewerViewController.exportAs(_:)) {
+                    let main = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                    let button = viewer.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }
+                        .flatMap(\.browseButtons).first { $0.action == action }
+                    check(viewer.validateMenuItem(main) && button?.isEnabled == true &&
+                          button?.accessibilityLabel() == main.title && main.title == command.title,
+                          "Photos thumbnail context, File menu and toolbar agree on the single-photo copy")
+                }
                 source.changed?()
                 check(!viewer.validateMenuItem(command), "thumbnail \(action) disabled during revision refresh")
                 _ = NSApp.sendAction(dispatch, to: command.target, from: command)

@@ -5,6 +5,6 @@ extension ViewerViewController {
     @objc func exportWithWatermark(_ sender: Any?) {
         WatermarkMemory.forceNextExport = true
         defer { WatermarkMemory.forceNextExport = false }
-        exportAs(nil)
+        presentExport(.watermark)
     }
 }

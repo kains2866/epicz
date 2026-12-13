@@ -98,6 +98,17 @@ extension ViewerViewController {
                 (item.action == action ? [item] : []) + workflowItems(in: item.submenu, action: action)
             }
         }
+        let export = #selector(exportAs(_:))
+        let contextExport = workflowItems(in: menu, action: export).first
+        let mainExport = workflowItems(in: NSApp.mainMenu, action: export).first
+        let exportButton = view.subviews.compactMap { $0 as? ViewerActionBar }
+            .flatMap(\.browseButtons).first { $0.action == export }
+        if let contextExport, let mainExport, let exportButton {
+            let expected = L10n.f("menu.exportAsCount", "批量导出 %d 张…", 3)
+            check(validateMenuItem(contextExport) && validateMenuItem(mainExport) && exportButton.isEnabled &&
+                  contextExport.title == expected && mainExport.title == expected && exportButton.accessibilityLabel() == expected,
+                  "thumbnail context, File menu and toolbar show the same three-photo export")
+        } else { check(false, "missing an export control for the thumbnail selection") }
         let presets = #selector(showExportPresets(_:))
         let singlePhoto = [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))]
         let workflows = singlePhoto + [#selector(showPhotoSearch(_:)), #selector(toggleRawJPEGMerge(_:)), presets]
@@ -289,6 +300,8 @@ extension ViewerViewController {
                 choose(groupingItem)
                 check(FolderModel.mergeRawJPEG && Set(selectedNames()) == expected,
                       "grouping deduplicates both selected pair members: \(selectedNames())")
+                check(exportButton?.accessibilityLabel() == L10n.f("menu.exportAsCount", "批量导出 %d 张…", 2),
+                      "grouping updates the toolbar to the restored two-photo selection")
             } else {
                 check(false, "grouping item missing from a right-click inside the selection")
             }
