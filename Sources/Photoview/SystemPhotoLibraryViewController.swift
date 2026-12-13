@@ -180,7 +180,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             lutPreviewHUD.usesPhotosPeekLayout = isPeeking
             lutPreviewTop.constant = isPeeking ? 6 : Self.lutPreviewOffset
             writebackHint.isHidden = isPeeking || writebackAssetID == nil
-            updateBrowseBar()
+            updateToolButtons()
         }
     }
     var restoresPeekItem = true

@@ -403,34 +403,75 @@ enum SystemPhotoLibrarySelfTest {
             _ = photosArrows[1].sendAction(photosArrows[1].action, to: photosArrows[1].target)
             check(unavailable(photosArrows) && photos.displayedAsset?.id == previous, description)
         }
-        // The menu and the buttons read the same capability, so a visible control is never enabled while its action would refuse.
-        let infoItem = NSMenuItem(title: "", action: #selector(photos.toggleInfoPanel(_:)), keyEquivalent: "")
-        let stripItem = NSMenuItem(title: "", action: #selector(photos.toggleFilmstrip(_:)), keyEquivalent: "")
-        photos.updateToolButtons()
-        check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "Info is available before a temporary preview")
-        check(photos.beginPeek(), "paging fixture opens temporary preview")
-        checkBlocked("temporary preview hides and disables the paging buttons")
-        photos.updateToolButtons()
-        check(!photos.tools.info.isEnabled && !photos.validateMenuItem(infoItem),
-              "temporary preview disables the Info button and menu item together")
-        check(!photos.validateMenuItem(stripItem), "temporary preview disables the filmstrip menu item")
-        photos.endPeek()
-        photos.updateToolButtons()
-        check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "ending the temporary preview restores Info")
-        check(photos.validateMenuItem(stripItem), "ending the temporary preview restores the filmstrip menu item")
+        do {
+            let mode = ViewerViewController.toolbarMode
+            ViewerViewController.toolbarMode = .mouseMove
+            defer { ViewerViewController.toolbarMode = mode }
+            let infoItem = NSMenuItem(title: "", action: #selector(photos.toggleInfoPanel(_:)), keyEquivalent: "")
+            let stripItem = NSMenuItem(title: "", action: #selector(photos.toggleFilmstrip(_:)), keyEquivalent: "")
+            let stripButton = browseButtons.first { $0.identifier?.rawValue == "photoLibrary.browse.strip" }
+            check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "Info is available before a temporary preview")
+            photos.canvas.enterPeek()
+            check(photos.isPeeking, "paging fixture opens temporary preview")
+            checkBlocked("temporary preview hides and disables the paging buttons")
+            check(!photos.tools.info.isEnabled && !photos.validateMenuItem(infoItem),
+                  "entering temporary preview disables the Info button and menu item")
+            check(stripButton?.isEnabled == false && !photos.validateMenuItem(stripItem),
+                  "entering temporary preview disables the filmstrip button and menu item")
+
+            photos.canvas.onNavigate?(1)
+            finishPhoto()
+            check(photos.displayedAsset?.id == "1" && !photos.tools.info.isEnabled, "Info stays disabled when paging in temporary preview")
+            photos.canvas.onNavigate?(-1)
+            finishPhoto()
+            check(photos.displayedAsset?.id == "0" && !photos.tools.info.isEnabled, "Info stays disabled after paging back in temporary preview")
+            photos.canvas.endPeek()
+            move(photos, to: CGPoint(x: photos.view.bounds.midX, y: photos.view.bounds.maxY - 4))
+            check(!photos.tools.info.isHiddenOrHasHiddenAncestor && photos.tools.info.isEnabled && photos.validateMenuItem(infoItem),
+                  "ending temporary preview after paging restores the visible Info button and menu item")
+            check(stripButton?.isEnabled == true && photos.validateMenuItem(stripItem),
+                  "ending temporary preview restores the filmstrip button and menu item")
+        }
         photos.toggleSlideshow(nil)
         check(photos.slideshow.active, "paging fixture starts a slideshow")
         checkBlocked("slideshow keeps control of pointer motion and disables browse paging buttons")
         photos.stopSlideshow()
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow) {
+                let mode = ViewerViewController.toolbarMode
+                ViewerViewController.toolbarMode = .mouseMove
+                defer { ViewerViewController.toolbarMode = mode }
+                let geometry: [(String, Selector)] = [
+                    ("rotateLeft", #selector(photos.rotateCCW(_:))),
+                    ("rotateRight", #selector(photos.rotateCW(_:))),
+                    ("crop", #selector(photos.straighten(_:))),
+                ]
+                @MainActor func checkGeometry(enabled: Bool) {
+                    hoverBar(.bottom, in: photos)
+                    for (id, action) in geometry {
+                        let button = browseButtons.first { $0.identifier?.rawValue == "photoLibrary.browse.\(id)" }
+                        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                        check(button?.isHiddenOrHasHiddenAncestor == false && button?.isEnabled == enabled
+                              && photos.validateMenuItem(item) == enabled,
+                              "\(id) button and menu reflect content edit access for photo \(photos.displayedAsset?.id ?? "nil")")
+                    }
+                }
+                checkGeometry(enabled: true)
+                source.readOnly[.content] = ["1"]
+                photos.canvas.onNavigate?(1)
+                finishPhoto()
+                checkGeometry(enabled: false)
+                photos.canvas.onNavigate?(-1)
+                finishPhoto()
+                checkGeometry(enabled: true)
+                source.readOnly[.content] = nil
+
                 photos.toggleCompare(nil)
                 check(photos.comparison != nil, "paging fixture opens comparison")
                 checkBlocked("comparison owns navigation while the browse paging buttons are disabled")
-                // Geometry editing is unavailable while a comparison owns the canvas, as its browse button is hidden.
-                for action in [#selector(photos.rotateCCW(_:)), #selector(photos.rotateCW(_:)), #selector(photos.straighten(_:))] {
+                for (_, action) in geometry {
                     let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
-                    check(!photos.validateMenuItem(item), "comparison disables the \(action) menu item like its browse button")
+                    check(!photos.validateMenuItem(item), "comparison disables the \(action) menu item")
                 }
                 photos.endComparison(resume: true)
             }
