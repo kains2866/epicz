@@ -16,6 +16,7 @@ final class ViewerViewController: NSViewController {
     private var lutSourceRevision = UUID()
     let filmstrip = FilmstripView()
     private let hudView = ViewerMessageHUD()
+    private var lutHUDObservation: NSKeyValueObservation?
     /// 拉直 / 旋转没保存时底部那一条
     let rotationBar = RotationBar()
     /// 正在拉直时记着进来之前的角度（取消时回到它）；nil = 没在拉直
@@ -421,7 +422,11 @@ final class ViewerViewController: NSViewController {
         filmstrip.collectionView.onSelectAll = { [weak self] in self?.selectAll(nil) }
         view.addSubview(filmstrip)
 
-        buildHUD()
+        let lutHUD = imageView.installLUTPreviewHUD { [weak self] in
+            self?.closeLUTPreview()
+        }
+        lutHUD.topAnchor.constraint(equalTo: view.topAnchor, constant: 44).isActive = true
+        buildHUD(below: lutHUD)
         buildExifPanel()
         buildEmptyState()
         buildToolbar()
@@ -951,8 +956,15 @@ final class ViewerViewController: NSViewController {
         ViewerActionBar.updateSlideshowControl(button, active: slideshowActive)
     }
 
-    private func buildHUD() {
-        hudView.install(in: view)
+    private func buildHUD(below lutHUD: ViewerLUTPreviewHUD) {
+        let firstRow = hudView.install(in: view)
+        let secondRow = hudView.topAnchor.constraint(equalTo: lutHUD.bottomAnchor, constant: 8)
+        lutHUDObservation = lutHUD.observe(\.isHidden, options: [.new]) { preview, _ in
+            let row = preview.isHidden ? firstRow : secondRow
+            guard !row.isActive else { return }
+            NSLayoutConstraint.deactivate([firstRow, secondRow])
+            row.isActive = true
+        }
         let hudStack = hudView.stack
         let labels: [(NSTextField, NSFont, NSColor)] = [
             (hudDimsLabel, .monospacedDigitSystemFont(ofSize: 12, weight: .regular), .labelColor),
@@ -1813,8 +1825,14 @@ final class ViewerViewController: NSViewController {
         guard canUseLUTPanel, let parent = view.window, parent.attachedSheet == nil else { return }
         let panel = lutPanel ?? EpiczLUTPanel()
         panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
+        panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
         lutPanel = panel
         panel.show(attachedTo: parent, sender: sender)
+    }
+
+    private func closeLUTPreview() {
+        if let lutPanel { lutPanel.clearSelection() } else { setViewerLUT(nil) }
+        view.window?.makeFirstResponder(imageView)
     }
 
     @discardableResult
@@ -1840,7 +1858,7 @@ final class ViewerViewController: NSViewController {
 
     @discardableResult
     private func refreshLUTPreview() -> Task<Void, Never>? {
-        guard let selection = lutSelection,
+        guard let selection = lutSelection, lutPanel?.exportBlockReason == nil,
               let url = lutSourceURL, folder.current?.url == url, canUseLUTPanel,
               loader.cachedInfo(for: url)?.isAnimated != true, !imageView.isShowingDraft,
               let source = imageView.unfilteredDisplayImage else {
@@ -1858,7 +1876,7 @@ final class ViewerViewController: NSViewController {
                   self.imageView.unfilteredDisplayImage === source else { return }
             switch result {
             case .success(let image):
-                self.imageView.setLUTPreview(image, for: source)
+                self.imageView.setLUTPreview(image, for: source, intensity: selection.intensity)
             case .failure:
                 self.imageView.setLUTPreview(nil, for: source)
                 self.flash("\(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")) · \(selection.asset.name)")
@@ -2424,7 +2442,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func leaveForLibrary() {
-        clearLUTPreview()
+        setViewerLUT(nil)
         lutPanel?.close()
         lutPanel = nil
         #if !FLIPIC_PRO
@@ -2693,7 +2711,6 @@ final class ViewerViewController: NSViewController {
         case .markedOnly: toggleMarkedOnly(nil)
         case .compare: toggleCompare(nil)
         case .compare4: toggleCompare4(nil)
-        case .comparePane: compareCyclePane()
         case .compareSync: toggleCompareSync(nil)
         case .beforeAfter: toggleBeforeAfter(nil)
         case .mergePairs: if cleanup == nil { toggleRawJPEGMerge(nil) }
@@ -3579,7 +3596,7 @@ final class ViewerViewController: NSViewController {
         let sortItem = NSMenuItem(title: L10n.t("menu.sort", "排序方式"), action: nil, keyEquivalent: "")
         sortItem.submenu = buildSortMenu()
         menu.addItem(sortItem)
-        add(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:)))
+        add(SinglePhotoExportPanel.copyTitle, #selector(exportAs(_:)))
         add(L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))
         add(L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(exportToFolder(_:)))
         add(L10n.t("menu.copyImage", "复制图片"), #selector(copyImage(_:)))
@@ -4583,6 +4600,7 @@ final class ViewerViewController: NSViewController {
             self?.compareNavigate(d)
         }
         iv.onEscape = { [weak self] in self?.exitCompare() }
+        iv.onComparePane = { [weak self] in self?.compareCyclePane() }
         // 删除键设成单个键（比如 ⌫）时对比里也能删，和 ⌘⌫ 走菜单一样
         iv.onTrash = { [weak self] in self?.trashCurrent(nil) }
         iv.onCommand = { [weak self] action in self?.perform(action) }
@@ -5484,14 +5502,13 @@ final class ViewerViewController: NSViewController {
             guard let window = view.window else { return }
             let a = NSAlert()
             a.messageText = L10n.t("rot.ask.title", "保存修改")
-            var info = L10n.f("rot.ask.info", "覆盖原图会直接改这个文件；另存一份会在同一个文件夹里新建「%@」，原图不动。",
-                              Straighten.copyURL(for: url, ext: url.pathExtension, cropped: crop != nil).lastPathComponent)
+            var info = L10n.t("rot.ask.info", "「覆盖原文件」直接修改这个文件。「导出副本」在同一文件夹中新建一份文件，原文件保持原样。")
             if degrees != 0 || crop != nil {
                 info += "\n\n" + L10n.t("rot.ask.reencode", "裁剪或拉直过的照片要重新编码，会用高画质保存，拍摄信息保留。")
             }
             a.informativeText = info
-            a.addButton(withTitle: L10n.t("rot.overwrite", "覆盖原图"))
-            a.addButton(withTitle: L10n.t("rot.copy", "另存一份"))
+            a.addButton(withTitle: L10n.t("rot.overwrite", "覆盖原文件"))
+            a.addButton(withTitle: L10n.t("rot.exportCopy", "导出副本"))
             a.addButton(withTitle: L10n.t("rot.bar.cancel", "取消"))
             // 已经记住「覆盖原图」、只是因为裁剪才问的这一次：不再给「以后都这样」，勾了也不会让裁剪不问
             a.showsSuppressionButton = !cropNeedsAsking
@@ -8823,7 +8840,7 @@ extension ViewerViewController: NSMenuItemValidation {
             let targets = exportableTargets()
             menuItem.title = targets.count > 1
                 ? L10n.f("menu.exportAsCount", "批量导出 %d 张…", targets.count)
-                : L10n.t("menu.exportAs", "导出为…")
+                : SinglePhotoExportPanel.copyTitle
             return !targets.isEmpty && !isProcessing
         }
         if menuItem.action == #selector(showExportPresets(_:)) {

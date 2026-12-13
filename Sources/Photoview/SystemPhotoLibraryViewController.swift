@@ -78,11 +78,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
     private var editor: SystemPhotoLibraryEditView?
+    private let writebackHint = ViewerMessageHUD(interactive: false)
+    private var writebackAssetID: String?
+    private var hideWritebackHint: DispatchWorkItem?
     var isEditingLibraryPhoto: Bool { editor != nil }
     var protectsEditDraft: Bool { editor?.protectsDraft == true }
     let preferences: UserDefaults
     let source: SystemLibraryProviding
     let canvas = ZoomableImageView()
+    private var lutPreviewHUD: ViewerLUTPreviewHUD!
+    private static let lutPreviewOffset: CGFloat = 48
+    private lazy var lutPreviewTop = lutPreviewHUD.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: Self.lutPreviewOffset)
     private let lutPreview = EpiczLUTRendering.Preview()
     private var lutPanel: EpiczLUTPanel?
     private var lutSelection: EpiczLUTPanel.Selection?
@@ -168,7 +174,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var stripVisible = true { didSet { updateBrowseBar() } }
     let overlayArea = NSLayoutGuide()
     lazy var overlaysBelowToolbar = overlayArea.topAnchor.constraint(greaterThanOrEqualTo: titleBar.bottomAnchor)
-    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)? { didSet { updateBrowseBar() } }
+    var peek: (frame: NSRect, minimum: NSSize, item: String, zoom: ZoomableImageView.ViewState)? {
+        didSet {
+            lutPreviewHUD.usesPhotosPeekLayout = isPeeking
+            lutPreviewTop.constant = isPeeking ? 6 : Self.lutPreviewOffset
+            writebackHint.isHidden = isPeeking || writebackAssetID == nil
+            updateBrowseBar()
+        }
+    }
     var restoresPeekItem = true
     var peekKey: (code: UInt16, time: TimeInterval)?
     var pendingZoom: ZoomableImageView.ViewState?
@@ -383,8 +396,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         slideHint.install(in: browser)
         browser.addSubview(pagingHint, positioned: .below, relativeTo: notice)
+        browser.addSubview(writebackHint, positioned: .below, relativeTo: notice)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
+        // The saved-edit confirmation uses the first row of the overlay.
+        lutPreviewHUD = canvas.installLUTPreviewHUD(showsSavedVersion: true) { [weak self] in
+            guard let self, self.hasAccess() else { return }
+            self.lutPanel?.clearSelection()
+            self.focusCanvas()
+        }
+        lutPreviewTop.isActive = true
         let preferredTop = overlayArea.topAnchor.constraint(equalTo: canvas.topAnchor)
         preferredTop.priority = .defaultLow
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
@@ -440,6 +461,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             pagingHintTop,
             pagingHint.leadingAnchor.constraint(equalTo: overlayArea.leadingAnchor, constant: 12),
             pagingHint.trailingAnchor.constraint(lessThanOrEqualTo: overlayArea.trailingAnchor, constant: -12),
+            writebackHint.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 4),
+            writebackHint.centerXAnchor.constraint(equalTo: overlayArea.centerXAnchor),
+            writebackHint.widthAnchor.constraint(lessThanOrEqualTo: overlayArea.widthAnchor, constant: -24),
             centeredNotice,
             notice.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
             notice.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -16),
@@ -510,6 +534,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if displayedAsset != nil { resumeCanvas() }
         }
         suspendsOverlays = false
+        refreshLUTPreview()
         if showsInfo, !validatingSelection, detailsPanel?.isHidden != false, let selected { fetchDetails(selected) }
         refreshInspection()
         updateToolButtons()
@@ -519,6 +544,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         suspendsOverlays = true
+        clearLUTPreview()
+        clearWritebackHint()
         endPageFade()
         updateBrowseBar()
         finishTemporaryPreview()
@@ -546,6 +573,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
         let canOpen = intent == .edit ? canEditSavedStill : canEditBrowseGeometry
         guard canOpen, let selected = displayedAsset, hasAccess() else { return }
+        clearWritebackHint()
         stopSlideshow()
         endComparison(resume: false)
         stopLivePhoto()
@@ -562,12 +590,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.canWriteContent = { [weak self] in self?.source.canPerform(.content, on: [selected]) == true }
         let paused = status.awaitingAction
         let viewport = canvas.imageViewport
-        draft.onFinish = { [weak self] in
+        draft.onFinish = { [weak self] writtenBack in
             guard let self else { return }
             self.dismissEdit()
             if self.searchController.isMounted {
                 self.pendingSearchViewport = SearchViewport(item: selected, state: viewport, member: nil, paused: paused)
             }
+            if writtenBack { self.showWritebackHint(for: selected.id) }
             self.refreshScope(restoring: (selected.id, paused))
         }
         cancelImage()
@@ -582,6 +611,26 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             draft.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         draft.prepare()
+    }
+
+    private func showWritebackHint(for assetID: String) {
+        let text = L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
+        writebackAssetID = assetID
+        writebackHint.message.stringValue = text
+        writebackHint.isHidden = isPeeking
+        NSAccessibility.post(element: view, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        let hide = DispatchWorkItem { [weak self] in self?.clearWritebackHint() }
+        hideWritebackHint?.cancel()
+        hideWritebackHint = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: hide)
+    }
+
+    private func clearWritebackHint() {
+        hideWritebackHint?.cancel()
+        hideWritebackHint = nil
+        writebackAssetID = nil
+        writebackHint.isHidden = true
     }
 
     private func dismissEdit() {
@@ -795,9 +844,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         refreshInspection()
     }
 
+    private func updateHistogramVisibility() {
+        let histogram = inspect.histogramView
+        // Keep a floating histogram from covering the LUT controls in short Space previews.
+        let overlapsLUT = isPeeking && !lutPreviewHUD.isHiddenOrHasHiddenAncestor
+            && histogram.frame.intersects(lutPreviewHUD.convert(lutPreviewHUD.bounds, to: browser))
+        let hidden = !inspect.showHistogram || !canInspect || canvas.inspectedImage == nil || overlapsLUT
+        if histogram.isHidden != hidden { histogram.isHidden = hidden }
+    }
+
     func refreshInspection(notifyMissingFocus: Bool = false) {
         let image = canInspect ? canvas.inspectedImage : nil
-        inspect.histogramView.isHidden = !inspect.showHistogram || image == nil
+        updateHistogramVisibility()
         inspect.refresh(on: canvas, image: image, preservesAF: true, canApply: { [weak self] in
             guard let self else { return false }
             return self.hasAccess() && self.canInspect
@@ -948,6 +1006,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func stop() {
         guard !stopped else { return }
         stopped = true
+        clearWritebackHint()
         lutPanel?.close()
         lutPanel = nil
         lutSelection = nil
@@ -1022,7 +1081,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc func saveRotation(_ sender: Any?) { if editCommandsAvailable { editor?.saveEdit() } }
-    @objc func exportDraftCopy(_ sender: Any?) { if editCommandsAvailable { editor?.exportDraftCopy() } }
 
     private var editCommandsAvailable: Bool {
         guard !stopped, source.permission == .allowed, let window = view.window else { return false }
@@ -1047,7 +1105,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(straighten(_:)):
             return editCommandsAvailable && (editor?.canStartCrop ?? canEditBrowseGeometry)
         case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.canSaveDraft == true
-        case #selector(exportDraftCopy(_:)): return editCommandsAvailable && editor?.canSubmitDraft == true
         case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
             return canChangeMembership(menuItem.action, sender: menuItem)
         case #selector(setSortKey(_:)):
@@ -1076,8 +1133,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(openCopyWith(_:)):
             return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
-        case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
-             #selector(showExportPresets(_:)), #selector(addBorder(_:)):
+        case #selector(exportAs(_:)):
+            if let editor {
+                menuItem.title = SystemPhotoLibraryEditView.exportTitle
+                return menuItem.representedObject == nil && editCommandsAvailable && editor.canSubmitDraft
+            }
+            menuItem.title = photoExportCommandTitle
+            return canStartBatch(menuItem)
+        case #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)), #selector(showExportPresets(_:)), #selector(addBorder(_:)):
             return canStartBatch(menuItem)
         case #selector(toggleLUTPanel(_:)): return available && (canUseSavedStill || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
@@ -1279,6 +1342,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
         let next = sender.selectedItem?.representedObject as? String
         guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
+        clearWritebackHint()
         stopSlideshow()
         albumID = next
         preferences.set(next, forKey: Self.recentAlbumKey)
@@ -1552,6 +1616,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !paging { endPageFade() }
         clearPagingHint()
         let item = assets.item(at: next)
+        if let writebackAssetID, writebackAssetID != item.id { clearWritebackHint() }
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
         var fadeFrom: PageFadeSource?
@@ -1988,6 +2053,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        updateHistogramVisibility()
         searchController.updateKeyLoopIfNeeded(in: view.window)
         comparison?.resize()
     }
@@ -2458,16 +2524,15 @@ extension SystemPhotoLibraryViewController {
             self.lutSelection = selection
             self.refreshLUTPreview()
         }
+        panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
         lutPanel = panel
         panel.show(attachedTo: parent, sender: sender)
     }
 
     private func refreshLUTPreview() {
-        guard let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
-              canUseSavedStill, let item = selected else {
-            lutPreview.cancel()
-            if lutSelection == nil { clearLUTPreviewFailure() }
-            if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
+        guard !suspendsOverlays, let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
+              lutPanel?.exportBlockReason == nil, canUseSavedStill, let item = selected else {
+            clearLUTPreview()
             return
         }
         lutPreview.request(image: original, selection: selection) { [weak self] result in
@@ -2476,7 +2541,7 @@ extension SystemPhotoLibraryViewController {
             switch result {
             case .success(let image):
                 self.clearLUTPreviewFailure()
-                self.canvas.setLUTPreview(image, for: original)
+                self.canvas.setLUTPreview(image, for: original, intensity: selection.intensity)
             case .failure:
                 self.canvas.setLUTPreview(nil, for: original)
                 let reason = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + selection.asset.name
@@ -2484,6 +2549,12 @@ extension SystemPhotoLibraryViewController {
                 if self.photoExport == nil { self.showExportMessage(reason) }
             }
         }
+    }
+
+    private func clearLUTPreview() {
+        lutPreview.cancel()
+        if lutSelection == nil { clearLUTPreviewFailure() }
+        if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
     }
 
     private func clearLUTPreviewFailure() {
@@ -2819,16 +2890,20 @@ extension SystemPhotoLibraryViewController {
         NSLayoutConstraint.activate(floatingDetailsConstraints)
         let visibleCanvas = NSLayoutGuide()
         browser.addLayoutGuide(visibleCanvas)
-        NSLayoutConstraint.activate([
+        noticeBesideDetails = [notice.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
+                               notice.widthAnchor.constraint(lessThanOrEqualTo: visibleCanvas.widthAnchor)]
+        // Only reserve space for the floating panel while it is visible. Space preview can be narrower than Info.
+        feedbackBesideDetails = [
             visibleCanvas.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             visibleCanvas.trailingAnchor.constraint(equalTo: panel.leadingAnchor, constant: -8),
             visibleCanvas.topAnchor.constraint(equalTo: canvas.topAnchor),
             visibleCanvas.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
-        ])
-        noticeBesideDetails = [notice.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
-                               notice.widthAnchor.constraint(lessThanOrEqualTo: visibleCanvas.widthAnchor)]
-        feedbackBesideDetails = [pagingHint.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
-                                 ratingBadge.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor)]
+            pagingHint.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
+            ratingBadge.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
+            lutPreviewHUD.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
+            lutPreviewHUD.leadingAnchor.constraint(greaterThanOrEqualTo: visibleCanvas.leadingAnchor),
+            lutPreviewHUD.trailingAnchor.constraint(lessThanOrEqualTo: visibleCanvas.trailingAnchor),
+        ]
         detailsPanel = panel
         return panel
     }
@@ -2973,6 +3048,10 @@ extension SystemPhotoLibraryViewController {
         scopeGeneration += 1
         selectionContainsOnlyPhotos = nil
         if let selected { canvas.menu = contextMenu(for: selected) }
+    }
+
+    var photoExportCommandTitle: String {
+        selection.members.count > 1 ? L10n.t("menu.exportAs", "导出为…") : SinglePhotoExportPanel.copyTitle
     }
 
     func batchScope(target: LibraryMenuTarget? = nil) -> LibraryBatchScope? {
@@ -3128,6 +3207,13 @@ extension SystemPhotoLibraryViewController {
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {
+        if let editor {
+            // A retained browse context must not export a different rendition from the draft.
+            if mode == .export, (sender as? NSMenuItem)?.representedObject == nil, editCommandsAvailable {
+                editor.exportDraftCopy()
+            }
+            return
+        }
         guard canStartBatch(sender), let item = displayedAsset,
               let window = view.window, window.attachedSheet == nil else { return }
         if beginBatch(.export(mode), sender: sender) { return }

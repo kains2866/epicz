@@ -5,7 +5,15 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
+    private static func waitForMouseButtonsToRelease() {
+        let deadline = Date().addingTimeInterval(1)
+        while NSEvent.pressedMouseButtons != 0 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
     static func hoverBar(_ zone: ViewerControlVisibility.Zone, in viewer: SystemPhotoLibraryViewController) {
+        waitForMouseButtonsToRelease()
         viewer.view.layoutSubtreeIfNeeded()
         let frame = viewer.canvas.frame
         let y = zone == .top ? frame.maxY - 4 : frame.minY + 8
@@ -230,6 +238,7 @@ enum SystemPhotoLibrarySelfTest {
         }
 
         func move(_ viewer: NSViewController, to point: CGPoint) {
+            waitForMouseButtonsToRelease()
             let root = viewer.view
             guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: root.convert(point, to: nil), modifierFlags: [],
                                                  timestamp: 0, windowNumber: root.window?.windowNumber ?? 0,
@@ -257,7 +266,7 @@ enum SystemPhotoLibrarySelfTest {
         func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let width = photos.view.bounds.width
         let browseBar = photos.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }.first
-        func checkBars(_ expected: [Bool], _ description: String) {
+        func barStates() -> (folder: [Bool], photos: [Bool]) {
             func shown(_ view: NSView?) -> Bool {
                 guard let view else { return false }
                 return !view.isHiddenOrHasHiddenAncestor && view.alphaValue > 0.99
@@ -265,16 +274,26 @@ enum SystemPhotoLibrarySelfTest {
             let top = folder.zoneViewsForTest(.top)
             let folderState = [shown(top.first), shown(top.last), shown(folder.zoneViewsForTest(.bottom).first)]
             let photosState = [shown(photos.tools), shown(photos.titleMetadata) && shown(photos.filenameHUD), shown(browseBar)]
-            check(folderState == expected && photosState == expected,
-                  "\(description) (folder \(folderState), Photos \(photosState))")
+            return (folderState, photosState)
+        }
+        func checkBars(_ expected: [Bool], _ description: String, afterAnimation: Bool = false) {
+            var state = barStates()
+            if afterAnimation {
+                let deadline = Date().addingTimeInterval(1)
+                while (state.folder != expected || state.photos != expected) && Date() < deadline {
+                    wait(0.01)
+                    state = barStates()
+                }
+            }
+            check(state.folder == expected && state.photos == expected,
+                  "\(description) (folder \(state.folder), Photos \(state.photos))")
         }
         checkVisible([false, false], "loading a photo leaves paging arrows hidden in both viewers")
         checkBars([false, false, false], "loading a photo leaves top and bottom controls hidden")
         moveBoth(x: width / 2)
         checkBars([false, false, false], "the center does not reveal bars in edges mode")
         moveBoth(x: width / 2, y: photos.canvas.frame.minY + 100)
-        wait(0.2)
-        checkBars([false, false, true], "the bottom edge only reveals photo actions")
+        checkBars([false, false, true], "the bottom edge only reveals photo actions", afterAnimation: true)
         check(photos.strip.isHidden == false, "the docked filmstrip remains independent of photo actions")
         moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
         wait(1.5)

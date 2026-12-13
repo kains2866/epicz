@@ -32,15 +32,19 @@ extension SystemPhotoLibraryViewController {
     func handleComparisonKey(_ event: NSEvent) -> Bool {
         guard let action = Shortcuts.action(for: event) else { return false }
         switch action {
-        case .compare, .compare4, .beforeAfter, .comparePane, .compareSync:
+        case .comparePane:
+            guard let comparison, let grid = comparison.grid else { return false }
+            if !event.isARepeat, comparisonTarget(nil) != nil {
+                comparison.activate((comparison.active + 1) % grid.panes.count)
+            }
+            return true
+        case .compare, .compare4, .beforeAfter, .compareSync:
             guard !event.isARepeat, comparisonTarget(nil) != nil else { return true }
             switch action {
             case .compare: toggleCompare(nil)
             case .compare4: toggleCompare4(nil)
             case .beforeAfter: toggleBeforeAfter(nil)
             case .compareSync: toggleCompareSync(nil)
-            case .comparePane:
-                if let comparison, let grid = comparison.grid { comparison.activate((comparison.active + 1) % grid.panes.count) }
             default: break
             }
             return true

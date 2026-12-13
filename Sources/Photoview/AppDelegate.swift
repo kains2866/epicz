@@ -201,6 +201,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        let lutLayoutOnly = CommandLine.arguments.contains("--system-photo-library-lut-layout-test")
+        if photoWorkflowFixtures(for: lutLayoutOnly ? "--system-photo-library-lut-layout-test" : "--system-photo-library-lut-test") != nil {
+            Theme.apply()
+            buildMenu()
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                MainActor.assumeIsolated { exit(SystemPhotoLibraryLUTSelfTest.run(layoutOnly: lutLayoutOnly)) }
+            }
+            return
+        }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-viewer-test") {
             Theme.apply()
             buildMenu()
@@ -257,6 +266,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let window = newViewerWindow()
             guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
             viewer.runNativePresetConfirmationTest(outDir: fixtures.path)
+            return
+        }
+        if let directory = photoWorkflowFixtures(for: "--epicz-lut-keyboard-test") {
+            Theme.apply()
+            buildMenu()
+            Task { @MainActor in exit(await ViewerLUTKeyboardSelfTest.run(in: directory)) }
             return
         }
         if let directory = photoWorkflowFixtures(for: "--epicz-lut-viewer-test") {
@@ -1802,6 +1817,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
+        if menu === fileMenu {
+            let window = NSApp.keyWindow
+            let inLibrary = (window?.sheetParent ?? window)?.contentViewController is SystemPhotoLibraryViewController
+            menu.items.first { $0.action == #selector(ViewerViewController.saveRotation(_:)) }?.title = inLibrary
+                ? SystemPhotoLibraryEditView.saveTitle : L10n.t("menu.saveRotation", "保存修改")
+            return
+        }
         if menu === photoMenu {
             let photos = keyPhotosViewer
             let folderOnly = photos == nil ? nil : LibraryPickMenu.folderOnly
@@ -1849,6 +1871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 「文件 › 最近打开」：系统记下的最近打开过的文件夹，点一下在当前窗口打开
     private let recentMenu = NSMenu()
+    private weak var fileMenu: NSMenu?
     private weak var photoMenu: NSMenu?
     private weak var sortMenu: NSMenu?
 
@@ -2170,6 +2193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 文件：打开、交出去、改动文件本身
         addMenu(L10n.t("menu.file", "文件")) { m in
+            fileMenu = m
+            m.delegate = self
             item(m, L10n.t("menu.newWindow", "新建窗口"), #selector(AppDelegate.newWindowAction(_:)), "n").target = self
             item(m, L10n.t("menu.open", "打开…"), #selector(ViewerViewController.openFolderPanel(_:)), "o")
             item(m, L10n.t("library.open", "打开系统照片图库"), #selector(openSystemPhotoLibrary(_:)))
@@ -2192,7 +2217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.close", "关闭窗口"), #selector(AppDelegate.closePhotosOrWindow(_:)), "w")
             m.addItem(.separator())
             item(m, LibraryOriginalPanel.title, #selector(SystemPhotoLibraryViewController.exportOriginalResources(_:)))
-            item(m, L10n.t("menu.exportAs", "导出为…"), #selector(ViewerViewController.exportAs(_:)))
+            item(m, SinglePhotoExportPanel.copyTitle, #selector(ViewerViewController.exportAs(_:)))
             item(m, L10n.t("menu.resize", "调整尺寸…"), #selector(ViewerViewController.resizeAs(_:)))
             item(m, L10n.t("menu.exportWatermarked", "加水印导出…"), #selector(ViewerViewController.exportWithWatermark(_:)))
             item(m, L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(ViewerViewController.exportToFolder(_:)))
@@ -2220,7 +2245,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.rename", "重命名…"), #selector(ViewerViewController.renameCurrent(_:)))
             item(m, L10n.t("menu.saveRotation", "保存修改"), #selector(ViewerViewController.saveRotation(_:)))
-            item(m, L10n.t("photoLibrary.edit.exportDraft", "导出草稿副本…"), #selector(SystemPhotoLibraryViewController.exportDraftCopy(_:)))
             item(m, L10n.t("menu.trash", "移到废纸篓"), #selector(ViewerViewController.trashCurrent(_:)))
             item(m, L10n.t("menu.restoreTrash", "放回刚才删掉的照片"), #selector(ViewerViewController.restoreLastTrash(_:)))
             item(m, L10n.t("menu.revealTrash", "在 Finder 中显示刚才删掉的照片"), #selector(ViewerViewController.revealLastTrash(_:)))

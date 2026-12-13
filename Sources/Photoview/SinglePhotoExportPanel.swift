@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 final class SinglePhotoExportPanel {
     enum Mode { case export, resize, watermark, border, presets, draft }
 
+    nonisolated static var copyTitle: String { L10n.t("menu.exportCopy", "导出副本…") }
+
     struct Choice {
         let destination: URL
         let confirmed: ImageExporter.ConfirmedDestination
@@ -42,19 +44,24 @@ final class SinglePhotoExportPanel {
                                     quality: defaults.object(forKey: "export.quality") as? Double ?? 85,
                                     initialLUT: initialLUT) { [weak self] in self?.update() }
         let suffix: String
+        let location = L10n.t("exp.message", "选择保存位置、文件名与格式")
         switch mode {
         case .resize:
             panel.title = L10n.t("exp.resizeTitle", "调整尺寸")
+            panel.message = L10n.t("exp.resizeMessage", "填长边的像素数，导出一份缩小后的副本，原图不变")
             suffix = "-resized.jpg"
         case .draft:
-            panel.title = L10n.t("photoLibrary.edit.exportDraft", "导出草稿副本…")
+            panel.title = SystemPhotoLibraryEditView.exportTitle
+            panel.prompt = L10n.t("preset.confirm.export", "导出")
+            panel.message = location
             suffix = "-draft.jpg"
         default:
-            panel.title = L10n.t("exp.title", "导出压缩图片")
+            panel.title = Self.copyTitle
+            panel.prompt = L10n.t("preset.confirm.export", "导出")
+            let filter = L10n.t("exp.copy.lutHint", "可在 LUT 菜单中更改或移除副本的滤镜。")
+            panel.message = "\(location)\n\(filter)"
             suffix = "-compressed.jpg"
         }
-        panel.message = mode == .resize ? L10n.t("exp.resizeMessage", "填长边的像素数，导出一份缩小后的副本，原图不变")
-                                      : L10n.t("exp.message", "选择保存位置、文件名与格式")
         if let directory { panel.directoryURL = directory }
         panel.accessoryView = accessory.view
         panel.delegate = accessory
@@ -96,8 +103,11 @@ final class SinglePhotoExportPanel {
         guard let accessory else { return }
         let format = BatchExportUI.exportFormats[accessory.popup.indexOfSelectedItem]
         if panel.allowedContentTypes != [format.uti] {
+            let name: String? = panel.nameFieldStringValue
             panel.allowedContentTypes = [format.uti]
-            panel.nameFieldStringValue = (panel.nameFieldStringValue as NSString).deletingPathExtension + "." + format.ext
+            if let name, !name.isEmpty {
+                panel.nameFieldStringValue = (name as NSString).deletingPathExtension + "." + format.ext
+            }
         }
         accessory.slider.isEnabled = format.uti != .png
         accessory.options.isPNG = format.uti == .png

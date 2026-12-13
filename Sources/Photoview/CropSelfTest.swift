@@ -240,14 +240,35 @@ enum CropSelfTest {
         let sw = CGFloat(cols * cell), sh = CGFloat(rows * cell)
         let turned = k % 2 == 0 ? CGSize(width: sw, height: sh) : CGSize(width: sh, height: sw)
         let rect = crop.map { CropGeometry.pixelRect($0, image: turned, degrees: degrees) } ?? CGRect(origin: .zero, size: turned)
+        // 输出坐标先转回拉直前，再转回文件里存的原始方向。
+        func sourcePoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            let offset = CGPoint(x: rect.minX + x - turned.width / 2, y: rect.minY + y - turned.height / 2)
+            let imagePoint = CropGeometry.toImage(offset, degrees: degrees)
+            var point = CGPoint(x: imagePoint.x + turned.width / 2, y: imagePoint.y + turned.height / 2)
+            var size = turned
+            for _ in 0..<k {
+                point = CGPoint(x: point.y, y: size.width - point.x)
+                size = CGSize(width: size.height, height: size.width)
+            }
+            return point
+        }
+        func isDarkened(_ pixel: (r: Int, g: Int, b: Int, a: Int), at point: CGPoint) -> Bool {
+            guard point.x > 0, point.y > 0, point.x < sw, point.y < sh else { return false }
+            let x = point.x.truncatingRemainder(dividingBy: CGFloat(cell))
+            let y = point.y.truncatingRemainder(dividingBy: CGFloat(cell))
+            // 格子交界的像素会混色。格子内部用底色作基准，白色格号不会干扰判断。
+            let inset: CGFloat = 3
+            guard x > inset, x < CGFloat(cell) - inset, y > inset, y < CGFloat(cell) - inset else { return false }
+            let color = cellColor(Int(point.x) / cell, Int(point.y) / cell)
+            return Double(pixel.r) < Double(color.r) * 0.85 && Double(pixel.g) < Double(color.g) * 0.85
+                && Double(pixel.b) < Double(color.b) * 0.85
+        }
         var corners = true
         var cornerText: [String] = []
         for (x, y) in [(0, 0), (px.width - 1, 0), (0, px.height - 1), (px.width - 1, px.height - 1)] {
             let p = px.at(x, y)
-            // 往里 4 个像素的那个点一般在同一格里：角上混进了黑或透明的话，三个通道都会比它暗一截
-            let q = px.at(x == 0 ? 4 : x - 4, y == 0 ? 4 : y - 4)
-            let darker = Double(p.r) < Double(q.r) * 0.85 && Double(p.g) < Double(q.g) * 0.85 && Double(p.b) < Double(q.b) * 0.85
-            if p.a != 255 || darker || min(p.r, p.g, p.b) < 30 { corners = false }
+            let source = sourcePoint(CGFloat(x) + 0.5, CGFloat(y) + 0.5)
+            if p.a != 255 || isDarkened(p, at: source) || min(p.r, p.g, p.b) < 30 { corners = false }
             cornerText.append("\(p.r),\(p.g),\(p.b),\(p.a)")
         }
         var hit = 0, total = 0
@@ -255,16 +276,7 @@ enum CropSelfTest {
         for j in 0..<8 {
             for i in 0..<8 {
                 let u = (CGFloat(i) + 0.5) / 8 * CGFloat(px.width), v = (CGFloat(j) + 0.5) / 8 * CGFloat(px.height)
-                // 输出像素 → 转好 90° 的照片（相对中心）→ 转回拉直前 → 文件里存的像素
-                let f = CGPoint(x: rect.minX + u - turned.width / 2, y: rect.minY + v - turned.height / 2)
-                let ti = CropGeometry.toImage(f, degrees: degrees)
-                var p = CGPoint(x: ti.x + turned.width / 2, y: ti.y + turned.height / 2)
-                var size = turned
-                for _ in 0..<k {
-                    // 顺时针转过一次的照片上的 (x, y)，转之前在 (y, 高 - x)
-                    p = CGPoint(x: p.y, y: size.width - p.x)
-                    size = CGSize(width: size.height, height: size.width)
-                }
+                let p = sourcePoint(u, v)
                 let fx = p.x.truncatingRemainder(dividingBy: CGFloat(cell)), fy = p.y.truncatingRemainder(dividingBy: CGFloat(cell))
                 // 离格子边太近的、压在左上角数字上的不比
                 guard p.x > 0, p.y > 0, p.x < sw, p.y < sh, fx > 14, fx < 86, fy > 30, fy < 86 else { continue }
@@ -883,8 +895,16 @@ extension ViewerViewController {
                     CGImageDestinationAddImage(dest, img, nil)
                     CGImageDestinationFinalize(dest)
                 }
-                func checkbox(_ v: NSView) -> Bool { ((v as? NSButton)?.title == L10n.t("rot.ask.remember", "以后都这样保存，不再询问") && !v.isHidden) || v.subviews.contains(where: checkbox) }
-                expect(!(sheet.contentView.map(checkbox) ?? false), "that dialog has no remember checkbox")
+                func hasButton(_ title: String, in view: NSView) -> Bool {
+                    (view as? NSButton)?.title == title || view.subviews.contains { hasButton(title, in: $0) }
+                }
+                if let content = sheet.contentView {
+                    expect(hasButton(L10n.t("rot.overwrite", "覆盖原文件"), in: content) &&
+                           hasButton(L10n.t("rot.exportCopy", "导出副本"), in: content),
+                           "crop save dialog distinguishes Overwrite Original File and Export Copy")
+                    expect(!hasButton(L10n.t("rot.ask.remember", "以后都这样保存，不再询问"), in: content),
+                           "that dialog has no remember checkbox")
+                }
                 self.view.window?.endSheet(sheet, returnCode: .alertThirdButtonReturn)
             }
         }

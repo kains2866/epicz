@@ -1088,7 +1088,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         pagingRow.alignment = .leading
         pagingRow.spacing = 6
         for (t, title) in [(Straighten.Target.ask, L10n.t("set.rotSave.ask", "每次询问")),
-                           (.overwrite, L10n.t("rot.overwrite", "覆盖原图")), (.copy, L10n.t("rot.copy", "另存一份"))] {
+                           (.overwrite, L10n.t("rot.overwrite", "覆盖原文件")), (.copy, L10n.t("rot.exportCopy", "导出副本"))] {
             rotSavePopup.addItem(withTitle: title)
             rotSavePopup.lastItem?.representedObject = t.rawValue
         }
@@ -1114,7 +1114,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
             [label(L10n.t("set.backdrop", "背景：")), backdropRow],
             [label(L10n.t("set.thumbs", "缩略图：")), thumbPopup],
             [label(L10n.t("set.rotSave", "保存修改：")), rotRow],
-            spacerRow(note(L10n.t("set.rotSaveNote", "选「每次询问」时，旋转（R / L）、裁剪和拉直（⇧R）先只改显示，按 ⌘⌥S 或底部的「保存…」才写进文件；选覆盖原图或另存一份，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。"))),
+            spacerRow(note(L10n.t("set.rotSaveNote", "选「每次询问」时，旋转（R / L）、裁剪和拉直（⇧R）先只改显示，按 ⌘⌥S 或底部的「保存…」才写进文件；选「覆盖原文件」或「导出副本」，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。"))),
             [label(L10n.t("set.recents", "最近打开：")), recentsCheck],
             spacerRow(note(L10n.t("set.recentsNote", "关掉后，开始页和「文件 › 最近打开」都不再列出文件夹，也不再记录。开会投屏前可以关掉。已有的记录不会删除。"))),
             [label(L10n.t("set.hdr", "HDR：")), hdr],

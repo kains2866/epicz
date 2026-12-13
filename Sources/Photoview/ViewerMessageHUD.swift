@@ -1,7 +1,7 @@
 import AppKit
 
 /// The folder viewer also appends its metadata and optional action below the message.
-final class ViewerMessageHUD: NSVisualEffectView {
+class ViewerMessageHUD: NSVisualEffectView {
     let stack = NSStackView()
     let message = NSTextField(labelWithString: "")
     private let interactive: Bool
@@ -43,12 +43,131 @@ final class ViewerMessageHUD: NSVisualEffectView {
         interactive ? super.hitTest(point) : nil
     }
 
-    func install(in view: NSView) {
+    @discardableResult
+    func install(in view: NSView) -> NSLayoutConstraint {
         view.addSubview(self)
-        NSLayoutConstraint.activate([
-            leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
-        ])
+        let top = topAnchor.constraint(equalTo: view.topAnchor, constant: 44)
+        NSLayoutConstraint.activate([leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12), top])
+        return top
+    }
+}
+
+final class ViewerLUTPreviewHUD: ViewerMessageHUD {
+    let closeButton: NSButton = LUTPreviewCloseButton(title: L10n.t("lut.preview.close", "关闭预览"), target: nil, action: nil)
+    private let onClose: () -> Void
+    private let actions = NSStackView()
+    private var savedVersion: NSTextField?
+    private var actionWidth: CGFloat = 0
+    private lazy var peekCloseSize = [closeButton.widthAnchor.constraint(equalToConstant: 24),
+                                      closeButton.heightAnchor.constraint(equalToConstant: 24)]
+
+    var usesPhotosPeekLayout = false {
+        didSet {
+            guard usesPhotosPeekLayout != oldValue, let savedVersion else { return }
+            let close = closeButton
+            if usesPhotosPeekLayout {
+                // A short canvas cannot hold the full sentence beside a titled button.
+                savedVersion.stringValue = L10n.t("lut.preview.photosSavedCompact", "分享和拷贝均使用已存版本。")
+                message.stringValue = L10n.t("lut.preview.titleCompact", "LUT 预览")
+                close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: close.title)
+                close.imagePosition = .imageOnly
+                close.isBordered = false
+                close.toolTip = close.title
+                NSLayoutConstraint.activate(peekCloseSize)
+            } else {
+                savedVersion.stringValue = L10n.t("lut.preview.photosSaved", "分享和拷贝使用已保存的版本。")
+                message.stringValue = L10n.t("lut.preview.title", "LUT 预览")
+                close.imagePosition = .noImage
+                close.image = nil
+                close.isBordered = true
+                close.toolTip = nil
+                NSLayoutConstraint.deactivate(peekCloseSize)
+            }
+            needsLayout = true
+        }
+    }
+
+    init(showsSavedVersion: Bool, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        super.init()
+        identifier = NSUserInterfaceItemIdentifier("viewer.lutPreview")
+        message.stringValue = L10n.t("lut.preview.title", "LUT 预览")
+        let close = closeButton
+        close.target = self
+        close.action = #selector(closePreview)
+        close.controlSize = .small
+        close.bezelStyle = .rounded
+        close.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        close.setAccessibilityLabel(close.title)
+        stack.removeArrangedSubview(message)
+        actions.orientation = .horizontal
+        actions.alignment = .centerY
+        actions.spacing = 12
+        actions.addArrangedSubview(message)
+        actions.addArrangedSubview(close)
+        stack.addArrangedSubview(actions)
+        actionWidth = ceil(message.intrinsicContentSize.width + close.intrinsicContentSize.width + actions.spacing)
+        var preferredWidth = actionWidth
+        if showsSavedVersion {
+            let saved = NSTextField(wrappingLabelWithString: L10n.t("lut.preview.photosSaved", "分享和拷贝使用已保存的版本。"))
+            saved.font = .systemFont(ofSize: 12)
+            saved.textColor = .secondaryLabelColor
+            saved.maximumNumberOfLines = 0
+            saved.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            saved.setContentCompressionResistancePriority(.required, for: .vertical)
+            stack.addArrangedSubview(saved)
+            savedVersion = saved
+            let naturalWidth = saved.cell?.cellSize.width ?? 0
+            preferredWidth = max(preferredWidth, min(360, ceil(naturalWidth)))
+        }
+        let width = widthAnchor.constraint(equalToConstant: preferredWidth + stack.edgeInsets.left + stack.edgeInsets.right)
+        width.priority = .dragThatCannotResizeWindow
+        width.isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let stacked = !usesPhotosPeekLayout && bounds.width < actionWidth + 26
+        let orientation: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
+        let inset: CGFloat = stacked || usesPhotosPeekLayout ? 6 : 13
+        let verticalInset: CGFloat = usesPhotosPeekLayout ? 5 : 9
+        let actionSpacing: CGFloat = usesPhotosPeekLayout ? 4 : (stacked ? 5 : 12)
+        let bezel: NSButton.BezelStyle = stacked ? .inline : .rounded
+        if actions.orientation != orientation {
+            actions.orientation = orientation
+            actions.alignment = stacked ? .leading : .centerY
+        }
+        if actions.spacing != actionSpacing { actions.spacing = actionSpacing }
+        if !usesPhotosPeekLayout, closeButton.bezelStyle != bezel { closeButton.bezelStyle = bezel }
+        if stack.edgeInsets.left != inset || stack.edgeInsets.top != verticalInset {
+            stack.edgeInsets = NSEdgeInsets(top: verticalInset, left: inset, bottom: verticalInset, right: inset)
+        }
+        let stackSpacing: CGFloat = usesPhotosPeekLayout ? 4 : 5
+        if stack.spacing != stackSpacing { stack.spacing = stackSpacing }
+        if let savedVersion {
+            let width = max(1, floor(bounds.width - 2 * inset))
+            if savedVersion.preferredMaxLayoutWidth != width {
+                savedVersion.preferredMaxLayoutWidth = width
+                savedVersion.invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
+    @objc private func closePreview() { onClose() }
+}
+
+private final class LUTPreviewCloseButton: NSButton {
+    override var acceptsFirstResponder: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode), event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty,
+           acceptsFirstResponder {
+            if !event.isARepeat { performClick(nil) }
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 
