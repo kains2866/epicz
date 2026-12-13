@@ -221,9 +221,22 @@ enum SystemPhotoLibraryCompareSelfTest {
                 let editedZoom = overlay.afterView.viewState.zoom
                 _ = NSApp.sendAction(zoomIn, to: viewer, from: zoomCommand)
                 check(overlay.afterView.viewState.zoom > editedZoom, "the Zoom menu magnifies the loaded fallback rendition")
+                window.setContentSize(NSSize(width: 480, height: 360))
+                window.contentView?.layoutSubtreeIfNeeded()
+                let actualSize = #selector(ViewerViewController.zoomActual(_:))
+                let actualSizeCommand = NSMenuItem(title: "", action: actualSize, keyEquivalent: "")
+                _ = NSApp.sendAction(actualSize, to: viewer, from: actualSizeCommand)
+                check(abs(overlay.afterView.debugImageFrame.width / overlay.afterView.pixelSize.width - 1) < 0.01,
+                      "an unloaded original does not cap Actual Size on the edited rendition")
                 versions.first?.finish(.image(pixels, final: true))
                 check(abs(overlay.beforeView.viewState.zoom - overlay.afterView.viewState.zoom) < 0.02,
                       "the late original adopts the zoom of the edited rendition")
+                check(window.makeFirstResponder(overlay.afterView) && viewer.comparison?.zoomTarget === overlay.afterView,
+                      "zoom follows the edited pane when both renditions are loaded and the edited pane has focus")
+                check(window.makeFirstResponder(overlay.beforeView) && viewer.comparison?.zoomTarget === overlay.beforeView,
+                      "zoom follows the original pane when focus moves back")
+                window.setContentSize(initialSize)
+                window.contentView?.layoutSubtreeIfNeeded()
                 let title = viewer.titleBar.convert(viewer.titleBar.bounds, to: nil)
                 let blank = NSPoint(x: title.midX - 32, y: title.midY)
                 let origin = window.frame.origin
