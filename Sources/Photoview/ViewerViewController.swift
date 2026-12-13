@@ -1974,10 +1974,7 @@ final class ViewerViewController: NSViewController {
         let picked = filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) }.sorted()
         guard picked.count > 1 else { return false }
         let cur = folder.index
-        var target = delta > 0 ? picked.first { $0 > cur } : picked.last { $0 < cur }
-        // 开了循环浏览：选中的最后一张往后回到选中的第一张，反过来也一样
-        if target == nil, Self.wrapAround { target = delta > 0 ? picked.first : picked.last }
-        if target == cur { target = nil }
+        let target = FilmstripSelectionRules.next(in: Set(picked), displayed: cur, delta: delta, wrap: Self.wrapAround)
         guard let target else {
             if bounceAtBoundary { imageView.bounce(direction: delta) }
             flashPagingHint(.boundary(forward: delta > 0, picked: true))
@@ -2391,22 +2388,11 @@ final class ViewerViewController: NSViewController {
             return
         }
         let cv = filmstrip.collectionView
-        var sel = Set(cv.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
-        let toggle = mods.contains(.command) || mods.contains(.control)
-        if cleanup == nil, mods.contains(.shift) {
-            let a = stripAnchor ?? folder.index
-            stripAnchor = a
-            let range = Set(min(a, i)...max(a, i))
-            sel = toggle ? sel.union(range) : range
-        } else if cleanup == nil, toggle {
-            if sel.contains(i) { if sel.count > 1 { sel.remove(i) } } else { sel.insert(i) }
-            stripAnchor = i
-        } else {
-            sel = [i]
-        }
-        // 显示点的那张；⌘ 点掉一张时停在正在看的这张，点掉的就是它时换成离它最近的一张选中的
-        let show = sel.contains(i) ? i : sel.contains(folder.index) ? folder.index
-            : sel.min { (abs($0 - i), $0) < (abs($1 - i), $1) } ?? i
+        let current = Set(cv.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
+        let change = FilmstripSelectionRules.click(i, modifiers: cleanup == nil ? mods : [], selected: current,
+                                                   anchor: stripAnchor, displayed: folder.index)
+        let sel = change.selection, show = change.display
+        stripAnchor = change.anchor
         keepStripSelection = sel.count > 1
         cv.selectionIndexPaths = Set(sel.map { IndexPath(item: $0, section: 0) })
         if show != folder.index {
@@ -8764,55 +8750,6 @@ extension ViewerViewController: NSCollectionViewDataSource, NSCollectionViewDele
         folder.jump(to: ip.item)
         showImage(resetToFit: false)
         view.window?.makeFirstResponder(imageView)
-    }
-}
-
-// MARK: - 工具条按钮（不抢第一响应者；悬停/按压有圆角高亮，仿系统 HUD 控件）
-
-final class ToolbarButton: NSButton {
-    private static let hoverColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
-    private static let pressedColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
-    private var trackingArea: NSTrackingArea?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 7
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override var acceptsFirstResponder: Bool { false }
-
-    /// NSButton 会为内容生成必需优先级的宽高约束，顶掉外部尺寸约束——设置完图标后调用
-    func stripInternalSizeConstraints() {
-        for c in constraints where c.firstAttribute == .width || c.firstAttribute == .height {
-            c.isActive = false
-        }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                  owner: self)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        layer?.backgroundColor = Self.hoverColor
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        layer?.backgroundColor = nil
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        layer?.backgroundColor = Self.pressedColor
-        super.mouseDown(with: event)
-        layer?.backgroundColor = Self.hoverColor
     }
 }
 
