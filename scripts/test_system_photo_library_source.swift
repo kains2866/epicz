@@ -2,7 +2,8 @@
 // swiftc -package-name Flipic -Xfrontend -enable-actor-data-race-checks \
 //   Sources/PhotoSearchIndexCore/PhotoSearchIndex.swift \
 //   Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndexApp,EpiczPhotoSearch,FileImageSource}.swift \
-//   Sources/Photoview/SystemPhotoLibrary{Source,ResourceIdentity,Membership,Deletion,Search}.swift \
+//   Sources/PhotoKitProtocolCore/SystemPhotoLibraryResourceIdentity.swift \
+//   Sources/Photoview/SystemPhotoLibrary{Source,Membership,Deletion,Search}.swift \
 //   scripts/test_system_photo_library_source.swift -o .build/library-provider-test
 import AppKit
 import AVFoundation

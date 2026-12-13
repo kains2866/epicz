@@ -14,6 +14,7 @@ targets:
       - path: Sources/LibraryPicksCore
       - path: Sources/LibrarySelectionBatchCore
       - path: Sources/PhotoSearchIndexCore
+      - path: Sources/PhotoKitProtocolCore
       - path: LICENSE
         buildPhase: resources
       - path: Resources/Flipic.icns
