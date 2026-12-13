@@ -249,6 +249,10 @@ extension ViewerViewController {
         }
         at(1.0) {
             guard let b = self.border else { return }
+            let buttons = b.row.arrangedSubviews.compactMap { $0 as? NSStackView }
+                .flatMap(\.arrangedSubviews).compactMap { $0 as? NSButton }
+            let save = buttons.first { $0.action == NSSelectorFromString("saveClicked") }
+            check(save?.title == L10n.t("rot.exportCopy", "导出副本"), "the border action is labeled Export Copy")
             let f = b.preview.debugFrames
             check(abs(f.canvas.width / f.canvas.height - 0.8) < 0.01 && abs(f.photo.width / f.photo.height - 16.0 / 9) < 0.02 && abs(f.photo.width - f.canvas.width) < 1,
                   "预览 4:5：画布 \(f.canvas.size) 照片 \(f.photo)")

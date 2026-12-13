@@ -507,7 +507,7 @@ final class BorderSession: NSObject {
         pctLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         pctLabel.widthAnchor.constraint(equalToConstant: 34).isActive = true
         let cancel = RotationBar.button(L10n.t("rot.bar.cancel", "取消"), #selector(cancelClicked), self)
-        let save = RotationBar.button(L10n.t("rot.copy", "另存一份"), #selector(saveClicked), self)
+        let save = RotationBar.button(L10n.t("rot.exportCopy", "导出副本"), #selector(saveClicked), self)
         save.bezelColor = .controlAccentColor
         let gap = NSView()
         gap.setContentHuggingPriority(.init(1), for: .horizontal)
