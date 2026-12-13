@@ -949,7 +949,7 @@ enum SystemPhotoLibraryHostSelfTest {
         source.loadCompletion?([], FakeAssets(count: 2))
         try expect(window.appearance == nil, "the library title bar should inherit the application appearance")
         window.setContentSize(NSSize(width: 640, height: 420))
-        photos.view.layoutSubtreeIfNeeded()
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: photos)
         let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
         try expect(lights.count == 3, "missing a native traffic light")
         for control in lights + [photos.albums, photos.tools.sort, photos.tools.pickFilter, photos.tools.search,

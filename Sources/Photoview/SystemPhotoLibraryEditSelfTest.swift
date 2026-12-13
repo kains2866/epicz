@@ -51,6 +51,7 @@ enum SystemPhotoLibraryEditSelfTest {
             visible(NSButton.self, in: root) { $0.identifier?.rawValue == key }
         }
         func press(_ key: String) {
+            if key.hasPrefix("photoLibrary.browse.") { SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer) }
             guard let b = button(key), b.isEnabled else {
                 check(false, "missing enabled " + key)
                 return
@@ -71,6 +72,7 @@ enum SystemPhotoLibraryEditSelfTest {
         let strip = visible(FilmstripView.self, in: root) { _ in true }
         let assets = FakeAssets(count: 3, liveIDs: ["0"])
         source.loads.last?.finish([], assets)
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         let play = NSMenuItem(title: "", action: #selector(viewer.playLivePhoto(_:)), keyEquivalent: "")
         let liveEdit = button("photoLibrary.browse.edit")
         viewer.playLivePhoto(play)
@@ -85,6 +87,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(motion.map { source.cancelled.contains($0.token) } == true && !viewer.validateMenuItem(play),
               "navigation to the editable still cancels pending Live Photo playback")
         source.readOnly[.content] = ["1"]
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         viewer.updateToolButtons()
         viewer.beginEdit()
         check(button("photoLibrary.browse.edit")?.isEnabled == false && editor.prepares.isEmpty,
@@ -128,7 +131,7 @@ enum SystemPhotoLibraryEditSelfTest {
         let folderBar = folder.toolbarForTest
         check(!folderBar.isHidden && folder.imageView.currentImage != nil, "folder shows the still toolbar for a decoded file")
         folder.view.layoutSubtreeIfNeeded()
-        root.layoutSubtreeIfNeeded()
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         guard let photosBar = visible(NSVisualEffectView.self, in: root, matching: { $0.identifier?.rawValue == "photoLibrary.browse" }) else { return failures + 1 }
         check(type(of: folderBar) == type(of: photosBar) && folderBar.bounds.height == 46 && photosBar.bounds.height == 46,
               "folder and Photos mount the same 46-point browse bar")
@@ -172,6 +175,28 @@ enum SystemPhotoLibraryEditSelfTest {
                 check(rect.size == NSSize(width: 36, height: 32) && bar.bounds.contains(rect) && bar.hitTest(center) === control,
                       "36 × 32 hit target \(bar.identifier?.rawValue ?? "").\(key) at \(rect)")
             }
+        }
+        let geometryTips: [(String, ShortcutAction)] = [("rotateLeft", .rotateCCW), ("rotateRight", .rotateCW), ("crop", .straighten)]
+        let customGeometryKey = KeyCombo(keyCode: 15, mods: [.command, .option], chars: "r")
+        for (key, action) in geometryTips {
+            guard let control = button("photoLibrary.browse." + key), let title = control.accessibilityLabel(),
+                  let defaultCombo = action.defaultCombo else {
+                check(false, "missing Photos geometry control or default binding for " + key)
+                continue
+            }
+            let original = Shortcuts.combo(for: action)
+            defer { Shortcuts.set(original, for: action) }
+            let otherButtons = photosButtons.filter { $0 !== control }
+            let otherTips = otherButtons.map(\.toolTip)
+            check(control.toolTip == L10n.f("tip.format", "%1$@（%2$@）", title, defaultCombo.display),
+                  "Photos \(key) shows the default \(defaultCombo.display) shortcut")
+            Shortcuts.set(customGeometryKey, for: action)
+            check(control.toolTip == L10n.f("tip.format", "%1$@（%2$@）", title, customGeometryKey.display),
+                  "Photos \(key) updates to the configured shortcut")
+            check(otherButtons.map(\.toolTip) == otherTips, "changing \(key) leaves other Photos browse tips intact")
+            Shortcuts.set(nil, for: action)
+            check(control.toolTip == title, "Photos \(key) shows only its title after the shortcut is cleared")
+            check(otherButtons.map(\.toolTip) == otherTips, "clearing \(key) leaves other Photos browse tips intact")
         }
         for action in [#selector(folder.exportToFolder(_:)), #selector(folder.renameCurrent(_:)), #selector(folder.trashCurrent(_:))] {
             check(folderButtons.contains { $0.action == action } && !photosButtons.contains { $0.action == action }, "folder-only action stays in folder")
@@ -324,7 +349,15 @@ enum SystemPhotoLibraryEditSelfTest {
         source.mainRequest?.finish(.cloud)
         guard let download = source.mainRequest, download.network else { return failures + 1 }
         let cancelledBeforeEdit = editor.cancellations
+        viewer.moveBrowsePointer(to: CGPoint(x: root.bounds.maxX - 4, y: root.bounds.midY))
+        let pagingButton = visible(ToolbarButton.self, in: root) { $0.action == #selector(viewer.navigateForward(_:)) }
+        check(pagingButton?.isEnabled == true, "browse paging is available before edit preparation")
         press("photoLibrary.browse.edit")
+        if let pagingButton {
+            _ = pagingButton.sendAction(pagingButton.action, to: pagingButton.target)
+            check(pagingButton.isHiddenOrHasHiddenAncestor && !pagingButton.isEnabled && viewer.isEditingLibraryPhoto,
+                  "a browse paging action cannot leave edit preparation")
+        }
         check(source.cancelled.contains(download.token) && browseCanvas?.unfilteredDisplayImage == nil,
               "Edit cancels the full browse download and releases its displayed pixels")
         download.finish(.image(image, final: true))
@@ -382,6 +415,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(source.mainRequest?.network == false && source.mainRequest?.token != failedDownload?.token &&
               visible(NSButton.self, in: root) { $0.title == L10n.t("photoLibrary.retry", "重试") } != nil,
               "returning from edits preserves the failed download until explicit retry")
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(editor.saves.isEmpty && button("photoLibrary.browse.edit") != nil, "cancel after a visible edit writes nothing")
 
         func pressBrowseAction(_ title: String) {
@@ -465,6 +499,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(editor.saves.count == 2 && button("photoLibrary.edit.save")?.isEnabled != true, "stale save cannot end retry")
         editor.saves.last?.finish(.success(()))
         source.loads.last?.finish([], assets)
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(button("photoLibrary.browse.edit") != nil && source.mainRequest?.asset == "1" &&
               window.standardWindowButton(.closeButton)?.isEnabled == true, "success returns to same asset and restores Close")
 
@@ -474,6 +509,7 @@ enum SystemPhotoLibraryEditSelfTest {
         source.changed?()
         let narrowed = FakeAssets(count: 2, offset: 8)
         source.loads.last?.finish([], narrowed)
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(button("photoLibrary.browse.edit") != nil && editor.saves.count == 2, "asset removal abandons draft")
         press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
@@ -502,6 +538,7 @@ enum SystemPhotoLibraryEditSelfTest {
         check(source.stops == 1 && editor.saves.count == 3 && canvas()?.unfilteredDisplayImage == nil,
               "permission loss clears draft and rejects late input")
         failures += testSearchRefreshPreservesDraft(image: image)
+        failures += testBrowseGeometryShortcuts(image: image)
         failures += testEditorCommandsAndIncompleteRender(image: image)
         failures += testDraftCopy(image: image)
         NSLog("LIBRARYEDITTEST summary failures=%d", failures)
@@ -545,6 +582,121 @@ enum SystemPhotoLibraryEditSelfTest {
         return 0
     }
 
+    private static func testBrowseGeometryShortcuts(image: CGImage) -> Int32 {
+        let source = FakeLibrary()
+        let editing = Editor()
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing)
+        let host = ViewerWindowController()
+        guard let window = host.window else { return 1 }
+        window.contentViewController = viewer
+        host.showWindow(nil)
+        defer { viewer.stop(); host.close() }
+        let assets = FakeAssets(count: 2)
+        let input = LibraryEditingInput(image: image)
+        let geometry: [(action: ShortcutAction, selector: Selector, turns: Int, cropping: Bool)] = [
+            (.rotateCW, #selector(viewer.rotateCW(_:)), 1, false),
+            (.rotateCCW, #selector(viewer.rotateCCW(_:)), 3, false),
+            (.straighten, #selector(viewer.straighten(_:)), 0, true),
+        ]
+        var failures: Int32 = 0
+        func check(_ result: Bool, _ label: String) {
+            if !result { failures += 1; NSLog("LIBRARYEDITTEST FAIL %@", label) }
+        }
+        func sendKey(_ combo: KeyCombo, type: NSEvent.EventType = .keyDown, repeating: Bool = false) {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: combo.modifiers,
+                                              timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                              characters: combo.chars, charactersIgnoringModifiers: combo.chars,
+                                              isARepeat: repeating, keyCode: combo.keyCode) else {
+                check(false, "could not construct \(combo.display)")
+                return
+            }
+            if combo.isMenuCombo && type == .keyDown {
+                check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "menu handles \(combo.display)")
+            } else {
+                window.sendEvent(event)
+            }
+        }
+        func cancelButton(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.identifier?.rawValue == "alert.cancel" { return button }
+            return view.subviews.lazy.compactMap(cancelButton).first
+        }
+        func verifyDraft(turns: Int, cropping: Bool, with combo: KeyCombo) {
+            source.mainRequest?.finish(.image(image, final: false))
+            viewer.focusCanvas()
+            let before = editing.prepares.count
+            sendKey(combo)
+            check(viewer.canvas.rotationTurns == 0 && !viewer.canvas.isCropping, "\(combo.display) leaves the browse canvas unchanged")
+            guard editing.prepares.count == before + 1, let request = editing.prepares.last else {
+                check(false, "\(combo.display) requests the editable original")
+                return
+            }
+            check(request.item == assets.item(at: 0) && !request.network && editing.saves.isEmpty,
+                  "\(combo.display) prepares only the current asset, local-first and without writing")
+            if !cropping { sendKey(combo, repeating: true) }
+            request.finish(.success(input))
+            let draft = window.firstResponder as? ZoomableImageView
+            check(draft !== viewer.canvas && draft?.rotationTurns == turns && draft?.isCropping == cropping && editing.saves.isEmpty,
+                  "\(combo.display) applies geometry only to the unsaved draft")
+            if !cropping {
+                sendKey(combo, repeating: true)
+                sendKey(combo, repeating: true)
+                check(draft?.rotationTurns == turns, "holding \(combo.display) across draft preparation rotates only once")
+                sendKey(combo, type: .keyUp)
+                let before = draft?.rotationTurns ?? 0
+                sendKey(combo)
+                check(draft?.rotationTurns == (before + turns) % 4, "pressing \(combo.display) again rotates the open draft")
+                sendKey(combo, repeating: true)
+                check(draft?.rotationTurns == (before + 2 * turns) % 4, "holding \(combo.display) in the open draft still repeats")
+            }
+            sendKey(combo, type: .keyUp)
+            if let editor = viewer.view.subviews.compactMap({ $0 as? SystemPhotoLibraryEditView }).first,
+               let cancel = cancelButton(in: editor) {
+                _ = cancel.sendAction(cancel.action, to: cancel.target)
+            } else { check(false, "missing draft Cancel for \(combo.display)") }
+            source.loads.last?.finish([], assets)
+        }
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                source.loads.last?.finish([], assets)
+                for (action, _, turns, cropping) in geometry {
+                    guard let combo = action.defaultCombo else { continue }
+                    verifyDraft(turns: turns, cropping: cropping, with: combo)
+                }
+                let custom = KeyCombo(keyCode: 15, mods: [.command, .option], chars: "r")
+                let original = Shortcuts.combo(for: .rotateCW)
+                Shortcuts.set(custom, for: .rotateCW)
+                verifyDraft(turns: 1, cropping: false, with: custom)
+                Shortcuts.set(original, for: .rotateCW)
+
+                let before = editing.prepares.count
+                source.readOnly[.content] = [assets.item(at: 0).id]
+                source.mainRequest?.finish(.image(image, final: false))
+                viewer.focusCanvas()
+                for (action, selector, _, _) in geometry {
+                    let menu = NSMenuItem(title: "Fixture", action: selector, keyEquivalent: "")
+                    check(!viewer.validateMenuItem(menu), "read-only still disables \(action)")
+                    if let combo = action.defaultCombo { sendKey(combo) }
+                    check(editing.prepares.count == before && viewer.canvas.rotationTurns == 0 && !viewer.canvas.isCropping,
+                          "read-only still rejects \(action) without changing the canvas")
+                }
+                source.readOnly[.content] = []
+                viewer.toggleCompare(nil)
+                if let comparison = viewer.comparison, let grid = comparison.grid {
+                    for (action, selector, _, _) in geometry {
+                        let menu = NSMenuItem(title: "Fixture", action: selector, keyEquivalent: "")
+                        check(!viewer.validateMenuItem(menu), "comparison disables \(action)")
+                        _ = NSApp.sendAction(selector, to: viewer, from: menu)
+                        if let combo = action.defaultCombo { sendKey(combo) }
+                        check(viewer.comparison === comparison && editing.prepares.count == before && editing.saves.isEmpty &&
+                              grid.panes.allSatisfy { $0.imageView.rotationTurns == 0 && !$0.imageView.isCropping },
+                              "\(action) leaves comparison and its panes intact")
+                    }
+                } else { check(false, "missing comparison for geometry shortcut test") }
+            }
+        } catch { check(false, "could not focus geometry shortcut window: \(error)") }
+        return failures
+    }
+
     private static func testEditorCommandsAndIncompleteRender(image: CGImage) -> Int32 {
         let source = FakeLibrary(), editing = Editor()
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editing)
@@ -575,6 +727,7 @@ enum SystemPhotoLibraryEditSelfTest {
             return sent
         }
         source.loads.last?.finish([], FakeAssets(count: 1))
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         press("photoLibrary.browse.edit")
         editing.prepares.last?.finish(.success(LibraryEditingInput(image: image)))
         guard let draft = visible(ZoomableImageView.self, in: root) else { return failures + 1 }

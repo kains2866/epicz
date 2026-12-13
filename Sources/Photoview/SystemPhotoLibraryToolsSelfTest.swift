@@ -550,6 +550,8 @@ enum SystemPhotoLibraryToolsSelfTest {
             return nil
         }
         func press(_ key: String) {
+            if key.hasPrefix("photoLibrary.browse.") { SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer) }
+            else if !viewer.isEditingLibraryPhoto { SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer) }
             guard let button = control(NSButton.self, key, in: root), button.isEnabled else {
                 check(false, "missing enabled control " + key); return
             }
@@ -599,6 +601,7 @@ enum SystemPhotoLibraryToolsSelfTest {
             check(viewer.responds(to: action), "library viewer handles \(NSStringFromSelector(action))")
         }
 
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         let keys = ["menu.sort", "menu.info", "menu.pin", "menu.share"]
         let controls = keys.compactMap { control(NSButton.self, $0, in: root) }
         check(controls.first?.action == #selector(viewer.showSortMenu(_:)) && controls.first?.target === viewer,

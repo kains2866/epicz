@@ -68,6 +68,7 @@ enum FilmstripCenterSelfTest {
             source.loads.last?.finish([], snapshot)
         }, navigate: { photos.goFirst(nil) }, check: check)
         let strip = photos.strip
+        exerciseThumbSettings(photos, source: source, check: check)
         func refreshPhotos() {
             source.changed?()
             spin(0.12) // Allow the temporary empty snapshot to lay out before PhotoKit answers.
@@ -121,6 +122,84 @@ enum FilmstripCenterSelfTest {
         exerciseBar("fitting Photos", strip, fits: true, check: check)
         NSLog("FILMSTRIPCENTER summary %d checks, %d failures", checks, failures)
         return failures
+    }
+
+    private static func exerciseThumbSettings(_ photos: SystemPhotoLibraryViewController, source: FakeLibrary,
+                                              check: (Bool, String) -> Void) {
+        let strip = photos.strip
+        let collection = strip.collectionView
+        let originalSize = FilmstripView.thumbSize
+        let originalAppearance = strip.window?.appearance
+        strip.window?.appearance = NSAppearance(named: .darkAqua)
+        func changeSize(_ size: CGFloat) {
+            FilmstripView.thumbSize = size
+            SettingsWindowController.notify("thumbs")
+        }
+        defer {
+            strip.window?.appearance = originalAppearance
+            changeSize(originalSize)
+        }
+        func scroll(to offset: CGFloat) {
+            strip.contentView.scroll(to: NSPoint(x: offset, y: strip.contentView.bounds.minY))
+            strip.reflectScrolledClipView(strip.contentView)
+            collection.layoutSubtreeIfNeeded()
+            spin(0.05)
+        }
+        func itemSize(at index: Int) -> NSSize? {
+            collection.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.size
+        }
+
+        collection.onClick?(6, [])
+        collection.onClick?(8, .command)
+        scroll(to: 180)
+        let offset = strip.debugScrollX
+        let selectedPaths: Set<IndexPath> = [IndexPath(item: 6, section: 0), IndexPath(item: 8, section: 0)]
+        check(offset > 0 && collection.selectionIndexPaths == selectedPaths && photos.displayedAsset?.id == "8",
+              "thumb settings fixture starts with a manually scrolled multiselection")
+        let oldRequests = source.requests.filter { $0.size.width == FilmstripView.thumbPixel && !source.cancelled.contains($0.token) }
+        let start = source.requests.count
+        let loads = source.loads.count
+        changeSize(96)
+        check(abs(strip.bounds.height - 108) <= 1 && itemSize(at: 6) == NSSize(width: 96, height: 96),
+              "Photos applies the larger strip and cell sizes on the settings notification")
+        spin(0.05)
+        check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths && abs(strip.debugScrollX - offset) <= 1,
+              "resizing preserves the displayed photo, multiselection and manual viewport")
+        check(source.loads.count == loads, "resizing does not reload the album snapshot")
+        check(!oldRequests.isEmpty && oldRequests.allSatisfy { source.cancelled.contains($0.token) },
+              "resizing cancels all in-flight requests at the old thumbnail size")
+        let newRequests = source.requests.dropFirst(start)
+        check(!newRequests.isEmpty && newRequests.allSatisfy { $0.size == CGSize(width: 192, height: 192) && !$0.network },
+              "resizing requests only local thumbnails at the new pixel size")
+        let path = IndexPath(item: 6, section: 0)
+        if let old = oldRequests.last(where: { $0.asset == "6" }),
+           let new = newRequests.last(where: { $0.asset == "6" && !source.cancelled.contains($0.token) }),
+           let cell = collection.item(at: path) as? FilmstripItem,
+           let image = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() {
+            old.finish(.image(image, final: true))
+            check(cell.thumbnailImage == nil, "late completion from the old size cannot paint the cell")
+            new.finish(.image(image, final: true))
+            check(cell.thumbnailImage != nil, "the replacement request paints the visible cell")
+        } else { check(false, "missing the visible cell or its old and replacement thumbnail requests") }
+
+        strip.window?.appearance = NSAppearance(named: .aqua)
+        scroll(to: strip.debugMaxScrollX)
+        let end = strip.debugScrollX
+        changeSize(48)
+        check(strip.debugMaxScrollX < end && abs(strip.debugScrollX - strip.debugMaxScrollX) <= 1,
+              "shrinking clamps the old scroll position to the new trailing edge")
+        check(abs(strip.bounds.height - 60) <= 1 && itemSize(at: 6) == NSSize(width: 48, height: 48),
+              "Photos applies the smaller strip and cell sizes immediately")
+
+        photos.toggleFilmstrip(nil)
+        changeSize(128)
+        check(strip.isHidden && photos.stripHeight.constant == 0, "changing settings keeps a hidden Photos strip collapsed")
+        photos.toggleFilmstrip(nil)
+        check(!strip.isHidden && abs(strip.bounds.height - 140) <= 1 && itemSize(at: 6) == NSSize(width: 128, height: 128),
+              "reopening a hidden Photos strip uses the updated dimensions")
+        check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
+              "changing size while hidden preserves the displayed photo and multiselection")
     }
 
     private static func spin(_ seconds: TimeInterval) {
@@ -230,8 +309,15 @@ enum FilmstripCenterSelfTest {
             check(strip.debugScrollX > 0 && inkRows(in: bar, at: drag.x) == expanded && inkRows(in: bar, at: start.x).isEmpty
                 && strip.subviews.allSatisfy { !($0 is NSScroller) }, "\(label) drags one expanded knob outside the lane")
             bar.mouseUp(with: event(.leftMouseUp, drag))
-            spin(0.16)
-            check(inkRows(in: bar, at: drag.x) == idle, "\(label) contracts after release outside")
+            // AppKit can deliver the last animation update after its nominal duration.
+            let releaseDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+            var released = inkRows(in: bar, at: drag.x)
+            while released != idle, ProcessInfo.processInfo.systemUptime < releaseDeadline {
+                spin(0.01)
+                released = inkRows(in: bar, at: drag.x)
+            }
+            check(released == idle,
+                  "\(label) contracts after release outside (expected \(Array(idle)), got \(Array(released)))")
             if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -60, wheel3: 0),
                let wheel = NSEvent(cgEvent: cg) {
                 let before = strip.debugScrollX

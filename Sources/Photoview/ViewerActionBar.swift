@@ -103,6 +103,177 @@ final class ViewerActionBar: NSVisualEffectView {
     }
 }
 
+@MainActor
+struct ViewerPagingControls {
+    typealias Control = (container: NSView, button: ToolbarButton)
+    let previous: Control
+    let next: Control
+
+    init(target: NSViewController, previous: Selector, next: Selector, in overlay: NSView, canvas: NSView) {
+        func make(_ action: ShortcutAction, symbol: String, title: String, selector: Selector) -> Control {
+            let (container, button) = ToolbarButton.iconButton(target: target, symbol: symbol, tip: title, action: selector,
+                                                               size: NSSize(width: 44, height: 56), cornerRadius: 11,
+                                                               symbolSize: 20, symbolWeight: .semibold)
+            button.setAccessibilityLabel(action.title)
+            overlay.addSubview(container)
+            return (container, button)
+        }
+        self.previous = make(.prev, symbol: "chevron.left", title: Self.previousTip, selector: previous)
+        self.next = make(.next, symbol: "chevron.right", title: Self.nextTip, selector: next)
+        NSLayoutConstraint.activate([
+            self.previous.container.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 12),
+            self.previous.container.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            self.next.container.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -12),
+            self.next.container.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+        ])
+        refreshShortcutTips()
+    }
+
+    private static var previousTip: String { L10n.t("tip.prev", "上一张（←）") }
+    private static var nextTip: String { L10n.t("tip.next", "下一张（→）") }
+
+    func refreshShortcutTips() {
+        previous.button.toolTip = Shortcuts.tooltip(Self.previousTip, .prev)
+        next.button.toolTip = Shortcuts.tooltip(Self.nextTip, .next)
+    }
+}
+
+@MainActor
+final class ViewerControlVisibility {
+    enum Zone: CaseIterable { case bottom, top, left, right }
+    private let availableZones: () -> Set<Zone>
+    private let targets: (Zone) -> [NSView]
+    private let requiredZones: () -> Set<Zone>
+    private let keepsHoveredControls: () -> Bool
+    private let targetFrame: (NSView) -> NSRect
+    private let onChange: (Set<Zone>, Set<Zone>) -> Void
+    private(set) var shownZones = Set<Zone>()
+    private var timers: [Zone: Timer] = [:]
+    private var lastPointer: CGPoint?
+    private var lastPointerZones = Set<Zone>()
+
+    init(targets: @escaping (Zone) -> [NSView], requiredZones: @escaping () -> Set<Zone> = { [] },
+         keepsHoveredControls: @escaping () -> Bool = { true }, availableZones: @escaping () -> Set<Zone> = { Set(Zone.allCases) },
+         targetFrame: @escaping (NSView) -> NSRect = { $0.frame }, onChange: @escaping (Set<Zone>, Set<Zone>) -> Void) {
+        self.availableZones = availableZones
+        self.targets = targets
+        self.requiredZones = requiredZones
+        self.keepsHoveredControls = keepsHoveredControls
+        self.targetFrame = targetFrame
+        self.onChange = onChange
+    }
+
+    /// The top and bottom bands take precedence at the corners. Coordinates increase upward.
+    static func zones(at point: CGPoint, in area: NSRect) -> Set<Zone> {
+        guard area.width > 0, area.height > 0, area.contains(point) else { return [] }
+        if point.y < area.minY + max(area.height * 0.25, 120) { return [.bottom] }
+        if point.y > area.maxY - max(area.height * 0.18, 80) { return [.top] }
+        let side = max(area.width * 0.12, 80)
+        var result = Set<Zone>()
+        if point.x < area.minX + side { result.insert(.left) }
+        if point.x > area.maxX - side { result.insert(.right) }
+        return result
+    }
+
+    func pointerMoved(to point: CGPoint, in area: NSRect) {
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        lastPointer = point
+        if ViewerViewController.toolbarMode == .mouseMove {
+            lastPointerZones = []
+            showTemporarily()
+            return
+        }
+        let zones = availableZones()
+        let hovered = Set(zones.filter { isOverControl($0, at: point) })
+        let inside = Self.zones(at: point, in: area).intersection(zones).union(hovered)
+        let departed = lastPointerZones.subtracting(inside)
+        lastPointerZones = inside
+        setZones(shownZones.union(inside))
+        for zone in inside {
+            if hovered.contains(zone) { cancelHide(zone) } else { scheduleHide(zone, after: 3) }
+        }
+        for zone in departed where shownZones.contains(zone) { scheduleHide(zone, after: 1) }
+    }
+
+    func pointerExited() {
+        lastPointer = nil
+        lastPointerZones = []
+        for zone in shownZones { scheduleHide(zone, after: 1) }
+    }
+
+    func showTemporarily() {
+        let zones = availableZones()
+        setZones(zones)
+        for zone in zones { scheduleHide(zone, after: 3) }
+    }
+
+    func setVisible(_ visible: Bool) {
+        cancelHide()
+        if !visible { lastPointerZones = [] }
+        setZones(visible ? availableZones() : [])
+    }
+
+    func reset(to zones: Set<Zone> = []) {
+        cancelHide()
+        lastPointer = nil
+        lastPointerZones = []
+        shownZones = zones
+    }
+
+    func setZones(_ requested: Set<Zone>) {
+        let updated = requested.intersection(availableZones()).union(requiredZones())
+        let showing = updated.subtracting(shownZones), hiding = shownZones.subtracting(updated)
+        guard !showing.isEmpty || !hiding.isEmpty else { return }
+        for zone in hiding { cancelHide(zone) }
+        shownZones = updated
+        onChange(showing, hiding)
+    }
+
+    func cancelHide() {
+        for timer in timers.values { timer.invalidate() }
+        timers.removeAll()
+    }
+
+    private func isOverControl(_ zone: Zone, at point: CGPoint) -> Bool {
+        targets(zone).contains { targetFrame($0).insetBy(dx: -6, dy: -6).contains(point) }
+    }
+
+    private func cancelHide(_ zone: Zone) {
+        timers.removeValue(forKey: zone)?.invalidate()
+    }
+
+    func scheduleHide(_ zone: Zone, after seconds: TimeInterval) {
+        cancelHide(zone)
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.timers[zone] = nil
+                if ViewerViewController.toolbarMode != .mouseMove, let point = self.lastPointer,
+                   self.keepsHoveredControls(), self.isOverControl(zone, at: point) { return }
+                self.setZones(self.shownZones.subtracting([zone]))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        timers[zone] = timer
+    }
+
+    static func animate(_ targets: [NSView], visible: Bool, canReveal: Bool = true, alongside: () -> Void = {},
+                        completion: (() -> Void)? = nil) {
+        if visible && canReveal {
+            for target in targets { target.isHidden = false }
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = visible ? 0.15 : 0.4
+            context.allowsImplicitAnimation = true
+            for target in targets { target.animator().alphaValue = visible ? 1 : 0 }
+            alongside()
+        }, completionHandler: {
+            for target in targets { target.isHidden = target.alphaValue < 0.01 }
+            completion?()
+        })
+    }
+}
+
 extension SystemPhotoLibraryViewController {
     func buildBrowseBar() -> ViewerActionBar {
         let bar = ViewerActionBar()

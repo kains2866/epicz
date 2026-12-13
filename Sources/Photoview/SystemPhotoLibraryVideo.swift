@@ -20,6 +20,7 @@ final class LibraryVideoPlayback {
     private var playerView: LibraryVideoPlayerView?
     private(set) var status: LibraryImageStatus? {
         didSet {
+            let showedStatusAction = bar.showsStatusAction
             switch status {
             case .loading:
                 bar.showStatus((L10n.t("photoLibrary.videoLoading", "正在准备视频…"), L10n.t("alert.cancel", "取消")))
@@ -35,8 +36,12 @@ final class LibraryVideoPlayback {
             default: bar.showStatus(nil)
             }
             refreshTransport()
+            if (status == nil) != (oldValue == nil) || bar.showsStatusAction != showedStatusAction {
+                onActivityChanged?()
+            }
         }
     }
+    var onActivityChanged: (() -> Void)?
     var onPlayerKey: ((NSEvent) -> Bool)?
 
     init(source: SystemLibraryProviding, canvas: ZoomableImageView, titleBar: NSView) {
@@ -66,14 +71,12 @@ final class LibraryVideoPlayback {
         }
     }
 
-    func showTransport(duration: Double?) {
-        bar.isHidden = duration == nil || !isSupported
+    func setPosterDuration(_ duration: Double?) {
         posterDuration = duration.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 0
-        refreshTransport()
+        if duration != nil { refreshTransport() }
     }
 
     private func refreshTransport() {
-        guard !bar.isHidden else { return }
         let player = playerView?.player
         let duration = player?.currentItem?.duration.seconds ?? .nan
         let total = duration.isFinite ? duration : posterDuration

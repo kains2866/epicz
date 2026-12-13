@@ -712,6 +712,18 @@ private struct ProviderTests {
         precondition(item.modificationDate == Date(timeIntervalSinceReferenceDate: 1))
         precondition(snapshot.index(of: item.id) == 9_999 && snapshot.index(of: "asset-10000") == nil)
         precondition(photos.assets.reads == 1)
+
+        photos.status = .limited
+        precondition(source.permission == .allowed && source.isCurrent(item))
+        photos.unavailable.insert(9_999)
+        precondition(source.permission == .allowed && !source.isCurrent(item) && changes == 0,
+                     "the live asset lookup rejects assets removed from limited access before notification")
+        photos.unavailable.remove(9_999)
+        photos.assets.revisions[9_999] = 2
+        precondition(!source.isCurrent(item), "a newly fetched revision cannot validate cached pixels")
+        photos.assets.revisions[9_999] = 1
+        photos.status = .authorized
+
         precondition(load("two").1.count == 10_000 && load("removed").1.count == 0)
         photos.status = .denied
         precondition(load(nil).1.count == 0 && photos.queried == [nil, "two"])

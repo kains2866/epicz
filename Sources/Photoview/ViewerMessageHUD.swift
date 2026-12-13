@@ -4,8 +4,10 @@ import AppKit
 final class ViewerMessageHUD: NSVisualEffectView {
     let stack = NSStackView()
     let message = NSTextField(labelWithString: "")
+    private let interactive: Bool
 
-    init() {
+    init(interactive: Bool = true) {
+        self.interactive = interactive
         super.init(frame: .zero)
         material = .hudWindow
         blendingMode = .withinWindow
@@ -37,12 +39,71 @@ final class ViewerMessageHUD: NSVisualEffectView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        interactive ? super.hitTest(point) : nil
+    }
+
     func install(in view: NSView) {
         view.addSubview(self)
         NSLayoutConstraint.activate([
             leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
         ])
+    }
+}
+
+final class ViewerRatingBadge: NSVisualEffectView {
+    let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        material = .hudWindow
+        blendingMode = .withinWindow
+        state = .active
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+        label.font = .systemFont(ofSize: 16, weight: .medium)
+        label.textColor = ViewerViewController.starColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func showRating(_ stars: Int, visible: Bool) {
+        label.stringValue = String(repeating: "★", count: stars)
+        isHidden = stars == 0 || !visible
+    }
+}
+
+enum ViewerPagingHint {
+    case boundary(forward: Bool, picked: Bool)
+    case pickedPosition(Int, of: Int)
+
+    var text: String {
+        switch self {
+        case .boundary(forward: true, picked: false): return L10n.t("msg.atLast", "已是最后一张")
+        case .boundary(forward: false, picked: false): return L10n.t("msg.atFirst", "已是第一张")
+        case .boundary(forward: true, picked: true): return L10n.t("msg.atLastPicked", "已是选中的最后一张")
+        case .boundary(forward: false, picked: true): return L10n.t("msg.atFirstPicked", "已是选中的第一张")
+        case .pickedPosition(let position, let total): return L10n.f("msg.pickedPos", "选中的第 %1$d / %2$d 张", position, total)
+        }
+    }
+
+    var duration: TimeInterval {
+        switch self {
+        case .boundary: return 1
+        case .pickedPosition: return 0.8
+        }
     }
 }
 

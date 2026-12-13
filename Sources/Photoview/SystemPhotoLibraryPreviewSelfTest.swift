@@ -22,6 +22,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
     static func run() -> Int32 {
         var checks = 0
         var failures: Int32 = 0
+        let defaults = UserDefaults.standard
+        let savedToolbar = ["toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedToolbar { defaults.set(value, forKey: key) } }
+        ViewerViewController.toolbarMode = .edges
         func check(_ ok: Bool, _ message: String) {
             checks += 1
             if !ok {
@@ -77,6 +81,104 @@ enum SystemPhotoLibraryPreviewSelfTest {
         func send(_ selector: Selector) -> Bool {
             viewer.responds(to: selector) && NSApp.sendAction(selector, to: viewer, from: nil)
         }
+        func cancelButton(in view: NSView) -> NSButton? {
+            if view.isHidden { return nil }
+            if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
+            return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
+        }
+        // PhotoKit can complete later with a draft, a cloud result, or a failure.
+        do {
+            let fadeKey = "fadeTransition"
+            let savedFade = UserDefaults.standard.object(forKey: fadeKey)
+            defer { UserDefaults.standard.set(savedFade, forKey: fadeKey) }
+            guard let draft = CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
+            ZoomableImageView.fadeTransition = true
+            finish()
+            canvas.zoom(toFitMultiple: 2)
+            let outgoingFrame = canvas.imageFrame
+            var firstFrames: [Bool] = []
+            canvas.debugOnSet = { image, isNew in
+                if image != nil { firstFrames.append(isNew) }
+            }
+            press(.next)
+            check(source.mainRequest?.asset == "1" && viewer.status == .loading && canvas.currentImage == nil
+                && canvas.pixelSize == .zero && canvas.debugGhostFrame == nil,
+                "paging clears the old photo while the new local request is pending")
+            source.mainRequest?.finish(.image(draft, final: false))
+            let firstDuration = canvas.debugFadeDuration
+            check(canvas.unrotatedImage === draft && canvas.isShowingDraft && firstDuration == 0.25
+                && canvas.debugGhostFrame == outgoingFrame && canvas.imageFrame != outgoingFrame,
+                "the first target draft crossfades using the outgoing photo's original frame")
+            finish()
+            canvas.debugOnSet = nil
+            check(canvas.unrotatedImage === pixel && !canvas.isShowingDraft && viewer.status == .ready
+                && firstFrames == [true, false] && canvas.debugFadeDuration == firstDuration
+                && canvas.debugGhostFrame == outgoingFrame,
+                "the final target rendition replaces the draft without restarting the fade")
+
+            press(.next)
+            let superseded = source.mainRequest
+            viewer.goFirst(nil)
+            superseded?.finish(.image(draft, final: true))
+            check(superseded.map { source.cancelled.contains($0.token) } == true && canvas.currentImage == nil
+                && canvas.debugGhostFrame == nil, "rapid paging cancels the old request and ignores late pixels")
+            finish()
+            check(canvas.debugGhostFrame == nil, "a skipped page cannot supply the next fade")
+
+            press(.next)
+            source.mainRequest?.finish(.failure)
+            check(viewer.status == .failure(network: false) && canvas.currentImage == nil && canvas.debugGhostFrame == nil,
+                  "a failed page leaves the canvas empty")
+            viewer.requestImage(network: false)
+            finish()
+            check(canvas.currentImage != nil && canvas.debugGhostFrame == nil, "retry cannot resurrect the previous page")
+
+            press(.next)
+            source.mainRequest?.finish(.image(draft, final: false))
+            source.mainRequest?.finish(.cloud)
+            let download = source.mainRequest
+            download?.progress(0.42)
+            check(download?.network == true && viewer.status == .downloading(42) && canvas.unrotatedImage === draft
+                && canvas.debugGhostFrame == nil, "cloud fallback keeps the target draft and drops the outgoing photo")
+            if let cancel = cancelButton(in: viewer.view) { _ = cancel.sendAction(cancel.action, to: cancel.target) }
+            download?.finish(.image(pixel, final: true))
+            check(download.map { source.cancelled.contains($0.token) } == true && viewer.status == .cloud
+                && canvas.unrotatedImage === draft && canvas.debugGhostFrame == nil,
+                "a cancelled download rejects the late final frame")
+
+            viewer.goFirst(nil)
+            viewer.revalidateSnapshot()
+            source.loads.last?.finish([album], assets)
+            finish()
+            check(canvas.currentImage != nil && canvas.debugGhostFrame == nil,
+                  "revalidating access discards the outgoing frame even when the target stays selected")
+
+            press(.next)
+            check(source.mainRequest?.asset == "1" && viewer.status == .loading,
+                  "the second photo is already requested when the first loses access")
+            let loadCount = source.loads.count
+            // Model a narrowed accessible set before the observer delivers its change.
+            source.staleAssetIDs.insert("0")
+            source.mainRequest?.finish(.image(draft, final: false))
+            check(canvas.unrotatedImage === draft && canvas.isShowingDraft && canvas.debugGhostFrame == nil,
+                  "an inaccessible outgoing photo cannot fade over the next draft before a change notification")
+            finish()
+            check(canvas.unrotatedImage === pixel && viewer.status == .ready && canvas.debugGhostFrame == nil
+                  && source.loads.count == loadCount,
+                  "the accessible target finishes without a fade or a scope reload")
+            source.staleAssetIDs.remove("0")
+            viewer.goFirst(nil)
+            finish()
+
+            ZoomableImageView.fadeTransition = false
+            press(.next)
+            finish()
+            check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
+                  "disabling the shared setting skips the transition")
+            viewer.goFirst(nil)
+        }
         finish()
         let frame = window.frame
         let minimum = window.minSize
@@ -84,6 +186,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
         check(
             canvas.isPeeking && window.frame != frame && strip.isHidden && albums.isHiddenOrHasHiddenAncestor,
             "Space fits the window and hides browser controls")
+        let toolbarAction = #selector(ViewerViewController.toggleToolbar(_:))
+        check(send(toolbarAction) && ViewerViewController.toolbarMode == .never && canvas.isPeeking && albums.isHiddenOrHasHiddenAncestor,
+              "the View menu changes the shared setting while preview keeps its controls hidden")
+        _ = send(toolbarAction)
         check(
             abs(canvas.bounds.width / canvas.bounds.height - 1.5) < 0.01, "landscape peek canvas matches the photo aspect ratio"
         )
@@ -98,15 +204,16 @@ enum SystemPhotoLibraryPreviewSelfTest {
         check(
             !canvas.isPeeking && window.frame == frame && window.minSize == minimum && !strip.isHidden
                 && source.mainRequest?.asset == "0", "leaving peek restores the window, controls and original asset")
-        check(
-            send(#selector(ViewerViewController.toggleToolbar(_:))) && albums.isHiddenOrHasHiddenAncestor,
-            "View menu hides the toolbar")
-        _ = send(#selector(ViewerViewController.toggleToolbar(_:)))
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
+        check(send(toolbarAction) && ViewerViewController.toolbarMode == .never &&
+              viewer.tools.sort.isHiddenOrHasHiddenAncestor && !albums.isHiddenOrHasHiddenAncestor,
+              "the View menu hides the shared toolbar buttons while the album picker stays visible")
+        _ = send(toolbarAction)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
             for size in [NSSize(width: 640, height: 420), NSSize(width: 1000, height: 700)] {
                 window.setContentSize(size)
-                viewer.view.layoutSubtreeIfNeeded()
+                SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
                 guard let tools = find(SystemPhotoLibraryToolsView.self, viewer.view) else { return 1 }
                 let albumFrame = albums.convert(albums.bounds, to: viewer.view)
                 let toolsFrame = tools.convert(tools.bounds, to: viewer.view)
@@ -191,10 +298,15 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 viewer.stopSlideshow()
                 check(window.styleMask.contains(.fullScreen) && !viewer.titleBar.isHidden && !strip.isHidden,
                       "stopping playback restores browsing inside an existing full-screen space")
-                window.toggleFullScreen(nil)
+                let savedEscCloses = ViewerViewController.escCloses
+                ViewerViewController.escCloses = false
+                canvas.zoom(toFitMultiple: 2)
+                canvas.onEscape?()
+                ViewerViewController.escCloses = savedEscCloses
                 wait { exited }
             }
-            check(exited && window.frame == normalFrame, "native fullscreen exit restores the exact frame")
+            check(exited && window.frame == normalFrame,
+                  "Escape leaves native fullscreen and restores the exact frame with Esc to close off")
             entered = false
             exited = false
             _ = send(#selector(viewer.toggleSlideshow(_:)))
@@ -241,8 +353,10 @@ enum SystemPhotoLibraryPreviewSelfTest {
         viewer.toggleFilmstrip(nil)
         viewer.toggleSlideshow(nil)
         host.windowDidFailToEnterFullScreen(window)
-        check(!viewer.slideshow.active && viewer.titleBar.isHidden && strip.isHidden,
-              "failed full-screen entry restores the user's hidden toolbar and filmstrip")
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
+        check(!viewer.slideshow.active && ViewerViewController.toolbarMode == .never && strip.isHidden &&
+              viewer.tools.sort.isHiddenOrHasHiddenAncestor && !albums.isHiddenOrHasHiddenAncestor,
+              "failed full-screen entry preserves the shared toolbar setting and the hidden filmstrip")
         viewer.stopSlideshow()
         viewer.toggleToolbar(nil)
         viewer.toggleFilmstrip(nil)
@@ -332,11 +446,6 @@ enum SystemPhotoLibraryPreviewSelfTest {
             "exit during the local lookup prevents a late cloud download")
         press(.slideshow)
         source.mainRequest?.finish(.cloud)
-        func cancelButton(in view: NSView) -> NSButton? {
-            if view.isHidden { return nil }
-            if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
-            return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
-        }
         if let cancel = cancelButton(in: viewer.view) { _ = cancel.sendAction(cancel.action, to: cancel.target) }
         let item = NSMenuItem(title: "", action: slideAction, keyEquivalent: "")
         check(

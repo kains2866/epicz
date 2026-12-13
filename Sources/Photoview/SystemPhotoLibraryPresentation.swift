@@ -34,10 +34,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func toggleToolbar(_ sender: Any?) {
-        guard libraryToolsAvailable, !isPeeking else { return }
-        toolbarVisible.toggle()
-        updateLayout()
-        focusCanvas()
+        guard libraryToolsAvailable else { return }
+        ViewerViewController.toggleToolbarSetting()
     }
 
     /// Size the first row against the resting magnifier. Use the same filename allowance
@@ -58,13 +56,12 @@ extension SystemPhotoLibraryViewController {
         let budget = available - metadata
         let nameWidth = filename.intrinsicContentSize.width + 2 * ViewerFilenameHUD.padding
         filenameWidth.constant = filenameHUD.isHidden ? 0 : min(nameWidth, ViewerTitleLayout.filenameBudget, max(0, budget - 32))
-        return toolbarVisible ? budget - (showsFilename ? ViewerTitleLayout.filenameBudget : 0) : available - lights.inset
+        return budget - (showsFilename ? ViewerTitleLayout.filenameBudget : 0)
     }
 
     func updateLayout() {
-        titleBar.isHidden = isPeeking || slideshow.active || (!toolbarVisible && !searchIsMounted)
-        titleMetadata.isHidden = !toolbarVisible
-        tools.corner.showBrowsingControls(toolbarVisible)
+        tools.corner.showBrowsingControls(ViewerViewController.showToolbar)
+        updateBrowseBar()
         updateSearchPlacement()
         strip.isHidden = isPeeking || !stripVisible || (slideshow.active && !slideControlsVisible)
         stripHeight.constant = strip.isHidden ? 0 : FilmstripView.stripHeight
@@ -92,6 +89,7 @@ extension SystemPhotoLibraryViewController {
     func beginPeek() -> Bool {
         guard let window = view.window, let selected, canvas.debugHasImage, canUseCanvasPhoto,
               comparison == nil, !isPeeking, !slideshow.active, !presentation(in: window).entering, !window.styleMask.contains(.fullScreen) else { return false }
+        endPageFade()
         stopMotion()
         peek = (window.frame, window.minSize, selected.id, canvas.viewState)
         window.minSize = NSSize(width: 160, height: 120)
@@ -156,6 +154,7 @@ extension SystemPhotoLibraryViewController {
     @objc func toggleSlideshow(_ sender: Any?) {
         if slideshow.active { stopSlideshow(); return }
         guard canStartSlideshow, let window = view.window, window.attachedSheet == nil, !presentation(in: window).exiting else { return }
+        endPageFade()
         stopMotion()
         canvas.endPeek()
         endComparison(resume: true)
@@ -165,9 +164,7 @@ extension SystemPhotoLibraryViewController {
         updateLayout()
         canvas.fit()
         refreshInspection()
-        let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited], owner: self)
-        slideTracking = tracking
-        view.addTrackingArea(tracking)
+        updatePointerTracking()
         NotificationCenter.default.addObserver(self, selector: #selector(slideMenuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(slideMenuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
         flashSlideshowHint(.started(slideshowInterval))
@@ -195,12 +192,22 @@ extension SystemPhotoLibraryViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + hint.duration, execute: hide)
     }
 
+    func updatePointerTracking() {
+        if let pointerTracking { view.removeTrackingArea(pointerTracking) }
+        pointerTracking = nil
+        guard !stopped else { return }
+        let activity: NSTrackingArea.Options = slideshow.active ? .activeInKeyWindow : .activeAlways
+        let tracking = NSTrackingArea(rect: .zero, options: [activity, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+        pointerTracking = tracking
+        view.addTrackingArea(tracking)
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        guard slideshow.active else { super.mouseMoved(with: event); return }
-        guard NSEvent.pressedMouseButtons == 0 else { return }
         let point = view.convert(event.locationInWindow, from: nil)
+        guard slideshow.active else { moveBrowsePointer(to: point); return }
+        guard NSEvent.pressedMouseButtons == 0 else { return }
         let mode = ViewerViewController.toolbarMode
-        let inZone = ViewerViewController.controlZones(at: point, in: view.bounds).contains(.bottom)
+        let inZone = ViewerControlVisibility.zones(at: point, in: view.bounds).contains(.bottom)
         hideSlideControls?.cancel()
         if mode == .mouseMove || inZone { setSlideControlsVisible(true) }
         guard slideControlsVisible else { return }
@@ -209,8 +216,9 @@ extension SystemPhotoLibraryViewController {
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard slideshow.active, event.trackingArea === slideTracking else { super.mouseExited(with: event); return }
-        scheduleSlideControlsHide(after: 1)
+        guard let pointerTracking, event.trackingArea === pointerTracking else { super.mouseExited(with: event); return }
+        if slideshow.active { scheduleSlideControlsHide(after: 1) }
+        else { exitBrowsePointer() }
     }
 
     private func scheduleSlideControlsHide(after seconds: Double) {
@@ -224,7 +232,6 @@ extension SystemPhotoLibraryViewController {
         guard slideControlsVisible != visible else { return }
         slideControlsVisible = visible
         updateLayout()
-        updateBrowseBar()
     }
 
     @objc private func slideMenuOpened(_ note: Notification) {
@@ -250,8 +257,7 @@ extension SystemPhotoLibraryViewController {
     func stopSlideshow() {
         guard slideshow.active else { return }
         slideshow.stop()
-        if let slideTracking { view.removeTrackingArea(slideTracking) }
-        slideTracking = nil
+        updatePointerTracking()
         hideSlideControls?.cancel()
         slideControlsVisible = false
         NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)

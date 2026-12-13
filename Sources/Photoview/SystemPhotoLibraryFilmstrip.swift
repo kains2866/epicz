@@ -8,6 +8,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
     private let strip: FilmstripView
     private let source: SystemLibraryProviding
     private var assets: LibraryAssets?
+    private var picks = LibraryPicksState()
     private var viewportBeforeValidation: CGFloat?
     private static let identifier = NSUserInterfaceItemIdentifier("LibraryThumbnail")
 
@@ -35,14 +36,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             viewportBeforeValidation = nil
         }
         strip.collectionView.invalidatePendingDrag(keepingPlainClickAt: index)
-        let previous = pending
-        pending.removeAll()
-        for thumbnail in previous.values {
-            if let request = thumbnail.request { source.cancel(request) }
-        }
-        for case let item as FilmstripItem in strip.collectionView.visibleItems() {
-            item.setThumbnail(nil)
-        }
+        discardThumbnails()
         self.assets = assets
         strip.collectionView.selectionIndexPaths = []
         strip.collectionView.reloadData()
@@ -52,6 +46,41 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             return true
         }
         return false
+    }
+
+    @MainActor
+    func reloadThumbnails() {
+        let collection = strip.collectionView
+        let selection = collection.selectionIndexPaths
+        discardThumbnails()
+        collection.reloadData()
+        collection.selectionIndexPaths = selection
+    }
+
+    @MainActor
+    private func discardThumbnails() {
+        let previous = pending
+        pending.removeAll()
+        for thumbnail in previous.values {
+            if let request = thumbnail.request { source.cancel(request) }
+        }
+        for case let item as FilmstripItem in strip.collectionView.visibleItems() {
+            item.setThumbnail(nil)
+        }
+    }
+
+    @MainActor func updatePicks(_ state: LibraryPicksState) {
+        picks = state
+        guard let assets else { return }
+        for case let cell as FilmstripItem in strip.collectionView.visibleItems() {
+            guard (0..<assets.count).contains(cell.itemIndex) else { continue }
+            applyPicks(to: cell, id: assets.item(at: cell.itemIndex).id)
+        }
+    }
+
+    private func applyPicks(to cell: FilmstripItem, id: String) {
+        cell.setMarked(picks.isPicked(id))
+        cell.setTagColors(TagColorSet(picks.color(of: id).map { [$0] } ?? []))
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -82,6 +111,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         pending[key] = thumbnail
         let size = FilmstripView.thumbPixel
         let asset = assets.item(at: path.item)
+        applyPicks(to: cell, id: asset.id)
         cell.setDuration(asset.videoDuration)
         thumbnail.request = source.request(item: asset, size: CGSize(width: size, height: size),
                                            network: false, progress: { _ in }) { [weak self, weak cell] result in

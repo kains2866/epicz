@@ -123,6 +123,7 @@ enum SystemPhotoLibraryPicksSelfTest {
             ("store keeps picks, colors and ratings scoped to library and asset", storeScoping),
             ("local rating backs an asset when the runtime lacks native ratings", localFallback),
             ("a pre-existing local rating survives an upgrade and migrates on user write", upgradePreservation),
+            ("ordinary browsing shows local thumbnail badges and the current effective rating", browseFeedback),
             ("bulk commands cover the ordered selection", bulkSelection),
             ("a filmstrip context command targets only the clicked asset", contextTargeting),
             ("Photos picking menus explain unavailable writes and show stored ratings", pickingMenus),
@@ -219,6 +220,111 @@ enum SystemPhotoLibraryPicksSelfTest {
         try expect(viewer.picksStore.localRating(of: "a") == nil, "a migrated local rating is removed")
         try expect(viewer.effectiveRating(for: viewer.assets?.item(at: 1)) == 5,
                    "assets without local data use the native rating")
+    }
+
+    private static func browseFeedback() throws {
+        let (defaults, suite) = try isolatedDefaults()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let oldRatingSetting = ViewerViewController.showRatingBadge
+        defer { ViewerViewController.showRatingBadge = oldRatingSetting }
+        ViewerViewController.showRatingBadge = true
+        let writer = LibraryPicksStore(libraryIdentifier: "browse", defaults: defaults)
+        writer.setPicked(true, ids: ["0"])
+        writer.setColor(.blue, ids: ["0"])
+        writer.setLocalRating(4, ids: ["0"])
+        let ids = (0..<10_000).map(String.init)
+        let assets = Assets(ids, natives: ["0": 2, "1": 3], favorites: ["1"])
+        let (viewer, source, window) = try makeViewer(library: "browse", defaults: defaults, assets: assets)
+        defer { viewer.stop(); window.orderOut(nil) }
+        window.setContentSize(NSSize(width: 640, height: 420))
+        viewer.view.layoutSubtreeIfNeeded()
+        let collection = viewer.strip.collectionView
+        try wait("the filmstrip did not lay out two visible items") {
+            collection.item(at: IndexPath(item: 0, section: 0)) != nil && collection.item(at: IndexPath(item: 1, section: 0)) != nil
+        }
+        guard let picked = collection.item(at: IndexPath(item: 0, section: 0)),
+              let favorite = collection.item(at: IndexPath(item: 1, section: 0)) else { throw Failure("missing filmstrip items") }
+        func showsMark(_ item: NSCollectionViewItem) -> Bool {
+            item.view.subviews.contains { ($0 as? NSImageView)?.contentTintColor == ViewerViewController.markColor && !$0.isHidden }
+        }
+        func visibleColors(_ item: NSCollectionViewItem) -> [TagColor] {
+            item.view.subviews.compactMap { $0.isHidden ? nil : ($0 as? TagDotsView)?.colors }.flatMap { $0 }
+        }
+        func descendants(_ root: NSView) -> [NSView] { root.subviews.flatMap { [$0] + descendants($0) } }
+        func showsStars(_ count: Int) -> Bool {
+            descendants(viewer.view).contains { view in
+                !view.isHiddenOrHasHiddenAncestor && (view as? NSTextField)?.stringValue == String(repeating: "★", count: count)
+            }
+        }
+        try expect(showsMark(picked) && visibleColors(picked) == [.blue], "local pick and color appear on the existing thumbnail")
+        try expect(!showsMark(favorite) && visibleColors(favorite).isEmpty, "Photos favorite has no local pick or color badge")
+        try expect(showsStars(4), "the displayed asset shows its preserved local rating over native stars")
+        let reads = assets.reads
+        let requests = source.requests.count
+        writer.setPicked(false, ids: ["0"])
+        writer.setColor(nil, ids: ["0"])
+        try drainMainQueue()
+        try expect(!showsMark(picked) && visibleColors(picked).isEmpty, "a store change clears both visible badges")
+        try expect(assets.reads - reads < 64 && source.requests.count == requests,
+                   "refreshing badges keeps thumbnail requests and avoids reading the full album")
+        viewer.navigateForward(nil)
+        try expect(showsStars(3) && !showsStars(4), "paging shows the next asset's native rating")
+        source.changed?()
+        source.loads.last?.finish([], Assets(ids, natives: ["0": 2, "1": 5], favorites: ["1"]))
+        try expect(viewer.displayedAsset?.id == "1" && showsStars(5), "a refreshed native rating follows the same asset")
+        let oldToolbarMode = ViewerViewController.toolbarMode
+        ViewerViewController.toolbarMode = .edges
+        defer { ViewerViewController.toolbarMode = oldToolbarMode }
+        viewer.toggleInfoPanel(nil)
+        viewer.view.layoutSubtreeIfNeeded()
+        let chrome = descendants(viewer.view)
+        guard let rating = chrome.first(where: { $0 is ViewerRatingBadge }),
+              let panel = chrome.first(where: { $0.identifier?.rawValue == "photoLibrary.details" }),
+              let bar = chrome.first(where: { $0.identifier?.rawValue == "photoLibrary.browse" }) else {
+            throw Failure("missing Photos browse controls, details or rating badge")
+        }
+        func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: viewer.view) }
+        /// A hidden bar is neither drawn nor hit-tested, so only a visible one constrains the badge.
+        func expectRatingClearance(barShown: Bool, _ stage: String) throws {
+            viewer.view.layoutSubtreeIfNeeded()
+            let ratingFrame = frame(rating)
+            let barIsVisible = !bar.isHiddenOrHasHiddenAncestor && bar.alphaValue > 0.99
+            try expect(barIsVisible == barShown, "the photo actions are \(barShown ? "visible" : "hidden") (\(stage))")
+            try expect(!rating.isHiddenOrHasHiddenAncestor && !panel.isHiddenOrHasHiddenAncestor &&
+                       !ratingFrame.intersects(frame(panel)) &&
+                       (!barShown || !ratingFrame.intersects(frame(bar))),
+                       "the rating badge avoids the info panel and bottom controls in a 640-point window (\(stage): " +
+                       "rating \(ratingFrame), panel \(frame(panel)), bar \(frame(bar)))")
+        }
+        let restingY = frame(rating).minY
+        // Hover the bottom edge so the bar is really shown; a hidden bar has no layout meaning.
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
+        try wait("the bottom edge did not reveal the Photos photo actions") { !bar.isHiddenOrHasHiddenAncestor }
+        try expect(bar.alphaValue > 0.99, "the revealed photo actions finish their fade-in (\(bar.alphaValue))")
+        // Root coordinates are not flipped: a badge above the bar has minY >= bar.maxY.
+        // The badge rises with the bar's fade, so wait until it has cleared the bar's top edge.
+        try wait("the rating badge did not rise above the shown photo actions (rating \(frame(rating)), bar \(frame(bar)))") {
+            frame(rating).minY >= frame(bar).maxY
+        }
+        try expectRatingClearance(barShown: true, "bar shown")
+        // Leaving the bottom zone hides the bar again; the badge drops back to where it rests
+        // when no bar has ever been shown, and still avoids the floating panel.
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.midY))
+        try wait("the photo actions did not hide after leaving the bottom zone") { bar.isHiddenOrHasHiddenAncestor }
+        try wait("the rating badge did not drop back to its resting position (rating \(frame(rating)), expected y \(restingY))") {
+            abs(frame(rating).minY - restingY) <= 1
+        }
+        try expectRatingClearance(barShown: false, "bar hidden")
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
+        try wait("the bottom edge did not reveal the Photos photo actions again") { !bar.isHiddenOrHasHiddenAncestor }
+        viewer.toggleInfoPanel(nil)
+        ViewerViewController.showRatingBadge = false
+        SettingsWindowController.notify("rating")
+        try expect(!showsStars(5), "the bottom rating badge follows the shared setting")
+        ViewerViewController.showRatingBadge = true
+        SettingsWindowController.notify("rating")
+        viewer.navigateForward(nil)
+        try expect(!showsStars(5), "an unrated asset clears the preceding rating")
     }
 
     private static func bulkSelection() throws {

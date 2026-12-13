@@ -465,7 +465,11 @@ enum Shortcuts {
     /// 工具条按钮的提示文字：把翻译里写死的键换成当前设置的键
     static func tooltip(_ base: String, _ action: ShortcutAction) -> String {
         let stripped = base.replacingOccurrences(of: "\\s*[（(][^（()）]*[)）]\\s*$", with: "", options: .regularExpression)
-        guard let c = combo(for: action) else { return stripped }
-        return L10n.f("tip.format", "%1$@（%2$@）", stripped, c.display)
+        return tooltip(title: stripped, for: action)
+    }
+
+    static func tooltip(title: String, for action: ShortcutAction) -> String {
+        guard let c = combo(for: action) else { return title }
+        return L10n.f("tip.format", "%1$@（%2$@）", title, c.display)
     }
 }

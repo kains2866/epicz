@@ -2430,8 +2430,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, event.isARepeat, KeyCombo(event: event)?.isMenuCombo == true {
-            let action = Shortcuts.action(for: event)
+        guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
+        let action = Shortcuts.action(for: event)
+        if action == .rotateCW || action == .rotateCCW,
+           let viewer = NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController {
+            return viewer.performRotationShortcut(event) { super.performKeyEquivalent(with: event) }
+        }
+        if event.isARepeat {
             if action == .slideshow { return true }
             #if !FLIPIC_PRO
             if action == .beforeAfter { return true }

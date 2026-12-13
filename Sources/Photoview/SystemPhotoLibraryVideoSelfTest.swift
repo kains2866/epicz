@@ -92,6 +92,10 @@ enum SystemPhotoLibraryVideoSelfTest {
 
     static func run(in fixtures: URL) -> Int32 {
         var total = 0, failures: Int32 = 0
+        let defaults = UserDefaults.standard
+        let toolbarSettings = ["toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in toolbarSettings { defaults.set(value, forKey: key) } }
+        ViewerViewController.toolbarMode = .edges
         func check(_ condition: @autoclosure () -> Bool, _ reason: String) {
             total += 1
             if !condition() { failures += 1; NSLog("LIBRARYVIDEO FAIL %@", reason) }
@@ -127,6 +131,12 @@ enum SystemPhotoLibraryVideoSelfTest {
                 if let view = find(type, in: child, where: matches) { return view }
             }
             return nil
+        }
+        func hoverTransport(in viewer: SystemPhotoLibraryViewController) {
+            viewer.view.layoutSubtreeIfNeeded()
+            guard let bar = viewer.canvas.superview?.subviews.compactMap({ $0 as? VideoBar }).first else { return }
+            let frame = bar.convert(bar.bounds, to: viewer.view)
+            viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: frame.midY))
         }
         let file = fixtures.appendingPathComponent("independent-video.mp4").resolvingSymlinksInPath()
         guard RawPairSelfTest.contains(file, in: fixtures), FileManager.default.fileExists(atPath: file.path),
@@ -186,6 +196,24 @@ enum SystemPhotoLibraryVideoSelfTest {
                           clickable(button) else { return false }
                     return button.sendAction(button.action, to: button.target)
                 }
+                folder.setControlsVisible(true)
+                folder.cancelControlsHide()
+                check(wait { (folder.imageView.debugOverlayLayer as? AVPlayerLayer)?.isReadyForDisplay == true },
+                      "folder video presents its paused first frame")
+                guard let folderPosition = find(NSSlider.self, in: folder.video.bar, where: { $0.identifier?.rawValue == "video.position" }),
+                      let folderTime = find(NSTextField.self, in: folder.video.bar, where: { $0.stringValue.contains(" / ") }) else {
+                    check(false, "folder position slider or time label is missing"); return
+                }
+                let readyToSeek = wait { player.rate == 0 && folderTime.stringValue == "0:00 / 0:08" && folderPosition.isEnabled }
+                check(readyToSeek, "folder transport shows duration and enables seeking before playback (label: \(folderTime.stringValue), item duration: \(player.currentItem?.duration.seconds ?? .nan))")
+                try snapshot("folder-before-play", in: transportWindow)
+                folderPosition.doubleValue = 0.5
+                check(folderPosition.isEnabled && folderPosition.sendAction(folderPosition.action, to: folderPosition.target)
+                      && wait { abs(player.currentTime().seconds - 4) < 0.1 && folderTime.stringValue == "0:04 / 0:08" } && player.rate == 0,
+                      "folder transport seeks on the first paused frame without starting playback")
+                folderPosition.doubleValue = 0
+                _ = folderPosition.sendAction(folderPosition.action, to: folderPosition.target)
+                check(wait { player.currentTime().seconds == 0 }, "folder transport seeks back to the first frame before playback")
                 for hidden in [false, true] {
                     if folder.filmstrip.isHidden != hidden { folder.toggleFilmstrip(nil) }
                     folder.setControlsVisible(true)
@@ -224,14 +252,26 @@ enum SystemPhotoLibraryVideoSelfTest {
                 let still = LibraryImageItem(id: "next", pixelSize: clip.pixelSize, modificationDate: nil)
                 provider.loads.last?.finish([], Assets(items: [clip, still]))
                 provider.mainRequest?.finish(.image(poster, final: true))
-                guard let bar = find(VideoBar.self, in: library.view) else { check(false, "Photos poster has a persistent video transport"); return }
+                check(find(VideoBar.self, in: library.view) == nil, "the Photos poster starts with its transport hidden")
+                library.view.layoutSubtreeIfNeeded()
+                library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY))
+                let paging = find(ToolbarButton.self, in: library.view, where: { $0.action == #selector(library.navigateForward(_:)) })
+                check(paging?.isHiddenOrHasHiddenAncestor == false && paging?.isEnabled == true,
+                      "Photos video poster can page to the next asset")
+                ViewerViewController.toolbarMode = .never
+                SettingsWindowController.notify("toolbar")
+                hoverTransport(in: library)
+                guard let bar = find(VideoBar.self, in: library.view) else { check(false, "never mode reveals the Photos video transport at the bottom"); return }
+                check(library.tools.search.isHiddenOrHasHiddenAncestor, "never mode reveals the transport without the Photos corner buttons")
+                ViewerViewController.toolbarMode = .edges
+                SettingsWindowController.notify("toolbar")
                 guard let scrub = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.position" }),
                       let volume = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.volume" }) else { check(false, "transport has position and volume sliders"); return }
                 for hidden in [false, true] {
                     transportWindow.appearance = NSAppearance(named: hidden ? .aqua : .darkAqua)
                     transportWindow.setContentSize(hidden ? NSSize(width: 640, height: 420) : NSSize(width: 960, height: 640))
                     if library.strip.isHidden != hidden { library.toggleFilmstrip(nil) }
-                    library.view.layoutSubtreeIfNeeded()
+                    hoverTransport(in: library)
                     for thumb in provider.requests where thumb.size.width == FilmstripView.thumbPixel { thumb.finish(.image(poster, final: true)) }
                     let barFrame = frame(bar), stripFrame = frame(library.strip)
                     @MainActor func stable() -> Bool { !bar.isHidden && frame(bar) == barFrame && library.strip.isHidden == hidden && frame(library.strip) == stripFrame }
@@ -243,6 +283,12 @@ enum SystemPhotoLibraryVideoSelfTest {
                               "poster scrubbing sets the starting time without fetching video")
                     }
                     check(clickPlay(bar), "Photos Play is reachable from the poster or finished frame")
+                    if let paging {
+                        library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY))
+                        _ = paging.sendAction(paging.action, to: paging.target)
+                        check(paging.isHiddenOrHasHiddenAncestor && !paging.isEnabled && library.displayedAsset?.id == clip.id,
+                              "video preparation and playback disable browse paging controls")
+                    }
                     if find(AVPlayerView.self, in: library.view) == nil {
                         guard let request = provider.videoRequests.last, !request.network else { check(false, "poster Play requests local video"); return }
                         request.finish(.item(AVPlayerItem(url: file)))
@@ -250,12 +296,14 @@ enum SystemPhotoLibraryVideoSelfTest {
                     guard let playerView = find(AVPlayerView.self, in: library.view), let playing = playerView.player else {
                         check(false, "Photos player attaches"); return
                     }
+                    library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.midX, y: library.view.bounds.maxY - 6))
                     let title = frame(library.titleBar)
                     let blankTitle = NSPoint(x: title.midX, y: title.midY)
                     check(clickable(library.tools.info) && clickable(library.tools.search)
                           && frame(playerView).maxY == frame(library.view).maxY
                           && library.view.superview?.hitTest(blankTitle) === library.canvas,
                           "the player extends under the clickable tools and passes blank title drags to the canvas")
+                    hoverTransport(in: library)
                     let start = hidden ? 0.0 : 4.0
                     check(wait { playing.timeControlStatus == .playing && (start + 0.15 ..< start + 2).contains(playing.currentTime().seconds) } && stable(), "Photos AV clock advances from the selected position with unchanged geometry")
                     if !hidden { try snapshot("playing", in: transportWindow) }
@@ -271,7 +319,12 @@ enum SystemPhotoLibraryVideoSelfTest {
                         find(NSTextField.self, in: bar) { $0.stringValue == "0:08 / 0:08" } != nil
                     }, "the finished transport displays Play and the final timestamp")
                 }
+                check(transportWindow.makeFirstResponder(volume), "the Photos volume slider takes focus")
+                library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.midX, y: library.canvas.frame.midY))
+                check(wait { bar.isHidden && transportWindow.firstResponder === library.canvas },
+                      "leaving the transport hides it and restores Photos canvas focus")
                 library.toggleFilmstrip(nil)
+                hoverTransport(in: library)
                 check(clickPlay(bar), "the finished clip can replay from the transport")
                 library.view.layoutSubtreeIfNeeded()
                 check(clickThumbnail(library.strip, at: 1), "Photos thumbnail receives the click")
@@ -315,9 +368,22 @@ enum SystemPhotoLibraryVideoSelfTest {
         func button(_ key: String) -> NSButton? {
             find(NSButton.self, in: root) { $0.identifier?.rawValue == key }
         }
-        func click(_ title: String) -> Bool {
-            guard let action = find(NSButton.self, in: root, where: { $0.title == title && $0.isEnabled }) else { return false }
-            return action.sendAction(action.action, to: action.target)
+        func click(_ button: NSButton) -> Bool {
+            root.layoutSubtreeIfNeeded()
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            guard root.hitTest(root.superview?.convert(point, from: nil) ?? point) === button,
+                  let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
+                  let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.1,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0) else { return false }
+            // Older AppKit tracking loops consume mouse-up during mouse-down. Newer SDKs
+            // return to the window's event loop for mouse-up before dispatching the action.
+            NSApp.postEvent(up, atStart: true)
+            window.sendEvent(down)
+            if let release = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                window.sendEvent(release)
+            }
+            return true
         }
         func shows(_ text: String) -> Bool { find(NSTextField.self, in: root) { $0.stringValue == text } != nil }
         func player() -> AVPlayerView? { find(AVPlayerView.self, in: root) }
@@ -384,6 +450,8 @@ enum SystemPhotoLibraryVideoSelfTest {
         let focusBeforeVideo = details.focus.count
         wheel(canvas, forward: true)
         check(viewer.validateMenuItem(liveCommand), "the Live Photo retains the motion command")
+        root.layoutSubtreeIfNeeded()
+        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
         check(button("photoLibrary.browse.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
         viewer.playLivePhoto(liveCommand)
         let liveRequest = source.liveRequests.last
@@ -410,6 +478,7 @@ enum SystemPhotoLibraryVideoSelfTest {
         tallDetails.shootingParams = "1/125, f/8, ISO 200"
         tallDetails.caption = String(repeating: "Tall fixture caption. ", count: 80)
         details.info.last?.finish(tallDetails)
+        hoverTransport(in: viewer)
         root.layoutSubtreeIfNeeded()
         if let panel = find(InfoPanelView.self, in: root), let bar = find(VideoBar.self, in: root),
            let volume = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.volume" }) {
@@ -476,6 +545,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                 } else { check(false, "a different selected video has a valid playback command") }
                 viewer.select(2)
                 @MainActor func play() -> Bool { NSApp.sendAction(playAction, to: playCommand.target, from: playCommand) }
+                hoverTransport(in: viewer)
                 guard let transport = find(VideoBar.self, in: root), let primary = button("video.play") else { check(false, "poster transport is missing"); return }
                 root.layoutSubtreeIfNeeded()
                 let posterFrame = transport.convert(transport.bounds, to: root)
@@ -512,19 +582,8 @@ enum SystemPhotoLibraryVideoSelfTest {
                 root.layoutSubtreeIfNeeded()
                 check(window.firstResponder is NSText && !viewer.validateMenuItem(playCommand), "search owns typing before clicking the transport")
                 let initialVideoCount = source.videoRequests.count
-                let point = primary.convert(NSPoint(x: primary.bounds.midX, y: primary.bounds.midY), to: nil)
-                let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-                let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.1, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
-                if let down, let up, root.hitTest(root.superview?.convert(point, from: nil) ?? point) === primary {
-                    // Older AppKit tracking loops consume mouse-up during mouse-down. Newer SDKs
-                    // return to the window's event loop for mouse-up before dispatching the action.
-                    NSApp.postEvent(up, atStart: true)
-                    window.sendEvent(down)
-                    if let release = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
-                        window.sendEvent(release)
-                    }
-                }
-                check(source.videoRequests.count == initialVideoCount + 1 && !(window.firstResponder is NSText), "the first mouse click leaves search and starts local preparation")
+                check(click(primary) && source.videoRequests.count == initialVideoCount + 1 && !(window.firstResponder is NSText),
+                      "the first mouse click leaves search and starts local preparation")
                 viewer.showLibraryPhotoSearch(nil)
                 check(window.firstResponder is NSText, "search can regain focus during preparation")
                 checkStatus(cancel, L10n.t("photoLibrary.videoLoading", "正在准备视频…"))
@@ -551,11 +610,14 @@ enum SystemPhotoLibraryVideoSelfTest {
                       "user-initiated download reports progress for the selected video")
                 checkStatus(cancel, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 42))
                 try snapshot("download", in: window)
+                viewer.exitBrowsePointer()
+                // Let the bottom zone expire, including its fade, while the request is still pending.
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5))
                 cloud.progress(0.999)
                 cloud.progress(0.5)
                 cloud.progress(1)
                 check(shows(L10n.f("photoLibrary.downloading", "正在下载… %d%%", 99)),
-                      "video progress stays below completion until a result and never moves backward")
+                      "download progress stays visible after pointer exit, stays below completion and never moves backward")
                 cloud.finish(.failure)
                 let connectionHint = L10n.t("clip.err.network", "下载没有完成，请检查网络后重试")
                 checkStatus(L10n.t("photoLibrary.retry", "重试"), connectionHint)
@@ -566,7 +628,8 @@ enum SystemPhotoLibraryVideoSelfTest {
                     check(cell.wraps && needed.height <= transport.bounds.height && needed.width <= label.bounds.width,
                           "the connection hint has room to wrap inside the fixed video transport")
                 } else { check(false, "the connection hint is visible") }
-                check(click(L10n.t("photoLibrary.retry", "重试")), "a failed cloud download can retry")
+                check(primary.title == L10n.t("photoLibrary.retry", "重试") && click(primary),
+                      "a failed cloud download can retry by mouse after pointer exit")
                 guard let retry = source.videoRequests.last else { return }
                 check(retry.network && retry.token != cloud.token, "Retry keeps the explicit cloud intent")
                 cloud.progress(0.99)
@@ -577,22 +640,63 @@ enum SystemPhotoLibraryVideoSelfTest {
                       primary.accessibilityLabel() == L10n.t("video.playTip", "播放 / 暂停（回车）") &&
                       transport.convert(transport.bounds, to: root) == posterFrame,
                       "focused Return cancels preparation and restores Play in place")
+                check(transport.isHidden && window.firstResponder === canvas,
+                      "cancel returns the poster transport to edge visibility and restores canvas focus")
                 retry.finish(.item(AVPlayerItem(url: file)))
                 check(player() == nil, "an item delivered after cancellation cannot play")
 
+                viewer.moveBrowsePointer(to: canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: root))
+                check(transport.isHidden, "the ordinary poster transport stays hidden at the center of the canvas")
                 let count = source.videoRequests.count
                 press(36, "\r")
                 press(36, "\r", repeated: true)
-                check(source.videoRequests.count == count + 1, "Return starts preparation once when held")
+                check(source.videoRequests.count == count + 1 && source.videoRequests.last?.network == false,
+                      "canvas Return starts local preparation once when held")
+                checkStatus(cancel, L10n.t("photoLibrary.videoLoading", "正在准备视频…"))
+                source.videoRequests.last?.finish(.cloud)
+                checkStatus(download, L10n.t("photoLibrary.videoCloud", "此视频储存在 iCloud 中。"))
+                check(window.firstResponder === canvas && source.videoRequests.count == count + 1,
+                      "cloud status appears without moving focus or requesting network access")
+                check(!transport.isHidden && window.makeFirstResponder(primary), "the visible Download action accepts keyboard focus")
+                press(36, "\r")
+                check(source.videoRequests.count == count + 2 && source.videoRequests.last?.network == true,
+                      "focused Return explicitly starts the cloud download")
                 let item = AVPlayerItem(url: file)
                 viewer.showLibraryPhotoSearch(nil)
-                check(window.firstResponder is NSText, "editing search does not invalidate an active local request")
+                check(window.firstResponder is NSText, "editing search does not invalidate an active video download")
                 source.videoRequests.last?.finish(.item(item))
+                check(transport.isHidden, "playing video returns to pointer-driven transport visibility")
                 viewer.searchController.close()
                 viewer.focusCanvas()
                 check(player()?.player?.currentItem === item && player()?.frame == canvas.frame,
                       "the exact provider item is attached to a native player within the canvas")
+                hoverTransport(in: viewer)
+                check(!transport.isHidden && primary.title.isEmpty, "the bottom zone reveals ordinary playback controls after download")
                 check(wait { (player()?.player?.currentTime().seconds ?? 0) > 0.1 }, "the dedicated independent video advances during playback")
+                let savedDocking = UserDefaults.standard.object(forKey: "infoPanelDocked")
+                let originalSize = root.bounds.size
+                ViewerViewController.infoPanelDocked = true
+                let activePlayer = player()?.player
+                window.setContentSize(NSSize(width: 680, height: originalSize.height))
+                viewer.toggleInfoPanel(nil)
+                root.layoutSubtreeIfNeeded()
+                if let panel = find(InfoPanelView.self, in: root),
+                   let volume = find(NSSlider.self, in: transport, where: { $0.identifier?.rawValue == "video.volume" }) {
+                    // Floating search may still be finishing its close animation.
+                    check(wait { panel.docked }, "Info docks once floating search has closed")
+                    hoverTransport(in: viewer)
+                    root.layoutSubtreeIfNeeded()
+                    let point = volume.convert(NSPoint(x: volume.bounds.midX, y: volume.bounds.midY), to: root.superview)
+                    check(abs(root.bounds.width - 680) < 1 && !panel.frame.intersects(transport.frame)
+                          && root.hitTest(point)?.isDescendant(of: volume) == true,
+                          "docked Info clears the wider video transport and its volume slider (window \(root.bounds.width), panel \(panel.frame), transport \(transport.frame))")
+                    check(activePlayer != nil && player()?.player === activePlayer && player()?.frame == canvas.frame,
+                          "opening docked Info resizes the same playing view with the canvas")
+                } else { check(false, "missing docked Info or active video transport") }
+                viewer.toggleInfoPanel(nil)
+                window.setContentSize(originalSize)
+                UserDefaults.standard.set(savedDocking, forKey: "infoPanelDocked")
+                root.layoutSubtreeIfNeeded()
                 if let player = player(), window.makeFirstResponder(player), let event = keyEvent(KeyCombo(keyCode: 17, chars: "t")),
                    let strip = find(FilmstripView.self, in: root) {
                     NSApp.sendEvent(event)

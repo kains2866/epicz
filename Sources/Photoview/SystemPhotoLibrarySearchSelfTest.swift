@@ -25,6 +25,7 @@ enum SystemPhotoLibrarySearchSelfTest {
             await testFilter(check)
             await testCleanup(check)
             await testController(check)
+            await testDockedSearchViewport(check)
             await testPickFilteredSearch(check)
             await testReviewCommand(check)
             await testSearchBatches(check)
@@ -46,6 +47,10 @@ enum SystemPhotoLibrarySearchSelfTest {
     }
 
     private static func testToolbarLayout(_ check: (Bool, String) -> Void) {
+        let defaults = UserDefaults.standard
+        let savedToolbar = ["toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedToolbar { defaults.set(value, forKey: key) } }
+        ViewerViewController.toolbarMode = .edges
         let suite = UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { return }
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -66,7 +71,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         source.loads.last?.finish([], SearchFakeAssets(count: 8))
         source.requests.last { $0.size == PHImageManagerMaximumSize }?.finish(.image(dummyPixel!, final: true))
         viewer.zoomIn(nil)
-        root.layoutSubtreeIfNeeded()
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         let nativeControls = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
         let titleControls = [viewer.albums, viewer.tools.sort, viewer.tools.pickFilter, viewer.tools.search,
                              viewer.tools.info, viewer.tools.pin, viewer.tools.share]
@@ -336,10 +341,18 @@ enum SystemPhotoLibrarySearchSelfTest {
               && !rect(viewer.filenameHUD).intersects(rect(bar)), "restoring the filename keeps the search clear")
         window.setContentSize(NSSize(width: 1500, height: 600))
         root.layoutSubtreeIfNeeded()
+        viewer.showLibraryPhotoSearch(nil)
+        let mountedEditor = field.currentEditor()
         viewer.toggleToolbar(nil)
-        check(!bar.isHiddenOrHasHiddenAncestor && rect(viewer.canvas).maxY == rect(root).maxY,
-              "search floats over the image when the toolbar is hidden")
+        check(ViewerViewController.toolbarMode == .never && !bar.isHiddenOrHasHiddenAncestor &&
+              mountedEditor != nil && field.currentEditor() === mountedEditor && window.firstResponder === mountedEditor &&
+              !viewer.filenameHUD.isHiddenOrHasHiddenAncestor && !viewer.albums.isHiddenOrHasHiddenAncestor &&
+              trailingControls.allSatisfy(\.isHiddenOrHasHiddenAncestor) && metadata.allSatisfy { !rect(bar).intersects(rect($0)) },
+              "turning off the shared toolbar preserves the mounted search field, focus and title metadata")
         viewer.toggleToolbar(nil)
+        check(ViewerViewController.toolbarMode == .edges && field.currentEditor() === mountedEditor &&
+              window.firstResponder === mountedEditor && trailingControls.allSatisfy { !$0.isHiddenOrHasHiddenAncestor },
+              "restoring the shared toolbar keeps focus and restores the browsing controls")
         let originalViewport = viewer.canvas.viewState
         if viewer.beginPeek() {
             check(rect(viewer.canvas) == rect(root), "peek fills the entire window")
@@ -437,7 +450,6 @@ enum SystemPhotoLibrarySearchSelfTest {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.008))
         }
         check(viewer.overlaysBelowToolbar.constant == 0, "Photos overlays recover their resting position after collapse")
-        window.orderOut(nil)
         viewer.toggleToolbar(nil)
         viewer.showLibraryPhotoSearch(nil)
         root.layoutSubtreeIfNeeded()
@@ -448,6 +460,7 @@ enum SystemPhotoLibrarySearchSelfTest {
               "minimum-width search clears the window buttons when the browsing toolbar is hidden")
         viewer.searchController.close()
         viewer.toggleToolbar(nil)
+        SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         check(trailingControls.allSatisfy { !$0.isHiddenOrHasHiddenAncestor },
               "showing the toolbar again restores the five browsing controls")
         if let screenshotDirectory, let frameView = window.contentView?.superview {
@@ -521,7 +534,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(strip.collectionView.numberOfItems(inSection: 0) == 8, "search fixture loads the scope")
         check(source.requests.allSatisfy { $0.size.width != 1024 && !$0.network },
               "opening the library triggers no search-sized or network scans")
-        viewer.goLast(nil)
+        viewer.select(1)
+        viewer.select(7, modifiers: .command)
         finishRenditions()
         root.layoutSubtreeIfNeeded()
         check(!viewer.canvas.bounds.isEmpty, "the original photo has a laid-out viewport before setting zoom")
@@ -530,6 +544,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         let canvasFrameBefore = viewer.canvas.frame
         let displayedBefore = viewer.displayedAsset?.id
         let selectedBefore = viewer.orderedSelectionIDs
+        check(displayedBefore == "7" && selectedBefore == ["1", "7"], "the original album starts with a multiselection")
 
         let searchAction = #selector(SystemPhotoLibraryViewController.showLibraryPhotoSearch(_:))
         let searchMenu = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items)
@@ -544,6 +559,23 @@ enum SystemPhotoLibrarySearchSelfTest {
         } else { check(false, "library search has a dedicated menu command") }
         check(viewer.searchIsMounted, "the viewer mounts the library search bar")
         root.layoutSubtreeIfNeeded()
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { source.requests.contains { $0.size.width == 1024 } }
+        let pendingReads = source.requests.filter { $0.size.width == 1024 }
+        window.makeFirstResponder(viewer.canvas)
+        canvasEscape(viewer)
+        check(viewer.searchIsMounted && viewer.searchController.status == .stopped(matches: 0)
+              && viewer.debugVisibleIDs.count == 8 && viewer.orderedSelectionIDs == selectedBefore,
+              "Escape stops an in-flight search before its first match without replacing the album")
+        await eventually { pendingReads.allSatisfy { source.cancelled.contains($0.token) } }
+        check(!pendingReads.isEmpty && pendingReads.allSatisfy { source.cancelled.contains($0.token) },
+              "Escape cancels pending local analysis requests")
+        finishRenditions()
+        check(viewer.searchController.status == .stopped(matches: 0), "a stopped search ignores late renditions")
+        canvasEscape(viewer)
+        check(viewer.searchIsMounted && viewer.searchController.status == .idle,
+              "the next canvas Escape clears stopped search and leaves the bar mounted")
+
         // Two assets share one filename; both must surface as distinct IDs.
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         let deadline = Date().addingTimeInterval(40)
@@ -641,12 +673,29 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         viewer.select(1)
         viewer.showLibraryPhotoSearch(nil)
-        if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),
+        if let bar = searchBar, let field = find(NSSearchField.self, in: bar),
            let editor = field.currentEditor() as? NSTextView {
-            let handled = bar.control(field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
-            check(handled && window.firstResponder === viewer.canvas && viewer.debugVisibleIDs == ["3", "5"],
-                  "Escape moves focus to the canvas without changing the search results")
+            let escape = #selector(NSResponder.cancelOperation(_:))
+            editor.setMarkedText("未", selectedRange: NSRange(location: 1, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            check(editor.hasMarkedText() && bar.control(field, textView: editor, doCommandBy: escape)
+                  && window.firstResponder === editor && viewer.debugVisibleIDs == ["3", "5"],
+                  "Escape belongs to the input method while the search field has marked text")
+            editor.unmarkText()
+            let handled = bar.control(field, textView: editor, doCommandBy: escape)
+            check(handled && window.firstResponder === editor && editor.string.isEmpty
+                  && viewer.searchIsMounted && viewer.searchController.status == .idle
+                  && viewer.displayedAsset?.id == displayedBefore && viewer.orderedSelectionIDs == selectedBefore,
+                  "Escape clears finished results and restores the original photo and selection with the field focused")
+            check(bar.control(field, textView: editor, doCommandBy: escape)
+                  && window.firstResponder === viewer.canvas && !viewer.searchIsMounted,
+                  "Escape closes idle search and returns focus to the canvas")
         } else { check(false, "could not focus the search field") }
+
+        viewer.showLibraryPhotoSearch(nil)
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually { viewer.searchController.status == .finished(matches: 2) }
+        viewer.select(1)
 
         func actionButton(_ id: String, in view: NSView) -> NSButton? {
             if view.identifier?.rawValue == id { return view as? NSButton }
@@ -665,8 +714,10 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         window.appearance = originalAppearance
         exit?.performClick(nil)
-        check(exit != nil && !viewer.searchIsMounted && viewer.debugVisibleIDs.count == 8 && viewer.displayedAsset?.id == "5",
-              "Exit Search restores the album around the currently viewed photo")
+        check(exit != nil && !viewer.searchIsMounted && window.firstResponder === viewer.canvas
+              && viewer.debugVisibleIDs.count == 8 && viewer.displayedAsset?.id == displayedBefore
+              && viewer.orderedSelectionIDs == selectedBefore,
+              "Exit Search restores the original photo and selection and returns focus to the canvas")
         viewer.showLibraryPhotoSearch(nil)
         check(find(NSSearchField.self, in: root)?.stringValue.isEmpty == true, "a new search starts with an empty field")
         if let bar = find(EpiczPhotoSearchBar.self, in: root), let field = find(NSSearchField.self, in: bar),
@@ -687,6 +738,13 @@ enum SystemPhotoLibrarySearchSelfTest {
                   "deleting the last character clears the search filter")
         } else { check(false, "could not exercise a query submitted while validating the scope") }
 
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        canvasEscape(viewer)
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 8))
+        check(viewer.searchIsMounted && viewer.searchController.status == .idle && viewer.debugVisibleIDs.count == 8,
+              "Escape clears a deferred submission before scope validation finishes")
+        viewer.showLibraryPhotoSearch(nil)
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
         await eventually { viewer.searchController.status == .finished(matches: 2) }
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
@@ -701,33 +759,47 @@ enum SystemPhotoLibrarySearchSelfTest {
         await eventually { viewer.debugVisibleIDs == ["3", "5"] }
         let reanalysis = source.requests.dropFirst(analysisStart).filter { $0.size.width == 1024 }
         check(reanalysis.map(\.asset) == ["0"], "a refreshed batch analyzes only the changed version")
-        let stop = actionButton("photoSearch.stop", in: root)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         viewer.searchController.submit(query: "different query", mode: .content)
-        stop?.performClick(nil)
-        check(stop != nil && viewer.searchController.status == .stopped(matches: 2) && viewer.debugVisibleIDs == ["3", "5"],
-              "Stop Search during revalidation leaves the matches already found")
+        canvasEscape(viewer)
+        check(viewer.searchController.status == .stopped(matches: 2) && viewer.debugVisibleIDs == ["3", "5"],
+              "Escape during an in-flight scope refresh stops search and keeps the matches already found")
         check(find(NSSearchField.self, in: root)?.stringValue == "IMG_0003"
               && find(NSSegmentedControl.self, in: root)?.selectedSegment == 2,
-              "Stop restores the query and mode that produced the partial results")
+              "stopping restores the query and mode that produced the partial results")
         finishRenditions()
         source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 5, editedID: "0"))
         check(viewer.searchController.status == .stopped(matches: 1) && viewer.debugVisibleIDs == ["3"],
               "refreshing a stopped search removes inaccessible matches without starting another scan")
 
         viewer.searchController.reset()
-        viewer.goFirst(nil)
+        viewer.select(1)
+        viewer.select(4, modifiers: .command)
         viewer.searchController.submit(query: "IMG_0003", mode: .text)
-        await eventually { viewer.searchController.status == .finished(matches: 1) }
+        await eventually {
+            finishRenditions()
+            return viewer.searchController.status == .finished(matches: 1)
+        }
+        check(viewer.debugVisibleIDs == ["3"], "the refresh fixture starts from the search result")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         actionButton("photoSearch.exit", in: root)?.performClick(nil)
-        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 3, editedID: "0"))
-        check(!viewer.searchIsMounted && viewer.debugVisibleIDs == ["0", "1", "2"] && viewer.displayedAsset?.id == "0",
-              "exiting during refresh restores the original photo when the current result disappeared")
+        source.loads.last?.finish([LibraryAlbum(id: "a", title: "Trip")], SearchFakeAssets(count: 4, editedID: "0"))
+        check(!viewer.searchIsMounted && viewer.debugVisibleIDs == ["0", "1", "2", "3"]
+              && viewer.displayedAsset?.id == "1" && viewer.orderedSelectionIDs == ["1"],
+              "exiting during refresh restores the surviving original selection instead of the still-accessible result")
         viewer.showLibraryPhotoSearch(nil)
-        source.permission = .denied
+        viewer.searchController.submit(query: "IMG_0003", mode: .text)
+        await eventually {
+            finishRenditions()
+            return viewer.searchController.status == .finished(matches: 1)
+        }
+        check(viewer.debugVisibleIDs == ["3"], "permission loss fixture starts with a projected result")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        check(!viewer.searchIsMounted && viewer.debugVisibleIDs.isEmpty, "revoked access clears the active search")
+        actionButton("photoSearch.exit", in: root)?.performClick(nil)
+        source.permission = .denied
+        source.loads.last?.finish([], SearchFakeAssets(count: 4))
+        check(!viewer.searchIsMounted && viewer.debugVisibleIDs.isEmpty && viewer.orderedSelectionIDs.isEmpty,
+              "permission loss before a deferred restore clears the scope and selection")
     }
 
     private static func testPickFilteredSearch(_ check: (Bool, String) -> Void) async {
@@ -791,6 +863,100 @@ enum SystemPhotoLibrarySearchSelfTest {
             if condition() { return }
             await Task.yield()
             try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private static func testDockedSearchViewport(_ check: (Bool, String) -> Void) async {
+        let defaults = UserDefaults.standard
+        let savedSettings = ["infoPanelDocked", "toolbarMode", "toolbarHidden"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedSettings { defaults.set(value, forKey: key) } }
+        ViewerViewController.infoPanelDocked = true
+        ViewerViewController.toolbarMode = .edges
+        let suite = UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { return }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let source = SearchFakeLibrary()
+        source.analysisResult = .cloud
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
+        let size = NSSize(width: 660, height: 600)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        let canvas = viewer.canvas
+        let pixelSize = CGSize(width: 1600, height: 900)
+        let pixels = CGContext(data: nil, width: Int(pixelSize.width), height: Int(pixelSize.height), bitsPerComponent: 8,
+                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        func originalRequest() -> SearchFakeLibrary.Request? {
+            source.requests.last { $0.asset == "0" && $0.size == PHImageManagerMaximumSize }
+        }
+        func findInfo(in view: NSView) -> InfoPanelView? {
+            (view as? InfoPanelView) ?? view.subviews.lazy.compactMap { findInfo(in: $0) }.first
+        }
+        await eventually { !source.loads.isEmpty }
+        source.loads.last?.finish([], FakeAssets(count: 4, size: pixelSize))
+        guard let firstRequest = originalRequest(), let pixels else { check(false, "missing viewport fixture"); return }
+        firstRequest.finish(.image(pixels, final: true))
+        viewer.toggleInfoPanel(nil)
+        guard let panel = findInfo(in: root) else { check(false, "missing viewport Info panel"); return }
+
+        let cases = [
+            (name: "without a close animation", visible: false, deliverAfterDocking: true, resize: false),
+            (name: "after the close animation and a resize", visible: true, deliverAfterDocking: true, resize: true),
+            (name: "before the close animation finishes", visible: true, deliverAfterDocking: false, resize: false),
+        ]
+        for scenario in cases {
+            if scenario.visible { window.orderBack(nil) } else { window.orderOut(nil) }
+            window.setContentSize(size)
+            root.layoutSubtreeIfNeeded()
+            check(panel.docked && !panel.isHidden && canvas.bounds.width < size.width, "Info starts docked \(scenario.name)")
+            canvas.fit()
+            canvas.actualSize()
+            canvas.debugPan(dx: 125, dy: -90)
+            let scale = canvas.displayedScale
+            let center = canvas.viewState.center
+            check(!canvas.isFit && abs(center.x - 0.5) > 0.05 && abs(center.y - 0.5) > 0.05,
+                  "the viewport fixture starts at an off-center zoom \(scenario.name)")
+            func checkViewport(_ step: String) {
+                let current = canvas.viewState.center
+                check(canvas.currentImage === pixels && !canvas.isFit && abs(canvas.displayedScale - scale) < 1e-9
+                      && abs(current.x - center.x) < 1e-9 && abs(current.y - center.y) < 1e-9,
+                      "\(step) preserves pixel scale and center \(scenario.name) (\(scale) → \(canvas.displayedScale), \(center) → \(current))")
+            }
+
+            viewer.showLibraryPhotoSearch(nil)
+            root.layoutSubtreeIfNeeded()
+            check(!panel.docked && viewer.tools.corner.isFloatingSearchVisible && canvas.bounds.width == size.width,
+                  "floating search undocks Info \(scenario.name)")
+            viewer.searchController.submit(query: "IMG_0003", mode: .text)
+            await eventually { viewer.displayedAsset?.id == "3" }
+            check(viewer.displayedAsset?.id == "3" && canvas.currentImage == nil, "search replaces the original photo \(scenario.name)")
+            if scenario.resize {
+                window.setContentSize(NSSize(width: 720, height: 650))
+                root.layoutSubtreeIfNeeded()
+                check(!panel.docked && canvas.bounds.width == 720, "resizing leaves the open search and Info floating")
+            }
+            let previous = originalRequest()?.token
+            viewer.searchController.close()
+            if scenario.deliverAfterDocking {
+                await eventually { root.layoutSubtreeIfNeeded(); return panel.docked }
+                check(panel.docked, "Info re-docks before the first restored frame \(scenario.name)")
+            } else {
+                let animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                check(panel.docked != animates, "Info waits for floating search to finish closing when motion is enabled")
+            }
+            guard let restored = originalRequest(), restored.token != previous, viewer.displayedAsset?.id == "0" else {
+                check(false, "search exit requests the original photo \(scenario.name)"); return
+            }
+            restored.finish(.image(pixels, final: false))
+            checkViewport("the first restored frame")
+            await eventually { root.layoutSubtreeIfNeeded(); return panel.docked }
+            check(panel.docked, "Info is docked when search has closed \(scenario.name)")
+            restored.finish(.image(pixels, final: true))
+            checkViewport("the final restored frame")
         }
     }
 

@@ -5,6 +5,13 @@ import Photos
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
 @MainActor
 enum SystemPhotoLibrarySelfTest {
+    static func hoverBar(_ zone: ViewerControlVisibility.Zone, in viewer: SystemPhotoLibraryViewController) {
+        viewer.view.layoutSubtreeIfNeeded()
+        let frame = viewer.canvas.frame
+        let y = zone == .top ? frame.maxY - 4 : frame.minY + 8
+        viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: y))
+    }
+
     private static func checkTitleChrome(_ photos: SystemPhotoLibraryViewController, window: NSWindow,
                                          check: (Bool, String) -> Void) {
         let folder = ViewerViewController()
@@ -88,6 +95,461 @@ enum SystemPhotoLibrarySelfTest {
         } else { check(false, "Photos mounts the folder's filename HUD") }
     }
 
+    private static func checkPagingControls(in fixtures: URL, record: (Bool, String) -> Void) {
+        var checks = 0, failures = 0
+        func check(_ result: Bool, _ description: String) {
+            checks += 1
+            if !result { failures += 1 }
+            record(result, description)
+        }
+        defer { NSLog("LIBRARYPAGING summary %d checks, %d failures", checks, failures) }
+        let directory = fixtures.appendingPathComponent("paging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = (0..<3).map { directory.appendingPathComponent("\($0).png") }
+        var images: [CGImage] = []
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            for (index, file) in files.enumerated() {
+                guard let context = CGContext(data: nil, width: 24, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                else { check(false, "cannot create paging fixture bitmap"); return }
+                context.setFillColor(red: CGFloat(index) / 2, green: 0.5, blue: 0.2, alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: 24, height: 16))
+                guard let image = context.makeImage(),
+                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                else { check(false, "cannot encode paging fixture bitmap"); return }
+                try png.write(to: file)
+                images.append(image)
+            }
+        } catch { check(false, "cannot write paging fixtures: \(error)"); return }
+
+        let defaults = UserDefaults.standard
+        let keys = ["toolbarMode", "toolbarHidden", "wrapAround"]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        let browseShortcuts: [(String, ShortcutAction)] = [
+            ("zoomIn", .zoomIn), ("zoomOut", .zoomOut), ("actualSize", .actualSize),
+            ("slideshow", .slideshow), ("strip", .filmstrip), ("export", .exportAs),
+        ]
+        let savedShortcuts = ([ShortcutAction.prev, .next] + browseShortcuts.map(\.1)).map { ($0, Shortcuts.combo(for: $0)) }
+        defer {
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+            for (action, shortcut) in savedShortcuts { Shortcuts.set(shortcut, for: action) }
+        }
+        ViewerViewController.toolbarMode = .edges
+        ViewerViewController.wrapAround = false
+        let folder = ViewerViewController()
+        final class PagingLibrary: FakeLibrary {
+            override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+                completion("\(item.id).png")
+            }
+        }
+        let source = PagingLibrary()
+        let photos = SystemPhotoLibraryViewController(source: source)
+        func place(_ viewer: NSViewController) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                                  styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.titlebarAppearsTransparent = true
+            window.contentViewController = viewer
+            window.setContentSize(NSSize(width: 640, height: 420))
+            viewer.view.updateTrackingAreas()
+            return window
+        }
+        let folderWindow = place(folder), photosWindow = place(photos)
+        defer { photos.stop(); photosWindow.orderOut(nil); folderWindow.orderOut(nil) }
+        folder.open(url: files[0])
+        func arrows(in root: NSView) -> [NSButton] {
+            if let button = root as? NSButton, let action = button.action,
+               [#selector(folder.navigateBackward(_:)), #selector(folder.navigateForward(_:))].contains(action) {
+                return [button]
+            }
+            return root.subviews.flatMap(arrows)
+        }
+        let folderArrows = arrows(in: folder.view), photosArrows = arrows(in: photos.view)
+        guard folderArrows.count == 2, photosArrows.count == 2 else {
+            check(false, "both viewers mount two paging buttons (folder \(folderArrows.count), Photos \(photosArrows.count))")
+            return
+        }
+        func unavailable(_ buttons: [NSButton]) -> Bool {
+            buttons.allSatisfy { $0.isHiddenOrHasHiddenAncestor && !$0.isEnabled }
+        }
+        check(unavailable(photosArrows), "paging buttons are hidden and disabled before a Photos snapshot arrives")
+        source.loads.last?.finish([], FakeAssets(count: 3, size: CGSize(width: 24, height: 16)))
+        func finishPhoto() {
+            guard let request = source.mainRequest, let index = Int(request.asset) else { return }
+            request.finish(.image(images[index], final: true))
+        }
+        finishPhoto()
+        for (size, theme) in [(NSSize(width: 640, height: 420), NSAppearance.Name.aqua),
+                              (NSSize(width: 1280, height: 860), NSAppearance.Name.darkAqua)] {
+            for window in [folderWindow, photosWindow] {
+                window.appearance = NSAppearance(named: theme)
+                window.setContentSize(size)
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+            for (index, pair) in zip(folderArrows, photosArrows).enumerated() {
+                let (folderButton, photosButton) = pair
+                let frame = folderButton.convert(folderButton.bounds, to: folder.view)
+                check(frame == photosButton.convert(photosButton.bounds, to: photos.view) &&
+                      frame.size == NSSize(width: 44, height: 56) && frame.midY == folder.view.bounds.midY &&
+                      (index == 0 ? frame.minX == 12 : folder.view.bounds.maxX - frame.maxX == 12),
+                      "both paging buttons match the folder edge, centerline and 44 × 56 hit area at \(size)")
+                check(folderButton.layer?.cornerRadius == 11 && photosButton.layer?.cornerRadius == 11 &&
+                      folderButton.image?.tiffRepresentation == photosButton.image?.tiffRepresentation,
+                      "each paging button uses the same glyph and rounded hit area")
+            }
+        }
+        for (index, action) in [ShortcutAction.prev, .next].enumerated() {
+            let base = index == 0 ? L10n.t("tip.prev", "上一张（←）") : L10n.t("tip.next", "下一张（→）")
+            Shortcuts.set(KeyCombo(keyCode: index == 0 ? 43 : 47, mods: [.option], chars: index == 0 ? "," : "."), for: action)
+            for button in [folderArrows[index], photosArrows[index]] {
+                check(button.toolTip == Shortcuts.tooltip(base, action), "paging tooltip follows a changed shortcut in both viewers")
+                check(button.accessibilityLabel() == action.title, "paging accessibility name is the localized command")
+            }
+            Shortcuts.set(nil, for: action)
+            check([folderArrows[index], photosArrows[index]].allSatisfy { $0.toolTip == Shortcuts.tooltip(base, action) },
+                  "clearing a paging shortcut removes its key hint in both viewers")
+        }
+
+        func descendants(_ root: NSView) -> [NSView] { root.subviews.flatMap { [$0] + descendants($0) } }
+        func hasVisibleText(_ text: String) -> Bool {
+            descendants(photos.view).contains {
+                ($0 as? NSTextField)?.stringValue == text && !$0.isHiddenOrHasHiddenAncestor
+            }
+        }
+        let browseButtons = descendants(photos.view).compactMap { $0 as? NSButton }
+        for (id, action) in browseShortcuts {
+            guard let button = browseButtons.first(where: { $0.identifier?.rawValue == "photoLibrary.browse.\(id)" }),
+                  let title = button.accessibilityLabel() else { check(false, "missing Photos browse button \(id)"); continue }
+            let binding = KeyCombo(keyCode: 40, mods: [.option], chars: "k")
+            Shortcuts.set(binding, for: action)
+            check(button.toolTip == L10n.f("tip.format", "%1$@（%2$@）", title, binding.display),
+                  "Photos \(id) displays its new binding and keeps the complete title")
+            Shortcuts.set(nil, for: action)
+            check(button.toolTip == title && button.accessibilityLabel() == title,
+                  "clearing Photos \(id) removes the key hint and preserves its accessibility name")
+        }
+
+        func move(_ viewer: NSViewController, to point: CGPoint) {
+            let root = viewer.view
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: root.convert(point, to: nil), modifierFlags: [],
+                                                 timestamp: 0, windowNumber: root.window?.windowNumber ?? 0,
+                                                 context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
+            guard let responder = root.trackingAreas.first(where: { $0.options.contains(.mouseMoved) })?.owner as? NSResponder
+            else { check(false, "viewer has no mouse-movement tracking owner"); return }
+            responder.mouseMoved(with: event)
+        }
+        func moveBoth(x: CGFloat, y: CGFloat? = nil) {
+            for viewer in [folder, photos] as [NSViewController] {
+                move(viewer, to: CGPoint(x: x, y: y ?? viewer.view.bounds.midY))
+            }
+        }
+        func visible(_ buttons: [NSButton]) -> [Bool] {
+            buttons.map { !$0.isHiddenOrHasHiddenAncestor && ($0.superview?.alphaValue ?? 0) > 0.99 }
+        }
+        func checkVisible(_ expected: [Bool], _ description: String) {
+            let folderState = visible(folderArrows), photosState = visible(photosArrows)
+            check(folderState == expected && photosState == expected, "\(description) (folder \(folderState), Photos \(photosState))")
+        }
+        func hitTest(_ button: NSButton, in viewer: NSViewController) -> Bool {
+            let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view.superview)
+            return viewer.view.hitTest(point) === button
+        }
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        let width = photos.view.bounds.width
+        let browseBar = photos.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }.first
+        func checkBars(_ expected: [Bool], _ description: String) {
+            func shown(_ view: NSView?) -> Bool {
+                guard let view else { return false }
+                return !view.isHiddenOrHasHiddenAncestor && view.alphaValue > 0.99
+            }
+            let top = folder.zoneViewsForTest(.top)
+            let folderState = [shown(top.first), shown(top.last), shown(folder.zoneViewsForTest(.bottom).first)]
+            let photosState = [shown(photos.tools), shown(photos.titleMetadata) && shown(photos.filenameHUD), shown(browseBar)]
+            check(folderState == expected && photosState == expected,
+                  "\(description) (folder \(folderState), Photos \(photosState))")
+        }
+        checkVisible([false, false], "loading a photo leaves paging arrows hidden in both viewers")
+        checkBars([false, false, false], "loading a photo leaves top and bottom controls hidden")
+        moveBoth(x: width / 2)
+        checkBars([false, false, false], "the center does not reveal bars in edges mode")
+        moveBoth(x: width / 2, y: photos.canvas.frame.minY + 100)
+        wait(0.2)
+        checkBars([false, false, true], "the bottom edge only reveals photo actions")
+        check(photos.strip.isHidden == false, "the docked filmstrip remains independent of photo actions")
+        moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
+        wait(1.5)
+        checkBars([true, true, false], "the top edge reveals only the title and corner buttons after departure")
+        checkVisible([false, false], "top corner belongs to the top zone in both viewers")
+        moveBoth(x: 4)
+        wait(0.2)
+        checkVisible([true, false], "edges mode only reveals the approached arrow")
+        check(hitTest(folderArrows[0], in: folder) && hitTest(photosArrows[0], in: photos),
+              "left paging buttons receive clicks above the two canvases")
+        photosArrows[0].performClick(nil)
+        folderArrows[0].performClick(nil)
+        check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0], "previous at the first photo stops at the boundary")
+        let first = L10n.t("msg.atFirst", "已是第一张")
+        check(hasVisibleText(first), "the edge button shows the first-photo hint")
+        photos.show(.cloud)
+        photos.strip.onWheelNavigate?(-1)
+        let downloadTitle = L10n.t("photoLibrary.download", "下载以查看")
+        if let download = browseButtons.first(where: { $0.title == downloadTitle }) {
+            photos.view.layoutSubtreeIfNeeded()
+            check(hasVisibleText(first) && hasVisibleText(L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")) &&
+                  !download.isHiddenOrHasHiddenAncestor && hitTest(download, in: photos),
+                  "wheel boundary feedback leaves the cloud notice and download hit target available")
+            download.performClick(nil)
+            check(source.mainRequest?.network == true && photos.status == .downloading(0),
+                  "the download action still starts a cloud request while feedback is visible")
+            finishPhoto()
+        } else { check(false, "the cloud notice keeps its download action after paging") }
+        moveBoth(x: width - 4)
+        wait(1.5)
+        checkVisible([false, true], "crossing to the opposite edge reveals only that arrow after the departure delay")
+        photosArrows[1].performClick(nil)
+        folderArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "1" && folder.folder.current?.url == files[1], "next button advances both viewers")
+        finishPhoto()
+        photosArrows[1].performClick(nil)
+        folderArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "2" && folder.folder.current?.url == files[2], "next button reaches the last photo")
+        photos.canvas.onNavigate?(1)
+        let last = L10n.t("msg.atLast", "已是最后一张")
+        check(hasVisibleText(last), "canvas navigation shows the last-photo hint")
+        ViewerViewController.wrapAround = true
+        photosArrows[1].performClick(nil)
+        folderArrows[1].performClick(nil)
+        check(photos.displayedAsset?.id == "0" && folder.folder.current?.url == files[0] && !hasVisibleText(last),
+              "next wraps from the last photo and clears its boundary hint when enabled")
+        finishPhoto()
+        moveBoth(x: 34)
+        wait(3.2)
+        checkVisible([true, false], "holding the pointer over the left button keeps it visible past the idle delay")
+        photosArrows[0].performClick(nil)
+        folderArrows[0].performClick(nil)
+        check(photos.displayedAsset?.id == "2" && folder.folder.current?.url == files[2], "previous wraps from the first photo when enabled")
+        finishPhoto()
+        ViewerViewController.toolbarMode = .mouseMove
+        moveBoth(x: width / 2)
+        wait(0.2)
+        checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center")
+        checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center")
+        let toolbarAction = #selector(ViewerViewController.toggleToolbar(_:))
+        let toolbarMenu = NSMenuItem(title: "", action: toolbarAction, keyEquivalent: "")
+        func menusMatch(_ state: NSControl.StateValue) -> Bool {
+            let photosMatch = photos.validateMenuItem(toolbarMenu) && toolbarMenu.state == state
+            let folderMatch = folder.validateMenuItem(toolbarMenu) && toolbarMenu.state == state
+            return photosMatch && folderMatch
+        }
+        check(menusMatch(.on), "both View menus are checked while the global mode is mouseMove")
+        check(NSApp.sendAction(toolbarAction, to: photos, from: toolbarMenu) && ViewerViewController.toolbarMode == .never && menusMatch(.off),
+              "the Photos View menu disables the global toolbar and unchecks both menus")
+        checkBars([false, true, false], "the Photos command immediately hides ordinary buttons in both open windows and preserves the titles")
+        check(hitTest(photos.albums, in: photos), "the top zone keeps the populated album picker clickable in never mode")
+        check(NSApp.sendAction(toolbarAction, to: folder, from: toolbarMenu) && ViewerViewController.toolbarMode == .edges && menusMatch(.on),
+              "the folder View menu restores edges mode and checks both menus")
+        checkBars([true, true, true], "the folder command restores currently revealed ordinary controls in both windows")
+        _ = NSApp.sendAction(toolbarAction, to: photos, from: toolbarMenu)
+        wait(3.5)
+        checkVisible([false, false], "mouseMove mode hides both buttons after the idle delay")
+        checkBars([false, false, false], "both bars time out after idle motion")
+        moveBoth(x: width / 2, y: photos.canvas.frame.minY + 100)
+        wait(0.2)
+        checkBars([false, false, false], "never mode leaves the photo action bar hidden at the bottom edge")
+        moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
+        wait(0.2)
+        checkBars([false, true, false], "never mode reveals the title at the top edge")
+        moveBoth(x: width - 4)
+        wait(0.2)
+        checkVisible([false, true], "never mode keeps the side-edge arrow behavior")
+        photos.strip.collectionView.onClick?(0, [])
+        photos.strip.collectionView.onClick?(2, .command)
+        photosArrows[1].performClick(nil)
+        let pickedPosition: (Int) -> String = { L10n.f("msg.pickedPos", "选中的第 %1$d / %2$d 张", $0, 2) }
+        check(photos.displayedAsset?.id == "0" && photos.orderedSelectionIDs == ["0", "2"] && hasVisibleText(pickedPosition(1)),
+              "paging wraps within the selection and reports its first position")
+        ViewerViewController.wrapAround = false
+        photos.canvas.onNavigate?(-1)
+        check(hasVisibleText(L10n.t("msg.atFirstPicked", "已是选中的第一张")), "selection stops at its first photo")
+        photos.strip.onWheelNavigate?(1)
+        check(photos.displayedAsset?.id == "2" && hasVisibleText(pickedPosition(2)),
+              "filmstrip wheel skips the unselected photo and reports its second selected position")
+        photos.canvas.onNavigate?(1)
+        check(hasVisibleText(L10n.t("msg.atLastPicked", "已是选中的最后一张")), "selection stops at its last photo")
+        photos.strip.collectionView.onClick?(0, [])
+        finishPhoto()
+        func checkBlocked(_ description: String) {
+            let previous = photos.displayedAsset?.id
+            move(photos, to: CGPoint(x: width - 4, y: photos.view.bounds.midY))
+            _ = photosArrows[1].sendAction(photosArrows[1].action, to: photosArrows[1].target)
+            check(unavailable(photosArrows) && photos.displayedAsset?.id == previous, description)
+        }
+        check(photos.beginPeek(), "paging fixture opens temporary preview")
+        checkBlocked("temporary preview hides and disables the paging buttons")
+        photos.endPeek()
+        photos.toggleSlideshow(nil)
+        check(photos.slideshow.active, "paging fixture starts a slideshow")
+        checkBlocked("slideshow keeps control of pointer motion and disables browse paging buttons")
+        photos.stopSlideshow()
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow) {
+                photos.toggleCompare(nil)
+                check(photos.comparison != nil, "paging fixture opens comparison")
+                checkBlocked("comparison owns navigation while the browse paging buttons are disabled")
+                photos.endComparison(resume: true)
+            }
+        } catch { check(false, "cannot focus the paging fixture for comparison: \(error)") }
+        source.changed?()
+        source.loads.last?.finish([], FakeAssets(count: 0))
+        check(unavailable(photosArrows), "empty Photos snapshot hides and disables both paging buttons")
+        photos.view.layoutSubtreeIfNeeded()
+        check(hitTest(photos.albums, in: photos), "the empty album picker remains clickable in never mode")
+        do {
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow) {
+                photos.showLibraryPhotoSearch(nil)
+                move(photos, to: CGPoint(x: width / 2, y: photos.canvas.frame.midY))
+                wait(1.5)
+                func searchField(in view: NSView) -> NSSearchField? {
+                    (view as? NSSearchField) ?? view.subviews.lazy.compactMap { searchField(in: $0) }.first
+                }
+                let field = searchField(in: photos.view)
+                check(photos.searchIsMounted && field?.isHiddenOrHasHiddenAncestor == false && field?.currentEditor() === photosWindow.firstResponder &&
+                      photos.tools.info.isHiddenOrHasHiddenAncestor, "never mode keeps mounted search focused and ordinary corner buttons hidden")
+                photos.searchController.close()
+            }
+        } catch { check(false, "cannot focus the paging fixture for search: \(error)") }
+        source.permission = .denied
+        source.changed?()
+        check(unavailable(photosArrows) && photos.stopped, "losing Photos access disables paging controls and stops the source")
+    }
+
+    private static func checkInfoDocking(check: (Bool, String) -> Void) {
+        let defaults = UserDefaults.standard
+        let settings = ["infoPanelDocked", "toolbarMode", "toolbarHidden"]
+        let savedSettings = settings.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedSettings { defaults.set(value, forKey: key) } }
+        defaults.removeObject(forKey: "infoPanelDocked")
+        ViewerViewController.toolbarMode = .edges
+        let source = FakeLibrary()
+        let details = SystemPhotoLibraryToolsSelfTest.Details()
+        let viewer = SystemPhotoLibraryViewController(source: source, details: details)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 520),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.contentViewController = viewer
+        defer { viewer.stop(); window.orderOut(nil) }
+        let root = viewer.view
+        func find<T: NSView>(_ type: T.Type, in view: NSView, where matches: (T) -> Bool = { _ in true }) -> T? {
+            if let match = view as? T, matches(match) { return match }
+            for child in view.subviews {
+                if let match = find(type, in: child, where: matches) { return match }
+            }
+            return nil
+        }
+        func frame(_ child: NSView) -> NSRect { child.convert(child.bounds, to: root) }
+        func resize(_ width: CGFloat) {
+            window.setContentSize(NSSize(width: width, height: 520))
+            root.layoutSubtreeIfNeeded()
+        }
+        func setDocking(_ enabled: Bool) {
+            ViewerViewController.infoPanelDocked = enabled
+            SettingsWindowController.notify("infoDock")
+            root.layoutSubtreeIfNeeded()
+        }
+        func near(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) < 1 }
+        let rtl = root.userInterfaceLayoutDirection == .rightToLeft
+        func distanceFromTrailingEdge(_ child: NSView) -> CGFloat {
+            rtl ? frame(child).minX - root.bounds.minX : root.bounds.maxX - frame(child).maxX
+        }
+
+        source.loads.last?.finish([], FakeAssets(count: 2))
+        resize(900)
+        check(near(frame(viewer.canvas).width, 900), "closed Info leaves the full canvas")
+        let request = source.mainRequest
+        let pixels = CGContext(data: nil, width: 80, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        guard let request, let pixels else { check(false, "missing Info docking image fixture"); return }
+        request.finish(.image(pixels, final: false))
+        viewer.canvas.zoom(toFitMultiple: 2)
+        viewer.canvas.debugPan(dx: -50, dy: -40)
+        let scale = viewer.canvas.displayedScale
+        let viewport = viewer.canvas.viewState
+        viewer.toggleInfoPanel(nil)
+        root.layoutSubtreeIfNeeded()
+        guard let panel = find(InfoPanelView.self, in: root), let bar = find(ViewerActionBar.self, in: root) else {
+            check(false, "missing native Info panel or browse bar"); return
+        }
+        func checkDocked(_ width: CGFloat, _ scenario: String) {
+            check(panel.docked && !panel.isHidden && near(distanceFromTrailingEdge(panel), 0)
+                  && near(frame(viewer.canvas).width, width - InfoPanelView.width)
+                  && !frame(viewer.canvas).insetBy(dx: 0.5, dy: 0).intersects(frame(panel)),
+                  "\(scenario) (window \(root.bounds.width), canvas \(frame(viewer.canvas)), panel \(frame(panel)), docked \(panel.docked))")
+        }
+        checkDocked(900, "default Info docks and releases exactly its width from the canvas")
+        check(near(frame(panel).maxY, root.bounds.maxY) && near(frame(panel).minY, frame(viewer.strip).maxY),
+              "ordinary wide browsing docks flush with the top, trailing edge and filmstrip")
+        hoverBar(.top, in: viewer)
+        root.layoutSubtreeIfNeeded()
+        let info = viewer.tools.info
+        let infoPoint = info.convert(NSPoint(x: info.bounds.midX, y: info.bounds.midY), to: root.superview)
+        check(root.hitTest(infoPoint) === info, "the title Info button remains clickable over a docked panel")
+
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            resize(640)
+            check(!panel.docked && !panel.isHidden && distanceFromTrailingEdge(panel) > 0
+                  && near(frame(viewer.canvas).width, 640), "narrow Info floats over the full canvas in \(appearance.rawValue) "
+                  + "(window \(root.bounds.width), canvas \(frame(viewer.canvas)), panel \(frame(panel)), docked \(panel.docked))")
+            resize(660)
+            checkDocked(660, "Info re-docks at the folder's minimum canvas width in \(appearance.rawValue)")
+            hoverBar(.bottom, in: viewer)
+            root.layoutSubtreeIfNeeded()
+            check(!bar.isHidden && root.bounds.contains(frame(bar)) && !frame(panel).intersects(frame(bar)),
+                  "the browse bar stays in the window and clears Info at the docking threshold")
+        }
+        resize(900)
+        setDocking(false)
+        check(!panel.docked && !panel.isHidden && near(frame(viewer.canvas).width, 900), "changing the setting immediately floats open Info")
+        setDocking(true)
+        checkDocked(900, "changing the setting immediately re-docks open Info")
+        let resizedViewport = viewer.canvas.viewState
+        check(!resizedViewport.fit && abs(viewer.canvas.displayedScale - scale) < 0.01
+              && abs(resizedViewport.center.x - viewport.center.x) < 0.01 && abs(resizedViewport.center.y - viewport.center.y) < 0.01,
+              "docking and fallback preserve the pixel scale and off-center zoom (\(viewport.center) → \(resizedViewport.center))")
+        check(source.mainRequest?.token == request.token && details.info.count == 1,
+              "layout changes reuse the pending pixel and metadata requests")
+
+        resize(660)
+        viewer.showLibraryPhotoSearch(nil)
+        root.layoutSubtreeIfNeeded()
+        if let search = find(EpiczPhotoSearchBar.self, in: root) {
+            check(!panel.docked && frame(panel).maxY < frame(search).minY && frame(viewer.canvas).contains(frame(search)),
+                  "floating search keeps its full canvas for gestures and leaves Info below it")
+            resize(1500)
+            checkDocked(1500, "Info docks when search moves inline in a wide window")
+            check(frame(panel).maxY < frame(search).minY, "wide inline search also clears the Info panel")
+            resize(660)
+        } else { check(false, "missing mounted Photos search bar") }
+        viewer.searchController.close()
+        root.layoutSubtreeIfNeeded()
+        checkDocked(660, "closing floating search restores the shared dock preference")
+        request.finish(.cloud)
+        if let cancel = find(NSButton.self, in: root, where: { !$0.isHiddenOrHasHiddenAncestor && $0.title == L10n.t("alert.cancel", "取消") }),
+           let download = source.mainRequest, download.network {
+            for (width, docked) in [(900.0, true), (640.0, false)] {
+                resize(width)
+                let point = cancel.convert(NSPoint(x: cancel.bounds.midX, y: cancel.bounds.midY), to: root.superview)
+                check(panel.docked == docked && frame(viewer.canvas).contains(frame(cancel)) && !frame(panel).intersects(frame(cancel))
+                      && root.hitTest(point)?.isDescendant(of: cancel) == true, "cloud action is clickable with \(docked ? "docked" : "floating") Info")
+            }
+            cancel.performClick(nil)
+            check(source.cancelled.contains(download.token), "the visible cloud action still cancels the correct transfer")
+        } else { check(false, "missing active cloud action with Info open") }
+        viewer.toggleInfoPanel(nil)
+        resize(900)
+        check(panel.isHidden && !panel.docked && near(frame(viewer.canvas).width, 900), "hiding Info restores the full canvas")
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -97,11 +559,19 @@ enum SystemPhotoLibrarySelfTest {
             }
         }
 
+        checkPagingControls(in: fixtures, record: check)
+        checkInfoDocking(check: check)
+
         final class FilenameLibrary: FakeLibrary {
             var filenameRequests: [(String, (String?) -> Void)] = []
             override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
                 filenameRequests.append((item.id, completion))
             }
+        }
+        final class EscapeTestWindow: NSWindow {
+            var closeRequests = 0
+
+            override func performClose(_ sender: Any?) { closeRequests += 1 }
         }
         let source = FilenameLibrary()
         let suite = UUID().uuidString
@@ -111,8 +581,8 @@ enum SystemPhotoLibrarySelfTest {
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         check(viewer.responds(to: #selector(ViewerViewController.switchRawJPEGMember(_:))),
               "Photos viewer receives the active window's RAW/JPEG command")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
-                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let window = EscapeTestWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+                                      styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.contentViewController = viewer
         defer { viewer.stop(); window.orderOut(nil) }
@@ -134,6 +604,7 @@ enum SystemPhotoLibrarySelfTest {
         func toolButtons(in view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { toolButtons(in: $0) }
         }
+        hoverBar(.top, in: viewer)
         for key in ["menu.info", "menu.share", "menu.sort", "menu.pin"] {
             let matches = toolButtons(in: root).filter { $0.identifier?.rawValue == key }
             check(matches.count == 1 && matches.first?.isHiddenOrHasHiddenAncestor == false,
@@ -160,6 +631,15 @@ enum SystemPhotoLibrarySelfTest {
         check(filename?.stringValue == name && filename?.toolTip == name && filename?.lineBreakMode == .byTruncatingMiddle,
               "the current filename has a full tooltip and truncates in the middle")
         checkTitleChrome(viewer, window: window, check: check)
+        strip.restoreViewport(strip.debugMaxScrollX, for: 0)
+        let offset = strip.contentView.bounds.minX
+        check(offset > 1 && viewer.displayedAsset?.id == "0", "the filmstrip fixture is scrolled away from its selection")
+        viewer.toggleFilmstrip(nil)
+        check(strip.isHidden, "toggle hides the filmstrip")
+        viewer.toggleFilmstrip(nil)
+        check(!strip.isHidden && abs(strip.contentView.bounds.minX - offset) < 1,
+              "showing the filmstrip preserves its viewport without centering the selection")
+        strip.scrollTo(index: 0)
         source.supportsNativeRatings = true
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
@@ -189,6 +669,7 @@ enum SystemPhotoLibrarySelfTest {
         check(filename?.isHidden == true && source.filenameRequests.count == requestsBeforePaging + 1 && source.filenameRequests.last?.0 == "12",
               "only the latest title is requested when the outstanding lookup completes")
         source.filenameRequests.last?.1("next.JPG")
+        hoverBar(.top, in: viewer)
         check(filename?.stringValue == "next.JPG" && filename?.isHiddenOrHasHiddenAncestor == false,
               "an older filename callback cannot replace the newly displayed asset")
         let clip = LibraryImageItem(id: "clip", pixelSize: CGSize(width: 1920, height: 1080), modificationDate: nil,
@@ -368,6 +849,7 @@ enum SystemPhotoLibrarySelfTest {
             }
             _ = button.sendAction(button.action, to: button.target)
         }
+        hoverBar(.bottom, in: viewer)
         let edit = button(in: root) { $0.identifier?.rawValue == "photoLibrary.browse.edit" }
         check(edit?.isEnabled == true && edit?.target === viewer && edit?.action == #selector(viewer.beginEdit)
               && edit?.accessibilityLabel() == L10n.t("menu.edit", "编辑"), "selected photo offers accessible in-app Edit")
@@ -433,6 +915,16 @@ enum SystemPhotoLibrarySelfTest {
         source.mainRequest?.progress(0.5)
         check(hasText(root, L10n.f("photoLibrary.downloading", "正在下载… %d%%", 50)),
               "the previous rendition cannot finish the replacement download")
+        let downloading = source.mainRequest
+        let savedEscCloses = ViewerViewController.escCloses
+        ViewerViewController.escCloses = true
+        canvas.onEscape?()
+        ViewerViewController.escCloses = savedEscCloses
+        check(downloading.map { source.cancelled.contains($0.token) } == true && window.closeRequests == 0,
+              "Escape cancels a saved-rendition download before requesting window close")
+        if button(in: root, matching: { $0.title == L10n.t("photoLibrary.download", "下载以查看") }) != nil {
+            press("photoLibrary.download", "下载以查看")
+        }
 
         source.changed?()
         source.loads.last?.finish(albums, FakeAssets(count: 25, size: CGSize(width: 1600, height: 2400),
@@ -463,7 +955,7 @@ enum SystemPhotoLibrarySelfTest {
         check(source.mainRequest?.asset == "102", "removal selects nearest surviving index")
 
         func choose(_ index: Int) {
-            guard let popup = menu.menu, let item = popup.item(at: index) else {
+            guard let popup = menu.menu, popup.items.indices.contains(index), let item = popup.item(at: index) else {
                 check(false, "missing album \(index)")
                 return
             }
@@ -501,7 +993,7 @@ enum SystemPhotoLibrarySelfTest {
         source.loads.last?.finish([], FakeAssets(count: 8, offset: 99))
         check(source.mainRequest?.asset == "102", "deleted album restores accessible ID in All Photos")
         source.changed?()
-        source.loads.last?.finish([], FakeAssets(count: 5))
+        source.loads.last?.finish(albums, FakeAssets(count: 5))
         viewer.goFirst(nil)
         source.mainRequest?.finish(.image(pixel, final: true))
 
@@ -537,6 +1029,45 @@ enum SystemPhotoLibrarySelfTest {
         viewer.zoomFit(nil)
         check(canvas.viewState.fit, "fit menu restores fit")
         check(source.mainRequest?.token == fitRequest?.token, "all zoom levels reuse the full rendition")
+        if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
+                                         charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+            let savedEscCloses = ViewerViewController.escCloses
+            defer { ViewerViewController.escCloses = savedEscCloses }
+            func pressEscape() {
+                window.makeFirstResponder(canvas)
+                window.sendEvent(escape)
+            }
+            ViewerViewController.escCloses = false
+            viewer.zoomActual(nil)
+            viewer.toggleInfoPanel(nil)
+            pressEscape()
+            check(viewer.tools.info.state == .off && !canvas.isFit && window.closeRequests == 0,
+                  "Escape hides Info before changing the viewport")
+            pressEscape()
+            pressEscape()
+            check(canvas.isFit && window.closeRequests == 0, "windowed Escape fits the photo with Esc to close off")
+            ViewerViewController.escCloses = true
+            viewer.zoomActual(nil)
+            pressEscape()
+            check(canvas.isFit && window.closeRequests == 0, "Escape fits before closing the window")
+            pressEscape()
+            check(window.closeRequests == 1, "Escape requests the native close of the gallery window when already fitted")
+
+            viewer.toggleInfoPanel(nil)
+            check(find(InfoPanelView.self, in: root)?.isHidden == false, "Info is visible before changing albums")
+            choose(2)
+            source.loads.last?.finish(albums, FakeAssets(count: 0))
+            check(source.loads.last?.album == "b" && viewer.displayedAsset == nil &&
+                  find(InfoPanelView.self, in: root)?.isHidden == true, "switching to an empty album hides Info")
+            let before = window.closeRequests
+            pressEscape()
+            pressEscape()
+            check(window.closeRequests == before + 2, "hidden Info does not swallow Escape in an empty album")
+            choose(0)
+            source.loads.last?.finish(albums, FakeAssets(count: 5))
+            if viewer.tools.info.state == .on { viewer.toggleInfoPanel(nil) }
+        } else { check(false, "could not create an Escape key event") }
         viewer.navigateForward(nil)
         viewer.navigateBackward(nil)
         check(source.mainRequest?.asset == "0", "menu navigation returns to first asset")
@@ -553,10 +1084,6 @@ enum SystemPhotoLibrarySelfTest {
         viewer.goLast(nil)
         canvas.onMouseWheelNavigate?(1)
         check(source.mainRequest?.asset == (ViewerViewController.wrapAround ? "0" : "4"), "wheel honors wrap preference")
-        viewer.toggleFilmstrip(nil)
-        check(strip.isHidden, "toggle hides strip")
-        viewer.toggleFilmstrip(nil)
-        check(!strip.isHidden, "toggle shows strip")
         viewer.goLast(nil)
         source.mainRequest?.finish(.image(pixel, final: false))
         let previousPhoto = source.mainRequest
