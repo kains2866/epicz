@@ -24,13 +24,13 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryHostSelfTest.run(searchChromeOnly: true)) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryHostSelfTest.run(searchChromeOnly: true) })
             }
             return true
         }
         if let fixtures = photoWorkflowFixtures(for: "--filmstrip-center-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(FilmstripCenterSelfTest.run(in: fixtures)) }
+                exit(MainActor.assumeIsolated { FilmstripCenterSelfTest.run(in: fixtures) })
             }
             return true
         }
@@ -39,7 +39,7 @@ extension AppDelegate {
         }
         if let fixtures = photoWorkflowFixtures(for: "--system-photo-library-handoff-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(LibraryPhotoHandoffSelfTest.run(in: fixtures)) }
+                exit(MainActor.assumeIsolated { LibraryPhotoHandoffSelfTest.run(in: fixtures) })
             }
             return true
         }
@@ -50,7 +50,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryCompareSelfTest.run()) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryCompareSelfTest.run() })
             }
             return true
         }
@@ -58,7 +58,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryPreviewSelfTest.run()) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryPreviewSelfTest.run() })
             }
             return true
         }
@@ -66,7 +66,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryLiveSelfTest.run(in: fixtures)) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryLiveSelfTest.run(in: fixtures) })
             }
             return true
         }
@@ -74,7 +74,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryVideoSelfTest.run(in: fixtures)) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryVideoSelfTest.run(in: fixtures) })
             }
             return true
         }
@@ -90,7 +90,7 @@ extension AppDelegate {
             }
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryPicksSelfTest.run()) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryPicksSelfTest.run() })
             }
             return true
         }
@@ -98,7 +98,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryEditSelfTest.run(captures: fixtures)) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryEditSelfTest.run(captures: fixtures) })
             }
             return true
         }
@@ -107,7 +107,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryLUTSelfTest.run(layoutOnly: lutLayoutOnly)) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryLUTSelfTest.run(layoutOnly: lutLayoutOnly) })
             }
             return true
         }
@@ -126,7 +126,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryMembershipSelfTest.run()) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryMembershipSelfTest.run() })
             }
             return true
         }
@@ -134,7 +134,7 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                MainActor.assumeIsolated { exit(SystemPhotoLibraryDeletionSelfTest.run()) }
+                exit(MainActor.assumeIsolated { SystemPhotoLibraryDeletionSelfTest.run() })
             }
             return true
         }
