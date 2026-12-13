@@ -351,7 +351,7 @@ extension ViewerViewController {
 
         backdrop.close()
         do {
-            let fixture = root.appendingPathComponent("export-selection", isDirectory: true)
+            let fixture = root.appendingPathComponent("export-selection", isDirectory: true).standardizedFileURL
             let files = FileManager.default
             try files.createDirectory(at: fixture, withIntermediateDirectories: false)
             let input = root.appendingPathComponent("photos/a1.jpg")
