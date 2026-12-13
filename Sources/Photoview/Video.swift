@@ -519,7 +519,13 @@ enum VideoInfo {
         if let iso = await string(["mdta/com.apple.quicktime.location.ISO6709", "com.apple.quicktime.location.ISO6709"]),
            let entry = location(iso) { out.append(entry) }
         if let sw = await string(["mdta/com.apple.quicktime.software", "com.apple.quicktime.software"]) { add("exif.software", "软件", sw) }
-        if let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int {
+        let fileSize: Int? = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+                continuation.resume(returning: attributes?[.size] as? Int)
+            }
+        }
+        if let bytes = fileSize {
             out.append(ExifEntry(label: L10n.t("exif.file", "文件"),
                                  value: url.lastPathComponent + " · " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)))
         }

@@ -2333,8 +2333,10 @@ final class ViewerViewController: NSViewController {
         if Video.isVideo(url) {
             Task.detached(priority: .userInitiated) {
                 let info = await ExifReader.mediaInfo(url: url)
-                let tags = FinderTags.listing(of: url)
-                await show(info, tags)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let tags = FinderTags.listing(of: url)
+                    DispatchQueue.main.async { show(info, tags) }
+                }
             }
         } else {
             DispatchQueue.global(qos: .userInitiated).async {
