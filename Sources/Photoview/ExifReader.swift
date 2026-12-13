@@ -77,18 +77,21 @@ enum ExifReader {
     }
 
     /// 常用那一级的各行；视频走 VideoInfo
-    static func read(url: URL) -> [ExifEntry] {
-        info(url: url).common
+    static func read(url: URL) async -> [ExifEntry] {
+        await mediaInfo(url: url).common
+    }
+
+    static func mediaInfo(url: URL) async -> PhotoInfo {
+        guard Video.isVideo(url) else { return info(url: url) }
+        var info = PhotoInfo()
+        info.common = await VideoInfo.read(url: url)
+        info.isFlat = true
+        return info
     }
 
     /// 照片信息面板要的全部内容：顶部的说明块、「常用」的各行、「全部」的各组
     static func info(url: URL) -> PhotoInfo {
         var info = PhotoInfo()
-        if Video.isVideo(url) {
-            info.common = VideoInfo.read(url: url)
-            info.isFlat = true
-            return info
-        }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else {
             return info

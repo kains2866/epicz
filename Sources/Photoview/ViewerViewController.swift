@@ -2325,10 +2325,10 @@ final class ViewerViewController: NSViewController {
                 }
             }
         }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let info = ExifReader.info(url: url)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let info = await ExifReader.mediaInfo(url: url)
             let tags = FinderTags.listing(of: url)
-            DispatchQueue.main.async {
+            await MainActor.run { [weak self] in
                 guard let self, self.generation == gen, !self.exifPanel.isHidden, self.folder.current?.url == url else { return }
                 self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
             }

@@ -575,15 +575,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--exifdump") {
             // --exifdump <文件...>：打印照片信息面板会显示的各项（诊断用）
-            for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") && !path.hasPrefix("(") {
-                print("== " + (path as NSString).lastPathComponent)
-                // 底部信息条用的摘要：拍摄时间要和面板里的一致
-                print("  [summary date] \(ExifReader.summary(url: URL(fileURLWithPath: path)).date ?? "-")")
-                for e in ExifReader.read(url: URL(fileURLWithPath: path)) {
-                    print("  \(e.label): \(e.value)" + (e.link != nil ? "  [link]" : ""))
+            Task {
+                for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") && !path.hasPrefix("(") {
+                    let url = URL(fileURLWithPath: path)
+                    print("== " + (path as NSString).lastPathComponent)
+                    // 底部信息条用的摘要：拍摄时间要和面板里的一致
+                    print("  [summary date] \(ExifReader.summary(url: url).date ?? "-")")
+                    for e in await ExifReader.read(url: url) {
+                        print("  \(e.label): \(e.value)" + (e.link != nil ? "  [link]" : ""))
+                    }
                 }
+                exit(0)
             }
-            exit(0)
+            return
         }
         if let i = CommandLine.arguments.firstIndex(of: "--crashprompttest"), i + 1 < CommandLine.arguments.count {
             let out = CommandLine.arguments[i + 1]
@@ -698,10 +702,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let i = CommandLine.arguments.firstIndex(of: "--info-dump") {
             // 测试用：把信息面板里的字段打出来
-            for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") {
-                for e in ExifReader.read(url: URL(fileURLWithPath: path)) { NSLog("INFODUMP %@ | %@ | %@", (path as NSString).lastPathComponent, e.label, e.value) }
+            Task {
+                for path in CommandLine.arguments[(i + 1)...] where !path.hasPrefix("-") {
+                    for e in await ExifReader.read(url: URL(fileURLWithPath: path)) {
+                        NSLog("INFODUMP %@ | %@ | %@", (path as NSString).lastPathComponent, e.label, e.value)
+                    }
+                }
+                NSApp.terminate(nil)
             }
-            NSApp.terminate(nil)
             return
         }
         if let i = CommandLine.arguments.firstIndex(of: "--feedback-test"), i + 1 < CommandLine.arguments.count {
