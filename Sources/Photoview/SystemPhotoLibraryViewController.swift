@@ -1127,7 +1127,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available
         case #selector(toggleInfoPanel(_:)):
             menuItem.state = showsInfo ? .on : .off
-            return available && canShowDetails && !isPeeking
+            return canToggleInfo
         case #selector(playLivePhoto(_:)): return available && livePhotoAvailable && matchesSelection(menuItem)
         case #selector(toggleVideoPlayback(_:)): return videoTarget(menuItem) != nil
         case #selector(switchRawJPEGMember(_:)): return canChangePair && preview.pair != nil && matchesSelection(menuItem)
@@ -1194,7 +1194,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return slideshow.active || canStartSlideshow
         case #selector(toggleFilmstrip(_:)):
             menuItem.state = stripVisible ? .on : .off
-            return available && !isPeeking
+            return canToggleFilmstrip
         case #selector(toggleHistogram(_:)): menuItem.state = inspect.showHistogram ? .on : .off
         case #selector(toggleClipping(_:)): menuItem.state = inspect.showClipping ? .on : .off
         case #selector(toggleFocusPeaking(_:)): menuItem.state = inspect.showPeaking ? .on : .off
@@ -2392,6 +2392,9 @@ extension SystemPhotoLibraryViewController {
     private var canEditBrowseGeometry: Bool {
         comparison == nil && reviewView == nil && canEditSavedStill
     }
+    /// Both the menu and the browse bar read these, so a control is never enabled while its action would refuse.
+    private var canToggleInfo: Bool { libraryToolsAvailable && canShowDetails && !isPeeking }
+    private var canToggleFilmstrip: Bool { libraryToolsAvailable && !isPeeking }
 
     func canUseSavedPhoto(_ item: LibraryImageItem) -> Bool {
         !item.isVideo && (item != displayedAsset || preview.member == nil)
@@ -2408,7 +2411,8 @@ extension SystemPhotoLibraryViewController {
         mediaScopeReady && displayedAsset?.isVideo == false && comparison == nil && !isPeeking && !slideshow.active &&
             !exportBusy && batch == nil && !shareBusy && !originals.isBusy
     }
-    private var canZoom: Bool { displayedAsset?.isVideo == false }
+    /// Zoom acts on the comparison pane while a comparison is open, so it follows the target rather than the main canvas.
+    private var canZoom: Bool { displayedAsset?.isVideo == false && zoomTarget.currentImage != nil }
 
     private var membershipWindow: NSWindow? {
         guard libraryToolsAvailable, membershipSnapshotReady, !scopeLoadPending, !validatingSelection,
@@ -2674,19 +2678,22 @@ extension SystemPhotoLibraryViewController {
         pagingControls.next.button.isEnabled = enabled
         browseBar.updateExportControl(exportCommands(nil))
         guard allowsPhotoActions else { return }
-        let editable = canEditSavedStill
+        // Same capabilities as validateMenuItem, so a button is never enabled while its action would refuse.
         for button in browseBar.browseButtons {
             switch button.action {
-            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
-                button.isEnabled = editable
+            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop):
+                button.isEnabled = canEditBrowseGeometry
+            case #selector(beginEdit): button.isEnabled = canEditSavedStill
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
             case #selector(exportAs(_:)): continue
             case #selector(toggleSlideshow(_:)):
                 button.isEnabled = slideshow.active || canStartSlideshow
                 let title = ViewerActionBar.updateSlideshowControl(button, active: slideshow.active)
                 button.toolTip = slideshowTooltip(title)
-            case #selector(toggleFilmstrip(_:)): button.state = stripVisible ? .on : .off
-            default: button.isEnabled = canZoom && canvas.currentImage != nil
+            case #selector(toggleFilmstrip(_:)):
+                button.state = stripVisible ? .on : .off
+                button.isEnabled = canToggleFilmstrip
+            default: button.isEnabled = canZoom
             }
         }
     }
@@ -2703,7 +2710,7 @@ extension SystemPhotoLibraryViewController {
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
         tools.sort.toolTip = sortDescription
         tools.sort.setAccessibilityLabel(sortDescription)
-        tools.info.isEnabled = available && canShowDetails
+        tools.info.isEnabled = canToggleInfo
         tools.corner.showInfo(showsInfo)
         tools.share.isEnabled = canStartBatch(nil)
         tools.pin.isEnabled = available && view.window != nil
