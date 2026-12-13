@@ -12,6 +12,7 @@ targets:
       - path: Sources/Photoview
       - path: Sources/EpiczLUTCore
       - path: Sources/LibraryPicksCore
+      - path: Sources/LibrarySelectionBatchCore
       - path: Sources/PhotoSearchIndexCore
       - path: LICENSE
         buildPhase: resources

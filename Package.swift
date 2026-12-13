@@ -11,10 +11,11 @@ let package = Package(
     targets: [
         .target(name: "EpiczLUTCore"),
         .target(name: "LibraryPicksCore"),
+        .target(name: "LibrarySelectionBatchCore"),
         .target(name: "PhotoSearchIndexCore"),
         .executableTarget(
             name: "Flipic",
-            dependencies: ["EpiczLUTCore", "LibraryPicksCore", "PhotoSearchIndexCore"],
+            dependencies: ["EpiczLUTCore", "LibraryPicksCore", "LibrarySelectionBatchCore", "PhotoSearchIndexCore"],
             path: "Sources/Photoview",
             swiftSettings: [
                 .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
@@ -25,6 +26,7 @@ let package = Package(
         ),
         .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
         .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),
+        .testTarget(name: "LibrarySelectionBatchCoreTests", dependencies: ["LibrarySelectionBatchCore"]),
         .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"])
     ]
 )
