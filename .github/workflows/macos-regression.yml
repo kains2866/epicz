@@ -32,10 +32,16 @@ jobs:
           bash scripts/run_photos_regression.sh packaging lut-core photo-search-index library-picks-core \
             library-batch-core photokit-protocol-core export-preset-core | tee regression.log
           status=${PIPESTATUS[0]}
+          set -e
           mkdir -p regression-logs
           root=$(sed -n 's/^Logs and fixtures: //p' regression.log | head -n 1)
           if [[ -n "$root" && -d "$root" ]]; then
-            cp -R "$root" regression-logs/
+            for report in "$root"/*.log "$root"/*/*.log "$root"/*/xunit.xml; do
+              [[ -f "$report" && ! -L "$report" ]] || continue
+              target="regression-logs/${report#"$root"/}"
+              mkdir -p "$(dirname "$target")"
+              cp "$report" "$target"
+            done
           else
             printf 'The runner did not report a log directory.\n' >&2
           fi
