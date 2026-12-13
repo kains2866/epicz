@@ -1013,7 +1013,8 @@ enum SystemPhotoLibraryEditSelfTest {
             guard wait({ draft.draftExport?.sheet != nil }), let sheet = draft.draftExport?.sheet else {
                 check(false, "draft export did not open the shared save panel"); return nil
             }
-            check(sheet.panel.title == exportTitle, "draft export sheet carries the same copy title")
+            check(sheet.panel.title == exportTitle && sheet.panel.prompt == L10n.t("preset.confirm.export", "导出"),
+                  "draft export sheet identifies the copy and labels its confirmation Export")
             sheet.accessory.popup.selectItem(at: BatchExportUI.exportFormats.firstIndex { $0.ext == "jpg" } ?? 0)
             _ = sheet.accessory.popup.sendAction(sheet.accessory.popup.action, to: sheet.accessory.popup.target)
             sheet.accessory.options.apply(ExportOptions(stripGPS: true))

@@ -52,6 +52,7 @@ final class SinglePhotoExportPanel {
             suffix = "-resized.jpg"
         case .draft:
             panel.title = SystemPhotoLibraryEditView.exportTitle
+            panel.prompt = L10n.t("preset.confirm.export", "导出")
             panel.message = location
             suffix = "-draft.jpg"
         default:
