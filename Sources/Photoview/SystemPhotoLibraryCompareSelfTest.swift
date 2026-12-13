@@ -204,7 +204,44 @@ enum SystemPhotoLibraryCompareSelfTest {
                 check(versions.map(\.asset) == ["2", "2"] && versions.map(\.version) == [.original, .current],
                       "right-click edited asset uses that asset for both versions")
                 guard let overlay = find(EpiczBeforeAfterView.self, in: viewer.view) else { check(false, "missing before/after controls"); return }
-                versions.forEach { $0.finish(.image(pixels, final: true)) }
+                let zoomIn = #selector(ViewerViewController.zoomIn(_:))
+                let zoomCommand = NSMenuItem(title: "", action: zoomIn, keyEquivalent: "")
+                check(!viewer.validateMenuItem(zoomCommand), "Before/After disables zoom until a rendition loads")
+                versions.last?.finish(.image(pixels, final: true))
+                window.contentView?.layoutSubtreeIfNeeded()
+                check(window.makeFirstResponder(overlay.afterView) && window.firstResponder === overlay.afterView &&
+                      overlay.beforeView.currentImage == nil && overlay.afterView.currentImage != nil,
+                      "the edited rendition loads and can receive focus while the original is pending")
+                check(viewer.validateMenuItem(zoomCommand), "Before/After enables menu zoom on the loaded edited rendition")
+                let initialZoom = overlay.afterView.viewState.zoom
+                _ = NSApp.sendAction(zoomIn, to: viewer, from: zoomCommand)
+                check(overlay.afterView.viewState.zoom > initialZoom, "the Zoom menu magnifies the focused edited rendition")
+                check(window.makeFirstResponder(overlay.beforeView), "the pending original can receive focus")
+                check(viewer.validateMenuItem(zoomCommand), "Before/After falls back to the loaded rendition when focus has no pixels")
+                let editedZoom = overlay.afterView.viewState.zoom
+                _ = NSApp.sendAction(zoomIn, to: viewer, from: zoomCommand)
+                check(overlay.afterView.viewState.zoom > editedZoom, "the Zoom menu magnifies the loaded fallback rendition")
+                window.setContentSize(NSSize(width: 480, height: 360))
+                window.contentView?.layoutSubtreeIfNeeded()
+                let actualSize = #selector(ViewerViewController.zoomActual(_:))
+                let actualSizeCommand = NSMenuItem(title: "", action: actualSize, keyEquivalent: "")
+                _ = NSApp.sendAction(actualSize, to: viewer, from: actualSizeCommand)
+                check(abs(overlay.afterView.debugImageFrame.width / overlay.afterView.pixelSize.width - 1) < 0.01,
+                      "an unloaded original does not cap Actual Size on the edited rendition")
+                // Resizing can replace the pending PhotoKit request with one sized for the new viewport.
+                let pendingOriginal = requests().last {
+                    $0.asset == "2" && $0.version == .original && !source.cancelled.contains($0.token)
+                }
+                pendingOriginal?.finish(.image(pixels, final: true))
+                check(overlay.beforeView.currentImage != nil &&
+                      abs(overlay.beforeView.viewState.zoom - overlay.afterView.viewState.zoom) < 0.02,
+                      "the late original adopts the zoom of the edited rendition")
+                check(window.makeFirstResponder(overlay.afterView) && viewer.comparison?.zoomTarget === overlay.afterView,
+                      "zoom follows the edited pane when both renditions are loaded and the edited pane has focus")
+                check(window.makeFirstResponder(overlay.beforeView) && viewer.comparison?.zoomTarget === overlay.beforeView,
+                      "zoom follows the original pane when focus moves back")
+                window.setContentSize(initialSize)
+                window.contentView?.layoutSubtreeIfNeeded()
                 let title = viewer.titleBar.convert(viewer.titleBar.bounds, to: nil)
                 let blank = NSPoint(x: title.midX - 32, y: title.midY)
                 let origin = window.frame.origin

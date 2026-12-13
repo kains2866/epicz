@@ -69,10 +69,17 @@ final class LibraryPairPreview {
     private var lookup: Task<Void, Never>?
     private var transfer: Task<Void, Never>?
     private let access: LibraryOriginalAccess?
+    private var pausedRenditions: [LibraryResourcePair.Member?: LibraryImageStatus] = [:]
     private(set) var pair: LibraryResourcePair?
     private(set) var member: LibraryResourcePair.Member?
 
     init(source: SystemLibraryProviding) { access = (source as? LibraryPairSource)?.pairAccess }
+
+    func rememberPause(_ status: LibraryImageStatus) { pausedRenditions[member] = status.awaitingAction }
+
+    func pausedStatus(for member: LibraryResourcePair.Member?) -> LibraryImageStatus? { pausedRenditions[member] }
+
+    func clearPauses() { pausedRenditions.removeAll() }
 
     func reset() {
         cancelLookup()

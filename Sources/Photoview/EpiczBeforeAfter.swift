@@ -138,14 +138,19 @@ final class EpiczBeforeAfterView: NSView {
     }
 
     private func constrainedViewState(_ state: ZoomableImageView.ViewState) -> ZoomableImageView.ViewState {
-        let beforeRange = beforeView.viewStateZoomRange
-        let afterRange = afterView.viewStateZoomRange
-        let zoom = min(max(state.zoom, beforeRange.lowerBound, afterRange.lowerBound),
-                       beforeRange.upperBound, afterRange.upperBound)
-        let beforeInsets = beforeView.viewStateCenterInsets(at: zoom)
-        let afterInsets = afterView.viewStateCenterInsets(at: zoom)
-        let minX = max(beforeInsets.x, afterInsets.x)
-        let minY = max(beforeInsets.y, afterInsets.y)
+        // A pending rendition contributes its constraints once it has pixels.
+        let before = beforeView.currentImage != nil ? beforeView : nil
+        let after = afterView.currentImage != nil ? afterView : nil
+        guard let first = before ?? after else { return state }
+        let second = before != nil ? after : nil
+        let firstRange = first.viewStateZoomRange
+        let secondRange = second?.viewStateZoomRange ?? firstRange
+        let zoom = min(max(state.zoom, firstRange.lowerBound, secondRange.lowerBound),
+                       firstRange.upperBound, secondRange.upperBound)
+        let firstInsets = first.viewStateCenterInsets(at: zoom)
+        let secondInsets = second?.viewStateCenterInsets(at: zoom) ?? firstInsets
+        let minX = max(firstInsets.x, secondInsets.x)
+        let minY = max(firstInsets.y, secondInsets.y)
         return .init(fit: false, zoom: zoom,
                      center: CGPoint(x: min(max(state.center.x, minX), 1 - minX),
                                      y: min(max(state.center.y, minY), 1 - minY)))

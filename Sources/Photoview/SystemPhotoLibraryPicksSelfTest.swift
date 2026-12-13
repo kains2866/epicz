@@ -120,6 +120,7 @@ enum SystemPhotoLibraryPicksSelfTest {
     static func run() -> Int32 {
         var failures: Int32 = 0
         let cases: [(String, () throws -> Void)] = [
+            ("filter selection toggles one criterion and maps legacy tags", filterSelection),
             ("local rating backs an asset when the runtime lacks native ratings", localFallback),
             ("a pre-existing local rating survives an upgrade and migrates on user write", upgradePreservation),
             ("ordinary browsing shows local thumbnail badges and the current effective rating", browseFeedback),
@@ -150,6 +151,30 @@ enum SystemPhotoLibraryPicksSelfTest {
     }
 
     // MARK: - Cases
+
+    private static func filterSelection() throws {
+        var selection = LibraryPickFilterSelection()
+        let all = LibraryPickFilterTag.all
+        let picked = LibraryPickFilterTag.picked
+        let rating = LibraryPickFilterTag.rating(3)
+        try expect(selection.select(tag: all) && !selection.filter.isActive,
+                   "All Photos is accepted while nothing is filtered and keeps the filter empty")
+        try expect(!selection.select(tag: 99) && !selection.filter.isActive, "an unknown tag is rejected and leaves the filter alone")
+        try expect(selection.select(tag: picked) && selection.matches(tag: picked), "selecting Picks activates the picks filter")
+        try expect(selection.select(tag: rating) && selection.matches(tag: rating) && !selection.matches(tag: picked),
+                   "selecting a rating replaces the picks filter")
+        try expect(selection.select(tag: rating) && selection.matches(tag: all), "selecting the same rating clears the filter")
+        let orange = TagColor.orange.index
+        try expect(LibraryPickFilterSelection.tag(3, from: .legacyRating) == rating &&
+                   LibraryPickFilterSelection.tag(orange, from: .legacyColor) == LibraryPickFilterTag.color(orange) &&
+                   LibraryPickFilterSelection.tag(0, from: .legacyMarkedOnly) == picked,
+                   "legacy rating, color and marked-only selectors resolve to their filter tags")
+        try expect(LibraryPickFilterSelection.tag(0, from: .legacyRating) == all &&
+                   LibraryPickFilterSelection.tag(0, from: .legacyColor) == all &&
+                   LibraryPickFilterSelection.tag(6, from: .legacyRating) == nil &&
+                   LibraryPickFilterSelection.tag(-1, from: .legacyColor) == nil,
+                   "legacy rating and color tags clear at zero and reject invalid values")
+    }
 
     private static func localFallback() throws {
         let (defaults, suite) = try isolatedDefaults()

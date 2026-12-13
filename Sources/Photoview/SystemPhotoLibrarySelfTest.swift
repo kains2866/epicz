@@ -255,7 +255,13 @@ enum SystemPhotoLibrarySelfTest {
         func visible(_ buttons: [NSButton]) -> [Bool] {
             buttons.map { !$0.isHiddenOrHasHiddenAncestor && ($0.superview?.alphaValue ?? 0) > 0.99 }
         }
-        func checkVisible(_ expected: [Bool], _ description: String) {
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        func waitForAnimation(_ ready: () -> Bool) {
+            let deadline = Date().addingTimeInterval(1)
+            while !ready() && Date() < deadline { wait(0.01) }
+        }
+        func checkVisible(_ expected: [Bool], _ description: String, afterAnimation: Bool = false) {
+            if afterAnimation { waitForAnimation { visible(folderArrows) == expected && visible(photosArrows) == expected } }
             let folderState = visible(folderArrows), photosState = visible(photosArrows)
             check(folderState == expected && photosState == expected, "\(description) (folder \(folderState), Photos \(photosState))")
         }
@@ -263,7 +269,6 @@ enum SystemPhotoLibrarySelfTest {
             let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view.superview)
             return viewer.view.hitTest(point) === button
         }
-        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let width = photos.view.bounds.width
         let browseBar = photos.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }.first
         func barStates() -> (folder: [Bool], photos: [Bool]) {
@@ -277,14 +282,13 @@ enum SystemPhotoLibrarySelfTest {
             return (folderState, photosState)
         }
         func checkBars(_ expected: [Bool], _ description: String, afterAnimation: Bool = false) {
-            var state = barStates()
             if afterAnimation {
-                let deadline = Date().addingTimeInterval(1)
-                while (state.folder != expected || state.photos != expected) && Date() < deadline {
-                    wait(0.01)
-                    state = barStates()
+                waitForAnimation {
+                    let state = barStates()
+                    return state.folder == expected && state.photos == expected
                 }
             }
+            let state = barStates()
             check(state.folder == expected && state.photos == expected,
                   "\(description) (folder \(state.folder), Photos \(state.photos))")
         }
@@ -300,8 +304,7 @@ enum SystemPhotoLibrarySelfTest {
         checkBars([true, true, false], "the top edge reveals only the title and corner buttons after departure")
         checkVisible([false, false], "top corner belongs to the top zone in both viewers")
         moveBoth(x: 4)
-        wait(0.2)
-        checkVisible([true, false], "edges mode only reveals the approached arrow")
+        checkVisible([true, false], "edges mode only reveals the approached arrow", afterAnimation: true)
         check(hitTest(folderArrows[0], in: folder) && hitTest(photosArrows[0], in: photos),
               "left paging buttons receive clicks above the two canvases")
         photosArrows[0].performClick(nil)
@@ -350,9 +353,8 @@ enum SystemPhotoLibrarySelfTest {
         finishPhoto()
         ViewerViewController.toolbarMode = .mouseMove
         moveBoth(x: width / 2)
-        wait(0.2)
-        checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center")
-        checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center")
+        checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center", afterAnimation: true)
+        checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center", afterAnimation: true)
         let toolbarAction = #selector(ViewerViewController.toggleToolbar(_:))
         let toolbarMenu = NSMenuItem(title: "", action: toolbarAction, keyEquivalent: "")
         func menusMatch(_ state: NSControl.StateValue) -> Bool {
@@ -376,11 +378,9 @@ enum SystemPhotoLibrarySelfTest {
         wait(0.2)
         checkBars([false, false, false], "never mode leaves the photo action bar hidden at the bottom edge")
         moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
-        wait(0.2)
-        checkBars([false, true, false], "never mode reveals the title at the top edge")
+        checkBars([false, true, false], "never mode reveals the title at the top edge", afterAnimation: true)
         moveBoth(x: width - 4)
-        wait(0.2)
-        checkVisible([false, true], "never mode keeps the side-edge arrow behavior")
+        checkVisible([false, true], "never mode keeps the side-edge arrow behavior", afterAnimation: true)
         photos.strip.collectionView.onClick?(0, [])
         photos.strip.collectionView.onClick?(2, .command)
         photosArrows[1].performClick(nil)
@@ -403,18 +403,76 @@ enum SystemPhotoLibrarySelfTest {
             _ = photosArrows[1].sendAction(photosArrows[1].action, to: photosArrows[1].target)
             check(unavailable(photosArrows) && photos.displayedAsset?.id == previous, description)
         }
-        check(photos.beginPeek(), "paging fixture opens temporary preview")
-        checkBlocked("temporary preview hides and disables the paging buttons")
-        photos.endPeek()
+        do {
+            let mode = ViewerViewController.toolbarMode
+            ViewerViewController.toolbarMode = .mouseMove
+            defer { ViewerViewController.toolbarMode = mode }
+            let infoItem = NSMenuItem(title: "", action: #selector(photos.toggleInfoPanel(_:)), keyEquivalent: "")
+            let stripItem = NSMenuItem(title: "", action: #selector(photos.toggleFilmstrip(_:)), keyEquivalent: "")
+            let stripButton = browseButtons.first { $0.identifier?.rawValue == "photoLibrary.browse.strip" }
+            check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "Info is available before a temporary preview")
+            photos.canvas.enterPeek()
+            check(photos.isPeeking, "paging fixture opens temporary preview")
+            checkBlocked("temporary preview hides and disables the paging buttons")
+            check(!photos.tools.info.isEnabled && !photos.validateMenuItem(infoItem),
+                  "entering temporary preview disables the Info button and menu item")
+            check(stripButton?.isEnabled == false && !photos.validateMenuItem(stripItem),
+                  "entering temporary preview disables the filmstrip button and menu item")
+
+            photos.canvas.onNavigate?(1)
+            finishPhoto()
+            check(photos.displayedAsset?.id == "1" && !photos.tools.info.isEnabled, "Info stays disabled when paging in temporary preview")
+            photos.canvas.onNavigate?(-1)
+            finishPhoto()
+            check(photos.displayedAsset?.id == "0" && !photos.tools.info.isEnabled, "Info stays disabled after paging back in temporary preview")
+            photos.canvas.endPeek()
+            move(photos, to: CGPoint(x: photos.view.bounds.midX, y: photos.view.bounds.maxY - 4))
+            check(!photos.tools.info.isHiddenOrHasHiddenAncestor && photos.tools.info.isEnabled && photos.validateMenuItem(infoItem),
+                  "ending temporary preview after paging restores the visible Info button and menu item")
+            check(stripButton?.isEnabled == true && photos.validateMenuItem(stripItem),
+                  "ending temporary preview restores the filmstrip button and menu item")
+        }
         photos.toggleSlideshow(nil)
         check(photos.slideshow.active, "paging fixture starts a slideshow")
         checkBlocked("slideshow keeps control of pointer motion and disables browse paging buttons")
         photos.stopSlideshow()
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow) {
+                let mode = ViewerViewController.toolbarMode
+                ViewerViewController.toolbarMode = .mouseMove
+                defer { ViewerViewController.toolbarMode = mode }
+                let geometry: [(String, Selector)] = [
+                    ("rotateLeft", #selector(photos.rotateCCW(_:))),
+                    ("rotateRight", #selector(photos.rotateCW(_:))),
+                    ("crop", #selector(photos.straighten(_:))),
+                ]
+                @MainActor func checkGeometry(enabled: Bool) {
+                    hoverBar(.bottom, in: photos)
+                    for (id, action) in geometry {
+                        let button = browseButtons.first { $0.identifier?.rawValue == "photoLibrary.browse.\(id)" }
+                        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                        check(button?.isHiddenOrHasHiddenAncestor == false && button?.isEnabled == enabled
+                              && photos.validateMenuItem(item) == enabled,
+                              "\(id) button and menu reflect content edit access for photo \(photos.displayedAsset?.id ?? "nil")")
+                    }
+                }
+                checkGeometry(enabled: true)
+                source.readOnly[.content] = ["1"]
+                photos.canvas.onNavigate?(1)
+                finishPhoto()
+                checkGeometry(enabled: false)
+                photos.canvas.onNavigate?(-1)
+                finishPhoto()
+                checkGeometry(enabled: true)
+                source.readOnly[.content] = nil
+
                 photos.toggleCompare(nil)
                 check(photos.comparison != nil, "paging fixture opens comparison")
                 checkBlocked("comparison owns navigation while the browse paging buttons are disabled")
+                for (_, action) in geometry {
+                    let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                    check(!photos.validateMenuItem(item), "comparison disables the \(action) menu item")
+                }
                 photos.endComparison(resume: true)
             }
         } catch { check(false, "cannot focus the paging fixture for comparison: \(error)") }
@@ -440,6 +498,28 @@ enum SystemPhotoLibrarySelfTest {
         source.permission = .denied
         source.changed?()
         check(unavailable(photosArrows) && photos.stopped, "losing Photos access disables paging controls and stops the source")
+    }
+
+    /// The canvas request slot must cancel an ID that arrives after its own completion already ended the generation.
+    private static func checkCanvasRequestSlot(check: (Bool, String) -> Void) {
+        let slot = LibraryCanvasRequest()
+        let first = slot.cancel()
+        check(first == nil && slot.generation == 1, "a fresh slot has nothing to cancel and starts its first generation")
+
+        // PhotoKit delivers the completion before `request` returns the ID.
+        slot.finish(slot.generation)
+        check(!slot.accept(41, for: 1) && slot.token == nil, "an ID arriving after its completion is handed back for cancellation")
+        check(slot.isCurrent(2), "finishing a generation advances it")
+
+        // The usual order: the ID arrives first, then a later cancel returns it.
+        check(slot.accept(42, for: 2) && slot.token == 42, "an ID for the current generation is kept")
+        let second = slot.cancel()
+        check(second == 42 && slot.token == nil && !slot.isCurrent(2), "cancelling returns the in-flight ID and ends the generation")
+
+        // A completion from an older generation cannot finish the current one.
+        slot.finish(2)
+        check(slot.isCurrent(3), "a stale completion leaves the current generation alone")
+        check(slot.accept(43, for: 3), "the current generation still accepts its ID")
     }
 
     private static func checkInfoDocking(check: (Bool, String) -> Void) {
@@ -580,6 +660,7 @@ enum SystemPhotoLibrarySelfTest {
 
         checkPagingControls(in: fixtures, record: check)
         checkInfoDocking(check: check)
+        checkCanvasRequestSlot(check: check)
 
         final class FilenameLibrary: FakeLibrary {
             var filenameRequests: [(String, (String?) -> Void)] = []
