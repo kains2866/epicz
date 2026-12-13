@@ -2041,6 +2041,7 @@ final class ViewerViewController: NSViewController {
         keepStripSelection = true
         showImage(resetToFit: true, pairZoom: zoom)
         keepStripSelection = false
+        refreshExportControl()
     }
 
     // MARK: - 排序
@@ -2337,11 +2338,12 @@ final class ViewerViewController: NSViewController {
     /// 只改选中态，不 reloadData（整条重建会让所有可见格子重新取缩略图）。
     /// 翻页、换筛选等都会回到只选当前这张；在多选里点来点去时保留多选
     func syncFilmstripSelection() {
-        defer { refreshExportControl() }
         let cv = filmstrip.collectionView
-        guard !folder.items.isEmpty else { return }
         let target = IndexPath(item: folder.index, section: 0)
+        // Paging within the same group leaves the export count and title unchanged.
         if keepStripSelection, cv.selectionIndexPaths.contains(target) { return }
+        defer { refreshExportControl() }
+        guard !folder.items.isEmpty else { return }
         stripAnchor = nil
         if cv.selectionIndexPaths == [target] { return }
         cv.selectionIndexPaths = [target]
@@ -5201,6 +5203,22 @@ final class ViewerViewController: NSViewController {
         return raw.filter { !Video.isVideo($0) }
     }
 
+    private func exportableTargetCount() -> Int {
+        if cleanup == nil, compareView == nil {
+            let selection = filmstrip.collectionView.selectionIndexPaths
+            if selection.count > 1 {
+                let items = folder.items
+                var selected = 0, photos = 0
+                for index in selection where items.indices.contains(index.item) {
+                    selected += 1
+                    if !Video.isVideo(items[index.item].url) { photos += 1 }
+                }
+                if selected > 1 { return photos }
+            }
+        }
+        return folder.current != nil && !currentIsVideo ? 1 : 0
+    }
+
     private func exportCommands(targetCount: Int) -> ViewerExportCommands {
         ViewerExportCommands(selection: .folder(targetCount), isReady: cleanup == nil && !isProcessing &&
                              singleExport == nil && !isConfirmingBatchExport && view.window?.attachedSheet == nil)
@@ -5208,7 +5226,7 @@ final class ViewerViewController: NSViewController {
 
     private func refreshExportControl() {
         guard isViewLoaded else { return }
-        toolbarView.updateExportControl(exportCommands(targetCount: exportableTargets().count))
+        toolbarView.updateExportControl(exportCommands(targetCount: exportableTargetCount()))
     }
 
     @objc private func exportSheetChanged(_ note: Notification) {
@@ -8873,7 +8891,7 @@ extension ViewerViewController: NSMenuItemValidation {
             return compareView == nil && folder.count > 0
         }
         if let mode = ViewerExportCommands.menuMode(for: menuItem.action) {
-            return exportCommands(targetCount: exportableTargets().count).validate(menuItem, mode: mode)
+            return exportCommands(targetCount: exportableTargetCount()).validate(menuItem, mode: mode)
         }
         if menuItem.action == #selector(toggleLUTPanel(_:)) {
             return lutPanel?.window?.isVisible == true || canUseLUTPanel

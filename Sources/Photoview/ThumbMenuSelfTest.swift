@@ -350,6 +350,46 @@ extension ViewerViewController {
         check(FileManager.default.fileExists(atPath: "\(workDir)/shot-\(lang)-1.png") && FileManager.default.fileExists(atPath: "\(workDir)/shot-\(lang)-3.png"), "shots written")
 
         backdrop.close()
+        do {
+            let fixture = root.appendingPathComponent("export-selection", isDirectory: true)
+            let files = FileManager.default
+            try files.createDirectory(at: fixture, withIntermediateDirectories: false)
+            let input = root.appendingPathComponent("photos/a1.jpg")
+            let photos = try (0..<1_000).map { index in
+                let photo = fixture.appendingPathComponent(String(format: "%04d.jpg", index))
+                try files.linkItem(at: input, to: photo)
+                return photo
+            }
+            open(urls: photos)
+            let expected = L10n.f("menu.exportAsCount", "批量导出 %d 张…", photos.count)
+            check(exportButton?.accessibilityLabel() == expected, "all 1,000 selected pictures are counted")
+            let firstIndex = folder.index
+            // The refresh would replace this tooltip even if the count stayed the same.
+            exportButton?.toolTip = "Paging fixture"
+            for _ in 0..<10 { navigateForward(nil) }
+            check(folder.index == firstIndex + 10 && cv.selectionIndexPaths.count == photos.count &&
+                  exportButton?.toolTip == "Paging fixture", "paging through 1,000 selected pictures skips the export count refresh")
+
+            let videosEnabled = Video.enabled
+            Video.enabled = true
+            defer { Video.enabled = videosEnabled }
+            let video = fixture.appendingPathComponent("only-video.mp4")
+            try Data().write(to: video)
+            open(url: video)
+            let exportActions = [export, #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)), presets]
+            check(folder.current?.url == video && exportButton?.isEnabled == false && exportActions.allSatisfy { action in
+                !validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: ""))
+            }, "a video-only selection disables all four export commands")
+            open(urls: [photos[0], photos[1], video])
+            let expectedTargets = Array(photos.prefix(2))
+            let mixedTitle = L10n.f("menu.exportAsCount", "批量导出 %d 张…", expectedTargets.count)
+            check(cv.selectionIndexPaths.count == 3 && exportableTargets() == expectedTargets &&
+                  exportButton?.isEnabled == true && exportButton?.accessibilityLabel() == mixedTitle &&
+                  mainExport.map { validateMenuItem($0) && $0.title == mixedTitle } == true,
+                  "a mixed selection counts and exports only the selected pictures in folder order")
+        } catch {
+            check(false, "export selection fixtures: \(error)")
+        }
         NSLog("THUMBMENU checks=%d failures=%d", checks, failures)
         if failures > 0 { exit(1) }
         NSApp.terminate(nil)
