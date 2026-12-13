@@ -1723,8 +1723,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if selection.members.count > 1 {
             let picked = selection.members.keys
             let current = index
-            var next = delta > 0 ? picked.lazy.filter { $0 > current }.min() : picked.lazy.filter { $0 < current }.max()
-            if next == nil, ViewerViewController.wrapAround { next = delta > 0 ? picked.min() : picked.max() }
+            let next = FilmstripSelectionRules.next(in: Set(picked), displayed: current, delta: delta,
+                                                    wrap: ViewerViewController.wrapAround)
             if let next {
                 if editor?.canLeavePreparation == true {
                     guard next != index, hasAccess() else { return }
