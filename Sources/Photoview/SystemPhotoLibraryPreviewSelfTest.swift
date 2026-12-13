@@ -46,7 +46,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
         guard let window = host.window, let folder = host.contentViewController as? ViewerViewController else { return 1 }
         let pauseText = L10n.t("msg.slidePaused", "已暂停 · 点一下继续")
         folder.flash(pauseText)
-        let folderHint = find(ViewerMessageHUD.self, folder.view)
+        let folderHint = folder.view.subviews.compactMap { $0 as? ViewerMessageHUD }.first
         check(folderHint?.message.stringValue == pauseText && folderHint?.isHidden == false,
               "folder messages still appear in the shared HUD")
         host.contentViewController = viewer

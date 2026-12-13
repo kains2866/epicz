@@ -45,6 +45,9 @@ enum SystemPhotoLibraryLUTSelfTest {
             }
         }
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func previewHUD(in view: NSView) -> NSView? {
+            descendants(view).first { $0.identifier?.rawValue == "viewer.lutPreview" && !$0.isHiddenOrHasHiddenAncestor }
+        }
         let store = try EpiczLUTStore.applicationSupport()
         let file = scratch.appendingPathComponent("fixture.cube")
         try ("LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 17 * 17 * 17)).write(to: file, atomically: true, encoding: .utf8)
@@ -138,6 +141,15 @@ enum SystemPhotoLibraryLUTSelfTest {
             try expect(canvas.unfilteredDisplayImage === original, "grading replaced the unfiltered source")
         }
         try checkGrade(draft, 0.5)
+        guard let hud = previewHUD(in: root) else { throw Failure(description: "the rendered photo has no LUT preview indicator") }
+        let previewTitle = L10n.t("lut.preview.title", "LUT 预览")
+        let savedVersion = L10n.t("lut.preview.photosSaved", "分享和拷贝使用已保存的版本。")
+        try expect([previewTitle, savedVersion].allSatisfy { title in
+            descendants(hud).contains { ($0 as? NSTextField)?.stringValue == title }
+        }, "the canvas did not identify the preview and the Photos version used for Share and Copy")
+        guard let close = descendants(hud).compactMap({ $0 as? NSButton }).first(where: {
+            $0.title == L10n.t("lut.preview.close", "关闭预览")
+        }) else { throw Failure(description: "the LUT indicator has no Close Preview button") }
         func strength(_ value: Double) {
             slider.doubleValue = value
             _ = slider.sendAction(slider.action, to: slider.target)
@@ -146,6 +158,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         strength(0.25)
         request.finish(.image(final, final: true))
         try checkGrade(final, 0.25)
+        try EpiczLUTRenderingSelfTest.verifyPreviewLayout(hud, close: close, in: canvas, named: "photos")
         let defaults = UserDefaults.standard
         let previousFormat = defaults.object(forKey: "export.format")
         defer { defaults.set(previousFormat, forKey: "export.format") }
@@ -154,6 +167,9 @@ enum SystemPhotoLibraryLUTSelfTest {
         }
         defaults.set(png, forKey: "export.format")
         viewer.exportDirectory = scratch
+        let export = NSMenuItem(title: "", action: #selector(viewer.exportAs(_:)), keyEquivalent: "")
+        let copyTitle = L10n.t("menu.exportCopy", "导出副本…")
+        try expect(viewer.validateMenuItem(export) && export.title == copyTitle, "the Photos export command did not identify the copy")
         viewer.exportAs(nil)
         try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
             let copy = NSMenuItem(title: "", action: #selector(viewer.copyImage(_:)), keyEquivalent: "")
@@ -179,6 +195,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         try FileManager.default.copyItem(at: saved, to: folderSource)
         details.deliver?(.success(saved))
         guard let sheet = viewer.photoExport?.sheet else { throw Failure(description: "library export sheet missing") }
+        try expect(sheet.panel.title == copyTitle, "the Photos export sheet did not identify the copy")
         try wait("export did not inherit the live LUT strength") { sheet.accessory.options.selectedLUT?.intensity == 0.75 }
         try wait("save sheet did not select the fixture directory") {
             sheet.panel.url?.deletingLastPathComponent().resolvingSymlinksInPath().path == scratch.resolvingSymlinksInPath().path
@@ -219,9 +236,25 @@ enum SystemPhotoLibraryLUTSelfTest {
         try wait("folder and Photos inspection differ with a visible LUT") { inspectionMatches(gradedHistogram) }
         let gradedMask = canvas.debugInspectMaskBytes
         _ = folder.setViewerLUT(nil)
-        popup.selectItem(at: 0)
-        _ = popup.sendAction(popup.action, to: popup.target)
-        try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage === final, "Off did not restore the original")
+        let savedPresetName = UUID().uuidString
+        defer {
+            if let saved = (try? store.loadPresets())?.first(where: { $0.name == savedPresetName }) {
+                try? store.removePreset(id: saved.id)
+            }
+        }
+        guard let name = descendants(content).compactMap({ $0 as? NSTextField }).first(where: \.isEditable),
+              let save = descendants(content).compactMap({ $0 as? NSButton }).first(where: {
+                  $0.title == L10n.t("lut.panel.save", "保存预设")
+              }) else { throw Failure(description: "missing Save Preset controls") }
+        name.stringValue = savedPresetName
+        try expect(save.isEnabled && save.sendAction(save.action, to: save.target), "Save Preset was unavailable")
+        try expect(close.sendAction(close.action, to: close.target), "the Close Preview action did not run")
+        try expect(canvas.lutPreviewImage == nil && canvas.unfilteredDisplayImage === final && previewHUD(in: root) == nil,
+                   "Close Preview did not restore the original and remove the indicator")
+        try wait("the new preset never appeared") { popup.itemTitles.contains(savedPresetName) }
+        let savedPreset = try store.loadPresets().first { $0.name == savedPresetName }
+        try expect(savedPreset?.lut == asset && savedPreset?.intensity == 0.75, "Save Preset lost the LUT or strength")
+        try expect(popup.indexOfSelectedItem == 0, "saving a preset interfered with closing the preview")
         try wait("turning the LUT off did not restore both viewers’ histogram and clipping mask") {
             inspectionMatches(originalHistogram) && canvas.debugInspectMaskBytes != gradedMask
         }
@@ -235,6 +268,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         try Data("invalid cube".utf8).write(to: invalid)
         owner.importCube(from: invalid)
         try wait("failed import did not report an error") { owner.exportBlockReason != nil && owner.exportBlockReason != L10n.t("lut.panel.working", "正在处理 LUT…") }
+        try expect(previewHUD(in: root) == nil && canvas.lutPreviewImage == nil, "a failed LUT import left the earlier preview visible")
         viewer.exportAs(nil)
         try expect(details.requests == 1, "failed LUT exported a different selection")
         popup.selectItem(withTitle: preset.name)
@@ -242,7 +276,8 @@ enum SystemPhotoLibraryLUTSelfTest {
         strength(0.4)
         viewer.navigateForward(nil)
         request.finish(.image(final, final: true))
-        try expect(canvas.unfilteredDisplayImage == nil && canvas.lutPreviewImage == nil, "navigation retained stale pixels")
+        try expect(canvas.unfilteredDisplayImage == nil && canvas.lutPreviewImage == nil && previewHUD(in: root) == nil,
+                   "navigation retained stale pixels or their indicator")
         source.mainRequest?.finish(.image(draft, final: true))
         try checkGrade(draft, 0.4)
         strength(0.9)
@@ -285,7 +320,39 @@ enum SystemPhotoLibraryLUTSelfTest {
         canvas.onEscape?()
         strength(0)
         try wait("zero strength did not preserve the original pixels") { bytes(canvas.lutPreviewImage) == bytes(edited) }
+        try expect(previewHUD(in: root) == nil, "zero intensity presented an active LUT preview")
         strength(0.6)
+        try checkGrade(edited, 0.6)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        viewer.clipboard.pasteboard = board
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            viewer.focusCanvas()
+            viewer.copyImage(nil)
+        }
+        guard let tiff = board.data(forType: .tiff), let copy = CGImageSourceCreateWithData(tiff as CFData, nil) else {
+            throw Failure(description: "Copy did not put the saved image on the isolated pasteboard")
+        }
+        try expect(bytes(CGImageSourceCreateImageAtIndex(copy, 0, nil)) == bytes(edited), "Copy used the visible LUT grade")
+        let shareDirectory = scratch.appendingPathComponent("share")
+        try FileManager.default.createDirectory(at: shareDirectory, withIntermediateDirectories: false)
+        let shareFile = shareDirectory.appendingPathComponent("Saved.png")
+        guard let shareEncoder = CGImageDestinationCreateWithURL(shareFile as CFURL, "public.png" as CFString, 1, nil) else {
+            throw Failure(description: "missing PNG encoder for share")
+        }
+        CGImageDestinationAddImage(shareEncoder, edited, nil)
+        try expect(CGImageDestinationFinalize(shareEncoder), "cannot write the saved share fixture")
+        let savedBytes = try Data(contentsOf: shareFile)
+        var sharedBytes: Data?
+        viewer.presentShare = { files, _, finish in
+            sharedBytes = files.urls.first.flatMap { try? Data(contentsOf: $0) }
+            finish()
+            return {}
+        }
+        viewer.shareCurrent(nil)
+        details.deliver?(.success(shareFile))
+        try expect(details.requests == 4 && sharedBytes == savedBytes, "Share did not hand off the saved rendition")
+        try expect(previewHUD(in: root) === hud, "sharing or copying cleared the visible LUT preview")
         source.permission = .denied
         popup.selectItem(at: 0)
         _ = popup.sendAction(popup.action, to: popup.target)

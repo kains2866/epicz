@@ -230,7 +230,7 @@ extension SystemPhotoLibraryViewController {
             }
         }
         let scope = batchScope(target: target)
-        add(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:)), scope: scope)
+        add(photoExportCommandTitle, #selector(exportAs(_:)), scope: scope)
         add(L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)), scope: scope)
         add(L10n.t("menu.share", "分享…"), #selector(shareCurrent(_:)), scope: scope)
         if let scope, scope.members.count > 1 {

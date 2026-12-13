@@ -37,6 +37,7 @@ final class EpiczLUTPanel: NSWindowController {
     /// Starts disabled. Closing the panel leaves the current selection active.
     /// A preview host should cancel its previous render and check cancellation before displaying a result.
     var onChange: (@MainActor (Selection?) -> Void)?
+    var onSelectionFailure: (@MainActor () -> Void)?
 
     private enum Choice: Equatable {
         case off
@@ -267,6 +268,7 @@ final class EpiczLUTPanel: NSWindowController {
     private func failSelection(_ message: String) {
         selectionFailure = message
         showError(message)
+        onSelectionFailure?()
     }
 
     private func refreshLibrary() {
@@ -352,8 +354,14 @@ final class EpiczLUTPanel: NSWindowController {
         }
     }
 
+    func clearSelection() { select(.off) }
+
     @objc private func selectChoice() {
         guard !isEditingPreset, let choice = popup.selectedItem?.representedObject as? Choice else { return }
+        select(choice)
+    }
+
+    private func select(_ choice: Choice) {
         selectionRevision = UUID()
         selectionTask?.cancel()
         selectionTask = nil
@@ -457,12 +465,9 @@ final class EpiczLUTPanel: NSWindowController {
             switch result {
             case .success(let update):
                 presets = update.presets
-                if let preset = update.selected {
-                    activeChoice = .preset(preset.id)
-                    presetName.stringValue = preset.name
-                } else {
-                    activeChoice = .asset(asset.id)
-                    presetName.stringValue = ""
+                if activeSelection != nil {
+                    activeChoice = update.selected.map { .preset($0.id) } ?? .asset(asset.id)
+                    presetName.stringValue = update.selected?.name ?? ""
                 }
                 rebuildMenu(selecting: activeChoice)
             case .failure(PanelError.duplicateName):

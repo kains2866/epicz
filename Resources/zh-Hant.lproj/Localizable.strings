@@ -1514,6 +1514,11 @@ Return  重新命名目前圖片
 "lut.panel.intensity" = "強度";
 "lut.panel.presetName" = "預設名稱";
 "lut.panel.off" = "關閉";
+"lut.preview.title" = "LUT 預覽";
+"lut.preview.close" = "關閉預覽";
+"lut.preview.photosSaved" = "分享和拷貝使用已儲存的版本。";
+"menu.exportCopy" = "匯出副本…";
+"exp.copy.lutHint" = "可在 LUT 選單中更改或移除副本的濾鏡。";
 "lut.panel.imported" = "已匯入的 LUT";
 "lut.panel.presets" = "預設";
 "lut.panel.working" = "正在處理 LUT…";

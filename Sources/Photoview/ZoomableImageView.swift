@@ -62,6 +62,7 @@ final class ZoomableImageView: NSView {
     private var image: CGImage? {        // 当前显示（已应用旋转）的图
         didSet {
             lutPreviewImage = nil
+            lutPreviewHUD?.isHidden = true
             if !animationActive { onLUTSourceChange?() }
         }
     }
@@ -69,6 +70,7 @@ final class ZoomableImageView: NSView {
     var onLUTSourceChange: (() -> Void)?
     var onLUTPreviewChange: (() -> Void)?
     private(set) var lutPreviewImage: CGImage?
+    private var lutPreviewHUD: ViewerLUTPreviewHUD?
     private var quarterTurns = 0
     /// 拉直的角度（顺时针为正，±45°），在 90° 旋转之后再转；转完居中裁成同比例的正矩形
     private(set) var fineDegrees: Double = 0
@@ -481,8 +483,23 @@ final class ZoomableImageView: NSView {
     var unfilteredDisplayImage: CGImage? { image }
     var debugImage: CGImage? { unfilteredDisplayImage }
 
-    func setLUTPreview(_ preview: CGImage?, for source: CGImage) {
-        guard image === source, preview !== lutPreviewImage else { return }
+    func installLUTPreviewHUD(below top: NSLayoutYAxisAnchor, offset: CGFloat, showsSavedVersion: Bool = false,
+                              onClose: @escaping () -> Void) {
+        let hud = ViewerLUTPreviewHUD(showsSavedVersion: showsSavedVersion, onClose: onClose)
+        lutPreviewHUD = hud
+        addSubview(hud)
+        NSLayoutConstraint.activate([
+            hud.topAnchor.constraint(equalTo: top, constant: offset),
+            hud.centerXAnchor.constraint(equalTo: centerXAnchor),
+            hud.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            hud.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+        ])
+    }
+
+    func setLUTPreview(_ preview: CGImage?, for source: CGImage, intensity: Double = 1) {
+        guard image === source else { return }
+        lutPreviewHUD?.isHidden = preview == nil || intensity == 0
+        guard preview !== lutPreviewImage else { return }
         lutPreviewImage = preview
         let displayed = preview ?? source
         CATransaction.begin()

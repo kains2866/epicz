@@ -422,6 +422,9 @@ final class ViewerViewController: NSViewController {
         view.addSubview(filmstrip)
 
         buildHUD()
+        imageView.installLUTPreviewHUD(below: view.topAnchor, offset: 44) { [weak self] in
+            self?.closeLUTPreview()
+        }
         buildExifPanel()
         buildEmptyState()
         buildToolbar()
@@ -1813,8 +1816,14 @@ final class ViewerViewController: NSViewController {
         guard canUseLUTPanel, let parent = view.window, parent.attachedSheet == nil else { return }
         let panel = lutPanel ?? EpiczLUTPanel()
         panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
+        panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
         lutPanel = panel
         panel.show(attachedTo: parent, sender: sender)
+    }
+
+    private func closeLUTPreview() {
+        if let lutPanel { lutPanel.clearSelection() } else { setViewerLUT(nil) }
+        view.window?.makeFirstResponder(imageView)
     }
 
     @discardableResult
@@ -1840,7 +1849,7 @@ final class ViewerViewController: NSViewController {
 
     @discardableResult
     private func refreshLUTPreview() -> Task<Void, Never>? {
-        guard let selection = lutSelection,
+        guard let selection = lutSelection, lutPanel?.exportBlockReason == nil,
               let url = lutSourceURL, folder.current?.url == url, canUseLUTPanel,
               loader.cachedInfo(for: url)?.isAnimated != true, !imageView.isShowingDraft,
               let source = imageView.unfilteredDisplayImage else {
@@ -1858,7 +1867,7 @@ final class ViewerViewController: NSViewController {
                   self.imageView.unfilteredDisplayImage === source else { return }
             switch result {
             case .success(let image):
-                self.imageView.setLUTPreview(image, for: source)
+                self.imageView.setLUTPreview(image, for: source, intensity: selection.intensity)
             case .failure:
                 self.imageView.setLUTPreview(nil, for: source)
                 self.flash("\(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")) · \(selection.asset.name)")
@@ -2424,7 +2433,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func leaveForLibrary() {
-        clearLUTPreview()
+        setViewerLUT(nil)
         lutPanel?.close()
         lutPanel = nil
         #if !FLIPIC_PRO
@@ -3579,7 +3588,7 @@ final class ViewerViewController: NSViewController {
         let sortItem = NSMenuItem(title: L10n.t("menu.sort", "排序方式"), action: nil, keyEquivalent: "")
         sortItem.submenu = buildSortMenu()
         menu.addItem(sortItem)
-        add(L10n.t("menu.exportAs", "导出为…"), #selector(exportAs(_:)))
+        add(SinglePhotoExportPanel.copyTitle, #selector(exportAs(_:)))
         add(L10n.t("exp.preset.menu", "导出预设") + "…", #selector(showExportPresets(_:)))
         add(L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(exportToFolder(_:)))
         add(L10n.t("menu.copyImage", "复制图片"), #selector(copyImage(_:)))
@@ -8823,7 +8832,7 @@ extension ViewerViewController: NSMenuItemValidation {
             let targets = exportableTargets()
             menuItem.title = targets.count > 1
                 ? L10n.f("menu.exportAsCount", "批量导出 %d 张…", targets.count)
-                : L10n.t("menu.exportAs", "导出为…")
+                : SinglePhotoExportPanel.copyTitle
             return !targets.isEmpty && !isProcessing
         }
         if menuItem.action == #selector(showExportPresets(_:)) {

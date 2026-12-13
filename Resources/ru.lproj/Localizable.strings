@@ -1509,6 +1509,11 @@ Return  Переименовать текущее изображение
 "lut.panel.intensity" = "Интенсивность";
 "lut.panel.presetName" = "Имя пресета";
 "lut.panel.off" = "Выкл.";
+"lut.preview.title" = "Предпросмотр LUT";
+"lut.preview.close" = "Закрыть предпросмотр";
+"lut.preview.photosSaved" = "При отправке и копировании используется сохранённая версия.";
+"menu.exportCopy" = "Экспортировать копию…";
+"exp.copy.lutHint" = "В меню LUT можно изменить или убрать фильтр для копии.";
 "lut.panel.imported" = "Импортированные LUT";
 "lut.panel.presets" = "Пресеты";
 "lut.panel.working" = "Обработка LUT…";

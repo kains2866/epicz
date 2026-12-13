@@ -1509,6 +1509,11 @@ Return  إعادة تسمية الصورة الحالية
 "lut.panel.intensity" = "الشدة";
 "lut.panel.presetName" = "اسم الإعداد المسبق";
 "lut.panel.off" = "إيقاف";
+"lut.preview.title" = "معاينة LUT";
+"lut.preview.close" = "إغلاق المعاينة";
+"lut.preview.photosSaved" = "تستخدم المشاركة والنسخ النسخة المحفوظة.";
+"menu.exportCopy" = "تصدير نسخة…";
+"exp.copy.lutHint" = "استخدم قائمة LUT لتغيير الفلتر في النسخة أو إزالته.";
 "lut.panel.imported" = "جداول LUT المستوردة";
 "lut.panel.presets" = "الإعدادات المسبقة";
 "lut.panel.working" = "جارٍ معالجة جدول LUT…";

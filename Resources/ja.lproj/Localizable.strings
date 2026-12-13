@@ -1509,6 +1509,11 @@ Return  表示中の画像を名称変更
 "lut.panel.intensity" = "強度";
 "lut.panel.presetName" = "プリセット名";
 "lut.panel.off" = "オフ";
+"lut.preview.title" = "LUTプレビュー";
+"lut.preview.close" = "プレビューを閉じる";
+"lut.preview.photosSaved" = "共有とコピーには保存済みのバージョンが使われます。";
+"menu.exportCopy" = "コピーを書き出す…";
+"exp.copy.lutHint" = "コピーのフィルタを変更または削除するには、LUTメニューを使用します。";
 "lut.panel.imported" = "読み込み済みの LUT";
 "lut.panel.presets" = "プリセット";
 "lut.panel.working" = "LUT を処理中…";

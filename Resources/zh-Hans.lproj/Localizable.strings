@@ -1526,6 +1526,11 @@ Esc  先关掉右上角的照片信息
 "lut.panel.intensity" = "强度";
 "lut.panel.presetName" = "预设名称";
 "lut.panel.off" = "关闭";
+"lut.preview.title" = "LUT 预览";
+"lut.preview.close" = "关闭预览";
+"lut.preview.photosSaved" = "分享和拷贝使用已保存的版本。";
+"menu.exportCopy" = "导出副本…";
+"exp.copy.lutHint" = "可在 LUT 菜单中更改或移除副本的滤镜。";
 "lut.panel.imported" = "已导入的 LUT";
 "lut.panel.presets" = "预设";
 "lut.panel.working" = "正在处理 LUT…";

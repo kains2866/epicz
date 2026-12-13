@@ -385,6 +385,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         browser.addSubview(pagingHint, positioned: .below, relativeTo: notice)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
         browser.addLayoutGuide(overlayArea)
+        // The saved-edit confirmation uses the first row of the overlay.
+        canvas.installLUTPreviewHUD(below: overlayArea.topAnchor, offset: 48, showsSavedVersion: true) { [weak self] in
+            guard let self, self.hasAccess() else { return }
+            self.lutPanel?.clearSelection()
+            self.focusCanvas()
+        }
         let preferredTop = overlayArea.topAnchor.constraint(equalTo: canvas.topAnchor)
         preferredTop.priority = .defaultLow
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
@@ -510,6 +516,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if displayedAsset != nil { resumeCanvas() }
         }
         suspendsOverlays = false
+        refreshLUTPreview()
         if showsInfo, !validatingSelection, detailsPanel?.isHidden != false, let selected { fetchDetails(selected) }
         refreshInspection()
         updateToolButtons()
@@ -519,6 +526,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     override func viewWillDisappear() {
         super.viewWillDisappear()
         suspendsOverlays = true
+        clearLUTPreview()
         endPageFade()
         updateBrowseBar()
         finishTemporaryPreview()
@@ -1076,8 +1084,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(openCopyWith(_:)):
             return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
-        case #selector(exportAs(_:)), #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)),
-             #selector(showExportPresets(_:)), #selector(addBorder(_:)):
+        case #selector(exportAs(_:)):
+            menuItem.title = photoExportCommandTitle
+            return canStartBatch(menuItem)
+        case #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)), #selector(showExportPresets(_:)), #selector(addBorder(_:)):
             return canStartBatch(menuItem)
         case #selector(toggleLUTPanel(_:)): return available && (canUseSavedStill || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
@@ -2458,16 +2468,15 @@ extension SystemPhotoLibraryViewController {
             self.lutSelection = selection
             self.refreshLUTPreview()
         }
+        panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
         lutPanel = panel
         panel.show(attachedTo: parent, sender: sender)
     }
 
     private func refreshLUTPreview() {
-        guard let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
-              canUseSavedStill, let item = selected else {
-            lutPreview.cancel()
-            if lutSelection == nil { clearLUTPreviewFailure() }
-            if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
+        guard !suspendsOverlays, let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
+              lutPanel?.exportBlockReason == nil, canUseSavedStill, let item = selected else {
+            clearLUTPreview()
             return
         }
         lutPreview.request(image: original, selection: selection) { [weak self] result in
@@ -2476,7 +2485,7 @@ extension SystemPhotoLibraryViewController {
             switch result {
             case .success(let image):
                 self.clearLUTPreviewFailure()
-                self.canvas.setLUTPreview(image, for: original)
+                self.canvas.setLUTPreview(image, for: original, intensity: selection.intensity)
             case .failure:
                 self.canvas.setLUTPreview(nil, for: original)
                 let reason = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") + " · " + selection.asset.name
@@ -2484,6 +2493,12 @@ extension SystemPhotoLibraryViewController {
                 if self.photoExport == nil { self.showExportMessage(reason) }
             }
         }
+    }
+
+    private func clearLUTPreview() {
+        lutPreview.cancel()
+        if lutSelection == nil { clearLUTPreviewFailure() }
+        if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
     }
 
     private func clearLUTPreviewFailure() {
@@ -2973,6 +2988,10 @@ extension SystemPhotoLibraryViewController {
         scopeGeneration += 1
         selectionContainsOnlyPhotos = nil
         if let selected { canvas.menu = contextMenu(for: selected) }
+    }
+
+    var photoExportCommandTitle: String {
+        selection.members.count > 1 ? L10n.t("menu.exportAs", "导出为…") : SinglePhotoExportPanel.copyTitle
     }
 
     func batchScope(target: LibraryMenuTarget? = nil) -> LibraryBatchScope? {

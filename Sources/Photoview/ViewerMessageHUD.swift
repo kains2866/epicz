@@ -1,7 +1,7 @@
 import AppKit
 
 /// The folder viewer also appends its metadata and optional action below the message.
-final class ViewerMessageHUD: NSVisualEffectView {
+class ViewerMessageHUD: NSVisualEffectView {
     let stack = NSStackView()
     let message = NSTextField(labelWithString: "")
     private let interactive: Bool
@@ -50,6 +50,37 @@ final class ViewerMessageHUD: NSVisualEffectView {
             topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
         ])
     }
+}
+
+final class ViewerLUTPreviewHUD: ViewerMessageHUD {
+    private let onClose: () -> Void
+
+    init(showsSavedVersion: Bool, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        super.init()
+        identifier = NSUserInterfaceItemIdentifier("viewer.lutPreview")
+        message.stringValue = L10n.t("lut.preview.title", "LUT 预览")
+        let close = NSButton(title: L10n.t("lut.preview.close", "关闭预览"), target: self, action: #selector(closePreview))
+        close.controlSize = .small
+        close.bezelStyle = .rounded
+        stack.removeArrangedSubview(message)
+        let actions = NSStackView(views: [message, close])
+        actions.alignment = .centerY
+        actions.spacing = 12
+        stack.addArrangedSubview(actions)
+        if showsSavedVersion {
+            let saved = NSTextField(wrappingLabelWithString: L10n.t("lut.preview.photosSaved", "分享和拷贝使用已保存的版本。"))
+            saved.font = .systemFont(ofSize: 12)
+            saved.textColor = .secondaryLabelColor
+            saved.preferredMaxLayoutWidth = 360
+            stack.addArrangedSubview(saved)
+            saved.trailingAnchor.constraint(lessThanOrEqualTo: stack.trailingAnchor, constant: -stack.edgeInsets.right).isActive = true
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func closePreview() { onClose() }
 }
 
 final class ViewerRatingBadge: NSVisualEffectView {
