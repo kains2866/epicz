@@ -460,8 +460,6 @@ final class WatermarkStore {
 enum WatermarkMemory {
     static let exportKey = "export.watermarkStyle"
     static let batchKey = "batch.watermarkStyle"
-    /// 菜单「加水印导出…」：下一次打开的 ⌘S 面板直接选上水印
-    static var forceNextExport = false
     static var defaults = UserDefaults.standard
 
     static func last(_ key: String) -> UUID? {

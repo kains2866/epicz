@@ -316,7 +316,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     static let sideInset: CGFloat = 20
 
     init(formats: [String], formatIndex: Int, quality: Double, initialLUT: EpiczExportPreset.LUT? = nil,
-         presetStore: EpiczExportPresetStore = .shared,
+         preselectWatermark: Bool = false, presetStore: EpiczExportPresetStore = .shared,
          lutStore: @escaping EpiczExportPresetUI.LUTStoreProvider = { try EpiczLUTStore.applicationSupport() },
          onChange: @escaping () -> Void) {
         let quality = EpiczExportPresetUI.initialQuality(quality)
@@ -338,8 +338,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         #if FLIPIC_PRO
         initial.effect = FilmEffect.defaultToken   // 现在开着哪一款，默认就导出带哪一款；没开就是无
         #endif
-        options = ExportOptionsView(options: initial, watermarkKey: WatermarkMemory.exportKey, preselectWatermark: WatermarkMemory.forceNextExport)
-        WatermarkMemory.forceNextExport = false
+        options = ExportOptionsView(options: initial, watermarkKey: WatermarkMemory.exportKey, preselectWatermark: preselectWatermark)
         presetControls = EpiczExportPresetUI(store: presetStore, lutStore: lutStore, popup: popup, slider: slider,
                                            options: options, formats: formats.map { title in
             BatchConvert.formats.first { $0.name == title }.flatMap { EpiczExportPreset.Format(rawValue: $0.uti) }
@@ -489,7 +488,7 @@ final class BatchAccessory: NSObject {
     private var folderPrefix: String { mode == .convert ? "Converted" : "Exported" }
 
     init(source: URL?, formatIndex: Int, quality: Double, mode: Mode = .convert, directory: URL? = nil,
-         presetStore: EpiczExportPresetStore = .shared,
+         preselectWatermark: Bool = false, presetStore: EpiczExportPresetStore = .shared,
          lutStore: @escaping EpiczExportPresetUI.LUTStoreProvider = { try EpiczLUTStore.applicationSupport() }) {
         let quality = EpiczExportPresetUI.initialQuality(quality)
         let qualityRange = EpiczExportPreset.qualityRange
@@ -507,8 +506,7 @@ final class BatchAccessory: NSObject {
         initial.effect = FilmEffect.defaultToken
         #endif
         let wmKey = mode == .convert ? WatermarkMemory.batchKey : WatermarkMemory.exportKey
-        options = ExportOptionsView(options: initial, watermarkKey: wmKey, preselectWatermark: WatermarkMemory.forceNextExport)
-        WatermarkMemory.forceNextExport = false
+        options = ExportOptionsView(options: initial, watermarkKey: wmKey, preselectWatermark: preselectWatermark)
         presetControls = EpiczExportPresetUI(store: presetStore, lutStore: lutStore, popup: popup, slider: slider,
                                            options: options, formats: BatchConvert.formats.map {
             EpiczExportPreset.Format(rawValue: $0.uti)
@@ -722,7 +720,8 @@ enum BatchExportUI {
     static var debugSkipDoneAlert = false
 
     static func buildAlert(source: URL?, count: Int, picked: Bool, mode: BatchAccessory.Mode = .convert,
-                           directory: URL? = nil, initialLUT: EpiczExportPreset.LUT? = nil) -> (NSAlert, BatchAccessory) {
+                           directory: URL? = nil, initialLUT: EpiczExportPreset.LUT? = nil,
+                           preselectWatermark: Bool = false) -> (NSAlert, BatchAccessory) {
         let alert = NSAlert()
         let d = UserDefaults.standard
         let fmtKey = mode == .convert ? "batch.format" : "export.format"
@@ -740,7 +739,8 @@ enum BatchExportUI {
             alert.informativeText = L10n.f("exp.batch.resizeInfo", "填长边的像素数，批量导出选中的 %d 张照片，原图不变。", count)
         }
         let acc = BatchAccessory(source: source, formatIndex: d.integer(forKey: fmtKey),
-                                 quality: d.object(forKey: qualKey) as? Double ?? 85, mode: mode, directory: directory)
+                                 quality: d.object(forKey: qualKey) as? Double ?? 85, mode: mode, directory: directory,
+                                 preselectWatermark: preselectWatermark)
         alert.accessoryView = acc.view
         acc.alert = alert
         if mode == .resize { acc.options.focusLongEdge() }
@@ -751,10 +751,11 @@ enum BatchExportUI {
     }
 
     static func promptAndRun(urls: [URL], picked: Bool, mode: BatchAccessory.Mode, in window: NSWindow,
-                             initialLUT: EpiczExportPreset.LUT? = nil, focusPresets: Bool = false,
+                             initialLUT: EpiczExportPreset.LUT? = nil, focusPresets: Bool = false, preselectWatermark: Bool = false,
                              setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
         guard let first = urls.first else { return }
-        let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode, initialLUT: initialLUT)
+        let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode, initialLUT: initialLUT,
+                                     preselectWatermark: preselectWatermark)
         let settings: BatchConvert.Settings
         if let hook = debugBatchHandler {
             let selection = hook(urls, mode, acc)

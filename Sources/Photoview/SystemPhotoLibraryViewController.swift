@@ -501,8 +501,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
                                                name: NSWindow.didResignKeyNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+        NotificationCenter.default.addObserver(self, selector: #selector(windowCommandContextChanged(_:)),
                                                name: NSWindow.didBecomeKeyNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowSheetChanged(_:)),
+                                               name: NSWindow.willBeginSheetNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowSheetChanged(_:)),
+                                               name: NSWindow.didEndSheetNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(stopMotion),
                                                name: NSApplication.didResignActiveNotification, object: nil)
         guard hasAccess() else { return }
@@ -936,8 +940,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         updateToolButtons()
     }
 
-    @objc private func windowBecameKey(_ notification: Notification) {
+    @objc private func windowCommandContextChanged(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === view.window { updateToolButtons() }
+    }
+
+    @objc private func windowSheetChanged(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === view.window else { return }
+        DispatchQueue.main.async { [weak self] in self?.updateToolButtons() }
     }
 
     @objc private func albumMembershipChanged(_ notification: Notification) {
@@ -1092,6 +1101,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if let valid = validateComparison(menuItem) { return valid }
         let available = libraryToolsAvailable
         let action = (menuItem.representedObject as? LibraryContextTarget)?.action ?? menuItem.action
+        if let mode = ViewerExportCommands.menuMode(for: action) {
+            return exportCommands(menuItem).validate(menuItem, mode: mode)
+        }
         switch action {
         case #selector(changeAlbum(_:)): return available && !isPeeking
         case #selector(showPhotoReview(_:)):
@@ -1133,15 +1145,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(openCopyWith(_:)):
             return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
-        case #selector(exportAs(_:)):
-            if let editor {
-                menuItem.title = SystemPhotoLibraryEditView.exportTitle
-                return menuItem.representedObject == nil && editCommandsAvailable && editor.canSubmitDraft
-            }
-            menuItem.title = photoExportCommandTitle
-            return canStartBatch(menuItem)
-        case #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)), #selector(showExportPresets(_:)), #selector(addBorder(_:)):
-            return canStartBatch(menuItem)
+        case #selector(addBorder(_:)): return exportCommands(menuItem).isEnabled(.border)
         case #selector(toggleLUTPanel(_:)): return available && (canUseSavedStill || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
         case #selector(copySelectedNames(_:)): return canStartBatch(menuItem, names: true) && copyItem != nil
@@ -2617,6 +2621,7 @@ extension SystemPhotoLibraryViewController {
 
     @objc private func refreshShortcutTips() {
         pagingControls?.refreshShortcutTips()
+        browseBar.updateExportControl(exportCommands(nil))
         for button in browseBar.browseButtons {
             guard let title = button.accessibilityLabel() else { continue }
             let action: ShortcutAction
@@ -2628,7 +2633,6 @@ extension SystemPhotoLibraryViewController {
             case #selector(browseRotateRight): action = .rotateCW
             case #selector(browseCrop): action = .straighten
             case #selector(toggleFilmstrip(_:)): action = .filmstrip
-            case #selector(exportAs(_:)): action = .exportAs
             case #selector(zoomFit(_:)):
                 button.toolTip = L10n.t("tip.fit", "适应窗口（0 / 双击）")
                 continue
@@ -2699,6 +2703,7 @@ extension SystemPhotoLibraryViewController {
         if !enabled { clearPagingHint() }
         pagingControls.previous.button.isEnabled = enabled
         pagingControls.next.button.isEnabled = enabled
+        browseBar.updateExportControl(exportCommands(nil))
         guard allowsPhotoActions else { return }
         let editable = canEditSavedStill
         for button in browseBar.browseButtons {
@@ -2706,7 +2711,7 @@ extension SystemPhotoLibraryViewController {
             case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
                 button.isEnabled = editable
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
-            case #selector(exportAs(_:)): button.isEnabled = canStartBatch(nil)
+            case #selector(exportAs(_:)): continue
             case #selector(toggleSlideshow(_:)):
                 button.isEnabled = slideshow.active || canStartSlideshow
                 let title = ViewerActionBar.updateSlideshowControl(button, active: slideshow.active)
@@ -3050,8 +3055,13 @@ extension SystemPhotoLibraryViewController {
         if let selected { canvas.menu = contextMenu(for: selected) }
     }
 
-    var photoExportCommandTitle: String {
-        selection.members.count > 1 ? L10n.t("menu.exportAs", "导出为…") : SinglePhotoExportPanel.copyTitle
+    func exportCommands(_ sender: Any?) -> ViewerExportCommands {
+        if let editor {
+            let isCurrentDraft = (sender as? NSMenuItem)?.representedObject == nil && editCommandsAvailable
+            return ViewerExportCommands(selection: .draft, isReady: isCurrentDraft && editor.canSubmitDraft)
+        }
+        let ready = view.window?.attachedSheet == nil && canStartBatch(sender)
+        return ViewerExportCommands(selection: .photos(selection.members.count), isReady: ready)
     }
 
     func batchScope(target: LibraryMenuTarget? = nil) -> LibraryBatchScope? {
@@ -3207,15 +3217,12 @@ extension SystemPhotoLibraryViewController {
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {
+        guard exportCommands(sender).isEnabled(mode) else { return }
         if let editor {
-            // A retained browse context must not export a different rendition from the draft.
-            if mode == .export, (sender as? NSMenuItem)?.representedObject == nil, editCommandsAvailable {
-                editor.exportDraftCopy()
-            }
+            editor.exportDraftCopy()
             return
         }
-        guard canStartBatch(sender), let item = displayedAsset,
-              let window = view.window, window.attachedSheet == nil else { return }
+        guard let item = displayedAsset, let window = view.window else { return }
         if beginBatch(.export(mode), sender: sender) { return }
         batchMessage = nil
         do { _ = try validatedExportLUT() }

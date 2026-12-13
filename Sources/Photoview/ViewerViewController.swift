@@ -159,10 +159,17 @@ final class ViewerViewController: NSViewController {
     }
     private var generation = 0
     private var slideshowTimer: Timer?
-    var isProcessing = false
+    var isProcessing = false {
+        didSet { if oldValue != isProcessing { refreshExportControl() } }
+    }
     private var flashItem: DispatchWorkItem?
     private var isFlashing = false
-    private var singleExport: SinglePhotoExportPanel?
+    private var singleExport: SinglePhotoExportPanel? {
+        didSet { refreshExportControl() }
+    }
+    private var isConfirmingBatchExport = false {
+        didSet { refreshExportControl() }
+    }
     var exportAccessory: ExportAccessory? { singleExport?.accessory }
     var exportEstimateLabel: NSTextField? { exportAccessory?.estimateLabel }
     var exportSavePanel: NSSavePanel? { singleExport?.panel }
@@ -198,7 +205,9 @@ final class ViewerViewController: NSViewController {
     /// 按住空格预览：进入前的窗口与界面状态，退出时原样恢复；非 nil 即正在预览
     private var peekSaved: (frame: NSRect, minSize: NSSize, filmstripHidden: Bool, infoHidden: Bool)?
     /// 清理模式开着时盖在整个看图界面上
-    var cleanup: CleanupController?
+    var cleanup: CleanupController? {
+        didSet { refreshExportControl() }
+    }
     /// 照片上的实况文本（系统支持时才有）；停在一张照片上半秒后才分析，连翻时不分析
     private(set) var liveText: LiveTextController?
     private var liveTextWork: DispatchWorkItem?
@@ -389,6 +398,10 @@ final class ViewerViewController: NSViewController {
                                                name: NSWindow.didEnterFullScreenNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(exportSheetChanged(_:)),
+                                               name: NSWindow.willBeginSheetNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(exportSheetChanged(_:)),
+                                               name: NSWindow.didEndSheetNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange(_:)),
                                                name: SettingsWindowController.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshShortcutTips),
@@ -626,6 +639,7 @@ final class ViewerViewController: NSViewController {
             controlVisibility.reset(to: folderSearchOpen ? [.top] : [])
         }
         syncControls()
+        refreshExportControl()
     }
 
     // MARK: - 空格预览：窗口贴合图片比例（同访达空格预览）
@@ -939,7 +953,7 @@ final class ViewerViewController: NSViewController {
             case #selector(toggleSlideshow(_:)): slideshowButton = button
             case #selector(zoomFit(_:)): button.toolTip = L10n.t("tip.fit", "适应窗口（0 / 双击）")
             case #selector(exportToFolder(_:)): button.toolTip = L10n.t("tip.exportFolder", "把当前显示的照片复制或移动到文件夹（⇧⌘E）")
-            case #selector(exportAs(_:)): button.toolTip = L10n.t("tip.export", "导出压缩副本（⌘S）")
+            case #selector(exportAs(_:)): continue
             default: break
             }
             if let action = Self.shortcutAction(for: selector), let tip = button.toolTip { shortcutTips.append((button, tip, action)) }
@@ -1278,6 +1292,7 @@ final class ViewerViewController: NSViewController {
         keepStripSelection = false
         stripAnchor = nil
         updateRatingLabel()
+        refreshExportControl()
         flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5)
     }
 
@@ -2026,6 +2041,7 @@ final class ViewerViewController: NSViewController {
         keepStripSelection = true
         showImage(resetToFit: true, pairZoom: zoom)
         keepStripSelection = false
+        refreshExportControl()
     }
 
     // MARK: - 排序
@@ -2323,9 +2339,11 @@ final class ViewerViewController: NSViewController {
     /// 翻页、换筛选等都会回到只选当前这张；在多选里点来点去时保留多选
     func syncFilmstripSelection() {
         let cv = filmstrip.collectionView
-        guard !folder.items.isEmpty else { return }
         let target = IndexPath(item: folder.index, section: 0)
+        // Paging within the same group leaves the export count and title unchanged.
         if keepStripSelection, cv.selectionIndexPaths.contains(target) { return }
+        defer { refreshExportControl() }
+        guard !folder.items.isEmpty else { return }
         stripAnchor = nil
         if cv.selectionIndexPaths == [target] { return }
         cv.selectionIndexPaths = [target]
@@ -2386,6 +2404,7 @@ final class ViewerViewController: NSViewController {
             stripAnchor = nil
         }
         keepStripSelection = false
+        refreshExportControl()
         view.window?.makeFirstResponder(imageView)
         if sel.count > 1 { flash(L10n.f("msg.picked", "已选 %d 张", sel.count), seconds: 1.2) }
     }
@@ -2423,6 +2442,7 @@ final class ViewerViewController: NSViewController {
         keepStripSelection = false
         stripAnchor = folder.index
         updateRatingLabel()
+        refreshExportControl()
         if folder.count > 1 { flash(L10n.f("msg.picked", "已选 %d 张", folder.count), seconds: 1.4) }
     }
 
@@ -2685,8 +2705,7 @@ final class ViewerViewController: NSViewController {
         case .edit: openInEditor(nil)
         case .reveal: revealInFinder(nil)
         case .exportAs: exportAs(nil)
-        case .exportPresets:
-            if cleanup == nil, !isProcessing, !exportableTargets().isEmpty { showExportPresets(nil) }
+        case .exportPresets: showExportPresets(nil)
         case .exportWatermarked: exportWithWatermark(nil)
         case .saveRotation: saveRotation(nil)
         case .straighten: straighten(nil)
@@ -2853,6 +2872,7 @@ final class ViewerViewController: NSViewController {
             if !selection.isEmpty {
                 filmstrip.collectionView.selectionIndexPaths = selection
                 stripAnchor = selection.count > 1 ? restoredAnchor : nil
+                refreshExportControl()
             }
         }
         updateMarkedOnlyPill()
@@ -2871,6 +2891,7 @@ final class ViewerViewController: NSViewController {
     @objc private func refreshShortcutTips() {
         pagingControls?.refreshShortcutTips()
         for t in shortcutTips { t.button.toolTip = Shortcuts.tooltip(t.base, t.action) }
+        refreshExportControl()
     }
 
     private static func shortcutAction(for selector: Selector) -> ShortcutAction? {
@@ -5172,7 +5193,7 @@ final class ViewerViewController: NSViewController {
     /// 文件 › 调整尺寸…：就是导出，只是一打开就勾好「长边不超过」，标题和文件名写明是改尺寸。
     /// 用户反馈找不到改分辨率的地方，原来藏在导出的选项里
     @objc func resizeAs(_ sender: Any?) {
-        presentExport(forResize: true)
+        presentExport(.resize)
     }
 
     /// 「导出为…」的目标静态图：多选时是选中的照片，否则是当前这张（跳过视频）
@@ -5182,26 +5203,60 @@ final class ViewerViewController: NSViewController {
         return raw.filter { !Video.isVideo($0) }
     }
 
+    private func exportableTargetCount() -> Int {
+        if cleanup == nil, compareView == nil {
+            let selection = filmstrip.collectionView.selectionIndexPaths
+            if selection.count > 1 {
+                let items = folder.items
+                var selected = 0, photos = 0
+                for index in selection where items.indices.contains(index.item) {
+                    selected += 1
+                    if !Video.isVideo(items[index.item].url) { photos += 1 }
+                }
+                if selected > 1 { return photos }
+            }
+        }
+        return folder.current != nil && !currentIsVideo ? 1 : 0
+    }
+
+    private func exportCommands(targetCount: Int) -> ViewerExportCommands {
+        ViewerExportCommands(selection: .folder(targetCount), isReady: cleanup == nil && !isProcessing &&
+                             singleExport == nil && !isConfirmingBatchExport && view.window?.attachedSheet == nil)
+    }
+
+    private func refreshExportControl() {
+        guard isViewLoaded else { return }
+        toolbarView.updateExportControl(exportCommands(targetCount: exportableTargetCount()))
+    }
+
+    @objc private func exportSheetChanged(_ note: Notification) {
+        guard (note.object as? NSWindow) === view.window else { return }
+        // The parent may not reflect the new attachedSheet until AppKit finishes updating it.
+        DispatchQueue.main.async { [weak self] in self?.refreshExportControl() }
+    }
+
     /// ⌘S：导出压缩副本（单张打开保存面板，多选时直接进入批量导出对话框）
     @objc func exportAs(_ sender: Any?) {
-        presentExport(forResize: false)
+        presentExport(.export)
     }
 
     @objc func showExportPresets(_ sender: Any?) {
-        presentExport(forResize: false, focusPresets: true)
+        presentExport(.presets)
     }
 
-    private func presentExport(forResize: Bool, focusPresets: Bool = false) {
-        guard !isProcessing, let window = view.window else { return }
+    func presentExport(_ mode: SinglePhotoExportPanel.Mode) {
         let targets = exportableTargets()
-        guard let sourceURL = targets.first else { return }
+        guard exportCommands(targetCount: targets.count).isEnabled(mode), let sourceURL = targets.first,
+              let window = view.window else { return }
         if mainViewerActive, let reason = lutPanel?.exportBlockReason {
             flash(reason, seconds: 4)
             return
         }
         if targets.count > 1 {
-            BatchExportUI.promptAndRun(urls: targets, picked: true, mode: forResize ? .resize : .export, in: window,
-                                       initialLUT: activeExportLUT, focusPresets: focusPresets,
+            isConfirmingBatchExport = true
+            defer { isConfirmingBatchExport = false }
+            BatchExportUI.promptAndRun(urls: targets, picked: true, mode: mode == .resize ? .resize : .export, in: window,
+                                       initialLUT: activeExportLUT, focusPresets: mode == .presets, preselectWatermark: mode == .watermark,
                                        setProcessing: { [weak self] in self?.isProcessing = $0 })
             return
         }
@@ -5211,7 +5266,6 @@ final class ViewerViewController: NSViewController {
         let turns = useViewEdits ? imageView.rotationTurns : 0
         let degrees = useViewEdits ? imageView.fineDegrees : 0
         let crop = useViewEdits ? imageView.cropSpec : nil
-        let mode: SinglePhotoExportPanel.Mode = forResize ? .resize : (focusPresets ? .presets : .export)
         let sheet = SinglePhotoExportPanel(source: sourceURL, directory: sourceURL.deletingLastPathComponent(), mode: mode,
                                           initialLUT: loader.cachedInfo(for: sourceURL)?.isAnimated == true ? nil : activeExportLUT,
                                           turns: turns, degrees: degrees, crop: crop, useViewerCache: true)
@@ -8836,32 +8890,11 @@ extension ViewerViewController: NSMenuItemValidation {
             if liveText?.hasTextSelection == true { return true }
             return compareView == nil && folder.count > 0
         }
-        if menuItem.action == #selector(exportAs(_:)) {
-            let targets = exportableTargets()
-            menuItem.title = targets.count > 1
-                ? L10n.f("menu.exportAsCount", "批量导出 %d 张…", targets.count)
-                : SinglePhotoExportPanel.copyTitle
-            return !targets.isEmpty && !isProcessing
-        }
-        if menuItem.action == #selector(showExportPresets(_:)) {
-            return !exportableTargets().isEmpty && !isProcessing
+        if let mode = ViewerExportCommands.menuMode(for: menuItem.action) {
+            return exportCommands(targetCount: exportableTargetCount()).validate(menuItem, mode: mode)
         }
         if menuItem.action == #selector(toggleLUTPanel(_:)) {
             return lutPanel?.window?.isVisible == true || canUseLUTPanel
-        }
-        if menuItem.action == #selector(resizeAs(_:)) {
-            let targets = exportableTargets()
-            menuItem.title = targets.count > 1
-                ? L10n.f("menu.resizeCount", "批量调整尺寸（%d 张）…", targets.count)
-                : L10n.t("menu.resize", "调整尺寸…")
-            return !targets.isEmpty && !isProcessing
-        }
-        if menuItem.action == #selector(exportWithWatermark(_:)) {
-            let targets = exportableTargets()
-            menuItem.title = targets.count > 1
-                ? L10n.f("menu.exportWatermarkedCount", "批量加水印导出（%d 张）…", targets.count)
-                : L10n.t("menu.exportWatermarked", "加水印导出…")
-            return !targets.isEmpty && !isProcessing
         }
         if menuItem.action == #selector(batchConvert(_:)) {
             return !batchTargets().urls.isEmpty && !isProcessing

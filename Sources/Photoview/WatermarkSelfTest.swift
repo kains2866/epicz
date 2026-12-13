@@ -657,8 +657,7 @@ extension ViewerViewController {
         let defaultsBefore = WatermarkMemory.last(WatermarkMemory.exportKey)
         T.check(defaultsBefore == nil, "memory: nothing remembered on first run")
         func accessory(preselect: Bool = false) -> ExportAccessory {
-            WatermarkMemory.forceNextExport = preselect
-            return ExportAccessory(formats: ["JPEG", "PNG", "HEIC"], formatIndex: 0, quality: 85) {}
+            ExportAccessory(formats: ["JPEG", "PNG", "HEIC"], formatIndex: 0, quality: 85, preselectWatermark: preselect) {}
         }
         let a0 = accessory()
         T.check(a0.options.options.watermark == nil && a0.options.watermarkRow.popup.indexOfSelectedItem == 0, "row: default is none (⌘S)")

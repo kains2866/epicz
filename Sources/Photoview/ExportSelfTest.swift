@@ -759,8 +759,8 @@ enum ExportSelfTest {
 
 private final class NSSavePanelValidationTest {
     enum Phase {
-        case open, selectPreset, waitForLookup, pressPendingSave, dismissWarning, pressValidatedSave, readOutput
-        case openCancel, checkOrdinaryFocus, cancel, verifyCancel, cancelBatch, verifyBatchCancel
+        case open, checkOtherSheet, openPresets, selectPreset, waitForLookup, pressPendingSave, dismissWarning, pressValidatedSave, readOutput
+        case openCancel, checkOrdinaryFocus, cancel, verifyCancel, checkWatermark, openBatch, cancelBatch, verifyBatchCancel
     }
 
     var phase = Phase.open
@@ -848,6 +848,12 @@ extension ViewerViewController {
             exit(2)
         }
         let inspector = NSSavePanelValidationTest(buttonDriver: helper)
+        let exportAction = #selector(exportAs(_:))
+        let exportButton = view.subviews.compactMap { $0 as? ViewerActionBar }
+            .flatMap(\.browseButtons).first { $0.action == exportAction }
+        let exportItem = NSMenuItem(title: "", action: exportAction, keyEquivalent: "")
+        T.check(exportButton?.isEnabled == false && !validateMenuItem(exportItem),
+                "an empty folder disables Export Copy in the toolbar and menu")
         let originalLUTStore = EpiczExportPresetUI.debugLUTStore
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -903,6 +909,32 @@ extension ViewerViewController {
                 }
                 switch inspector.phase {
                 case .open:
+                    guard !self.exportableTargets().isEmpty else { return }
+                    T.check(self.validateMenuItem(exportItem) && exportButton?.isEnabled == true &&
+                            exportButton?.accessibilityLabel() == exportItem.title,
+                            "toolbar and menu describe the same single-photo export")
+                    self.isProcessing = true
+                    self.perform(.exportAs)
+                    T.check(!self.validateMenuItem(exportItem) && exportButton?.isEnabled == false && self.exportSavePanel == nil,
+                            "an in-flight operation blocks Export Copy from the menu, toolbar and shortcut")
+                    self.isProcessing = false
+                    T.check(exportButton?.isEnabled == true, "Export Copy becomes available after processing")
+                    guard let window = self.view.window else { finish(false, "missing viewer window"); return }
+                    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                                         backing: .buffered, defer: false)
+                    inspector.phase = .checkOtherSheet
+                    window.beginSheet(sheet)
+                case .checkOtherSheet:
+                    guard let window = self.view.window, let sheet = window.attachedSheet else { return }
+                    self.perform(.exportAs)
+                    T.check(!self.validateMenuItem(exportItem) && exportButton?.isEnabled == false && self.exportSavePanel == nil,
+                            "a separate sheet blocks the export menu, toolbar and shortcut")
+                    inspector.phase = .openPresets
+                    window.endSheet(sheet)
+                case .openPresets:
+                    guard self.view.window?.attachedSheet == nil else { return }
+                    T.check(self.validateMenuItem(exportItem) && exportButton?.isEnabled == true,
+                            "ending a separate sheet restores the export menu and toolbar")
                     let action = NSSelectorFromString("showExportPresets:")
                     guard self.responds(to: action), NSApp.sendAction(action, to: self, from: nil) else {
                         finish(false, "explicit Export Presets action is missing"); return
@@ -973,10 +1005,21 @@ extension ViewerViewController {
                     T.check(remaining == [cancelSource.lastPathComponent] && (try? Data(contentsOf: source)) == original
                             && (try? Data(contentsOf: cancelSource)) == original,
                             "native Cancel closed the sheet without writing a file or changing the original")
+                    inspector.phase = .checkWatermark
+                    self.exportWithWatermark(nil)
+                case .checkWatermark:
+                    guard let panel = self.exportSavePanel, panel.sheetParent != nil, let accessory = self.exportAccessory else { return }
+                    T.check(accessory.options.options.watermark != nil, "the watermark command preselects a watermark in the native export panel")
+                    inspector.phase = .openBatch
+                    panel.cancel(nil)
+                case .openBatch:
+                    guard self.exportSavePanel == nil, self.view.window?.attachedSheet == nil else { return }
                     do { try original.write(to: batchSource) }
                     catch { finish(false, "cannot create batch fixture: \(error)"); return }
                     self.open(urls: [cancelSource, batchSource])
                     guard self.exportableTargets().count == 2 else { finish(false, "batch fixtures were not selected"); return }
+                    T.check(self.validateMenuItem(exportItem) && exportButton?.accessibilityLabel() == exportItem.title,
+                            "opening multiple files updates the toolbar to the batch export title")
                     inspector.phase = .cancelBatch
                     DispatchQueue.main.async {
                         NSApp.sendAction(NSSelectorFromString("showExportPresets:"), to: self, from: nil)
@@ -993,13 +1036,27 @@ extension ViewerViewController {
                             "explicit batch export focuses the named presets menu")
                     T.check(menu?.item(withTitle: name)?.submenu?.item(at: 0)?.isEnabled == true,
                             "the focused batch menu offers the named preset")
+                    T.check(!self.validateMenuItem(exportItem) && exportButton?.isEnabled == false,
+                            "batch confirmation disables another export from the same viewer")
                     inspector.phase = .verifyBatchCancel
                     cancel.performClick(nil)
                 case .verifyBatchCancel:
                     guard NSApp.modalWindow == nil, !self.isProcessing else { return }
                     let remaining = try? FileManager.default.contentsOfDirectory(atPath: cancelFolder.path)
-                    finish(remaining.map(Set.init) == Set([cancelSource.lastPathComponent, batchSource.lastPathComponent]),
-                           "batch Cancel closes the existing export panel without writing output")
+                    T.check(remaining.map(Set.init) == Set([cancelSource.lastPathComponent, batchSource.lastPathComponent]),
+                            "batch Cancel closes the existing export panel without writing output")
+                    WatermarkMemory.remember(nil, key: WatermarkMemory.exportKey)
+                    let savedHandler = BatchExportUI.debugBatchHandler
+                    defer { BatchExportUI.debugBatchHandler = savedHandler }
+                    var watermarks: [Bool] = []
+                    BatchExportUI.debugBatchHandler = { _, _, accessory in
+                        watermarks.append(accessory.options.options.watermark != nil)
+                        return nil
+                    }
+                    self.exportWithWatermark(nil)
+                    self.exportAs(nil)
+                    finish(watermarks == [true, false] && !self.isProcessing && self.validateMenuItem(exportItem),
+                           "cancelling batch watermark export leaves the next ordinary batch without a watermark")
                 }
             }
             RunLoop.main.add(driver, forMode: .common)

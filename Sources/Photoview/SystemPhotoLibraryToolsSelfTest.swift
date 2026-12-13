@@ -364,6 +364,32 @@ enum SystemPhotoLibraryToolsSelfTest {
                     check(false, "missing thumbnail export command \(action)"); continue
                 }
                 check(viewer.validateMenuItem(command), "current thumbnail command enables \(action)")
+                if action == #selector(ViewerViewController.exportAs(_:)) {
+                    let main = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                    let button = viewer.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }
+                        .flatMap(\.browseButtons).first { $0.action == action }
+                    check(viewer.validateMenuItem(main) && button?.isEnabled == true &&
+                          button?.accessibilityLabel() == main.title && main.title == command.title,
+                          "Photos thumbnail context, File menu and toolbar agree on the single-photo copy")
+                    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                                         backing: .buffered, defer: false)
+                    func waitForButton(enabled: Bool) {
+                        let deadline = Date().addingTimeInterval(2)
+                        while button?.isEnabled != enabled, Date() < deadline {
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                        }
+                    }
+                    window.beginSheet(sheet)
+                    waitForButton(enabled: false)
+                    viewer.exportAs(nil)
+                    check(window.attachedSheet === sheet && !viewer.validateMenuItem(main) && button?.isEnabled == false &&
+                          viewer.photoExport == nil && details.shares.isEmpty,
+                          "a Photos sheet blocks export from the menu, toolbar and command handler")
+                    window.endSheet(sheet)
+                    waitForButton(enabled: true)
+                    check(window.attachedSheet == nil && viewer.validateMenuItem(main) && button?.isEnabled == true,
+                          "closing a Photos sheet restores export in the menu and toolbar")
+                }
                 source.changed?()
                 check(!viewer.validateMenuItem(command), "thumbnail \(action) disabled during revision refresh")
                 _ = NSApp.sendAction(dispatch, to: command.target, from: command)

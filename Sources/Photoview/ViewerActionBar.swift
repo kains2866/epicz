@@ -70,7 +70,7 @@ final class ViewerActionBar: NSVisualEffectView {
                     Action("actualSize", "1.magnifyingglass", L10n.t("menu.actualSize", "实际大小"), #selector(Viewer.zoomActual(_:)))]
         let presentation = [Action("slideshow", "play.fill", ShortcutAction.slideshow.title, #selector(Viewer.toggleSlideshow(_:))),
                             Action("strip", "photo.on.rectangle", L10n.t("menu.filmstrip", "缩略图栏"), #selector(Viewer.toggleFilmstrip(_:)))]
-        let export = Action("export", "square.and.arrow.down", L10n.t("menu.exportAs", "导出为…"), #selector(Viewer.exportAs(_:)))
+        let export = Action("export", "square.and.arrow.down", SinglePhotoExportPanel.copyTitle, #selector(Viewer.exportAs(_:)))
         for (index, group) in [zoom, geometry, presentation, [export] + sourceActions].enumerated() {
             if index > 0 { addGroupSpace() }
             for action in group {
@@ -79,6 +79,15 @@ final class ViewerActionBar: NSVisualEffectView {
                 browseButtons.append(control.button)
             }
         }
+    }
+
+    func updateExportControl(_ commands: ViewerExportCommands) {
+        let action = #selector(ViewerViewController.exportAs(_:))
+        guard let button = browseButtons.first(where: { $0.action == action }) else { return }
+        let title = commands.title(for: .export)
+        button.isEnabled = commands.isEnabled(.export)
+        button.setAccessibilityLabel(title)
+        button.toolTip = Shortcuts.tooltip(title, .exportAs)
     }
 
     @discardableResult

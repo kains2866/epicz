@@ -139,7 +139,25 @@ enum LibrarySelectionBatchSelfTest {
                 try Data("keep".utf8).write(to: output.appendingPathComponent("Camera.jpg"))
                 viewer.exportDirectory = output
                 UserDefaults.standard.set(0, forKey: "export.format")
+                let watermarkPreferences = WatermarkMemory.defaults
+                let watermarkKey = WatermarkMemory.exportKey
+                let savedWatermark = watermarkPreferences.object(forKey: watermarkKey)
+                defer { watermarkPreferences.set(savedWatermark, forKey: watermarkKey) }
+                WatermarkMemory.remember(nil, key: watermarkKey)
+                viewer.exportWithWatermark(nil)
+                guard let watermarkSheet = window.attachedSheet, let content = watermarkSheet.contentView,
+                      let row = watermarkRow(in: content), let expected = WatermarkMemory.preselectForMenu() else {
+                    throw Failure(message: "Missing Photos batch watermark controls")
+                }
+                try expect(row.active?.id == expected && provider.requests.isEmpty,
+                           "Photos batch watermark export preselects the menu style before requesting renditions")
+                window.endSheet(watermarkSheet, returnCode: .alertSecondButtonReturn)
+                try expect(wait { viewer.batch == nil && window.attachedSheet == nil } && provider.requests.isEmpty,
+                           "Cancelling Photos batch watermark export does not request renditions")
                 viewer.exportAs(nil)
+                let ordinaryWatermark = window.attachedSheet?.contentView.flatMap(watermarkRow(in:))
+                try expect(ordinaryWatermark?.popup.indexOfSelectedItem == 0 && ordinaryWatermark?.active == nil,
+                           "Ordinary Photos batch export does not inherit the cancelled watermark preselection")
                 let labels = window.attachedSheet?.contentView.map(textFields) ?? []
                 try expect(labels.contains { $0.contains(album.title) && $0.contains("3") } && provider.requests.isEmpty, "Album and count appear before any rendition request")
                 try confirm()
@@ -209,6 +227,10 @@ enum LibrarySelectionBatchSelfTest {
         } catch {
             NSLog("LIBRARYBATCHTEST FAIL %@", String(describing: error)); return 1
         }
+    }
+
+    private static func watermarkRow(in view: NSView) -> WatermarkRowView? {
+        (view as? WatermarkRowView) ?? view.subviews.lazy.compactMap(watermarkRow(in:)).first
     }
 
     private static func textFields(_ view: NSView) -> [String] {

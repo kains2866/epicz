@@ -98,6 +98,17 @@ extension ViewerViewController {
                 (item.action == action ? [item] : []) + workflowItems(in: item.submenu, action: action)
             }
         }
+        let export = #selector(exportAs(_:))
+        let contextExport = workflowItems(in: menu, action: export).first
+        let mainExport = workflowItems(in: NSApp.mainMenu, action: export).first
+        let exportButton = view.subviews.compactMap { $0 as? ViewerActionBar }
+            .flatMap(\.browseButtons).first { $0.action == export }
+        if let contextExport, let mainExport, let exportButton {
+            let expected = L10n.f("menu.exportAsCount", "批量导出 %d 张…", 3)
+            check(validateMenuItem(contextExport) && validateMenuItem(mainExport) && exportButton.isEnabled &&
+                  contextExport.title == expected && mainExport.title == expected && exportButton.accessibilityLabel() == expected,
+                  "thumbnail context, File menu and toolbar show the same three-photo export")
+        } else { check(false, "missing an export control for the thumbnail selection") }
         let presets = #selector(showExportPresets(_:))
         let singlePhoto = [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))]
         let workflows = singlePhoto + [#selector(showPhotoSearch(_:)), #selector(toggleRawJPEGMerge(_:)), presets]
@@ -289,6 +300,8 @@ extension ViewerViewController {
                 choose(groupingItem)
                 check(FolderModel.mergeRawJPEG && Set(selectedNames()) == expected,
                       "grouping deduplicates both selected pair members: \(selectedNames())")
+                check(exportButton?.accessibilityLabel() == L10n.f("menu.exportAsCount", "批量导出 %d 张…", 2),
+                      "grouping updates the toolbar to the restored two-photo selection")
             } else {
                 check(false, "grouping item missing from a right-click inside the selection")
             }
@@ -337,6 +350,47 @@ extension ViewerViewController {
         check(FileManager.default.fileExists(atPath: "\(workDir)/shot-\(lang)-1.png") && FileManager.default.fileExists(atPath: "\(workDir)/shot-\(lang)-3.png"), "shots written")
 
         backdrop.close()
+        do {
+            let directory = root.appendingPathComponent("export-selection", isDirectory: true)
+            let files = FileManager.default
+            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+            let fixture = directory.standardizedFileURL
+            let input = root.appendingPathComponent("photos/a1.jpg")
+            let photos = try (0..<1_000).map { index in
+                let photo = fixture.appendingPathComponent(String(format: "%04d.jpg", index))
+                try files.linkItem(at: input, to: photo)
+                return photo
+            }
+            open(urls: photos)
+            let expected = L10n.f("menu.exportAsCount", "批量导出 %d 张…", photos.count)
+            check(exportButton?.accessibilityLabel() == expected, "all 1,000 selected pictures are counted")
+            let firstIndex = folder.index
+            // The refresh would replace this tooltip even if the count stayed the same.
+            exportButton?.toolTip = "Paging fixture"
+            for _ in 0..<10 { navigateForward(nil) }
+            check(folder.index == firstIndex + 10 && cv.selectionIndexPaths.count == photos.count &&
+                  exportButton?.toolTip == "Paging fixture", "paging through 1,000 selected pictures skips the export count refresh")
+
+            let videosEnabled = Video.enabled
+            Video.enabled = true
+            defer { Video.enabled = videosEnabled }
+            let video = fixture.appendingPathComponent("only-video.mp4")
+            try Data().write(to: video)
+            open(url: video)
+            let exportActions = [export, #selector(resizeAs(_:)), #selector(exportWithWatermark(_:)), presets]
+            check(folder.current?.url == video && exportButton?.isEnabled == false && exportActions.allSatisfy { action in
+                !validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: ""))
+            }, "a video-only selection disables all four export commands")
+            open(urls: [photos[0], photos[1], video])
+            let expectedTargets = Array(photos.prefix(2))
+            let mixedTitle = L10n.f("menu.exportAsCount", "批量导出 %d 张…", expectedTargets.count)
+            check(cv.selectionIndexPaths.count == 3 && exportableTargets() == expectedTargets &&
+                  exportButton?.isEnabled == true && exportButton?.accessibilityLabel() == mixedTitle &&
+                  mainExport.map { validateMenuItem($0) && $0.title == mixedTitle } == true,
+                  "a mixed selection counts and exports only the selected pictures in folder order")
+        } catch {
+            check(false, "export selection fixtures: \(error)")
+        }
         NSLog("THUMBMENU checks=%d failures=%d", checks, failures)
         if failures > 0 { exit(1) }
         NSApp.terminate(nil)
