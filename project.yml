@@ -11,6 +11,7 @@ targets:
     sources:
       - path: Sources/Photoview
       - path: Sources/EpiczLUTCore
+      - path: Sources/EpiczExportPresetsCore
       - path: Sources/LibraryPicksCore
       - path: Sources/LibrarySelectionBatchCore
       - path: Sources/PhotoSearchIndexCore

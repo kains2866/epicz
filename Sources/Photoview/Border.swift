@@ -64,42 +64,7 @@ struct BorderExif: Equatable {
 
 /// 加边框：照片原样放到一块更大的画布上，不裁掉任何地方。原比例 = 四边等宽；其余比例 = 照片完整放进那个比例的画布、居中，
 /// 短的那个方向留得多。看图里的「照片 › 加边框…」、导出和批量转换、导出预设共用这一份设置和同一个渲染
-struct BorderSpec: Codable, Equatable {
-    enum Fill: Int, Codable { case white, black, blur, custom }
-    /// 画布的宽:高；0:0 = 原比例。pixels = 宽高是画布的像素尺寸（自定义里填了大于 100 的数）
-    var w = 0, h = 0
-    var pixels = false
-    var fill = Fill.white
-    /// 自选的颜色，0xRRGGBB（sRGB）
-    var rgb = 0xFFFFFF
-    /// 照片离画布最近的边至少留多少（画布短边的百分比，0–20）。原比例和固定比例各记一份：原比例默认 5%，固定比例默认 0%（照片贴满一个方向）
-    var equalPercent = 5.0, fitPercent = 0.0
-    /// 看图里另存的长边，0 = 原尺寸（照片保持全部像素）
-    var edge = 0, customEdge = false
-    /// 底部印上拍摄参数（相机、镜头、焦距、光圈、快门、ISO、日期）
-    var showExif = false
-
-    init(w: Int = 0, h: Int = 0, pixels: Bool = false, fill: Fill = .white, rgb: Int = 0xFFFFFF,
-         equalPercent: Double = 5.0, fitPercent: Double = 0.0, edge: Int = 0, customEdge: Bool = false, showExif: Bool = false) {
-        self.w = w; self.h = h; self.pixels = pixels; self.fill = fill; self.rgb = rgb
-        self.equalPercent = equalPercent; self.fitPercent = fitPercent
-        self.edge = edge; self.customEdge = customEdge; self.showExif = showExif
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        w = (try? c.decode(Int.self, forKey: .w)) ?? 0
-        h = (try? c.decode(Int.self, forKey: .h)) ?? 0
-        pixels = (try? c.decode(Bool.self, forKey: .pixels)) ?? false
-        fill = (try? c.decode(Fill.self, forKey: .fill)) ?? .white
-        rgb = (try? c.decode(Int.self, forKey: .rgb)) ?? 0xFFFFFF
-        equalPercent = (try? c.decode(Double.self, forKey: .equalPercent)) ?? 5.0
-        fitPercent = (try? c.decode(Double.self, forKey: .fitPercent)) ?? 0.0
-        edge = (try? c.decode(Int.self, forKey: .edge)) ?? 0
-        customEdge = (try? c.decode(Bool.self, forKey: .customEdge)) ?? false
-        showExif = (try? c.decode(Bool.self, forKey: .showExif)) ?? false
-    }
-
+extension BorderSpec {
     var percent: Double {
         get { w == 0 ? equalPercent : fitPercent }
         set { if w == 0 { equalPercent = newValue } else { fitPercent = newValue } }
@@ -154,14 +119,6 @@ struct BorderSpec: Codable, Equatable {
             let r = Double((rgb >> 16) & 255) / 255, g = Double((rgb >> 8) & 255) / 255, b = Double(rgb & 255) / 255
             return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55
         }
-    }
-
-    /// 自定义画布：宽高 1–20000 的整数。都不超过 100 是比例，否则是像素尺寸（两边都至少 64）
-    static func parseCustom(_ a: String, _ b: String) -> (w: Int, h: Int)? {
-        let t = { (s: String) in Int(s.trimmingCharacters(in: .whitespaces)) }
-        guard let w = t(a), let h = t(b), (1...20000).contains(w), (1...20000).contains(h),
-              max(w, h) <= 100 || min(w, h) >= SaveSize.minEdge else { return nil }
-        return (w, h)
     }
 
     /// 原尺寸时的画布和照片在上面的位置（左上原点、像素）。照片保持 p 的像素；像素画布时照片缩放到放得下

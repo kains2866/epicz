@@ -9,73 +9,7 @@ import UniformTypeIdentifiers
 
 // MARK: - 样式
 
-struct WatermarkStyle: Codable, Equatable, Identifiable {
-    enum Kind: String, Codable, CaseIterable { case text, image }
-    enum Layout: String, Codable, CaseIterable { case tiled, single }
-    enum Anchor: String, Codable, CaseIterable {
-        case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
-    }
-    enum Tint: String, Codable, CaseIterable { case white, black, custom }
-    enum Edge: String, Codable, CaseIterable { case none, shadow, outline }
-
-    var id = UUID()
-    /// 空 = 内置样式用跟着界面语言走的默认名字
-    var name = ""
-    /// 内置样式的编号（WatermarkBuiltIn.rawValue）；自己建的是 nil
-    var builtIn: String?
-    var kind: Kind = .text
-    /// 多行文字；认得 {date}（今天，yyyy-MM-dd）和 {name}（文件名，不含扩展名）。空 + 内置 = 用默认文字
-    var text = ""
-    /// 图片水印：Watermarks 文件夹里的文件名（导入时复制进去，原图挪走也不影响）
-    var imageFile: String?
-    var layout: Layout = .tiled
-    /// 平铺的倾斜角度（度，逆时针为正，默认 -30）
-    var angle = -30.0
-    /// 平铺的疏密：每一块之间的空隙，以字号为单位的倍数
-    var spacing = 1.0
-    var anchor: Anchor = .bottomRight
-    /// 单个水印离边的距离，占长边的比例
-    var margin = 0.025
-    /// 文字：字号占长边的比例；图片：水印宽度占长边的比例
-    var size = 0.03
-    var opacity = 0.3
-    var tint: Tint = .white
-    /// sRGB 的 r g b，0...1（tint == .custom 时用）
-    var customColor: [Double] = [0.5, 0.5, 0.5]
-    var edge: Edge = .none
-    var bold = false
-
-    static let sizeRange = 0.008...0.4
-    static let spacingRange = 0.0...6.0
-    static let marginRange = 0.0...0.3
-
-    init() {}
-
-    // 每一项都容错：缺项、类型不对（比如以后的版本改了）就用默认值，数值夹在合理范围里，不丢整个样式
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decode(T.self, forKey: k)) ?? d }
-        func clamp(_ x: Double, _ r: ClosedRange<Double>) -> Double { x.isFinite ? min(max(x, r.lowerBound), r.upperBound) : r.lowerBound }
-        id = v(.id, UUID())
-        name = v(.name, "")
-        builtIn = try? c.decode(String.self, forKey: .builtIn)
-        kind = v(.kind, Kind.text)
-        text = v(.text, "")
-        imageFile = try? c.decode(String.self, forKey: .imageFile)
-        layout = v(.layout, Layout.tiled)
-        angle = clamp(v(.angle, -30.0), -180...180)
-        spacing = clamp(v(.spacing, 1.0), Self.spacingRange)
-        anchor = v(.anchor, Anchor.bottomRight)
-        margin = clamp(v(.margin, 0.025), Self.marginRange)
-        size = clamp(v(.size, 0.03), Self.sizeRange)
-        opacity = clamp(v(.opacity, 0.3), 0...1)
-        tint = v(.tint, Tint.white)
-        let rgb: [Double] = v(.customColor, [0.5, 0.5, 0.5])
-        customColor = rgb.count == 3 ? rgb.map { clamp($0, 0...1) } : [0.5, 0.5, 0.5]
-        edge = v(.edge, Edge.none)
-        bold = v(.bold, false)
-    }
-
+extension WatermarkStyle {
     /// 列表里显示的名字
     var displayName: String {
         if !name.isEmpty { return name }

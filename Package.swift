@@ -10,6 +10,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .target(name: "EpiczLUTCore"),
+        .target(name: "EpiczExportPresetsCore", dependencies: ["EpiczLUTCore"]),
         .target(name: "LibraryPicksCore"),
         .target(name: "LibrarySelectionBatchCore"),
         .target(name: "PhotoSearchIndexCore"),
@@ -17,7 +18,8 @@ let package = Package(
         .executableTarget(
             name: "Flipic",
             dependencies: [
-                "EpiczLUTCore", "LibraryPicksCore", "LibrarySelectionBatchCore", "PhotoSearchIndexCore", "PhotoKitProtocolCore"
+                "EpiczLUTCore", "EpiczExportPresetsCore", "LibraryPicksCore", "LibrarySelectionBatchCore",
+                "PhotoSearchIndexCore", "PhotoKitProtocolCore"
             ],
             path: "Sources/Photoview",
             swiftSettings: [
@@ -28,6 +30,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
+        .testTarget(name: "EpiczExportPresetsCoreTests", dependencies: ["EpiczExportPresetsCore"]),
         .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),
         .testTarget(name: "LibrarySelectionBatchCoreTests", dependencies: ["LibrarySelectionBatchCore"]),
         .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"]),
