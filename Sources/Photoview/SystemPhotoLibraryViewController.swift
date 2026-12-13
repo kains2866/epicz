@@ -288,7 +288,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     typealias Status = LibraryImageStatus
     private(set) var status = LibraryImageStatus.loading
-    private var pausedRenditions: [LibraryResourcePair.Member?: LibraryImageStatus] = [:]
     private var mediaScopeReady = false
     private lazy var liveButton: NSButton = {
         let button = NSButton(title: L10n.t("live.badge", "实况"),
@@ -802,7 +801,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard hasAccess(), canChangePair, preview.pair != nil, matchesSelection(sender) else { return }
         stopLivePhoto()
         pendingSearchViewport = nil
-        pausedRenditions[preview.member] = status.awaitingAction
+        preview.rememberPause(status)
         preview.switchMember()
         showsInfo = false
         clearDetails()
@@ -813,7 +812,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func showSavedPhoto(_ sender: Any?) {
         guard hasAccess(), canChangePair, preview.member != nil, matchesSelection(sender) else { return }
         pendingSearchViewport = nil
-        pausedRenditions[preview.member] = status.awaitingAction
+        preview.rememberPause(status)
         preview.showCurrent()
         refreshDisplayedMember()
     }
@@ -833,7 +832,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         updateToolButtons()
         if let assets { position.stringValue = preview.position(index, of: assets.count) }
         canvas.set(image: nil, resetToFit: true, isNew: true)
-        requestImage(network: false, restoring: paused ?? pausedRenditions[preview.member],
+        requestImage(network: false, restoring: paused ?? preview.pausedStatus(for: preview.member),
                      automaticDownload: !localOnly, localOnly: localOnly || keepsDisplayLocal)
     }
 
@@ -1367,8 +1366,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             searchRestorePending = false
         }
         let previous = original.flatMap { saved in saved.selected.map { ($0, saved.index, saved.paused) } }
-            ?? selected.map { ($0, index, preview.member == nil ? status.awaitingAction : pausedRenditions[nil]) } ?? restoreSelection
-        if rememberSelection, selected != nil { pausedRenditions[preview.member] = status.awaitingAction }
+            ?? selected.map { ($0, index, preview.member == nil ? status.awaitingAction : preview.pausedStatus(for: nil)) } ?? restoreSelection
+        if rememberSelection, selected != nil { preview.rememberPause(status) }
         if rememberSelection, let original {
             selection = original.selection
             if let item = original.selected {
@@ -1379,7 +1378,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         if !preservingSearch { setSearchScope(nil) }
         if !rememberSelection {
-            pausedRenditions.removeAll()
+            preview.clearPauses()
             selection = LibraryFilmstripSelection()
         }
         filmstripMenuTarget = nil
@@ -1415,7 +1414,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stopVideo()
         preview.cancelLookup()
         if selected?.isVideo == true || preview.member != nil {
-            if preview.member != nil { pausedRenditions[preview.member] = status.awaitingAction }
+            if preview.member != nil { preview.rememberPause(status) }
             cancelImage()
             clearDetails()
             canvas.set(image: nil, resetToFit: true, isNew: false)
@@ -1648,7 +1647,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         selected = item
         index = next
         if !sameVersion {
-            if !restoredVersion { pausedRenditions.removeAll() }
+            if !restoredVersion { preview.clearPauses() }
             canvas.allowsZoom = !item.isVideo
             resetToolRequests(preservingOriginals: preservingOriginals)
             if !selectionChanged { refreshCommandMenu() }
@@ -1699,7 +1698,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if !sameVersion || refreshed { requestVideoPoster(for: item) }
         } else if !sameVersion || restoreSaved || (refreshed && preview.member != nil) ||
                     (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
-            let pause = searchViewport?.paused ?? (sameVersion ? pausedRenditions[preview.member] : paused)
+            let pause = searchViewport?.paused ?? (sameVersion ? preview.pausedStatus(for: preview.member) : paused)
             requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal,
                          fadeFrom: fadeFrom)
         }
