@@ -49,19 +49,36 @@ Logs and test outputs are retained in the temporary directory printed at startup
 HELP
 }
 
+# 不启动隔离应用的套件：packaging 自己做 Release 构建，其余是 SwiftPM 测试，套件名后接 XCTest 的筛选名
+standalone_suites=(
+    packaging
+    lut-core:EpiczLUTCoreTests
+    photo-search-index:PhotoSearchIndexCoreTests
+    library-picks-core:LibraryPicksCoreTests
+    library-batch-core:LibrarySelectionBatchCoreTests
+    photokit-protocol-core:PhotoKitProtocolCoreTests
+    export-preset-core:EpiczExportPresetsCoreTests
+)
+
+# 请求里有不在 standalone_suites 中的套件（即隔离 Debug 应用里的自测）时返回 0
+uses_isolated_app() {
+    local suite entry standalone
+    for suite in "${requested[@]}"; do
+        standalone=1
+        for entry in "${standalone_suites[@]}"; do
+            if [[ "${entry%%:*}" == "$suite" ]]; then standalone=0; break; fi
+        done
+        if (( standalone )); then return 0; fi
+    done
+    return 1
+}
+
 is_suite() {
     local suite
     for suite in "${suites[@]}"; do
         if [[ "$suite" == "$1" ]]; then return 0; fi
     done
     return 1
-}
-
-# SwiftPM 套件和打包检查不启动隔离应用
-uses_isolated_app() {
-    ! printf '%s\n' "${requested[@]}" | grep -Fxv \
-        -e packaging -e lut-core -e photo-search-index -e library-picks-core -e library-batch-core \
-        -e photokit-protocol-core -e export-preset-core >/dev/null
 }
 
 requested=()
@@ -104,7 +121,10 @@ run_root=$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)epicz-photos-regression.XXX
 run_root=$(cd "$run_root" && pwd -P)
 printf 'Logs and fixtures: %s\n' "$run_root"
 # 只有隔离 Debug 应用里的自测需要构建可执行文件，SwiftPM 和打包检查各自构建
+binary=
+uses_app=0
 if uses_isolated_app; then
+    uses_app=1
     if ! { swift build -c debug && bin_dir=$(swift build -c debug --show-bin-path); } > "$run_root/build.log" 2>&1; then
         printf 'FAIL build. Log: %s/build.log\n' "$run_root" >&2
         tail -n 40 "$run_root/build.log" >&2
@@ -138,7 +158,7 @@ prepare_app() {
     codesign --force --entitlements Flipic-standalone.entitlements --sign - "$app" &&
         codesign --verify --strict "$app"
 }
-if uses_isolated_app; then
+if (( uses_app )); then
     prepare_app > "$run_root/sign.log" 2>&1 || app_status=$?
 fi
 
@@ -228,16 +248,15 @@ PY
 }
 
 run_suite() {
-    local suite=$1 home=$2 fixtures="$2/fixtures"
-    case "$suite" in
-        packaging) package_checks "$home"; return ;;
-        lut-core) run_xctest "$suite" EpiczLUTCoreTests "$home"; return ;;
-        photo-search-index) run_xctest "$suite" PhotoSearchIndexCoreTests "$home"; return ;;
-        library-picks-core) run_xctest "$suite" LibraryPicksCoreTests "$home"; return ;;
-        library-batch-core) run_xctest "$suite" LibrarySelectionBatchCoreTests "$home"; return ;;
-        photokit-protocol-core) run_xctest "$suite" PhotoKitProtocolCoreTests "$home"; return ;;
-        export-preset-core) run_xctest "$suite" EpiczExportPresetsCoreTests "$home"; return ;;
-    esac
+    local suite=$1 home=$2 fixtures="$2/fixtures" entry
+    if [[ "$suite" == packaging ]]; then package_checks "$home"; return; fi
+    for entry in "${standalone_suites[@]}"; do
+        if [[ "${entry%%:*}" == "$suite" ]]; then run_xctest "$suite" "${entry#*:}" "$home"; return; fi
+    done
+    if (( ! uses_app )); then
+        printf '%s needs the isolated app, but it is not in the suite list that builds one. Log: %s\n' "$suite" "$repo/scripts/run_photos_regression.sh" >&2
+        return 1
+    fi
     if (( app_status != 0 )); then
         printf 'Could not prepare the isolated app. Log: %s/sign.log\n' "$run_root" >&2
         return "$app_status"
