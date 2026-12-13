@@ -55,6 +55,7 @@ enum SystemPhotoLibraryDeletionSelfTest {
             var switchedWindow: ((NSApplication.ModalResponse) -> Void)?
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 source.loads.last?.finish([], initial)
+                SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
                 let controls = viewer.view.subviews.flatMap(\.subviews)
                 let strip = viewer.strip.collectionView
                 let canvas = viewer.canvas

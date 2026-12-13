@@ -86,7 +86,7 @@ enum SystemPhotoLibraryPicksSelfTest {
         -> (SystemPhotoLibraryViewController, FakeLibrary, NSWindow) {
         let source = FakeLibrary()
         source.libraryIdentifier = library
-        let viewer = SystemPhotoLibraryViewController(source: source)
+        let viewer = SystemPhotoLibraryViewController(source: source, details: SystemPhotoLibraryToolsSelfTest.Details())
         viewer.picksStore = LibraryPicksStore(libraryIdentifier: library, defaults: defaults)
         let window = NSWindow(contentViewController: viewer)
         window.orderBack(nil)

@@ -261,7 +261,8 @@ enum SystemPhotoLibraryCompareSelfTest {
                 let pending = Array(requests().suffix(2))
                 let requestCount = source.requests.count
                 if let activeOverlay = find(EpiczBeforeAfterView.self, in: viewer.view),
-                   let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                   let eventSource = CGEventSource(stateID: .privateState),
+                   let cg = CGEvent(scrollWheelEvent2Source: eventSource, units: .line, wheelCount: 1,
                                     wheel1: ZoomableImageView.wheelNavInverted ? 1 : -1, wheel2: 0, wheel3: 0),
                    let wheel = NSEvent(cgEvent: cg) {
                     activeOverlay.afterView.scrollWheel(with: wheel)

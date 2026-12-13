@@ -715,7 +715,8 @@ enum SystemPhotoLibraryEditSelfTest {
     private static func testBrowseGeometryShortcuts(image: CGImage) -> Int32 {
         let source = FakeLibrary()
         let editing = Editor()
-        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing)
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: editing,
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details())
         let host = ViewerWindowController()
         guard let window = host.window else { return 1 }
         window.contentViewController = viewer

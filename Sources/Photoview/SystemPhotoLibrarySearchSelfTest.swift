@@ -808,7 +808,8 @@ enum SystemPhotoLibrarySearchSelfTest {
         defer { preferences.removePersistentDomain(forName: suite) }
         let source = SearchFakeLibrary()
         source.analysisResult = .cloud // Match local filenames without invoking Vision.
-        let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: SystemPhotoLibraryEditing(),
+                                                      details: SystemPhotoLibraryToolsSelfTest.Details(), preferences: preferences)
         viewer.picksStore = LibraryPicksStore(libraryIdentifier: suite, defaults: preferences)
         viewer.picksStore.setPicked(true, ids: ["1", "3", "7"])
         viewer.picksStore.setLocalRating(4, ids: ["1", "5", "7"])
