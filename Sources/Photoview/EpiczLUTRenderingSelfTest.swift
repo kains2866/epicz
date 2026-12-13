@@ -761,7 +761,7 @@ enum EpiczLUTRenderingSelfTest {
         }
     }
 
-    private final class PreviewGate {
+    private final class PreviewGate: Sendable {
         let started = AtomicFlag()
         let resume = DispatchSemaphore(value: 0)
 

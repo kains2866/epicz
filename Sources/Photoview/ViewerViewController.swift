@@ -7956,7 +7956,7 @@ final class ViewerViewController: NSViewController {
         }
         var countAtOff = 0
         step(0.01) { countAtOff = lt.analysisCount }
-        step(2.0) { [self] in
+        step(2.0) {
             log("SETTING off: analyses \(countAtOff)→\(lt.analysisCount) visible=\(lt.debugVisible ? 1 : 0)")
             copyViaMenu("screenshot-settingOff", then: {})
         }
