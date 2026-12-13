@@ -44,6 +44,8 @@ final class ViewerViewController: NSViewController {
     private let hudExifLabel2 = NSTextField(labelWithString: "")
     let exifPanel = InfoPanelView()
     private var exifClearPending = false
+    /// The pending full-panel read. Only the request for the current URL may fill the panel.
+    private let exifRequest = InfoRequestSlot<URL>()
     /// 后缀与真实格式不符时的轻提示胶囊（如 .jpg 实际为 PNG）
     let mismatchBanner = FormatMismatchBannerView()
     private(set) var currentMismatch: FormatMismatch.Info?
@@ -371,7 +373,7 @@ final class ViewerViewController: NSViewController {
                 self.syncFilmstripSelection()
                 self.updateRatingLabel()
             } else if !self.exifPanel.isHidden {
-                self.exifPanel.isHidden = true   // 右上角的照片信息面板开着时，Esc 先关它
+                self.hideExifPanel()   // 右上角的照片信息面板开着时，Esc 先关它
             } else {
                 Self.finishBrowsingEscape(in: window, imageView: self.imageView)
             }
@@ -652,7 +654,7 @@ final class ViewerViewController: NSViewController {
         refreshDefaultPrompt()
         setControlsVisible(false)
         hudView.isHidden = true
-        exifPanel.isHidden = true
+        hideExifPanel()
         filmstrip.isHidden = true
         ratingBadge.isHidden = true
         markBadge.isHidden = true
@@ -2308,8 +2310,8 @@ final class ViewerViewController: NSViewController {
     /// 面板打开时才读完整 EXIF，在后台读完再回主线程排版
     func updateExifPanel() {
         guard !exifPanel.isHidden, let item = folder.current else { return }
-        let gen = generation
         let url = item.url
+        let request = exifRequest.begin(url)
         if exifPanel.shownURL != nil, exifPanel.shownURL != url, !exifClearPending {
             // 一般几毫秒就读完，直接换成新的；大 RAW、网络盘读得慢，或者按住方向键连翻时，
             // 面板里的字超过一会儿还不是当前这张就先清空，不让别的照片的字留在旁边
@@ -2324,7 +2326,9 @@ final class ViewerViewController: NSViewController {
         }
         // 图片走 ImageIO 的同步读取，留在 GCD 队列上，不占 Swift 协作线程池；视频走异步 AVFoundation
         let show: @MainActor (PhotoInfo, [(name: String, color: TagColor?)]) -> Void = { [weak self] info, tags in
-            guard let self, self.generation == gen, !self.exifPanel.isHidden, self.folder.current?.url == url else { return }
+            guard let self, self.exifRequest.accepts(request, for: url), !self.exifPanel.isHidden,
+                  self.folder.current?.url == url else { return }
+            self.exifRequest.finish(request)
             self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
         }
         if Video.isVideo(url) {
@@ -2337,11 +2341,17 @@ final class ViewerViewController: NSViewController {
             }
         } else {
             DispatchQueue.global(qos: .userInitiated).async {
-                let info = ExifReader.info(url: url)
+                let info = ExifReader.infoProvider(url)
                 let tags = FinderTags.listing(of: url)
                 DispatchQueue.main.async { show(info, tags) }
             }
         }
+    }
+
+    /// Hides the information panel and ends its pending read so a late result cannot refill it.
+    private func hideExifPanel() {
+        exifPanel.isHidden = true
+        exifRequest.invalidate()
     }
 
     /// 只改选中态，不 reloadData（整条重建会让所有可见格子重新取缩略图）。
@@ -2626,8 +2636,12 @@ final class ViewerViewController: NSViewController {
     @objc func zoomActual(_ sender: Any?) { imageView.actualSize() }
 
     @objc func toggleInfoPanel(_ sender: Any?) {
-        exifPanel.isHidden.toggle()
-        if !exifPanel.isHidden { updateExifPanel() }
+        if exifPanel.isHidden {
+            exifPanel.isHidden = false
+            updateExifPanel()
+        } else {
+            hideExifPanel()
+        }
     }
 
     /// 照片信息贴在窗口右边、照片让到左边，不挡住照片。默认开；关掉就是原来浮在右上角的卡片

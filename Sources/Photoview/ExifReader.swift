@@ -89,6 +89,9 @@ enum ExifReader {
         return info
     }
 
+    /// Reads the full panel content for a still image. Tests replace this to control completion order.
+    static var infoProvider: (URL) -> PhotoInfo = info(url:)
+
     /// 照片信息面板要的全部内容：顶部的说明块、「常用」的各行、「全部」的各组
     static func info(url: URL) -> PhotoInfo {
         var info = PhotoInfo()

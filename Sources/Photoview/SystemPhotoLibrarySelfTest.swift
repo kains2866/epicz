@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import os
 import Photos
 
 /// The host runs this on the main thread. No Photos framework or real assets are involved.
@@ -431,6 +432,36 @@ enum SystemPhotoLibrarySelfTest {
                   "ending temporary preview after paging restores the visible Info button and menu item")
             check(stripButton?.isEnabled == true && photos.validateMenuItem(stripItem),
                   "ending temporary preview restores the filmstrip button and menu item")
+        }
+        // Folder information panel: a read that finishes after the panel was hidden cannot refill it,
+        // even when the same photo is shown again before the read completes.
+        do {
+            let reader = ExifReader.infoProvider
+            defer { ExifReader.infoProvider = reader }
+            let counter = OSAllocatedUnfairLock(initialState: 0)
+            let releaseFirst = DispatchSemaphore(value: 0)
+            ExifReader.infoProvider = { _ in
+                var info = PhotoInfo()
+                let serial = counter.withLock { $0 += 1; return $0 }
+                info.title = "Read-\(serial)"
+                if serial == 1 { releaseFirst.wait() }
+                return info
+            }
+            func spin(_ seconds: TimeInterval = 0.15) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+            if folder.exifPanel.isHidden { folder.toggleInfoPanel(nil) }
+            spin()
+            check(!folder.exifPanel.debugText.contains("Read-1"), "the first read is held until the test releases it")
+            folder.toggleInfoPanel(nil)
+            folder.toggleInfoPanel(nil)
+            spin()
+            check(folder.exifPanel.debugText.contains("Read-2"), "reopening the panel on the same photo shows the fresh read")
+            releaseFirst.signal()
+            spin()
+            check(!folder.exifPanel.debugText.contains("Read-1") && folder.exifPanel.debugText.contains("Read-2"),
+                  "the held first read cannot replace the fresh result after the panel was reopened")
+            folder.toggleInfoPanel(nil)
+            spin()
+            check(folder.exifPanel.isHidden, "hiding the panel leaves it hidden")
         }
         photos.toggleSlideshow(nil)
         check(photos.slideshow.active, "paging fixture starts a slideshow")
