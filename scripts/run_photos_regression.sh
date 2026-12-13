@@ -172,11 +172,32 @@ sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncod
 PY
 }
 
+run_lut_core_tests() {
+    local report="$1/xunit.xml"
+    # SwiftPM writes the XCTest xUnit report only in parallel mode.
+    swift test --filter EpiczLUTCoreTests --parallel --xunit-output "$report" || return
+    python3 - "$report" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+report = sys.argv[1]
+try:
+    results = ET.parse(report)
+except (OSError, ET.ParseError) as error:
+    sys.exit(f"Cannot read LUT XCTest report {report}: {error}")
+
+executed = sum(1 for case in results.iter("testcase") if case.find("skipped") is None)
+if executed == 0:
+    sys.exit(f"No LUT XCTest cases were executed. Report: {report}")
+print(f"LUT XCTest cases executed: {executed}. Report: {report}")
+PY
+}
+
 run_suite() {
     local suite=$1 home=$2 fixtures="$2/fixtures"
     case "$suite" in
         packaging) package_checks "$home"; return ;;
-        lut-core) swift test --filter EpiczLUTCoreTests; return ;;
+        lut-core) run_lut_core_tests "$home"; return ;;
     esac
     if (( app_status != 0 )); then
         printf 'Could not prepare the isolated app. Log: %s/sign.log\n' "$run_root" >&2
