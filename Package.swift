@@ -10,10 +10,11 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .target(name: "EpiczLUTCore"),
+        .target(name: "LibraryPicksCore"),
         .target(name: "PhotoSearchIndexCore"),
         .executableTarget(
             name: "Flipic",
-            dependencies: ["EpiczLUTCore", "PhotoSearchIndexCore"],
+            dependencies: ["EpiczLUTCore", "LibraryPicksCore", "PhotoSearchIndexCore"],
             path: "Sources/Photoview",
             swiftSettings: [
                 .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
@@ -23,6 +24,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
+        .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),
         .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"])
     ]
 )

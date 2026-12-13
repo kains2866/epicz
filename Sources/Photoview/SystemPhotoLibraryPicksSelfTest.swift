@@ -120,7 +120,6 @@ enum SystemPhotoLibraryPicksSelfTest {
     static func run() -> Int32 {
         var failures: Int32 = 0
         let cases: [(String, () throws -> Void)] = [
-            ("store keeps picks, colors and ratings scoped to library and asset", storeScoping),
             ("local rating backs an asset when the runtime lacks native ratings", localFallback),
             ("a pre-existing local rating survives an upgrade and migrates on user write", upgradePreservation),
             ("ordinary browsing shows local thumbnail badges and the current effective rating", browseFeedback),
@@ -151,29 +150,6 @@ enum SystemPhotoLibraryPicksSelfTest {
     }
 
     // MARK: - Cases
-
-    private static func storeScoping() throws {
-        let (defaults, suite) = try isolatedDefaults()
-        defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let first = LibraryPicksStore(libraryIdentifier: "library-one", defaults: defaults)
-        let second = LibraryPicksStore(libraryIdentifier: "library-two", defaults: defaults)
-        first.setPicked(true, ids: ["a"])
-        first.setColor(.red, ids: ["a"])
-        first.setLocalRating(4, ids: ["a"])
-        try expect(!second.isPicked("a") && second.color(of: "a") == nil && second.localRating(of: "a") == nil,
-                   "a second library must not inherit the first library's picks")
-        let reopened = LibraryPicksStore(libraryIdentifier: "library-one", defaults: defaults)
-        try expect(reopened.isPicked("a") && reopened.color(of: "a") == .red && reopened.localRating(of: "a") == 4,
-                   "picks persist across a reopened store")
-        first.setColor(nil, ids: ["a"])
-        first.setPicked(false, ids: ["a"])
-        let cleared = LibraryPicksStore(libraryIdentifier: "library-one", defaults: defaults)
-        try expect(!cleared.isPicked("a") && cleared.color(of: "a") == nil, "clearing removes stored values")
-        try expect(LibraryRatingResolver.effective(local: 2, native: nil) == 2
-                   && LibraryRatingResolver.effective(local: nil, native: 5) == 5
-                   && LibraryRatingResolver.effective(local: nil, native: nil) == nil,
-                   "effective rating resolves local before native")
-    }
 
     private static func localFallback() throws {
         let (defaults, suite) = try isolatedDefaults()
