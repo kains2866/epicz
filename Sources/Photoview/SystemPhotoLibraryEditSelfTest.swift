@@ -500,6 +500,16 @@ enum SystemPhotoLibraryEditSelfTest {
                     let copyItems = fileMenu.items.filter { !$0.isHidden && $0.title == SystemPhotoLibraryEditView.exportTitle }
                     check(copyItems.count == 1 && copyItems.first === copyExportItem && viewer.validateMenuItem(copyExportItem),
                           "File offers one enabled Export Copy command for the Photos draft")
+                    let browseExports = [#selector(ViewerViewController.resizeAs(_:)),
+                                         #selector(ViewerViewController.exportWithWatermark(_:)),
+                                         #selector(ViewerViewController.showExportPresets(_:))]
+                    for action in browseExports {
+                        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                        check(!viewer.validateMenuItem(item), "a Photos draft disables \(action)")
+                        _ = NSApp.sendAction(action, to: viewer, from: item)
+                    }
+                    check(viewer.photoExport == nil && window.attachedSheet == nil && editor.saves.isEmpty,
+                          "browse export commands cannot open a panel or save the Photos draft")
                 }
                 try SystemPhotoLibraryHostSelfTest.withKeyWindow(folderWindow) {
                     fileMenu.delegate?.menuNeedsUpdate?(fileMenu)
