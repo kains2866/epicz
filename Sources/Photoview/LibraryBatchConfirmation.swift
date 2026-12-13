@@ -15,9 +15,9 @@ extension LibrarySelectionBatch {
         var accessory: BatchAccessory?
         switch action {
         case .export(let mode):
-            if mode == .watermark { WatermarkMemory.forceNextExport = true }
             let (panel, options) = BatchExportUI.buildAlert(source: nil, count: count, picked: true,
-                                                            mode: mode == .resize ? .resize : .export, directory: directory)
+                                                            mode: mode == .resize ? .resize : .export, directory: directory,
+                                                            preselectWatermark: mode == .watermark)
             panel.buttons.first?.isEnabled = options.userChose
             if mode == .border { options.options.enableBorder() }
             if mode == .presets { DispatchQueue.main.async { options.focusPresetMenu() } }

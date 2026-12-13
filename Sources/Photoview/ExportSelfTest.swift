@@ -1043,8 +1043,20 @@ extension ViewerViewController {
                 case .verifyBatchCancel:
                     guard NSApp.modalWindow == nil, !self.isProcessing else { return }
                     let remaining = try? FileManager.default.contentsOfDirectory(atPath: cancelFolder.path)
-                    finish(remaining.map(Set.init) == Set([cancelSource.lastPathComponent, batchSource.lastPathComponent]),
-                           "batch Cancel closes the existing export panel without writing output")
+                    T.check(remaining.map(Set.init) == Set([cancelSource.lastPathComponent, batchSource.lastPathComponent]),
+                            "batch Cancel closes the existing export panel without writing output")
+                    WatermarkMemory.remember(nil, key: WatermarkMemory.exportKey)
+                    let savedHandler = BatchExportUI.debugBatchHandler
+                    defer { BatchExportUI.debugBatchHandler = savedHandler }
+                    var watermarks: [Bool] = []
+                    BatchExportUI.debugBatchHandler = { _, _, accessory in
+                        watermarks.append(accessory.options.options.watermark != nil)
+                        return nil
+                    }
+                    self.exportWithWatermark(nil)
+                    self.exportAs(nil)
+                    finish(watermarks == [true, false] && !self.isProcessing && self.validateMenuItem(exportItem),
+                           "cancelling batch watermark export leaves the next ordinary batch without a watermark")
                 }
             }
             RunLoop.main.add(driver, forMode: .common)

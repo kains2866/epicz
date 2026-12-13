@@ -39,10 +39,9 @@ final class SinglePhotoExportPanel {
         self.mode = mode
         let formats = BatchExportUI.exportFormats
         let defaults = UserDefaults.standard
-        if mode == .watermark { WatermarkMemory.forceNextExport = true }
         accessory = ExportAccessory(formats: formats.map(\.name), formatIndex: defaults.integer(forKey: "export.format"),
                                     quality: defaults.object(forKey: "export.quality") as? Double ?? 85,
-                                    initialLUT: initialLUT) { [weak self] in self?.update() }
+                                    initialLUT: initialLUT, preselectWatermark: mode == .watermark) { [weak self] in self?.update() }
         let suffix: String
         let location = L10n.t("exp.message", "选择保存位置、文件名与格式")
         switch mode {

@@ -5256,7 +5256,7 @@ final class ViewerViewController: NSViewController {
             isConfirmingBatchExport = true
             defer { isConfirmingBatchExport = false }
             BatchExportUI.promptAndRun(urls: targets, picked: true, mode: mode == .resize ? .resize : .export, in: window,
-                                       initialLUT: activeExportLUT, focusPresets: mode == .presets,
+                                       initialLUT: activeExportLUT, focusPresets: mode == .presets, preselectWatermark: mode == .watermark,
                                        setProcessing: { [weak self] in self?.isProcessing = $0 })
             return
         }
