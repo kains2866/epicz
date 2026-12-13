@@ -255,7 +255,13 @@ enum SystemPhotoLibrarySelfTest {
         func visible(_ buttons: [NSButton]) -> [Bool] {
             buttons.map { !$0.isHiddenOrHasHiddenAncestor && ($0.superview?.alphaValue ?? 0) > 0.99 }
         }
-        func checkVisible(_ expected: [Bool], _ description: String) {
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        func waitForAnimation(_ ready: () -> Bool) {
+            let deadline = Date().addingTimeInterval(1)
+            while !ready() && Date() < deadline { wait(0.01) }
+        }
+        func checkVisible(_ expected: [Bool], _ description: String, afterAnimation: Bool = false) {
+            if afterAnimation { waitForAnimation { visible(folderArrows) == expected && visible(photosArrows) == expected } }
             let folderState = visible(folderArrows), photosState = visible(photosArrows)
             check(folderState == expected && photosState == expected, "\(description) (folder \(folderState), Photos \(photosState))")
         }
@@ -263,7 +269,6 @@ enum SystemPhotoLibrarySelfTest {
             let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view.superview)
             return viewer.view.hitTest(point) === button
         }
-        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let width = photos.view.bounds.width
         let browseBar = photos.canvas.superview?.subviews.compactMap { $0 as? ViewerActionBar }.first
         func barStates() -> (folder: [Bool], photos: [Bool]) {
@@ -277,14 +282,13 @@ enum SystemPhotoLibrarySelfTest {
             return (folderState, photosState)
         }
         func checkBars(_ expected: [Bool], _ description: String, afterAnimation: Bool = false) {
-            var state = barStates()
             if afterAnimation {
-                let deadline = Date().addingTimeInterval(1)
-                while (state.folder != expected || state.photos != expected) && Date() < deadline {
-                    wait(0.01)
-                    state = barStates()
+                waitForAnimation {
+                    let state = barStates()
+                    return state.folder == expected && state.photos == expected
                 }
             }
+            let state = barStates()
             check(state.folder == expected && state.photos == expected,
                   "\(description) (folder \(state.folder), Photos \(state.photos))")
         }
@@ -300,8 +304,7 @@ enum SystemPhotoLibrarySelfTest {
         checkBars([true, true, false], "the top edge reveals only the title and corner buttons after departure")
         checkVisible([false, false], "top corner belongs to the top zone in both viewers")
         moveBoth(x: 4)
-        wait(0.2)
-        checkVisible([true, false], "edges mode only reveals the approached arrow")
+        checkVisible([true, false], "edges mode only reveals the approached arrow", afterAnimation: true)
         check(hitTest(folderArrows[0], in: folder) && hitTest(photosArrows[0], in: photos),
               "left paging buttons receive clicks above the two canvases")
         photosArrows[0].performClick(nil)
@@ -350,9 +353,8 @@ enum SystemPhotoLibrarySelfTest {
         finishPhoto()
         ViewerViewController.toolbarMode = .mouseMove
         moveBoth(x: width / 2)
-        wait(0.2)
-        checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center")
-        checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center")
+        checkVisible([true, true], "mouseMove mode shows both paging buttons from the canvas center", afterAnimation: true)
+        checkBars([true, true, true], "mouseMove mode reveals both bars from the canvas center", afterAnimation: true)
         let toolbarAction = #selector(ViewerViewController.toggleToolbar(_:))
         let toolbarMenu = NSMenuItem(title: "", action: toolbarAction, keyEquivalent: "")
         func menusMatch(_ state: NSControl.StateValue) -> Bool {
@@ -376,11 +378,9 @@ enum SystemPhotoLibrarySelfTest {
         wait(0.2)
         checkBars([false, false, false], "never mode leaves the photo action bar hidden at the bottom edge")
         moveBoth(x: 4, y: photos.view.bounds.maxY - 4)
-        wait(0.2)
-        checkBars([false, true, false], "never mode reveals the title at the top edge")
+        checkBars([false, true, false], "never mode reveals the title at the top edge", afterAnimation: true)
         moveBoth(x: width - 4)
-        wait(0.2)
-        checkVisible([false, true], "never mode keeps the side-edge arrow behavior")
+        checkVisible([false, true], "never mode keeps the side-edge arrow behavior", afterAnimation: true)
         photos.strip.collectionView.onClick?(0, [])
         photos.strip.collectionView.onClick?(2, .command)
         photosArrows[1].performClick(nil)
