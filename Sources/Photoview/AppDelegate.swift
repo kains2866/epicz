@@ -215,7 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated {
-                    exit(max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run()))
+                    let failures = max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run())
+                    exit(failures == 0 ? 0 : 1)
                 }
             }
             return
@@ -247,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Task { @MainActor in
                     let translation = await SystemPhotoLibraryToolsSelfTest.runHostedTranslationCancellation()
                     let search = await SystemPhotoLibrarySearchSelfTest.run()
-                    exit(max(host, viewer, rotation, search, translation))
+                    exit(max(host, viewer, rotation, search, translation) == 0 ? 0 : 1)
                 }
             }
             return
@@ -316,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if photoWorkflowFixtures(for: "--epicz-library-search-test") != nil {
             buildMenu()
-            Task { @MainActor in exit(await SystemPhotoLibrarySearchSelfTest.run()) }
+            Task { @MainActor in exit(await SystemPhotoLibrarySearchSelfTest.run() == 0 ? 0 : 1) }
             return
         }
         #endif

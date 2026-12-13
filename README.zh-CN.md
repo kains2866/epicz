@@ -55,6 +55,12 @@ bash scripts/test_app_identity.sh build/epicz.app
 
 安装 XcodeGen 后，可运行 `xcodegen generate` 从 `project.yml` 生成 Xcode 工程。`swift build` 可编译开发用可执行文件。持有 Developer ID 证书和 Apple 公证凭据时，可用 `scripts/build_devid.sh` 打包，配置见 [`scripts/devid.env.example`](scripts/devid.env.example)。
 
+### 运行图库回归测试
+
+在安装了 Swift 工具链和 Python 3 的 macOS 上运行 `bash scripts/run_photos_regression.sh`。脚本构建隔离的 Debug 应用，串行执行图库、查看器与打包检查，并打印日志和夹具所在的临时目录。原生导出面板测试需要为测试运行环境授予辅助功能访问权限。
+
+媒体测试默认使用仓库同级 `assets/photos-library-acceptance` 中的 `independent-video.mp4`、`LIVE_0001.jpg`、`LIVE_0001.mov` 和 `pair.dng`。在 Git 关联工作树中，脚本也会到主检出目录旁查找夹具。可用 `--fixtures /path/to/fixtures` 指定独立媒体样本目录。脚本会拒绝解析后位于 Photos 图库包内的文件。用 `--list` 查看可运行的测试名称，也可指定名称只运行部分测试。单项失败后脚本继续运行，最后列出失败项并以状态码 1 退出。
+
 ## 鸣谢
 
 感谢原作者 **xmasdong** 开发 [Flipic Lens](https://github.com/xmasdong/flipic) 并开放源码，为 epicz 提供了基础。沿用的图标以 Wikimedia Commons 上一张采用 CC0 授权的阳朔山形照片为参考。

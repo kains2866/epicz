@@ -55,6 +55,12 @@ bash scripts/test_app_identity.sh build/epicz.app
 
 With XcodeGen installed, `xcodegen generate` generates the Xcode project from `project.yml`. `swift build` builds the development executable. `scripts/build_devid.sh` is the packaging path for distributors with a Developer ID certificate and Apple notarization credentials. See [`scripts/devid.env.example`](scripts/devid.env.example).
 
+### Run the Photos regression suite
+
+Run `bash scripts/run_photos_regression.sh` on macOS with the Swift toolchain and Python 3. The script builds an isolated Debug app and runs the viewer self-tests and packaging checks in sequence. It prints the temporary directory that holds logs and fixtures. The native export panel test requires Accessibility access for the test runner.
+
+The media tests use `independent-video.mp4`, `LIVE_0001.jpg`, `LIVE_0001.mov`, and `pair.dng` from the sibling `assets/photos-library-acceptance` directory. Linked Git worktrees also look next to the main checkout. Use `--fixtures /path/to/fixtures` to specify another directory of standalone media samples. Paths that resolve inside a Photos library bundle are rejected. Use `--list` to see the suite names, or pass specific names to run a subset. If a suite fails, the runner continues, lists failures at the end, and exits with status 1.
+
 ## Acknowledgments
 
 Thanks to **xmasdong**, the original author of [Flipic Lens](https://github.com/xmasdong/flipic), for the viewer and its open-source foundation. The inherited icon was developed from a CC0 Yangshuo skyline reference photo from Wikimedia Commons.
