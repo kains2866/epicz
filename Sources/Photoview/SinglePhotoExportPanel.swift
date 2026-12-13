@@ -103,8 +103,11 @@ final class SinglePhotoExportPanel {
         guard let accessory else { return }
         let format = BatchExportUI.exportFormats[accessory.popup.indexOfSelectedItem]
         if panel.allowedContentTypes != [format.uti] {
+            let name: String? = panel.nameFieldStringValue
             panel.allowedContentTypes = [format.uti]
-            panel.nameFieldStringValue = (panel.nameFieldStringValue as NSString).deletingPathExtension + "." + format.ext
+            if let name {
+                panel.nameFieldStringValue = (name as NSString).deletingPathExtension + "." + format.ext
+            }
         }
         accessory.slider.isEnabled = format.uti != .png
         accessory.options.isPNG = format.uti == .png
