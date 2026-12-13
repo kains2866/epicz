@@ -175,22 +175,47 @@ PY
 
 run_xctest() {
     local suite=$1 filter=$2 report="$3/xunit.xml"
-    # SwiftPM writes the XCTest xUnit report only in parallel mode.
-    swift test --filter "$filter" --parallel --xunit-output "$report" || return
-    python3 - "$suite" "$report" <<'PY'
+    # Parallel SwiftPM reports can omit XCTSkip. Verbose output retains the macOS XCTest verdicts.
+    swift test --filter "$filter" --parallel --verbose --xunit-output "$report" || return
+    python3 - "$suite" "$report" "$3/run.log" <<'PY'
+import re
 import sys
 import xml.etree.ElementTree as ET
 
-suite, report = sys.argv[1:]
+suite, report, log = sys.argv[1:]
+verdict = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (passed|skipped) ")
+outcomes = {}
 try:
     results = ET.parse(report)
+    with open(log, encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            match = verdict.match(line)
+            if match:
+                outcomes[match[1], match[2]] = match[3]
 except (OSError, ET.ParseError) as error:
-    sys.exit(f"Cannot read XCTest report for {suite} at {report}: {error}")
+    sys.exit(f"Cannot read XCTest results for {suite}: {error}")
 
-executed = sum(1 for case in results.iter("testcase") if case.find("skipped") is None)
-if executed == 0:
+passed = skipped = 0
+for case in results.iter("testcase"):
+    key = (case.get("classname"), case.get("name"))
+    outcome = outcomes.get(key)
+    if case.find("failure") is not None or case.find("error") is not None:
+        sys.exit(f"Failed XCTest case for {suite}: {key}")
+    if outcome == "skipped" and case.find("skipped") is None:
+        ET.SubElement(case, "skipped")
+    if case.find("skipped") is not None:
+        skipped += 1
+    elif outcome == "passed":
+        passed += 1
+    else:
+        sys.exit(f"Missing XCTest verdict for {suite}: {key}. Log: {log}")
+if skipped:
+    for group in results.iter("testsuite"):
+        group.set("skipped", str(len(group.findall("testcase/skipped"))))
+    results.write(report, encoding="utf-8", xml_declaration=True)
+print(f"{suite} XCTest cases executed: {passed}, skipped: {skipped}. Report: {report}")
+if passed == 0:
     sys.exit(f"No XCTest cases were executed for {suite}. Report: {report}")
-print(f"{suite} XCTest cases executed: {executed}. Report: {report}")
 PY
 }
 
