@@ -913,6 +913,8 @@ extension ViewerViewController {
                           let accessory = self.exportAccessory,
                           let presetButton = inspector.popup(in: accessory.view),
                           let menu = presetButton.menu else { return }
+                    T.check(panel.title == SinglePhotoExportPanel.copyTitle && panel.prompt == L10n.t("preset.confirm.export", "导出"),
+                            "native single-photo export identifies the copy and the export action")
                     T.check(presetButton.isEnabled && presetButton.window?.firstResponder === presetButton,
                             "explicit single export focuses the named presets menu")
                     menu.delegate?.menuNeedsUpdate?(menu)
@@ -925,7 +927,7 @@ extension ViewerViewController {
                     guard started.wait(timeout: .now()) == .success else { return }
                     inspector.phase = .pressPendingSave
                 case .pressPendingSave:
-                    inspector.press("Save") { inspector.phase = .dismissWarning }
+                    inspector.press(L10n.t("preset.confirm.export", "导出")) { inspector.phase = .dismissWarning }
                 case .dismissWarning:
                     guard self.exportSavePanel != nil else {
                         finish(false, "Save dismissed while the LUT was pending"); return
@@ -938,7 +940,7 @@ extension ViewerViewController {
                     }
                 case .pressValidatedSave:
                     guard self.exportSavePanel != nil, self.exportAccessory?.options.selectedLUT == lut else { return }
-                    inspector.press("Save") { inspector.phase = .readOutput }
+                    inspector.press(L10n.t("preset.confirm.export", "导出")) { inspector.phase = .readOutput }
                 case .readOutput:
                     guard let source = CGImageSourceCreateWithURL(destination as CFURL, nil),
                           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
