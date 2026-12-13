@@ -1,54 +1,42 @@
 import AppKit
 
-/// Position-based filmstrip selection rules shared by the folder and Photos viewers.
-///
-/// Callers own the storage: the folder viewer keeps `Set<Int>` positions, the Photos viewer keeps a
-/// position-to-identity map so a snapshot refresh can remap the group. Both feed this value type and
-/// apply the returned change. Navigation, scrolling and the compare/cleanup restrictions stay with
-/// each viewer.
-struct FilmstripSelectionRules {
-    /// The result of a click. `display` is the position to show; `anchor` is the next range start.
-    struct Change: Equatable {
-        var selection: Set<Int>
-        var display: Int
-        var anchor: Int?
-    }
-
-    /// Finder-style click. Shift extends from the anchor, Command/Control toggles one item, and a
-    /// plain click selects only the clicked item. Toggling off the displayed item keeps it when it is
-    /// still selected, otherwise it shows the nearest survivor.
-    static func click(_ position: Int, modifiers: NSEvent.ModifierFlags, selected: Set<Int>, anchor: Int?,
-                      displayed: Int) -> Change {
-        let toggle = modifiers.intersection([.command, .control]).isEmpty == false
-        var selection = selected
-        var nextAnchor = anchor
+enum FilmstripSelectionRules {
+    /// The folder stores index paths, Photos stores asset IDs. Resolve only newly selected positions.
+    static func click<Value>(_ position: Int, modifiers: NSEvent.ModifierFlags, selected: inout [Int: Value],
+                             anchor: Int?, displayed: Int, value: (Int) -> Value) -> (display: Int, anchor: Int?) {
+        let toggle = !modifiers.intersection([.command, .control]).isEmpty
         if modifiers.contains(.shift) {
             let start = anchor ?? displayed
-            nextAnchor = start
-            let range = Set(min(start, position)...max(start, position))
-            selection = toggle ? selection.union(range) : range
-        } else if toggle {
-            nextAnchor = position
-            if selection.contains(position) {
-                if selection.count > 1 { selection.remove(position) }
+            let range = min(start, position)...max(start, position)
+            if toggle {
+                for i in range where selected[i] == nil { selected[i] = value(i) }
             } else {
-                selection.insert(position)
+                var replacement = [Int: Value](minimumCapacity: range.count)
+                for i in range { replacement[i] = selected[i] ?? value(i) }
+                selected = replacement
             }
-        } else {
-            selection = [position]
-            nextAnchor = nil
+            return (position, start)
         }
-        if selection.contains(position) { return Change(selection: selection, display: position, anchor: nextAnchor) }
-        if selection.contains(displayed) { return Change(selection: selection, display: displayed, anchor: nextAnchor) }
-        let nearest = selection.min { (abs($0 - position), $0) < (abs($1 - position), $1) } ?? position
-        return Change(selection: selection, display: nearest, anchor: nextAnchor)
+        if !toggle {
+            selected = [position: selected[position] ?? value(position)]
+            return (position, nil)
+        }
+        if selected[position] == nil { selected[position] = value(position) }
+        else if selected.count > 1 { selected.removeValue(forKey: position) }
+        if selected[position] != nil { return (position, position) }
+        if selected[displayed] != nil { return (displayed, position) }
+        return (nearest(to: position, in: selected.keys) ?? position, position)
+    }
+
+    static func nearest(to position: Int, in selection: some Sequence<Int>) -> Int? {
+        selection.min { (abs($0 - position), $0) < (abs($1 - position), $1) }
     }
 
     /// Paging inside a multi-selection. Returns nil at the boundary so the caller bounces or wraps.
-    static func next(in selection: Set<Int>, displayed: Int, delta: Int, wrap: Bool) -> Int? {
+    static func next(in selection: some Collection<Int>, displayed: Int, delta: Int, wrap: Bool) -> Int? {
         guard delta != 0 else { return nil }
         let forward = delta > 0
-        var target = forward ? selection.filter { $0 > displayed }.min() : selection.filter { $0 < displayed }.max()
+        var target = forward ? selection.lazy.filter { $0 > displayed }.min() : selection.lazy.filter { $0 < displayed }.max()
         if target == nil, wrap { target = forward ? selection.min() : selection.max() }
         return target == displayed ? nil : target
     }

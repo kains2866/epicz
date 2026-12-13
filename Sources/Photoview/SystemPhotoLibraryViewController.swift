@@ -1724,7 +1724,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if selection.members.count > 1 {
             let picked = selection.members.keys
             let current = index
-            let next = FilmstripSelectionRules.next(in: Set(picked), displayed: current, delta: delta,
+            let next = FilmstripSelectionRules.next(in: picked, displayed: current, delta: delta,
                                                     wrap: ViewerViewController.wrapAround)
             if let next {
                 if editor?.canLeavePreparation == true {

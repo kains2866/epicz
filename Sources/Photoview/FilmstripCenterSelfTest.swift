@@ -121,31 +121,24 @@ enum FilmstripCenterSelfTest {
         check(photos.displayedAsset?.id == "2" && photos.strip.debugScrollX == 0, "a fitting strip stays in place")
         exerciseBar("fitting Photos", strip, fits: true, check: check)
 
-        // Shared Finder-style rules. Each viewer keeps its own storage and scroll policy; the
-        // decision table is one implementation, so the two strips cannot drift apart.
-        func rule(_ description: String, _ actual: FilmstripSelectionRules.Change,
-                  _ selection: Set<Int>, _ display: Int, _ anchor: Int?) {
-            check(actual == .init(selection: selection, display: display, anchor: anchor),
-                  "\(description) (selection \(actual.selection.sorted()), display \(actual.display), anchor \(actual.anchor.map(String.init) ?? "nil"))")
+        func rule(_ position: Int, _ modifiers: NSEvent.ModifierFlags, selected: [Int], anchor: Int? = nil,
+                  displayed: Int, expect: ([Int], Int, Int?)) {
+            var members = Dictionary(uniqueKeysWithValues: selected.map { ($0, $0) })
+            let change = FilmstripSelectionRules.click(position, modifiers: modifiers, selected: &members,
+                                                       anchor: anchor, displayed: displayed) { $0 }
+            check((members.keys.sorted(), change.display, change.anchor) == expect,
+                  "click \(position) with \(modifiers) in \(selected) produced \(members.keys.sorted()), \(change)")
         }
-        rule("plain click selects only the clicked item and clears the anchor",
-             FilmstripSelectionRules.click(4, modifiers: [], selected: [1, 2, 3], anchor: 2, displayed: 2), [4], 4, nil)
-        rule("Command-click adds the clicked item and moves the anchor",
-             FilmstripSelectionRules.click(5, modifiers: .command, selected: [2, 3], anchor: nil, displayed: 2), [2, 3, 5], 5, 5)
-        rule("Control-click matches Command-click",
-             FilmstripSelectionRules.click(5, modifiers: .control, selected: [2, 3], anchor: nil, displayed: 2), [2, 3, 5], 5, 5)
-        rule("toggling off a non-displayed member keeps the displayed item",
-             FilmstripSelectionRules.click(3, modifiers: .command, selected: [2, 3], anchor: nil, displayed: 2), [2], 2, 3)
-        rule("toggling off the displayed item shows the nearest survivor",
-             FilmstripSelectionRules.click(2, modifiers: .command, selected: [2, 5, 9], anchor: nil, displayed: 2), [5, 9], 5, 2)
-        rule("the last member cannot be toggled off",
-             FilmstripSelectionRules.click(2, modifiers: .command, selected: [2], anchor: nil, displayed: 2), [2], 2, 2)
-        rule("Shift-click replaces the group with a range from the anchor",
-             FilmstripSelectionRules.click(6, modifiers: .shift, selected: [1, 2, 9], anchor: 4, displayed: 9), [4, 5, 6], 6, 4)
-        rule("Shift-click without an anchor starts at the displayed item",
-             FilmstripSelectionRules.click(1, modifiers: .shift, selected: [], anchor: nil, displayed: 3), [1, 2, 3], 1, 3)
-        rule("Shift-Command-click adds the range to the group",
-             FilmstripSelectionRules.click(7, modifiers: [.shift, .command], selected: [1, 2], anchor: 4, displayed: 2), [1, 2, 4, 5, 6, 7], 7, 4)
+        rule(4, [], selected: [1, 2, 3], anchor: 2, displayed: 2, expect: ([4], 4, nil))
+        for modifier: NSEvent.ModifierFlags in [.command, .control] {
+            rule(5, modifier, selected: [2, 3], displayed: 2, expect: ([2, 3, 5], 5, 5))
+        }
+        rule(3, .command, selected: [2, 3], displayed: 2, expect: ([2], 2, 3))
+        rule(2, .command, selected: [2, 5, 9], displayed: 2, expect: ([5, 9], 5, 2))
+        rule(2, .command, selected: [2], displayed: 2, expect: ([2], 2, 2))
+        rule(6, .shift, selected: [1, 2, 9], anchor: 4, displayed: 9, expect: ([4, 5, 6], 6, 4))
+        rule(1, .shift, selected: [], displayed: 3, expect: ([1, 2, 3], 1, 3))
+        rule(7, [.shift, .command], selected: [1, 2], anchor: 4, displayed: 2, expect: ([1, 2, 4, 5, 6, 7], 7, 4))
         func next(_ description: String, _ actual: Int?, _ expected: Int?) {
             check(actual == expected, "\(description) (actual \(actual.map(String.init) ?? "nil"), expected \(expected.map(String.init) ?? "nil"))")
         }

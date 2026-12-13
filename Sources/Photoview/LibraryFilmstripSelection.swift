@@ -9,14 +9,12 @@ struct LibraryFilmstripSelection {
     /// Applies the shared Finder-style click rules to this snapshot. Positions map back to identities
     /// so a later snapshot refresh can reconcile the group.
     mutating func pick(_ position: Int, modifiers: NSEvent.ModifierFlags, displayed: Int, in assets: LibraryAssets) -> Int {
-        let change = FilmstripSelectionRules.click(position, modifiers: modifiers, selected: Set(members.keys),
-                                                   anchor: anchor?.position, displayed: displayed)
-        var updated: [Int: String] = [:]
-        for index in change.selection { updated[index] = members[index] ?? assets.item(at: index).id }
-        members = updated
+        let previousID = members[position]
+        let change = FilmstripSelectionRules.click(position, modifiers: modifiers, selected: &members,
+                                                   anchor: anchor?.position, displayed: displayed) { assets.item(at: $0).id }
         // The Photos viewer keeps the anchor on a plain click so a later Shift-click extends from it.
-        let next = change.anchor ?? (change.selection == [position] ? position : nil)
-        anchor = next.map { ($0, members[$0] ?? assets.item(at: $0).id) }
+        let next = change.anchor ?? position
+        anchor = (next, members[next] ?? previousID ?? assets.item(at: next).id)
         return change.display
     }
 
@@ -38,7 +36,7 @@ struct LibraryFilmstripSelection {
     }
 
     func nearest(to position: Int) -> Int? {
-        members.keys.min { (abs($0 - position), $0) < (abs($1 - position), $1) }
+        FilmstripSelectionRules.nearest(to: position, in: members.keys)
     }
 
     mutating func reconcile(in assets: LibraryAssets) {

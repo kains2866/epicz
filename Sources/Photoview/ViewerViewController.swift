@@ -1980,7 +1980,7 @@ final class ViewerViewController: NSViewController {
         let picked = filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) }.sorted()
         guard picked.count > 1 else { return false }
         let cur = folder.index
-        let target = FilmstripSelectionRules.next(in: Set(picked), displayed: cur, delta: delta, wrap: Self.wrapAround)
+        let target = FilmstripSelectionRules.next(in: picked, displayed: cur, delta: delta, wrap: Self.wrapAround)
         guard let target else {
             if bounceAtBoundary { imageView.bounce(direction: delta) }
             flashPagingHint(.boundary(forward: delta > 0, picked: true))
@@ -2383,13 +2383,14 @@ final class ViewerViewController: NSViewController {
             return
         }
         let cv = filmstrip.collectionView
-        let current = Set(cv.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
-        let change = FilmstripSelectionRules.click(i, modifiers: cleanup == nil ? mods : [], selected: current,
-                                                   anchor: stripAnchor, displayed: folder.index)
-        let sel = change.selection, show = change.display
+        var sel: [Int: IndexPath] = [:]
+        for path in cv.selectionIndexPaths where folder.items.indices.contains(path.item) { sel[path.item] = path }
+        let change = FilmstripSelectionRules.click(i, modifiers: cleanup == nil ? mods : [], selected: &sel,
+                                                   anchor: stripAnchor, displayed: folder.index) { IndexPath(item: $0, section: 0) }
+        let show = change.display
         stripAnchor = change.anchor
         keepStripSelection = sel.count > 1
-        cv.selectionIndexPaths = Set(sel.map { IndexPath(item: $0, section: 0) })
+        cv.selectionIndexPaths = Set(sel.values)
         if show != folder.index {
             folder.jump(to: show)
             showImage(resetToFit: false)
