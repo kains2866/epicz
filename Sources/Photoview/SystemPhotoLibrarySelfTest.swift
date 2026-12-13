@@ -459,6 +459,28 @@ enum SystemPhotoLibrarySelfTest {
         check(unavailable(photosArrows) && photos.stopped, "losing Photos access disables paging controls and stops the source")
     }
 
+    /// The canvas request slot must cancel an ID that arrives after its own completion already ended the generation.
+    private static func checkCanvasRequestSlot(check: (Bool, String) -> Void) {
+        let slot = LibraryCanvasRequest()
+        let first = slot.cancel()
+        check(first == nil && slot.generation == 1, "a fresh slot has nothing to cancel and starts its first generation")
+
+        // PhotoKit delivers the completion before `request` returns the ID.
+        slot.finish(slot.generation)
+        check(!slot.accept(41, for: 1) && slot.token == nil, "an ID arriving after its completion is handed back for cancellation")
+        check(slot.isCurrent(2), "finishing a generation advances it")
+
+        // The usual order: the ID arrives first, then a later cancel returns it.
+        check(slot.accept(42, for: 2) && slot.token == 42, "an ID for the current generation is kept")
+        let second = slot.cancel()
+        check(second == 42 && slot.token == nil && !slot.isCurrent(2), "cancelling returns the in-flight ID and ends the generation")
+
+        // A completion from an older generation cannot finish the current one.
+        slot.finish(2)
+        check(slot.isCurrent(3), "a stale completion leaves the current generation alone")
+        check(slot.accept(43, for: 3), "the current generation still accepts its ID")
+    }
+
     private static func checkInfoDocking(check: (Bool, String) -> Void) {
         let defaults = UserDefaults.standard
         let settings = ["infoPanelDocked", "toolbarMode", "toolbarHidden"]
@@ -597,6 +619,7 @@ enum SystemPhotoLibrarySelfTest {
 
         checkPagingControls(in: fixtures, record: check)
         checkInfoDocking(check: check)
+        checkCanvasRequestSlot(check: check)
 
         final class FilenameLibrary: FakeLibrary {
             var filenameRequests: [(String, (String?) -> Void)] = []

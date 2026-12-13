@@ -274,11 +274,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// A revalidation requested while a snapshot is already in flight; the
     /// arriving snapshot supersedes it, so only one reload runs at a time.
     private var pendingScopeReload = false
-    private var imageGeneration = 0
+    private let canvasRequest = LibraryCanvasRequest()
     typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
-    private(set) var request: Int32?
+    var request: Int32? { canvasRequest.token }
     private(set) var stopped = false
     /// The displayed frame stays local while search or review owns the canvas.
     private var keepsDisplayLocal = false
@@ -1709,19 +1709,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         cancelImage()
         show(.ready)
         guard mediaScopeReady else { return }
-        let generation = imageGeneration
+        let generation = canvasRequest.generation
         let size = CGSize(width: 1280, height: 1280)
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
-            guard let self, self.imageGeneration == generation, self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
+            guard let self, self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
             if case let .image(image, final) = result, self.source.isCurrent(item) {
                 self.pendingSearchViewport = nil
                 self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
                 if !final { return }
             }
-            self.imageGeneration += 1
-            self.request = nil
+            self.canvasRequest.finish(generation)
         }
-        if imageGeneration == generation { request = token } else { source.cancel(token) }
+        if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
     }
 
     func navigate(_ delta: Int, bounce: Bool) {
@@ -2110,11 +2109,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func cancelImage() {
-        imageGeneration += 1
+        let pending = canvasRequest.cancel()
         endPageFade()
         preview.cancelTransfer()
-        if let request { source.cancel(request) }
-        request = nil
+        if let pending { source.cancel(pending) }
     }
 
     func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false,
@@ -2123,21 +2121,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         cancelImage()
         pageFadeSource = fadeFrom
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
-        let generation = imageGeneration
+        // cancelImage() already started this generation.
+        let generation = canvasRequest.generation
         show(paused ?? (network ? .downloading(0) : .loading))
         let member = preview.member
         let progress: (Double) -> Void = { [weak self] value in
-            guard let self, self.imageGeneration == generation, network, self.hasAccess(),
+            guard let self, self.canvasRequest.isCurrent(generation), network, self.hasAccess(),
                   let next = self.status.advancingDownload(to: value) else { return }
             self.show(next)
         }
         let finish: (LibraryImageResult) -> Void = { [weak self] result in
-            guard let self, self.imageGeneration == generation, self.selected == item, self.hasAccess() else { return }
+            guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
             switch result {
             case let .image(image, final):
                 if final {
-                    self.imageGeneration += 1
-                    self.request = nil
+                    self.canvasRequest.finish(generation)
                     self.show(.ready)
                 }
                 let first = self.canvas.pixelSize == .zero
@@ -2165,8 +2163,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 if final { self.clipboard.scheduleAnalysis() }
             case .cloud:
-                self.imageGeneration += 1
-                self.request = nil
+                self.canvasRequest.finish(generation)
                 self.endPageFade()
                 if let paused {
                     self.show(paused)
@@ -2179,8 +2176,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.requestImage(network: true)
                 } else { self.show(.cloud) }
             case .failure:
-                self.imageGeneration += 1
-                self.request = nil
+                self.canvasRequest.finish(generation)
                 self.endPageFade()
                 self.keepsDisplayLocal = self.keepsDisplayLocal || (!network && (self.searchRemembered != nil || self.reviewView != nil))
                 self.show(paused ?? .failure(network: network))
@@ -2191,7 +2187,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             preview.request(item, network: network, progress: progress, completion: finish)
         } else {
             let token = source.request(item: item, size: PHImageManagerMaximumSize, network: network, progress: progress, completion: finish)
-            if imageGeneration == generation { request = token } else { source.cancel(token) }
+            if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
         }
     }
 
