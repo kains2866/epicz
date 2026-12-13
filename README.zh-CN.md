@@ -53,7 +53,7 @@ open build/epicz.app
 bash scripts/test_app_identity.sh build/epicz.app
 ```
 
-安装 XcodeGen 后，可运行 `xcodegen generate` 从 `project.yml` 生成 Xcode 工程。`swift build` 可编译开发用可执行文件。持有 Developer ID 证书和 Apple 公证凭据时，可用 `scripts/build_devid.sh` 打包，配置见 [`scripts/devid.env.example`](scripts/devid.env.example)。
+安装 XcodeGen 后，可运行 `xcodegen generate` 从 `project.yml` 生成 Xcode 工程。`swift build` 可编译开发用可执行文件。持有 Developer ID 证书和 Apple 公证凭据时，可用 `scripts/build_devid.sh` 打包，配置见 [`scripts/devid.env.example`](scripts/devid.env.example)。单独运行 `bash scripts/release_preflight.sh` 可在不具备签名凭据时构建通用 Release 应用并检查包内容。
 
 ### 运行图库回归测试
 
@@ -67,7 +67,9 @@ bash scripts/test_app_identity.sh build/epicz.app
 
 用 `swift test --filter LibraryPicksCoreTests` 验证图库本地挑片、颜色标签、评分和筛选规则。回归脚本中的对应入口是 `library-picks-core`。
 
-用 `library-batch-core` 验证批量任务取消与交付校验，用 `photokit-protocol-core` 验证资源标识与摘要。macOS CI 会运行 SwiftPM 测试和打包检查。
+用 `library-batch-core` 验证批量任务取消与交付校验，用 `photokit-protocol-core` 验证资源标识与摘要，用 `export-preset-core` 验证导出预设存储。`epicz-export-preset-test` 在隔离应用中覆盖预设面板与批量导出。
+
+`packaging` 套件运行 `scripts/release_preflight.sh`，因此会构建通用 Release 应用，并检查签名前的包内容。macOS CI 会运行 SwiftPM 测试和这项打包检查，并把日志与 XCTest 报告保存为构建产物。
 
 ## 鸣谢
 

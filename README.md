@@ -53,7 +53,7 @@ open build/epicz.app
 bash scripts/test_app_identity.sh build/epicz.app
 ```
 
-With XcodeGen installed, `xcodegen generate` generates the Xcode project from `project.yml`. `swift build` builds the development executable. `scripts/build_devid.sh` is the packaging path for distributors with a Developer ID certificate and Apple notarization credentials. See [`scripts/devid.env.example`](scripts/devid.env.example).
+With XcodeGen installed, `xcodegen generate` generates the Xcode project from `project.yml`. `swift build` builds the development executable. `scripts/build_devid.sh` is the packaging path for distributors with a Developer ID certificate and Apple notarization credentials. See [`scripts/devid.env.example`](scripts/devid.env.example). Run `bash scripts/release_preflight.sh` on its own to build the universal Release app and run the bundle checks without signing credentials.
 
 ### Run the Photos regression suite
 
@@ -67,7 +67,9 @@ Run `swift test --filter PhotoSearchIndexCoreTests` for search index persistence
 
 Run `swift test --filter LibraryPicksCoreTests` for local picks, color labels, ratings, and filter rules. The runner includes these tests as `library-picks-core`.
 
-Use `library-batch-core` to check batch cancellation and handoff validation, and `photokit-protocol-core` to check resource identity and digesting. The macOS CI workflow runs the SwiftPM suites and packaging checks.
+Use `library-batch-core` to check batch cancellation and handoff validation, `photokit-protocol-core` to check resource identity and digesting, and `export-preset-core` to check the export preset store. `epicz-export-preset-test` covers the preset panels and batch export in the isolated app.
+
+The `packaging` suite runs `scripts/release_preflight.sh`, so it builds the universal Release app and checks the bundle that signing would receive. The macOS CI workflow runs the SwiftPM suites and this packaging check, and keeps the logs and XCTest reports as an artifact.
 
 ## Acknowledgments
 
