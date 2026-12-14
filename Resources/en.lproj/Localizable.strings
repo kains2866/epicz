@@ -114,8 +114,9 @@
 "msg.rotAnimated" = "Animated images don't support write-back rotation";
 "msg.rotSaving" = "Saving…";
 "msg.rotHint" = "View rotated · press ⌘⌥S to save to file";
+"alert.close" = "Close";
 "about.body" = "■ ABOUT
-A native macOS image viewer: instant opening, buttery folder navigation, gesture zoom and EXIF at a glance. Photos are processed on your Mac; no personal data collection, no accounts. It only goes online to check for updates, download the recognition model, activate Pro, send feedback you write, or send a crash report after you click Send.
+Browse, select, search and export photos from Finder folders and your System Photo Library. Photo search runs on your Mac. Photos may download originals from iCloud when you request them. Some features require macOS to download recognition models or translation languages.
 
 ■ HOW TO USE
 Drop a folder or image into the window to browse; or right-click an image in Finder and open it with Flipic.

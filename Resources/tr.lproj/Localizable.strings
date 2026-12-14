@@ -103,8 +103,9 @@
 "msg.rotAnimated" = "Hareketli resimler döndürme kaydetmeyi desteklemiyor";
 "msg.rotSaving" = "Kaydediliyor…";
 "msg.rotHint" = "Görünüm döndürüldü · ⌘⌥S ile dosyaya kaydedin";
+"alert.close" = "Kapat";
 "about.body" = "■ HAKKINDA
-macOS için yerel bir resim görüntüleyici: anında açılma, akıcı klasör gezinme, hareketle yakınlaştırma ve EXIF tek bakışta. Fotoğraflar yalnızca Mac'inizde işlenir; kişisel veri toplama yok, hesap yok. Yalnızca güncellemeleri denetlemek, tanıma modelini indirmek, Pro'yu etkinleştirmek, yazdığınız geri bildirimi göndermek veya Gönder’e tıkladıktan sonra çökme raporu göndermek için internete bağlanır.
+Finder klasörlerindeki ve Sistem Fotoğraf Arşivi’ndeki fotoğrafları görüntüleyin, seçin, arayın ve dışa aktarın. Arama Mac’inizde yapılır. Fotoğraflar, isteğiniz üzerine özgün dosyaları iCloud’dan indirebilir. Bazı özellikler için macOS’un tanıma modellerini veya çeviri dillerini indirmesi gerekir.
 
 ■ KULLANIM
 Gezinmek için bir klasörü veya resmi bu pencereye sürükleyin; ya da Finder'da bir resme sağ tıklayıp Flipic ile açın.

@@ -103,8 +103,9 @@
 "msg.rotAnimated" = "Ảnh động không hỗ trợ lưu kiểu xoay";
 "msg.rotSaving" = "Đang lưu…";
 "msg.rotHint" = "Đã xoay khung xem · ⌘⌥S để lưu vào tệp";
+"alert.close" = "Đóng";
 "about.body" = "■ GIỚI THIỆU
-Trình xem ảnh gốc cho macOS: mở tức thì, điều hướng thư mục mượt mà, thu phóng bằng cử chỉ và EXIF ngay tầm mắt. Ảnh chỉ được xử lý trên máy Mac của bạn, không thu thập dữ liệu cá nhân, không cần tài khoản. Ứng dụng chỉ kết nối mạng khi kiểm tra cập nhật, tải mô hình nhận dạng, kích hoạt Pro, gửi góp ý bạn viết hoặc gửi báo cáo sự cố sau khi bạn bấm Gửi.
+Duyệt, chọn, tìm và xuất ảnh từ các thư mục Finder và Thư viện ảnh hệ thống. Việc tìm kiếm diễn ra trên máy Mac. Ứng dụng Ảnh có thể tải bản gốc từ iCloud theo yêu cầu. Một số tính năng cần macOS tải mô hình nhận dạng hoặc gói ngôn ngữ dịch.
 
 ■ CÁCH DÙNG
 Kéo thư mục hoặc ảnh vào cửa sổ để duyệt; hoặc nhấp phải ảnh trong Finder và mở bằng Flipic.
