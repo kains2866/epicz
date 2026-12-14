@@ -91,7 +91,25 @@ extension ViewerViewController {
               let window = view.window, let source = folder.current?.url.deletingLastPathComponent() else { return }
         let selection = actionURLs, generation = folderGeneration
         let urls = folder.withHiddenPartners(selection)
-        let expected = RawFileSafety.FileIdentity.snapshot(urls)
+        isProcessing = true
+        ratingQueue.async { [weak self] in
+            let expected = Self.deliverySnapshot(urls)
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self else { return }
+                self.isProcessing = false
+                guard let window, self.view.window === window, self.canCopyToFavorite else { return }
+                guard let expected, self.folderGeneration == generation, self.actionURLs == selection,
+                      self.folder.withHiddenPartners(selection) == urls else {
+                    self.flash(RawFileSafety.unverifiedMessage); return
+                }
+                self.confirmDelivery(destination, in: window, selection: selection, urls: urls, source: source,
+                                     generation: generation, expected: expected)
+            }
+        }
+    }
+
+    private func confirmDelivery(_ destination: DeliveryFolder, in window: NSWindow, selection: [URL], urls: [URL],
+                                 source: URL, generation: Int, expected: [URL: RawFileSafety.FileIdentity]) {
         let alert = NSAlert()
         alert.messageText = L10n.f("delivery.confirm", "复制所选的 %d 项？", selection.count)
         alert.informativeText = destination.url.path + "\n\n" + L10n.t("delivery.note", "一并复制配对和附属文件。同名文件会自动编号。")

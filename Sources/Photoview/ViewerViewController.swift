@@ -4324,21 +4324,15 @@ final class ViewerViewController: NSViewController {
         return moves.map(\.destination)
     }
 
-    static func transfer(_ urls: [URL], to target: URL, move: Bool,
-                         known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
-                         selectedCompanions: [URL: [URL]] = [:], favorite: DeliveryFolder? = nil, progress: ((Int) -> Void)? = nil)
-        -> (done: Set<URL>, failed: Int, files: [URL], blockedReason: String?) {
-        let fm = FileManager.default
-        let originals = Set(urls)
-        if let favorite, move || !favorite.available || !favorite.matches(target) {
-            return ([], urls.count, [], L10n.t("delivery.unavailable", "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。"))
-        }
-        let knownGroups = Dictionary(grouping: known + urls, by: RawFileSafety.GroupKey.init)
+    private typealias TransferGroup = (base: String, main: URL, files: [URL])
+
+    private static func transferGroups(_ urls: [URL], move: Bool, knownGroups: [RawFileSafety.GroupKey: [URL]],
+                                       selectedCompanions: [URL: [URL]]) -> ([TransferGroup], Int, String?) {
         var inventories: [URL: RawFileSafety.Directory] = [:]
         for directory in Set(urls.map { $0.deletingLastPathComponent() }) {
             inventories[directory] = RawFileSafety.Directory(at: directory)
         }
-        var groups: [(base: String, main: URL, files: [URL])] = []
+        var groups: [TransferGroup] = []
         var groupIndex: [URL: Int] = [:]
         var failed = 0
         var blockedReason: String?
@@ -4382,13 +4376,39 @@ final class ViewerViewController: NSViewController {
                 groups.append((stem.lastPathComponent, u, files))
             }
         }
+        return (groups, failed, blockedReason)
+    }
+
+    static func deliverySnapshot(_ urls: [URL]) -> [URL: RawFileSafety.FileIdentity]? {
+        let (groups, failed, _) = transferGroups(urls, move: false, knownGroups: [:], selectedCompanions: [:])
+        guard failed == 0, !groups.isEmpty else { return nil }
+        let files = Set(groups.flatMap(\.files))
+        let snapshot = RawFileSafety.FileIdentity.snapshot(Array(files))
+        return snapshot.count == files.count ? snapshot : nil
+    }
+
+    static func transfer(_ urls: [URL], to target: URL, move: Bool,
+                         known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
+                         selectedCompanions: [URL: [URL]] = [:], favorite: DeliveryFolder? = nil, progress: ((Int) -> Void)? = nil)
+        -> (done: Set<URL>, failed: Int, files: [URL], blockedReason: String?) {
+        let fm = FileManager.default
+        let originals = Set(urls)
+        if let favorite, move || !favorite.available || !favorite.matches(target) {
+            return ([], urls.count, [], L10n.t("delivery.unavailable", "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。"))
+        }
+        let knownGroups = Dictionary(grouping: known + urls, by: RawFileSafety.GroupKey.init)
+        let (groups, initialFailures, initialReason) = transferGroups(urls, move: move, knownGroups: knownGroups,
+                                                                    selectedCompanions: selectedCompanions)
+        var failed = initialFailures, blockedReason = initialReason
         guard !groups.isEmpty else { return ([], failed, [], blockedReason) }
         if let favorite {
-            guard favorite.matches(target), let expected, originals.allSatisfy({ expected[$0]?.stillMatches($0) == true }) else {
+            let files = groups.flatMap(\.files)
+            guard failed == 0, favorite.matches(target), let expected, Set(files) == Set(expected.keys),
+                  expected.allSatisfy({ $0.value.stillMatches($0.key) }) else {
                 return ([], urls.count, [], RawFileSafety.unverifiedMessage)
             }
             let capacity = try? target.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
-            guard DeliveryFolder.hasSpace(for: groups.flatMap(\.files), available: capacity) else {
+            guard DeliveryFolder.hasSpace(for: files, available: capacity) else {
                 return ([], urls.count, [], CocoaError(.fileWriteOutOfSpace).localizedDescription)
             }
         } else {
@@ -4423,7 +4443,7 @@ final class ViewerViewController: NSViewController {
                 failed += count
                 continue
             }
-            if move, let expected, g.files.contains(where: { expected[$0]?.stillMatches($0) != true }) {
+            if move || favorite != nil, let expected, g.files.contains(where: { expected[$0]?.stillMatches($0) != true }) {
                 blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
                 failed += count
                 continue
@@ -4432,12 +4452,18 @@ final class ViewerViewController: NSViewController {
                 // 存储卡上的标记记在这台电脑里、不在文件上：要在复制或移动之前看，之后给新位置的文件打上正常的标记
                 let cardMarked = originals.contains(f) && CardMarks.isStoreMarked(f)
                 do {
+                    if favorite?.matches(target) == false {
+                        throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                    }
+                    if move || favorite != nil, let expected, expected[f]?.stillMatches(f) != true {
+                        throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                    }
                     if move {
-                        if let expected, expected[f]?.stillMatches(f) != true {
-                            throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
-                        }
                         try fm.moveItem(at: f, to: dest)
                     } else {
+                        if favorite == nil, !originals.contains(f), RawFileSafety.FileIdentity(at: f) == nil {
+                            throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                        }
                         try fm.copyItem(at: f, to: dest)
                     }
                     if cardMarked {
@@ -4447,7 +4473,7 @@ final class ViewerViewController: NSViewController {
                     movedAll.append(f)
                     if originals.contains(f) { done.insert(f) }
                 } catch {
-                    if originals.contains(f) || RawFileSafety.isSidecar(f) || move { failed += 1 }
+                    if originals.contains(f) || RawFileSafety.isSidecar(f) || move || favorite != nil { failed += 1 }
                     blockedReason = blockedReason ?? error.localizedDescription
                 }
             }

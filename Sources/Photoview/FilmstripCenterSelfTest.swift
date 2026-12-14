@@ -249,7 +249,9 @@ enum FilmstripCenterSelfTest {
             check(restored.matches(target), "saved destination survives a restart")
             let existing = target.appendingPathComponent("shot.jpg")
             try Data([1]).write(to: existing)
-            let snapshot = RawFileSafety.FileIdentity.snapshot(files)
+            guard let snapshot = ViewerViewController.deliverySnapshot([raw, jpg]) else {
+                check(false, "missing delivery snapshot"); return
+            }
             func copy() -> Int {
                 ViewerViewController.transfer([raw, jpg], to: target, move: false, expected: snapshot, favorite: restored).done.count
             }
@@ -258,7 +260,36 @@ enum FilmstripCenterSelfTest {
             let copies = try fm.contentsOfDirectory(at: target, includingPropertiesForKeys: nil).filter { $0.lastPathComponent != existing.lastPathComponent }
             check(copies.count == 3 && Set(copies.map { $0.deletingPathExtension().lastPathComponent }).count == 1,
                   "collision renames the whole group: \(copies.map(\.lastPathComponent))")
-            check(files.allSatisfy { snapshot[$0]?.stillMatches($0) == true }, "copy preserves sources")
+            check(Set(snapshot.keys.map(\.lastPathComponent)) == Set(files.map(\.lastPathComponent)),
+                  "snapshot includes all source files: \(snapshot.keys)")
+            for file in files {
+                check((try? Data(contentsOf: file)) == Data(file.pathExtension.utf8), "source changed: \(file.lastPathComponent)")
+            }
+            let movie = dir.appendingPathComponent("shot.MOV")
+            try fm.createDirectory(at: movie, withIntermediateDirectories: false)
+            check(ViewerViewController.deliverySnapshot([jpg]) == nil, "directory cannot be confirmed as a movie")
+            check(copy() == 0, "MOV directory must not be copied recursively")
+            try fm.removeItem(at: movie)
+            try fm.createSymbolicLink(at: movie, withDestinationURL: side)
+            check(ViewerViewController.deliverySnapshot([jpg]) == nil, "symlink cannot be confirmed as a movie")
+            check(copy() == 0, "MOV symlink must not enter delivery")
+            try fm.removeItem(at: movie)
+            try Data([3]).write(to: movie)
+            check(copy() == 0, "new companion invalidates confirmation")
+            try fm.removeItem(at: movie)
+            try Data([4]).write(to: side, options: .atomic)
+            check(copy() == 0, "replaced XMP invalidates confirmation")
+            try fm.removeItem(at: side)
+            check(copy() == 0, "removed XMP invalidates confirmation")
+            let second = dir.appendingPathComponent("second.jpg")
+            try Data([5]).write(to: second)
+            let pair = [jpg, second]
+            let partial = ViewerViewController.transfer(pair, to: target, move: false,
+                expected: RawFileSafety.FileIdentity.snapshot(pair), favorite: restored) { progress in
+                if progress == 1 { try? Data([6]).write(to: second, options: .atomic) }
+            }
+            check(partial.done == [jpg] && partial.failed == 1 && !fm.fileExists(atPath: target.appendingPathComponent("second.jpg").path),
+                  "changes during batch prevent delivery of the replacement")
             try Data([2]).write(to: raw, options: .atomic)
             check(copy() == 0, "replacement after confirmation blocks the group")
             try fm.removeItem(at: target)
@@ -275,11 +306,13 @@ enum FilmstripCenterSelfTest {
                 check(false, "missing delivery window"); return
             }
             viewer.copyToFavorite(item)
+            spin(0.3)
             guard let sheet = window.attachedSheet else { check(false, "copy must ask first"); return }
             window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
             spin(0.4)
             check(try fm.contentsOfDirectory(atPath: target.path).isEmpty, "cancel does not copy")
             viewer.copyToFavorite(item)
+            spin(0.3)
             guard let confirmation = window.attachedSheet else { check(false, "missing second confirmation"); return }
             window.endSheet(confirmation, returnCode: .alertFirstButtonReturn)
             spin(0.5)
