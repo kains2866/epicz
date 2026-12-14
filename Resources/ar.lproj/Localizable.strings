@@ -1626,7 +1626,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.permission" = "اسمح لـ epicz بتعديل الصور في إعدادات النظام.";
 "photoLibrary.edit.changed" = "تغيّرت هذه الصورة أو لم تعد متاحة. أعد فتحها قبل تعديلها.";
 "photoLibrary.edit.notEditable" = "لا يمكن تعديل هذه الصورة.";
-"photoLibrary.edit.livePhotoUnsupported" = "يمكن عرض صور Live Photos هنا فقط.";
+"photoLibrary.edit.livePhotoUnsupported" = "لا يمكن لمحرر الصور الثابتة تعديل Live Photo.";
 "photoLibrary.edit.invalidInput" = "الصورة ذات الدقة الكاملة غير متاحة للتعديل.";
 "photoLibrary.edit.save" = "حفظ التعديلات في مكتبة الصور";
 "photoLibrary.edit.unsaved" = "تعديلات غير محفوظة";
@@ -1713,3 +1713,5 @@ Return  إعادة تسمية الصورة الحالية
 "live.files" = "مشاركة ملفين…";
 "live.disclosure" = "قد تتضمن الصورة والفيديو الموقع وبيانات وصفية أخرى وصوتًا. قد يرى المستلم ملفين منفصلين.";
 "live.invalid" = "صورة Live Photo الكاملة غير متاحة.";
+"live.edit" = "تعديل Live Photo…";
+"live.revert" = "هل تريد إزالة جميع التعديلات واستعادة Live Photo الأصلية؟";

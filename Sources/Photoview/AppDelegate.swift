@@ -2164,6 +2164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             #endif
             item(m, L10n.t("menu.playLive", "播放实况照片"), #selector(ViewerViewController.playLivePhoto(_:)))
+            item(m, LiveEditSheet.title, #selector(SystemPhotoLibraryViewController.editLivePhoto(_:)))
             item(m, ShortcutAction.playVideo.title, #selector(SystemPhotoLibraryViewController.toggleVideoPlayback(_:)))
             item(m, L10n.t("menu.slideshow", "幻灯片放映"), #selector(ViewerViewController.toggleSlideshow(_:)))
             item(m, L10n.t("menu.fullscreen", "进入全屏"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.control, .command])

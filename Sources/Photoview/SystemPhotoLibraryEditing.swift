@@ -37,7 +37,7 @@ enum LibraryEditingError: LocalizedError {
         case .permission: return L10n.t("photoLibrary.edit.permission", "Photo library editing permission is required.")
         case .changed: return L10n.t("photoLibrary.edit.changed", "The photo changed or is no longer available. Open it again to edit.")
         case .notEditable: return L10n.t("photoLibrary.edit.notEditable", "This photo does not support still-image editing.")
-        case .livePhotoUnsupported: return L10n.t("photoLibrary.edit.livePhotoUnsupported", "Editing Live Photos with motion is unsupported.")
+        case .livePhotoUnsupported: return L10n.t("photoLibrary.edit.livePhotoUnsupported", "The still editor cannot change a Live Photo.")
         case .invalidInput: return L10n.t("photoLibrary.edit.invalidInput", "The full-size edit input is unavailable.")
         case .encoding: return L10n.t("photoLibrary.edit.encoding", "The edited photo could not be rendered.")
         }
@@ -53,7 +53,7 @@ protocol LibraryEditingAccess: Sendable {
     func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws
 }
 
-private struct SystemEditingAccess: LibraryEditingAccess {
+struct SystemEditingAccess: LibraryEditingAccess {
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
     func fetch(_ id: String) -> PHAsset? {
@@ -79,11 +79,19 @@ private struct SystemEditingAccess: LibraryEditingAccess {
     }
 
     func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws {
+        try change(asset) { $0.contentEditingOutput = output }
+    }
+
+    func revert(asset: @escaping () throws -> PHAsset) throws {
+        try change(asset) { $0.revertAssetContentToOriginal() }
+    }
+
+    private func change(_ asset: @escaping () throws -> PHAsset, apply: @escaping (PHAssetChangeRequest) -> Void) throws {
         var validationError: Error?
         try PHPhotoLibrary.shared().performChangesAndWait {
             do {
                 let current = try asset()
-                PHAssetChangeRequest(for: current).contentEditingOutput = output
+                apply(PHAssetChangeRequest(for: current))
             } catch {
                 validationError = error
             }
@@ -226,6 +234,16 @@ private final class PendingEdit {
 
 final class SystemPhotoLibraryEditing: LibraryEditingProviding {
     @MainActor private static var activeSaves = 0
+    @MainActor static func submitChange(_ change: @escaping () throws -> Void, completion: @escaping (Result<Void, Error>) -> Void) {
+        activeSaves += 1
+        saves.async {
+            let result = Result { try change() }
+            DispatchQueue.main.async {
+                activeSaves -= 1
+                completion(result)
+            }
+        }
+    }
     @MainActor static var hasActiveSave: Bool { activeSaves > 0 }
 
     private let access: LibraryEditingAccess
@@ -267,18 +285,11 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
 
     func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
         guard let source = input.source else { completion(.failure(LibraryEditingError.invalidInput)); return }
-        Self.activeSaves += 1
-        Self.saves.async { [access] in
-            let result = Result {
-                _ = try access.editableAsset(source.item, albumID: albumID)
-                let output = access.makeOutput(for: source.input)
-                try EditRaster.write(image, to: output)
-                try access.commit(output) { try access.editableAsset(source.item, albumID: albumID) }
-            }
-            DispatchQueue.main.async {
-                Self.activeSaves -= 1
-                completion(result)
-            }
-        }
+        Self.submitChange({ [access] in
+            _ = try access.editableAsset(source.item, albumID: albumID)
+            let output = access.makeOutput(for: source.input)
+            try EditRaster.write(image, to: output)
+            try access.commit(output) { try access.editableAsset(source.item, albumID: albumID) }
+        }, completion: completion)
     }
 }

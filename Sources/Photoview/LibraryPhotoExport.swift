@@ -222,6 +222,7 @@ extension SystemPhotoLibraryViewController {
         }
         if asset.isLivePhoto {
             add(ShortcutAction.playLive.title, #selector(playLivePhoto(_:)), target: target)
+            add(LiveEditSheet.title, #selector(editLivePhoto(_:)), target: target)
         }
         if hasPair(for: asset) {
             add(ShortcutAction.switchPair.title, #selector(switchRawJPEGMember(_:)), target: target)

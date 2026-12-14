@@ -1631,7 +1631,7 @@ Return  重新命名目前圖片
 "photoLibrary.edit.permission" = "請在系統設定中允許 epicz 編輯照片。";
 "photoLibrary.edit.changed" = "照片已更改或無法取用。請重新開啟後再編輯。";
 "photoLibrary.edit.notEditable" = "無法編輯這張照片。";
-"photoLibrary.edit.livePhotoUnsupported" = "原況照片僅支援檢視。";
+"photoLibrary.edit.livePhotoUnsupported" = "靜態照片編輯器無法修改原況照片。";
 "photoLibrary.edit.invalidInput" = "無法取得編輯所需的完整解析度照片。";
 "photoLibrary.edit.save" = "儲存並寫回圖庫";
 "photoLibrary.edit.unsaved" = "未儲存的編輯";
@@ -1718,3 +1718,5 @@ Return  重新命名目前圖片
 "live.files" = "分享兩個檔案…";
 "live.disclosure" = "照片和影片可能包含位置、其他中繼資料和聲音。接收者可能會看到兩個獨立檔案。";
 "live.invalid" = "無法取得完整的原況照片。";
+"live.edit" = "編輯原況照片…";
+"live.revert" = "移除所有編輯並回復原始原況照片？";
