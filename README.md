@@ -22,6 +22,7 @@ To browse, drag a photo or folder onto the window or use **File → Open**. Sett
 
 | Feature | How to use it |
 | --- | --- |
+| Copy originals to a favorite folder | In a Finder folder, choose **File → Favorite folders → Add Favorite Folder…**. Choose a saved destination to confirm a copy of the current item or filmstrip selection. Merged pairs and recognized sidecars travel together. Name collisions get a number. Removing a favorite only removes the shortcut. If the drive is offline, reconnect it. If the folder moved, add it again. |
 | Check eye focus | In a folder or the System Photo Library, press `E` on a still photo to center the eyes of the largest face with both eyes detected. Press `E` again to restore the previous view. Detection runs on your Mac using the displayed image. If you already assigned `E`, use **Photo → Zoom to Eyes** or customize the shortcut. |
 | Select photos from a list | In a folder, choose **Photo → Match by File Name List…**. Paste names or complete number suffixes such as `IMG_0021.JPG, 0042`. Keep leading zeros. Only visible photos are considered. Review the preview and select the unique matches. Ambiguous entries are skipped, and a grouped RAW/JPEG pair counts once. You can then export the selection. |
 | Browse and zoom | Scroll the mouse wheel over the main image to change photos, or hold `⌘` while scrolling to zoom. Trackpad gestures keep their existing settings. Arrow keys also change photos. |

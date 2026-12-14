@@ -452,6 +452,11 @@ Return  重新命名目前圖片
 "pro.enterKey" = "輸入啟用碼…";
 "pro.f.beforeAfter" = "修圖前後對比";
 "pro.f.sendTo" = "常用資料夾";
+"delivery.add" = "加入常用資料夾…";
+"delivery.remove" = "從常用資料夾移除";
+"delivery.confirm" = "拷貝所選的 %d 個項目？";
+"delivery.note" = "一併拷貝配對和附屬檔案。同名檔案會自動編號，不會覆寫現有檔案。";
+"delivery.unavailable" = "無法存取常用資料夾。請檢查磁碟連線或重新加入資料夾。";
 "pro.f.split" = "按星級分到子資料夾";
 "pro.key" = "啟用碼：";
 "pro.keyPlaceholder" = "貼上啟用碼 FP1-…";

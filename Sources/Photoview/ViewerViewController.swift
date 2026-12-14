@@ -4326,10 +4326,13 @@ final class ViewerViewController: NSViewController {
 
     static func transfer(_ urls: [URL], to target: URL, move: Bool,
                          known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
-                         selectedCompanions: [URL: [URL]] = [:], progress: ((Int) -> Void)? = nil)
+                         selectedCompanions: [URL: [URL]] = [:], favorite: DeliveryFolder? = nil, progress: ((Int) -> Void)? = nil)
         -> (done: Set<URL>, failed: Int, files: [URL], blockedReason: String?) {
         let fm = FileManager.default
         let originals = Set(urls)
+        if let favorite, move || !favorite.available || !favorite.matches(target) {
+            return ([], urls.count, [], L10n.t("delivery.unavailable", "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。"))
+        }
         let knownGroups = Dictionary(grouping: known + urls, by: RawFileSafety.GroupKey.init)
         var inventories: [URL: RawFileSafety.Directory] = [:]
         for directory in Set(urls.map { $0.deletingLastPathComponent() }) {
@@ -4380,7 +4383,17 @@ final class ViewerViewController: NSViewController {
             }
         }
         guard !groups.isEmpty else { return ([], failed, [], blockedReason) }
-        try? fm.createDirectory(at: target, withIntermediateDirectories: true)
+        if let favorite {
+            guard favorite.matches(target), let expected, originals.allSatisfy({ expected[$0]?.stillMatches($0) == true }) else {
+                return ([], urls.count, [], RawFileSafety.unverifiedMessage)
+            }
+            let capacity = try? target.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+            guard DeliveryFolder.hasSpace(for: groups.flatMap(\.files), available: capacity) else {
+                return ([], urls.count, [], CocoaError(.fileWriteOutOfSpace).localizedDescription)
+            }
+        } else {
+            try? fm.createDirectory(at: target, withIntermediateDirectories: true)
+        }
         var done = Set<URL>()
         var movedAll: [URL] = []
         var processed = failed
@@ -4398,7 +4411,7 @@ final class ViewerViewController: NSViewController {
                     continue
                 }
             }
-            guard let destination = RawFileSafety.Directory(at: target) else {
+            guard favorite?.matches(target) != false, let destination = RawFileSafety.Directory(at: target) else {
                 blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
                 failed += count
                 continue
@@ -4465,9 +4478,9 @@ final class ViewerViewController: NSViewController {
         updateMarkedOnlyPill()
     }
 
-    private func runFolderExport(_ urls: [URL], to target: URL, from source: URL, move: Bool,
+    func runFolderExport(_ urls: [URL], to target: URL, from source: URL, move: Bool,
                                  known: [URL], expected: [URL: RawFileSafety.FileIdentity],
-                                 selectedCompanions: [URL: [URL]], folderGen: Int) {
+                                 selectedCompanions: [URL: [URL]], folderGen: Int, favorite: DeliveryFolder? = nil) {
         guard target.resolvingSymlinksInPath().standardizedFileURL.path
                 != source.resolvingSymlinksInPath().standardizedFileURL.path else {
             flash(L10n.t("msg.exportSameFolder", "目标就是当前文件夹，换一个文件夹"), seconds: 3)
@@ -4477,7 +4490,7 @@ final class ViewerViewController: NSViewController {
         let total = urls.count
         ratingQueue.async { [weak self] in
             let (done, failed, movedAll, blocked) = Self.transfer(urls, to: target, move: move, known: known,
-                expected: expected, selectedCompanions: selectedCompanions) { processed in
+                expected: expected, selectedCompanions: selectedCompanions, favorite: favorite) { processed in
                 guard total > 30, processed % 20 == 0 else { return }
                 DispatchQueue.main.async { self?.flash(L10n.f("msg.batchProgress", "正在处理 %1$d / %2$d", processed, total), seconds: 5) }
             }
@@ -6125,6 +6138,7 @@ extension ViewerViewController: NSMenuItemValidation {
         #if !FLIPIC_PRO
         if menuItem.action == #selector(zoomToEye(_:)) { return canZoomToEye }
         #endif
+        if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
         if menuItem.action == #selector(selectByFilename(_:)) {
             return canSelectByFilename && view.window?.attachedSheet == nil
         }

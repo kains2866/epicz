@@ -1639,6 +1639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
         if menu === fileMenu {
+            if let deliveryMenu { DeliveryFolder.populate(deliveryMenu) }
             let window = NSApp.keyWindow
             let inLibrary = (window?.sheetParent ?? window)?.contentViewController is SystemPhotoLibraryViewController
             menu.items.first { $0.action == #selector(ViewerViewController.saveRotation(_:)) }?.title = inLibrary
@@ -1693,6 +1694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 「文件 › 最近打开」：系统记下的最近打开过的文件夹，点一下在当前窗口打开
     private let recentMenu = NSMenu()
     private weak var fileMenu: NSMenu?
+    private weak var deliveryMenu: NSMenu?
     private weak var photoMenu: NSMenu?
     private weak var sortMenu: NSMenu?
 
@@ -2042,6 +2044,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.resize", "调整尺寸…"), #selector(ViewerViewController.resizeAs(_:)))
             item(m, L10n.t("menu.exportWatermarked", "加水印导出…"), #selector(ViewerViewController.exportWithWatermark(_:)))
             item(m, L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(ViewerViewController.exportToFolder(_:)))
+            #if !FLIPIC_PRO
+            let delivery = NSMenu(title: L10n.t("pro.f.sendTo", "常用文件夹"))
+            item(m, delivery.title, nil).submenu = delivery
+            deliveryMenu = delivery
+            DeliveryFolder.populate(delivery)
+            #endif
             item(m, L10n.t("exp.preset.menu", "导出预设") + "…", #selector(ViewerViewController.showExportPresets(_:)))
             #if FLIPIC_PRO
             let sendItem = NSMenuItem(title: L10n.t("menu.sendTo", "发送到"), action: nil, keyEquivalent: "")

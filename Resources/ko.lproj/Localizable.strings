@@ -452,6 +452,11 @@ Return  현재 이미지 이름 변경
 "pro.enterKey" = "라이선스 키 입력…";
 "pro.f.beforeAfter" = "보정 전후 비교";
 "pro.f.sendTo" = "자주 쓰는 폴더";
+"delivery.add" = "자주 쓰는 폴더 추가…";
+"delivery.remove" = "자주 쓰는 폴더에서 제거";
+"delivery.confirm" = "선택한 항목 %d개를 복사할까요?";
+"delivery.note" = "페어링된 파일과 사이드카 파일도 복사합니다. 이름이 같으면 덮어쓰지 않고 번호를 붙입니다.";
+"delivery.unavailable" = "폴더에 접근할 수 없습니다. 드라이브 연결을 확인하거나 폴더를 다시 추가하세요.";
 "pro.f.split" = "별점별로 폴더 나누기";
 "pro.key" = "라이선스 키:";
 "pro.keyPlaceholder" = "키 붙여 넣기 FP1-…";
