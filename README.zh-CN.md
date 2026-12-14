@@ -12,7 +12,7 @@ epicz 是一款原生 macOS 看图软件，可以浏览、挑选和导出 Finder
 
 ## 安装
 
-此通用 DMG 适用于运行 macOS 13 或更高版本的 Apple 芯片和 Intel Mac。登录有私有仓库访问权限的 GitHub 账号，打开 DMG，把 **epicz** 拖入「应用程序」。
+此通用 DMG 适用于运行 macOS 13 或更高版本的 Apple 芯片和 Intel Mac。打开 DMG，把 **epicz** 拖入「应用程序」。
 
 1.0.72 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动时 macOS 提示无法验证开发者，先尝试打开一次，再前往「系统设置 → 隐私与安全性」点按「仍要打开」并确认。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
 

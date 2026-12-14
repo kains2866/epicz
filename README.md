@@ -12,7 +12,7 @@ epicz is a native macOS photo viewer for browsing, culling, and exporting photos
 
 ## Install
 
-The universal DMG supports Apple silicon and Intel Macs running macOS 13 or later. Sign in with an account that has access to this private repository, open the DMG, and drag **epicz** into Applications.
+The universal DMG supports Apple silicon and Intel Macs running macOS 13 or later. Open the DMG and drag **epicz** into Applications.
 
 Version 1.0.72 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
 
