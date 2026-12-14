@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -245,3 +246,4 @@ extension ViewerViewController {
         NSApp.terminate(nil)
     }
 }
+#endif

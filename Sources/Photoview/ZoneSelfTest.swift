@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --zonetest <工作文件夹>`：看照片时控件按区域出现的自测。
@@ -168,3 +169,4 @@ extension ViewerViewController {
         for (dt, f) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + dt, execute: f) }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import CoreGraphics
 import ImageIO
@@ -245,3 +246,4 @@ extension ViewerViewController {
         exit(failures == 0 ? 0 : 1)
     }
 }
+#endif

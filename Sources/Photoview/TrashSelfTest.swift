@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Darwin
 
@@ -138,3 +139,4 @@ enum TrashSelfTest {
         print("trashtest cleanup: restored=\(allMoved.count)")
     }
 }
+#endif

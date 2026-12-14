@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 enum LanguageSelfTest {
@@ -79,3 +80,4 @@ enum LanguageSelfTest {
         exit(failures == 0 ? 0 : 1)
     }
 }
+#endif

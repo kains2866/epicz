@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 
@@ -324,3 +325,4 @@ extension WatermarkSelfTest {
         check(outside.isEmpty, "layout \(name): nothing sticks out sideways \(outside.prefix(4))")
     }
 }
+#endif

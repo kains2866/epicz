@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -1127,3 +1128,4 @@ extension ViewerViewController {
         runNext()
     }
 }
+#endif

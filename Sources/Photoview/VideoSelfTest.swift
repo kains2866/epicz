@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import AVFoundation
 import VideoToolbox
@@ -650,3 +651,4 @@ extension ViewerViewController {
         }
     }
 }
+#endif

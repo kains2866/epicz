@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Darwin
 
@@ -494,3 +495,4 @@ extension ViewerViewController {
         runNext()
     }
 }
+#endif

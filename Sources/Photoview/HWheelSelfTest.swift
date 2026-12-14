@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --hwheeltest <工作文件夹>`：鼠标横向滚轮 / 侧键翻页自测。最后一行 HWHEEL summary
@@ -217,3 +218,4 @@ extension ViewerViewController {
         runStep(0)
     }
 }
+#endif

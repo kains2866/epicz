@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --findersorttest <工作文件夹>`：「跟随访达」读 .DS_Store 和访达全局默认，打开文件夹按访达的排序翻页。
@@ -211,3 +212,4 @@ extension ViewerViewController {
         filmstrip.collectionView.reloadData()
     }
 }
+#endif

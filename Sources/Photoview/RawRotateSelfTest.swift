@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import ImageIO
 import CryptoKit
@@ -157,3 +158,4 @@ enum RawRotateSelfTest {
         exit(failures == 0 ? 0 : 1)
     }
 }
+#endif

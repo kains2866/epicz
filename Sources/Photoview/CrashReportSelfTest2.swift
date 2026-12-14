@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// --crashreporttest 的后半段：走和正式启动同一段代码（CrashReporter.launchCheck）。
@@ -74,3 +75,4 @@ enum CrashReportLaunchTest {
         T.check(result == true, "launch path: live send accepted by the server")
     }
 }
+#endif
