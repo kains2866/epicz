@@ -296,7 +296,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                     guard let playerView = find(AVPlayerView.self, in: library.view), let playing = playerView.player else {
                         check(false, "Photos player attaches"); return
                     }
-                    library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.midX, y: library.view.bounds.maxY - 6))
+                    SystemPhotoLibrarySelfTest.hoverBar(.top, in: library)
                     let title = frame(library.titleBar)
                     let blankTitle = NSPoint(x: title.midX, y: title.midY)
                     check(clickable(library.tools.info) && clickable(library.tools.search)
@@ -320,7 +320,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                     }, "the finished transport displays Play and the final timestamp")
                 }
                 check(transportWindow.makeFirstResponder(volume), "the Photos volume slider takes focus")
-                library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.midX, y: library.canvas.frame.midY))
+                library.exitBrowsePointer()
                 check(wait { bar.isHidden && transportWindow.firstResponder === library.canvas },
                       "leaving the transport hides it and restores Photos canvas focus")
                 library.toggleFilmstrip(nil)
@@ -402,8 +402,9 @@ enum SystemPhotoLibraryVideoSelfTest {
         func wheel(_ view: NSView, forward: Bool) {
             let down = forward != ZoomableImageView.wheelNavInverted
             guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                   wheel1: down ? -1 : 1, wheel2: 0, wheel3: 0),
-                  let event = NSEvent(cgEvent: cg) else { check(false, "cannot create a scroll event"); return }
+                                   wheel1: down ? -1 : 1, wheel2: 0, wheel3: 0) else { check(false, "cannot create a scroll event"); return }
+            cg.flags = [] // A physical Command key would turn this synthetic paging event into zoom.
+            guard let event = NSEvent(cgEvent: cg) else { check(false, "cannot bridge scroll event"); return }
             view.scrollWheel(with: event)
         }
 
@@ -451,7 +452,7 @@ enum SystemPhotoLibraryVideoSelfTest {
         wheel(canvas, forward: true)
         check(viewer.validateMenuItem(liveCommand), "the Live Photo retains the motion command")
         root.layoutSubtreeIfNeeded()
-        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
+        SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         check(button("photoLibrary.browse.edit")?.isEnabled == false, "a Live Photo does not open the still-only editor")
         viewer.playLivePhoto(liveCommand)
         let liveRequest = source.liveRequests.last
