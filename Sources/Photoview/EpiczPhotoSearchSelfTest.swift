@@ -59,7 +59,7 @@ enum EpiczPhotoSearchSelfTest {
 
             let labelsFound = labelsURL.map { FileManager.default.isReadableFile(atPath: $0.path) } ?? false
             check(labelsFound, "production alias file is readable")
-            for query in ["JET", "客机", "班機", "Airplane", " adult cat "] {
+            for query in ["JET", "客机", "班機", "Airplane", " adult cat ", "客 機", "班机", "成 年 猫", "ＡＩＲＬＩＮＥＲ"] {
                 let results = await collect(engine, query: query, mode: .content, urls: [photo])
                 check(results == [photo], "content matches \(query)")
             }
