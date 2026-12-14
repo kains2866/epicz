@@ -1757,7 +1757,7 @@ final class ViewerViewController: NSViewController {
             pendingRemovalCheck = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
         }
-        let removed = removing ? r.missing : []
+        let removed = removing ? r.missing.union(r.folded) : r.folded
         guard !r.added.isEmpty || !removed.isEmpty else { return }
         refreshPhotoSearchScope()
         if !r.added.isEmpty { ExtDiskCache.shared.register(items: folder.allItems) }

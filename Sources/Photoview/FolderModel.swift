@@ -527,17 +527,18 @@ final class FolderModel {
     /// 和磁盘对一遍：别处新放进来的照片按当前排序插进列表，当前这张不动。
     /// 不见了的文件（删掉、改名、移走）返回在 missing 里；removing 为 true 时才从列表拿掉。
     /// 有的软件存盘是先删再写，看到不见了先别急着拿，过一会儿再对一次
-    func syncWithDisk(removing: Bool) -> (added: [URL], missing: Set<URL>) {
-        guard let folderURL else { return ([], []) }
+    func syncWithDisk(removing: Bool) -> (added: [URL], missing: Set<URL>, folded: Set<URL>) {
+        guard let folderURL else { return ([], [], []) }
         // 列不出目录（桌面、文稿还没获准访问，App Store 版只拿到这一个文件的权限）时什么都不动：
         // 以前这里当成空目录，正在看的照片被认成「不见了」，0.8 秒后被拿掉，退回开始页
         let (keys, skipTags) = Self.enumerationKeys(for: folderURL)
         let keySet = Set(keys)
         guard let listed = try? FileManager.default.contentsOfDirectory(
-            at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return ([], []) }
+            at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return ([], [], []) }
         var sidecars: [URL] = []
         var prefetched: [URL: URLResourceValues] = [:]
         var mapped: [URL] = []
+        var hiddenVideos = Set<URL>()
         for raw in listed {
             let name = raw.lastPathComponent
             if !raw.hasDirectoryPath, raw.pathExtension.lowercased() == "xmp" {
@@ -546,15 +547,20 @@ final class FolderModel {
                 let canonical = folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath)
                 mapped.append(canonical)
                 if let v = try? raw.resourceValues(forKeys: keySet) { prefetched[canonical] = v }
+            } else if Video.isVideoName(name) {
+                hiddenVideos.insert(folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath))
             }
         }
         recordSidecars(sidecars)
         let onDisk = Set(Video.dropLiveCompanions(mapped))
         let known = Set(allItems.map(\.url))
         // 目录里没列出来、但按路径还在的（比如只拿到单个文件的权限）不算不见了
-        let missing = known.subtracting(onDisk).filter { !FileManager.default.fileExists(atPath: $0.path) }
+        let present = Set(mapped).union(hiddenVideos)
+        let folded = known.intersection(present).subtracting(onDisk)
+        let missing = known.subtracting(present).filter { !FileManager.default.fileExists(atPath: $0.path) }
         let added = onDisk.subtracting(known).sorted { $0.path < $1.path }
-        if removing, !missing.isEmpty { remove(urls: missing) }
+        let removed = removing ? folded.union(missing) : folded
+        if !removed.isEmpty { remove(urls: removed) }
         if !added.isEmpty {
             let cur = current?.url
             let card = CardMarks.markedNames(inFolder: folderURL)
@@ -562,7 +568,7 @@ final class FolderModel {
             rebuildPairs(all, keeping: cur)
             resort(keeping: cur ?? current?.url)
         }
-        return (added, missing)
+        return (added, missing, folded)
     }
 
     func closePhotoSearchIndexSource() {
