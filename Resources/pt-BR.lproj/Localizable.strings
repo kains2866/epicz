@@ -551,7 +551,7 @@ Arraste uma pasta ou imagem para abrir";
 "menu.zoomEye" = "Ampliar nos olhos";
 "pro.keepZoom" = "Manter o mesmo zoom e posição ao ir para a próxima foto";
 "pro.culling" = "Seleção:";
-"msg.noFace" = "Nenhum rosto encontrado nesta foto";
+"msg.noFace" = "Não foi possível localizar os dois olhos";
 "set.wrap" = "Voltar para a primeira foto depois da última";
 "msg.atLast" = "Esta é a última foto";
 "msg.atFirst" = "Esta é a primeira foto";

@@ -551,7 +551,7 @@ Return  현재 이미지 이름 변경
 "menu.zoomEye" = "눈으로 확대";
 "pro.keepZoom" = "확대한 채 다음 사진으로 넘기면 같은 배율과 위치를 유지";
 "pro.culling" = "셀렉:";
-"msg.noFace" = "이 사진에서 얼굴을 찾지 못했습니다";
+"msg.noFace" = "양쪽 눈의 위치를 찾지 못했습니다";
 "set.wrap" = "마지막 사진 다음에 첫 사진으로 돌아가기";
 "msg.atLast" = "마지막 사진입니다";
 "msg.atFirst" = "첫 사진입니다";

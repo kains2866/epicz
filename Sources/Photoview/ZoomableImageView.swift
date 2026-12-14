@@ -1092,11 +1092,11 @@ final class ZoomableImageView: NSView {
     var currentImage: CGImage? { image }
 
     /// 以照片上的某一点（归一化，左上原点）为中心放大到 100%（照片本身比窗口小时放到 200%）
-    func zoomActual(centeredOn p: CGPoint, animated: Bool = true) {
+    func zoomActual(centeredOn p: CGPoint, animated: Bool = true, minimumScale: CGFloat = 0) {
         guard image != nil, contentSize.width > 0, !isCropping else { return }
         let c = contentSize
         mode = .free
-        scale = fitScale >= 0.999 ? 2 : 1
+        scale = min(maxScale, max(minimumScale, fitScale >= 0.999 ? 2 : 1))
         origin = CGPoint(x: bounds.midX - p.x * c.width * scale, y: bounds.midY - p.y * c.height * scale)
         apply(animated: animated)
     }
@@ -1701,7 +1701,7 @@ final class ZoomableImageView: NSView {
         case .fullscreen: onToggleFullscreen?()
         case .info: onToggleInfo?()
         case .filmstrip: onToggleFilmstrip?()
-        case .lutPanel:
+        case .lutPanel, .zoomEye:
             if !event.isARepeat { onCommand?(action) }
         case .slideshow: onSlideshow?()
         case .rotateCW: rotate(clockwise: 1)

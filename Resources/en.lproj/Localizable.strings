@@ -563,7 +563,7 @@ Drop a folder or image to open";
 "menu.zoomEye" = "Zoom to Eyes";
 "pro.keepZoom" = "Keep the same zoom and position when going to the next photo";
 "pro.culling" = "Culling:";
-"msg.noFace" = "No face found in this photo";
+"msg.noFace" = "Couldn’t locate both eyes";
 "set.wrap" = "Go back to the first photo after the last";
 "msg.atLast" = "This is the last photo";
 "msg.atFirst" = "This is the first photo";

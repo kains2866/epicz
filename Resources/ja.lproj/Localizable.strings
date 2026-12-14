@@ -551,7 +551,7 @@ Return  表示中の画像を名称変更
 "menu.zoomEye" = "目にズーム";
 "pro.keepZoom" = "拡大したまま次の写真に移ると、同じ倍率と位置を保つ";
 "pro.culling" = "セレクト：";
-"msg.noFace" = "この写真では顔が見つかりません";
+"msg.noFace" = "両目の位置を特定できませんでした";
 "set.wrap" = "最後の写真の次は最初に戻る";
 "msg.atLast" = "最後の写真です";
 "msg.atFirst" = "最初の写真です";

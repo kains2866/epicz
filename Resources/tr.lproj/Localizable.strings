@@ -551,7 +551,7 @@ Açmak için klasör veya resim sürükleyin";
 "menu.zoomEye" = "Gözlere Yakınlaştır";
 "pro.keepZoom" = "Sonraki fotoğrafa geçerken aynı yakınlaştırma ve konumu koru";
 "pro.culling" = "Ayıklama:";
-"msg.noFace" = "Bu fotoğrafta yüz bulunamadı";
+"msg.noFace" = "Her iki gözün konumu belirlenemedi";
 "set.wrap" = "Son fotoğraftan sonra ilkine dön";
 "msg.atLast" = "Bu son fotoğraf";
 "msg.atFirst" = "Bu ilk fotoğraf";

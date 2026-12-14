@@ -551,7 +551,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "menu.zoomEye" = "Auf Augen zoomen";
 "pro.keepZoom" = "Beim Blättern Zoomstufe und Position beibehalten";
 "pro.culling" = "Aussortieren:";
-"msg.noFace" = "Auf diesem Foto wurde kein Gesicht gefunden";
+"msg.noFace" = "Es konnten nicht beide Augen erkannt werden";
 "set.wrap" = "Nach dem letzten Foto zum ersten zurückspringen";
 "msg.atLast" = "Das ist das letzte Foto";
 "msg.atFirst" = "Das ist das erste Foto";
