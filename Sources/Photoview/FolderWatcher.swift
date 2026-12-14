@@ -15,9 +15,10 @@ final class FolderWatcher {
         guard let folder else { return }
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                        retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, eventPaths, flags, _ in
+        let callback: FSEventStreamCallback = { source, info, count, eventPaths, flags, _ in
             guard let info else { return }
             let watcher = Unmanaged<FolderWatcher>.fromOpaque(info).takeUnretainedValue()
+            guard watcher.stream == source else { return }
             let lost = UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped)
             let requiresScan = UnsafeBufferPointer(start: flags, count: count).contains { $0 & lost != 0 }
             watcher.onChange(requiresScan ? nil : unsafeBitCast(eventPaths, to: NSArray.self) as? [String])

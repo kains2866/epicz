@@ -510,6 +510,7 @@ final class FolderModel {
         var folded = Set<URL>()
         var sidecars: [URL]?
         var listingFailed = false
+        var volume: VolumeInfo?
         var stamps: [URL: FolderWatcher.Stamp] = [:]
         var changed: [URL] = []
         var replaced = Set<URL>()
@@ -518,6 +519,7 @@ final class FolderModel {
     /// The worker only receives a value snapshot. Paging, selecting and rating can continue while it reads.
     static func scan(folderURL: URL, knownItems: [ImageItem], eventPaths: [String]? = nil) -> DiskChanges {
         var result = DiskChanges()
+        result.volume = Volumes.cachedInfo(for: folderURL)
         if let eventPaths, let own = FolderWatcher.ownWriteStamps(eventPaths),
            Set(own.keys).isSubset(of: Set(knownItems.map(\.url))) {
             result.stamps = own

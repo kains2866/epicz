@@ -110,12 +110,22 @@ final class ExtDiskCache {
 
     /// 目录列完后批量登记文件指纹（FolderModel / Workbench 已通过列目录拿到，零额外外接盘 syscall）
     func register(items: [ImageItem]) {
-        register(stamps: items.map { ($0.url, FolderWatcher.Stamp(modified: $0.modified, size: $0.fileSize, fileID: $0.fileID)) })
+        guard let folder = items.first?.url.deletingLastPathComponent() else { return }
+        register(items: items, volumeKey: Volumes.cachedInfo(for: folder)?.previewCacheKey)
+    }
+
+    func register(items: [ImageItem], volumeKey: String?) {
+        register(stamps: items.map { ($0.url, FolderWatcher.Stamp(modified: $0.modified, size: $0.fileSize, fileID: $0.fileID)) },
+                 volumeKey: volumeKey)
     }
 
     func register(stamps list: [(URL, FolderWatcher.Stamp?)]) {
         guard let folder = list.first?.0.deletingLastPathComponent() else { return }
-        let volumeKey = Volumes.cachedInfo(for: folder)?.previewCacheKey
+        register(stamps: list, volumeKey: Volumes.cachedInfo(for: folder)?.previewCacheKey)
+    }
+
+    /// Watcher scans resolve the volume on the worker and publish only after validation.
+    func register(stamps list: [(URL, FolderWatcher.Stamp?)], volumeKey: String?) {
         lock.lock()
         if stamps.count > 20_000 { stamps.removeAll(keepingCapacity: true) }
         for (url, stamp) in list {
@@ -145,10 +155,23 @@ final class ExtDiskCache {
         guard Volumes.isSlowStorage(std), let vol = Volumes.cachedInfo(for: std) else { return }
         let oldStamp = registered?.volumeKey == vol.previewCacheKey ? registered?.stamp : nil
         guard let stamp = oldStamp ?? FolderWatcher.stamp(of: std) else { return }
-        let version = SourceVersion(url: std, volume: vol, stamp: stamp)
-        let pKey = version.key(for: .preview)
-        let tKey = version.key(for: .thumb)
+        removeFiles(for: SourceVersion(url: std, volume: vol, stamp: stamp))
+    }
+
+    /// A watcher already resolved the volume. Never probe a removed or replaced path for its old version.
+    func invalidateRegistration(for url: URL, volume: VolumeInfo?) {
+        let std = url.standardizedFileURL
+        lock.lock()
+        let registered = stamps.removeValue(forKey: std)
+        lock.unlock()
+        guard let volume, let registered, registered.volumeKey == volume.previewCacheKey else { return }
+        removeFiles(for: SourceVersion(url: std, volume: volume, stamp: registered.stamp))
+    }
+
+    private func removeFiles(for version: SourceVersion) {
         writeQueue.async { [directory] in
+            let pKey = version.key(for: .preview)
+            let tKey = version.key(for: .thumb)
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(pKey).fpc"))
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(tKey).fpc"))
         }

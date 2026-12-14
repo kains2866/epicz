@@ -286,7 +286,21 @@ enum FilmstripCenterSelfTest {
             viewer.filmstripClicked(3, [])
             viewer.filmstripClicked(5, .command)
             let ownSelection = viewer.actionURLs
-            let writing = ownSelection[0]
+            guard let writing = ownSelection.first, ownSelection.count == 2 else { check(false, "missing batch selection"); return }
+            let original = dir.appendingPathComponent("original-held.jpg")
+            try fm.moveItem(at: writing, to: original)
+            try fm.copyItem(at: source, to: writing)
+            viewer.debugAfterFolderScan = { entered.signal(); release.wait() }
+            viewer.requestFolderScan()
+            check(entered.wait(timeout: .now() + 5) == .success, "scan observed a temporary replacement")
+            try fm.removeItem(at: writing)
+            try fm.moveItem(at: original, to: writing)
+            viewer.debugAfterFolderScan = nil
+            viewer.requestFolderScan(eventPaths: [writing.path])
+            release.signal()
+            waitForScan(viewer)
+            check(!viewer.debugScanningFolder && viewer.actionURLs == ownSelection,
+                  "an event during a scan supersedes stale replacement results before selection changes")
             try Data(contentsOf: source).write(to: writing, options: .atomic)
             viewer.debugAfterFolderScan = { entered.signal(); release.wait() }
             viewer.requestFolderScan()

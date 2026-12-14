@@ -1758,8 +1758,9 @@ final class ViewerViewController: NSViewController {
     func folderDidChange(removing: Bool = false) {
         guard let url = folder.folderURL else { return }
         scanNumber &+= 1
-        needsFolderScan = false
+        removalCandidates.removeAll()
         let changes = FolderModel.scan(folderURL: url, knownItems: folder.allItems)
+        needsFolderScan = scanningFolder && changes.listingFailed
         applyFolderScan(changes, confirmed: removing ? changes.missing : [])
     }
 
@@ -1799,7 +1800,9 @@ final class ViewerViewController: NSViewController {
                     }
                 }
                 guard self.folder.folderURL == url, self.scanNumber == number else { return }
-                guard self.folder.membershipRevision == revision, FolderWatcher.ownWriteRevision(in: url) == writes else {
+                // Applying an obsolete replacement even briefly can permanently shrink a selection.
+                guard !self.needsFolderScan, self.folder.membershipRevision == revision,
+                      FolderWatcher.ownWriteRevision(in: url) == writes else {
                     self.removalCandidates.formUnion(confirmed)
                     self.needsFolderScan = true
                     return
@@ -1824,8 +1827,20 @@ final class ViewerViewController: NSViewController {
         }
     }
 
+    private func evictScannedFile(_ url: URL, volume: VolumeInfo?) {
+        loader.evictFromMemory(url: url)
+        if currentFolderSlow { ExtDiskCache.shared.invalidateRegistration(for: url, volume: volume) }
+        else { ExtDiskCache.shared.forgetRegistration(for: url) }
+        prefetchedURLs.remove(url)
+    }
+
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        // Evict using the previous registration, then publish the new version before any UI reload.
+        for url in changes.changed { evictScannedFile(url, volume: changes.volume) }
         folder.applyStamps(changes.stamps)
+        if !changes.stamps.isEmpty {
+            ExtDiskCache.shared.register(stamps: changes.stamps.map { ($0.key, $0.value) }, volumeKey: changes.volume?.previewCacheKey)
+        }
         syncFolderWithDisk(changes, confirmed: confirmed)
         reloadChangedFiles(changes.changed)
     }
@@ -1869,6 +1884,7 @@ final class ViewerViewController: NSViewController {
             guard folder.items.indices.contains(position.index) else { return nil }
             return (folder.items[position.index].url, position.offset)
         }
+        if !r.added.isEmpty { ExtDiskCache.shared.register(items: r.added, volumeKey: r.volume?.previewCacheKey) }
         folder.applyMembership(r, removing: removed)
         let invalid = removed.union(replaced)
         if var saved = photoSearchSelection {
@@ -1881,8 +1897,7 @@ final class ViewerViewController: NSViewController {
         if let first = selection.min(), !selection.contains(IndexPath(item: folder.index, section: 0)) {
             folder.jump(to: first.item)
         }
-        if !r.added.isEmpty { ExtDiskCache.shared.register(items: folder.allItems) }
-        for u in removed { loader.evict(url: u); prefetchedURLs.remove(u) }
+        for u in removed { evictScannedFile(u, volume: r.volume) }
         filmstrip.collectionView.reloadData()
         if folder.count == 0 {
             #if !FLIPIC_PRO
@@ -1928,14 +1943,15 @@ final class ViewerViewController: NSViewController {
     private func reloadChangedFiles(_ changed: [URL]) {
         guard !changed.isEmpty else { return }
         refreshPhotoSearchScope(invalidate: true)
-        for u in changed { loader.evict(url: u) }
         #if FLIPIC_PRO
         for u in changed { FilmCache.shared.invalidate(path: u.standardizedFileURL.path) }
         #endif
-        prefetchedURLs.subtract(changed)
-        let rows = changed.compactMap { u in folder.items.firstIndex { $0.url == u } }
-        filmstrip.collectionView.reloadItems(at: Set(rows.map { IndexPath(item: $0, section: 0) }))
-        guard let url = folder.current?.url, changed.contains(url) else { return }
+        let changedURLs = Set(changed)
+        let rows = folder.items.enumerated().compactMap { index, item in
+            changedURLs.contains(item.url) ? IndexPath(item: index, section: 0) : nil
+        }
+        filmstrip.collectionView.reloadItems(at: Set(rows))
+        guard let url = folder.current?.url, changedURLs.contains(url) else { return }
         guard mainViewerActive else { showImage(resetToFit: false); return }
         invalidateLUTSource()
         // 直接解全分辨率：放大着看的时候不用再等一轮
@@ -3566,6 +3582,8 @@ final class ViewerViewController: NSViewController {
         #if !FLIPIC_PRO
         eyeZoom.reset()
         #endif
+        folderWatcher.stop()
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         folderGeneration += 1
         generation += 1
         endRapidPaging()
