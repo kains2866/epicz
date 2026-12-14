@@ -8,13 +8,13 @@
 
 epicz 是一款原生 macOS 看图软件，可以浏览、挑选和导出 Finder 文件夹与 Mac 系统照片图库里的照片。
 
-[下载 epicz 1.0.71](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.71/epicz-1.0.71-arm64-development.dmg) · [发布说明](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.71) · [提交问题](https://github.com/kains2866/epicz/issues)
+[下载 epicz 1.0.72](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.72/epicz-1.0.72-universal-development.dmg) · [发布说明](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.72) · [提交问题](https://github.com/kains2866/epicz/issues)
 
 ## 安装
 
-此 DMG 适用于运行 macOS 13 或更高版本的 Apple 芯片 Mac。登录有私有仓库访问权限的 GitHub 账号，打开 DMG，把 **epicz** 拖入「应用程序」。
+此通用 DMG 适用于运行 macOS 13 或更高版本的 Apple 芯片和 Intel Mac。登录有私有仓库访问权限的 GitHub 账号，打开 DMG，把 **epicz** 拖入「应用程序」。
 
-1.0.71 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动时 macOS 提示无法验证开发者，先尝试打开一次，再前往「系统设置 → 隐私与安全性」点按「仍要打开」并确认。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
+1.0.72 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动时 macOS 提示无法验证开发者，先尝试打开一次，再前往「系统设置 → 隐私与安全性」点按「仍要打开」并确认。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
 
 把照片或文件夹拖进窗口，或使用「文件 → 打开」，即可开始浏览。也可以在设置里将 epicz 设为常见图片格式的默认看图软件。要浏览「照片」里的相簿，请选择「文件 → 打开系统照片图库」。
 
