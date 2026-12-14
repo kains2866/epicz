@@ -4613,7 +4613,7 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc func toggleCompare4(_ sender: Any?) {
-        if compareView?.panes.count == 4 { exitCompare() } else { enterCompare(4) }
+        if compareView?.panes.count == min(4, folder.count) { exitCompare() } else { enterCompare(4) }
     }
 
     @objc func compareSelection(_ sender: NSMenuItem) {
@@ -4623,7 +4623,7 @@ final class ViewerViewController: NSViewController {
 
     @objc func compareCount(_ sender: NSMenuItem) {
         guard CompareView.counts.contains(sender.tag) else { return }
-        if compareView?.panes.count == sender.tag { exitCompare() }
+        if compareView?.panes.count == min(sender.tag, folder.count) { exitCompare() }
         else { enterCompare(sender.tag, selectionLimit: sender.tag) }
     }
 
@@ -4687,6 +4687,9 @@ final class ViewerViewController: NSViewController {
         for (i, s) in states.prefix(n).enumerated() { if let s { cv.panes[i].imageView.applyViewState(s) } }
         compareLoading = false
         compareState = shared
+        if startCount <= 4 && n > 4 {
+            for pane in cv.panes.prefix(startCount) { loadPane(pane, index: pane.photoIndex) }
+        }
         if n < startCount, compareActive >= n, let activePhoto {
             loadPane(cv.panes[n - 1], index: activePhoto)
             compareActive = n - 1
@@ -4753,14 +4756,15 @@ final class ViewerViewController: NSViewController {
             guard let self, let pane, let url = pane.url, let grid = self.compareView else { return }
             // One synced zoom requests detail in every pane. Bound the extra RAW decodes.
             let largeGrid = grid.panes.count > 4
+            let id = pane.loadID
             let size = pane.imageView.pixelSizeOfDisplayedImage
             if largeGrid && max(size.width, size.height) >= 2048 { return }
             let loader = self.loader
             self.decodeQueue.addOperation { [weak pane, weak self] in
                 guard pane != nil, let info = loader.info(for: url),
-                      let detail = largeGrid ? loader.preview(for: url, maxPixel: 2048) : loader.fullImage(for: url) else { return }
+                      let detail = largeGrid ? loader.preview(for: url, maxPixel: 2048).flatMap({ ImageExporter.scaled($0, longEdge: 2048) }) : loader.fullImage(for: url) else { return }
                 DispatchQueue.main.async { [weak pane, weak self] in
-                    guard let self, let pane, pane.url == url, let panes = self.compareView?.panes,
+                    guard let self, let pane, pane.loadID == id, pane.url == url, let panes = self.compareView?.panes,
                           panes.contains(pane), (panes.count > 4) == largeGrid else { return }
                     self.compareLoading = true
                     pane.imageView.set(image: detail, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
@@ -4776,6 +4780,9 @@ final class ViewerViewController: NSViewController {
         let url = folder.items[index].url
         pane.photoIndex = index
         pane.url = url
+        let id = UUID()
+        pane.loadID = id
+        pane.loadError = nil
         refreshCompareInfo()
         // Larger grids share the decode queue. Avoid nine full-window RAW previews.
         let largeGrid = (compareView?.panes.count ?? 0) > 4
@@ -4784,7 +4791,7 @@ final class ViewerViewController: NSViewController {
         pane.resetAdjustment()
         let previous = pane.imageView.debugHasImage ? pane.imageView.viewState : nil
         let place: (CGImage, CGSize) -> Void = { [weak self, weak pane] img, size in
-            guard let self, let pane, pane.url == url else { return }
+            guard let self, let pane, pane.loadID == id, self.compareView?.panes.contains(pane) == true else { return }
             pane.imageView.pendingFadeDuration = nil
             self.compareLoading = true
             pane.imageView.set(image: img, logicalSize: size, resetToFit: true, isNew: true)
@@ -4792,13 +4799,26 @@ final class ViewerViewController: NSViewController {
             self.compareLoading = false
         }
         if let info = loader.cachedInfo(for: url),
-           let hit = (largeGrid ? nil : loader.cachedFull(for: url)) ?? loader.cachedPreview(for: url, maxPixel: px) {
+           let hit = (largeGrid ? nil : loader.cachedFull(for: url)) ?? loader.cachedPreview(for: url, maxPixel: px),
+           !largeGrid || max(hit.width, hit.height) <= 2048 {
             place(hit, info.pixelSize)
             return
         }
+        compareLoading = true
+        pane.imageView.pendingFadeDuration = 0
+        pane.imageView.set(image: nil, resetToFit: true, isNew: true)
+        compareLoading = false
         let loader = self.loader
-        decodeQueue.addOperation {
-            guard let info = loader.info(for: url), let pv = loader.preview(for: url, maxPixel: px) else { return }
+        decodeQueue.addOperation { [weak self, weak pane] in
+            guard let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px),
+                  let pv = largeGrid ? ImageExporter.scaled(raw, longEdge: 2048) : raw else {
+                DispatchQueue.main.async { [weak self, weak pane] in
+                    guard let pane, pane.loadID == id else { return }
+                    pane.loadError = L10n.f("beforeAfter.unreadableImage", "无法打开「%@」。", url.lastPathComponent)
+                    self?.refreshCompareInfo()
+                }
+                return
+            }
             DispatchQueue.main.async { place(pv, info.pixelSize) }
         }
     }
@@ -4881,7 +4901,7 @@ final class ViewerViewController: NSViewController {
             let status = !compareSynced ? L10n.t("ui.compareUnsynced", "未同步")
                 : p.isAdjusted ? L10n.t("ui.compareAdjusted", "单独调过") : nil
             p.setInfo(position: p.photoIndex + 1, total: folder.count, name: url.lastPathComponent,
-                      rating: ratingCache[url] ?? 0, marked: item.marked, status: status)
+                      rating: ratingCache[url] ?? 0, marked: item.marked, status: p.loadError ?? status)
         }
     }
 

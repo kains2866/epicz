@@ -7,6 +7,8 @@ final class ComparePane: NSView {
     var photoIndex = 0
     /// 正在显示的文件，换图后加载回来时用来核对
     var url: URL?
+    var loadID = UUID()
+    var loadError: String?
     /// 按住 ⌥ 单独调过：相对大家共用的缩放和位置差多少，之后一起动时保持这个差
     var zoomRatio: CGFloat = 1
     var centerDelta: CGPoint = .zero

@@ -1091,6 +1091,10 @@ extension ViewerViewController {
                 guard let grid = self.compareView, grid.panes.count == 9 else { check(false, "nine panes"); return }
                 self.captureWindow(to: "\(outDir)/5-nine.png", raw: true)
                 check(grid.panes.allSatisfy { $0.imageView.debugHasImage }, "all nine previews loaded")
+                check(grid.panes.allSatisfy {
+                    let pixels = $0.imageView.pixelSizeOfDisplayedImage
+                    return max(pixels.width, pixels.height) <= 2048
+                }, "large grids bound decoded pixels even on cache hits")
                 for _ in 1..<9 { key("\t", 48) }
                 check(self.folder.index == 8 && self.view.window?.firstResponder === grid.panes[8].imageView &&
                       grid.panes[8].debugInfo.contains(self.folder.items[8].url.lastPathComponent), "Tab selects ninth photo and info")

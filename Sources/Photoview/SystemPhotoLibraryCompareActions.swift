@@ -130,6 +130,7 @@ extension SystemPhotoLibraryViewController {
         let selectionCount = existing == nil ? orderedSelectionIDs.count : 0
         let items = gridCandidates(from: target, in: assets, upTo: desired)
         guard items.count >= 2 else { return }
+        if oldCount == items.count { endComparison(resume: true); return }
         let active = min(existing?.active ?? (items.count == 2 ? 1 : 0), items.count - 1)
         let session = existing ?? makeComparison(beforeAfter: false)
         session.setItems(items, active: active)
