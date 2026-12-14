@@ -4,7 +4,7 @@ import AppKit
 ///
 /// 扫描本机废纸篓 `~/.Trash` 和各外置盘废纸篓 `<盘>/.Trashes/<uid>`，把最近删掉的图片列出来，
 /// 选中就能放回。**不依赖任何删除记录**——所以用老版本删掉的照片也能在这里看见、捞回来。
-final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     static let shared = TrashBrowserWindowController()
 
     struct Found {
@@ -14,6 +14,15 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
         let place: String
         /// 记录里能查到的原位置（自己删的、还没重启过）
         let original: URL?
+        let identity: RawFileSafety.FileIdentity?
+
+        init(url: URL, date: Date, place: String, original: URL?) {
+            self.url = url
+            self.date = date
+            self.place = place
+            self.original = original
+            identity = RawFileSafety.FileIdentity(at: url)
+        }
     }
 
     /// 只看最近这么多天删掉的
@@ -22,22 +31,31 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
     static let scanLimit = 400
 
     private let table = NSTableView()
-    private let status = NSTextField(labelWithString: "")
+    let status = NSTextField(labelWithString: "")
     private let restoreToButton = NSButton()
     private let restoreOriginalButton = NSButton()
     private let revealButton = NSButton()
-    private var items: [Found] = []
+    private(set) var items: [Found] = []
     /// 放回以后要显示的提示：重扫完再显示，免得被「正在找…」盖掉
     private var pendingMessage: String?
-    private var thumbs: [URL: NSImage] = [:]
-    private let thumbQueue = DispatchQueue(label: "flipic.trashbrowser.thumbs", qos: .userInitiated)
+    private var scanGeneration: UInt64 = 0
+    private(set) var thumbs: [URL: NSImage] = [:]
+    private static let thumbQueue = DispatchQueue(label: "flipic.trashbrowser.thumbs", qos: .userInitiated)
+    typealias ScanCompletion = @MainActor ([Found]) -> Void
+    typealias ThumbnailCompletion = @MainActor (NSImage) -> Void
+    private let requestScan: (@escaping ScanCompletion) -> Void
+    private let requestThumbnail: (URL, @escaping ThumbnailCompletion) -> Void
 
-    private init() {
+    init(scan: @escaping (@escaping ScanCompletion) -> Void = TrashBrowserWindowController.scanAsync,
+         thumbnail: @escaping (URL, @escaping ThumbnailCompletion) -> Void = TrashBrowserWindowController.thumbnailAsync) {
+        requestScan = scan
+        requestThumbnail = thumbnail
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 540),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = L10n.t("trashbrowse.title", "废纸篓里的照片")
         w.isReleasedWhenClosed = false
         super.init(window: w)
+        w.delegate = self
         build()
     }
 
@@ -126,27 +144,40 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
 
     @objc private func rescan(_ sender: Any?) { startScan() }
 
-    private func startScan() {
+    func windowWillClose(_ notification: Notification) {
+        scanGeneration += 1
+        pendingMessage = nil
+    }
+
+    func startScan() {
+        scanGeneration += 1
+        let generation = scanGeneration
         status.stringValue = L10n.t("trashbrowse.scanning", "正在找废纸篓里的照片…")
         items = []
         thumbs = [:]
         table.reloadData()
         updateButtons()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let found = Self.scan(days: Self.scanDays, limit: Self.scanLimit)
-            DispatchQueue.main.async {
-                self.items = found
-                self.table.reloadData()
-                if let msg = self.pendingMessage {
-                    self.status.stringValue = msg
-                    self.pendingMessage = nil
-                } else {
-                    self.status.stringValue = found.isEmpty
-                        ? L10n.t("trashbrowse.empty", "没找到能列出来的照片。本机废纸篓里的照片系统不让 App 读，可以在访达里直接看。")
-                        : L10n.f("trashbrowse.found", "找到 %d 张", found.count)
-                }
-                self.updateButtons()
+        requestScan { [weak self] found in
+            guard let self, generation == self.scanGeneration else { return }
+            self.items = found
+            self.table.reloadData()
+            if let msg = self.pendingMessage {
+                self.status.stringValue = msg
+                self.pendingMessage = nil
+            } else {
+                self.status.stringValue = found.isEmpty
+                    ? L10n.t("trashbrowse.empty", "没找到能列出来的照片。本机废纸篓里的照片系统不让 App 读，可以在访达里直接看。")
+                    : L10n.f("trashbrowse.found", "找到 %d 张", found.count)
             }
+            self.updateButtons()
+        }
+    }
+
+    private static func scanAsync(_ completion: @escaping ScanCompletion) {
+        let originals = originalMap()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = Self.scan(days: Self.scanDays, limit: Self.scanLimit, originals: originals)
+            DispatchQueue.main.async { completion(found) }
         }
     }
 
@@ -155,10 +186,9 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
     /// 本机废纸篓 `~/.Trash` 系统不让 App 列目录（TCC 限制，只有访达能列），
     /// 所以本机的照片靠「最近一次删除」的记录找回：具体文件能查、能取回，只是没法扫全。
     /// 外置盘的 `.Trashes/501` 没有这个限制，能直接列出来。
-    static func scan(days: Int, limit: Int) -> [Found] {
+    static func scan(days: Int, limit: Int, originals: [URL: URL] = originalMap()) -> [Found] {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(days) * 86400)
-        let originals = originalMap()
         var out: [Found] = []
         var seen = Set<URL>()
 
@@ -268,7 +298,7 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? nameCell(id)
             cell.textField?.stringValue = item.url.lastPathComponent
             cell.imageView?.image = thumbs[item.url] ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-            loadThumb(item.url)
+            loadThumb(item)
             return cell
         case "date":
             let cell = textCell(id)
@@ -326,16 +356,24 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
     }
 
     /// 缩略图在后台按需生成，只做已经滚到眼前的这些
-    private func loadThumb(_ url: URL) {
-        if thumbs[url] != nil { return }
+    func loadThumb(_ item: Found) {
+        let url = item.url
+        guard thumbs[url] == nil, let identity = item.identity else { return }
+        let generation = scanGeneration
+        requestThumbnail(url) { [weak self] img in
+            guard let self, generation == self.scanGeneration,
+                  let row = self.items.firstIndex(where: { $0.url == url }),
+                  identity.stillMatches(url) else { return }
+            self.thumbs[url] = img
+            self.table.reloadData(forRowIndexes: [row], columnIndexes: [0])
+        }
+    }
+
+    private static func thumbnailAsync(_ url: URL, completion: @escaping ThumbnailCompletion) {
         thumbQueue.async {
             guard let cg = ImageLoader.renderThumbnail(url: url, maxPixel: 72, allowEmbedded: true) else { return }
             let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            DispatchQueue.main.async {
-                self.thumbs[url] = img
-                guard let row = self.items.firstIndex(where: { $0.url == url }) else { return }
-                self.table.reloadData(forRowIndexes: [row], columnIndexes: [0])
-            }
+            DispatchQueue.main.async { completion(img) }
         }
     }
 
@@ -463,7 +501,7 @@ final class TrashBrowserWindowController: NSWindowController, NSTableViewDataSou
             .filter { FileManager.default.fileExists(atPath: $0.0.path) }
     }
 
-    private func finish(done: Int, total: Int, blockedReason: String? = nil) {
+    func finish(done: Int, total: Int, blockedReason: String? = nil) {
         var messages: [String] = []
         if done > 0 { messages.append(L10n.f("trashbrowse.restored", "已放回 %d 张", done)) }
         if done < total { messages.append(L10n.f("trashbrowse.failed", "%d 张没能放回", total - done)) }
