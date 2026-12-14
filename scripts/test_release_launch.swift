@@ -40,7 +40,18 @@ func checkLaunch() throws -> Bool {
     return false
 }
 let passed = (try? checkLaunch()) == true
-if !passed { print("No viewer window with a sharp image. Running: \(viewer.isRunning)") }
+if !passed {
+    let log = (try? String(contentsOf: trace, encoding: .utf8)) ?? ""
+    let sharp = log.split(separator: "\n").contains { $0.hasPrefix("BENCHTRACE") && $0.hasSuffix(" sharp") }
+    let all = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+    let onscreen = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    let ownWindows = all.filter { $0[kCGWindowOwnerPID as String] as? Int32 == viewer.processIdentifier }
+    let ownOnscreen = onscreen.filter { $0[kCGWindowOwnerPID as String] as? Int32 == viewer.processIdentifier }
+    print("No viewer window with a sharp image. Running: \(viewer.isRunning), sharp: \(sharp), trace lines: \(log.split(separator: "\n").count), windows: \(ownWindows.count), on screen: \(ownOnscreen.count), desktop windows: \(onscreen.count)")
+    for line in log.split(separator: "\n") where line.hasPrefix("BENCHTRACE") {
+        print(line)
+    }
+}
 if viewer.isRunning { viewer.terminate(); viewer.waitUntilExit() }
 try output.close()
 try fm.removeItem(at: home)
