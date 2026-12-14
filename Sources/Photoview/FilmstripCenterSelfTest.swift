@@ -423,11 +423,17 @@ enum FilmstripCenterSelfTest {
             viewer.filmstripClicked(finish, .shift)
             let group = model.items[start...finish].map(\.url)
             check(viewer.actionURLs == group, "Shift uses the surviving anchor")
+            viewer.ratingCache[end] = 5
+            model.setRating(5, url: end)
+            model.setMarked(true, url: end)
             let bytes = try Data(contentsOf: end)
             try bytes.write(to: end, options: .atomic)
             viewer.requestFolderScan()
             waitForScan(viewer)
             check(viewer.actionURLs == Array(group.dropLast()) && viewer.folder.current?.url != end, "same-name replacement leaves the batch")
+            let fresh = model.allItems.first { $0.url == end }
+            check(fresh?.marked == false && fresh?.rating != 5 && viewer.ratingCache[end] != 5,
+                  "a replacement does not inherit the previous photo's rating or mark")
             try FileManager.default.removeItem(at: anchor)
             viewer.folderDidChange(removing: true)
             let survivors = Array(group.dropFirst().dropLast())

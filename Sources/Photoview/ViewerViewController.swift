@@ -1837,7 +1837,11 @@ final class ViewerViewController: NSViewController {
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
         // Evict using the previous registration, then publish the new version before any UI reload.
         for url in changes.changed { evictScannedFile(url, volume: changes.volume) }
-        folder.applyStamps(changes.stamps)
+        if !changes.replacements.isEmpty {
+            ratingRevision &+= 1
+            for url in changes.replacements.keys { ratingCache[url] = nil }
+        }
+        folder.applyStamps(changes.stamps, replacements: changes.replacements)
         if !changes.stamps.isEmpty {
             ExtDiskCache.shared.register(stamps: changes.stamps.map { ($0.key, $0.value) }, volumeKey: changes.volume?.previewCacheKey)
         }
@@ -3871,6 +3875,7 @@ final class ViewerViewController: NSViewController {
     // MARK: - 评分
 
     /// 读过的评分；写入后同步更新，避免每次翻页都去读文件
+    private var ratingRevision = 0
     var ratingCache: [URL: Int] = [:]
     let ratingQueue = DispatchQueue(label: "flipic.rating", qos: .userInitiated)
 
@@ -3881,6 +3886,7 @@ final class ViewerViewController: NSViewController {
         updateRatingLabel()
         let hasSide = folder.allowsSidecar(for: url) && folder.hasSidecar(for: url)
         let side = folder.xmpFiles[Rating.sidecarStem(for: url)]
+        let revision = ratingRevision
         let gen = folderGeneration
         ratingQueue.async { [weak self] in
             guard let res = DiskIO.run(for: url, priority: .background,
@@ -3890,6 +3896,10 @@ final class ViewerViewController: NSViewController {
             let (r, label) = res
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == gen, self.ratingCache[url] == nil else { return }
+                guard self.ratingRevision == revision else {
+                    if self.folder.current?.url == url { self.loadRating(for: url) }
+                    return
+                }
                 self.ratingCache[url] = r
                 self.folder.setRating(r, url: url)
                 if let label {
@@ -4262,6 +4272,7 @@ final class ViewerViewController: NSViewController {
         if missing.count > 40 { flash(L10n.t("msg.readingRatings", "正在读取评分…"), seconds: 5) }
         let gen = folderGeneration
         let sidecars = folder.xmpStems
+        let revision = ratingRevision
         let sidecarFiles = folder.xmpFiles
         let blockedSidecars = Set(missing.filter { !folder.allowsSidecar(for: $0) })
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -4279,6 +4290,7 @@ final class ViewerViewController: NSViewController {
             }
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == gen else { return }
+                guard self.ratingRevision == revision else { self.loadMissingRatings(then); return }
                 var tagChanged = false
                 for (u, (r, label)) in zip(missing, values) {
                     let rating = self.ratingCache[u] ?? r
@@ -5086,12 +5098,15 @@ final class ViewerViewController: NSViewController {
             let url = item.url
             if ratingCache[url] == nil, !compareRatingPending.contains(url) {
                 compareRatingPending.insert(url)
+                let generation = folderGeneration, revision = ratingRevision
                 ratingQueue.async { [weak self] in
                     let r = Rating.read(url)
                     DispatchQueue.main.async {
-                        self?.ratingCache[url] = r
-                        self?.compareRatingPending.remove(url)
-                        self?.refreshCompareInfo()
+                        guard let self else { return }
+                        self.compareRatingPending.remove(url)
+                        if self.folderGeneration == generation, self.ratingRevision == revision,
+                           self.ratingCache[url] == nil { self.ratingCache[url] = r }
+                        self.refreshCompareInfo()
                     }
                 }
             }

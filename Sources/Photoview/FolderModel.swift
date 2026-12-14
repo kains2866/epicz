@@ -513,7 +513,8 @@ final class FolderModel {
         var volume: VolumeInfo?
         var stamps: [URL: FolderWatcher.Stamp] = [:]
         var changed: [URL] = []
-        var replaced = Set<URL>()
+        var replacements: [URL: ImageItem] = [:]
+        var replaced: Set<URL> { Set(replacements.keys) }
     }
 
     /// The worker only receives a value snapshot. Paging, selecting and rating can continue while it reads.
@@ -546,12 +547,12 @@ final class FolderModel {
             }
         }
         let visible = Set(Video.dropLiveCompanions(mapped))
+        lazy var card = CardMarks.markedNames(inFolder: folderURL)
         let known = Set(knownItems.map(\.url))
         if listed != nil {
             result.sidecars = sidecars
             let added = visible.subtracting(known)
             if !added.isEmpty {
-                let card = CardMarks.markedNames(inFolder: folderURL)
                 result.added = added.sorted { $0.path < $1.path }.map {
                     makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card)
                 }
@@ -577,7 +578,10 @@ final class FolderModel {
             result.stamps[url] = stamp
             if !FolderWatcher.isOwnWrite(url, stamp) {
                 result.changed.append(url)
-                if item.fileID == nil || item.fileID != stamp.fileID { result.replaced.insert(url) }
+                if item.fileID == nil || item.fileID != stamp.fileID {
+                    result.replacements[url] = makeItem(url, prefetched: prefetched[url], keySet: keySet,
+                                                        skipTags: skipTags, card: card)
+                }
             }
         }
         return result
@@ -591,9 +595,10 @@ final class FolderModel {
         applyStamps(stamps)
     }
 
-    func applyStamps(_ stamps: [URL: FolderWatcher.Stamp]) {
+    func applyStamps(_ stamps: [URL: FolderWatcher.Stamp], replacements: [URL: ImageItem] = [:]) {
         guard !stamps.isEmpty else { return }
         updateItems(where: { stamps[$0.url] != nil }) { item in
+            if let replacement = replacements[item.url] { item = replacement; return }
             guard let stamp = stamps[item.url] else { return }
             item.modified = stamp.modified
             item.fileSize = stamp.size
@@ -615,7 +620,7 @@ final class FolderModel {
     func takeModifiedOutside() -> DiskChanges {
         guard let folderURL else { return DiskChanges() }
         let result = Self.scan(folderURL: folderURL, knownItems: allItems)
-        applyStamps(result.stamps)
+        applyStamps(result.stamps, replacements: result.replacements)
         return result
     }
 
