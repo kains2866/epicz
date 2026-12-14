@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 enum EpiczBeforeAfterSelfTest {
@@ -60,3 +61,4 @@ enum EpiczBeforeAfterSelfTest {
         return failures == 0 ? 0 : 1
     }
 }
+#endif

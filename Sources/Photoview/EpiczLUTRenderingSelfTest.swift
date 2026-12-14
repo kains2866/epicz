@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import CoreGraphics
 import CoreImage
@@ -1588,3 +1589,4 @@ enum EpiczLUTRenderingSelfTest {
         throw Failure(description: "expected \(expected)")
     }
 }
+#endif

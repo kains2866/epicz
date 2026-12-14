@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 enum EpiczExportPresetUISelfTest {
@@ -1091,3 +1092,4 @@ enum EpiczExportPresetUISelfTest {
         var shown = false
     }
 }
+#endif
