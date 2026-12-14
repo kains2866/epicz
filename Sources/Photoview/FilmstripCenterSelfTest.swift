@@ -57,6 +57,7 @@ enum FilmstripCenterSelfTest {
                 folder.open(url: copy)
                 spin(0.2)
                 exerciseBar("fitting folder", folderStrip, fits: true, check: check)
+                try QueuedRatingSelfTest.run(folder, in: dir, check: check)
             } else { check(false, "Missing folder fixture photo") }
         } catch { check(false, "Could not create the fitting folder fixture: \(error)") }
 

@@ -70,6 +70,20 @@ enum Rating {
     static func write(_ rating: Int, to url: URL, sidecar: URL? = nil,
                       updateExistingSidecar: Bool = true, allowsSidecar: Bool = true,
                       inventory: RawFileSafety.Directory? = nil) -> Bool {
+        guard let expected = RawFileSafety.FileIdentity(at: url) else { return false }
+        return writeVerified(rating, to: url, expected: expected, sidecar: sidecar,
+                             updateExistingSidecar: updateExistingSidecar, allowsSidecar: allowsSidecar,
+                             inventory: inventory) != nil
+    }
+
+    /// Return the exact published photo version that a later queued write may inherit.
+    static func writeVerified(_ rating: Int, to url: URL, expected: RawFileSafety.FileIdentity,
+                              sidecar: URL? = nil, updateExistingSidecar: Bool = true, allowsSidecar: Bool = true,
+                              inventory: RawFileSafety.Directory? = nil, companionsMatch: () -> Bool = { true })
+        -> RawFileSafety.FileIdentity? {
+        var version = expected
+        func matches() -> Bool { companionsMatch() && version.stillMatches(url) }
+        guard matches() else { return nil }
         let r = clamp(rating)
         let ext = url.pathExtension.lowercased()
         let resolvedSide = {
@@ -79,16 +93,17 @@ enum Rating {
             if let sidecar, let resolved, sidecar.lastPathComponent != resolved.lastPathComponent { return nil }
             return resolved
         }
-        if embeddable.contains(ext), writeEmbedded(r, to: url) {
-            FolderWatcher.noteOwnWrite(url)
-            if updateExistingSidecar, let side = resolvedSide(), FileManager.default.fileExists(atPath: side.path),
-               readSidecar(side) != nil {
-                return writeSidecar(r, to: side)
+        do {
+            if embeddable.contains(ext), let published = try writeEmbedded(r, to: url, expected: expected, matches: matches) {
+                version = published
+                FolderWatcher.noteOwnWrite(url)
+                if updateExistingSidecar, let side = resolvedSide(), FileManager.default.fileExists(atPath: side.path),
+                   readSidecar(side) != nil, !writeSidecar(r, to: side, matches: matches) { return nil }
+                return matches() ? version : nil
             }
-            return true
-        }
-        guard let side = resolvedSide() else { return false }
-        return writeSidecar(r, to: side)
+        } catch { return nil }
+        guard matches(), let side = resolvedSide(), writeSidecar(r, to: side, matches: matches), matches() else { return nil }
+        return version
     }
 
     /// 一次读出星级和 XMP 颜色标签（同一次打开文件/旁车，不额外多读盘；hasSidecar == false 时彻底跳过不存在 .xmp 的目录探测）
@@ -153,36 +168,40 @@ enum Rating {
 
     // MARK: - 写进文件
 
-    private static func writeEmbedded(_ rating: Int, to url: URL) -> Bool {
+    #if DEBUG
+    static var beforeRatingPublication: ((URL) -> Void)?
+    #endif
+
+    private static func writeEmbedded(_ rating: Int, to url: URL, expected: RawFileSafety.FileIdentity,
+                                      matches: () -> Bool) throws -> RawFileSafety.FileIdentity? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let type = CGImageSourceGetType(src) else { return false }
+              let type = CGImageSourceGetType(src) else { return nil }
         let meta = CGImageMetadataCreateMutable()
         guard CGImageMetadataRegisterNamespaceForPrefix(meta, "http://ns.adobe.com/xap/1.0/" as CFString, "xmp" as CFString, nil),
-              CGImageMetadataSetValueWithPath(meta, nil, "xmp:Rating" as CFString, "\(rating)" as CFString) else { return false }
+              CGImageMetadataSetValueWithPath(meta, nil, "xmp:Rating" as CFString, "\(rating)" as CFString) else { return nil }
         let tmp = url.deletingLastPathComponent().appendingPathComponent(".flipic-rating-\(UUID().uuidString).\(url.pathExtension)")
-        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, type, CGImageSourceGetCount(src), nil) else { return false }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, type, CGImageSourceGetCount(src), nil) else { return nil }
         let options: [CFString: Any] = [kCGImageDestinationMetadata: meta, kCGImageDestinationMergeMetadata: true]
         var error: Unmanaged<CFError>?
         // CopyImageSource 只换元数据，像素数据原样拷贝，不会重新压缩
-        guard CGImageDestinationCopyImageSource(dest, src, options as CFDictionary, &error) else {
-            try? FileManager.default.removeItem(at: tmp)
-            return false
-        }
-        // 写完读回来确认，再替换原文件（保留原文件的创建时间等属性）
-        guard let check = CGImageSourceCreateWithURL(tmp as CFURL, nil),
+        guard CGImageDestinationCopyImageSource(dest, src, options as CFDictionary, &error),
+              let check = CGImageSourceCreateWithURL(tmp as CFURL, nil),
               let m = CGImageSourceCopyMetadataAtIndex(check, 0, nil),
               let tag = CGImageMetadataCopyTagWithPath(m, nil, "xmp:Rating" as CFString),
-              let v = CGImageMetadataTagCopyValue(tag), Int("\(v)") == rating else {
-            try? FileManager.default.removeItem(at: tmp)
-            return false
-        }
-        do {
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
-            return true
-        } catch {
-            try? FileManager.default.removeItem(at: tmp)
-            return false
-        }
+              let v = CGImageMetadataTagCopyValue(tag), Int("\(v)") == rating,
+              let staged = FileImageSource(tmp) else { return nil }
+        #if DEBUG
+        beforeRatingPublication?(url)
+        #endif
+        guard matches() else { throw CocoaError(.fileWriteUnknown) }
+        do { _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp) }
+        catch { return nil }
+        // Foundation may preserve the old birth date. Follow the staged inode across publication.
+        guard let info = staged.currentIdentity() else { throw CocoaError(.fileWriteUnknown) }
+        let published = RawFileSafety.FileIdentity(info, volumeUUID: expected.volumeUUID)
+        guard published.stillMatches(url) else { throw CocoaError(.fileWriteUnknown) }
+        return published
     }
 
     /// 无损把 xmp:Label 写进支持内嵌 XMP 的文件；nil = 去掉 xmp:Label（文件本来就没有就不碰盘）
@@ -254,8 +273,8 @@ enum Rating {
     }
 
     /// 已有旁车文件（Lightroom 等写的）只改评分这一项，其余内容原样保留
-    private static func writeSidecar(_ rating: Int, to side: URL) -> Bool {
-        updateSidecar(side, field: "Rating", value: String(rating), create: rating != 0)
+    private static func writeSidecar(_ rating: Int, to side: URL, matches: () -> Bool) -> Bool {
+        updateSidecar(side, field: "Rating", value: String(rating), create: rating != 0, matches: matches)
     }
 
     /// 已有旁车文件只改 xmp:Label 这一项，xmp:Rating 和 Lightroom 的其他字段原样保留
@@ -265,10 +284,30 @@ enum Rating {
 
     private static let sidecarWriteLock = NSLock()
 
-    private static func updateSidecar(_ side: URL, field: String, value: String?, create: Bool) -> Bool {
+    private static func updateSidecar(_ side: URL, field: String, value: String?, create: Bool,
+                                      matches: () -> Bool = { true }) -> Bool {
         sidecarWriteLock.lock()
         defer { sidecarWriteLock.unlock() }
+        guard matches() else { return false }
         let identity = RawFileSafety.FileIdentity(at: side)
+        func publish(_ data: Data) -> Bool {
+            let tmp = side.deletingLastPathComponent().appendingPathComponent(".flipic-xmp-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            do {
+                try data.write(to: tmp, options: .withoutOverwriting)
+                #if DEBUG
+                if field == "Rating" { beforeRatingPublication?(side) }
+                #endif
+                guard matches() else { return false }
+                if let identity {
+                    guard identity.stillMatches(side) else { return false }
+                    _ = try FileManager.default.replaceItemAt(side, withItemAt: tmp)
+                } else {
+                    try RawFileSafety.renameExclusively(tmp, to: side)
+                }
+                return true
+            } catch { return false }
+        }
         let original: Data
         do {
             original = try Data(contentsOf: side)
@@ -276,7 +315,7 @@ enum Rating {
             guard !RawFileSafety.pathExists(side) else { return false }
             guard create, let value else { return true }
             let attribute = "xmp:\(field)=\"\(value)\""
-            return (try? Data(minimalXMP(attribute).utf8).write(to: side, options: .withoutOverwriting)) != nil
+            return publish(Data(minimalXMP(attribute).utf8))
         } catch {
             return false
         }
@@ -288,12 +327,7 @@ enum Rating {
         guard let verified = XMPSidecarPacket(data: data, text: updated), verified.value(for: field) == value,
               (try? Data(contentsOf: side)) == original, RawFileSafety.FileIdentity(at: side) == identity
         else { return false }
-        do {
-            try data.write(to: side, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
+        return publish(data)
     }
 
     private static func minimalXMP(_ attr: String) -> String {

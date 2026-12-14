@@ -3724,6 +3724,7 @@ final class ViewerViewController: NSViewController {
     /// 读过的评分；写入后同步更新，避免每次翻页都去读文件
     var ratingCache: [URL: Int] = [:]
     let ratingQueue = DispatchQueue(label: "flipic.rating", qos: .userInitiated)
+    private var pendingRatingRequests: [URL: UUID] = [:]
 
     var currentRating: Int { folder.current.flatMap { ratingCache[$0.url] } ?? 0 }
 
@@ -3763,13 +3764,20 @@ final class ViewerViewController: NSViewController {
     func setRating(_ stars: Int, for selection: [URL]? = nil) {
         guard cleanup == nil, !isProcessing, folder.current != nil else { return }
         let selection = selection ?? actionURLs
-        var targets: [URL] = []
-        for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
-        let expectedPartners = Dictionary(uniqueKeysWithValues: selection.compactMap { url in
-            folder.ratingPartner(of: url).map { (url, $0.lastPathComponent) }
-        })
+        var seen = Set<URL>()
+        var groups: [QueuedRating.Group] = []
+        for url in selection where !seen.contains(url) {
+            let members = ratingTargets(for: url)
+            groups.append(QueuedRating.Group(members))
+            seen.formUnion(members)
+        }
+        let targets = groups.flatMap(\.targets)
         guard let directory = targets.first?.deletingLastPathComponent() else { return }
+        let writes = QueuedRating.Request(targets)
+        let request = UUID()
+        let generation = folderGeneration
         for t in targets {
+            pendingRatingRequests[t] = request
             ratingCache[t] = stars
             folder.setRating(stars, url: t)
         }
@@ -3777,38 +3785,32 @@ final class ViewerViewController: NSViewController {
         flash(stars == 0 ? L10n.t("rating.cleared", "已取消评分") : Rating.stars(stars), seconds: 1.2)
         if !exifPanel.isHidden { updateExifPanel() }
         ratingQueue.async { [weak self] in
-            let inventory = RawFileSafety.Directory(at: directory)
-            let stale = inventory.map { files in
-                selection.contains { url in
-                    let siblings = files.members(of: url)
-                    guard siblings.contains(where: { $0.lastPathComponent == url.lastPathComponent }) else { return true }
-                    let pair = RawFileSafety.uniquePair(in: siblings)
-                    let candidate = pair.flatMap { match -> String? in
-                        if match.jpeg.lastPathComponent == url.lastPathComponent { return match.raw.lastPathComponent }
-                        if match.raw.lastPathComponent == url.lastPathComponent { return match.jpeg.lastPathComponent }
-                        return nil
-                    }
-                    return candidate != expectedPartners[url]
-                }
-            } ?? true
-            let failed = stale ? targets : targets.filter {
-                !Rating.write(stars, to: $0, inventory: inventory)
+            let actual = writes.perform {
+                let inventory = RawFileSafety.Directory(at: directory)
+                let failed = groups.filter { !$0.write(stars, inventory: inventory, histories: writes.histories) }.flatMap(\.targets)
+                let current = failed.isEmpty ? nil : RawFileSafety.Directory(at: directory)
+                return Dictionary(uniqueKeysWithValues: failed.map { url in
+                    let side = current?.sidecar(for: url)
+                    return (url, Rating.readBoth(url, hasSidecar: side != nil, sidecar: side).rating)
+                })
             }
-            guard !failed.isEmpty else { return }
             DispatchQueue.main.async {
-                for t in failed {
-                    self?.ratingCache[t] = nil
-                    self?.folder.setRating(nil, url: t)
+                writes.release()
+                guard let self else { return }
+                let owned = targets.filter { self.pendingRatingRequests[$0] == request }
+                for url in owned { self.pendingRatingRequests[url] = nil }
+                guard self.folderGeneration == generation else { return }
+                let errors = owned.filter { actual[$0] != nil }
+                guard !errors.isEmpty else { return }
+                for url in errors {
+                    self.ratingCache[url] = actual[url]
+                    self.folder.setRating(actual[url], url: url)
                 }
-                self?.updateRatingLabel()
-                if stale {
-                    self?.flash(RawFileSafety.unverifiedMessage, seconds: 5)
-                    return
-                }
-                // 卡锁了写保护或是只读的盘：直说原因，不用笼统的「没能写入」
-                self?.flash(failed.contains { Volumes.info(for: $0)?.readOnly == true }
-                            ? L10n.t("rating.readOnly", "这张卡是只读的，评分没有写入")
-                            : L10n.f("rating.failed", "评分没能写入：%@", failed.map(\.lastPathComponent).joined(separator: "、")), seconds: 4)
+                self.updateRatingLabel()
+                if !self.exifPanel.isHidden { self.updateExifPanel() }
+                self.flash(errors.contains { Volumes.info(for: $0)?.readOnly == true }
+                           ? L10n.t("rating.readOnly", "这张卡是只读的，评分没有写入")
+                           : L10n.f("rating.failed", "评分没能写入：%@", errors.map(\.lastPathComponent).joined(separator: "、")), seconds: 4)
             }
         }
     }
