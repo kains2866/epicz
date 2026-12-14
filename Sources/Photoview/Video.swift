@@ -46,14 +46,55 @@ enum Video {
         return m
     }
 
+    /// Asynchronous `meta(_:)` for callers on a Swift concurrency path. Shares the cache.
+    static func meta(_ url: URL) async -> Meta? {
+        if let hit = cachedMeta(url) { return hit }
+        let asset = AVURLAsset(url: url)
+        guard let track = (try? await asset.loadTracks(withMediaType: .video))?.first else { return nil }
+        guard let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform),
+              let duration = try? await asset.load(.duration) else { return nil }
+        let assetPlayable = (try? await asset.load(.isPlayable)) ?? false
+        let trackPlayable = (try? await track.load(.isPlayable)) ?? false
+        let r = CGRect(origin: .zero, size: natural).applying(transform)
+        let m = Meta(size: CGSize(width: abs(r.width).rounded(), height: abs(r.height).rounded()),
+                     duration: duration.seconds.isFinite ? duration.seconds : 0,
+                     playable: assetPlayable && trackPlayable)
+        lock.lock(); metas[url] = m; lock.unlock()
+        return m
+    }
+
     /// 第一帧（按拍摄方向转正）；maxPixel 为 nil 时原尺寸。会解码，别在主线程调
+    ///
+    /// 调用方都在 GCD 后台队列上（胶片条 OperationQueue、DiskIO、导出）。`copyCGImage(at:)` 自 macOS 15
+    /// 弃用，改用回调式生成并在同一个 GCD 线程上等待；不占用 Swift 协作线程池。
     static func poster(_ url: URL, maxPixel: CGFloat?) -> CGImage? {
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         gen.appliesPreferredTrackTransform = true
         if let maxPixel { gen.maximumSize = CGSize(width: maxPixel, height: maxPixel) }
         // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
         for t in [0.1, 0] {
-            if let img = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) { return img }
+            let semaphore = DispatchSemaphore(value: 0)
+            let box = PosterBox()
+            gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(seconds: t, preferredTimescale: 600))]) { _, image, _, _, _ in
+                box.store(image)
+                semaphore.signal()
+            }
+            semaphore.wait()
+            if let img = box.load() { return img }
+        }
+        return nil
+    }
+
+    /// Asynchronous `poster(_:)` for callers on a Swift concurrency path. `image(at:)` is available
+    /// on the macOS 13 deployment target, so there is no synchronous fallback below macOS 15.
+    static func poster(_ url: URL, maxPixel: CGFloat?) async -> CGImage? {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        if let maxPixel { gen.maximumSize = CGSize(width: maxPixel, height: maxPixel) }
+        // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
+        for t in [0.1, 0] {
+            if let img = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image { return img }
         }
         return nil
     }
@@ -298,9 +339,9 @@ final class VideoPlayback {
         guard let url = next else { return }
         self.url = url
         let slow = Volumes.isSlowStorage(url)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let meta = Video.meta(url)
-            DispatchQueue.main.async { self?.attach(url, meta: meta, slowStorage: slow) }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let meta = await Video.meta(url)
+            await MainActor.run { self?.attach(url, meta: meta, slowStorage: slow) }
         }
     }
 
@@ -589,4 +630,13 @@ enum VideoInfo {
         let link = ChinaCoordinate.mapsURL(latitude: lat, longitude: lon)
         return ExifEntry(label: L10n.t("exif.location", "拍摄地点"), value: text, link: link, coordinate: (lat, lon))
     }
+}
+
+/// Hands a single value from `AVAssetImageGenerator`'s completion handler to the thread that is
+/// waiting on a semaphore. The handler runs once per requested frame.
+private final class PosterBox {
+    private let lock = NSLock()
+    private var image: CGImage?
+    func store(_ image: CGImage?) { lock.lock(); self.image = image; lock.unlock() }
+    func load() -> CGImage? { lock.lock(); defer { lock.unlock() }; return image }
 }
