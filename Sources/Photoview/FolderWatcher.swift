@@ -61,15 +61,18 @@ final class FolderWatcher {
         let modified: Date
         let size: Int
         let fileID: UInt64?
+        // 只用于进程内版本校验，识别保留修改时间的原地写入。
+        let changed: Date?
 
         static let resourceKeys: [URLResourceKey] = {
-            var keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+            var keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .attributeModificationDateKey]
             if #available(macOS 13.3, *) { keys.append(.fileIdentifierKey) }
             return keys
         }()
 
-        init?(modified: Date?, size: Int, fileID: UInt64?) {
+        init?(modified: Date?, size: Int, fileID: UInt64?, changed: Date? = nil) {
             guard let modified else { return nil }
+            self.changed = changed
             self.modified = modified
             self.size = size
             self.fileID = fileID
@@ -83,7 +86,8 @@ final class FolderWatcher {
 
         init?(values: URLResourceValues, at url: URL) {
             guard let size = values.fileSize else { return nil }
-            self.init(modified: values.contentModificationDate, size: size, fileID: Self.fileID(in: values, at: url))
+            self.init(modified: values.contentModificationDate, size: size, fileID: Self.fileID(in: values, at: url),
+                      changed: values.attributeModificationDate)
         }
     }
 

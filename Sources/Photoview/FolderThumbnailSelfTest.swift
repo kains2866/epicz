@@ -1,0 +1,223 @@
+#if DEBUG
+import AppKit
+
+extension FilmstripCenterSelfTest {
+    static func exerciseFolderThumbnails(in fixtures: URL, host: (NSViewController) -> NSWindow,
+                                         check: (Bool, String) -> Void) {
+        let viewer = ViewerViewController()
+        let window = host(viewer)
+        defer { window.orderOut(nil) }
+        if viewer.filmstripHeight.constant == 0 { viewer.toggleFilmstrip(nil) }
+        let collection = viewer.filmstrip.collectionView
+        let model = viewer.folder
+        let defaults = UserDefaults.standard
+        let savedSort = ["sortKey", "sortReversed", "sortFollowsFinder"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in savedSort { defaults.set(value, forKey: key) } }
+        model.sortKey = .name
+        model.sortReversed = false
+        let dir = fixtures.appendingPathComponent(UUID().uuidString)
+        var images: [URL: CGImage] = [:]
+        var pending: [() -> Void] = []
+        var failDecode = false
+        viewer.debugRequestThumb = { url, finish in
+            let image = failDecode ? nil : images[url]
+            pending.append { finish(image) }
+        }
+        func write(_ n: Int, _ color: NSColor, in directory: URL? = nil) throws {
+            let url = (directory ?? dir).appendingPathComponent("\(n).png")
+            let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.setFillColor(color.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            let image = context.makeImage()!
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            try bitmap.representation(using: .png, properties: [:])!.write(to: url, options: .atomic)
+            images[url] = image
+        }
+        func reload() {
+            collection.reloadData()
+            viewer.view.layoutSubtreeIfNeeded()
+            collection.layoutSubtreeIfNeeded()
+        }
+        func deliver(_ step: String) {
+            let batch = pending
+            pending.removeAll()
+            for finish in batch.reversed() {
+                finish()
+                for case let cell as FilmstripItem in collection.visibleItems() {
+                    guard let image = cell.debugThumbnail else { continue }
+                    let i = cell.itemIndex
+                    check(collection.indexPath(for: cell)?.item == i && model.items.indices.contains(i) &&
+                          cell.representedURL == model.items[i].url && cell.representedStamp == model.items[i].thumbnailStamp &&
+                          image === images[model.items[i].url], "\(step) stale thumbnail at \(i)")
+                }
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try write(1, .red)
+            try write(2, .green)
+            try write(3, .blue)
+            check(model.open(url: dir), "open thumbnail fixtures")
+            reload()
+            check(pending.count == 3, "queued three thumbnails (\(pending.count))")
+            try write(0, .yellow)
+            _ = model.syncWithDisk(removing: false)
+            check(model.items.map { $0.url.lastPathComponent } == ["0.png", "1.png", "2.png", "3.png"],
+                  "insertion shifts every original row")
+            deliver("insert")
+            check(pending.count == 3, "retry each shifted visible cell once (\(pending.count))")
+            deliver("retry")
+            func filled(_ step: String) {
+                let cells = collection.visibleItems().compactMap { $0 as? FilmstripItem }
+                check(!cells.isEmpty && cells.allSatisfy {
+                    model.items.indices.contains($0.itemIndex) && $0.debugThumbnail != nil
+                } && pending.isEmpty, "\(step) visible cells filled (\(cells.count) visible, \(model.count) photos, \(pending.count) pending)")
+            }
+            filled("insert")
+            reload()
+            model.sortReversed.toggle()
+            model.resort(keeping: nil)
+            deliver("reverse")
+            check(pending.count == 4, "reverse retries four requests")
+            deliver("reverse retry")
+            filled("reverse")
+            reload()
+            let replaced = dir.appendingPathComponent("2.png")
+            try write(2, .purple)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 12345)],
+                                                  ofItemAtPath: replaced.path)
+            check(model.takeModifiedOutside().changed.contains(replaced), "detect same-path replacement")
+            deliver("replace")
+            check(pending.count == 1, "only replaced thumbnail retries")
+            deliver("replace retry")
+            filled("replace")
+            reload()
+            let originalStamp = FolderWatcher.stamp(of: replaced)
+            let previousBytes = try Data(contentsOf: replaced)
+            let previousPixels = images[replaced]
+            try write(2, .orange)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 12345)],
+                                                  ofItemAtPath: replaced.path)
+            let replacementStamp = FolderWatcher.stamp(of: replaced)
+            check(originalStamp?.size == replacementStamp?.size && originalStamp?.modified == replacementStamp?.modified &&
+                  originalStamp?.fileID != replacementStamp?.fileID && model.takeModifiedOutside().replaced.contains(replaced),
+                  "same-size replacement with preserved modification time changes file identity")
+            deliver("preserved timestamp")
+            check(pending.count == 1, "only the replaced file identity retries")
+            deliver("preserved timestamp retry")
+            filled("preserved timestamp")
+            reload()
+            let priorPixels = images[replaced]
+            let handle = try FileHandle(forWritingTo: replaced)
+            try handle.write(contentsOf: previousBytes)
+            try handle.close()
+            images[replaced] = previousPixels
+            check(images[replaced] !== priorPixels, "in-place edit uses different pixels")
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 12345)],
+                                                  ofItemAtPath: replaced.path)
+            let edits = model.takeModifiedOutside()
+            check(FolderWatcher.stamp(of: replaced)?.fileID == replacementStamp?.fileID &&
+                  edits.changed.contains(replaced) && !edits.replaced.contains(replaced),
+                  "in-place rewrite invalidates pixels without dropping selection")
+            deliver("in-place")
+            check(pending.count == 1, "only the rewritten photo retries")
+            deliver("in-place retry")
+            filled("in-place")
+            reload()
+            let partner = dir.appendingPathComponent("1.png")
+            try write(2, .magenta)
+            try write(1, .black)
+            NotificationCenter.default.post(name: Notification.Name("FlipicPhotosOverwritten"), object: [replaced, partner])
+            collection.layoutSubtreeIfNeeded()
+            check([replaced, partner].allSatisfy { url in
+                model.items.first { $0.url == url }?.thumbnailStamp == FolderWatcher.stamp(of: url)
+            }, "overwrite updates both versions before reloading cells")
+            deliver("overwrite")
+            filled("overwrite")
+            reload()
+            try FileManager.default.removeItem(at: dir.appendingPathComponent("3.png"))
+            _ = model.syncWithDisk(removing: true)
+            deliver("delete")
+            reload()
+            deliver("delete retry")
+            filled("delete")
+
+            failDecode = true
+            reload()
+            deliver("failed decode")
+            check(pending.count == 3, "each missing cell retries once")
+            deliver("failed retry")
+            check(pending.isEmpty, "permanent failures do not loop")
+            failDecode = false
+            reload()
+            let first = IndexPath(item: 0, section: 0)
+            if let cell = collection.item(at: first) as? FilmstripItem, let oldRequest = cell.thumbnailRequest {
+                model.sortReversed.toggle()
+                model.resort(keeping: nil)
+                viewer.collectionView(collection, didEndDisplaying: cell, forRepresentedObjectAt: first)
+                check(oldRequest.isCancelled && cell.representedURL == nil && cell.thumbnailRequest == nil,
+                      "leaving the screen cancels the cell's original request after reorder")
+                viewer.collectionView(collection, willDisplay: cell, forRepresentedObjectAt: first)
+                deliver("redisplay")
+                deliver("redisplay retry")
+                filled("redisplay")
+            } else { check(false, "missing pending cell for display lifecycle") }
+
+            for i in 4...32 { try write(i, .brown) }
+            _ = model.syncWithDisk(removing: false)
+            reload()
+            deliver("before fast scroll")
+            let strip = viewer.filmstrip
+            strip.scrollTo(index: 0)
+            strip.contentView.scroll(to: NSPoint(x: 720, y: 0))
+            strip.contentView.scroll(to: NSPoint(x: 600, y: 0))
+            reload()
+            check(strip.isFastScrolling && pending.isEmpty, "fast scroll defers uncached visible cells")
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while strip.isFastScrolling && Date() < deadline {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            check(!strip.isFastScrolling && pending.count == collection.visibleItems().count,
+                  "settling requests each missing visible thumbnail once")
+            deliver("settled scroll")
+            filled("settled scroll")
+
+            reload()
+            let other = fixtures.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+            try write(0, .orange, in: other)
+            strip.scrollTo(index: 0)
+            viewer.open(url: other)
+            viewer.view.layoutSubtreeIfNeeded()
+            collection.layoutSubtreeIfNeeded()
+            deliver("switch folder")
+            filled("switch folder")
+
+            let url = dir.appendingPathComponent("0.png")
+            let loader = ImageLoader.shared
+            let before = FolderWatcher.stamp(of: url)
+            let original = loader.thumb(for: url, stamp: before)
+            try write(0, .cyan)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 54321)],
+                                                  ofItemAtPath: url.path)
+            let after = FolderWatcher.stamp(of: url)
+            check(before != after && original != nil && loader.cachedThumb(for: url, stamp: before) === original,
+                  "cached pixels carry the version used to decode them")
+            check(loader.cachedThumb(for: url, stamp: after) == nil, "replacement misses the old memory thumbnail")
+            let fresh = loader.thumb(for: url, stamp: after)
+            if let original, let fresh {
+                let cache = KeyedCache()
+                cache.set(CGBox(image: fresh, px: 128, thumbnailStamp: after), for: url, cost: 4)
+                cache.set(CGBox(image: original, px: 128, thumbnailStamp: before), for: url, cost: 4)
+                check(cache.object(url, stamp: after)?.image === fresh && cache.object(url, stamp: before) == nil,
+                      "late decode cannot displace the replacement in memory")
+            }
+            let pixel = fresh.flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB) }
+            check((pixel?.greenComponent ?? 0) > 0.9 && (pixel?.blueComponent ?? 0) > 0.9 &&
+                  (pixel?.redComponent ?? 1) < 0.1, "replacement decodes cyan pixels at the same path")
+        } catch { check(false, "thumbnail fixtures: \(error)") }
+    }
+}
+#endif

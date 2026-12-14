@@ -206,7 +206,7 @@ final class ViewerViewController: NSViewController {
     var exportSavePanel: NSSavePanel? { singleExport?.panel }
     private var aboutWindowController: NSWindowController?
 
-    private var warmupGeneration = 0
+    private var warmup: BlockOperation?
     /// 当前文件夹是否位于外接慢速存储（机械硬盘 / 存储卡 / 网络卷）：切单通道顺序读、延迟后台预热
     private var currentFolderSlow = false
     /// 慢速盘打开文件夹时，等首图清晰上屏再启动缩略图预热和拍摄时间扫描，不抢 USB 带宽
@@ -221,6 +221,10 @@ final class ViewerViewController: NSViewController {
             removalCandidates.removeAll()
             scanningFolder = false
             needsFolderScan = false
+            warmup?.cancel()
+            warmup = nil
+            pendingSlowBackground?.cancel()
+            pendingSlowBackground = nil
         }
     }
     private var photoSearchController: EpiczPhotoSearchController?
@@ -264,9 +268,10 @@ final class ViewerViewController: NSViewController {
     /// 草图：三路并行（JPEG 按 1/4 解码大多走硬件解码器，占 CPU 不多），不和清晰图、预取抢
     private let draftQueue = ViewerViewController.makeQueue("draft", width: 3, qos: .userInitiated)
     private let thumbQueue = ViewerViewController.makeQueue("thumb", width: 2, qos: .utility)
-    /// 正在排队或解码的缩略图按 URL 去重；滚出可视区域时立刻 cancel，甩滚几百张不积压内存与 I/O
-    private var thumbOps: [URL: Operation] = [:]
-    var debugThumbOpCount: Int { thumbOps.count }
+    var debugThumbOpCount: Int { thumbQueue.operations.filter { !$0.isCancelled }.count }
+    #if DEBUG
+    var debugRequestThumb: ((URL, @escaping (CGImage?) -> Void) -> Void)?
+    #endif
 
     private static func makeQueue(_ name: String, width: Int, qos: QualityOfService) -> OperationQueue {
         let q = OperationQueue()
@@ -450,7 +455,7 @@ final class ViewerViewController: NSViewController {
                                                name: Shortcuts.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerDidChange(_:)),
                                                name: DefaultViewer.didChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(photoSearchFilesOverwritten(_:)),
+        NotificationCenter.default.addObserver(self, selector: #selector(photosDidOverwrite(_:)),
                                                name: Self.photosOverwritten, object: nil)
         // 从 Photoshop 切回来时再对一遍，监听漏掉的（网络盘、外接盘）也能换上
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive(_:)),
@@ -1285,10 +1290,18 @@ final class ViewerViewController: NSViewController {
         reloadPhotoSearchProjection(previous: previous, picked: selection.picked)
     }
 
-    @objc private func photoSearchFilesOverwritten(_ note: Notification) {
-        guard let search = photoSearchController, search.isMounted, search.status != .idle,
-              let urls = note.object as? [URL] else { return }
-        let changed = Set(urls.map(\.standardizedFileURL))
+    @objc private func photosDidOverwrite(_ note: Notification) {
+        guard let urls = note.object as? [URL], let directory = folder.folderURL else { return }
+        let changed = Set(urls.map(\.standardizedFileURL).filter { $0.deletingLastPathComponent().path == directory.path })
+        guard !changed.isEmpty else { return }
+        // 更新各窗口中原图和配对文件的版本，再让可见格子查缓存，避免迟到的旧解码重新命中。
+        folder.noteOwnWrites(Array(changed))
+        prefetchedURLs.subtract(changed)
+        let rows = folder.items.indices.filter { changed.contains(folder.items[$0].url) }
+        if !rows.isEmpty {
+            filmstrip.collectionView.reloadItems(at: Set(rows.map { IndexPath(item: $0, section: 0) }))
+        }
+        guard let search = photoSearchController, search.isMounted, search.status != .idle else { return }
         let affectsSearch = folder.photoSearchCandidates.contains { url in
             changed.contains(url.standardizedFileURL)
                 || folder.pairPartner(of: url).map { changed.contains($0.standardizedFileURL) } == true
@@ -1376,14 +1389,11 @@ final class ViewerViewController: NSViewController {
         contentSearchFolderWillChange()
         #endif
         prefetchedURLs.removeAll()
-        pendingSlowBackground?.cancel()
-        pendingSlowBackground = nil
         generation += 1
         decodeQueue.cancelAllOperations()
         prefetchQueue.cancelAllOperations()
         draftQueue.cancelAllOperations()
         thumbQueue.cancelAllOperations()
-        thumbOps.removeAll()
         endRapidPaging()
         #if FLIPIC_PRO
         filmDisplay.reset()
@@ -1407,7 +1417,9 @@ final class ViewerViewController: NSViewController {
             ExtDiskCache.shared.forgetRegistration(for: target)
             let px = previewPixelTarget
             prefetchQueue.addOperation { [loader] in
-                _ = DiskIO.run(for: target, priority: .interactive) { loader.preview(for: target, maxPixel: px) }
+                _ = DiskIO.run(for: target, priority: .interactive) {
+                    loader.preview(for: target, maxPixel: px, thumbnailStamp: FolderWatcher.stamp(of: target))
+                }
             }
         }
         let ok = folder.open(url: url, preferring: explicit)
@@ -1507,7 +1519,7 @@ final class ViewerViewController: NSViewController {
 
         let fitPx = previewPixelTarget
         let info = loader.cachedInfo(for: url)
-        let sharpHit = info == nil ? nil : loader.cachedFull(for: url) ?? loader.cachedPreview(for: url, maxPixel: fitPx)
+        let sharpHit = info == nil ? nil : loader.cachedFull(for: url) ?? loader.cachedPreview(for: url, maxPixel: fitPx, stamp: item.thumbnailStamp)
         // 翻得快、清晰图又没备好，进入快速连翻；进去以后直到停下来都按快速连翻走
         if fast, sharpHit == nil || rapidPaging {
             rapidPaging = true
@@ -1532,9 +1544,9 @@ final class ViewerViewController: NSViewController {
 
         // 未命中：草图或胶片条缩略图先顶上去（按原图尺寸摆，清晰图来了不跳）
         if let info, !info.isAnimated {
-            if let d = loader.cachedDraft(for: url) {
+            if let d = loader.cachedDraft(for: url, stamp: item.thumbnailStamp) {
                 showDraft(d, level: .draft, info: info)
-            } else if let t = loader.cachedThumb(for: url) {
+            } else if let t = loader.cachedThumb(for: url, stamp: item.thumbnailStamp) {
                 showDraft(t, level: .thumb, info: info)
             }
         }
@@ -1546,7 +1558,7 @@ final class ViewerViewController: NSViewController {
         }
         // 正常翻页：草图和清晰图同时开解，草图先到先上；原图本来就不大时清晰图本身就快，不另出草图
         if shown == .none, info.map({ max($0.pixelSize.width, $0.pixelSize.height) > fitPx * 1.6 }) ?? true {
-            enqueueDraft(url)
+            enqueueDraft(item)
         }
         let op = enqueueSharp(url: url, gen: gen)
         updateSmartCache(after: op)
@@ -1594,14 +1606,15 @@ final class ViewerViewController: NSViewController {
     private func enqueueSharp(url: URL, gen: Int) -> Operation {
         let loader = self.loader
         let fitPx = previewPixelTarget
+        let stamp = folder.current?.thumbnailStamp
         let op = BlockOperation()
         op.addExecutionBlock { [weak self, weak op] in
             guard self?.generation == gen, op?.isCancelled == false else { return }
-            let cached = loader.cachedPreview(for: url, maxPixel: fitPx) != nil
+            let cached = loader.cachedPreview(for: url, maxPixel: fitPx, stamp: stamp) != nil
             let t0 = CFAbsoluteTimeGetCurrent()
             let res: (CGImage, ImageInfo)? = DiskIO.run(for: url, priority: .interactive,
                                                         isCancelled: { [weak self, weak op] in self?.generation != gen || op?.isCancelled == true }) {
-                guard let pv = loader.preview(for: url, maxPixel: fitPx),
+                guard let pv = loader.preview(for: url, maxPixel: fitPx, thumbnailStamp: stamp),
                       let info = loader.cachedInfo(for: url) ?? loader.info(for: url) else { return nil }
                 return (pv, info)
             }
@@ -1635,7 +1648,8 @@ final class ViewerViewController: NSViewController {
     }
 
     /// 解一张草图；解完时如果正好停在这张、屏幕上还没有更好的，就放上去
-    private func enqueueDraft(_ url: URL) {
+    private func enqueueDraft(_ photo: ImageItem) {
+        let url = photo.url
         draftOps = draftOps.filter { $0.value.isExecuting || (!$0.value.isFinished && !$0.value.isCancelled) }
         if draftOps[url] != nil { return }
         let loader = self.loader
@@ -1645,7 +1659,7 @@ final class ViewerViewController: NSViewController {
             let t0 = CFAbsoluteTimeGetCurrent()
             guard let res: ((image: CGImage, sharp: Bool), ImageInfo) = DiskIO.run(for: url, priority: .interactive,
                                                                                    isCancelled: { [weak op] in op?.isCancelled == true }, {
-                guard let d = loader.draft(for: url, previewPixel: fitPx), let info = loader.cachedInfo(for: url) else { return nil }
+                guard let d = loader.draft(for: url, previewPixel: fitPx, thumbnailStamp: photo.thumbnailStamp), let info = loader.cachedInfo(for: url) else { return nil }
                 return (d, info)
             }) else { return }
             let (d, info) = res
@@ -1654,7 +1668,8 @@ final class ViewerViewController: NSViewController {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if cost > 0.003, !d.sharp { self.draftCost = self.draftCost * 0.7 + cost * 0.3 }
-                guard self.folder.current?.url == url, self.mainViewerActive else { return }
+                guard self.folder.current?.url == url, self.folder.current?.thumbnailStamp == photo.thumbnailStamp,
+                      self.mainViewerActive else { return }
                 if d.sharp {
                     self.showSharp(d.image, info: info, url: url)
                 } else {
@@ -1675,16 +1690,18 @@ final class ViewerViewController: NSViewController {
         let fitPx = previewPixelTarget
         let pace = max(stepIntervalAvg, 0.01)
         let lead = min(max(Int((draftCost / pace).rounded(.up)), 1), 6)
-        var urls: [URL] = includeCurrent && draftCost < pace ? [folder.items[i].url] : []
+        var photos: [ImageItem] = includeCurrent && draftCost < pace ? [folder.items[i]] : []
         let dir = lastNavDirection >= 0 ? 1 : -1
         for step in lead..<(lead + CachePolicy.draftAhead) {
             let j = i + dir * step
             if !Self.wrapAround, !folder.items.indices.contains(j) { break }
-            let url = folder.items[((j % n) + n) % n].url
-            if urls.contains(url) || loader.cachedDraft(for: url) != nil || loader.cachedPreview(for: url, maxPixel: fitPx) != nil { continue }
-            urls.append(url)
+            let photo = folder.items[((j % n) + n) % n]
+            if photos.contains(where: { $0.url == photo.url }) ||
+                loader.cachedDraft(for: photo.url, stamp: photo.thumbnailStamp) != nil ||
+                loader.cachedPreview(for: photo.url, maxPixel: fitPx, stamp: photo.thumbnailStamp) != nil { continue }
+            photos.append(photo)
         }
-        for url in urls { enqueueDraft(url) }
+        for photo in photos { enqueueDraft(photo) }
     }
 
     /// 停下来（一段时间没有下一步）：先解当前这张的清晰图，解完再按浏览方向预取邻居。
@@ -2448,23 +2465,24 @@ final class ViewerViewController: NSViewController {
         let behindMax = currentFolderSlow ? 1 : CachePolicy.previewBehind
         let ahead = lastNavDirection >= 0 ? aheadMax : behindMax
         let behind = lastNavDirection >= 0 ? behindMax : aheadMax
-        var order: [URL] = []
+        var order: [ImageItem] = []
         for step in 1...max(ahead, behind) {
-            if step <= ahead { order.append(folder.items[(i + step) % n].url) }
-            if step <= behind { order.append(folder.items[((i - step) % n + n) % n].url) }
+            if step <= ahead { order.append(folder.items[(i + step) % n]) }
+            if step <= behind { order.append(folder.items[((i - step) % n + n) % n]) }
         }
         let current = folder.items[i].url
         let fitPx = previewPixelTarget
-        for url in order where url != current {
+        for photo in order where photo.url != current {
+            let url = photo.url
             prefetchedURLs.insert(url)
-            if loader.cachedPreview(for: url, maxPixel: fitPx) != nil { continue }
+            if loader.cachedPreview(for: url, maxPixel: fitPx, stamp: photo.thumbnailStamp) != nil { continue }
             #if FLIPIC_PRO
             let film = filmDisplay.prefilmJob()
             #endif
             let op = BlockOperation()
             op.addExecutionBlock { [weak op] in
                 _ = DiskIO.run(for: url, priority: .prefetch, isCancelled: { [weak op] in op?.isCancelled == true }) {
-                    _ = loader.preview(for: url, maxPixel: fitPx)
+                    _ = loader.preview(for: url, maxPixel: fitPx, thumbnailStamp: photo.thumbnailStamp)
                     #if FLIPIC_PRO
                     film?(url)
                     #endif
@@ -2479,19 +2497,20 @@ final class ViewerViewController: NSViewController {
     /// 后台低速预热当前图前后共 100 张的缩略图（每张 ~50KB），胶片条随时秒开；
     /// 换文件夹即作废重来，不与前台抢 CPU
     private func startFolderWarmup() {
-        warmupGeneration += 1
-        let gen = warmupGeneration
-        var urls: [URL] = []
+        warmup?.cancel()
+        let operation = BlockOperation()
+        warmup = operation
+        var photos: [ImageItem] = []
         var next = 1
         // 外接盘上只预热前后 30 张：一张缩略图在 USB 机械盘上要几十毫秒，100 张会和翻页抢盘
         let dir = folder.allItems.first?.url.deletingLastPathComponent()
         let limit = dir.map(Volumes.isSlowStorage) == true ? CachePolicy.slowWarmupLimit : CachePolicy.warmupLimit
-        while urls.count < limit {
+        while photos.count < limit {
             var expanded = false
             for offset in [next, -next] {
                 let idx = folder.index + offset
-                if urls.count < limit, folder.items.indices.contains(idx) {
-                    urls.append(folder.items[idx].url)
+                if photos.count < limit, folder.items.indices.contains(idx) {
+                    photos.append(folder.items[idx])
                     expanded = true
                 }
             }
@@ -2499,17 +2518,21 @@ final class ViewerViewController: NSViewController {
             next += 1
         }
         let loader = self.loader
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            for url in urls {
-                // 视频播放中先停：4K 素材在存储卡上要的读盘带宽和解码器，别让预热缩略图抢走（等的时候不抓着窗口不放）
-                while VideoPlayback.anyPlaying, self?.warmupGeneration == gen { Thread.sleep(forTimeInterval: 0.25) }
-                guard let self, self.warmupGeneration == gen else { return }
-                _ = DiskIO.run(for: url, priority: .background, isCancelled: { [weak self] in self?.warmupGeneration != gen }) {
-                    loader.thumb(for: url)
+        operation.addExecutionBlock { [weak self, weak operation, photos] in
+            for photo in photos {
+                let url = photo.url
+                // 视频播放中先停，切目录时在让出磁盘期间也能取消。
+                while VideoPlayback.anyPlaying, operation?.isCancelled == false, self != nil {
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+                guard self != nil, operation?.isCancelled == false else { return }
+                _ = DiskIO.run(for: url, priority: .background, isCancelled: { [weak operation] in operation?.isCancelled != false }) {
+                    loader.thumb(for: url, stamp: photo.thumbnailStamp)
                 }
                 Thread.sleep(forTimeInterval: 0.03)
             }
         }
+        DispatchQueue.global(qos: .utility).async { operation.start() }
     }
 
     // MARK: - HUD / EXIF / 胶片条
@@ -3301,7 +3324,8 @@ final class ViewerViewController: NSViewController {
     private func textSourceImage() -> CGImage? {
         guard let image = imageView.currentImage else { return nil }
         if max(image.width, image.height) <= Self.textMaxPixel { return image }
-        guard let url = folder.current?.url, let pv = loader.cachedPreview(for: url, maxPixel: previewPixelTarget) else { return nil }
+        guard let photo = folder.current,
+              let pv = loader.cachedPreview(for: photo.url, maxPixel: previewPixelTarget, stamp: photo.thumbnailStamp) else { return nil }
         let turns = imageView.rotationTurns
         return turns == 0 ? pv : ImageLoader.rotated(pv, quarterTurns: turns)
     }
@@ -4987,6 +5011,7 @@ final class ViewerViewController: NSViewController {
     private func loadPane(_ pane: ComparePane, index: Int) {
         guard folder.items.indices.contains(index) else { return }
         let url = folder.items[index].url
+        let stamp = folder.items[index].thumbnailStamp
         pane.photoIndex = index
         pane.url = url
         let id = UUID()
@@ -5008,7 +5033,7 @@ final class ViewerViewController: NSViewController {
             self.compareLoading = false
         }
         if let info = loader.cachedInfo(for: url),
-           let hit = (largeGrid ? nil : loader.cachedFull(for: url)) ?? loader.cachedPreview(for: url, maxPixel: px),
+           let hit = (largeGrid ? nil : loader.cachedFull(for: url)) ?? loader.cachedPreview(for: url, maxPixel: px, stamp: stamp),
            !largeGrid || max(hit.width, hit.height) <= 2048 {
             place(hit, info.pixelSize)
             return
@@ -5019,7 +5044,7 @@ final class ViewerViewController: NSViewController {
         compareLoading = false
         let loader = self.loader
         decodeQueue.addOperation { [weak self, weak pane] in
-            guard let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px),
+            guard let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px, thumbnailStamp: stamp),
                   let pv = largeGrid ? ImageExporter.scaled(raw, longEdge: 2048) : raw else {
                 DispatchQueue.main.async { [weak self, weak pane] in
                     guard let pane, pane.loadID == id else { return }
@@ -5290,7 +5315,6 @@ final class ViewerViewController: NSViewController {
         prefetchQueue.cancelAllOperations()
         draftQueue.cancelAllOperations()
         thumbQueue.cancelAllOperations()
-        thumbOps.removeAll()
         endRapidPaging()
         folder.clear()
         folderWatcher.stop()
@@ -6013,15 +6037,9 @@ final class ViewerViewController: NSViewController {
                     }
                     self.flash(msg, seconds: 3)
                     self.rotationJustSaved = url
-                    self.loader.evict(url: url)
-                    for p in out.syncedPartners {
-                        self.prefetchedURLs.remove(p)
-                        self.loader.evict(url: p)
-                        if let row = self.folder.items.firstIndex(where: { $0.url == p }) {
-                            self.filmstrip.collectionView.reloadItems(at: [IndexPath(item: row, section: 0)])
-                        }
-                    }
-                    NotificationCenter.default.post(name: Self.photosOverwritten, object: [url] + out.syncedPartners)
+                    let overwritten = [url] + out.syncedPartners
+                    for photo in overwritten { self.loader.evict(url: photo) }
+                    NotificationCenter.default.post(name: Self.photosOverwritten, object: overwritten)
                     self.finishOverwrite(url: url, newSize: out.pixelSize)
                 } else {
                     // 原图不动：视图回到原样，新文件由文件夹监视加进列表
@@ -6041,10 +6059,6 @@ final class ViewerViewController: NSViewController {
 
     /// 覆盖原图写完以后让界面跟上：重新编码的（裁剪、拉直）直接用屏幕上的图，其余走原来的重新载入。缩略图栏里这一格也换成新的
     private func finishOverwrite(url: URL, newSize: CGSize?) {
-        prefetchedURLs.remove(url)
-        if let row = folder.items.firstIndex(where: { $0.url == url }) {
-            filmstrip.collectionView.reloadItems(at: [IndexPath(item: row, section: 0)])
-        }
         guard folder.current?.url == url else { return }
         let target = previewPixelTarget
         #if FLIPIC_PRO
@@ -6315,72 +6329,84 @@ extension ViewerViewController: NSCollectionViewDataSource, NSCollectionViewDele
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: Self.filmstripID, for: indexPath) as! FilmstripItem
-        let idx = indexPath.item
-        item.itemIndex = idx
-        guard idx < folder.count else { return item }
-        let url = folder.items[idx].url
-        item.setMarked(folder.items[idx].marked)
-        item.setTagColors(folder.items[idx].tagColors)
-        let isVideo = Video.isVideo(url)
-        item.setDuration(isVideo ? Video.cachedMeta(url)?.duration : nil)
-        if let cached = loader.cachedThumb(for: url) {
-            item.setThumbnail(cached)
-        } else {
-            item.setThumbnail(nil)
-            if !filmstrip.isFastScrolling {
-                requestFilmstripThumb(index: idx, url: url, isVideo: isVideo)
-            }
-        }
+        item.clearFolderThumbnail()
+        item.itemIndex = indexPath.item
         return item
     }
 
-    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
-        let idx = indexPath.item
-        guard folder.items.indices.contains(idx) else { return }
-        let url = folder.items[idx].url
-        if let op = thumbOps.removeValue(forKey: url) { op.cancel() }
+    func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem,
+                        forRepresentedObjectAt indexPath: IndexPath) {
+        if let cell = item as? FilmstripItem { bindFilmstripCell(cell, at: indexPath.item) }
     }
 
-    /// 高速甩滚减速或停住后，只为当前屏幕上可见且还没图的那几格发起解码
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem,
+                        forRepresentedObjectAt indexPath: IndexPath) {
+        (item as? FilmstripItem)?.clearFolderThumbnail()
+    }
+
+    /// 滚动停稳后只补可见且缺图的格子；每格持有自己的请求，复用或离屏时立即取消。
     private func loadVisibleFilmstripThumbs() {
-        for case let item as FilmstripItem in filmstrip.collectionView.visibleItems() {
-            let idx = item.itemIndex
-            guard folder.items.indices.contains(idx) else { continue }
-            let url = folder.items[idx].url
-            let isVideo = Video.isVideo(url)
-            if let cached = loader.cachedThumb(for: url) {
-                item.setThumbnail(cached)
-                if isVideo { item.setDuration(Video.cachedMeta(url)?.duration) }
-            } else {
-                requestFilmstripThumb(index: idx, url: url, isVideo: isVideo)
-            }
+        let collection = filmstrip.collectionView
+        for case let cell as FilmstripItem in collection.visibleItems() {
+            if let index = collection.indexPath(for: cell)?.item { bindFilmstripCell(cell, at: index) }
         }
     }
 
-    private func requestFilmstripThumb(index idx: Int, url: URL, isVideo: Bool) {
-        guard thumbOps[url] == nil else { return }
+    private func bindFilmstripCell(_ cell: FilmstripItem, at index: Int, canRetry: Bool = true) {
+        cell.itemIndex = index
+        guard folder.items.indices.contains(index) else { cell.clearFolderThumbnail(); return }
+        let photo = folder.items[index]
+        let url = photo.url
+        let stamp = photo.thumbnailStamp
+        let isVideo = Video.isVideo(url)
+        if cell.representedURL != url || cell.representedStamp != stamp {
+            cell.clearFolderThumbnail()
+            cell.representedURL = url
+            cell.representedStamp = stamp
+            cell.setDuration(isVideo ? Video.cachedMeta(url)?.duration : nil)
+        }
+        cell.setMarked(photo.marked)
+        cell.setTagColors(photo.tagColors)
+        guard !cell.hasThumbnail, cell.thumbnailRequest == nil else { return }
+        if let cached = loader.cachedThumb(for: url, stamp: stamp) {
+            cell.setThumbnail(cached)
+            return
+        }
+        guard !filmstrip.isFastScrolling else { return }
         let loader = self.loader
+        let generation = folderGeneration
         let op = BlockOperation()
-        op.addExecutionBlock { [weak self, weak op] in
+        cell.thumbnailRequest = op
+        let finish: (CGImage?, Double?) -> Void = { [weak self, weak cell, weak op] image, duration in
+            guard let self, let cell, let op, cell.thumbnailRequest === op else { return }
+            cell.thumbnailRequest = nil
+            guard !op.isCancelled, self.folderGeneration == generation,
+                  let current = self.filmstrip.collectionView.indexPath(for: cell)?.item else { return }
+            guard current == index, cell.representedURL == url, cell.representedStamp == stamp,
+                  self.folder.items.indices.contains(index), self.folder.items[index].url == url,
+                  self.folder.items[index].thumbnailStamp == stamp else {
+                self.bindFilmstripCell(cell, at: current)
+                return
+            }
+            if image == nil && canRetry {
+                self.bindFilmstripCell(cell, at: current, canRetry: false)
+                return
+            }
+            cell.setThumbnail(image)
+            if isVideo { cell.setDuration(duration) }
+        }
+        #if DEBUG
+        if let debugRequestThumb { debugRequestThumb(url) { finish($0, nil) }; return }
+        #endif
+        op.addExecutionBlock { [weak op] in
             guard op?.isCancelled == false else { return }
             let t = DiskIO.run(for: url, priority: .visible, isCancelled: { [weak op] in op?.isCancelled == true }) {
-                loader.thumb(for: url)
+                loader.thumb(for: url, stamp: stamp)
             }
             // 视频出缩略图时顺带读过文件头，时长已经在缓存里
             let d = isVideo ? Video.cachedMeta(url)?.duration : nil
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let alive = op.map { self.thumbOps[url] === $0 && !$0.isCancelled } ?? false
-                if let op, self.thumbOps[url] === op { self.thumbOps.removeValue(forKey: url) }
-                guard alive, let t else { return }
-                for case let visible as FilmstripItem in self.filmstrip.collectionView.visibleItems()
-                where visible.itemIndex == idx {
-                    visible.setThumbnail(t)
-                    if isVideo { visible.setDuration(d) }
-                }
-            }
+            DispatchQueue.main.async { finish(t, d) }
         }
-        thumbOps[url] = op
         thumbQueue.addOperation(op)
     }
 
