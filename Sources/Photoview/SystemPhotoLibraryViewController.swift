@@ -1093,12 +1093,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return exportCommands(menuItem).validate(menuItem, mode: mode)
         }
         switch action {
-        case #selector(changeAlbum(_:)): return available && !isPeeking
+        case #selector(changeAlbum(_:)): return browseToolsAvailable
         case #selector(showPhotoReview(_:)):
             return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
         case #selector(showLibraryPhotoSearch(_:)):
             menuItem.title = L10n.t("photoSearch.library", "搜索图库照片")
-            return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !isPeeking
+            return acceptsLibraryMenu(menuItem) && browseToolsAvailable
         case #selector(selectAll(_:)): return canSelectAll
         case #selector(rotateCW(_:)), #selector(rotateCCW(_:)):
             return editCommandsAvailable && (editor?.canAdjust ?? canEditBrowseGeometry)
@@ -1183,7 +1183,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return slideshow.active || canStartSlideshow
         case #selector(toggleFilmstrip(_:)):
             menuItem.state = stripVisible ? .on : .off
-            return canToggleFilmstrip
+            return browseToolsAvailable
         case #selector(toggleHistogram(_:)): menuItem.state = inspect.showHistogram ? .on : .off
         case #selector(toggleClipping(_:)): menuItem.state = inspect.showClipping ? .on : .off
         case #selector(toggleFocusPeaking(_:)): menuItem.state = inspect.showPeaking ? .on : .off
@@ -1794,7 +1794,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc(showPhotoSearch:) func showLibraryPhotoSearch(_ sender: Any?) {
-        guard libraryToolsAvailable, !isPeeking, acceptsLibraryMenu(sender) else { return }
+        guard browseToolsAvailable, acceptsLibraryMenu(sender) else { return }
         stopSlideshow()
         let wasMounted = searchController.isMounted
         searchController.mount(in: tools.corner, inlineSpace: placeTitleBar(), windowWidth: view.bounds.width)
@@ -2031,8 +2031,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func zoomFit(_ sender: Any?) { zoomTarget?.fit(animate: true) }
     @objc func zoomActual(_ sender: Any?) { zoomTarget?.actualSize() }
     @objc func toggleFilmstrip(_ sender: Any?) {
-        guard editor == nil else { return }
-        guard !isPeeking else { return }
+        guard browseToolsAvailable else { return }
         stripVisible.toggle()
         updateLayout()
     }
@@ -2380,8 +2379,8 @@ extension SystemPhotoLibraryViewController {
         comparison == nil && reviewView == nil && canEditSavedStill
     }
     /// Both the menu and the browse bar read these, so a control is never enabled while its action would refuse.
-    private var canToggleInfo: Bool { libraryToolsAvailable && canShowDetails && !isPeeking }
-    private var canToggleFilmstrip: Bool { libraryToolsAvailable && !isPeeking }
+    private var canToggleInfo: Bool { !isPeeking && canShowDetails }
+    private var browseToolsAvailable: Bool { libraryToolsAvailable && !isPeeking }
 
     func canUseSavedPhoto(_ item: LibraryImageItem) -> Bool {
         !item.isVideo && (item != displayedAsset || preview.member == nil)
@@ -2531,7 +2530,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private var canTrackBrowseControls: Bool {
-        libraryToolsAvailable && !suspendsOverlays && !isPeeking && !slideshow.active
+        browseToolsAvailable && !suspendsOverlays && !slideshow.active
     }
 
     private var canUsePagingControls: Bool {
@@ -2664,12 +2663,12 @@ extension SystemPhotoLibraryViewController {
         pagingControls.next.button.isEnabled = enabled
         browseBar.updateExportControl(exportCommands(nil))
         guard allowsPhotoActions else { return }
-        // Same capabilities as validateMenuItem, so a button is never enabled while its action would refuse.
+        // The visible photo bar excludes comparison and review. Its four edit actions share one PhotoKit lookup.
+        let editable = canEditBrowseGeometry
         for button in browseBar.browseButtons {
             switch button.action {
-            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop):
-                button.isEnabled = canEditBrowseGeometry
-            case #selector(beginEdit): button.isEnabled = canEditSavedStill
+            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
+                button.isEnabled = editable
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
             case #selector(exportAs(_:)): continue
             case #selector(toggleSlideshow(_:)):
@@ -2678,7 +2677,7 @@ extension SystemPhotoLibraryViewController {
                 button.toolTip = slideshowTooltip(title)
             case #selector(toggleFilmstrip(_:)):
                 button.state = stripVisible ? .on : .off
-                button.isEnabled = canToggleFilmstrip
+                button.isEnabled = browseToolsAvailable
             default: button.isEnabled = canZoom
             }
         }
@@ -2691,7 +2690,7 @@ extension SystemPhotoLibraryViewController {
         tools.sort.isEnabled = available
         tools.pickFilter.isEnabled = available
         tools.pickFilter.state = filterSelection.filter.isActive ? .on : .off
-        tools.search.isEnabled = available
+        tools.search.isEnabled = browseToolsAvailable
         let sortDescription = [L10n.t("menu.sort", "排序方式"), sortTitle(sort.key),
                                sort.reversed ? reverseTitle : nil].compactMap { $0 }.joined(separator: " · ")
         tools.sort.toolTip = sortDescription
