@@ -1,0 +1,309 @@
+#if !FLIPIC_PRO
+import AppKit
+
+extension AppDelegate {
+    @MainActor @objc func showProjectDesk(_ sender: Any?) {
+        ProjectDesk.shared.present()
+    }
+}
+
+@MainActor
+final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
+    static let shared = ProjectDesk()
+    private let table = NSTableView()
+    private let browser = DeskBrowser()
+    private let summary = NSTextField(labelWithString: "")
+    private let progress = NSProgressIndicator()
+    private var catalog: ProjectCatalog?
+    private var rows: [DeskProject] = []
+    private var current: DeskProject?
+    private var scan: Task<Void, Never>?
+    private var selections: [UUID: DeskSelection] = [:]
+    private var actions: [NSButton] = []
+
+    private init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        super.init(window: window)
+        window.title = L10n.t("wb.title", "工作台")
+        window.minSize = NSSize(width: 880, height: 510)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        let content = window.contentView!
+        let sidebar = NSVisualEffectView()
+        sidebar.material = .sidebar
+        let heading = NSTextField(labelWithString: L10n.t("wb.projects", "项目"))
+        heading.font = .boldSystemFont(ofSize: 15)
+        let add = button("plus", L10n.t("wb.addFolder", "添加文件夹…"), #selector(addFolders))
+        let editTitle = [L10n.t("wb.moveToGroup", "移至分组"), L10n.t("wb.color", "颜色"), L10n.t("wb.status", "状态")].joined(separator: " · ")
+        actions = [button("pencil", editTitle, #selector(editProject)),
+                   button("folder", L10n.t("wb.relocate", "定位文件夹…"), #selector(relocate)),
+                   button("minus", L10n.t("wb.remove", "从工作台移除"), #selector(removeProject))]
+        heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        heading.lineBreakMode = .byTruncatingTail
+        let tools = NSStackView(views: [heading, add] + actions)
+        tools.spacing = 4
+        let column = NSTableColumn(identifier: .init("project"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .sourceList
+        table.rowHeight = 62
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(editProject)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.documentView = table
+        progress.isIndeterminate = false
+        progress.maxValue = 1
+        progress.controlSize = .small
+        summary.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        summary.lineBreakMode = .byTruncatingTail
+        let retry = button("arrow.clockwise", L10n.t("photoLibrary.retry", "重试"), #selector(refresh))
+        for view in [sidebar, browser] as [NSView] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [tools, scroll, summary, retry, progress] as [NSView] { sidebar.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor), sidebar.widthAnchor.constraint(equalToConstant: 248),
+            sidebar.topAnchor.constraint(equalTo: content.topAnchor), sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            tools.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 12), tools.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
+            tools.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -8),
+            scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 10), scroll.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -12),
+            summary.leadingAnchor.constraint(equalTo: tools.leadingAnchor), summary.trailingAnchor.constraint(equalTo: retry.leadingAnchor, constant: -4),
+            retry.trailingAnchor.constraint(equalTo: tools.trailingAnchor), retry.centerYAnchor.constraint(equalTo: summary.centerYAnchor),
+            progress.leadingAnchor.constraint(equalTo: tools.leadingAnchor), progress.trailingAnchor.constraint(equalTo: tools.trailingAnchor),
+            progress.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -14), progress.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 10),
+            browser.topAnchor.constraint(equalTo: content.topAnchor), browser.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            browser.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor), browser.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func button(_ icon: String, _ title: String, _ action: Selector) -> NSButton {
+        let button = NSButton(image: NSImage(systemSymbolName: icon, accessibilityDescription: title)!, target: self, action: action)
+        button.bezelStyle = .inline
+        button.toolTip = title
+        button.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        return button
+    }
+
+    func present() {
+        let visible = window?.isVisible == true
+        showWindow(nil)
+        if !visible { refresh() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        scan?.cancel()
+        rememberSelection()
+        browser.display([], selection: .init(), message: "")
+    }
+
+    @objc private func refresh() {
+        do {
+            let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let file = root.appendingPathComponent(Bundle.main.bundleIdentifier ?? "epicz").appendingPathComponent("projects.json")
+            catalog = try ProjectCatalog(file: file)
+            reload(preferred: current?.id)
+        } catch {
+            catalog = nil
+            reload(preferred: nil)
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private func save(_ projects: [DeskProject], preferred: UUID?) {
+        do {
+            guard catalog != nil else { throw CocoaError(.fileReadUnknown) }
+            try catalog?.save(projects)
+            reload(preferred: preferred)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    #if DEBUG
+    func loadFixture(_ fixture: ProjectCatalog) async {
+        catalog = fixture
+        reload(preferred: nil)
+        await scan?.value
+    }
+    #endif
+
+    private func reload(preferred: UUID?) {
+        table.delegate = nil
+        rows = (catalog?.projects ?? []).sorted { a, b in
+            let order = a.group.localizedStandardCompare(b.group)
+            return order == .orderedSame ? a.folder.lastPathComponent.localizedStandardCompare(b.folder.lastPathComponent) == .orderedAscending : order == .orderedAscending
+        }
+        table.reloadData()
+        if !rows.isEmpty {
+            let index = rows.firstIndex { $0.id == preferred } ?? 0
+            table.selectRowIndexes([index], byExtendingSelection: false)
+            table.scrollRowToVisible(index)
+        }
+        table.delegate = self
+        selectProject()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let project = rows[row]
+        let colors: [DeskProject.Color: NSColor] = [.red: .systemRed, .orange: .systemOrange, .yellow: .systemYellow,
+            .green: .systemGreen, .blue: .systemBlue, .purple: .systemPurple, .gray: .systemGray]
+        let icon = NSImageView(image: NSImage(systemSymbolName: "folder.fill", accessibilityDescription: colorName(project.color))!)
+        icon.contentTintColor = colors[project.color] ?? .secondaryLabelColor
+        let title = NSTextField(labelWithString: project.folder.lastPathComponent)
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        let group = project.group.isEmpty ? L10n.t("wb.ungrouped", "未分组") : project.group
+        let detail = NSTextField(labelWithString: group + " · " + statusName(project.status))
+        detail.textColor = .secondaryLabelColor
+        detail.font = .systemFont(ofSize: 11)
+        for field in [title, detail] {
+            field.lineBreakMode = .byTruncatingMiddle
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let labels = NSStackView(views: [title, detail])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 3
+        let stack = NSStackView(views: [icon, labels])
+        stack.toolTip = project.folder.path
+        return stack
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { selectProject() }
+
+    private func rememberSelection() {
+        if let current, browser.selection.focus != nil { selections[current.id] = browser.selection }
+    }
+
+    private func selectProject() {
+        scan?.cancel()
+        rememberSelection()
+        current = rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
+        actions.forEach { $0.isEnabled = current != nil }
+        summary.stringValue = ""
+        progress.doubleValue = 0
+        guard let current else {
+            browser.display([], selection: .init(), message: rows.isEmpty ? L10n.t("wb.addMessage", "选择一个或多个文件夹，每个文件夹对应一个项目。") : L10n.t("wb.noSelection", "请选择项目"))
+            return
+        }
+        browser.display([], selection: .init(), message: L10n.t("wb.loading", "载入中…"))
+        scan = Task {
+            let worker = Task.detached(priority: .utility) { try DeskPhoto.scan(current.folder) }
+            let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .failure(let error):
+                summary.stringValue = L10n.t("wb.card.missing", "找不到文件夹")
+                browser.display([], selection: .init(), message: current.folder.path + "\n" + error.localizedDescription + "\n" + L10n.t("wb.relocate", "定位文件夹…"))
+            case .success(let photos):
+                let reviewed = photos.filter { $0.marked || $0.stars > 0 }.count
+                progress.doubleValue = Double(reviewed) / Double(max(1, photos.count))
+                summary.stringValue = "✓ / ★   \(reviewed) / \(photos.count)   ·   \(Int(100 * progress.doubleValue))%"
+                browser.display(photos, selection: selections[current.id] ?? .init(), message: L10n.t("wb.emptyFolder", "文件夹中没有照片"))
+            }
+        }
+    }
+
+    private func choose(multiple: Bool) -> [URL] {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = multiple
+        panel.prompt = multiple ? L10n.t("wb.addPrompt", "添加到工作台") : L10n.t("wb.relocatePrompt", "使用此文件夹")
+        if multiple { panel.message = L10n.t("wb.addMessage", "选择一个或多个文件夹，每个文件夹对应一个项目。") }
+        guard panel.runModal() == .OK else { return [] }
+        do { return try panel.urls.map(DeskProject.reference) }
+        catch { NSAlert(error: error).runModal(); return [] }
+    }
+
+    @objc private func addFolders() {
+        guard catalog != nil else { refresh(); return }
+        let folders = choose(multiple: true)
+        guard let first = folders.first else { return }
+        var projects = rows
+        for folder in folders where !projects.contains(where: { $0.folder == folder }) { projects.append(DeskProject(folder: folder)) }
+        save(projects, preferred: projects.first { $0.folder == first }?.id)
+    }
+
+    @objc private func removeProject() {
+        guard let current else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.f("wb.removeTitle", "从工作台移除“%@”？", current.folder.lastPathComponent)
+        alert.informativeText = L10n.t("wb.removeInfo", "只移除引用，不删除照片。")
+        alert.addButton(withTitle: L10n.t("wb.removeButton", "移除"))
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        if alert.runModal() == .alertFirstButtonReturn { save(rows.filter { $0.id != current.id }, preferred: nil) }
+    }
+
+    @objc private func relocate() {
+        guard var project = current, let folder = choose(multiple: false).first else { return }
+        guard !rows.contains(where: { $0.folder == folder && $0.id != project.id }) else {
+            NSAlert(error: CocoaError(.fileWriteFileExists)).runModal(); return
+        }
+        project.folder = folder
+        replace(project)
+    }
+
+    private func replace(_ project: DeskProject) {
+        save(rows.map { $0.id == project.id ? project : $0 }, preferred: project.id)
+    }
+
+    private func statusName(_ value: DeskProject.Status) -> String {
+        switch value {
+        case .todo: return L10n.t("wb.status.todo", "待选片")
+        case .culling: return L10n.t("wb.status.culling", "选片中")
+        case .delivered: return L10n.t("wb.status.delivered", "已交付")
+        }
+    }
+
+    private func colorName(_ value: DeskProject.Color) -> String {
+        switch value {
+        case .none: return L10n.t("wb.color.none", "无")
+        case .red: return L10n.t("wb.color.red", "红色")
+        case .orange: return L10n.t("wb.color.orange", "橙色")
+        case .yellow: return L10n.t("wb.color.yellow", "黄色")
+        case .green: return L10n.t("wb.color.green", "绿色")
+        case .blue: return L10n.t("wb.color.blue", "蓝色")
+        case .purple: return L10n.t("wb.color.purple", "紫色")
+        case .gray: return L10n.t("wb.color.gray", "灰色")
+        }
+    }
+
+    @objc private func editProject() {
+        guard var project = current else { return }
+        let alert = NSAlert()
+        alert.messageText = project.folder.lastPathComponent
+        alert.informativeText = project.folder.path
+        let group = NSComboBox()
+        group.addItems(withObjectValues: Set(rows.map(\.group)).subtracting([""]).sorted())
+        group.stringValue = project.group
+        group.placeholderString = L10n.t("wb.ungrouped", "未分组")
+        let status = NSPopUpButton()
+        status.addItems(withTitles: DeskProject.Status.allCases.map(statusName))
+        status.selectItem(withTitle: statusName(project.status))
+        let color = NSPopUpButton()
+        color.addItems(withTitles: DeskProject.Color.allCases.map(colorName))
+        color.selectItem(withTitle: colorName(project.color))
+        let grid = NSGridView(views: [[NSTextField(labelWithString: L10n.t("wb.moveToGroup", "移至分组")), group],
+                                     [NSTextField(labelWithString: L10n.t("wb.color", "颜色")), color],
+                                     [NSTextField(labelWithString: L10n.t("wb.status", "状态")), status]])
+        grid.column(at: 1).width = 190
+        grid.frame.size = grid.fittingSize
+        alert.accessoryView = grid
+        alert.addButton(withTitle: L10n.t("rot.bar.done", "完成"))
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        project.group = group.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        project.color = DeskProject.Color.allCases[color.indexOfSelectedItem]
+        project.status = DeskProject.Status.allCases[status.indexOfSelectedItem]
+        replace(project)
+    }
+}
+#endif

@@ -152,6 +152,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if DEBUG
     @MainActor
     private func dispatchSelfTests() -> Bool {
+        #if !FLIPIC_PRO
+        if CommandLine.arguments.contains("--project-desk-test") {
+            buildMenu()
+            Task { @MainActor in exit(await ProjectDeskTest.run()) }
+            return true
+        }
+        #endif
         if dispatchPhotoWorkflowSelfTest(buildMenu: buildMenu) { return true }
         if let root = RawPairSelfTest.requestedFixtures {
             buildMenu()
@@ -2277,6 +2284,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 m.addItem(.separator())
                 item(m, L10n.t("menu.workbench", "工作台"), #selector(AppDelegate.showWorkbench(_:))).target = self
             }
+            #else
+            m.addItem(.separator())
+            item(m, L10n.t("menu.workbench", "工作台"), #selector(showProjectDesk(_:))).target = self
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.front", "前置全部窗口"), #selector(NSApplication.arrangeInFront(_:)))
