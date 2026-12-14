@@ -293,6 +293,21 @@ enum FilmstripCenterSelfTest {
                   "collision renames the whole group: \(copies.map(\.lastPathComponent))")
             check(Set(snapshot.keys.map(\.lastPathComponent)) == Set(files.map(\.lastPathComponent)),
                   "snapshot includes all source files: \(snapshot.keys)")
+            let dop = dir.appendingPathComponent("shot.dng.dop"), pp3 = dir.appendingPathComponent("shot.pp3")
+            try Data([7]).write(to: dop)
+            try Data([8]).write(to: pp3)
+            let extra = CopySidecars.find([raw, jpg])
+            check(extra.files == [raw: [dop]] && extra.conflicts == [pp3], "only unambiguous linked files are eligible: \(extra.files) / \(extra.conflicts) / \(raw)")
+            let combined = snapshot.merging(extra.identities) { first, _ in first }
+            let linked = ViewerViewController.transfer([raw, jpg], to: target, move: false, expected: combined,
+                selectedCompanions: extra.files, favorite: restored)
+            check(linked.failed == 0 && (try? Data(contentsOf: target.appendingPathComponent("shot 3.dng.dop"))) == Data([7]),
+                  "copy preserves double extensions and collision numbering: \(linked.failed) \(try fm.contentsOfDirectory(atPath: target.path))")
+            try fm.removeItem(at: dop)
+            try fm.createSymbolicLink(at: dop, withDestinationURL: side)
+            check(CopySidecars.find([raw]).files.isEmpty, "linked file symlinks and ambiguous stems are blocked")
+            try fm.removeItem(at: dop)
+            try fm.removeItem(at: pp3)
             for file in files {
                 check((try? Data(contentsOf: file)) == Data(file.pathExtension.utf8), "source changed: \(file.lastPathComponent)")
             }
