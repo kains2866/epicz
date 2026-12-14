@@ -1393,6 +1393,7 @@ final class ViewerViewController: NSViewController {
         // 外接慢盘双击单张图时，在列目录之前就先把这张图投进高优先级单车道，目录列完时图已在缓存里或快解好了
         if !isDir.boolValue, slow {
             let target = url.standardizedFileURL
+            ExtDiskCache.shared.forgetRegistration(for: target)
             let px = previewPixelTarget
             prefetchQueue.addOperation { [loader] in
                 _ = DiskIO.run(for: target, priority: .interactive) { loader.preview(for: target, maxPixel: px) }

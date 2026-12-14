@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 ///
 /// 思路与 Photo Mechanic / Adobe Bridge / Lightroom 智能预览一致，但零数据库依赖：
 /// 1. 仅对慢存储（Volumes.isSlowStorage == true）生效，绝不重复缓存 Mac 内置 SSD 上的本地照片。
-/// 2. 缓存键 = SHA256(卷稳定标识 | 相对路径 | 文件大小 | 修改时间秒 | 档位)。
+/// 2. 缓存键包含格式版本、卷标识、相对路径、大小、完整修改时间、可用的持久文件 ID 和档位。
 ///    - 拔盘重插、甚至挂载点改名（/Volumes/Disk → /Volumes/Disk 1）依然命中；
 ///    - 原图一旦被后期软件修改（大小或 mtime 变化）自动失效，绝不串图；
 ///    - FolderModel 列目录时已通过 getattrlistbulk 拿到大小与 mtime，通过 register(items:) 注入后，查缓存键 0 次额外 stat() 外接盘。
@@ -28,9 +28,32 @@ final class ExtDiskCache {
         case thumb = "t"
     }
 
-    struct FileStamp: Equatable {
-        let size: Int64
-        let mtime: Int64
+    /// Capture before decoding so a late completion can only write its original version's key.
+    struct SourceVersion {
+        private let url: URL
+        private let fingerprint: String
+
+        init(url: URL, volume: VolumeInfo, stamp: FolderWatcher.Stamp) {
+            self.url = url
+            let root = volume.root.standardizedFileURL.path
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            let path = url.path
+            let relative = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+            let name = volume.caseSensitive ? relative : relative.lowercased()
+            let id = volume.persistentIDs ? stamp.fileID.map(String.init) : nil
+            let time = stamp.modified.timeIntervalSinceReferenceDate.bitPattern
+            fingerprint = "v2|\(volume.previewCacheKey)|\(name)|\(stamp.size)|\(time)|\(id ?? "-")"
+        }
+
+        fileprivate var stillMatchesFile: Bool {
+            guard let volume = Volumes.cachedInfo(for: url), let stamp = FolderWatcher.stamp(of: url) else { return false }
+            return fingerprint == SourceVersion(url: url, volume: volume, stamp: stamp).fingerprint
+        }
+
+        func key(for kind: Kind) -> String {
+            let digest = SHA256.hash(data: Data("\(fingerprint)|\(kind.rawValue)".utf8))
+            return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        }
     }
 
     struct Hit {
@@ -66,7 +89,7 @@ final class ExtDiskCache {
 
     private let lock = NSLock()
     /// 目录枚举阶段已拿到的 (size, mtime)，避免查缓存键时再去外接盘 stat()
-    private var stamps: [URL: FileStamp] = [:]
+    private var stamps: [URL: (volumeKey: String, stamp: FolderWatcher.Stamp)] = [:]
     /// 正在后台写盘的键（去重 & 限制积压）
     private var pendingWrites = Set<String>()
     /// 上次 touch mtime 的时间（同一键 1 小时内不重复 touch，减少 SSD 写放大）
@@ -87,17 +110,29 @@ final class ExtDiskCache {
 
     /// 目录列完后批量登记文件指纹（FolderModel / Workbench 已通过列目录拿到，零额外外接盘 syscall）
     func register(items: [ImageItem]) {
-        register(stamps: items.map { ($0.url, Int64($0.fileSize), $0.modified) })
+        register(stamps: items.map { ($0.url, FolderWatcher.Stamp(modified: $0.modified, size: $0.fileSize, fileID: $0.fileID)) })
     }
 
-    func register(stamps list: [(URL, Int64, Date?)]) {
-        guard !list.isEmpty else { return }
+    func register(stamps list: [(URL, FolderWatcher.Stamp?)]) {
+        guard let folder = list.first?.0.deletingLastPathComponent() else { return }
+        let volumeKey = Volumes.cachedInfo(for: folder)?.previewCacheKey
         lock.lock()
         if stamps.count > 20_000 { stamps.removeAll(keepingCapacity: true) }
-        for (url, size, modified) in list {
-            let mt = Int64((modified?.timeIntervalSince1970 ?? 0).rounded())
-            stamps[url.standardizedFileURL] = FileStamp(size: size, mtime: mt)
+        for (url, stamp) in list {
+            let std = url.standardizedFileURL
+            if let volumeKey, let stamp {
+                stamps[std] = (volumeKey, stamp)
+            } else {
+                stamps.removeValue(forKey: std)
+            }
         }
+        lock.unlock()
+    }
+
+    /// A direct open can prefetch before the new folder enumeration has registered its stamps.
+    func forgetRegistration(for url: URL) {
+        lock.lock()
+        stamps.removeValue(forKey: url.standardizedFileURL)
         lock.unlock()
     }
 
@@ -105,11 +140,14 @@ final class ExtDiskCache {
     func invalidate(url: URL) {
         let std = url.standardizedFileURL
         lock.lock()
-        let oldStamp = stamps.removeValue(forKey: std)
+        let registered = stamps.removeValue(forKey: std)
         lock.unlock()
-        guard let oldStamp, let vol = Volumes.cachedInfo(for: std) else { return }
-        let pKey = cacheKey(url: std, vol: vol, stamp: oldStamp, kind: .preview)
-        let tKey = cacheKey(url: std, vol: vol, stamp: oldStamp, kind: .thumb)
+        guard Volumes.isSlowStorage(std), let vol = Volumes.cachedInfo(for: std) else { return }
+        let oldStamp = registered?.volumeKey == vol.previewCacheKey ? registered?.stamp : nil
+        guard let stamp = oldStamp ?? FolderWatcher.stamp(of: std) else { return }
+        let version = SourceVersion(url: std, volume: vol, stamp: stamp)
+        let pKey = version.key(for: .preview)
+        let tKey = version.key(for: .thumb)
         writeQueue.async { [directory] in
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(pKey).fpc"))
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(tKey).fpc"))
@@ -120,8 +158,8 @@ final class ExtDiskCache {
 
     /// 只读 20 字节二进制头恢复原图尺寸，命中后 info(for:) 连外接盘文件头都不用打开
     func readInfo(for url: URL) -> ImageInfo? {
-        guard Self.enabled, Volumes.isSlowStorage(url),
-              let path = fileURL(for: url, kind: .preview) ?? fileURL(for: url, kind: .thumb),
+        guard let version = sourceVersion(for: url),
+              let path = fileURL(for: version, kind: .preview) ?? fileURL(for: version, kind: .thumb),
               let fh = try? FileHandle(forReadingFrom: path) else { return nil }
         defer { try? fh.close() }
         guard let hdr = try? fh.read(upToCount: Self.headerBytes),
@@ -131,8 +169,12 @@ final class ExtDiskCache {
 
     /// 从本机 SSD 读外接盘的预览图或缩略图；minLongEdge 要求满足清晰度（如果原图本身比 minLongEdge 小，等于原图尺寸也算命中）
     func load(for url: URL, kind: Kind, minLongEdge: CGFloat) -> Hit? {
-        guard Self.enabled, Volumes.isSlowStorage(url),
-              let key = keyFor(url: url, kind: kind) else { return nil }
+        guard let version = sourceVersion(for: url) else { return nil }
+        return load(for: version, kind: kind, minLongEdge: minLongEdge)
+    }
+
+    func load(for version: SourceVersion, kind: Kind, minLongEdge: CGFloat) -> Hit? {
+        let key = version.key(for: kind)
         let file = directory.appendingPathComponent("\(key).fpc")
         guard let data = try? Data(contentsOf: file), data.count > Self.headerBytes,
               let hdr = parseHeader(data) else { return nil }
@@ -153,11 +195,10 @@ final class ExtDiskCache {
 
     // MARK: - 写缓存（异步后台队列，绝不阻塞看图）
 
-    func store(_ image: CGImage, origSize: CGSize, for url: URL, kind: Kind) {
-        guard Self.enabled, Volumes.isSlowStorage(url), !Video.isVideo(url),
-              !ImageLoader.hasAlphaChannel(image),
-              !(ImageLoader.isHDR(image) && ImageLoader.hdrActive),
-              let key = keyFor(url: url, kind: kind) else { return }
+    func store(_ image: CGImage, origSize: CGSize, for version: SourceVersion, kind: Kind) {
+        guard Self.enabled, !ImageLoader.hasAlphaChannel(image),
+              !(ImageLoader.isHDR(image) && ImageLoader.hdrActive), version.stillMatchesFile else { return }
+        let key = version.key(for: kind)
 
         lock.lock()
         // 已经排着写、或者队列积压太多（连翻几十张）时跳过，等用户停下来自然会写入正在看的图
@@ -289,37 +330,22 @@ final class ExtDiskCache {
 
     // MARK: - 内部辅助
 
-    private func fileURL(for url: URL, kind: Kind) -> URL? {
-        guard let key = keyFor(url: url, kind: kind) else { return nil }
-        let u = directory.appendingPathComponent("\(key).fpc")
-        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    private func fileURL(for version: SourceVersion, kind: Kind) -> URL? {
+        let file = directory.appendingPathComponent("\(version.key(for: kind)).fpc")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
-    private func keyFor(url: URL, kind: Kind) -> String? {
+    func sourceVersion(for url: URL) -> SourceVersion? {
+        guard Self.enabled, !Video.isVideo(url), Volumes.isSlowStorage(url) else { return nil }
         let std = url.standardizedFileURL
-        guard let vol = Volumes.cachedInfo(for: std), let stamp = stampFor(std) else { return nil }
-        return cacheKey(url: std, vol: vol, stamp: stamp, kind: kind)
-    }
-
-    private func stampFor(_ std: URL) -> FileStamp? {
+        guard let volume = Volumes.cachedInfo(for: std) else { return nil }
         lock.lock()
-        if let hit = stamps[std] { lock.unlock(); return hit }
+        let registered = stamps[std]
         lock.unlock()
-        guard let v = try? std.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-              let sz = v.fileSize else { return nil }
-        let s = FileStamp(size: Int64(sz), mtime: Int64((v.contentModificationDate?.timeIntervalSince1970 ?? 0).rounded()))
-        lock.lock(); stamps[std] = s; lock.unlock()
-        return s
-    }
-
-    private func cacheKey(url std: URL, vol: VolumeInfo, stamp: FileStamp, kind: Kind) -> String {
-        let rootPath = vol.root.standardizedFileURL.path
-        var rel = std.path
-        if rel.hasPrefix(rootPath) { rel = String(rel.dropFirst(rootPath.count)) }
-        // exFAT / FAT / NTFS / HFS+ 等常见外接卷大小写不敏感，统一小写保证稳定命中
-        let raw = "\(vol.key)|\(rel.lowercased())|\(stamp.size)|\(stamp.mtime)|\(kind.rawValue)"
-        let digest = SHA256.hash(data: Data(raw.utf8))
-        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        // An on-demand read may overlap registration. Never publish it over the folder's snapshot.
+        let snapshot = registered?.volumeKey == volume.previewCacheKey ? registered?.stamp : nil
+        guard let stamp = snapshot ?? FolderWatcher.stamp(of: std) else { return nil }
+        return SourceVersion(url: std, volume: volume, stamp: stamp)
     }
 
     private func touchForLRU(key: String, file: URL) {

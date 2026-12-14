@@ -7,7 +7,6 @@ struct ImageItem {
     var modified: Date?
     var created: Date?
     var fileSize: Int = 0
-    var fileID: NSObject?
     /// EXIF 拍摄时间；nil 表示尚未读取，读过但没有则回落为修改时间
     var captureDate: Date?
     /// 挑片标记（访达标签「Flipic」）
@@ -18,6 +17,7 @@ struct ImageItem {
     var tagColors = TagColorSet()
     /// 放进这个文件夹的时间（访达的「添加日期」）；拷卡、下载、拖进来的时间，和拍摄、修改时间都不一样
     var added: Date?
+    var fileID: UInt64?
 }
 
 /// 「只看」筛选：已标记，或某个星级以上
@@ -441,9 +441,9 @@ final class FolderModel {
         sortKey == .captureDate && items.contains { $0.captureDate == nil }
     }
 
-    private static let resourceKeys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey, .fileResourceIdentifierKey, .tagNamesKey, .addedToDirectoryDateKey]
+    private static let resourceKeys: [URLResourceKey] = fastResourceKeys + [.tagNamesKey, .addedToDirectoryDateKey]
     /// exFAT / FAT / NTFS / 网络盘没有原生扩展属性与 addedDate，只取原生目录项里的修改时间/创建时间/大小，避免触发 AppleDouble (._*) 寻道
-    private static let fastResourceKeys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey, .fileResourceIdentifierKey]
+    private static let fastResourceKeys: [URLResourceKey] = FolderWatcher.Stamp.resourceKeys + [.creationDateKey]
 
     private static func enumerationKeys(for folderURL: URL) -> (keys: [URLResourceKey], skipTags: Bool) {
         if Volumes.skipsFinderTags(for: folderURL) { return (fastResourceKeys, true) }
@@ -524,9 +524,10 @@ final class FolderModel {
         let v = prefetched ?? (try? u.resourceValues(forKeys: keySet ?? Set(resourceKeys)))
         let tags = skipTags ? nil : v?.tagNames
         return ImageItem(url: u, pixelSize: nil, modified: v?.contentModificationDate,
-                         created: v?.creationDate, fileSize: v?.fileSize ?? 0, fileID: v?.fileResourceIdentifier as? NSObject,
+                         created: v?.creationDate, fileSize: v?.fileSize ?? 0,
                          marked: Marks.isMarked(tagNames: tags) || (card?.contains(CardMarks.normalized(u.lastPathComponent)) ?? false),
-                         tagColors: FinderTags.colors(fromTagNames: tags), added: v?.addedToDirectoryDate)
+                         tagColors: FinderTags.colors(fromTagNames: tags), added: v?.addedToDirectoryDate,
+                         fileID: FolderWatcher.Stamp.fileID(in: v, at: u))
     }
 
     /// 和磁盘对一遍：别处新放进来的照片按当前排序插进列表，当前这张不动。
@@ -704,8 +705,8 @@ final class FolderModel {
         update(old) { item in
             item = ImageItem(url: item.url.deletingLastPathComponent().appendingPathComponent(newName),
                              pixelSize: item.pixelSize, modified: item.modified, created: item.created,
-                             fileSize: item.fileSize, fileID: item.fileID, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
-                             tagColors: item.tagColors, added: item.added)
+                             fileSize: item.fileSize, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
+                             tagColors: item.tagColors, added: item.added, fileID: item.fileID)
         }
         if Self.mergeRawJPEG { refreshPairing() }
         else { updateKnownPairs(allItems) }

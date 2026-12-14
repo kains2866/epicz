@@ -14,6 +14,12 @@ struct VolumeInfo {
     var local: Bool
     /// statfs 的文件系统名：apfs、hfs、msdos、exfat、smbfs…
     var fsType: String
+    var caseSensitive = true
+    var persistentIDs = false
+    // A name and capacity cannot identify a card across launches. Reuse its previews
+    // within this mount's cached VolumeInfo when the filesystem supplies no UUID.
+    private(set) var mountCacheID = UUID()
+    var previewCacheKey: String { uuid.flatMap { $0.isEmpty ? nil : $0 } ?? mountCacheID.uuidString }
 
     /// 跨挂载点稳定的卷标识：有 UUID 用 UUID；FAT 卡常常没有，退回「卷名 + 容量」
     var key: String {
@@ -39,7 +45,8 @@ enum Volumes {
         while !FileManager.default.fileExists(atPath: probe.path), probe.path != "/" { probe.deleteLastPathComponent() }
         let keys: Set<URLResourceKey> = [.volumeIsReadOnlyKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
                                          .volumeIsInternalKey, .volumeIsLocalKey, .volumeUUIDStringKey,
-                                         .volumeNameKey, .volumeTotalCapacityKey]
+                                         .volumeNameKey, .volumeTotalCapacityKey, .volumeSupportsCaseSensitiveNamesKey,
+                                         .volumeSupportsPersistentIDsKey]
         let v = try? probe.resourceValues(forKeys: keys)
         // 只读还要看 statfs：挂载标志比资源键更直接
         let ro = (v?.volumeIsReadOnly ?? false) || (fs.f_flags & UInt32(MNT_RDONLY)) != 0
@@ -48,7 +55,8 @@ enum Volumes {
                           readOnly: ro, removable: v?.volumeIsRemovable ?? false,
                           ejectable: v?.volumeIsEjectable ?? false,
                           internalDisk: v?.volumeIsInternal ?? true, local: v?.volumeIsLocal ?? true,
-                          fsType: fsType)
+                          fsType: fsType, caseSensitive: v?.volumeSupportsCaseSensitiveNames ?? true,
+                          persistentIDs: v?.volumeSupportsPersistentIDs ?? false)
     }
 
     /// 这个卷上不该往文件里写挑片标记（访达标签）：
@@ -83,8 +91,18 @@ enum Volumes {
         if let hit = infoCache[key] { slowLock.unlock(); return hit }
         slowLock.unlock()
         guard let built = info(for: url) else { return nil }
-        slowLock.lock(); infoCache[key] = built; slowLock.unlock()
+        slowLock.lock()
+        defer { slowLock.unlock() }
+        if let hit = infoCache[key] { return hit }
+        infoCache[key] = built
         return built
+    }
+
+    static func forgetMount(at url: URL) {
+        let root = url.standardizedFileURL.path
+        slowLock.lock()
+        infoCache = infoCache.filter { $0.value.root.standardizedFileURL.path != root }
+        slowLock.unlock()
     }
 
     /// 慢存储：外接盘（USB 机械硬盘、读卡器）、可移除 / 可推出的盘、网络卷。
