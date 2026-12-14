@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var maintainingSearchIndex = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Theme.apply()
         #if DEBUG
         if dispatchSelfTests() { return }
         #endif
@@ -107,6 +108,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do { try RawRestoreJournal.recoverPending() }
         catch { NSLog("%@", error.localizedDescription) }
         ViewerViewController.reloadTrashRecord()
+
+        buildMenu()
+        #if FLIPIC_PRO
+        License.install()
+        Pairs.install()
+        BurstEyes.install()
+        FilmEffect.install()
+        NotificationCenter.default.addObserver(forName: License.didChange, object: nil, queue: .main) { _ in Pairs.install(); BurstEyes.install() }
+        #endif
+        // Finder URLs stay queued until crash recovery and the first window are ready.
+        CrashReporter.checkOnLaunch()
+        newViewerWindow()
+        ExtDiskCache.shared.scheduleStartupTrim()
+        NSApp.activate(ignoringOtherApps: true)
+        #if DEBUG
+        if dispatchViewerTests() { return }
+        #endif
+        launched = true
+        scheduleAutoUpdateCheck()
+        if !pendingURLs.isEmpty {
+            let pending = pendingURLs
+            pendingURLs = []
+            application(NSApp, open: pending)
+        } else if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),
+                  FileManager.default.fileExists(atPath: path) {
+            windowController.open(URL(fileURLWithPath: path))
+        } else {
+            windowController.openFolderPanel()
+        }
+        startSearchIndexMaintenance()
+        #if DEBUG
+        if CommandLine.arguments.contains("--selftest") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                self?.windowController?.runSelfTest()
+            }
+        }
+        #endif
     }
 
     /// Command-line self-tests, screenshot modes and diagnostic dumps. Debug builds only; the
@@ -116,7 +154,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func dispatchSelfTests() -> Bool {
         if dispatchPhotoWorkflowSelfTest(buildMenu: buildMenu) { return true }
         if let root = RawPairSelfTest.requestedFixtures {
-            Theme.apply()
             buildMenu()
             let window = newViewerWindow()
             guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
@@ -126,7 +163,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let test = CommandLine.arguments.firstIndex(of: "--languagetest") {
             guard QuietTest.on, Bundle.main.bundleIdentifier?.hasPrefix("io.github.kains2866.epicz.language-test.") == true,
                   test + 1 < CommandLine.arguments.count else { exit(2) }
-            Theme.apply()
             buildMenu()
             LanguageSelfTest.run(Array(CommandLine.arguments.dropFirst(test + 1)))
         }
@@ -134,7 +170,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            Bundle.main.bundleIdentifier != WatermarkSelfTest.bundleIdentifier {
             WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
         }
-        Theme.apply()
         if dispatchPhotoSearchSelfTest(buildMenu: buildMenu) { return true }
         #if DEBUG && !FLIPIC_PRO
         if CommandLine.arguments.contains("--beforeafterviewertest") {
@@ -440,22 +475,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             CleanupDebug.report(folder: CommandLine.arguments[i + 1])
             return true
         }
-        buildMenu()
-        #if FLIPIC_PRO
-        License.install()
-        Pairs.install()
-        BurstEyes.install()
-        FilmEffect.install()
-        NotificationCenter.default.addObserver(forName: License.didChange, object: nil, queue: .main) { _ in Pairs.install(); BurstEyes.install() }
-        #endif
-        // 上次崩溃了的话，在打开任何照片之前问一次、答完再往下走：
-        // 从访达双击的照片在这之前只是排在 pendingURLs 里（弹框期间到的也一样），照片一崩就闪退的情况下提示也一定能出现。
-        // 没有待处理报告时只列一次目录，不延迟；自测环境和 --xxx 启动参数下什么都不做
-        CrashReporter.checkOnLaunch()
-        newViewerWindow()
-        ExtDiskCache.shared.scheduleStartupTrim()
-        NSApp.activate(ignoringOtherApps: true)
+        return false
+    }
 
+    private func dispatchViewerTests() -> Bool {
         #if FLIPIC_PRO
         if let i = CommandLine.arguments.firstIndex(of: "--stripsel-shot"), i + 2 < CommandLine.arguments.count {
             let out = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -1513,32 +1536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 self?.windowController?.runBench(folder: folder)
             }
-        } else if CommandLine.arguments.contains("--shot") {
-            // shot 模式的文件夹加载在下方单独编排，不走红路径
-        } else if !pendingURLs.isEmpty {
-            scheduleAutoUpdateCheck()
-            let pending = pendingURLs
-            pendingURLs = []
-            launched = true
-            application(NSApp, open: pending)
-        } else {
-            scheduleAutoUpdateCheck()
-            let paths = CommandLine.arguments.dropFirst()
-                .filter { !$0.hasPrefix("-") }
-            if let first = paths.first, FileManager.default.fileExists(atPath: first) {
-                windowController.open(URL(fileURLWithPath: first))
-            } else {
-                windowController.openFolderPanel()
-            }
-        }
-        launched = true
-        startSearchIndexMaintenance()
-        if CommandLine.arguments.contains("--selftest") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                self?.windowController?.runSelfTest()
-            }
-        }
-        if let i = CommandLine.arguments.firstIndex(of: "--shot"), i + 1 < CommandLine.arguments.count {
+        } else if let i = CommandLine.arguments.firstIndex(of: "--shot"), i + 1 < CommandLine.arguments.count {
             // --shot 模式：跳过默认参数解析（避免弹出打开面板），按编排加载指定文件夹
             let outDir = CommandLine.arguments[i + 1]
             let folder = i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : nil
@@ -1550,9 +1548,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 self?.windowController?.runShotSequence(outDir: outDir)
             }
-            return true
+        } else {
+            return false
         }
-        return false
+        return true
     }
     #endif
 

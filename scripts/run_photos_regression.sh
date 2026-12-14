@@ -142,7 +142,10 @@ package_checks() {
     bash scripts/test_release_preflight.sh || return
     bash scripts/release_preflight.sh "$1/release" > "$1/preflight.log" 2>&1 ||
         { cat "$1/preflight.log" >&2; return 1; }
-    tail -n 1 "$1/preflight.log"
+    local app
+    app=$(tail -n 1 "$1/preflight.log") || return
+    swift scripts/test_release_launch.swift "$app" || return
+    printf '%s\n' "$app"
 }
 
 app="$run_root/epicz Tests.app"
