@@ -1338,6 +1338,11 @@ Return  현재 이미지 이름 변경
 "exp.stripSerial" = "카메라 및 렌즈 일련번호 제거";
 "wm.f.textNote2" = "여러 줄 입력 가능. {date}는 오늘 날짜, {name}은 확장자 없는 파일 이름, {index}는 일괄 번호(001…)입니다.";
 "menu.nameMatch" = "파일 이름 목록으로 찾기…";
+"nameSelect.hint" = "파일 이름이나 끝자리 숫자 전체를 쉼표 또는 줄바꿈으로 구분해 입력하세요. 현재 목록의 사진만 검색합니다.";
+"nameSelect.apply" = "%d장 선택";
+"nameSelect.ambiguous" = "여러 항목 일치";
+"nameSelect.duplicates" = "중복";
+"nameSelect.changed" = "목록이 변경되었습니다. 결과를 다시 확인하세요.";
 "pro.f.nameMatch" = "파일 이름 목록으로 찾기";
 "ui.nameListPill" = "목록 일치 · %1$d / %2$d";
 "exp.f.summaryNameList" = "표시된 사진 %d장 내보내기(목록 일치)";

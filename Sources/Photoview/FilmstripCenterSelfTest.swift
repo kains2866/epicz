@@ -44,6 +44,7 @@ enum FilmstripCenterSelfTest {
         check(folder.folder.index == 15 && settled == 1 && !folderStrip.isFastScrolling,
               "click takeover delivers the pending visible thumbnail reload exactly once (\(settled))")
         folderStrip.onScrollSettled = settle
+        exerciseFilenameSelection(folder, window: folderWindow, check: check)
         let smallFolder = dir.appendingPathComponent("small")
         do {
             try FileManager.default.createDirectory(at: smallFolder, withIntermediateDirectories: true)
@@ -232,6 +233,31 @@ enum FilmstripCenterSelfTest {
               "reopening a hidden Photos strip uses the updated dimensions")
         check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
               "changing size while hidden preserves the displayed photo and multiselection")
+    }
+
+    private static func exerciseFilenameSelection(_ viewer: ViewerViewController, window: NSWindow,
+                                                  check: (Bool, String) -> Void) {
+        let urls = viewer.folder.items.map(\.url)
+        guard urls.count > 3 else { check(false, "missing filename selection fixtures"); return }
+        viewer.selectByFilename(nil)
+        spin(0.3)
+        guard let sheet = window.attachedSheet else { check(false, "missing filename sheet"); return }
+        defer { if sheet.sheetParent != nil { window.endSheet(sheet, returnCode: .cancel) } }
+        let views = sheet.contentView?.subviews ?? []
+        guard let input = views.compactMap({ ($0 as? NSScrollView)?.documentView as? NSTextView }).first(where: { $0.isEditable }),
+              let apply = views.compactMap({ $0 as? NSStackView }).first?.arrangedSubviews.last as? NSButton else {
+            check(false, "missing filename selection controls"); return
+        }
+        let original = viewer.actionURLs
+        input.string = [urls[3], urls[1], urls[3]].map(\.lastPathComponent).joined(separator: "\n")
+        input.didChangeText()
+        let deadline = Date().addingTimeInterval(3)
+        while !apply.isEnabled && Date() < deadline { spin(0.03) }
+        check(apply.isEnabled && viewer.actionURLs == original, "preview preserves the existing selection")
+        apply.performClick(nil)
+        spin(0.4)
+        check(viewer.actionURLs == [urls[1], urls[3]] && viewer.folder.index == 1,
+              "confirmed names select visible photos once in filmstrip order and focus the first match")
     }
 
     private static func spin(_ seconds: TimeInterval) {

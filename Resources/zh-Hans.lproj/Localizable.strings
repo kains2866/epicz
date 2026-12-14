@@ -1355,6 +1355,11 @@ Esc  先关掉右上角的照片信息
 "exp.stripSerial" = "去掉相机和镜头序列号";
 "wm.f.textNote2" = "可以写多行。{date} 是当天日期，{name} 是文件名（不含扩展名），{index} 是批量序号（001…）。";
 "menu.nameMatch" = "按文件名清单挑图…";
+"nameSelect.hint" = "输入文件名或完整尾号，用换行或逗号分隔。仅匹配当前列表中的照片。";
+"nameSelect.apply" = "选中 %d 张";
+"nameSelect.ambiguous" = "多项匹配";
+"nameSelect.duplicates" = "重复";
+"nameSelect.changed" = "列表已变化，请重新核对。";
 "pro.f.nameMatch" = "按文件名清单挑图";
 "ui.nameListPill" = "清单匹配 · %1$d / %2$d";
 "exp.f.summaryNameList" = "导出当前显示的 %d 张照片（文件名清单匹配）";

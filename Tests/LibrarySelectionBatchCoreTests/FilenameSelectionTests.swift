@@ -43,5 +43,6 @@ final class FilenameSelectionTests: XCTestCase {
 
     func testStemMayContainDots() {
         XCTAssertEqual(match("Day.01", ["Day.01.jpg"]).indices, [0])
+        XCTAssertEqual(match("Day.jpg", ["Day.jpg.png", "Day.arw"]).indices, [1])
     }
 }

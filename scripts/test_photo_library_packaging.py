@@ -26,6 +26,7 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
 ))
 # Library search and the read-only quality review share the viewer's tables.
 REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.libraryIndex",
+               "nameSelect.apply", "nameSelect.hint", "nameSelect.duplicates", "nameSelect.ambiguous", "nameSelect.changed",
                "photoSearch.nextBatch", "photoSearch.batchRange") + tuple(
     "photoLibrary.review." + key for key in (
         "scope", "progress", "limit", "category", "results", "searchScope", "cancelled", "readOnly",

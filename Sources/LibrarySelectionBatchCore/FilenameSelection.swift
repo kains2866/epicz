@@ -13,17 +13,20 @@ package struct FilenameSelection: Sendable {
 
     package init(_ text: String, raw: Set<String>, jpeg: Set<String>,
                  enumerate: (_ add: (Int, String) -> Void) -> Void) {
-        let entries = text.components(separatedBy: CharacterSet.newlines.union(CharacterSet(charactersIn: ",;，；、")))
+        let entries = text.components(separatedBy: CharacterSet.newlines.union(CharacterSet(charactersIn: ",;，；、،؛")))
             .compactMap { token -> (String, [Key])? in
                 let path = token.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let part = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last else { return nil }
                 let name = part.lowercased()
                 let ext = (name as NSString).pathExtension
                 let stem = (name as NSString).deletingPathExtension
-                var keys: [Key] = [.full(name), .stem(name)]
+                var keys: [Key] = [.full(name)]
                 if jpeg.contains(ext) { keys.append(.raw(stem)) }
                 else if raw.contains(ext) { keys.append(.jpeg(stem)) }
-                else if name.allSatisfy(\.isNumber) { keys.append(.number(name)) }
+                else {
+                    keys.append(.stem(name))
+                    if name.allSatisfy(\.isNumber) { keys.append(.number(name)) }
+                }
                 return (String(part), keys)
             }
         guard !entries.isEmpty else { return }
