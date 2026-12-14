@@ -3445,13 +3445,17 @@ final class ViewerViewController: NSViewController {
 
     /// 多选时交给后期软件的那些文件
     private func editTargetURLs() -> [URL] {
-        var out: [URL] = []
-        for u in actionURLs.map(editTargetURL(for:)) where !out.contains(u) { out.append(u) }
-        return out
+        var seen = Set<URL>()
+        return actionURLs.map(editTargetURL(for:)).filter { seen.insert($0).inserted }
     }
 
-    private func editTargetURL(for url: URL) -> URL { Self.editTarget(for: url) }
+    private func editTargetURL(for url: URL) -> URL {
+        guard let partner = folder.ratingPartner(of: url), CleanupUnit.isRaw(partner),
+              RawFileSafety.FileIdentity(at: partner) != nil else { return url }
+        return partner
+    }
 
+    #if FLIPIC_PRO
     /// 工作台也用：同名 RAW 在就交 RAW
     static func editTarget(for url: URL) -> URL {
         if CleanupUnit.isRaw(url) { return url }
@@ -3464,6 +3468,8 @@ final class ViewerViewController: NSViewController {
         }
         return url
     }
+
+    #endif
 
     /// 测试用：不真的打开后期软件，只记下要送过去的文件
     var debugOpenedFiles: [URL]?

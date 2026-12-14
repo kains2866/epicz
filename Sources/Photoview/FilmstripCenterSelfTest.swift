@@ -45,6 +45,7 @@ enum FilmstripCenterSelfTest {
               "click takeover delivers the pending visible thumbnail reload exactly once (\(settled))")
         folderStrip.onScrollSettled = settle
         exerciseEyeZoom(check: check)
+        exerciseEditor(in: dir, check: check)
         exerciseDelivery(folder, in: dir, check: check)
         exerciseFilenameSelection(folder, window: folderWindow, check: check)
         let smallFolder = dir.appendingPathComponent("small")
@@ -235,6 +236,27 @@ enum FilmstripCenterSelfTest {
               "reopening a hidden Photos strip uses the updated dimensions")
         check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
               "changing size while hidden preserves the displayed photo and multiselection")
+    }
+
+    private static func exerciseEditor(in dir: URL, check: (Bool, String) -> Void) {
+        let fm = FileManager.default, root = dir.appendingPathComponent("editor")
+        let saved = UserDefaults.standard.string(forKey: "editorAppPath")
+        defer { UserDefaults.standard.set(saved, forKey: "editorAppPath") }
+        do {
+            try fm.createDirectory(at: root, withIntermediateDirectories: false)
+            let photo = root.appendingPathComponent("test.jpg")
+            for ext in ["jpg", "dng", "arw"] { try Data([1]).write(to: root.appendingPathComponent("test." + ext)) }
+            let viewer = ViewerViewController()
+            _ = viewer.view
+            viewer.open(url: photo)
+            ViewerViewController.storedEditorAppURL = root.appendingPathComponent("missing.app")
+            viewer.debugOpenedFiles = []
+            var prompted = false
+            viewer.debugPickApplication = { done in prompted = true; done(dir.appendingPathComponent("apps/Lightroom.app")) }
+            viewer.openInEditor(nil)
+            check(prompted && viewer.debugOpenCalls.first?.files.map(\.lastPathComponent) == ["test.jpg"],
+                  "a missing editor prompts again and ambiguous RAW candidates never replace a selected JPEG")
+        } catch { check(false, "editor fixture failed: \(error)") }
     }
 
     private static func exerciseDelivery(_ viewer: ViewerViewController, in dir: URL, check: (Bool, String) -> Void) {
