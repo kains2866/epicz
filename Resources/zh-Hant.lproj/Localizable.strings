@@ -1714,3 +1714,7 @@ Return  重新命名目前圖片
 "photoLibrary.delete.changed" = "選取範圍已更動，或有照片已無法取用。請檢查選取範圍後再試一次。";
 "photoLibrary.delete.unsupported" = "「照片」無法刪除其中至少一張照片。請檢查選取範圍後再試一次。";
 "photoLibrary.delete.failed" = "「照片」無法完成刪除。請再試一次，或在「照片」中檢查所選照片。";
+"live.share" = "分享完整原況照片…";
+"live.files" = "分享兩個檔案…";
+"live.disclosure" = "照片和影片可能包含位置、其他中繼資料和聲音。接收者可能會看到兩個獨立檔案。";
+"live.invalid" = "無法取得完整的原況照片。";

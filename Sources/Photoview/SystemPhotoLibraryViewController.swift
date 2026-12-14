@@ -1140,6 +1140,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(addBorder(_:)): return exportCommands(menuItem).isEnabled(.border)
         case #selector(toggleLUTPanel(_:)): return available && (canUseSavedStill || lutPanel?.window?.isVisible == true)
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
+        case #selector(shareLivePhoto(_:)): return canShareLive(menuItem)
         case #selector(copySelectedNames(_:)): return canStartBatch(menuItem, names: true) && copyItem != nil
         case #selector(beginEdit): return canEditSavedStill
         case #selector(deleteFromPhotosLibrary(_:)): return canDeleteFromPhotosLibrary(menuItem)
@@ -2975,6 +2976,30 @@ extension SystemPhotoLibraryViewController {
         cancelShare = nil
         cancel?()
         updateToolButtons()
+    }
+
+    private func canShareLive(_ sender: Any?) -> Bool {
+        selection.members.count == 1 && livePhotoAvailable && canStartBatch(sender) && view.window?.attachedSheet == nil
+    }
+
+    @objc func shareLivePhoto(_ sender: Any?) {
+        guard canShareLive(sender), let item = displayedAsset, let provider = source as? LibraryLivePhotoProviding else { return }
+        let album = albumID
+        stopLivePhoto()
+        shareBusy = true
+        shareGeneration += 1
+        let generation = shareGeneration
+        updateToolButtons()
+        let session = LiveShare(anchor: shareAnchor, current: { [weak self] in
+            guard let self, self.shareGeneration == generation, self.hasAccess(), self.albumID == album,
+                  self.selection.members.count == 1, self.displayedAsset == item, self.preview.member == nil,
+                  self.source.isCurrent(item) else { return false }
+            return (try? self.details.validateCurrent(item, albumID: album)) != nil
+        }, finish: { [weak self] in
+            if self?.shareGeneration == generation { self?.finishShare() }
+        })
+        cancelShare = session.cancel
+        session.start(item: item, provider: provider, source: source)
     }
 
     @objc func shareCurrent(_ sender: Any?) {

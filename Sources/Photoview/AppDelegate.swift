@@ -2090,6 +2090,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             proItems.append(presetItem)
             #endif
             item(m, L10n.t("menu.share", "分享…"), #selector(ViewerViewController.shareCurrent(_:)))
+            item(m, LiveShare.title, #selector(ViewerViewController.shareLivePhoto(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.rename", "重命名…"), #selector(ViewerViewController.renameCurrent(_:)))
             item(m, L10n.t("menu.saveRotation", "保存修改"), #selector(ViewerViewController.saveRotation(_:)))
