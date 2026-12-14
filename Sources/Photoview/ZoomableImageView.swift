@@ -1241,6 +1241,10 @@ final class ZoomableImageView: NSView {
         get { UserDefaults.standard.bool(forKey: "wheelNavigates") }
         set { UserDefaults.standard.set(newValue, forKey: "wheelNavigates") }
     }
+    static var mouseWheelZooms: Bool {
+        get { UserDefaults.standard.bool(forKey: "mouseWheelZooms") }
+        set { UserDefaults.standard.set(newValue, forKey: "mouseWheelZooms") }
+    }
     /// 滚轮缩放方向反转（用 Mos 之类工具改过滚轮方向的用户需要）
     static var wheelZoomInverted: Bool {
         get { UserDefaults.standard.bool(forKey: "wheelZoomInverted") }
@@ -1270,7 +1274,7 @@ final class ZoomableImageView: NSView {
         let cmd = event.modifierFlags.contains(.command)
         let gesture = event.hasPreciseScrollingDeltas && (!event.phase.isEmpty || !event.momentumPhase.isEmpty)
         if !gesture, abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
-            if cmd { zoomByWheel(event) } else { flipByWheel(event, gesture: false) }
+            if cmd != Self.mouseWheelZooms { zoomByWheel(event) } else { flipByWheel(event, gesture: false) }
             return
         }
         if gesture, !cmd, handleHorizontalSwipe(event) { return }

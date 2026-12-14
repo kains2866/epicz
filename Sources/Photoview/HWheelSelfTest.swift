@@ -28,7 +28,7 @@ extension ViewerViewController {
         for (u, c) in zip(urls, [NSColor.systemRed, .systemGreen, .systemBlue]) { writeJPEG(u, c) }
 
         let ud = UserDefaults.standard
-        let savedKeys = ["hWheelNavigates", "wheelNavigates", "wheelNavInverted", "wheelZoomInverted", "wrapAround"]
+        let savedKeys = ["hWheelNavigates", "wheelNavigates", "mouseWheelZooms", "wheelNavInverted", "wheelZoomInverted", "wrapAround"]
         let saved = savedKeys.map { ud.object(forKey: $0) }
         func finish() {
             for (k, v) in zip(savedKeys, saved) { if let v = v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } }
@@ -96,6 +96,7 @@ extension ViewerViewController {
         ud.set(false, forKey: "wheelNavInverted")
         ud.set(false, forKey: "wheelZoomInverted")
         ud.removeObject(forKey: "hWheelNavigates")
+        ud.removeObject(forKey: "mouseWheelZooms")
         open(url: urls[0])
         at(1.5) { check(name() == "a.jpg", "打开后显示 a.jpg（实际 \(name())）") ; check(ZoomableImageView.hWheelNavigates, "横向滚动默认切换照片") }
         at(0.3) { hwheel(-1) }
@@ -189,6 +190,24 @@ extension ViewerViewController {
         at(0.3) {
             check(self.imageView.displayedScale > before && name() == "b.jpg", "Command and precise wheel zoom without paging")
         }
+        for precise in [false, true] {
+            at(0.3) {
+                ud.set(true, forKey: "mouseWheelZooms")
+                self.imageView.fit()
+                before = self.imageView.displayedScale
+                vwheel(precise ? -240 : -4, precise: precise, testingAnchor: true)
+            }
+            at(0.4) {
+                check(self.imageView.displayedScale > before && name() == "b.jpg", "swapped wheel zooms without paging")
+                vwheel(-2, command: true, precise: precise)
+            }
+            at(0.4) {
+                check(name() == "c.jpg", "swapped Command-wheel pages while zoomed")
+                vwheel(2, command: true, precise: precise)
+            }
+            at(0.4) { check(name() == "b.jpg", "swapped Command-wheel returns to the previous photo") }
+        }
+        at(0.3) { ud.set(false, forKey: "mouseWheelZooms") }
         func bouncing() -> Bool {
             self.imageView.layer?.sublayers?.contains { $0.animation(forKey: "endBounce") != nil } == true
         }
