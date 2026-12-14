@@ -1709,3 +1709,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.delete.changed" = "選択が変わったか、利用できない写真があります。選択を確認してから、もう一度お試しください。";
 "photoLibrary.delete.unsupported" = "選択した写真の中に、「写真」アプリで削除できないものがあります。選択を確認してから、もう一度お試しください。";
 "photoLibrary.delete.failed" = "「写真」アプリで削除を完了できませんでした。もう一度試すか、「写真」アプリで選択した項目を確認してください。";
+"live.share" = "Live Photo 全体を共有…";
+"live.files" = "2つのファイルを共有…";
+"live.disclosure" = "写真とビデオには位置情報、その他のメタデータ、音声が含まれる場合があります。受信側では別々のファイルとして表示されることがあります。";
+"live.invalid" = "完全な Live Photo を取得できません。";

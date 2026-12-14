@@ -1709,3 +1709,7 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.delete.changed" = "A seleção mudou ou uma foto não está mais disponível. Confira a seleção e tente novamente.";
 "photoLibrary.delete.unsupported" = "O app Fotos não pode apagar pelo menos uma dessas fotos. Confira a seleção e tente novamente.";
 "photoLibrary.delete.failed" = "O app Fotos não conseguiu concluir a exclusão. Tente novamente ou confira a seleção no Fotos.";
+"live.share" = "Compartilhar Live Photo completa…";
+"live.files" = "Compartilhar dois arquivos…";
+"live.disclosure" = "A foto e o vídeo podem incluir localização, outros metadados e som. O destinatário pode ver dois arquivos separados.";
+"live.invalid" = "A Live Photo completa não está disponível.";

@@ -30,6 +30,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "FolderCleanupTests", dependencies: ["Flipic"]),
+        .testTarget(name: "LivePhotoTests", dependencies: ["Flipic"]),
         .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
         .testTarget(name: "EpiczExportPresetsCoreTests", dependencies: ["EpiczExportPresetsCore"]),
         .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),

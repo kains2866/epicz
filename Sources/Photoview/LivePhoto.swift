@@ -38,11 +38,13 @@ enum LivePhoto {
     }
 
     /// 读成系统的实况照片对象；会先给一个低清的再给完整的，只回调完整的，失败回调 nil
-    static func load(photo: URL, movie: URL, targetSize: CGSize, done: @escaping (PHLivePhoto?) -> Void) {
+    @discardableResult
+    static func load(photo: URL, movie: URL, targetSize: CGSize, done: @escaping (PHLivePhoto?) -> Void) -> PHLivePhotoRequestID {
         PHLivePhoto.request(withResourceFileURLs: [photo, movie], placeholderImage: nil,
                             targetSize: targetSize, contentMode: .aspectFit) { live, info in
-            if (info[PHLivePhotoInfoIsDegradedKey] as? Bool) == true { return }
-            DispatchQueue.main.async { done(info[PHLivePhotoInfoErrorKey] == nil ? live : nil) }
+            let failed = info[PHLivePhotoInfoErrorKey] != nil || info[PHLivePhotoInfoCancelledKey] as? Bool == true
+            if !failed && info[PHLivePhotoInfoIsDegradedKey] as? Bool == true { return }
+            DispatchQueue.main.async { done(failed ? nil : live) }
         }
     }
 }

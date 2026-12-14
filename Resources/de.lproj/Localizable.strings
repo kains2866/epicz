@@ -1709,3 +1709,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.delete.changed" = "Die Auswahl hat sich geändert oder ein Foto ist nicht mehr verfügbar. Prüfe die Auswahl und versuche es erneut.";
 "photoLibrary.delete.unsupported" = "Mindestens eines dieser Fotos kann in Fotos nicht gelöscht werden. Prüfe die Auswahl und versuche es erneut.";
 "photoLibrary.delete.failed" = "Fotos konnte den Löschvorgang nicht abschließen. Versuche es erneut oder prüfe die Auswahl in Fotos.";
+"live.share" = "Vollständiges Live Photo teilen…";
+"live.files" = "Zwei Dateien teilen…";
+"live.disclosure" = "Foto und Video können Standort, weitere Metadaten und Ton enthalten. Empfänger sehen eventuell zwei separate Dateien.";
+"live.invalid" = "Das vollständige Live Photo ist nicht verfügbar.";

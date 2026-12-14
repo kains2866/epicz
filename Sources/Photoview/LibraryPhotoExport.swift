@@ -234,6 +234,7 @@ extension SystemPhotoLibraryViewController {
         add(commands.title(for: .export), #selector(exportAs(_:)), scope: scope)
         add(commands.title(for: .presets), #selector(showExportPresets(_:)), scope: scope)
         add(L10n.t("menu.share", "分享…"), #selector(shareCurrent(_:)), scope: scope)
+        if asset.isLivePhoto { add(LiveShare.title, #selector(shareLivePhoto(_:)), scope: scope) }
         if let scope, scope.members.count > 1 {
             add(L10n.f("photoLibrary.batch.copyNames", "复制选中的 %d 个文件名", scope.members.count),
                 #selector(copySelectedNames(_:)), scope: scope)

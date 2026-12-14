@@ -71,6 +71,7 @@ final class ViewerViewController: NSViewController {
     /// 实况照片：文件名下面的「实况」标签，鼠标移上去在照片上播放同名的 .MOV
     private let liveBadge = LiveBadge()
     private var liveMovie: URL?
+    private var liveShare: LiveShare?
     private var liveView: PHLivePhotoView?
     private var pendingPairZoom: ZoomableImageView.ViewState?
     #if FLIPIC_PRO
@@ -894,6 +895,7 @@ final class ViewerViewController: NSViewController {
 
     /// 换了照片：停掉正在放的，查这张有没有带实况标记的同名 .MOV，有就显示「实况」标签
     private func updateLivePhoto(for url: URL) {
+        liveShare?.cancel()
         stopLivePhoto()
         liveMovie = nil
         liveBadge.isHidden = true
@@ -3395,6 +3397,7 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc private func windowWillClose(_ note: Notification) {
+        liveShare?.cancel()
         guard (note.object as? NSWindow) === view.window else { return }
         #if !FLIPIC_PRO
         eyeZoom.reset()
@@ -3671,6 +3674,7 @@ final class ViewerViewController: NSViewController {
         add(L10n.t("menu.exportFolder", "导出到文件夹…"), #selector(exportToFolder(_:)))
         add(L10n.t("menu.copyImage", "复制图片"), #selector(copyImage(_:)))
         add(L10n.t("menu.share", "分享…"), #selector(shareCurrent(_:)))
+        if liveMovie != nil { add(LiveShare.title, #selector(shareLivePhoto(_:))) }
         if TextRecognition.isAvailable { add(L10n.t("menu.copyText", "复制图中全部文字"), #selector(copyAllText(_:))) }
         menu.addItem(.separator())
         add(L10n.t("mm.menuFixFallback", "修正错误后缀"), #selector(fixCurrentExtension(_:)))
@@ -5163,6 +5167,21 @@ final class ViewerViewController: NSViewController {
     }
     #endif
 
+    private var liveSharePhoto: URL? {
+        guard cleanup == nil, liveShare == nil, let url = folder.current?.url, actionURLs == [url],
+              let movie = liveMovie, LivePhoto.movie(for: url) == movie else { return nil }
+        return url
+    }
+
+    @objc func shareLivePhoto(_ sender: Any?) {
+        guard let url = liveSharePhoto, let movie = liveMovie, view.window?.attachedSheet == nil else { return }
+        let session = LiveShare(anchor: view, current: { [weak self] in
+            self?.folder.current?.url == url && self?.actionURLs == [url] && self?.liveMovie == movie && self?.cleanup == nil
+        }, finish: { [weak self] in self?.liveShare = nil })
+        liveShare = session
+        session.start(photo: url, movie: movie)
+    }
+
     /// 系统的分享菜单：隔空投送、信息、邮件，以及装了分享扩展的微信等
     @objc func shareCurrent(_ sender: Any?) {
         let urls = actionURLs
@@ -6348,6 +6367,8 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.title = folder.totalCount > 0 ? L10n.t("menu.closePhotos", "关闭照片") : L10n.t("menu.close", "关闭窗口")
         } else if menuItem.action == #selector(togglePinned(_:)) {
             menuItem.state = isPinned ? .on : .off
+        } else if menuItem.action == #selector(shareLivePhoto(_:)) {
+            return liveSharePhoto != nil && view.window?.attachedSheet == nil
         } else if menuItem.action == #selector(shareCurrent(_:)) {
             return folder.current != nil && cleanup == nil
         } else if menuItem.action == #selector(toggleToolbar(_:)) {
