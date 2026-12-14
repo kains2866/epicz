@@ -6232,7 +6232,7 @@ extension ViewerViewController: NSMenuItemValidation {
             return canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
         }
         #endif
-        if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
+        if menuItem.action == #selector(copyToFavorite(_:)) || menuItem.action == #selector(copyByRating(_:)) { return canCopyToFavorite && folder.folderURL != nil }
         if menuItem.action == #selector(selectByFilename(_:)) {
             return canSelectByFilename && view.window?.attachedSheet == nil
         }

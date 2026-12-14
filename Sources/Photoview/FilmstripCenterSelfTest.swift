@@ -267,6 +267,15 @@ enum FilmstripCenterSelfTest {
             try fm.createDirectory(at: target, withIntermediateDirectories: false)
             for file in files { try Data(file.pathExtension.utf8).write(to: file) }
             let favorite = try DeliveryFolder(target)
+            let grouped = RatingDelivery.groups([raw: 5, jpg: 3, dir.appendingPathComponent("none.jpg"): 0])
+            check(grouped.count == 1 && Set(grouped[5] ?? []) == [raw, jpg], "keep pairs together at the higher rating and omit unrated photos")
+            let split = try RatingDelivery.Batch(root: DeliveryFolder(dir), stars: 5, urls: [raw, jpg])
+            check(!fm.fileExists(atPath: split.target.path), "rating preview creates no directories")
+            check(try split.copy() == 0 && fm.fileExists(atPath: split.target.appendingPathComponent("shot.xmp").path), "rating copy includes XMP")
+            do {
+                _ = try split.copy()
+                check(false, "new destination must invalidate the original preview")
+            } catch { check(true, "new destination invalidates rating confirmation") }
             let restored = try JSONDecoder().decode(DeliveryFolder.self, from: JSONEncoder().encode(favorite))
             check(restored.matches(target), "saved destination survives a restart")
             let existing = target.appendingPathComponent("shot.jpg")
