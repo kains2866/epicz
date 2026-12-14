@@ -5,10 +5,38 @@ struct DeskProject: Codable, Equatable {
     enum Status: String, Codable, CaseIterable { case todo, culling, delivered }
     enum Color: String, Codable, CaseIterable { case none, red, orange, yellow, green, blue, purple, gray }
     var id = UUID()
-    var folder: URL
+    private(set) var folder: URL
+    private var identity: RawFileSafety.FileIdentity
     var group = ""
     var color = Color.none
     var status = Status.todo
+
+    init(folder: URL, group: String = "", color: Color = .none, status: Status = .todo) throws {
+        guard let stamp = RawFileSafety.FileIdentity(at: folder, directory: true) else { throw CocoaError(.fileReadNoSuchFile) }
+        self.folder = folder
+        identity = stamp
+        self.group = group
+        self.color = color
+        self.status = status
+    }
+
+    mutating func relocate(to directory: URL) throws {
+        guard let stamp = RawFileSafety.FileIdentity(at: directory, directory: true) else { throw CocoaError(.fileReadNoSuchFile) }
+        folder = directory
+        identity = stamp
+    }
+
+    func scan() throws -> [DeskPhoto] {
+        func verify() throws {
+            guard let current = RawFileSafety.FileIdentity(at: folder, directory: true), identity.isSameFile(as: current) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+        }
+        try verify()
+        let photos = try DeskPhoto.scan(folder)
+        try verify()
+        return photos
+    }
 
     static func reference(_ url: URL) throws -> URL {
         guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }

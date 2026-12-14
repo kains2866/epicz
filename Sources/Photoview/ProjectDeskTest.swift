@@ -6,7 +6,7 @@ enum ProjectDeskTest {
     static func run() async -> Int32 {
         let fm = FileManager.default
         guard let path = ProcessInfo.processInfo.environment["TMPDIR"], path.hasPrefix("/") else { return 2 }
-        let root = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
             defer { try? fm.removeItem(at: root) }
@@ -14,7 +14,7 @@ enum ProjectDeskTest {
             try fm.createDirectory(at: folder, withIntermediateDirectories: false)
             let file = root.appendingPathComponent("projects.json")
             var catalog = try ProjectCatalog(file: file)
-            let project = DeskProject(folder: try DeskProject.reference(folder), group: "旅拍", color: .orange, status: .culling)
+            let project = try DeskProject(folder: DeskProject.reference(folder), group: "旅拍", color: .orange, status: .culling)
             try catalog.save([project])
             var stale = try ProjectCatalog(file: file)
             guard stale.projects == [project], try DeskPhoto.scan(project.folder).isEmpty else { throw Failure("round trip or empty folder") }
@@ -40,6 +40,11 @@ enum ProjectDeskTest {
             let moved = root.appendingPathComponent("moved", isDirectory: true)
             try fm.moveItem(at: folder, to: moved)
             do { _ = try DeskPhoto.scan(project.folder); throw Failure("missing folder accepted") } catch is CocoaError {}
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            do { _ = try project.scan(); throw Failure("replacement folder accepted") } catch is CocoaError {}
+            var relocated = project
+            try relocated.relocate(to: moved)
+            guard try relocated.scan().count == 12 else { throw Failure("relocation") }
             guard try ProjectCatalog(file: file).projects == [project] else { throw Failure("offline reference lost") }
             try catalog.save([])
             do { try stale.save([project]); throw Failure("stale write") } catch is CocoaError {}

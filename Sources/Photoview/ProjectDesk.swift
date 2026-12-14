@@ -195,7 +195,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         }
         browser.display([], selection: .init(), message: L10n.t("wb.loading", "载入中…"))
         scan = Task {
-            let worker = Task.detached(priority: .utility) { try DeskPhoto.scan(current.folder) }
+            let worker = Task.detached(priority: .utility) { try current.scan() }
             let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
             guard !Task.isCancelled else { return }
             switch result {
@@ -228,7 +228,9 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         let folders = choose(multiple: true)
         guard let first = folders.first else { return }
         var projects = rows
-        for folder in folders where !projects.contains(where: { $0.folder == folder }) { projects.append(DeskProject(folder: folder)) }
+        do {
+            for folder in folders where !projects.contains(where: { $0.folder == folder }) { projects.append(try DeskProject(folder: folder)) }
+        } catch { NSApp.presentError(error); return }
         save(projects, preferred: projects.first { $0.folder == first }?.id)
     }
 
@@ -247,7 +249,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         guard !rows.contains(where: { $0.folder == folder && $0.id != project.id }) else {
             NSAlert(error: CocoaError(.fileWriteFileExists)).runModal(); return
         }
-        project.folder = folder
+        do { try project.relocate(to: folder) } catch { NSApp.presentError(error); return }
         replace(project)
     }
 
