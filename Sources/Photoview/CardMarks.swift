@@ -33,7 +33,7 @@ enum CardMarks {
     }
 
     /// 测试用：马上读一次记录（读的时候会清掉太久没见的卷）
-    static func forceLoadForTest() { lock.lock(); _ = load(); lock.unlock() }
+    static func forceLoadForTest() { lock.lock(); _ = try? load(); lock.unlock() }
 
     /// 测试用：丢掉内存里的副本，下次从文件重新读（模拟重启软件）
     static func reloadFromDisk() { lock.lock(); loaded = nil; lock.unlock() }
@@ -62,58 +62,63 @@ enum CardMarks {
 
     // MARK: - 读写记录
 
-    private static func load() -> Store {
-        if let s = loaded { return s }
-        var s = Store()
-        if let d = try? Data(contentsOf: storeURL), let decoded = try? JSONDecoder().decode(Store.self, from: d) { s = decoded }
-        // 很久没见过的卷：记录清掉
+    private static func load(refresh: Bool = false) throws -> Store {
+        if !refresh, let loaded { return loaded }
+        let store: Store
+        do {
+            store = try JSONDecoder().decode(Store.self, from: Data(contentsOf: storeURL))
+        } catch CocoaError.fileReadNoSuchFile {
+            store = Store()
+        }
+        guard store.version == 1 else { throw CocoaError(.fileReadUnknown) }
+        loaded = store
         let cutoff = Date().timeIntervalSince1970 - pruneDays * 86_400
-        let before = s.volumes.count
-        s.volumes = s.volumes.filter { $0.value.lastSeen >= cutoff }
-        loaded = s
-        if s.volumes.count != before { save(s) }
-        return s
+        var candidate = store
+        candidate.volumes = store.volumes.filter { $0.value.lastSeen >= cutoff }
+        if candidate.volumes.count != store.volumes.count { try? save(candidate) }
+        return loaded ?? store
     }
 
-    private static func save(_ s: Store) {
+    /// Called under lock. Publish to readers only after the atomic write succeeds.
+    private static func save(_ candidate: Store) throws {
         let url = storeURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let d = try? enc.encode(s) { try? d.write(to: url, options: .atomic) }
+        try enc.encode(candidate).write(to: url, options: .atomic)
+        loaded = candidate
     }
 
-    /// 取这个卷的记录改一改再存回去
-    private static func mutate(_ info: VolumeInfo, _ change: (inout Entry) -> Void) {
+    /// Returning false from change means this entry already has the requested marks.
+    private static func mutate(_ info: VolumeInfo, _ change: (inout Entry) -> Bool) throws {
         lock.lock(); defer { lock.unlock() }
-        var s = load()
-        var e = s.volumes[info.key] ?? Entry(name: info.name, lastSeen: 0, marks: [])
-        e.name = info.name
-        e.lastSeen = Date().timeIntervalSince1970
-        change(&e)
-        s.volumes[info.key] = e
-        loaded = s
-        save(s)
+        var candidate = try load(refresh: true)
+        var entry = candidate.volumes[info.key] ?? Entry(name: info.name, lastSeen: 0, marks: [])
+        guard change(&entry) else { return }
+        entry.name = info.name
+        entry.lastSeen = Date().timeIntervalSince1970
+        candidate.volumes[info.key] = entry
+        try save(candidate)
     }
 
     /// 这个文件夹里被标记的文件名（规范化）；文件夹不在「卡」上返回 nil（走访达标签那条路）
     static func markedNames(inFolder dir: URL) -> Set<String>? {
         guard let info = appSideVolume(for: dir), let rel = relativePath(dir, in: info) else { return nil }
         lock.lock(); defer { lock.unlock() }
-        var s = load()
-        guard var e = s.volumes[info.key] else { return [] }
+        guard var entry = try? load().volumes[info.key] else { return [] }
         // 看过一次就算「见过」，刷新时间（不用每次都写盘：一天内不重复写）
         let now = Date().timeIntervalSince1970
-        if now - e.lastSeen > 86_400 {
-            e.lastSeen = now
-            e.name = info.name
-            s.volumes[info.key] = e
-            loaded = s
-            save(s)
+        if now - entry.lastSeen > 86_400, var candidate = try? load(refresh: true) {
+            guard let current = candidate.volumes[info.key] else { return [] }
+            entry = current
+            entry.lastSeen = now
+            entry.name = info.name
+            candidate.volumes[info.key] = entry
+            try? save(candidate)
         }
         let prefix = rel.isEmpty ? "" : rel + "/"
         var names = Set<String>()
-        for m in e.marks where m.hasPrefix(prefix) {
+        for m in entry.marks where m.hasPrefix(prefix) {
             let rest = m.dropFirst(prefix.count)
             if !rest.contains("/") { names.insert(String(rest)) }
         }
@@ -124,25 +129,41 @@ enum CardMarks {
     static func isStoreMarked(_ url: URL) -> Bool {
         guard let info = appSideVolume(for: url), let rel = relativePath(url, in: info) else { return false }
         lock.lock(); defer { lock.unlock() }
-        return load().volumes[info.key]?.marks.contains(rel) ?? false
+        return (try? load().volumes[info.key]?.marks.contains(rel)) ?? false
     }
 
     /// 标上或取消；不在「卡」上的文件什么也不做并返回 false
     @discardableResult
     static func set(_ on: Bool, for url: URL) -> Bool {
         guard let info = appSideVolume(for: url), let rel = relativePath(url, in: info) else { return false }
-        if !on, !isStoreMarked(url) { return true }
-        mutate(info) { e in
-            e.marks.removeAll { $0 == rel }
-            if on { e.marks.append(rel); e.marks.sort() }
-        }
-        return true
+        do {
+            try mutate(info) { entry in
+                guard on || entry.marks.contains(rel) else { return false }
+                entry.marks.removeAll { $0 == rel }
+                if on {
+                    entry.marks.append(rel)
+                    entry.marks.sort()
+                }
+                return true
+            }
+            return true
+        } catch { return false }
     }
 
-    /// 文件改了名：记录跟着改
-    static func rename(from old: URL, to new: URL) {
-        guard isStoreMarked(old) else { return }
-        set(false, for: old)
-        set(true, for: new)
+    /// Callers have already renamed the file, so identify the volume from its new URL.
+    @discardableResult
+    static func rename(from old: URL, to new: URL) -> Bool {
+        guard let info = appSideVolume(for: new) else { return true }
+        guard let source = relativePath(old, in: info), let destination = relativePath(new, in: info) else { return false }
+        do {
+            try mutate(info) { entry in
+                guard source != destination, entry.marks.contains(source) else { return false }
+                entry.marks.removeAll { $0 == source || $0 == destination }
+                entry.marks.append(destination)
+                entry.marks.sort()
+                return true
+            }
+            return true
+        } catch { return false }
     }
 }

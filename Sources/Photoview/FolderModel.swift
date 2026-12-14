@@ -494,7 +494,7 @@ final class FolderModel {
         urls = Video.dropLiveCompanions(urls)
 
         // 存储卡上的标记记在这台电脑里（CardMarks），列目录时一并并进来；原生支持标签的卷照常读访达标签
-        let card = CardMarks.markedNames(inFolder: folderURL)
+        let card = Marks.cardMarkedNames(inFolder: folderURL)
         photoSearchMatches = nil
         photoSearchItems = nil
         baseItems = urls.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
@@ -557,7 +557,7 @@ final class FolderModel {
         if removing, !missing.isEmpty { remove(urls: missing) }
         if !added.isEmpty {
             let cur = current?.url
-            let card = CardMarks.markedNames(inFolder: folderURL)
+            let card = Marks.cardMarkedNames(inFolder: folderURL)
             let all = allItems + added.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
             rebuildPairs(all, keeping: cur)
             resort(keeping: cur ?? current?.url)

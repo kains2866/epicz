@@ -4029,6 +4029,8 @@ final class ViewerViewController: NSViewController {
         let selection = picked.isEmpty ? [item.url] : picked
         var targets: [URL] = []
         for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
+        let targetURLs = Set(targets)
+        let previouslyMarked = Set(folder.allItems.lazy.filter { $0.marked && targetURLs.contains($0.url) }.map(\.url))
         for t in targets { folder.setMarked(on, url: t) }
         refreshMarks()
         let count = folder.markedCount
@@ -4048,7 +4050,7 @@ final class ViewerViewController: NSViewController {
             let readOnly = results.contains { $0.1 == .readOnly }
             DispatchQueue.main.async {
                 guard let self else { return }
-                for t in failed { self.folder.setMarked(!on, url: t) }
+                for t in failed { self.folder.setMarked(previouslyMarked.contains(t), url: t) }
                 self.refreshMarks()
                 self.flash(readOnly ? L10n.t("msg.markReadOnly", "这张卡是只读的，原来打的标记没法取消")
                            : L10n.f("msg.markFailed", "标记没能写入：%@", failed.map(\.lastPathComponent).joined(separator: "、")), seconds: 4)

@@ -22,6 +22,29 @@ enum Marks {
         isMarked(tagNames: (try? url.resourceValues(forKeys: [.tagNamesKey]))?.tagNames) || CardMarks.isStoreMarked(url)
     }
 
+    /// FAT stores legacy Finder tags in AppleDouble files. Foundation hides those entries,
+    /// so scan their names with readdir and read attributes only for actual companions.
+    static func cardMarkedNames(inFolder folder: URL) -> Set<String>? {
+        guard var names = CardMarks.markedNames(inFolder: folder) else { return nil }
+        guard let volume = Volumes.cachedInfo(for: folder), ["exfat", "msdos"].contains(volume.fsType),
+              let directory = opendir(folder.path) else { return names }
+        defer { closedir(directory) }
+        while let entry = readdir(directory) {
+            let length = Int(entry.pointee.d_namlen)
+            let photo = withUnsafeBytes(of: &entry.pointee.d_name) { bytes -> String? in
+                guard bytes.starts(with: "._".utf8) else { return nil }
+                return String(bytes: bytes.prefix(length).dropFirst(2), encoding: .utf8)
+            }
+            guard let photo, FolderModel.isListable(photo) else { continue }
+            let normalized = CardMarks.normalized(photo)
+            guard !names.contains(normalized) else { continue }
+            let url = folder.appendingPathComponent(photo)
+            let tags = (try? url.resourceValues(forKeys: [.tagNamesKey]))?.tagNames
+            if isMarked(tagNames: tags) { names.insert(normalized) }
+        }
+        return names
+    }
+
     enum Result { case ok, readOnly, failed }
 
     /// 加上或去掉标记；成功返回 true
@@ -33,7 +56,7 @@ enum Marks {
     /// 取消这种标记要改卡上的文件：可写就去掉标签，只读就做不到
     static func setResult(_ on: Bool, for url: URL) -> Result {
         guard let vol = CardMarks.appSideVolume(for: url) else { return setTag(on, for: url) ? .ok : .failed }
-        CardMarks.set(on, for: url)
+        guard CardMarks.set(on, for: url) else { return .failed }
         if !on, isMarked(tagNames: (try? url.resourceValues(forKeys: [.tagNamesKey]))?.tagNames) {
             if vol.readOnly { return .readOnly }
             return setTag(false, for: url) ? .ok : .failed

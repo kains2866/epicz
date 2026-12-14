@@ -169,6 +169,78 @@ extension ViewerViewController {
             let before = T.snapshot(a)
             mark("IMG_0001.JPG")
             T.check(folder.markedCount == 1 && debugLastFlash == cardMsg(1), "exFAT: first mark in the session says it is kept on this Mac: '\(debugLastFlash)'")
+            do {
+                let x = dir.appendingPathComponent("IMG_0001.JPG")
+                let y = dir.appendingPathComponent("IMG_0002.JPG")
+                let blocker = work.appendingPathComponent("blocker")
+                let testStore = blocker.appendingPathComponent("impossible.json")
+                let original = CardMarks.storeURLOverride
+                defer {
+                    CardMarks.storeURLOverride = original
+                    CardMarks.reloadFromDisk()
+                    openFolder(dir)
+                }
+                try Data().write(to: blocker)
+                CardMarks.storeURLOverride = testStore
+                CardMarks.reloadFromDisk()
+                T.check(Marks.setResult(true, for: x) == .failed, "store: failed add reports failure")
+                T.check(!CardMarks.isStoreMarked(x), "store: failed add stays out of memory")
+                CardMarks.reloadFromDisk()
+                T.check(!CardMarks.isStoreMarked(x), "store: failed add stays absent after restart")
+                try fm.removeItem(at: blocker)
+                T.check(Marks.setResult(true, for: x) == .ok, "store: retry after restoring write access")
+                let savedBytes = try Data(contentsOf: testStore)
+                try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: blocker.path)
+                do {
+                    defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: blocker.path) }
+                    T.check(Marks.setResult(false, for: x) == .failed && CardMarks.isStoreMarked(x)
+                            && (try? Data(contentsOf: testStore)) == savedBytes,
+                            "store: atomic write failure preserves the readable store and its cached mark")
+                }
+                let backup = work.appendingPathComponent("saved.json")
+                try fm.moveItem(at: testStore, to: backup)
+                try fm.createDirectory(at: testStore, withIntermediateDirectories: false)
+                T.check(Marks.setResult(false, for: x) == .failed && CardMarks.isStoreMarked(x), "store: failed removal keeps mark")
+                T.check(!CardMarks.rename(from: x, to: y) && CardMarks.isStoreMarked(x) && !CardMarks.isStoreMarked(y),
+                        "store: failed rename reports failure and keeps original only")
+                M {
+                    let indices = self.folder.items.indices.filter { [x, y].contains(self.folder.items[$0].url) }
+                    self.filmstrip.collectionView.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
+                    T.check(self.stripPicked.count == 2, "store: selected mixed batch")
+                    self.toggleMark(nil)
+                }
+                ratingQueue.sync {}
+                T.check(markedNames() == [x.lastPathComponent] && debugLastFlash.contains(y.lastPathComponent),
+                        "store: mixed batch failure restores each mark and names failed photo")
+                M { self.filmstrip.collectionView.selectionIndexPaths = [] }
+                CardMarks.reloadFromDisk()
+                T.check(Marks.setResult(false, for: x) == .failed, "store: unreadable store cannot confirm removal")
+                try fm.removeItem(at: testStore)
+                try fm.moveItem(at: backup, to: testStore)
+                CardMarks.reloadFromDisk()
+                T.check(CardMarks.isStoreMarked(x) && !CardMarks.isStoreMarked(y), "store: original survives restart")
+                CardMarks.rename(from: x, to: y)
+                CardMarks.reloadFromDisk()
+                T.check(!CardMarks.isStoreMarked(x) && CardMarks.isStoreMarked(y), "store: rename survives restart")
+                let old = a.appendingPathComponent("before.jpg")
+                let new = a.appendingPathComponent("after.jpg")
+                try Data().write(to: old)
+                T.check(CardMarks.set(true, for: old), "store: seed actual rename")
+                try fm.moveItem(at: old, to: new)
+                CardMarks.rename(from: old, to: new)
+                CardMarks.reloadFromDisk()
+                T.check(CardMarks.markedNames(inFolder: a) == ["after.jpg"], "store: rename after source moved")
+                try fm.removeItem(at: new)
+                for text in ["{", #"{"version":2,"volumes":{}}"#] {
+                    let bytes = Data(text.utf8)
+                    try bytes.write(to: testStore)
+                    T.check(Marks.setResult(true, for: x) == .failed && (try? Data(contentsOf: testStore)) == bytes,
+                            "store: cached records cannot overwrite invalid JSON (\(text))")
+                    CardMarks.reloadFromDisk()
+                    T.check(Marks.setResult(true, for: x) == .failed && (try? Data(contentsOf: testStore)) == bytes,
+                            "store: invalid or unsupported JSON preserved (\(text))")
+                }
+            } catch { T.check(false, "store fixture: \(error)") }
             mark("IMG_0002.JPG")
             T.check(folder.markedCount == 2 && debugLastFlash == markedMsg(2), "exFAT: second mark does not repeat the notice: '\(debugLastFlash)'")
             mark("IMG_0002.JPG")   // 取消
