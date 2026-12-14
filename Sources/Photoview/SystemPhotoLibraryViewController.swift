@@ -82,7 +82,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let writebackHint = ViewerMessageHUD(interactive: false)
     private var writebackAssetID: String?
     private var hideWritebackHint: DispatchWorkItem?
-    var isEditingLibraryPhoto: Bool { editorHost.isEditing }
+    var isEditingLibraryPhoto: Bool { liveEditor != nil || editorHost.isEditing }
     private var liveEditor: LiveEditSheet?
     var protectsEditDraft: Bool { liveEditor != nil || editor?.protectsDraft == true }
     let preferences: UserDefaults
