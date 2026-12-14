@@ -59,6 +59,28 @@ final class ViewerViewController: NSViewController {
     /// 右上角：照片信息、置顶、分享（和「照片」「预览」一样：信息按钮和它打开的面板在同一个角，分享在最右），
     /// 跟工具条一起出现和淡出
     private lazy var cornerBar = ViewerCornerBar(target: self)
+    var helpContext: ContextHelp {
+        if compareView != nil { return .compare }
+        #if !FLIPIC_PRO
+        if beforeAfterComparison.isActive { return .beforeAfter }
+        #endif
+        if cleanup != nil { return .review(library: false) }
+        if isStraightening { return .crop }
+        if slideshowActive { return .slideshow(library: false) }
+        if showingFolderSearch, view.window?.firstResponder is NSTextView { return .search }
+        if currentIsVideo { return .video(library: false) }
+        if folder.current == nil { return .empty }
+        var actions: [ShortcutAction] = [.mark]
+        if liveMovie != nil { actions.append(.playLive) }
+        if canZoomToEye { actions.append(.zoomEye) }
+        if folder.count >= 2 { actions.append(.compare) }
+        #if !FLIPIC_PRO
+        if canOpenBeforeAfterComparison { actions.append(.beforeAfter) }
+        #endif
+        let multiple = filmstrip.collectionView.selectionIndexPaths.count >= 2
+        if multiple { actions += [.edit, .exportAs] }
+        return .browse(actions, multiple: multiple, canRate: !isProcessing)
+    }
     private var infoPanelObservation: NSKeyValueObservation?
     /// 左上角文件名，紧挨窗口的红黄绿按钮，和工具条一起出现和淡出；
     /// 衬一块和右上角同样的半透明底，亮色照片上也看得清
@@ -1062,12 +1084,20 @@ final class ViewerViewController: NSViewController {
 
         emptyState.addArrangedSubview(title)
         emptyState.addArrangedSubview(emptyHint)
-        emptyState.addArrangedSubview(button)
+        let starts = NSStackView(views: [button])
+        #if !FLIPIC_PRO
+        let desk = NSButton(title: ShortcutAction.workbench.title, target: NSApp.delegate, action: #selector(AppDelegate.showProjectDesk(_:)))
+        desk.toolTip = ContextHelp.projectSteps
+        starts.addArrangedSubview(desk)
+        #endif
+        starts.addArrangedSubview(NSButton(title: ContextHelp.guide, target: NSApp.delegate, action: #selector(AppDelegate.showGuide(_:))))
+        for case let item as NSButton in starts.arrangedSubviews { item.controlSize = .large }
+        emptyState.addArrangedSubview(starts)
         recentList.orientation = .vertical
         recentList.alignment = .centerX
         recentList.spacing = 2
         emptyState.addArrangedSubview(recentList)
-        emptyState.setCustomSpacing(24, after: button)
+        emptyState.setCustomSpacing(24, after: starts)
         view.addSubview(emptyState)
         refreshRecentList()
         NotificationCenter.default.addObserver(forName: Recents.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -2799,6 +2829,9 @@ final class ViewerViewController: NSViewController {
         case .searchContent: searchContent(nil)
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9:
             if let n = action.presetNumber { runPreset(index: n - 1) }
+        #else
+        case .workbench: ProjectDesk.shared.present()
+        case .splitByRating: if canCopyToFavorite && folder.folderURL != nil { copyByRating(nil) }
         #endif
         default: break
         }

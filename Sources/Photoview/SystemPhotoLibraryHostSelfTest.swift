@@ -874,6 +874,21 @@ enum SystemPhotoLibraryHostSelfTest {
         folderHost.showWindow(nil)
         folderHost.open(file)
         try wait("folder failed to open") { shows(folderHost, file) }
+        #if !FLIPIC_PRO
+        if verifyFullscreen {
+            let original = Shortcuts.combo(for: .mark)
+            defer { Shortcuts.set(original, for: .mark) }
+            guard let desk = ShortcutAction.workbench.defaultCombo else { throw Failure("missing workbench key") }
+            Shortcuts.set(desk, for: .mark)
+            try expect(Shortcuts.combo(for: .workbench) == nil && folder.helpContext.tooltip.contains(desk.display),
+                       "an existing binding must win over workbench and be shown in folder help")
+            Shortcuts.set(KeyCombo(keyCode: 8, mods: .option, chars: "c"), for: .mark)
+            try expect(!ContextHelp.grids.contains("⌥C") && Shortcuts.combo(for: .workbench) == desk,
+                       "selection help must hide a shadowed comparison shortcut and restore workbench")
+            Shortcuts.set(nil, for: .mark)
+            try expect(!folder.helpContext.tooltip.contains(ShortcutAction.mark.title), "cleared shortcuts must disappear")
+        }
+        #endif
         photosHost.showWindow(nil)
         try enterLibrary(photosHost, source)
         source.loadCompletion?([], FakeAssets(count: 2))

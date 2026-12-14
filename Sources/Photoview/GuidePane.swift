@@ -1,0 +1,168 @@
+import AppKit
+
+final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
+    private let search = NSSearchField()
+    private let scroll = NSTextView.scrollableTextView()
+
+    override func loadView() {
+        let root = NSView()
+        search.placeholderString = ContextHelp.guide + "   ·   RAW, LUT, …"
+        search.setAccessibilityLabel(ContextHelp.guide)
+        search.identifier = .init("guide.search")
+        search.delegate = self
+        let row = NSStackView(views: [search])
+        #if !FLIPIC_PRO
+            row.addArrangedSubview(pillButton(ShortcutAction.workbench.title, self, #selector(openDesk)))
+        #endif
+        row.addArrangedSubview(pillButton(L10n.t("set.tab.shortcuts", "快捷键"), self, #selector(openKeys)))
+        let text = scroll.documentView as? NSTextView
+        text?.isEditable = false
+        text?.drawsBackground = false
+        text?.textContainerInset = NSSize(width: 6, height: 8)
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        for child in [row, scroll] as [NSView] {
+            root.addSubview(child)
+            child.translatesAutoresizingMaskIntoConstraints = false
+            child.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24).isActive = true
+            child.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            root.heightAnchor.constraint(equalToConstant: 490),
+            row.topAnchor.constraint(equalTo: root.topAnchor),
+            scroll.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 10),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+        ])
+        view = root
+    }
+
+    #if !FLIPIC_PRO
+        @objc private func openDesk() { ProjectDesk.shared.present() }
+    #endif
+    @objc private func openKeys() { SettingsWindowController.shared.show(.shortcuts) }
+    func controlTextDidChange(_ obj: Notification) { render() }
+    func reload() {
+        search.stringValue = ""
+        render()
+    }
+
+    private func render() {
+        guard let text = scroll.documentView as? NSTextView else { return }
+        let result = NSMutableAttributedString()
+        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        func section(_ heading: String, _ steps: [String], _ actions: [ShortcutAction] = []) {
+            let keys = ContextHelp.keys(actions).joined(separator: "     ")
+            let body = (steps + [keys]).filter { !$0.isEmpty }.joined(separator: "\n")
+            guard query.isEmpty || (heading + " " + body).localizedStandardContains(query) else { return }
+            result.append(
+                NSAttributedString(
+                    string: heading + "\n",
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.labelColor,
+                    ]))
+            let style = NSMutableParagraphStyle()
+            style.lineSpacing = 3
+            style.paragraphSpacingBefore = 4
+            result.append(
+                NSAttributedString(
+                    string: body + "\n\n",
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+                    ]))
+        }
+        let t = L10n.t
+        let photo = t("menu.photo", "照片") + " → "
+        let file = t("menu.file", "文件") + " → "
+        let delivery = file + t("pro.f.sendTo", "常用文件夹") + " → "
+        #if !FLIPIC_PRO
+            section(
+                t("menu.window", "窗口") + " → " + ShortcutAction.workbench.title,
+                [
+                    ContextHelp.projectSteps,
+                    [t("wb.status.todo", "待挑"), t("wb.status.culling", "挑片中"), t("wb.status.delivered", "已交付")].joined(
+                        separator: " → "),
+                    [
+                        t("wb.view.grid", "宫格"), t("wb.view.gridPreview", "宫格 + 大图"), t("wb.view.filmstrip", "胶片条"),
+                        t("wb.view.single", "单张"), t("wb.view.compare", "对比") + " 2–9",
+                    ].joined(separator: " · "),
+                ], [.workbench])
+        #endif
+        section(
+            ShortcutAction.Group.browse.title, [t("sc.fixed", "⌘O"), t("set.trackpadNote", "双指左右滑翻页")],
+            [.filmstrip, .info, .zoomEye, .histogram, .clipping, .focusPeaking, .afPoint])
+        section(
+            "Finder · " + ShortcutAction.Group.pick.title,
+            [
+                t("guide.pick", "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。标记和颜色标签仅用于文件夹。"),
+                ContextHelp.ratings ?? "", "Photos · " + t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持"),
+                photo + t("menu.nameMatch", "按文件名清单挑图…") + "  " + t("nameSelect.hint", "输入文件名或完整尾号。")
+                    + "  IMG_0021.JPG, 0042",
+            ], [.mark, .markedOnly, .rate0, .tagRed, .tagYellow, .tagGreen, .tagBlue])
+        section(
+            t("wb.view.compare", "对比") + " 2–9",
+            [
+                ShortcutAction.filmstrip.title + " → ⌘ / ⇧ → " + photo + t("wb.view.compare", "对比") + " 2–9",
+                ContextHelp.grids, "Esc   " + t("ba.exit", "退出对比"),
+            ], [.compare, .compare4, .comparePane, .compareSync])
+        section(
+            ShortcutAction.photoSearch.title,
+            [
+                t("photoSearch.mode", "搜索范围") + " → " + t("photoSearch.mode.content", "内容") + " / "
+                    + t("photoSearch.mode.text", "文字"), t("set.searchIndex.note", "识别结果保存在本机。"),
+            ], [.photoSearch, .copyText])
+        section(
+            ShortcutAction.cleanup.title,
+            [
+                [
+                    t("cleanup.duplicate", "完全重复"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
+                    t("cleanup.blurry", "模糊 / 虚焦"),
+                ].joined(separator: " · "), "Finder · " + ContextHelp.cleanupKeys,
+                "Finder · " + t("menu.tools", "工具") + " → "
+                    + [
+                        t("menu.trashUnmarked", "没标记的移到废纸篓…"), t("menu.trashUnrated", "没评星的移到废纸篓…"),
+                        t("folderCleanup.outside", "将多选以外的照片移到废纸篓…"),
+                    ].joined(separator: " / "), t("folderCleanup.scope", "请核对文件的标记和星级。"),
+                "⌘Z   " + t("trashhelp.undo", "撤销最近一次删除"),
+            ], [.cleanup])
+        section(
+            "RAW + JPEG · " + ShortcutAction.edit.title,
+            [photo + ShortcutAction.mergePairs.title, t("set.editorNote", "有唯一配对时优先打开 RAW。")],
+            [.switchPair, .edit, .straighten, .saveRotation])
+        section(
+            "LUT · " + t("exp.preset.menu", "导出预设"),
+            [
+                ShortcutAction.lutPanel.title + " → " + t("lut.panel.import", "导入 .cube…") + " → "
+                    + t("lut.panel.intensity", "强度") + " → " + t("lut.panel.save", "保存预设"),
+                file + ShortcutAction.exportPresets.title + " → " + t("exp.preset.save", "保存当前设置…"), ContextHelp.presets,
+            ], [.lutPanel, .exportAs, .exportPresets])
+        section(
+            "Finder · " + t("pro.f.sendTo", "常用文件夹"),
+            [
+                delivery + t("delivery.add", "添加常用文件夹…"), t("delivery.note", "一并复制配对和附属文件。"),
+                photo + ShortcutAction.splitByRating.title,
+            ], [.splitByRating])
+        section(
+            ShortcutAction.beforeAfter.title,
+            [
+                delivery + ShortcutAction.beforeAfter.title, "IMG_0021.jpg ↔ IMG_0021-edited.jpg",
+                t("ba.split", "分割") + " → " + t("ba.splitHint", "拖动中间的线") + "   ·   " + t("ba.overlay", "叠放") + " → "
+                    + t("ba.opacity", "修图后不透明度"),
+            ], [.beforeAfter])
+        section(
+            file + t("library.open", "打开系统照片图库"),
+            [
+                t("menu.view", "显示") + " → " + t("live.edit", "编辑实况照片…") + " → −2 … +2 EV",
+                file + t("live.share", "分享完整实况照片…"), t("live.disclosure", "照片和视频可能包含位置和声音。"),
+            ], [.playLive])
+        section(
+            ShortcutAction.playVideo.title,
+            [ContextHelp.transport, t("set.tab.viewing", "看图") + " → " + t("set.videosCheck", "在文件夹里显示视频")])
+        if result.length == 0 {
+            result.append(
+                NSAttributedString(string: "0   ·   “\(query)”", attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+            )
+        }
+        text.textStorage?.setAttributedString(result)
+        text.scrollToBeginningOfDocument(nil)
+    }
+}

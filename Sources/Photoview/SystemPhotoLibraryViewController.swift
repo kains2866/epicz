@@ -11,6 +11,33 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let details: LibraryDetailsProviding
     lazy var clipboard = LibraryPhotoClipboard(canvas: canvas, canAnalyze: { [weak self] in self?.canUseCanvasPhoto == true })
     private(set) lazy var tools = SystemPhotoLibraryToolsView(target: self)
+    var helpContext: ContextHelp {
+        if let comparison { return comparison.grid == nil ? .beforeAfter : .compare }
+        if reviewView != nil { return .review(library: true) }
+        if let draft = editorHost.current {
+            guard draft.canAdjust else { return .edit([]) }
+            if !draft.canStartCrop { return .crop }
+            var actions: [ShortcutAction] = [.rotateCW, .rotateCCW, .straighten]
+            if draft.canSaveDraft { actions.append(.saveRotation) }
+            if draft.canSubmitDraft { actions.append(.exportAs) }
+            return .edit(actions)
+        }
+        if liveEditor != nil { return .edit([]) }
+        if slideshow.active { return .slideshow(library: true) }
+        if searchIsMounted, view.window?.firstResponder is NSTextView { return .search }
+        guard let selected else { return .empty }
+        if selected.isVideo { return .video(library: true) }
+        var actions: [ShortcutAction] = []
+        if livePhotoAvailable { actions.append(.playLive) }
+        if canZoomToEye { actions.append(.zoomEye) }
+        func available(_ action: Selector) -> Bool {
+            validateComparison(NSMenuItem(title: "", action: action, keyEquivalent: "")) == true
+        }
+        if available(#selector(toggleCompare(_:))) { actions.append(.compare) }
+        if available(#selector(toggleBeforeAfter(_:))) { actions.append(.beforeAfter) }
+        return .browse(actions, multiple: available(#selector(compareSelection(_:))),
+                       canRate: source.supportsNativeRatings && writableProperties(nil) != nil)
+    }
     private var detailsPanel: InfoPanelView?
     private var floatingDetailsConstraints: [NSLayoutConstraint] = []
     private var dockedDetailsConstraints: [NSLayoutConstraint] = []
@@ -727,6 +754,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         canvas.onCommand = { [weak self] action in
             switch action {
+            #if !FLIPIC_PRO
+            case .workbench: ProjectDesk.shared.present()
+            #endif
             case .zoomEye: self?.zoomToEye(nil)
             case .lutPanel: self?.toggleLUTPanel(nil)
             case .pinWindow: self?.togglePinned(nil)

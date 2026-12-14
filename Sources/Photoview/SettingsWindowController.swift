@@ -7,7 +7,7 @@ final class SettingsWindowController: NSWindowController {
     static let didChange = Notification.Name("FlipicSettingsDidChange")
     static let shared = SettingsWindowController()
 
-    enum Pane { case general, viewing, mouse, shortcuts, pro }
+    enum Pane { case general, viewing, mouse, shortcuts, guide, pro }
 
     private let root = SettingsRoot()
 
@@ -26,6 +26,7 @@ final class SettingsWindowController: NSWindowController {
             (.viewing, L10n.t("set.tab.viewing", "看图"), "photo", ViewingSettingsPane()),
             (.mouse, L10n.t("set.tab.mouse", "鼠标与触控板"), "computermouse", MouseSettingsPane()),
             (.shortcuts, L10n.t("set.tab.shortcuts", "快捷键"), "keyboard", ShortcutSettingsPane()),
+            (.guide, ContextHelp.guide, "book", GuidePane()),
         ]
         #if FLIPIC_PRO
         root.panes.append((.pro, "Pro", "seal", ProSettingsPane()))
@@ -697,7 +698,8 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private let sortPopup = NSPopUpButton()
     private let descending = NSButton(checkboxWithTitle: L10n.t("sort.descending", "倒序"), target: nil, action: nil)
     private let newWindow = NSButton(checkboxWithTitle: L10n.t("set.newWindowCheck", "在新窗口里打开，可以同时开几个"), target: nil, action: nil)
-    private let openPeek = NSButton(checkboxWithTitle: L10n.t("set.openPeekCheck", "窗口贴合照片比例（和按空格一样）"), target: nil, action: nil)
+    private let openPeek = NSButton(checkboxWithTitle: L10n.t("set.openPeekCheck", "窗口贴合照片比例"), target: nil, action: nil)
+    private let peekNote = note("")
     private let peekKeep = WrapCheckbox(title: L10n.t("set.peekKeep", "贴合预览翻上一张、下一张时，窗口留在原地"))
     private let autoUpdate = NSButton(checkboxWithTitle: L10n.t("set.autoUpdate", "自动检查更新（每天一次）"), target: nil, action: nil)
     /// App Store 版没有这个功能，行是隐藏的
@@ -764,26 +766,30 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         let defaultRow = NSStackView(views: [defaultStatus, makeDefault])
         defaultRow.spacing = 12
         let defaultNoteText = L10n.t("set.defaultNote", "JPEG、PNG、HEIC、TIFF、GIF、WebP 和相机 RAW 双击都用 Flipic 打开。也可以在访达里选中图片按 ⌘I（显示简介）→「打开方式」选 Flipic → 点「全部更改…」。")
-        let g = grid([
+        var rows: [[NSView]] = [
             [label(L10n.t("set.default", "默认看图：")), defaultRow],
             spacerRow(note(defaultNoteText)),
             [label(L10n.t("set.openPeek", "打开照片时：")), newWindow],
             [NSGridCell.emptyContentView, peekRow],
-            spacerRow(note(L10n.t("set.openPeekNote", "从访达双击照片打开时，窗口直接收成照片的比例；按空格或 Esc 回到普通窗口。打开文件夹时还是普通窗口。"))),
+            spacerRow(peekNote),
             [label(L10n.t("set.sort", "排序方式：")), sortRow],
             spacerRow(note(L10n.t("set.sortFinderNote", "跟随访达：打开文件夹时，按它在访达里的排序方式翻页。"))),
             [label(L10n.t("set.editor", "后期软件：")), editorRow],
-            spacerRow(note(L10n.t("set.editorNote", "「在后期软件中编辑」用它打开当前照片，同名 RAW 也在时打开 RAW。"))),
+            spacerRow(note(L10n.t("set.editorNote", "可一次打开多张照片。文件夹中的 JPEG 只有一个匹配的 RAW 时优先打开 RAW，否则打开所选文件。"))),
             [label(L10n.t("set.appearance", "外观：")), themePopup],
             spacerRow(note(L10n.t("set.appearanceNote", "工作台、设置等窗口跟着变；看图窗口一直是深色，方便看曝光和颜色。"))),
             [label(L10n.t("set.background", "后台：")), keepRunning],
-            [label(L10n.t("set.update", "更新：")), updateRow],
-            spacerRow(note(L10n.t("set.updateNote", "默认每天自动检查一次。每次只发送：软件版本号、安装了多久（不到 7 天、7–29 天、30 天或以上三档之一）、Pro 是否已激活。不含任何能识别你的信息。"))),
-            [label(L10n.t("set.crash", "崩溃报告：")), crashAsk],
-            spacerRow(note(L10n.t("set.crashNote", "只有你点「发送」才会发出，不会自动上传。内容是崩在哪里、软件和系统版本、Mac 型号，不含照片、文件名和路径，发送前可以先看到完整内容。"))),
-        ])
-        // 行号：0 默认看图 1 说明 2 打开照片 3 贴合 4 说明 5 排序 6 说明 7 后期软件 8 说明 9 外观 10 说明 11 后台 12 更新 13 说明 14 崩溃报告 15 说明
-        for r in [1, 4, 6, 8, 10, 13, 15] { g.row(at: r).topPadding = -4 }
+        ]
+        if UpdateChecker.feedURL != nil {
+            rows.append([label(L10n.t("set.update", "更新：")), updateRow])
+            rows.append(spacerRow(note(L10n.t("set.updateNote", "默认每天自动检查一次。每次只发送：软件版本号、安装了多久（不到 7 天、7–29 天、30 天或以上三档之一）、Pro 是否已激活。不含任何能识别你的信息。"))))
+        }
+        if CrashReporter.endpoint() != nil {
+            rows.append([label(L10n.t("set.crash", "崩溃报告：")), crashAsk])
+            rows.append(spacerRow(note(L10n.t("set.crashNote", "只有你点「发送」才会发出，不会自动上传。内容是崩在哪里、软件和系统版本、Mac 型号，不含照片、文件名和路径，发送前可以先看到完整内容。"))))
+        }
+        let g = grid(rows)
+        for r in rows.indices where rows[r].last is NoteLabel { g.row(at: r).topPadding = -4 }
         let restartNote = note(L10n.t("set.language.restart", "更改语言后，退出并重新打开应用即可生效。"))
         restartNote.identifier = NSUserInterfaceItemIdentifier("app-language-restart")
         let indexLabel = label(L10n.t("set.searchIndex.retention", "搜索索引保留"))
@@ -872,6 +878,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
     }
 
     func reload() {
+        peekNote.stringValue = L10n.f("set.openPeekNote", "从访达双击照片打开时，窗口直接收成照片的比例；按%1$@或 Esc 回到普通窗口。打开文件夹时还是普通窗口。", Shortcuts.combo(for: .peek)?.display ?? ShortcutAction.peek.title)
         let language = AppLanguage.selection
         languagePopup.select(languagePopup.itemArray.first { $0.representedObject as? String == language })
         if !applyingIndexRetention { indexRetentionPopup.selectItem(withTag: PhotoSearchIndexRetention.selected.rawValue) }
@@ -1110,12 +1117,12 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
             [label(L10n.t("set.videos", "视频：")), videosCheck],
             spacerRow(note(L10n.t("set.videosNote", "MP4、MOV、M4V 和照片一起列出，回车播放。只播系统自带能播的格式，不额外下载解码器。"))),
             [label(L10n.t("set.toolbar", "工具条：")), toolbarPopup],
-            spacerRow(note(L10n.t("set.toolbarNote", "看照片时工具条不出来，鼠标移到窗口底部才出现；上边的按钮和两侧箭头也一样。"))),
+            spacerRow(note(L10n.t("set.toolbarNote", "工具条显示时，悬停在右上角的问号上查看键位，点按可打开指南。隐藏工具条后仍可从「帮助」菜单查看。"))),
             spacerRow(fileNameRow),
             [label(L10n.t("set.backdrop", "背景：")), backdropRow],
             [label(L10n.t("set.thumbs", "缩略图：")), thumbPopup],
             [label(L10n.t("set.rotSave", "保存修改：")), rotRow],
-            spacerRow(note(L10n.t("set.rotSaveNote", "选「每次询问」时，旋转（R / L）、裁剪和拉直（⇧R）先只改显示，按 ⌘⌥S 或底部的「保存…」才写进文件；选「覆盖原文件」或「导出副本」，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。"))),
+            spacerRow(rotationNote),
             [label(L10n.t("set.recents", "最近打开：")), recentsCheck],
             spacerRow(note(L10n.t("set.recentsNote", "关掉后，开始页和「文件 › 最近打开」都不再列出文件夹，也不再记录。开会投屏前可以关掉。已有的记录不会删除。"))),
             [label(L10n.t("set.hdr", "HDR：")), hdr],
@@ -1158,7 +1165,12 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         reload()
     }
 
+    private let rotationNote = note("")
+
     func reload() {
+        func binding(_ action: ShortcutAction) -> String { Shortcuts.combo(for: action)?.display ?? action.title }
+        rotationNote.stringValue = L10n.f("set.rotSaveNote", "旋转（%1$@）、裁剪和拉直（%2$@）后可按 %3$@ 保存。",
+                                         binding(.rotateCW) + " / " + binding(.rotateCCW), binding(.straighten), binding(.saveRotation))
         fade.state = ZoomableImageView.fadeTransition ? .on : .off
         wrap.state = ViewerViewController.wrapAround ? .on : .off
         mergeRawJPEG.state = FolderModel.mergeRawJPEG ? .on : .off
@@ -1351,6 +1363,8 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
             [label(L10n.t("set.zoomDirection", "缩放方向：")), invert],
             spacerRow(note(L10n.t("set.invertNote", "用 Mos 等工具改过滚轮方向导致缩放相反时勾选（不影响双指捏合）。"))),
             [label(L10n.t("set.trackpad", "触控板与侧键：")), note(L10n.t("set.trackpadNote", "触控板双指左右滑翻页、捏合缩放、双指轻点切换 100%；鼠标前进 / 后退侧键固定用于翻页。"))],
+            [label(L10n.t("set.hwheel", "鼠标横向滚轮：")), note(ZoomableImageView.hWheelNavigates ? L10n.t("hwheel.navigate", "切换上一张 / 下一张") : L10n.t("hwheel.pan", "放大后左右平移"))],
+            spacerRow(note(L10n.t("set.hwheelNote", "仅对带拇指滚轮或左右拨轮的鼠标生效（如 MX Master）。"))),
         ])
         g.cell(atColumnIndex: 0, rowIndex: 2).yPlacement = .top
         g.row(at: 2).rowAlignment = .none
@@ -1530,9 +1544,11 @@ final class ShortcutClearButton: NSButton {
     @objc private func clicked() { recorder?.clear() }
 }
 
-private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTableViewDataSource, NSTableViewDelegate {
+private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     private enum Row { case header(ShortcutAction.Group), item(ShortcutAction) }
-    private let rows: [Row] = ShortcutAction.Group.allCases.flatMap { g in [Row.header(g)] + g.actions.map { Row.item($0) } }
+    private var rows: [Row] = []
+    private let search = NSSearchField()
+    private let fixed = note("")
     private let table = NSTableView()
     private let status = NSTextField(labelWithString: "")
 
@@ -1558,7 +1574,10 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
 
         let hint = note(L10n.t("sc.hint", "点右侧的按键，再按下新的组合，单个键也行（比如 ⌫）。Esc 取消，点「清除」去掉快捷键。带 ⌘ 的组合在菜单里也能看到。"))
         hint.preferredMaxLayoutWidth = 500
-        let fixed = note(L10n.t("sc.fixed", "固定按键：Esc 关闭照片信息、退出预览和全屏；双击在适应窗口和 100% 之间切换；⌘O 打开，⌘W 关闭窗口，⌘= ⌘- 缩放，⌘0 适应窗口，⌘1 实际大小。"))
+        search.identifier = .init("shortcuts.search")
+        search.placeholderString = L10n.t("set.tab.shortcuts", "快捷键") + "   ·   " + ShortcutAction.info.title + ", ⌘F, …"
+        search.setAccessibilityLabel(L10n.t("set.tab.shortcuts", "快捷键"))
+        search.delegate = self
         fixed.preferredMaxLayoutWidth = 500
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.textColor = .secondaryLabelColor
@@ -1576,7 +1595,7 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
             scroll.leadingAnchor.constraint(equalTo: p.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: p.trailingAnchor),
         ])
-        let stack = NSStackView(views: [hint, p, fixed, bottom])
+        let stack = NSStackView(views: [search, hint, p, fixed, bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -1592,13 +1611,35 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
             stack.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             p.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48),
+            search.widthAnchor.constraint(equalTo: p.widthAnchor),
             bottom.widthAnchor.constraint(equalTo: p.widthAnchor),
         ])
         view = v
     }
 
+    private func name(for action: ShortcutAction) -> String {
+        action == .playVideo ? "Photos · " + action.title : action.title
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        reload()
+        if !rows.isEmpty { table.scrollRowToVisible(0) }
+    }
+
     func reload() {
-        status.stringValue = ""
+        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        rows.removeAll(keepingCapacity: true)
+        for group in ShortcutAction.Group.allCases {
+            let matches = group.actions.filter { action in
+                query.isEmpty || group.title.localizedStandardContains(query) || name(for: action).localizedStandardContains(query)
+                    || Shortcuts.combo(for: action)?.display.localizedStandardContains(query) == true
+            }
+            guard !matches.isEmpty else { continue }
+            rows.append(.header(group))
+            rows.append(contentsOf: matches.map(Row.item))
+        }
+        fixed.stringValue = ContextHelp.fixed
+        status.stringValue = rows.isEmpty ? "0   ·   “\(query)”" : ""
         table.reloadData()
     }
 
@@ -1627,7 +1668,8 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
             ])
             return v
         case .item(let a):
-            let title = NSTextField(labelWithString: a.title)
+            let title = NSTextField(labelWithString: name(for: a))
+            title.toolTip = title.stringValue
             title.lineBreakMode = .byTruncatingTail
             title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let rec = ShortcutRecorder(action: a)

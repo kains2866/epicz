@@ -112,6 +112,9 @@ final class ViewerCornerBar: NSVisualEffectView {
         let infoItem = control("info.circle", ShortcutAction.info.title, "menu.info", #selector(ViewerViewController.toggleInfoPanel(_:)))
         let pinItem = control("pin", L10n.t("tip.pin", "窗口置顶：浮在其他软件上面"), "menu.pin", #selector(ViewerViewController.togglePinned(_:)))
         let shareItem = control("square.and.arrow.up", L10n.t("tip.share", "分享"), "menu.share", #selector(ViewerViewController.shareCurrent(_:)))
+        let help = control("questionmark.circle", ContextHelp.title, "guide.context", #selector(AppDelegate.showContextHelp(_:)))
+        help.1.target = NSApp.delegate
+        help.1.hoverTip = { [weak target] in ContextHelp.current(target).tooltip }
         (sort, info, pin, share) = (sortItem.1, infoItem.1, pinItem.1, shareItem.1)
         super.init(frame: .zero)
         material = .hudWindow
@@ -130,6 +133,13 @@ final class ViewerCornerBar: NSVisualEffectView {
         searchSlot.addSubview(searchItem)
         stack.addArrangedSubview(searchSlot)
         for item in [ratingItem, sortItem, infoItem, pinItem, shareItem] { stack.addArrangedSubview(item.0) }
+        #if !FLIPIC_PRO
+        let desk = control("rectangle.3.group", ShortcutAction.workbench.title, "menu.workbench", #selector(AppDelegate.showProjectDesk(_:)))
+        desk.1.target = NSApp.delegate
+        desk.1.hoverTip = { Shortcuts.tooltip(ShortcutAction.workbench.title, .workbench) }
+        stack.addArrangedSubview(desk.0)
+        #endif
+        stack.addArrangedSubview(help.0)
         addSubview(stack)
         NSLayoutConstraint.activate([
             slotWidth, searchSlot.heightAnchor.constraint(equalToConstant: 28),

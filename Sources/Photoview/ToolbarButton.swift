@@ -33,7 +33,10 @@ final class ToolbarButton: NSButton {
         trackingArea = area
     }
 
+    var hoverTip: (() -> String)?
+
     override func mouseEntered(with event: NSEvent) {
+        if let hoverTip { toolTip = hoverTip() }
         layer?.backgroundColor = Self.hoverColor
     }
 

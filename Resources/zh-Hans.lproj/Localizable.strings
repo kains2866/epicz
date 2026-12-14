@@ -251,7 +251,7 @@ Esc  先关掉右上角的照片信息
 "set.esc" = "Esc 键：";
 "set.escNote" = "适应窗口时按 Esc 直接关闭，放大时先恢复。配合访达的 ⌘↓ 打开，可以当快速查看用。";
 "set.editor" = "后期软件：";
-"set.editorNote" = "「在后期软件中编辑」用它打开当前照片，同名 RAW 也在时打开 RAW。";
+"set.editorNote" = "可一次打开多张照片。文件夹中的 JPEG 只有一个匹配的 RAW 时优先打开 RAW，否则打开所选文件。";
 "set.editorNone" = "未设置";
 "set.choose" = "选择…";
 "set.clear" = "清除";
@@ -352,8 +352,8 @@ Esc  先关掉右上角的照片信息
 "update.errNotNewer" = "下载的安装包不比现在的版本新。";
 "update.errInstall" = "替换旧版本时出错：%@";
 "set.openPeek" = "打开照片时：";
-"set.openPeekCheck" = "窗口贴合照片比例（和按空格一样）";
-"set.openPeekNote" = "从访达双击照片打开时，窗口直接收成照片的比例；按空格或 Esc 回到普通窗口。打开文件夹时还是普通窗口。";
+"set.openPeekCheck" = "窗口贴合照片比例";
+"set.openPeekNote" = "从访达双击照片打开时，窗口直接收成照片的比例；按%1$@或 Esc 回到普通窗口。打开文件夹时还是普通窗口。";
 "menu.newWindow" = "新建窗口";
 "set.newWindowCheck" = "在新窗口里打开，可以同时开几个";
 "menu.mark" = "标记这张";
@@ -374,7 +374,7 @@ Esc  先关掉右上角的照片信息
 "set.toolbar.edges" = "鼠标移到边上时显示";
 "set.toolbar.move" = "移动鼠标就显示";
 "set.toolbar.never" = "不显示";
-"set.toolbarNote" = "看照片时工具条不出来，鼠标移到窗口底部才出现；上边的按钮和两侧箭头也一样。";
+"set.toolbarNote" = "工具条显示时，悬停在右上角的问号上查看键位，点按可打开指南。隐藏工具条后仍可从「帮助」菜单查看。";
 "menu.toolbar" = "工具条";
 "ui.marked" = "已标记";
 "menu.compare2" = "并排对比 2 张";
@@ -919,7 +919,7 @@ Esc  先关掉右上角的照片信息
 "set.rotSave" = "保存修改：";
 "set.rotSave.ask" = "每次询问";
 "set.rotRemind" = "翻到别的照片时，提醒没保存的修改";
-"set.rotSaveNote" = "选「每次询问」时，旋转（R / L）、裁剪和拉直（⇧R）先只改显示，按 ⌘⌥S 或底部的「保存…」才写进文件；选「覆盖原文件」或「导出副本」，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。";
+"set.rotSaveNote" = "选「每次询问」时，旋转（%1$@）、裁剪和拉直（%2$@）先只改显示，按 %3$@ 或底部的「保存…」才写进文件；选「覆盖原文件」或「导出副本」，改完会自动保存。裁剪过的照片不会不问就覆盖原图，保存时仍会问一次。RAW 转 90° 是无损的，裁剪或拉直过的 RAW 只能另存成 JPEG。";
 "msg.atLastPicked" = "已是选中的最后一张";
 "msg.atFirstPicked" = "已是选中的第一张";
 "msg.pickedPos" = "选中的第 %1$d / %2$d 张";
@@ -1732,3 +1732,10 @@ Esc  先关掉右上角的照片信息
 "live.invalid" = "无法获取完整的实况照片。";
 "live.edit" = "编辑实况照片…";
 "live.revert" = "移除所有编辑并恢复原始实况照片？";
+"guide.title" = "使用指南";
+"guide.context" = "当前操作";
+"guide.selection" = "对比所选照片";
+"guide.presets" = "在导出面板按顺序应用预设";
+"guide.refresh" = "刷新进度";
+"guide.desk" = "点 + 添加文件夹。双击左侧项目或点铅笔修改分组、颜色和项目状态。选照片点「打开」，评星或标记后回到工作台点 ↻ 刷新进度。";
+"guide.pick" = "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。系统图库支持评星，标记和颜色标签仅用于文件夹。";
