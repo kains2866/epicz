@@ -319,7 +319,12 @@ enum FormatMismatch {
                 let companions = try ViewerViewController.companionRenames(of: src, to: dest, sidecar: sidecar)
                 let original = RawFileSafety.FileMove(source: src, destination: backup, identity: info.identity)
                 let replacement = RawFileSafety.FileMove(source: tmp, destination: dest, identity: encoded)
-                try RawFileSafety.moveTogether([original] + companions + [replacement])
+                let moves = [original] + companions + [replacement]
+                try RawFileSafety.moveTogether(moves) { count in
+                    if count == moves.count, !CardMarks.rename(from: src, to: dest) {
+                        throw RawFileSafety.safetyError(L10n.f("msg.markFailed", "标记没能写入：%@", src.lastPathComponent))
+                    }
+                }
                 do {
                     guard let current = RawFileSafety.FileIdentity(at: backup), info.identity.isSameFile(as: current) else {
                         throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
@@ -328,7 +333,6 @@ enum FormatMismatch {
                 } catch {
                     throw RawFileSafety.MoveError(cause: error, remaining: [original])
                 }
-                CardMarks.rename(from: src, to: dest)
             }
             if let oldCreation {
                 try? fm.setAttributes([.creationDate: oldCreation], ofItemAtPath: dest.path)

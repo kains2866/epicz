@@ -122,14 +122,14 @@ enum RawFileSafety {
         NSError(domain: "RawFileSafety", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
-    static func moveTogether(_ moves: [FileMove], didMove: ((Int) -> Void)? = nil) throws {
+    static func moveTogether(_ moves: [FileMove], didMove: (Int) throws -> Void = { _ in }) throws {
         var completed: [FileMove] = []
         do {
             for move in moves {
                 guard move.identity.stillMatches(move.source) else { throw safetyError(unverifiedMessage) }
                 try renameExclusively(move.source, to: move.destination)
                 completed.append(move)
-                didMove?(completed.count)
+                try didMove(completed.count)
             }
         } catch {
             throw rollback(completed, because: error)

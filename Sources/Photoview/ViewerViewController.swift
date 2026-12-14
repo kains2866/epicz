@@ -4359,7 +4359,8 @@ final class ViewerViewController: NSViewController {
         return moves
     }
 
-    static func renamePhoto(from source: URL, to destination: URL, known: [URL]) throws -> [URL] {
+    static func renamePhoto(from source: URL, to destination: URL, known: [URL],
+                            migrateMark: (URL, URL) -> Bool = CardMarks.rename(from:to:)) throws -> [URL] {
         if let reason = RawFileSafety.validRename(from: source, to: destination, known: known) {
             throw RawFileSafety.safetyError(reason)
         }
@@ -4369,8 +4370,11 @@ final class ViewerViewController: NSViewController {
         }
         let companions = try companionRenames(of: source, to: destination, sidecar: directory.sidecar(for: source))
         let moves = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
-        try RawFileSafety.moveTogether(moves)
-        CardMarks.rename(from: source, to: destination)
+        try RawFileSafety.moveTogether(moves) { count in
+            if count == moves.count, !migrateMark(source, destination) {
+                throw RawFileSafety.safetyError(L10n.f("msg.markFailed", "标记没能写入：%@", source.lastPathComponent))
+            }
+        }
         return moves.map(\.destination)
     }
 

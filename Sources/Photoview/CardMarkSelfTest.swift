@@ -203,6 +203,18 @@ extension ViewerViewController {
                 T.check(Marks.setResult(false, for: x) == .failed && CardMarks.isStoreMarked(x), "store: failed removal keeps mark")
                 T.check(!CardMarks.rename(from: x, to: y) && CardMarks.isStoreMarked(x) && !CardMarks.isStoreMarked(y),
                         "store: failed rename reports failure and keeps original only")
+                let source = work.appendingPathComponent("marked.jpg")
+                let unavailable = work.appendingPathComponent("cannot-save-mark.jpg")
+                try Data([1, 2]).write(to: source)
+                do {
+                    _ = try ViewerViewController.renamePhoto(from: source, to: unavailable, known: [source], migrateMark: { _, _ in
+                        CardMarks.rename(from: x, to: y)
+                    })
+                    T.check(false, "store: photo rename cannot silently detach the mark")
+                } catch let failure as RawFileSafety.MoveError {
+                    T.check(failure.rolledBack[source] != nil && (try? Data(contentsOf: source)) == Data([1, 2]) && !fm.fileExists(atPath: unavailable.path),
+                            "store: failed mark migration rolls the photo back")
+                }
                 M {
                     let indices = self.folder.items.indices.filter { [x, y].contains(self.folder.items[$0].url) }
                     self.filmstrip.collectionView.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
