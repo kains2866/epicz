@@ -224,7 +224,15 @@ extension ViewerViewController {
                 ratingQueue.sync {}
                 T.check(markedNames() == [x.lastPathComponent] && debugLastFlash.contains(y.lastPathComponent),
                         "store: mixed batch failure restores each mark and names failed photo")
-                M { self.filmstrip.collectionView.selectionIndexPaths = [] }
+                M {
+                    // Both requests are queued before the main thread can handle either failure.
+                    self.toggleMark(nil)
+                    self.toggleMark(nil)
+                    T.check(self.folder.markedCount == 0, "store: mixed batch optimistically marked then cleared")
+                    self.filmstrip.collectionView.selectionIndexPaths = []
+                }
+                ratingQueue.sync {}
+                T.check(markedNames() == [x.lastPathComponent], "store: overlapping failures restore confirmed marks")
                 CardMarks.reloadFromDisk()
                 T.check(Marks.setResult(false, for: x) == .failed, "store: unreadable store cannot confirm removal")
                 try fm.removeItem(at: testStore)
@@ -296,11 +304,55 @@ extension ViewerViewController {
             let m2 = FolderModel(); _ = m2.open(url: dest)
             T.check(m2.markedCount == 3, "export: the new folder lists all 3 as marked (\(m2.markedCount))")
             T.check(T.appleDouble(b).isEmpty && T.snapshot(b).contains("IMG_0002.JPG"), "export: nothing was written to the card by exporting")
-            // 移动：卡上的记录跟着清掉
             let dest2 = work.appendingPathComponent("apfs-moved")
             let moved = Self.transfer([dirB.appendingPathComponent("IMG_0001.JPG")], to: dest2, move: false)
             T.check(moved.done.count == 1 && Marks.isMarked(URL(fileURLWithPath: dest2.appendingPathComponent("IMG_0001.JPG").path)), "transfer (the Pro send-to path uses the same function): copy carries the tag")
             _ = folder.setMarkedOnly(false)
+
+            do {
+                let sourceDir = b.appendingPathComponent("transfer-source")
+                let cardTarget = b.appendingPathComponent("transfer-target")
+                try fm.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+                defer {
+                    try? fm.removeItem(at: sourceDir)
+                    try? fm.removeItem(at: cardTarget)
+                }
+                let original = try Data(contentsOf: dirB.appendingPathComponent("IMG_0001.JPG"))
+                let success = sourceDir.appendingPathComponent("success.jpg")
+                let rejected = sourceDir.appendingPathComponent("rejected.jpg")
+                let retained = sourceDir.appendingPathComponent("retained.jpg")
+                for file in [success, rejected, retained] {
+                    try original.write(to: file)
+                    T.check(CardMarks.set(true, for: file), "transfer: seed \(file.lastPathComponent)")
+                }
+                let completed = Self.transfer([success], to: dest2, move: true)
+                CardMarks.reloadFromDisk()
+                T.check(completed.done == [success] && completed.failed == 0 && !fm.fileExists(atPath: success.path)
+                        && Marks.isMarked(dest2.appendingPathComponent("success.jpg"))
+                        && CardMarks.markedNames(inFolder: sourceDir) == ["rejected.jpg", "retained.jpg"],
+                        "transfer: successful move clears only the captured source record")
+                let storeDir = storeFile.deletingLastPathComponent()
+                try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: storeDir.path)
+                defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: storeDir.path) }
+                let copy = Self.transfer([rejected], to: b.appendingPathComponent("transfer-target/copy"), move: false)
+                T.check(copy.done == [rejected] && copy.failed == 1 && copy.blockedReason?.contains("rejected.jpg") == true
+                        && (try? Data(contentsOf: rejected)) == original && CardMarks.isStoreMarked(rejected),
+                        "transfer: failed destination mark reports partial copy and preserves source")
+                let partial = Self.transfer([rejected], to: cardTarget, move: true)
+                let destination = cardTarget.appendingPathComponent("rejected.jpg")
+                CardMarks.reloadFromDisk()
+                T.check(partial.done == [rejected] && partial.files == [rejected] && partial.failed == 1
+                        && partial.blockedReason?.contains("rejected.jpg") == true && !fm.fileExists(atPath: rejected.path)
+                        && (try? Data(contentsOf: destination)) == original && !CardMarks.isStoreMarked(destination)
+                        && CardMarks.markedNames(inFolder: sourceDir)?.contains("rejected.jpg") == true,
+                        "transfer: failed destination mark reports partial move and preserves source record and photo")
+                let cleanup = Self.transfer([retained], to: dest2, move: true)
+                CardMarks.reloadFromDisk()
+                T.check(cleanup.done == [retained] && cleanup.failed == 1 && cleanup.blockedReason?.contains("retained.jpg") == true
+                        && Marks.isMarked(dest2.appendingPathComponent("retained.jpg"))
+                        && CardMarks.markedNames(inFolder: sourceDir)?.contains("retained.jpg") == true,
+                        "transfer: failed source cleanup reports partial move without losing either mark")
+            } catch { T.check(false, "transfer fixture: \(error)") }
 
             // 老版本留在卡上的访达标签：认得出来
             let legacy = dirB.appendingPathComponent("IMG_0002.JPG")

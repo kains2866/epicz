@@ -132,6 +132,29 @@ enum CardMarks {
         return (try? load().volumes[info.key]?.marks.contains(rel)) ?? false
     }
 
+    /// Capture both keys while statfs can still resolve the source file.
+    struct TransferMark {
+        let volume: VolumeInfo
+        let path: String
+
+        func removeAfterMove() throws {
+            try CardMarks.mutate(volume) { entry in
+                guard entry.marks.contains(path) else { return false }
+                entry.marks.removeAll { $0 == path }
+                return true
+            }
+        }
+    }
+
+    static func transferMark(for url: URL) throws -> TransferMark? {
+        guard let info = Volumes.info(for: url) else { throw CocoaError(.fileReadUnknown) }
+        guard Volumes.keepsMarksOffVolume(info) else { return nil }
+        guard let path = relativePath(url, in: info) else { throw CocoaError(.fileReadUnknown) }
+        lock.lock(); defer { lock.unlock() }
+        guard try load().volumes[info.key]?.marks.contains(path) == true else { return nil }
+        return TransferMark(volume: info, path: path)
+    }
+
     /// 标上或取消；不在「卡」上的文件什么也不做并返回 false
     @discardableResult
     static func set(_ on: Bool, for url: URL) -> Bool {

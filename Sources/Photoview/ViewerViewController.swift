@@ -214,7 +214,10 @@ final class ViewerViewController: NSViewController {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
-    private(set) var folderGeneration = 0
+    private(set) var folderGeneration = 0 {
+        didSet { pendingMarks.removeAll() }
+    }
+    private var pendingMarks: [URL: (confirmed: Bool, count: Int)] = [:]
     private var photoSearchController: EpiczPhotoSearchController?
     private var photoSearchGeneration = 0
     private var photoSearchSelection: (current: URL?, picked: [URL], count: Int)?
@@ -4031,7 +4034,11 @@ final class ViewerViewController: NSViewController {
         for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
         let targetURLs = Set(targets)
         let previouslyMarked = Set(folder.allItems.lazy.filter { $0.marked && targetURLs.contains($0.url) }.map(\.url))
-        for t in targets { folder.setMarked(on, url: t) }
+        let generation = folderGeneration
+        for t in targets {
+            pendingMarks[t, default: (previouslyMarked.contains(t), 0)].count += 1
+            folder.setMarked(on, url: t)
+        }
         refreshMarks()
         let count = folder.markedCount
         // 在存储卡上标记：记在这台电脑里、不写卡。这次运行里第一次标时说一声，以后不再说
@@ -4045,12 +4052,26 @@ final class ViewerViewController: NSViewController {
         }
         ratingQueue.async { [weak self] in
             let results = targets.map { ($0, Marks.setResult(on, for: $0)) }
-            let failed = results.filter { $0.1 != .ok }.map(\.0)
-            guard !failed.isEmpty else { return }
-            let readOnly = results.contains { $0.1 == .readOnly }
             DispatchQueue.main.async {
-                guard let self else { return }
-                for t in failed { self.folder.setMarked(previouslyMarked.contains(t), url: t) }
+                guard let self, self.folderGeneration == generation else { return }
+                // ratingQueue delivers results in order. Only the last request owns the visible mark.
+                var failed: [URL] = []
+                var readOnly = false
+                for (url, result) in results {
+                    guard var state = self.pendingMarks[url] else { continue }
+                    if result == .ok { state.confirmed = on }
+                    state.count -= 1
+                    if state.count > 0 {
+                        self.pendingMarks[url] = state
+                        continue
+                    }
+                    self.pendingMarks[url] = nil
+                    guard result != .ok else { continue }
+                    self.folder.setMarked(state.confirmed, url: url)
+                    failed.append(url)
+                    if result == .readOnly { readOnly = true }
+                }
+                guard !failed.isEmpty else { return }
                 self.refreshMarks()
                 self.flash(readOnly ? L10n.t("msg.markReadOnly", "这张卡是只读的，原来打的标记没法取消")
                            : L10n.f("msg.markFailed", "标记没能写入：%@", failed.map(\.lastPathComponent).joined(separator: "、")), seconds: 4)
@@ -4514,9 +4535,8 @@ final class ViewerViewController: NSViewController {
                 continue
             }
             for (f, dest) in zip(g.files, destinations) {
-                // 存储卡上的标记记在这台电脑里、不在文件上：要在复制或移动之前看，之后给新位置的文件打上正常的标记
-                let cardMarked = originals.contains(f) && CardMarks.isStoreMarked(f)
                 do {
+                    let sourceMark = originals.contains(f) ? try CardMarks.transferMark(for: f) : nil
                     if favorite?.matches(target) == false {
                         throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
                     }
@@ -4531,12 +4551,18 @@ final class ViewerViewController: NSViewController {
                         }
                         try fm.copyItem(at: f, to: dest)
                     }
-                    if cardMarked {
-                        Marks.set(true, for: dest)
-                        if move { CardMarks.set(false, for: f) }
-                    }
+                    // The file has transferred even if its mark needs recovery.
                     movedAll.append(f)
                     if originals.contains(f) { done.insert(f) }
+                    if let sourceMark {
+                        guard Marks.set(true, for: dest) else {
+                            throw RawFileSafety.safetyError(L10n.f("msg.markFailed", "标记没能写入：%@", dest.lastPathComponent))
+                        }
+                        if move {
+                            do { try sourceMark.removeAfterMove() }
+                            catch { throw RawFileSafety.safetyError(L10n.f("msg.markFailed", "标记没能写入：%@", f.lastPathComponent)) }
+                        }
+                    }
                 } catch {
                     if originals.contains(f) || RawFileSafety.isSidecar(f) || move || favorite != nil { failed += 1 }
                     blockedReason = blockedReason ?? error.localizedDescription
