@@ -18,7 +18,7 @@ extension ViewerViewController {
     func runExtCacheTest(outDir: String) {
         let lang = Bundle.main.preferredLocalizations.first ?? "?"
         let fm = FileManager.default
-        let root = URL(fileURLWithPath: outDir).appendingPathComponent("extcache-\(lang)")
+        let root = URL(fileURLWithPath: outDir).standardizedFileURL.appendingPathComponent("extcache-\(lang)")
         let shots = URL(fileURLWithPath: outDir).appendingPathComponent("shots-\(lang)")
         try? fm.removeItem(at: root)
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
