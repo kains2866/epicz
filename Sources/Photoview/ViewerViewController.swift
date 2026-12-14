@@ -140,9 +140,11 @@ final class ViewerViewController: NSViewController {
     /// 测试用
     var nextArrowContainerForTest: NSView { nextArrowContainer }
     var toolbarForTest: NSView { toolbarView }
+    #if DEBUG
     /// Read-only state and narrow entry points for the real-window self-tests and screenshot modes
     /// in `ViewerViewController+Diagnostics.swift`. The controller's own state stays private.
     var diagnostics: ViewerDiagnostics { ViewerDiagnostics(self) }
+    #endif
     /// 从访达打开的这张格式不是默认用 Flipic 打开时，照片区底部那条提示（见 DefaultPrompt.swift）
     var defaultPromptBar: NSView?
     var defaultPromptType: UTType?
@@ -1905,6 +1907,7 @@ final class ViewerViewController: NSViewController {
         }
     }
 
+    #if DEBUG
     /// --selftest 自检：验证左右箭头的命中测试与点击动作（仅诊断用）
     func runSelfTest() {
         NSLog("SELFTEST locale=%@ menu.open=%@", Bundle.main.preferredLocalizations.first ?? "?",
@@ -1941,6 +1944,7 @@ final class ViewerViewController: NSViewController {
             NSLog("SELFTEST animation animated=\(self?.imageView.isAnimated ?? false) size=\(Int(self?.imageView.pixelSize.width ?? 0))x\(Int(self?.imageView.pixelSize.height ?? 0))")
         }
     }
+    #endif
 
     var debugZoomState: String { imageView.fitDiagnostics }
     var debugHasImage: Bool { imageView.debugHasImage }
@@ -4821,7 +4825,9 @@ final class ViewerViewController: NSViewController {
     }
 
     var debugUpdateBannerVisible: Bool { updateBanner?.superview != nil }
+    #if DEBUG
     func debugCapture(to path: String) { captureWindow(to: path, raw: true) }
+    #endif
     func debugSkipUpdate() {
         guard let banner = updateBanner else { return }
         func find(_ v: NSView) -> NSButton? {
@@ -4976,6 +4982,7 @@ final class ViewerViewController: NSViewController {
         cornerBar.pin.toolTip = on ? L10n.t("tip.unpin", "取消置顶") : L10n.t("tip.pin", "窗口置顶：浮在其他软件上面")
     }
 
+    #if DEBUG
     /// --pintest <输出文件夹>：置顶开关、工具条截图
     func runPinTest(outDir: String) {
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
@@ -5003,6 +5010,7 @@ final class ViewerViewController: NSViewController {
             }
         }
     }
+    #endif
 
     /// 系统的分享菜单：隔空投送、信息、邮件，以及装了分享扩展的微信等
     @objc func shareCurrent(_ sender: Any?) {
@@ -6279,6 +6287,7 @@ extension ViewerViewController: PHLivePhotoViewDelegate {
     }
 }
 
+#if DEBUG
 // MARK: - 诊断与截图模式的状态和操作
 
 extension ViewerViewController {
@@ -6345,3 +6354,4 @@ extension ViewerViewController {
         func setEditorApp(_ url: URL?) { owner.editorAppURL = url }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import UniformTypeIdentifiers
 
@@ -221,3 +222,4 @@ extension AppDelegate {
         for (dt, f) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + dt, execute: f) }
     }
 }
+#endif

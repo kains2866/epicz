@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Darwin
 import CryptoKit
@@ -272,3 +273,4 @@ enum IOMeasure {
     private static func mb(_ b: UInt64) -> Double { Double(b) / 1_048_576 }
     private static func pct(_ a: Int64, _ b: Int64) -> Double { b > 0 ? Double(a) * 100 / Double(b) : 0 }
 }
+#endif

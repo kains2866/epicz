@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import UniformTypeIdentifiers
 
@@ -421,3 +422,4 @@ extension ViewerViewController {
         return menus
     }
 }
+#endif

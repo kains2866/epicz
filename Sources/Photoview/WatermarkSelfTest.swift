@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import CryptoKit
 import ImageIO
@@ -736,3 +737,4 @@ extension ViewerViewController {
         wmFinishStage1(work: run, outs: outs, shots: shots, idcard: idcard, portrait: portrait, landscape: landscape, store: store, uiOnly: uiOnly)
     }
 }
+#endif

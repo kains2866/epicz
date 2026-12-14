@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --foldersynctest <工作文件夹>`：打开的照片所在文件夹列不出内容时（桌面没获准访问、App Store 版只拿到单个文件），
@@ -63,3 +64,4 @@ extension ViewerViewController {
         }
     }
 }
+#endif

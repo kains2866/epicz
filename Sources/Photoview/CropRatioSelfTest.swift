@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 
@@ -354,3 +355,4 @@ extension ViewerViewController {
         runNext()
     }
 }
+#endif

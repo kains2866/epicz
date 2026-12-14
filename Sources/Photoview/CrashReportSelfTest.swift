@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 
@@ -278,3 +279,4 @@ enum CrashReportSelfTest {
         finish()
     }
 }
+#endif

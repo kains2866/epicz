@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 
@@ -441,3 +442,4 @@ extension ViewerViewController {
         print("MAPTEST shot \(path)")
     }
 }
+#endif

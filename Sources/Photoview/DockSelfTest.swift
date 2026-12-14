@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --docktest <工作文件夹> <照片文件夹>`：照片信息贴边、照片铺满窗口两项设置的截图和检查。
@@ -204,3 +205,4 @@ extension ViewerViewController {
         for (dt, f) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + dt, execute: f) }
     }
 }
+#endif

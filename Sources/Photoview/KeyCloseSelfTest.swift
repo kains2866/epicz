@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --keyclosetest <工作文件夹>`：⌘W、⌃Z、⌘Z 落下后窗口去哪了。
@@ -200,3 +201,4 @@ extension ViewerViewController {
         moveNext()
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 enum EpiczExportPresetsSelfTest {
@@ -145,3 +146,4 @@ enum EpiczExportPresetsSelfTest {
         try expect(Data(contentsOf: store.fileURL) == before, "batch persisted its destination")
     }
 }
+#endif

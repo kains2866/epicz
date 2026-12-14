@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -400,3 +401,4 @@ extension ViewerViewController {
         exit(T.failures == 0 ? 0 : 1)
     }
 }
+#endif

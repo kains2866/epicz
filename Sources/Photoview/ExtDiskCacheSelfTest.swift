@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import CoreGraphics
 import ImageIO
@@ -239,3 +240,4 @@ extension ViewerViewController {
         NSApp.terminate(nil)
     }
 }
+#endif

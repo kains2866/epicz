@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// `Flipic --updatestattest`：检查更新请求里的安装时长区间、Pro 标记、手动标记，以及自动检查默认开启的自测。
@@ -99,3 +100,4 @@ enum UpdateStatSelfTest {
         exit(failures == 0 ? 0 : 1)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import UniformTypeIdentifiers
 
@@ -2734,3 +2735,4 @@ extension ViewerViewController {
         NSLog("SHOT saved \(path)")
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ImageIO
 
@@ -244,3 +245,4 @@ extension ViewerViewController {
         T.info("accessory size (\(lang)) with 无: \(Int(acc.view.frame.width)) x \(Int(acc.view.frame.height))")
     }
 }
+#endif
