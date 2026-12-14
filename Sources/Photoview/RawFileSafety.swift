@@ -228,6 +228,8 @@ enum RawFileSafety {
         func members(of url: URL) -> [URL] { byStem[RawFileSafety.stem(url)] ?? [] }
 
         func isStandalonePhoto(_ url: URL) -> Bool {
+            let sidecars = members(of: url) + (byStem[url.lastPathComponent.lowercased()] ?? [])
+            guard !sidecars.contains(where: { ["dop", "pp3"].contains($0.pathExtension.lowercased()) }) else { return false }
             let photos = members(of: url).filter { member in
                 RawFileSafety.isRawGroupMember(member) || Video.isVideo(member) ||
                     ImageLoader.isSupportedExtension(member.lastPathComponent)

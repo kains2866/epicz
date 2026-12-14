@@ -46,7 +46,7 @@ final class FolderCleanupTests: XCTestCase {
         try Data([1]).write(to: broken)
         XCTAssertEqual(setxattr(unknown.path, "com.apple.metadata:_kMDItemUserTags", "bad", 3, 0, 0), 0)
         var urls = [plain, hidden, broken, unknown]
-        for ext in ["DNG", "MoV", "XMP"] {
+        for ext in ["DNG", "MoV", "XMP", "DOP", "jpg.pp3"] {
             urls.append(try photo(ext))
             try Data().write(to: root.appendingPathComponent(ext + "." + ext))
         }

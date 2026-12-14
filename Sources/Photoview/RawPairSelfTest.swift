@@ -518,6 +518,20 @@ extension ViewerViewController {
                 if fm.fileExists(atPath: incomplete.path) { try fm.removeItem(at: incomplete) }
                 Self.lastTrash = nil
 
+                let cleanupRoot = dir.appendingPathComponent("cleanup-review", isDirectory: true)
+                try fm.createDirectory(at: cleanupRoot, withIntermediateDirectories: false)
+                let standalone = [cleanupRoot.appendingPathComponent("one.jpg"), cleanupRoot.appendingPathComponent("two.jpg")]
+                for file in standalone { try data.write(to: file) }
+                let cleaned = await withCheckedContinuation { continuation in
+                    Trash.trash(standalone, expected: RawFileSafety.FileIdentity.snapshot(standalone), standaloneOnly: true) {
+                        continuation.resume(returning: $0)
+                    }
+                }
+                Self.reloadTrashRecord()
+                check(cleaned.moved.count == 2 && Self.lastTrash?.moved == cleaned.moved, "standalone cleanup records every move before completion")
+                opened.undo(nil)
+                let restoredCleanup = await waitFor { standalone.allSatisfy { (try? Data(contentsOf: $0)) == data } }
+                check(restoredCleanup && Self.lastTrash == nil, "cleanup undo restores both originals after reloading the ledger")
                 let trashSafe = url("safe-trash.jpg")
                 try data.write(to: trashSafe)
                 let mixedTrash = await withCheckedContinuation { continuation in

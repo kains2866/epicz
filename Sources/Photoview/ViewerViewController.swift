@@ -2595,7 +2595,7 @@ final class ViewerViewController: NSViewController {
 
     /// 文件菜单「放回刚才删掉的照片」：文件挪回原处，重新打开那个文件夹
     @objc func restoreLastTrash(_ sender: Any?) {
-        guard !isProcessing else { return }
+        guard !isProcessing, !Trash.busy else { return }
         if RawRestoreJournal.hasPending {
             do {
                 try RawRestoreJournal.recoverPending(restoreMissingTargets: true)

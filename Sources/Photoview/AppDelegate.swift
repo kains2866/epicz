@@ -1744,13 +1744,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard canQuitLibraryEditors(sender) else { return .terminateCancel }
         let testing = CommandLine.arguments.contains("--cropquittest")
-        guard Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
+        guard Trash.busy || Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
         if testing { NSLog("QUITTEST applicationShouldTerminate: save running, terminate later") }
         // 回复放到下一轮主队列：保存刚好这时写完的话，回复不能赶在「稍后退出」之前发出去
         Straighten.whenSavesDone {
             LibraryFilePromise.writes.notify(queue: .main) {
-                if testing { NSLog("QUITTEST replying to terminate") }
-                sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
+                Trash.writes.notify(queue: .main) {
+                    if testing { NSLog("QUITTEST replying to terminate") }
+                    sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
+                }
             }
         }
         return .terminateLater
