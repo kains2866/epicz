@@ -491,6 +491,8 @@ Arraste uma pasta ou imagem para abrir";
 "menu.switchPair" = "Alternar JPG / RAW";
 "menu.trashUnmarked" = "Não marcadas para o Lixo…";
 "menu.trashUnrated" = "Sem avaliação para o Lixo…";
+"folderCleanup.outside" = "Mover fotos fora da seleção para o Lixo…";
+"folderCleanup.scope" = "Apenas a lista atual é verificada. Fotos selecionadas, ocultas, pareadas, com arquivo XMP associado ou com metadados não verificáveis são mantidas. Confira as marcas e avaliações abaixo.";
 "pro.f.merge" = "Combinar JPG e RAW";
 "pro.f.openAll" = "Abrir tudo no editor";
 "pro.f.trashUnpicked" = "Apagar fotos não escolhidas";

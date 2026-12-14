@@ -491,6 +491,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "menu.switchPair" = "Chuyển JPG / RAW";
 "menu.trashUnmarked" = "Ảnh chưa đánh dấu vào Thùng rác…";
 "menu.trashUnrated" = "Ảnh chưa chấm sao vào Thùng rác…";
+"folderCleanup.outside" = "Chuyển ảnh ngoài vùng chọn vào Thùng rác…";
+"folderCleanup.scope" = "Chỉ kiểm tra danh sách hiện tại. Giữ lại ảnh đã chọn, ảnh ẩn, ảnh ghép cặp, ảnh có tệp XMP đi kèm hoặc có siêu dữ liệu không thể xác minh. Hãy kiểm tra dấu và số sao bên dưới.";
 "pro.f.merge" = "Gộp JPG và RAW";
 "pro.f.openAll" = "Mở tất cả trong phần mềm chỉnh ảnh";
 "pro.f.trashUnpicked" = "Xóa ảnh không chọn";

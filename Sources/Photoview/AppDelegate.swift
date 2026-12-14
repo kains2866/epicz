@@ -1744,13 +1744,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard canQuitLibraryEditors(sender) else { return .terminateCancel }
         let testing = CommandLine.arguments.contains("--cropquittest")
-        guard Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
+        guard Trash.busy || Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
         if testing { NSLog("QUITTEST applicationShouldTerminate: save running, terminate later") }
         // 回复放到下一轮主队列：保存刚好这时写完的话，回复不能赶在「稍后退出」之前发出去
         Straighten.whenSavesDone {
             LibraryFilePromise.writes.notify(queue: .main) {
-                if testing { NSLog("QUITTEST replying to terminate") }
-                sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
+                Trash.writes.notify(queue: .main) {
+                    if testing { NSLog("QUITTEST replying to terminate") }
+                    sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
+                }
             }
         }
         return .terminateLater
@@ -2253,6 +2255,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.trashUnmarked", "没标记的移到废纸篓…"), #selector(ViewerViewController.trashUnpicked(_:))).tag = 0
             item(m, L10n.t("menu.trashUnrated", "没评星的移到废纸篓…"), #selector(ViewerViewController.trashUnpicked(_:))).tag = 1
+            #else
+            m.addItem(.separator())
+            for rule in FolderCleanup.Rule.allCases {
+                item(m, rule.title, #selector(ViewerViewController.reviewFolderCleanup(_:))).tag = rule.rawValue
+            }
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.cleanup", "清理模式"), #selector(ViewerViewController.toggleCleanup(_:)))

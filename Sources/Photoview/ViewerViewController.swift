@@ -1139,7 +1139,7 @@ final class ViewerViewController: NSViewController {
         mountPhotoSearch()
     }
 
-    private var canSelectByFilename: Bool {
+    var canSelectByFilename: Bool {
         canMountPhotoSearch && !photoSearchProtectsCurrentEdit && !rotationPromptOpen && folder.count > 0
     }
 
@@ -2514,14 +2514,14 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    private func trashSelection(_ photos: [URL], selectedUnits: [[URL]], expected: [URL: RawFileSafety.FileIdentity],
-                                known: [URL], restorePhoto: URL?, folderGen: Int) {
-        let units = zip(photos, selectedUnits).map { photo, selected in
+    func trashSelection(_ photos: [URL], selectedUnits: [[URL]], expected: [URL: RawFileSafety.FileIdentity],
+                        known: [URL], restorePhoto: URL?, folderGen: Int, standaloneOnly: Bool = false) {
+        let units = standaloneOnly ? selectedUnits : zip(photos, selectedUnits).map { photo, selected in
             selected + Self.trashFiles(for: [photo]).filter { !selected.contains($0) }
         }
         let urls = units.flatMap { $0 }
-        if Trash.usesLocalCopy(urls) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
-        Trash.trash(urls, known: known, expected: expected, units: units) { [weak self] out in
+        if !standaloneOnly && Trash.usesLocalCopy(urls) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
+        Trash.trash(urls, known: known, expected: expected, units: units, standaloneOnly: standaloneOnly) { [weak self] out in
             if !out.moved.isEmpty {
                 Self.lastTrash = TrashRecord(moved: out.moved, photo: restorePhoto,
                                              trashedIdentities: out.trashedIdentities,
@@ -2595,7 +2595,7 @@ final class ViewerViewController: NSViewController {
 
     /// 文件菜单「放回刚才删掉的照片」：文件挪回原处，重新打开那个文件夹
     @objc func restoreLastTrash(_ sender: Any?) {
-        guard !isProcessing else { return }
+        guard !isProcessing, !Trash.busy else { return }
         if RawRestoreJournal.hasPending {
             do {
                 try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
@@ -6243,7 +6243,9 @@ extension ViewerViewController: NSMenuItemValidation {
             return canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
         }
         #endif
-        if menuItem.action == #selector(copyToFavorite(_:)) || menuItem.action == #selector(copyByRating(_:)) { return canCopyToFavorite && folder.folderURL != nil }
+        if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
+        if menuItem.action == #selector(copyByRating(_:)) { return canCopyToFavorite && folder.folderURL != nil }
+        if menuItem.action == #selector(reviewFolderCleanup(_:)) { return canReviewFolderCleanup(menuItem) }
         if menuItem.action == #selector(selectByFilename(_:)) {
             return canSelectByFilename && view.window?.attachedSheet == nil
         }

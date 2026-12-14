@@ -10,6 +10,8 @@ import Darwin
 /// 这样所有删除都集中在本机废纸篓，缺点是要多复制一份（跨卷没有真正的移动），大文件会慢、会临时占本机空间。
 /// 复制失败（空间不够、盘只读、盘中途拔掉）时自动退回该盘自己的废纸篓，保证文件一定有个去处。
 enum Trash {
+    static let writes = DispatchGroup()
+    static var busy: Bool { writes.wait(timeout: .now()) == .timedOut }
     /// 一次删除的结果
     struct Outcome {
         /// 原位置 → 废纸篓里的位置；只有这里面的文件才真的挪走了（可以 ⌘Z 放回）
@@ -93,16 +95,24 @@ enum Trash {
     /// 把文件移到废纸篓；completion 一定回到主线程。
     /// 先按卷分组：要复制到本机的走复制，其余用系统的 trashItem（进所在卷的废纸篓）。
     static func trash(_ urls: [URL], known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
-                      units: [[URL]] = [], completion: @escaping (Outcome) -> Void) {
+                      units: [[URL]] = [], standaloneOnly: Bool = false, completion: @escaping (Outcome) -> Void) {
         var seen = Set<URL>()
         let files = urls.filter { seen.insert($0).inserted }
         guard !files.isEmpty else {
             completion(Outcome())
             return
         }
+        guard !busy else {
+            var rejected = Outcome()
+            rejected.failed = files
+            rejected.blockedReason = RawFileSafety.unverifiedMessage
+            completion(rejected)
+            return
+        }
+        writes.enter()
         var out = Outcome()
         out.volumeName = files.lazy.compactMap(volumeName(of:)).first
-        out.usedLocalTrash = copyExternalToLocal && files.contains { externalVolume(of: $0) != nil }
+        out.usedLocalTrash = !standaloneOnly && copyExternalToLocal && files.contains { externalVolume(of: $0) != nil }
 
         // 以实际落点为准：复制成功进了 ~/.Trash 的才算「本机废纸篓」，
         // 复制不成退回盘上废纸篓的那些不能被说成本机废纸篓
@@ -111,7 +121,8 @@ enum Trash {
         DispatchQueue.global(qos: .userInitiated).async {
             let knownGroups = Dictionary(grouping: known + files, by: RawFileSafety.GroupKey.init)
             var blocked = Set<URL>()
-            for unit in units {
+            // Standalone items have no multi-file unit to preflight. Verify the live directory at each move.
+            for unit in units where !standaloneOnly {
                 if let expected, unit.contains(where: { expected[$0]?.stillMatches($0) != true }) {
                     blocked.formUnion(unit)
                     out.blockedReason = RawFileSafety.unverifiedMessage
@@ -132,13 +143,16 @@ enum Trash {
             var originalVolumeUUIDs: [URL: String] = [:]
             var failed: [URL] = []
             var localCount = 0
+            var ledgerFailed = false
             for url in files {
+                if ledgerFailed { failed.append(url); continue }
                 if blocked.contains(url) {
                     failed.append(url)
                     continue
                 }
                 if let reason = RawFileSafety.destructiveBlock(
-                    for: [url], known: knownGroups[RawFileSafety.GroupKey(url)] ?? [], leaveSidecars: true
+                    for: [url], known: knownGroups[RawFileSafety.GroupKey(url)] ?? [], leaveSidecars: true,
+                    standaloneOnly: standaloneOnly
                 ) {
                     failed.append(url)
                     out.blockedReason = reason
@@ -164,6 +178,15 @@ enum Trash {
                     moved[url] = dest
                     identities[url] = RawFileSafety.FileIdentity(at: dest)
                     originalVolumeUUIDs[url] = identity.volumeUUID
+                    if standaloneOnly {
+                        do {
+                            try TrashLedger.persist(.init(moved: moved, photo: nil, trashedIdentities: identities,
+                                                          originalVolumeUUIDs: originalVolumeUUIDs))
+                        } catch {
+                            ledgerFailed = true
+                            out.blockedReason = error.localizedDescription
+                        }
+                    }
                     if dest.standardizedFileURL.path.hasPrefix(localRoot + "/") { localCount += 1 }
                 } else {
                     failed.append(url)
@@ -178,6 +201,7 @@ enum Trash {
                 out.originalVolumeUUIDs = originalVolumeUUIDs
                 out.failed = failed
                 out.usedLocalTrash = localCount > 0
+                writes.leave()
                 completion(out)
             }
         }
@@ -509,7 +533,7 @@ enum TrashLedger {
         ))
     }
 
-    private static func persist(_ rec: ViewerViewController.TrashRecord?) throws {
+    fileprivate static func persist(_ rec: ViewerViewController.TrashRecord?) throws {
         let fm = FileManager.default
         guard let rec, !rec.moved.isEmpty else {
             if RawFileSafety.pathExists(fileURL) { try fm.removeItem(at: fileURL) }

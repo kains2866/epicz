@@ -227,6 +227,16 @@ enum RawFileSafety {
 
         func members(of url: URL) -> [URL] { byStem[RawFileSafety.stem(url)] ?? [] }
 
+        func isStandalonePhoto(_ url: URL) -> Bool {
+            let sidecars = members(of: url) + (byStem[url.lastPathComponent.lowercased()] ?? [])
+            guard !sidecars.contains(where: { ["dop", "pp3"].contains($0.pathExtension.lowercased()) }) else { return false }
+            let photos = members(of: url).filter { member in
+                RawFileSafety.isRawGroupMember(member) || Video.isVideo(member) ||
+                    ImageLoader.isSupportedExtension(member.lastPathComponent)
+            }
+            return photos.count == 1 && photos[0].lastPathComponent == url.lastPathComponent
+        }
+
         func availableDestinations(in directory: URL, base: String, names: (String) -> [String]) -> [URL]? {
             for suffix in 1...500 {
                 let stem = suffix == 1 ? base : "\(base) \(suffix)"
@@ -279,7 +289,8 @@ enum RawFileSafety {
         }
     }
 
-    static func destructiveBlock(for urls: [URL], known: [URL] = [], leaveSidecars: Bool = false) -> String? {
+    static func destructiveBlock(for urls: [URL], known: [URL] = [], leaveSidecars: Bool = false,
+                                 standaloneOnly: Bool = false) -> String? {
         let groups = Dictionary(grouping: Set(urls), by: parent)
         let knownGroups = Dictionary(grouping: Set(known + urls), by: GroupKey.init)
         for (directory, requested) in groups {
@@ -287,6 +298,7 @@ enum RawFileSafety {
             let names = Set(inventory.files.map(\.lastPathComponent))
             for file in requested {
                 guard names.contains(file.lastPathComponent), FileIdentity(at: file) != nil else { return unverifiedMessage }
+                if standaloneOnly && !inventory.isStandalonePhoto(file) { return linkedMessage }
                 let members = inventory.members(of: file) + (knownGroups[GroupKey(file)] ?? [])
                 let hasRAW = members.contains(where: CleanupUnit.isRaw)
                 let isRelated = isRelated(file, to: members)

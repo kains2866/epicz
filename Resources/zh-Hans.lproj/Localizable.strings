@@ -503,6 +503,8 @@ Esc  先关掉右上角的照片信息
 "menu.switchPair" = "切换看 JPG / RAW";
 "menu.trashUnmarked" = "没标记的移到废纸篓…";
 "menu.trashUnrated" = "没评星的移到废纸篓…";
+"folderCleanup.outside" = "将多选以外的照片移到废纸篓…";
+"folderCleanup.scope" = "只检查当前列表。保留多选、隐藏、配对、带 XMP 旁车或元数据无法确认的照片。请核对下列文件的标记和星级。";
 "pro.f.merge" = "合并显示 JPG 和 RAW";
 "pro.f.openAll" = "批量在后期软件中打开";
 "pro.f.trashUnpicked" = "删除没挑中的照片";

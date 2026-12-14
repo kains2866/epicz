@@ -491,6 +491,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "menu.switchPair" = "JPG / RAW wechseln";
 "menu.trashUnmarked" = "Nicht markierte in den Papierkorb…";
 "menu.trashUnrated" = "Unbewertete in den Papierkorb…";
+"folderCleanup.outside" = "Fotos außerhalb der Auswahl in den Papierkorb…";
+"folderCleanup.scope" = "Nur die aktuelle Liste wird geprüft. Ausgewählte, ausgeblendete und gekoppelte Fotos sowie Fotos mit XMP-Begleitdatei oder nicht überprüfbaren Metadaten bleiben erhalten. Bitte Markierungen und Bewertungen unten prüfen.";
 "pro.f.merge" = "JPG und RAW zusammenfassen";
 "pro.f.openAll" = "Alle im Editor öffnen";
 "pro.f.trashUnpicked" = "Nicht ausgewählte Fotos löschen";
