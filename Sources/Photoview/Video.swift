@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import os
 
 /// 文件夹里的视频：只认系统自己能播的 MP4 / MOV / M4V，用 AVFoundation 播放，不带任何解码库。
 /// 实况照片配套的同名 MOV 不单独显示
@@ -21,34 +22,41 @@ enum Video {
         let playable: Bool
     }
 
-    private static var metas: [URL: Meta] = [:]
-    private static let lock = NSLock()
+    private static let metas = OSAllocatedUnfairLock(initialState: [URL: Meta]())
 
     static func cachedMeta(_ url: URL) -> Meta? {
-        lock.lock(); defer { lock.unlock() }
-        return metas[url]
+        metas.withLock { $0[url] }
     }
 
     static func forget(_ url: URL) {
-        lock.lock(); metas[url] = nil; lock.unlock()
+        metas.withLock { $0[url] = nil }
     }
 
     /// 画面尺寸（按拍摄方向转正）、时长、这台 Mac 能不能播。会读文件头，别在主线程调
+    ///
+    /// 调用方都在 GCD 后台队列上（`ImageLoader` 的缩略图、首屏、全图入口）。同步的 `tracks`、`duration`、
+    /// `isPlayable` 自 macOS 13 弃用，Swift 没有非弃用的同步替代，所以在调用方线程上等待一个
+    /// detached task 跑异步 `load`。等待发生在 GCD 线程，不占 Swift 协作池。
     static func meta(_ url: URL) -> Meta? {
         if let hit = cachedMeta(url) { return hit }
-        let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first else { return nil }
-        let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
-        let m = Meta(size: CGSize(width: abs(r.width).rounded(), height: abs(r.height).rounded()),
-                     duration: asset.duration.seconds.isFinite ? asset.duration.seconds : 0,
-                     playable: asset.isPlayable && track.isPlayable)
-        lock.lock(); metas[url] = m; lock.unlock()
-        return m
+        let semaphore = DispatchSemaphore(value: 0)
+        let box = MetaBox()
+        Task.detached(priority: .userInitiated) {
+            let meta = await loadMeta(url)
+            box.store(meta)
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return box.load()
     }
 
     /// Asynchronous `meta(_:)` for callers on a Swift concurrency path. Shares the cache.
     static func meta(_ url: URL) async -> Meta? {
         if let hit = cachedMeta(url) { return hit }
+        return await loadMeta(url)
+    }
+
+    private static func loadMeta(_ url: URL) async -> Meta? {
         let asset = AVURLAsset(url: url)
         guard let track = (try? await asset.loadTracks(withMediaType: .video))?.first else { return nil }
         guard let natural = try? await track.load(.naturalSize),
@@ -60,7 +68,7 @@ enum Video {
         let m = Meta(size: CGSize(width: abs(r.width).rounded(), height: abs(r.height).rounded()),
                      duration: duration.seconds.isFinite ? duration.seconds : 0,
                      playable: assetPlayable && trackPlayable)
-        lock.lock(); metas[url] = m; lock.unlock()
+        metas.withLock { $0[url] = m }
         return m
     }
 
@@ -339,9 +347,9 @@ final class VideoPlayback {
         guard let url = next else { return }
         self.url = url
         let slow = Volumes.isSlowStorage(url)
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task { [weak self] in
             let meta = await Video.meta(url)
-            await MainActor.run { self?.attach(url, meta: meta, slowStorage: slow) }
+            self?.attach(url, meta: meta, slowStorage: slow)
         }
     }
 
@@ -632,11 +640,18 @@ enum VideoInfo {
     }
 }
 
-/// Hands a single value from `AVAssetImageGenerator`'s completion handler to the thread that is
-/// waiting on a semaphore. The handler runs once per requested frame.
+/// Hands one value from a completion handler or detached task to the GCD thread waiting on a
+/// semaphore. Not `Sendable`-annotated because only the waiting thread reads after `signal()`.
 private final class PosterBox {
     private let lock = NSLock()
     private var image: CGImage?
     func store(_ image: CGImage?) { lock.lock(); self.image = image; lock.unlock() }
     func load() -> CGImage? { lock.lock(); defer { lock.unlock() }; return image }
+}
+
+private final class MetaBox {
+    private let lock = NSLock()
+    private var meta: Video.Meta?
+    func store(_ meta: Video.Meta?) { lock.lock(); self.meta = meta; lock.unlock() }
+    func load() -> Video.Meta? { lock.lock(); defer { lock.unlock() }; return meta }
 }
