@@ -24,8 +24,8 @@ enum Marks {
 
     /// FAT stores legacy Finder tags in AppleDouble files. Foundation hides those entries,
     /// so scan their names with readdir and read attributes only for actual companions.
-    static func cardMarkedNames(inFolder folder: URL) -> Set<String>? {
-        guard var names = CardMarks.markedNames(inFolder: folder) else { return nil }
+    static func includingLegacyTags(in folder: URL, names stored: Set<String>) -> Set<String> {
+        var names = stored
         guard let volume = Volumes.cachedInfo(for: folder), ["exfat", "msdos"].contains(volume.fsType),
               let directory = opendir(folder.path) else { return names }
         defer { closedir(directory) }

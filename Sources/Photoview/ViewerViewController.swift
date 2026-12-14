@@ -214,10 +214,7 @@ final class ViewerViewController: NSViewController {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
-    private(set) var folderGeneration = 0 {
-        didSet { pendingMarks.removeAll() }
-    }
-    private var pendingMarks: [URL: (confirmed: Bool, count: Int)] = [:]
+    private(set) var folderGeneration = 0
     private var photoSearchController: EpiczPhotoSearchController?
     private var photoSearchGeneration = 0
     private var photoSearchSelection: (current: URL?, picked: [URL], count: Int)?
@@ -4018,6 +4015,9 @@ final class ViewerViewController: NSViewController {
             : L10n.f("menu.markPicked", "标记选中的 %d 张", picked.count)
     }
 
+    private var pendingMarks: [URL: (confirmed: Bool, count: Int)] = [:]
+    private var markGeneration = 0
+
     private func pickedAllMarked(_ picked: [URL]) -> Bool {
         let set = Set(picked)
         return folder.items.filter { set.contains($0.url) }.allSatisfy(\.marked)
@@ -4035,6 +4035,10 @@ final class ViewerViewController: NSViewController {
         let targetURLs = Set(targets)
         let previouslyMarked = Set(folder.allItems.lazy.filter { $0.marked && targetURLs.contains($0.url) }.map(\.url))
         let generation = folderGeneration
+        if markGeneration != generation {
+            pendingMarks.removeAll()
+            markGeneration = generation
+        }
         for t in targets {
             pendingMarks[t, default: (previouslyMarked.contains(t), 0)].count += 1
             folder.setMarked(on, url: t)

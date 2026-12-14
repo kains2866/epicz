@@ -103,6 +103,11 @@ enum CardMarks {
 
     /// 这个文件夹里被标记的文件名（规范化）；文件夹不在「卡」上返回 nil（走访达标签那条路）
     static func markedNames(inFolder dir: URL) -> Set<String>? {
+        guard let names = storedNames(inFolder: dir) else { return nil }
+        return Marks.includingLegacyTags(in: dir, names: names)
+    }
+
+    private static func storedNames(inFolder dir: URL) -> Set<String>? {
         guard let info = appSideVolume(for: dir), let rel = relativePath(dir, in: info) else { return nil }
         lock.lock(); defer { lock.unlock() }
         guard var entry = try? load().volumes[info.key] else { return [] }
