@@ -101,15 +101,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
-        if dispatchPhotoWorkflowSelfTest(buildMenu: buildMenu) { return }
+        if dispatchSelfTests() { return }
         #endif
+        // 上次删掉的照片（可能是退出或升级前删的）如果还在废纸篓里，读回来，菜单里的「放回」「显示」照样可用
+        do { try RawRestoreJournal.recoverPending() }
+        catch { NSLog("%@", error.localizedDescription) }
+        ViewerViewController.reloadTrashRecord()
+    }
+
+    /// Command-line self-tests, screenshot modes and diagnostic dumps. Debug builds only; the
+    /// Release app starts from the production path above.
+    #if DEBUG
+    @MainActor
+    private func dispatchSelfTests() -> Bool {
+        if dispatchPhotoWorkflowSelfTest(buildMenu: buildMenu) { return true }
         if let root = RawPairSelfTest.requestedFixtures {
             Theme.apply()
             buildMenu()
             let window = newViewerWindow()
             guard let viewer = window.contentViewController as? ViewerViewController else { exit(1) }
             Task { @MainActor in exit(await viewer.runRawPairTest(in: root, app: self)) }
-            return
+            return true
         }
         if let test = CommandLine.arguments.firstIndex(of: "--languagetest") {
             guard QuietTest.on, Bundle.main.bundleIdentifier?.hasPrefix("io.github.kains2866.epicz.language-test.") == true,
@@ -123,9 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             WatermarkSelfTest.finish("watermark self-test requires the \(WatermarkSelfTest.bundleIdentifier) bundle identifier")
         }
         Theme.apply()
-        #if DEBUG
-        if dispatchPhotoSearchSelfTest(buildMenu: buildMenu) { return }
-        #endif
+        if dispatchPhotoSearchSelfTest(buildMenu: buildMenu) { return true }
         #if DEBUG && !FLIPIC_PRO
         if CommandLine.arguments.contains("--beforeafterviewertest") {
             guard QuietTest.on, Bundle.main.bundleIdentifier == EpiczBeforeAfterViewerSelfTest.bundleIdentifier else {
@@ -138,13 +148,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in
                 exit(await EpiczBeforeAfterViewerSelfTest.run(viewer: viewer, menu: NSApp.mainMenu))
             }
-            return
+            return true
         }
         #endif
         // 删除落点自测：--trashtest <文件夹>，跑完自己退出
         if let i = CommandLine.arguments.firstIndex(of: "--trashtest"), i + 1 < CommandLine.arguments.count {
             TrashSelfTest.run(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
-            return
+            return true
         }
         // 崩溃报告自测：--crashreporttest <工作文件夹>，不碰真实报告文件夹、偏好设置和网络，最后一行 CRASHTEST summary
         if let i = CommandLine.arguments.firstIndex(of: "--crashreporttest") {
@@ -154,20 +164,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--listbench"), i + 1 < CommandLine.arguments.count {
             TagSelfTest.listBench(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
         }
-        // 上次删掉的照片（可能是退出或升级前删的）如果还在废纸篓里，读回来，菜单里的「放回」「显示」照样可用
-        do { try RawRestoreJournal.recoverPending() }
-        catch { NSLog("%@", error.localizedDescription) }
-        ViewerViewController.reloadTrashRecord()
         // 废纸篓浏览窗口截图：--trashbrowseshot <png>
         if let i = CommandLine.arguments.firstIndex(of: "--trashbrowseshot"), i + 1 < CommandLine.arguments.count {
             TrashBrowserWindowController.shared.debugShot(to: CommandLine.arguments[i + 1])
-            return
+            return true
         }
         // 只扫废纸篓里的照片：--trashscan [数量]，给排查用
         if let i = CommandLine.arguments.firstIndex(of: "--trashscan") {
             let limit = i + 1 < CommandLine.arguments.count ? (Int(CommandLine.arguments[i + 1]) ?? 100) : 100
             TrashSelfTest.scanOnly(limit: limit)
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--peekopentest"), i + 1 < CommandLine.arguments.count {
             // --peekopentest <照片>：按设置打开单张照片，记录是否直接进入贴合预览；再按空格回到普通窗口
@@ -205,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     NSApp.terminate(nil)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--setrating"), i + 2 < CommandLine.arguments.count, let n = Int(CommandLine.arguments[i + 1]) {
             // --setrating <星级> <文件...>：测试前准备星级
@@ -213,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NSLog("SETRATING %@ %d ok=%d", (path as NSString).lastPathComponent, n, Rating.write(n, to: URL(fileURLWithPath: path)) ? 1 : 0)
             }
             NSApp.terminate(nil)
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--bothtest"), i + 1 < CommandLine.arguments.count {
             // --bothtest <文件...>：同一张照片上标记和评星互不影响（评星改写文件后标签还在）
@@ -228,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       Rating.write(0, to: url) ? 1 : 0, tags(), Rating.read(url))
             }
             NSApp.terminate(nil)
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--winsizecold"), i + 1 < CommandLine.arguments.count {
             // --winsizecold <文件> [宽x高]：冷启动打开一张，报窗口大小；给了大小就改成它再退出，下一次冷启动看是否沿用
@@ -243,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if target.count == 2 { w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - target[1], width: target[0], height: target[1]), display: true) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--winsizetest"), i + 2 < CommandLine.arguments.count {
             // --winsizetest <文件1> <文件2>：从访达双击打开、拖窗口大小、关窗，下次双击要沿用上次的大小。
@@ -293,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let savedFrame { UserDefaults.standard.set(savedFrame, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
                 NSApp.terminate(nil)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--multiwintest"), i + 1 < CommandLine.arguments.count {
             // --multiwintest <文件...>：模拟从访达逐个打开、一次打开多张、关掉一个、改设置、关掉开关后替换
@@ -329,7 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let savedThumb { UserDefaults.standard.set(savedThumb, forKey: "thumbSize") } else { UserDefaults.standard.removeObject(forKey: "thumbSize") }
                 NSApp.terminate(nil)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--listtest"), i + 1 < CommandLine.arguments.count {
             // --listtest <文件>：打开一个文件，列出同文件夹里能翻到的图片，逐张确认解码出画面
@@ -339,7 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             windowController.open(URL(fileURLWithPath: CommandLine.arguments[i + 1]))
             let vc = windowController.contentViewController as? ViewerViewController
             vc?.runListTest()
-            return
+            return true
         }
         if CommandLine.arguments.contains("--selfupdatetest") || CommandLine.arguments.contains("--selfupdatenow") {
             guard ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"] != nil, UpdateChecker.feedURL != nil else {
@@ -377,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--exifdump") {
             // --exifdump <文件...>：打印照片信息面板会显示的各项（诊断用）
@@ -393,12 +399,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 exit(0)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--crashprompttest"), i + 1 < CommandLine.arguments.count {
             let out = CommandLine.arguments[i + 1]
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { CrashPromptShot.run(outDir: out) }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--settingstabtest"), i + 1 < CommandLine.arguments.count {
             buildMenu()
@@ -406,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             License.install()
             #endif
             SettingsWindowController.shared.debugTabTest(outDir: CommandLine.arguments[i + 1])
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--settingspanes"), i + 1 < CommandLine.arguments.count {
             buildMenu()
@@ -414,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             License.install()
             #endif
             SettingsWindowController.shared.debugShotAllPanes(outDir: CommandLine.arguments[i + 1])
-            return
+            return true
         }
         #if FLIPIC_PRO
         if let i = CommandLine.arguments.firstIndex(of: "--clipsettingstest"), i + 1 < CommandLine.arguments.count {
@@ -422,7 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             buildMenu()
             License.install()
             ClipSettingsTest.run(outDir: CommandLine.arguments[i + 1])
-            return
+            return true
         }
         #endif
         if let i = CommandLine.arguments.firstIndex(of: "--cleanup-report"), i + 1 < CommandLine.arguments.count {
@@ -432,7 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("CLEANUP-REPORT pro=%d unlocked=%d", CleanupResult.burstClosedEyes != nil ? 1 : 0, License.isUnlocked ? 1 : 0)
             #endif
             CleanupDebug.report(folder: CommandLine.arguments[i + 1])
-            return
+            return true
         }
         buildMenu()
         #if FLIPIC_PRO
@@ -459,7 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runStripSelShot(out: out)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--strip-shot"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -469,7 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runStripShot(outDir: outDir)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--lens-shots"), i + 3 < CommandLine.arguments.count {
             let args = CommandLine.arguments
@@ -479,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runLensShots(outDir: args[i + 1], edited: args[i + 3])
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--trip-shots"), i + 3 < CommandLine.arguments.count {
             let args = CommandLine.arguments
@@ -489,7 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runTripShots(outDir: args[i + 1], keysPath: args[i + 3])
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--zang-shots"), i + 4 < CommandLine.arguments.count {
             let args = CommandLine.arguments
@@ -499,12 +505,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runZangShots(outDir: args[i + 1], keysPath: args[i + 3], edited: args[i + 4])
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--zang-wb"), i + 2 < CommandLine.arguments.count {
             let a1 = CommandLine.arguments[i + 1], a2 = CommandLine.arguments[i + 2]
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { WorkbenchTest.runZang(outDir: a1, spec: a2) }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--info-dump") {
             // 测试用：把信息面板里的字段打出来
@@ -516,7 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 NSApp.terminate(nil)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--feedback-test"), i + 1 < CommandLine.arguments.count {
             let folder = CommandLine.arguments[i + 1]
@@ -526,7 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runFeedbackTest()
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--video-test"), i + 1 < CommandLine.arguments.count {
             let folder = CommandLine.arguments[i + 1]
@@ -536,7 +542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runVideoTest()
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--swipe-test"), i + 1 < CommandLine.arguments.count {
             let file = CommandLine.arguments[i + 1]
@@ -546,7 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runSwipeTest()
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--reload-test"), i + 1 < CommandLine.arguments.count {
             let file = CommandLine.arguments[i + 1]
@@ -556,7 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runReloadTest()
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--eye-toggle-test"), i + 1 < CommandLine.arguments.count {
             let folder = CommandLine.arguments[i + 1]
@@ -566,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runEyeToggleTest()
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--vs-shots"), i + 3 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2], zp = CommandLine.arguments[i + 3]
@@ -576,7 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runVsShots(outDir: outDir, zoomPoint: zp)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--cull-shots"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -586,7 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runCullShots(outDir: outDir)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--iomeasure"), i + 3 < CommandLine.arguments.count {
             // --iomeasure <文件夹> <viewer|viewer-date|viewer-bigthumb|workbench> <输出目录> [秒数]：量打开文件夹读了多少磁盘，最后一行 IOMEASURE summary
@@ -597,14 +603,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 IOMeasure.run(folder: folder, mode: mode, outDir: outDir, seconds: secs,
                               viewer: self?.windowController?.contentViewController as? ViewerViewController)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--workbenchtest"), i + 2 < CommandLine.arguments.count {
             // --workbenchtest <输出目录> <文件夹…>：工作台第 1 期的主要操作走一遍，每步截图
             let outDir = CommandLine.arguments[i + 1]
             let folders = CommandLine.arguments[(i + 2)...].filter { !$0.hasPrefix("-") && !$0.hasPrefix("(") }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { WorkbenchTest.run(outDir: outDir, folders: folders) }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--wbentrytest"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -612,7 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.open(URL(fileURLWithPath: folder))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowController?.runWorkbenchEntryTest(outDir: outDir) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--themeshot"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -620,7 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.open(URL(fileURLWithPath: folder))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowController?.runThemeShots(outDir: outDir) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--wbnoviewertest"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -628,7 +634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.open(URL(fileURLWithPath: folder))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowController?.runWorkbenchNoViewerTest(outDir: outDir) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--wbtrashracetest"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -636,7 +642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.open(URL(fileURLWithPath: folder))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowController?.runWorkbenchTrashRaceTest(outDir: outDir) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--wbfocustest"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -644,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.open(URL(fileURLWithPath: folder))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowController?.runWorkbenchFocusTest(outDir: outDir) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--wbviewertest"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -652,7 +658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.windowController?.open(URL(fileURLWithPath: folder))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowController?.runWorkbenchViewerTest(outDir: outDir) }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--eyezoomtest"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2]
@@ -662,7 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runEyeZoomTest(outDir: outDir)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--contentsearchtest"), i + 1 < CommandLine.arguments.count {
             // --contentsearchtest <文件夹> [截图文件夹]：按内容查找（分析计时、各个查询的结果、结果里翻页、Esc、缓存）
@@ -674,7 +680,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runContentSearchTest(outDir: outDir)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--contentpreparetest"), i + 3 < CommandLine.arguments.count {
             // --contentpreparetest <大文件夹> <小文件夹> <截图文件夹>：用过按内容查找的人，闲下来后在后台提前分析
@@ -682,7 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runContentPrepareTest(big: big, small: small, outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--film-shots"), i + 3 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1], folder = CommandLine.arguments[i + 2], wide = CommandLine.arguments[i + 3]
@@ -692,17 +698,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runFilmShots(outDir: outDir, wideFolder: wide)
                 }
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--revoketest"), i + 1 < CommandLine.arguments.count {
             RevokeTest.run(keyFile: CommandLine.arguments[i + 1])
-            return
+            return true
         }
         #if DEBUG
         if let i = CommandLine.arguments.firstIndex(of: "--licensebindtest"), i + 2 < CommandLine.arguments.count {
             // --licensebindtest <激活码文件> <另一个激活码文件>：绑定 Mac；FLIPIC_LICENSE_SERVER、FLIPIC_LICENSE_PUBKEY 指向本地测试服务器和测试公钥
             LicenseBindingTest.run(keyFile: CommandLine.arguments[i + 1], otherKeyFile: CommandLine.arguments[i + 2])
-            return
+            return true
         }
         #endif
         if let i = CommandLine.arguments.firstIndex(of: "--protest2"), i + 1 < CommandLine.arguments.count {
@@ -713,7 +719,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runProTest2()
                 }
             }
-            return
+            return true
         }
         #if FLIPIC_PRO
         if let i = CommandLine.arguments.firstIndex(of: "--splittest"), i + 2 < CommandLine.arguments.count {
@@ -722,7 +728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runSplitTest(outDir: outDir, folder: folder)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--filmtest"), i + 1 < CommandLine.arguments.count {
             // --filmtest <工作文件夹> [RAW 文件夹] [--ui-only]：胶片滤镜的自测，最后一行 FILMTEST checks=N failures=M
@@ -731,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runFilmTest(outDir: outDir, rawDir: raw)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--namematchtest"), i + 1 < CommandLine.arguments.count {
             // --namematchtest <工作文件夹>：客户文件名清单匹配（Pro）自测，最后一行 NAMEMATCH summary
@@ -739,7 +745,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runNameMatchTest(outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--luttest"), i + 1 < CommandLine.arguments.count {
             // --luttest <工作文件夹>：自定义 .cube 3D LUT（Pro）自测，最后一行 LUTTEST summary
@@ -747,7 +753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runCustomLUTTest(outDir: outDir)
             }
-            return
+            return true
         }
         #endif
         if let i = CommandLine.arguments.firstIndex(of: "--presettest"), i + 1 < CommandLine.arguments.count {
@@ -758,7 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runPresetTest(outDir: outDir, rawDir: raw)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--protest"), i + 3 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1]
@@ -773,7 +779,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     (self?.windowController?.contentViewController as? ViewerViewController)?.runProTest(outDir: outDir, keyFile: keyFile)
                 }
             }
-            return
+            return true
         }
         #endif
         if let i = CommandLine.arguments.firstIndex(of: "--xmplabeltest"), i + 1 < CommandLine.arguments.count {
@@ -782,7 +788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runXmpLabelTest(outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--inspecttest"), i + 1 < CommandLine.arguments.count {
             // --inspecttest <工作文件夹>：直方图/过曝警示/焦点峰值/对焦框/EXIF模板改名/外接盘快开自测，最后一行 INSPECT summary
@@ -790,14 +796,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runInspectTest(outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--mismatchtest"), i + 1 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1]
             Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runFormatMismatchTest(outDir: outDir)
             }
-            return
+            return true
         }
         #if FLIPIC_PRO
         if let i = CommandLine.arguments.firstIndex(of: "--pairvtest"), i + 1 < CommandLine.arguments.count {
@@ -805,14 +811,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
                 WorkbenchPairSwitchTest.run(outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--batchexporttest"), i + 1 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1]
             Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
                 BatchExportSelectAllTest.run(outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--filmstriprottest"), i + 1 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1]
@@ -821,7 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
                 FilmstripRotateSelfTest.run(outDir: outDir, cr3Sample: cr3)
             }
-            return
+            return true
         }
         #endif
         if let i = CommandLine.arguments.firstIndex(of: "--extcachetest"), i + 1 < CommandLine.arguments.count {
@@ -830,7 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runExtCacheTest(outDir: outDir)
             }
-            return
+            return true
         }
         if let i = CommandLine.arguments.firstIndex(of: "--xhs-shots"), i + 2 < CommandLine.arguments.count {
             let outDir = CommandLine.arguments[i + 1]
@@ -1544,9 +1550,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 self?.windowController?.runShotSequence(outDir: outDir)
             }
-            return
+            return true
         }
+        return false
     }
+    #endif
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard searchIndexMaintenance != nil else { return }
