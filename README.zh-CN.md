@@ -69,7 +69,7 @@ bash scripts/test_app_identity.sh build/epicz.app
 
 用 `library-batch-core` 验证批量任务取消与交付校验，用 `photokit-protocol-core` 验证资源标识与摘要，用 `export-preset-core` 验证导出预设存储。`epicz-export-preset-test` 在隔离应用中覆盖预设面板与批量导出。
 
-`packaging` 套件运行 `scripts/release_preflight.sh`，因此会构建通用 Release 应用，并检查签名前的包内容。macOS CI 会运行 SwiftPM 测试和这项打包检查，并把日志与 XCTest 报告保存为构建产物。
+`packaging` 套件运行 `scripts/release_preflight.sh` 构建并检查通用 Release 应用，再在隔离目录中启动成品、打开测试图片并确认查看器窗口和清晰图出现。需要 macOS 图形会话。macOS CI 运行 SwiftPM 测试和这项打包检查，并保存日志与 XCTest 报告。
 
 ## 鸣谢
 

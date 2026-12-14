@@ -103,8 +103,9 @@
 "msg.rotAnimated" = "Le immagini animate non supportano il salvataggio della rotazione";
 "msg.rotSaving" = "Salvataggio…";
 "msg.rotHint" = "Vista ruotata · ⌘⌥S per salvare nel file";
+"alert.close" = "Chiudi";
 "about.body" = "■ INFORMAZIONI
-Un visualizzatore di immagini nativo per macOS: apertura immediata, navigazione fluida tra cartelle, zoom a gesti ed EXIF a colpo d'occhio. Le foto vengono elaborate sul tuo Mac: nessuna raccolta di dati personali, nessun account. Si connette solo per controllare gli aggiornamenti, scaricare il modello di riconoscimento, attivare Pro, inviare il feedback che scrivi o inviare una segnalazione di arresto dopo che hai fatto clic su Invia.
+Sfoglia, seleziona, cerca ed esporta le foto dalle cartelle del Finder e dalla libreria foto di sistema. La ricerca avviene sul Mac. Foto può scaricare gli originali da iCloud su richiesta. Alcune funzioni richiedono il download di modelli di riconoscimento o lingue di traduzione da parte di macOS.
 
 ■ UTILIZZO
 Trascina una cartella o un'immagine nella finestra per sfogliare; oppure clic destro su un'immagine nel Finder e apri con Flipic.

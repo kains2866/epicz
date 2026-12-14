@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "Resources"
 LOCALES = "ar de en es fr it ja ko pt-BR ru tr vi zh-Hans zh-Hant".split()
-HOST_KEYS = ("library.open", "library.openHint", "library.denied", "library.restricted", "library.settings",
+HOST_KEYS = ("about.body", "alert.close", "library.open", "library.openHint", "library.denied", "library.restricted", "library.settings",
              "library.packageSelection", "library.packageHint", "library.busy")
 VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "allPhotos", "albums", "position", "showSaved", "loading", "empty", "cloud",

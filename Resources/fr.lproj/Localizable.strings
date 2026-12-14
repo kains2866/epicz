@@ -103,8 +103,9 @@
 "msg.rotAnimated" = "Les images animées ne prennent pas en charge l'écriture de la rotation";
 "msg.rotSaving" = "Enregistrement…";
 "msg.rotHint" = "Vue pivotée · ⌘⌥S pour enregistrer dans le fichier";
+"alert.close" = "Fermer";
 "about.body" = "■ À PROPOS
-Une visionneuse d'images native pour macOS : ouverture instantanée, navigation fluide entre dossiers, zoom gestuel et EXIF en un coup d'œil. Les photos sont traitées sur votre Mac : aucune collecte de données personnelles, aucun compte. L’app ne se connecte que pour vérifier les mises à jour, télécharger le modèle de reconnaissance, activer Pro, envoyer un avis que vous avez écrit ou envoyer un rapport de plantage une fois que vous avez cliqué sur Envoyer.
+Parcourez, sélectionnez, recherchez et exportez vos photos depuis les dossiers du Finder et la photothèque système. La recherche se fait sur votre Mac. Photos peut télécharger les originaux depuis iCloud à votre demande. Certaines fonctions nécessitent que macOS télécharge des modèles de reconnaissance ou des langues de traduction.
 
 ■ UTILISATION
 Déposez un dossier ou une image dans la fenêtre pour parcourir ; ou clic droit sur une image dans le Finder → Ouvrir avec Flipic.

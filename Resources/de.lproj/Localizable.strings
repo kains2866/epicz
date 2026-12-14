@@ -103,8 +103,9 @@
 "msg.rotAnimated" = "Animierte Bilder unterstützen das Zurückschreiben der Drehung nicht";
 "msg.rotSaving" = "Wird gesichert…";
 "msg.rotHint" = "Ansicht gedreht · ⌘⌥S zum Sichern in der Datei";
+"alert.close" = "Schließen";
 "about.body" = "■ ÜBER
-Ein nativer macOS-Bildbetrachter: sofortiges Öffnen, flüssige Ordner-Navigation, Gesten-Zoom und EXIF auf einen Blick. Fotos werden nur auf Ihrem Mac verarbeitet, ohne Erfassung persönlicher Daten und ohne Konto. Online geht die App nur, um nach Updates zu suchen, das Erkennungsmodell zu laden, Pro zu aktivieren, Ihr Feedback zu senden oder einen Absturzbericht zu übermitteln, nachdem Sie auf „Senden“ geklickt haben.
+Fotos in Finder-Ordnern und der Systemfotomediathek ansehen, auswählen, suchen und exportieren. Die Suche läuft auf deinem Mac. Bei Bedarf lädt „Fotos“ Originale aus iCloud. Für manche Funktionen lädt macOS Erkennungsmodelle oder Sprachpakete für Übersetzungen.
 
 ■ BENUTZUNG
 Ordner oder Bild in dieses Fenster ziehen zum Ansehen; oder im Finder Rechtsklick → Mit Flipic öffnen.

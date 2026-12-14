@@ -69,7 +69,7 @@ Run `swift test --filter LibraryPicksCoreTests` for local picks, color labels, r
 
 Use `library-batch-core` to check batch cancellation and handoff validation, `photokit-protocol-core` to check resource identity and digesting, and `export-preset-core` to check the export preset store. `epicz-export-preset-test` covers the preset panels and batch export in the isolated app.
 
-The `packaging` suite runs `scripts/release_preflight.sh`, so it builds the universal Release app and checks the bundle that signing would receive. The macOS CI workflow runs the SwiftPM suites and this packaging check, and keeps the logs and XCTest reports as an artifact.
+The `packaging` suite runs `scripts/release_preflight.sh` to build and inspect the universal Release app. It then launches the packaged viewer in an isolated home and checks for a visible window and a full-quality preview of a test image. This requires a macOS graphical session. The macOS CI workflow runs the SwiftPM suites and this packaging check, and keeps the logs and XCTest reports as an artifact.
 
 ## Acknowledgments
 
