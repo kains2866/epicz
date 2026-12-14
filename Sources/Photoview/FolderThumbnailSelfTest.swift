@@ -127,6 +127,10 @@ extension FilmstripCenterSelfTest {
             filled("in-place")
             reload()
             let partner = dir.appendingPathComponent("1.png")
+            let selected = Set(model.items.indices.compactMap { index in
+                [replaced, partner].contains(model.items[index].url) ? IndexPath(item: index, section: 0) : nil
+            })
+            collection.selectionIndexPaths = selected
             try write(2, .magenta)
             try write(1, .black)
             NotificationCenter.default.post(name: Notification.Name("FlipicPhotosOverwritten"), object: [replaced, partner])
@@ -134,6 +138,8 @@ extension FilmstripCenterSelfTest {
             check([replaced, partner].allSatisfy { url in
                 model.items.first { $0.url == url }?.thumbnailStamp == FolderWatcher.stamp(of: url)
             }, "overwrite updates both versions before reloading cells")
+            check(selected.count == 2 && collection.selectionIndexPaths == selected,
+                  "overwriting selected photos preserves the export selection")
             deliver("overwrite")
             filled("overwrite")
             reload()

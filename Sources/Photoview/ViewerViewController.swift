@@ -1297,10 +1297,7 @@ final class ViewerViewController: NSViewController {
         // 更新各窗口中原图和配对文件的版本，再让可见格子查缓存，避免迟到的旧解码重新命中。
         folder.noteOwnWrites(Array(changed))
         prefetchedURLs.subtract(changed)
-        let rows = folder.items.indices.filter { changed.contains(folder.items[$0].url) }
-        if !rows.isEmpty {
-            filmstrip.collectionView.reloadItems(at: Set(rows.map { IndexPath(item: $0, section: 0) }))
-        }
+        loadVisibleFilmstripThumbs()
         guard let search = photoSearchController, search.isMounted, search.status != .idle else { return }
         let affectsSearch = folder.photoSearchCandidates.contains { url in
             changed.contains(url.standardizedFileURL)
@@ -1968,10 +1965,8 @@ final class ViewerViewController: NSViewController {
         for u in changed { FilmCache.shared.invalidate(path: u.standardizedFileURL.path) }
         #endif
         let changedURLs = Set(changed)
-        let rows = folder.items.enumerated().compactMap { index, item in
-            changedURLs.contains(item.url) ? IndexPath(item: index, section: 0) : nil
-        }
-        filmstrip.collectionView.reloadItems(at: Set(rows))
+        // reloadItems can clear a multi-selection. Rebind visible cells by version instead.
+        loadVisibleFilmstripThumbs()
         guard let url = folder.current?.url, changedURLs.contains(url) else { return }
         guard mainViewerActive else { showImage(resetToFit: false); return }
         invalidateLUTSource()
