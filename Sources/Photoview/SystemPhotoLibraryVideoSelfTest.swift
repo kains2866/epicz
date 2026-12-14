@@ -133,10 +133,17 @@ enum SystemPhotoLibraryVideoSelfTest {
             return nil
         }
         func hoverTransport(in viewer: SystemPhotoLibraryViewController) {
-            viewer.view.layoutSubtreeIfNeeded()
-            guard let bar = viewer.canvas.superview?.subviews.compactMap({ $0 as? VideoBar }).first else { return }
-            let frame = bar.convert(bar.bounds, to: viewer.view)
-            viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: frame.midY))
+            // Layout can move the bar during a strip transition. Production also ignores pointer moves during a drag.
+            let visible = wait {
+                viewer.view.layoutSubtreeIfNeeded()
+                guard NSEvent.pressedMouseButtons == 0,
+                      let bar = viewer.canvas.superview?.subviews.compactMap({ $0 as? VideoBar }).first else { return false }
+                let frame = bar.convert(bar.bounds, to: viewer.view)
+                viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: frame.midY))
+                viewer.view.layoutSubtreeIfNeeded()
+                return !bar.isHiddenOrHasHiddenAncestor && bar.alphaValue > 0.99 && frame == bar.convert(bar.bounds, to: viewer.view)
+            }
+            if !visible { NSLog("LIBRARYVIDEO transport hover timed out, mouse buttons=%lu", NSEvent.pressedMouseButtons) }
         }
         let file = fixtures.appendingPathComponent("independent-video.mp4").resolvingSymlinksInPath()
         guard RawPairSelfTest.contains(file, in: fixtures), FileManager.default.fileExists(atPath: file.path),
@@ -325,7 +332,11 @@ enum SystemPhotoLibraryVideoSelfTest {
                       "leaving the transport hides it and restores Photos canvas focus")
                 library.toggleFilmstrip(nil)
                 hoverTransport(in: library)
-                check(clickPlay(bar), "the finished clip can replay from the transport")
+                let replay = find(AVPlayerView.self, in: library.view)?.player
+                check(clickPlay(bar) && wait {
+                    guard let replay else { return false }
+                    return replay.timeControlStatus == .playing && (0.01 ..< 2).contains(replay.currentTime().seconds)
+                }, "the finished clip can replay from the transport")
                 library.view.layoutSubtreeIfNeeded()
                 check(clickThumbnail(library.strip, at: 1), "Photos thumbnail receives the click")
                 check(library.displayedAsset == still && find(VideoBar.self, in: library.view) == nil && find(AVPlayerView.self, in: library.view) == nil, "Photos strip navigation releases the player and video controls")

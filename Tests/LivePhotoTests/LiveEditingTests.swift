@@ -1,0 +1,218 @@
+import XCTest
+import PhotosUI
+@testable import Flipic
+
+private final class Asset: PHAsset, @unchecked Sendable {
+    var fixtureHidden = false
+    var writable = true
+    var adjusted = true
+    var revision = Date(timeIntervalSince1970: 42)
+    var requests = [Bool]()
+    var cancelled = [PHContentEditingInputRequestID]()
+    var callback: ((PHContentEditingInput?, [AnyHashable: Any]) -> Void)?
+    override var localIdentifier: String { "fixture" }
+    override var pixelWidth: Int { 64 }
+    override var pixelHeight: Int { 48 }
+    override var mediaType: PHAssetMediaType { .image }
+    override var mediaSubtypes: PHAssetMediaSubtype { .photoLive }
+    override var playbackStyle: PHAsset.PlaybackStyle { .livePhoto }
+    override var modificationDate: Date? { revision }
+    override var isHidden: Bool { fixtureHidden }
+    override var hasAdjustments: Bool { adjusted }
+    override func canPerform(_ editOperation: PHAssetEditOperation) -> Bool { writable && editOperation == .content }
+    override func requestContentEditingInput(with options: PHContentEditingInputRequestOptions?,
+        completionHandler: @escaping (PHContentEditingInput?, [AnyHashable: Any]) -> Void) -> PHContentEditingInputRequestID {
+        requests.append(options?.isNetworkAccessAllowed == true)
+        callback = completionHandler
+        return PHContentEditingInputRequestID(requests.count)
+    }
+    override func cancelContentEditingInputRequest(_ requestID: PHContentEditingInputRequestID) { cancelled.append(requestID) }
+}
+
+private final class Access: LiveEditingAccess, @unchecked Sendable {
+    let asset = Asset()
+    var status = PHAuthorizationStatus.limited
+    var member = true
+    var types: [PHAssetResourceType] = [.photo, .pairedVideo, .fullSizePhoto, .fullSizePairedVideo]
+    var reverts = 0
+    var beforeTransaction: (() -> Void)?
+    var target: LiveEditTarget {
+        let item = LibraryImageItem(id: asset.localIdentifier, pixelSize: CGSize(width: 64, height: 48),
+                                    modificationDate: asset.revision, isLivePhoto: true, hasAdjustments: asset.adjusted)
+        return LiveEditTarget(access: self, item: item, albumID: "fixture-album")
+    }
+    func fetch(_ id: String) -> PHAsset? { id == asset.localIdentifier ? asset : nil }
+    func contains(_ asset: PHAsset, inAlbum id: String) -> Bool { member && id == "fixture-album" }
+    func hasPairedVideo(_ asset: PHAsset) -> Bool { types.contains(.pairedVideo) }
+    func liveResources(_ asset: PHAsset) -> [PHAssetResourceType] { types }
+    func makeOutput(for input: PHContentEditingInput) -> PHContentEditingOutput { fatalError("Unexpected PhotoKit output") }
+    func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws { XCTFail("Unexpected PhotoKit commit") }
+    func revert(asset: @escaping () throws -> PHAsset) throws {
+        beforeTransaction?()
+        _ = try asset()
+        reverts += 1
+    }
+}
+
+@MainActor private final class Renderer: LiveRendering {
+    var previews = [(Result<Playback, Error>) -> Void]()
+    var saves = [(Result<Change, Error>) -> Void]()
+    var rendered: LiveExposure?
+    var cancelled = 0
+    func preview(_ exposure: LiveExposure, size: CGSize, done: @escaping (Result<Playback, Error>) -> Void) { previews.append(done) }
+    func render(_ exposure: LiveExposure, done: @escaping (Result<Change, Error>) -> Void) { rendered = exposure; saves.append(done) }
+    func cancel() { cancelled += 1 }
+}
+
+final class LiveEditingTests: XCTestCase {
+    @MainActor func testSheetUsesMockInputAndDismissesOnCancel() async throws {
+        _ = NSApplication.shared
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        host.alphaValue = 0
+        host.orderFront(nil)
+        defer { host.close() }
+        let access = Access(), sheet = LiveEditSheet(target: access.target, current: { true })
+        var saved: Bool?
+        sheet.present(in: host) { saved = $0 }
+        let panel = try XCTUnwrap(host.attachedSheet)
+        let stack = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSStackView }.first)
+        let player = try XCTUnwrap(stack.arrangedSubviews.first as? PHLivePhotoView)
+        XCTAssertGreaterThan(player.bounds.height, 150)
+        XCTAssertGreaterThan(player.bounds.width, 400)
+        XCTAssertEqual(access.asset.requests, [false])
+        sheet.draft.cancel()
+        XCTAssertEqual(access.asset.cancelled, [1])
+        XCTAssertEqual(saved, false)
+    }
+
+    func testScopeAndOriginalPairCheckedInsideRevert() throws {
+        let access = Access(), target = access.target
+        XCTAssertNoThrow(try target.validate())
+        access.asset.fixtureHidden = true
+        XCTAssertThrowsError(try target.validate())
+        access.asset.fixtureHidden = false
+        access.asset.writable = false
+        XCTAssertThrowsError(try target.validate())
+        access.asset.writable = true
+        access.types.removeFirst()
+        XCTAssertThrowsError(try target.revert())
+        access.types.append(.photo)
+        access.beforeTransaction = { [weak access] in access?.member = false }
+        XCTAssertThrowsError(try target.revert())
+        XCTAssertEqual(access.reverts, 0)
+        access.member = true
+        access.asset.revision.addTimeInterval(1)
+        XCTAssertThrowsError(try target.validate())
+    }
+
+    func testExposureOnSyntheticFramesPreservesExtentAndDirection() throws {
+        let context = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: NSNull()])
+        let exposure = LiveExposure(ev: 1)
+        for scale in [1, 2] {
+            let extent = CGRect(x: 4, y: 8, width: 16 * scale, height: 12 * scale)
+            let red = CIImage(color: CIColor(red: 0.2, green: 0, blue: 0)).cropped(to: extent)
+            let right = extent.divided(atDistance: extent.width / 2, from: .maxXEdge).slice
+            let green = CIImage(color: CIColor(red: 0, green: 0.2, blue: 0)).cropped(to: right)
+            let frame = green.composited(over: red)
+            let result = exposure.process(frame)
+            XCTAssertEqual(result.extent, extent)
+            func sample(_ image: CIImage, x: CGFloat) -> [UInt8] {
+                var pixel = [UInt8](repeating: 0, count: 4)
+                context.render(image, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: 9, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+                return pixel
+            }
+            XCTAssertGreaterThan(sample(result, x: 5)[0], sample(frame, x: 5)[0])
+            XCTAssertEqual(sample(result, x: 5)[1], 0)
+            XCTAssertGreaterThan(sample(result, x: extent.maxX - 1)[1], 0)
+        }
+        XCTAssertTrue(LiveExposure.validTiming(duration: CMTime(value: 90, timescale: 30), photoTime: CMTime(value: 45, timescale: 30)))
+        XCTAssertFalse(LiveExposure.validTiming(duration: .invalid, photoTime: .zero))
+        XCTAssertFalse(LiveExposure.validTiming(duration: .zero, photoTime: .zero))
+        XCTAssertFalse(LiveExposure.validTiming(duration: CMTime(value: 1, timescale: 2), photoTime: CMTime(value: 1, timescale: 1)))
+    }
+
+    @MainActor func testLocalFirstAndCancelledDownload() async {
+        let access = Access(), draft = LiveDraft(target: access.target, current: { true })
+        let cloud = expectation(description: "Cloud opt-in")
+        draft.didChange = { phase, _ in if phase == .cloud { cloud.fulfill() } }
+        draft.prepare()
+        access.asset.callback?(nil, [PHContentEditingInputResultIsInCloudKey: true])
+        await fulfillment(of: [cloud], timeout: 2)
+        XCTAssertEqual(access.asset.requests, [false])
+        draft.prepare(network: true)
+        draft.cancel()
+        access.asset.callback?(nil, [:])
+        await Task.yield()
+        XCTAssertEqual(access.asset.requests, [false, true])
+        XCTAssertEqual(access.asset.cancelled, [2])
+        XCTAssertEqual(draft.phase, .closed)
+    }
+
+    @MainActor func testSupersededPreviewAndCancelledRenderCannotPublish() async {
+        let draft = LiveDraft(target: Access().target, current: { true }), renderer = Renderer()
+        draft.attach(renderer)
+        draft.preview(1.2)
+        renderer.previews[0](.success { _ in })
+        draft.save()
+        XCTAssertTrue(renderer.saves.isEmpty)
+        renderer.previews[1](.success { _ in })
+        draft.save()
+        XCTAssertEqual(renderer.rendered?.ev, 1.2)
+        let count = renderer.cancelled
+        draft.cancel()
+        renderer.saves[0](.success { XCTFail("Cancelled render was published") })
+        XCTAssertEqual(renderer.cancelled, count + 1)
+        XCTAssertEqual(draft.phase, .closed)
+    }
+
+    @MainActor func testRevocationDuringSave() async {
+        let access = Access(), renderer = Renderer(), draft = LiveDraft(target: access.target, current: { true })
+        draft.attach(renderer)
+        draft.preview(-0.5)
+        renderer.previews.last?(.success { _ in })
+        draft.save()
+        access.status = .denied
+        renderer.saves.first?(.success { XCTFail("Published after permission loss") })
+        XCTAssertEqual(draft.phase, .failed)
+    }
+
+    @MainActor func testFailedPreviewAndRenderNeverSubmitAnOutput() async {
+        let renderer = Renderer(), draft = LiveDraft(target: Access().target, current: { true })
+        draft.attach(renderer)
+        draft.preview(1)
+        renderer.previews.last?(.failure(LibraryEditingError.encoding))
+        XCTAssertEqual(draft.phase, .failed)
+        draft.save()
+        XCTAssertTrue(renderer.saves.isEmpty)
+        draft.preview(0.2)
+        renderer.previews.last?(.success { _ in })
+        draft.save()
+        renderer.saves.first?(.failure(LibraryEditingError.encoding))
+        XCTAssertEqual(draft.phase, .failed)
+        XCTAssertFalse(draft.canSave)
+        XCTAssertFalse(SystemPhotoLibraryEditing.hasActiveSave)
+    }
+
+    @MainActor func testSaveAndRevertCommitOnlyOnce() async {
+        for revert in [false, true] {
+            let access = Access(), renderer = Renderer(), draft = LiveDraft(target: access.target, current: { true })
+            let complete = expectation(description: "Saved")
+            draft.finish = { saved in XCTAssertTrue(saved); complete.fulfill() }
+            draft.attach(renderer)
+            draft.preview(0.5)
+            renderer.previews.last?(.success { _ in })
+            if revert { draft.revert() }
+            else {
+                draft.save()
+                renderer.saves.first?(.success {})
+                renderer.saves.first?(.success { XCTFail("Repeated output") })
+            }
+            XCTAssertEqual(draft.phase, .committing)
+            draft.cancel()
+            await fulfillment(of: [complete], timeout: 2)
+            XCTAssertEqual(draft.phase, .closed)
+            XCTAssertEqual(access.reverts, revert ? 1 : 0)
+        }
+    }
+}

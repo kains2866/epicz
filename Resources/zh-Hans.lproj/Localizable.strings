@@ -1643,7 +1643,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.permission" = "请在系统设置中允许 epicz 编辑照片。";
 "photoLibrary.edit.changed" = "照片已更改或无法访问。请重新打开后再编辑。";
 "photoLibrary.edit.notEditable" = "这张照片无法编辑。";
-"photoLibrary.edit.livePhotoUnsupported" = "实况照片仅支持查看。";
+"photoLibrary.edit.livePhotoUnsupported" = "静态照片编辑器无法修改实况照片。";
 "photoLibrary.edit.invalidInput" = "无法获取编辑所需的全分辨率照片。";
 "photoLibrary.edit.save" = "保存并写回图库";
 "photoLibrary.edit.unsaved" = "未保存的编辑";
@@ -1730,3 +1730,5 @@ Esc  先关掉右上角的照片信息
 "live.files" = "分享两个文件…";
 "live.disclosure" = "照片和视频可能包含位置、其他元数据和声音。接收方可能会看到两个独立文件。";
 "live.invalid" = "无法获取完整的实况照片。";
+"live.edit" = "编辑实况照片…";
+"live.revert" = "移除所有编辑并恢复原始实况照片？";

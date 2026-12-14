@@ -164,6 +164,7 @@ protocol SystemLibraryProviding: AnyObject {
     var supportsNativeRatings: Bool { get }
     func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool
     var deletionProvider: LibraryDeletionProviding? { get }
+    var liveEditingAccess: LiveEditingAccess? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -212,6 +213,7 @@ extension SystemLibraryProviding {
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
     var canEditAlbumMembership: Bool { false }
     var deletionProvider: LibraryDeletionProviding? { nil }
+    var liveEditingAccess: LiveEditingAccess? { nil }
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         load(albumID: albumID, completion: completion)
     }
@@ -588,11 +590,13 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
     let deletionProvider: LibraryDeletionProviding?
+    private(set) var liveEditingAccess: LiveEditingAccess?
 
     convenience init() {
         self.init(access: SystemPhotos(), membershipProvider: .shared,
                   deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()),
                   photoSearchIndex: QuietTest.on ? nil : .shared)
+        liveEditingAccess = SystemEditingAccess()
     }
 
     init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil,

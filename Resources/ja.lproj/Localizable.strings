@@ -1626,7 +1626,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.permission" = "システム設定で epicz に写真の編集を許可してください。";
 "photoLibrary.edit.changed" = "写真が変更されたか、利用できなくなりました。開き直してから編集してください。";
 "photoLibrary.edit.notEditable" = "この写真は編集できません。";
-"photoLibrary.edit.livePhotoUnsupported" = "ここでは Live Photos は表示のみ可能です。";
+"photoLibrary.edit.livePhotoUnsupported" = "静止画エディタでは Live Photo を編集できません。";
 "photoLibrary.edit.invalidInput" = "編集に必要なフル解像度の写真を取得できません。";
 "photoLibrary.edit.save" = "変更を写真ライブラリに保存";
 "photoLibrary.edit.unsaved" = "未保存の編集";
@@ -1713,3 +1713,5 @@ Return  表示中の画像を名称変更
 "live.files" = "2つのファイルを共有…";
 "live.disclosure" = "写真とビデオには位置情報、その他のメタデータ、音声が含まれる場合があります。受信側では別々のファイルとして表示されることがあります。";
 "live.invalid" = "完全な Live Photo を取得できません。";
+"live.edit" = "Live Photo を編集…";
+"live.revert" = "すべての編集を削除し、元の Live Photo に戻しますか？";

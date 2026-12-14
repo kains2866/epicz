@@ -82,8 +82,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let writebackHint = ViewerMessageHUD(interactive: false)
     private var writebackAssetID: String?
     private var hideWritebackHint: DispatchWorkItem?
-    var isEditingLibraryPhoto: Bool { editorHost.isEditing }
-    var protectsEditDraft: Bool { editor?.protectsDraft == true }
+    var isEditingLibraryPhoto: Bool { liveEditor != nil || editorHost.isEditing }
+    private var liveEditor: LiveEditSheet?
+    var protectsEditDraft: Bool { liveEditor != nil || editor?.protectsDraft == true }
     let preferences: UserDefaults
     let source: SystemLibraryProviding
     let canvas = ZoomableImageView()
@@ -546,6 +547,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        liveEditor?.draft.cancel()
         suspendsOverlays = true
         clearLUTPreview()
         clearWritebackHint()
@@ -571,7 +573,49 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if let editor { editor.focus() } else { view.window?.makeFirstResponder(canvas) }
     }
 
-    @objc func beginEdit() { openDraft(intent: .edit) }
+    @objc func beginEdit() {
+        if selected?.isLivePhoto == true { editLivePhoto(nil) }
+        else { openDraft(intent: .edit) }
+    }
+
+    private func liveTarget(_ sender: Any?) -> LiveEditTarget? {
+        guard liveEditor == nil, selection.members.count == 1, livePhotoAvailable, matchesSelection(sender),
+              reviewView == nil, !membershipCommands.isBusy, deletionOperation == nil, !scopeLoadPending,
+              view.window?.attachedSheet == nil, let item = displayedAsset,
+              let access = source.liveEditingAccess, let asset = access.fetch(item.id), !asset.isHidden,
+              asset.playbackStyle == .livePhoto, asset.canPerform(.content) else { return nil }
+        return LiveEditTarget(access: access, item: item, albumID: albumID)
+    }
+
+    @objc func editLivePhoto(_ sender: Any?) {
+        guard let target = liveTarget(sender), let window = view.window, hasAccess() else { return }
+        let paused = status.awaitingAction
+        stopLivePhoto()
+        clearWritebackHint()
+        lutPanel?.close()
+        filmstripMenuTarget = nil
+        resetToolRequests()
+        let sheet = LiveEditSheet(target: target) { [weak self] in
+            guard let self, !self.stopped, self.source.permission == .allowed, self.selected == target.item,
+                  self.albumID == target.albumID, self.preview.member == nil, self.view.window != nil else { return false }
+            return self.source.isCurrent(target.item)
+        }
+        liveEditor = sheet
+        updateToolButtons()
+        sheet.present(in: window) { [weak self, weak sheet] saved in
+            guard let self, self.liveEditor === sheet else { return }
+            self.liveEditor = nil
+            guard !self.stopped else { return }
+            if saved { self.showWritebackHint(for: target.item.id) }
+            self.refreshScope(restoring: (target.item.id, paused))
+        }
+    }
+
+    private func checkLiveEditor() -> Bool {
+        guard let draft = liveEditor?.draft else { return false }
+        if draft.phase != .committing && !draft.revalidate() { draft.cancel() }
+        return true
+    }
 
     func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
         let canOpen = intent == .edit ? canEditSavedStill : canEditBrowseGeometry
@@ -945,6 +989,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func revalidateSnapshot() {
+        if checkLiveEditor() { return }
         comparison?.view.isHidden = true
         validatingSelection = true
         updateBrowseBar()
@@ -963,6 +1008,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
+        if checkLiveEditor() { return }
         if searchController.isMounted {
             if let pause, let selected, selected.id == pause.id {
                 restoreSelection = (selected, index, pause.status)
@@ -1006,6 +1052,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard !stopped else { return }
         eyeZoom.reset()
         stopped = true
+        liveEditor?.dismiss()
+        liveEditor?.draft.cancel()
+        liveEditor = nil
         clearWritebackHint()
         lutPanel?.close()
         lutPanel = nil
@@ -1142,7 +1191,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
         case #selector(shareLivePhoto(_:)): return canShareLive(menuItem)
         case #selector(copySelectedNames(_:)): return canStartBatch(menuItem, names: true) && copyItem != nil
-        case #selector(beginEdit): return canEditSavedStill
+        case #selector(beginEdit): return canEditSavedStill || liveTarget(nil) != nil
+        case #selector(editLivePhoto(_:)): return liveTarget(menuItem) != nil
         case #selector(deleteFromPhotosLibrary(_:)): return canDeleteFromPhotosLibrary(menuItem)
         case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(action, sender: menuItem)
@@ -2491,7 +2541,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     var libraryToolsAvailable: Bool {
-        !stopped && editor == nil && source.permission == .allowed
+        !stopped && editor == nil && liveEditor == nil && source.permission == .allowed
     }
 
     @objc func toggleLUTPanel(_ sender: Any?) {
@@ -2688,7 +2738,8 @@ extension SystemPhotoLibraryViewController {
         let editable = canEditBrowseGeometry
         for button in browseBar.browseButtons {
             switch button.action {
-            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop), #selector(beginEdit):
+            case #selector(beginEdit): button.isEnabled = editable || liveTarget(nil) != nil
+            case #selector(browseRotateLeft), #selector(browseRotateRight), #selector(browseCrop):
                 button.isEnabled = editable
             case #selector(browseDelete): button.isEnabled = canDeleteFromPhotosLibrary(nil)
             case #selector(exportAs(_:)): continue
