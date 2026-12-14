@@ -49,6 +49,7 @@ enum FilmstripCenterSelfTest {
         exerciseEditor(in: dir, check: check)
         exerciseDelivery(folder, in: dir, check: check)
         exerciseFilenameSelection(folder, window: folderWindow, check: check)
+        exerciseWatchedSelection(folder, check: check)
         let smallFolder = dir.appendingPathComponent("small")
         do {
             try FileManager.default.createDirectory(at: smallFolder, withIntermediateDirectories: true)
@@ -237,6 +238,49 @@ enum FilmstripCenterSelfTest {
               "reopening a hidden Photos strip uses the updated dimensions")
         check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
               "changing size while hidden preserves the displayed photo and multiselection")
+    }
+
+    private static func exerciseWatchedSelection(_ viewer: ViewerViewController, check: (Bool, String) -> Void) {
+        let model = viewer.folder, strip = viewer.filmstrip
+        guard let root = model.folderURL, model.count > 15 else { check(false, "missing selection fixture"); return }
+        viewer.filmstripClicked(7, [])
+        viewer.filmstripClicked(9, .command)
+        let original = viewer.actionURLs, anchor = model.items[9].url, end = model.items[12].url
+        strip.contentView.scroll(to: NSPoint(x: 250, y: 0))
+        strip.reflectScrolledClipView(strip.contentView)
+        func relativeOffset() -> CGFloat? {
+            guard let index = model.index(of: anchor),
+                  let frame = strip.collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
+            return frame.minX - strip.contentView.bounds.minX
+        }
+        let offset = relativeOffset()
+        do {
+            for name in ["000-first.jpg", "zz-last.jpg"] {
+                try FileManager.default.copyItem(at: anchor, to: root.appendingPathComponent(name))
+                viewer.folderDidChange()
+                check(viewer.actionURLs == original && viewer.exportableTargets() == original, "external insert preserves export selection")
+                check(offset != nil && relativeOffset() == offset, "external insert preserves relative viewport")
+            }
+            guard let start = model.index(of: anchor), let finish = model.index(of: end) else { check(false, "missing anchor"); return }
+            viewer.filmstripClicked(finish, .shift)
+            let group = model.items[start...finish].map(\.url)
+            check(viewer.actionURLs == group, "Shift uses the surviving anchor")
+            let bytes = try Data(contentsOf: end)
+            try bytes.write(to: end, options: .atomic)
+            viewer.folderDidChange()
+            check(viewer.actionURLs == Array(group.dropLast()) && viewer.folder.current?.url != end, "same-name replacement leaves the batch")
+            try FileManager.default.removeItem(at: anchor)
+            viewer.folderDidChange(removing: true)
+            let survivors = Array(group.dropFirst().dropLast())
+            check(viewer.exportableTargets() == survivors, "deletion preserves the remaining export targets")
+            for url in survivors { model.setMarked(true, url: url) }
+            viewer.toggleMarkedOnly(nil)
+            viewer.selectAll(nil)
+            try FileManager.default.copyItem(at: end, to: root.appendingPathComponent("outside-filter.jpg"))
+            viewer.folderDidChange()
+            check(model.markedOnly && viewer.exportableTargets() == survivors, "filtered export selection survives insertion")
+            viewer.toggleMarkedOnly(nil)
+        } catch { check(false, "selection fixture failed: \(error)") }
     }
 
     private static func exerciseLiveChanges(in dir: URL, check: (Bool, String) -> Void) {

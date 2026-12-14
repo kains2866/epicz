@@ -182,6 +182,14 @@ final class FilmstripView: NSScrollView {
         }
     }
 
+    func leadingVisibleItem() -> (index: Int, offset: CGFloat)? {
+        let visible = contentView.bounds
+        guard let first = collectionView.collectionViewLayout?.layoutAttributesForElements(in: visible)
+            .filter({ $0.representedElementCategory == .item && $0.frame.intersects(visible) })
+            .min(by: { $0.frame.minX < $1.frame.minX }), let path = first.indexPath else { return nil }
+        return (path.item, visible.minX - first.frame.minX)
+    }
+
     func restoreViewport(_ offset: CGFloat, for index: Int) {
         collectionView.layoutSubtreeIfNeeded()
         // Animation time can advance while PhotoKit's temporary empty strip has no scroll range.
