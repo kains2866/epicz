@@ -184,7 +184,7 @@ extension ViewerViewController {
                 if #available(macOS 13.3, *), Volumes.cachedInfo(for: replacement)?.persistentIDs == true {
                     cache.forgetRegistration(for: replacement)
                     check(cache.readInfo(for: replacement) == nil, "direct reopen reads current stamp before folder enumeration")
-                    check(folder.takeModifiedOutside().contains(replacement), "watcher detects same-size same-time replacement")
+                    check(folder.takeModifiedOutside().replaced.contains(replacement), "watcher detects same-size same-time replacement")
                     cache.register(items: folder.allItems)
                     for kind in kinds {
                         check(cache.load(for: replacement, kind: kind, minLongEdge: 10) == nil &&
