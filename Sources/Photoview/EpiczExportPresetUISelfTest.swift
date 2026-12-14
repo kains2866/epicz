@@ -177,7 +177,11 @@ enum EpiczExportPresetUISelfTest {
         let batchMenu = try openMenu(in: batch.view, label: presetLabel)
         let batchOptions = batch.options
         let savedActions = try submenu("Client proof", in: batchMenu)
-        try perform(applyTitle, in: savedActions)
+        let shortcut = try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "1", charactersIgnoringModifiers: "1",
+            isARepeat: false, keyCode: 18), "missing preset shortcut")
+        try expect(savedActions.item(withTitle: applyTitle)?.keyEquivalent == "1" && batch.view.performKeyEquivalent(with: shortcut),
+                   "first preset must apply from the export panel with Command-Option-1")
         try waitFor("batch preset did not finish validation") { batch.options.selectedLUT == lookup }
         var resolved = settings
         resolved.effect = EpiczExportLUTToken.encode(lookup)

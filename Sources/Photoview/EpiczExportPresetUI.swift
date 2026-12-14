@@ -1,5 +1,23 @@
 import AppKit
 
+/// Keep number shortcuts local to the export accessory, including native save panels.
+private final class ExportPresetButton: NSPopUpButton {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, isEnabled, let menu,
+              event.modifierFlags.intersection(KeyCombo.relevantMods) == [.command, .option],
+              let digit = event.charactersIgnoringModifiers, digit.count == 1, ("1"..."9").contains(digit)
+        else { return super.performKeyEquivalent(with: event) }
+        if event.isARepeat { return true }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        for item in menu.items {
+            guard let actions = item.submenu, let index = actions.items.firstIndex(where: { $0.keyEquivalent == digit }) else { continue }
+            if actions.items[index].isEnabled { actions.performActionForItem(at: index) } else { NSSound.beep() }
+            return true
+        }
+        return false
+    }
+}
+
 final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
     typealias LUTStoreProvider = @Sendable () throws -> EpiczLUTStore
     static var debugLUTStore: LUTStoreProvider?
@@ -17,7 +35,7 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
         return requiresLUTSelection ? .interruptedLUT : nil
     }
 
-    private let presetButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let presetButton = ExportPresetButton(frame: .zero, pullsDown: true)
     private let lutButton = NSPopUpButton(frame: .zero, pullsDown: true)
     private let store: EpiczExportPresetStore
     private let lutStore: LUTStoreProvider
@@ -137,12 +155,16 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
         do {
             let presets = try store.list()
             if presets.isEmpty { appendStatus(L10n.t("exp.preset.empty", "没有已保存的导出预设"), to: menu) }
-            for preset in presets {
+            for (index, preset) in presets.enumerated() {
                 let entry = NSMenuItem(title: preset.name, action: nil, keyEquivalent: "")
                 let actions = NSMenu(title: preset.name)
                 actions.autoenablesItems = false
                 let apply = item(L10n.t("exp.preset.apply", "应用"), #selector(applyPreset(_:)), preset.name)
                 apply.isEnabled = formats.contains(preset.format)
+                if index < 9 {
+                    apply.keyEquivalent = String(index + 1)
+                    apply.keyEquivalentModifierMask = [.command, .option]
+                }
                 actions.addItem(apply)
                 actions.addItem(item(L10n.t("exp.preset.rename", "重命名…"), #selector(renamePreset(_:)), preset.name))
                 actions.addItem(item(L10n.t("exp.preset.delete", "删除…"), #selector(deletePreset(_:)), preset.name))

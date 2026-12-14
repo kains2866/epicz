@@ -22,6 +22,9 @@ To browse, drag a photo or folder onto the window or use **File → Open**. Sett
 
 | Feature | How to use it |
 | --- | --- |
+| Compare a delivered edit | Choose **File → Favorite folders → Before & After** and a destination. The current photo stays on the original side. A unique file with the same stem or an edited suffix opens automatically. Otherwise choose the edited image. |
+| Edit a selection | Press `⌘E` to send the selection to an editor. A unique RAW partner takes priority over JPEG. Ambiguous matches keep the selected file. Confirm before opening more than 20 distinct files. |
+| Apply a saved preset | In the export panel, press `⌥⌘1` through `⌥⌘9` in menu order. The shortcut applies settings while keeping destination confirmation separate. |
 | Copy originals to a favorite folder | In a Finder folder, choose **File → Favorite folders → Add Favorite Folder…**. Choose a saved destination to confirm a copy of the current item or filmstrip selection. Merged pairs and recognized sidecars travel together. Name collisions get a number. Removing a favorite only removes the shortcut. If the drive is offline, reconnect it. If the folder moved, add it again. |
 | Check eye focus | In a folder or the System Photo Library, press `E` on a still photo to center the eyes of the largest face with both eyes detected. Press `E` again to restore the previous view. Detection runs on your Mac using the displayed image. If you already assigned `E`, use **Photo → Zoom to Eyes** or customize the shortcut. |
 | Select photos from a list | In a folder, choose **Photo → Match by File Name List…**. Paste names or complete number suffixes such as `IMG_0021.JPG, 0042`. Keep leading zeros. Only visible photos are considered. Review the preview and select the unique matches. Ambiguous entries are skipped, and a grouped RAW/JPEG pair counts once. You can then export the selection. |

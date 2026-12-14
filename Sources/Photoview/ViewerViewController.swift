@@ -3445,13 +3445,17 @@ final class ViewerViewController: NSViewController {
 
     /// 多选时交给后期软件的那些文件
     private func editTargetURLs() -> [URL] {
-        var out: [URL] = []
-        for u in actionURLs.map(editTargetURL(for:)) where !out.contains(u) { out.append(u) }
-        return out
+        var seen = Set<URL>()
+        return actionURLs.map(editTargetURL(for:)).filter { seen.insert($0).inserted }
     }
 
-    private func editTargetURL(for url: URL) -> URL { Self.editTarget(for: url) }
+    private func editTargetURL(for url: URL) -> URL {
+        guard let partner = folder.ratingPartner(of: url), CleanupUnit.isRaw(partner),
+              RawFileSafety.FileIdentity(at: partner) != nil else { return url }
+        return partner
+    }
 
+    #if FLIPIC_PRO
     /// 工作台也用：同名 RAW 在就交 RAW
     static func editTarget(for url: URL) -> URL {
         if CleanupUnit.isRaw(url) { return url }
@@ -3464,6 +3468,8 @@ final class ViewerViewController: NSViewController {
         }
         return url
     }
+
+    #endif
 
     /// 测试用：不真的打开后期软件，只记下要送过去的文件
     var debugOpenedFiles: [URL]?
@@ -4569,12 +4575,21 @@ final class ViewerViewController: NSViewController {
             beforeAfterComparison.close()
             return
         }
-        guard canOpenBeforeAfterComparison, let current = folder.current?.url else { return }
+        openComparison(delivery: nil)
+    }
+
+    @objc func compareDelivery(_ item: NSMenuItem) {
+        guard let delivery = item.representedObject as? DeliveryFolder, stripPicked.isEmpty else { return }
+        openComparison(delivery: delivery)
+    }
+
+    private func openComparison(delivery: DeliveryFolder?) {
+        guard canOpenBeforeAfterComparison, !beforeAfterComparison.isActive, let current = folder.current?.url else { return }
         photoSearchController?.cancel()
         stopSlideshow()
         imageView.endPeek()
         beforeAfterComparison.open(in: view, sourceImageView: imageView, current: current,
-                                   candidates: folder.allItems.map(\.url))
+                                   candidates: delivery == nil ? folder.allItems.map(\.url) : [], delivery: delivery)
     }
     #endif
     private var compareActive = 0
@@ -6163,6 +6178,9 @@ extension ViewerViewController: NSMenuItemValidation {
            filmstrip.collectionView.selectionIndexPaths.count > 1 { return false }
         #if !FLIPIC_PRO
         if menuItem.action == #selector(zoomToEye(_:)) { return canZoomToEye }
+        if menuItem.action == #selector(compareDelivery(_:)) {
+            return canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
+        }
         #endif
         if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
         if menuItem.action == #selector(selectByFilename(_:)) {

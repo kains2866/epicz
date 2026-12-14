@@ -131,7 +131,10 @@ enum PhotoSearchLabels {
     static func load(_ url: URL?) -> [String: PhotoSearchAliases] {
         guard let url, url.isFileURL, let data = try? Data(contentsOf: url) else { return [:] }
         let decoded = try? JSONDecoder().decode(LabelsFile.self, from: data)
-        return decoded?.labels ?? [:]
+        // Normalize each traditional alias once, rather than transforming every recognized category per photo.
+        return decoded?.labels.mapValues { aliases in
+            PhotoSearchAliases(en: aliases.en, hans: aliases.hans, hant: aliases.hant?.map(PhotoSearchQuery.normalizedText))
+        } ?? [:]
     }
 
     private struct LabelsFile: Decodable { let labels: [String: PhotoSearchAliases] }
@@ -152,8 +155,9 @@ struct PhotoSearchQuery: Sendable {
     init(raw: String, mode: EpiczPhotoSearch.Mode, labels: [String: PhotoSearchAliases]) {
         self.mode = mode
         isEmpty = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        contentQuery = mode.includesContent ? Self.contentTerm(raw) : ""
-        textQuery = mode.includesText ? Self.normalizedText(raw) : ""
+        let normalized = Self.normalizedText(raw)
+        contentQuery = mode.includesContent ? Self.contentTerm(normalized) : ""
+        textQuery = mode.includesText ? normalized : ""
         hasHanCharacters = contentQuery.unicodeScalars.contains { $0.properties.isIdeographic }
         self.labels = labels
     }
