@@ -22,7 +22,7 @@ typealias LibraryIdentityResolver = @Sendable (LibraryImageItem) async -> Librar
 typealias LibraryPrintDistance = @Sendable (Data, Data) -> Float?
 
 /// Read-only review of an explicit asset subset. Reports exact duplicate
-/// groups (resource-group identity), similar neighbor pairs, closed-eye and
+/// groups (resource-group identity), bursts, similar neighbor pairs, closed-eye and
 /// blurry candidates with the folder cleanup thresholds. Only the first
 /// `windowLimit` assets are inspected so memory and pair comparisons stay
 /// bounded; progress streams per asset and a cancelled or superseded scan
@@ -30,8 +30,7 @@ typealias LibraryPrintDistance = @Sendable (Data, Data) -> Float?
 @MainActor
 final class LibraryCleanupScan {
     nonisolated static let windowLimit = 2000
-    /// Similar photos are compared with their nearby neighbors in scope order,
-    /// which keeps the comparisons linear and matches burst sequences.
+    /// Scope-order fallback for comparisons without a capture date.
     nonisolated static let neighborWindow = 8
 
     struct Progress: Equatable {
@@ -43,6 +42,7 @@ final class LibraryCleanupScan {
 
     struct Results {
         var groups: [CleanupCategory: [[LibraryImageItem]]] = [:]
+        var burstKeepers: [Int: String] = [:] // similar group index → asset ID
         var titles: [String: String] = [:]
         var positions: [String: Int] = [:]
         var progress = Progress()
@@ -69,7 +69,7 @@ final class LibraryCleanupScan {
             var results = Results()
             results.progress.total = window.count
             var exact: [LibraryResourceIdentity: [LibraryImageItem]] = [:]
-            var prints: [(LibraryImageItem, Int, Data)] = []
+            var frames: [Frame] = []
             for (offset, item) in window.enumerated() {
                 guard !Task.isCancelled else { return }
                 let analysis = await sample(item)
@@ -81,7 +81,8 @@ final class LibraryCleanupScan {
                     let metrics = analysis.metrics
                     if CleanupResult.isBlurry(metrics) { results.groups[.blurry, default: []].append([item]) }
                     if !metrics.closedFaces.isEmpty { results.groups[.closedEyes, default: []].append([item]) }
-                    if let print = metrics.featurePrint { prints.append((item, offset, print)) }
+                    frames.append(Frame(item: item, offset: offset, print: metrics.featurePrint,
+                                        quality: CleanupResult.quality(metrics)))
                 }
                 // Resource identity comes from locally readable bytes, independent of the rendition.
                 let verified = await identity(item)
@@ -99,7 +100,9 @@ final class LibraryCleanupScan {
             }
 
             let exactIDs = Set(exact.values.flatMap { $0.dropFirst().map(\.id) })
-            results.groups[.similar] = await Self.similarGroups(prints, excluding: exactIDs, distance: distance)
+            let similar = await Self.similarGroups(frames.filter { !exactIDs.contains($0.item.id) }, distance: distance)
+            results.groups[.similar] = similar.groups
+            results.burstKeepers = similar.keepers
             guard !Task.isCancelled else { return }
             onUpdate(.finished(results))
         }
@@ -110,44 +113,80 @@ final class LibraryCleanupScan {
         active = nil
     }
 
-    /// Each photo keeps its closest earlier neighbor within the window, so a
-    /// burst yields a chain of adjacent pairs rather than every combination.
+    private struct Frame {
+        let item: LibraryImageItem
+        let offset: Int
+        let print: Data?
+        let quality: Float
+    }
+
     nonisolated private static func similarGroups(
-        _ prints: [(LibraryImageItem, Int, Data)], excluding exactIDs: Set<String>,
-        distance: LibraryPrintDistance?
-    ) async -> [[LibraryImageItem]] {
+        _ frames: [Frame], distance: LibraryPrintDistance?
+    ) async -> (groups: [[LibraryImageItem]], keepers: [Int: String]) {
         let threshold = CleanupResult.similarDistance
         var groups: [[LibraryImageItem]] = []
+        var keepers: [Int: String] = [:]
         var observations: [Int: VNFeaturePrintObservation] = [:]
-        func decode(_ position: Int) -> VNFeaturePrintObservation? {
-            autoreleasepool {
-                try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: prints[position].2)
+        func observation(_ data: Data, at offset: Int) -> VNFeaturePrintObservation? {
+            if let cached = observations[offset] { return cached }
+            let decoded = autoreleasepool {
+                try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
             }
+            observations[offset] = decoded
+            return decoded
         }
-        for (index, entry) in prints.enumerated() {
-            guard !Task.isCancelled else { return [] }
-            guard !exactIDs.contains(entry.0.id) else { continue }
+        func measure(_ a: Frame, _ b: Frame) -> Float? {
+            guard let lhs = a.print, let rhs = b.print else { return nil }
+            if let distance { return distance(lhs, rhs) }
+            guard let current = observation(lhs, at: a.offset), let previous = observation(rhs, at: b.offset) else { return nil }
+            var value: Float = .infinity
+            guard (try? current.computeDistance(&value, to: previous)) != nil else { return nil }
+            return value
+        }
+
+        // Photos renditions have no EXIF timestamp. Use the asset date, with scope order for ties.
+        var timed: [(date: Date, frame: Frame)] = []
+        for frame in frames {
+            if let date = frame.item.captureDate { timed.append((date, frame)) }
+        }
+        timed.sort { $0.date == $1.date ? $0.frame.offset < $1.frame.offset : $0.date < $1.date }
+        var burst: [Frame] = []
+        func flush() {
+            guard burst.count > 1, let best = burst.max(by: { $0.quality < $1.quality }) else { return }
+            keepers[groups.count] = best.item.id
+            groups.append(burst.map(\.item))
+        }
+        for (index, entry) in timed.enumerated() {
+            guard !Task.isCancelled else { return ([], [:]) }
+            if let last = burst.last {
+                observations = observations.filter { $0.key == last.offset }
+                let gap = entry.date.timeIntervalSince(timed[index - 1].date)
+                let matches = gap <= CleanupResult.burstWindow && (measure(entry.frame, last) ?? .infinity) <= threshold
+                if !matches {
+                    flush()
+                    burst.removeAll(keepingCapacity: true)
+                }
+            }
+            burst.append(entry.frame)
+        }
+        flush()
+
+        // Keep undated matches as nearby pairs, without implying a timed burst.
+        guard timed.count < frames.count else { return (groups, keepers) }
+        observations.removeAll()
+        for (index, entry) in frames.enumerated() {
+            guard !Task.isCancelled else { return ([], [:]) }
             var best: (LibraryImageItem, Float)?
-            let start = max(0, index - neighborWindow)
+            let start = entry.offset - neighborWindow
             observations = observations.filter { $0.key >= start }
-            let current = distance == nil ? decode(index) : nil
-            observations[index] = current
-            for prior in start..<index {
-                let candidate = prints[prior]
-                guard entry.1 - candidate.1 <= neighborWindow && !exactIDs.contains(candidate.0.id) else { continue }
-                let value: Float
-                if let distance, let measured = distance(entry.2, candidate.2) {
-                    value = measured
-                } else if let current, let previous = observations[prior] {
-                    var measured: Float = .infinity
-                    guard (try? current.computeDistance(&measured, to: previous)) != nil else { continue }
-                    value = measured
-                } else { continue }
-                guard value <= threshold else { continue }
-                if best.map({ value <= $0.1 }) ?? true { best = (candidate.0, value) }
+            for candidate in frames[..<index].reversed() {
+                guard candidate.offset >= start else { break }
+                guard entry.item.captureDate == nil || candidate.item.captureDate == nil,
+                      let value = measure(entry, candidate), value <= threshold else { continue }
+                if best.map({ value < $0.1 }) ?? true { best = (candidate.item, value) }
             }
-            if let best { groups.append([best.0, entry.0]) }
+            if let best { groups.append([best.0, entry.item]) }
         }
-        return groups
+        return (groups, keepers)
     }
 }

@@ -49,6 +49,7 @@ struct LibraryImageItem: Equatable {
     let id: String
     let pixelSize: CGSize
     let modificationDate: Date?
+    let captureDate: Date?
     let media: Media
     let hasAdjustments: Bool
     let isFavorite: Bool
@@ -61,16 +62,17 @@ struct LibraryImageItem: Equatable {
     var isVideo: Bool { videoDuration != nil }
 
     init(id: String, pixelSize: CGSize, modificationDate: Date?, isLivePhoto: Bool = false, hasAdjustments: Bool = false,
-         isFavorite: Bool = false, nativeRating: Int? = nil) {
+         isFavorite: Bool = false, nativeRating: Int? = nil, captureDate: Date? = nil) {
         self.init(id: id, pixelSize: pixelSize, modificationDate: modificationDate, media: isLivePhoto ? .livePhoto : .photo, hasAdjustments: hasAdjustments,
-                  isFavorite: isFavorite, nativeRating: nativeRating)
+                  isFavorite: isFavorite, nativeRating: nativeRating, captureDate: captureDate)
     }
 
     init(id: String, pixelSize: CGSize, modificationDate: Date?, media: Media, hasAdjustments: Bool = false,
-         isFavorite: Bool = false, nativeRating: Int? = nil) {
+         isFavorite: Bool = false, nativeRating: Int? = nil, captureDate: Date? = nil) {
         self.id = id
         self.pixelSize = pixelSize
         self.modificationDate = modificationDate
+        self.captureDate = captureDate
         self.media = media
         self.hasAdjustments = hasAdjustments
         self.isFavorite = isFavorite
@@ -87,7 +89,7 @@ struct LibraryImageItem: Equatable {
         }
         self.init(id: asset.localIdentifier, pixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
                   modificationDate: asset.modificationDate, media: media, hasAdjustments: asset.hasAdjustments,
-                  isFavorite: asset.isFavorite, nativeRating: PhotoKitRating.read(asset))
+                  isFavorite: asset.isFavorite, nativeRating: PhotoKitRating.read(asset), captureDate: asset.creationDate)
     }
 }
 

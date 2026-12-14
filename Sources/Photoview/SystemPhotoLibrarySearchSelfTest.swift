@@ -1295,7 +1295,54 @@ enum SystemPhotoLibrarySearchSelfTest {
         return (results, progress)
     }
 
+    private static func testBursts(_ check: (Bool, String) -> Void) async {
+        func frame(_ id: String, _ seconds: Double) -> LibraryImageItem {
+            LibraryImageItem(id: id, pixelSize: CGSize(width: 100, height: 100), modificationDate: nil,
+                             captureDate: Date(timeIntervalSince1970: seconds))
+        }
+        let frames = [frame("sharp", 60), frame("other", 92), frame("closed", 0), frame("soft", 30),
+                      frame("late", 91), frame("tie", 92), frame("copy", 10), frame("missing", 93), frame("after", 94)]
+        let (report, _) = await runReview(frames, sample: { item in
+            let scene: UInt8 = ["other", "tie", "after"].contains(item.id) ? 2 : 1
+            var metrics = reviewMetrics(500, print: Data([scene]), faces: 1, closed: item.id == "closed" ? 1 : 0)
+            metrics.faceSharpness = item.id == "soft" ? 1 : (item.id == "closed" ? 100 : 20)
+            if item.id == "missing" { metrics.featurePrint = nil }
+            return LibraryQualitySample(metrics: metrics, filename: "frame.jpg")
+        }, identity: { item in
+            ["sharp", "copy"].contains(item.id) ? LibraryResourceIdentity([fingerprint(1, "copy")]) : nil
+        }, distance: { $0 == $1 ? CleanupResult.similarDistance : 100 })
+        check(report.groups[.similar]?.map { $0.map(\.id) } == [["closed", "soft", "sharp"], ["other", "tie"]],
+              "bursts chain adjacent captures at both thresholds, excluding copies and splitting on time, scene or missing print")
+        check(report.burstKeepers == [0: "sharp", 1: "other"],
+              "open eyes outrank closed eyes, then face sharpness decides, with stable scope-order ties")
+        check(report.groups[.closedEyes]?.first?.first?.id == "closed" && report.groups[.blurry]?.first?.first?.id == "soft",
+              "burst members remain available in independent eye and face-blur checks")
+
+        let view = SystemPhotoLibraryReviewView(scopeTitle: "Test", total: frames.count)
+        var selected: String?
+        view.onSelect = { selected = $0.id }
+        view.finish(report, limitedTo: frames.count)
+        view.debugCategory.selectItem(withTag: CleanupCategory.similar.rawValue)
+        _ = view.debugCategory.sendAction(view.debugCategory.action, to: view.debugCategory.target)
+        let menu = view.debugResults
+        let titles = menu.itemArray.map(\.title)
+        check(titles.count == 6 && titles[0].contains(CleanupCategory.closedEyes.title)
+              && titles[1].contains(CleanupCategory.blurry.title) && titles[2].contains(L10n.t("cleanup.keep", "推荐保留"))
+              && menu.itemArray[3].isSeparatorItem && selected == nil,
+              "review labels quality and keeper choices and separates bursts without selecting an asset")
+        menu.selectItem(at: 2)
+        _ = menu.sendAction(menu.action, to: menu.target)
+        check(selected == "sharp", "the suggested frame resolves by asset ID despite identical filenames")
+
+        let (fallback, _) = await runReview([frame("first", 0), item("unknown"), frame("last", 500)],
+            sample: { _ in LibraryQualitySample(metrics: reviewMetrics(100, print: Data([1]))) },
+            identity: { _ in nil }, distance: { _, _ in 0 })
+        check(fallback.groups[.similar]?.map { $0.map(\.id) } == [["first", "unknown"], ["unknown", "last"]]
+              && fallback.burstKeepers.isEmpty, "missing capture dates retain neighbor pairs without inventing a burst")
+    }
+
     private static func testCleanup(_ check: (Bool, String) -> Void) async {
+        await testBursts(check)
         let items = [item("dup-a"), item("dup-b"), item("dup-raw"),
                      item("sim-a", size: CGSize(width: 110, height: 100)), item("sim-b", size: CGSize(width: 120, height: 100)),
                      item("blur-1", size: CGSize(width: 130, height: 100)), item("eye-1", size: CGSize(width: 140, height: 100)),
