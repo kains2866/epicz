@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import os
 
 /// 文件夹里的视频：只认系统自己能播的 MP4 / MOV / M4V，用 AVFoundation 播放，不带任何解码库。
 /// 实况照片配套的同名 MOV 不单独显示
@@ -21,39 +22,74 @@ enum Video {
         let playable: Bool
     }
 
-    private static var metas: [URL: Meta] = [:]
-    private static let lock = NSLock()
+    private static let metas = OSAllocatedUnfairLock(initialState: [URL: Meta]())
 
     static func cachedMeta(_ url: URL) -> Meta? {
-        lock.lock(); defer { lock.unlock() }
-        return metas[url]
+        metas.withLock { $0[url] }
     }
 
     static func forget(_ url: URL) {
-        lock.lock(); metas[url] = nil; lock.unlock()
+        metas.withLock { $0[url] = nil }
     }
 
     /// 画面尺寸（按拍摄方向转正）、时长、这台 Mac 能不能播。会读文件头，别在主线程调
+    ///
+    /// 调用方都在 GCD 后台队列上（`ImageLoader` 的缩略图、首屏、全图入口）。同步的 `tracks`、`duration`、
+    /// `isPlayable` 自 macOS 13 弃用，Swift 没有非弃用的同步替代，所以在调用方线程上等待一个
+    /// detached task 跑异步 `load`。等待发生在 GCD 线程，不占 Swift 协作池。
     static func meta(_ url: URL) -> Meta? {
         if let hit = cachedMeta(url) { return hit }
+        let semaphore = DispatchSemaphore(value: 0)
+        let result = OSAllocatedUnfairLock<Meta?>(initialState: nil)
+        Task.detached(priority: .userInitiated) {
+            let meta = await loadMeta(url)
+            result.withLock { $0 = meta }
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return result.withLock { $0 }
+    }
+
+    /// Asynchronous `meta(_:)` for callers on a Swift concurrency path. Shares the cache.
+    static func meta(_ url: URL) async -> Meta? {
+        if let hit = cachedMeta(url) { return hit }
+        return await loadMeta(url)
+    }
+
+    private static func loadMeta(_ url: URL) async -> Meta? {
         let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first else { return nil }
-        let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
+        guard let track = (try? await asset.loadTracks(withMediaType: .video))?.first else { return nil }
+        guard let natural = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform),
+              let duration = try? await asset.load(.duration) else { return nil }
+        let assetPlayable = (try? await asset.load(.isPlayable)) ?? false
+        let trackPlayable = (try? await track.load(.isPlayable)) ?? false
+        let r = CGRect(origin: .zero, size: natural).applying(transform)
         let m = Meta(size: CGSize(width: abs(r.width).rounded(), height: abs(r.height).rounded()),
-                     duration: asset.duration.seconds.isFinite ? asset.duration.seconds : 0,
-                     playable: asset.isPlayable && track.isPlayable)
-        lock.lock(); metas[url] = m; lock.unlock()
+                     duration: duration.seconds.isFinite ? duration.seconds : 0,
+                     playable: assetPlayable && trackPlayable)
+        metas.withLock { $0[url] = m }
         return m
     }
 
     /// 第一帧（按拍摄方向转正）；maxPixel 为 nil 时原尺寸。会解码，别在主线程调
+    ///
+    /// 调用方都在 GCD 后台队列上（胶片条 OperationQueue、DiskIO、导出）。`copyCGImage(at:)` 自 macOS 15
+    /// 弃用，改用回调式生成并在同一个 GCD 线程上等待；不占用 Swift 协作线程池。
     static func poster(_ url: URL, maxPixel: CGFloat?) -> CGImage? {
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         gen.appliesPreferredTrackTransform = true
         if let maxPixel { gen.maximumSize = CGSize(width: maxPixel, height: maxPixel) }
         // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
         for t in [0.1, 0] {
-            if let img = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) { return img }
+            let semaphore = DispatchSemaphore(value: 0)
+            let result = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
+            gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(seconds: t, preferredTimescale: 600))]) { _, image, _, _, _ in
+                result.withLock { $0 = image }
+                semaphore.signal()
+            }
+            semaphore.wait()
+            if let image = result.withLock({ $0 }) { return image }
         }
         return nil
     }
@@ -298,13 +334,14 @@ final class VideoPlayback {
         guard let url = next else { return }
         self.url = url
         let slow = Volumes.isSlowStorage(url)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let meta = Video.meta(url)
-            DispatchQueue.main.async { self?.attach(url, meta: meta, slowStorage: slow) }
+        Task { @MainActor [weak self] in
+            let meta = await Video.meta(url)
+            self?.attach(url, meta: meta, slowStorage: slow)
         }
     }
 
     private func attach(_ url: URL, meta: Video.Meta?, slowStorage: Bool) {
+        assert(Thread.isMainThread)
         guard self.url == url, player == nil else { return }
         guard let meta, meta.playable else {
             unplayable = true
