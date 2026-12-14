@@ -40,14 +40,14 @@ enum Video {
     static func meta(_ url: URL) -> Meta? {
         if let hit = cachedMeta(url) { return hit }
         let semaphore = DispatchSemaphore(value: 0)
-        let box = MetaBox()
+        let result = OSAllocatedUnfairLock<Meta?>(initialState: nil)
         Task.detached(priority: .userInitiated) {
             let meta = await loadMeta(url)
-            box.store(meta)
+            result.withLock { $0 = meta }
             semaphore.signal()
         }
         semaphore.wait()
-        return box.load()
+        return result.withLock { $0 }
     }
 
     /// Asynchronous `meta(_:)` for callers on a Swift concurrency path. Shares the cache.
@@ -83,26 +83,13 @@ enum Video {
         // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
         for t in [0.1, 0] {
             let semaphore = DispatchSemaphore(value: 0)
-            let box = PosterBox()
+            let result = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
             gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(seconds: t, preferredTimescale: 600))]) { _, image, _, _, _ in
-                box.store(image)
+                result.withLock { $0 = image }
                 semaphore.signal()
             }
             semaphore.wait()
-            if let img = box.load() { return img }
-        }
-        return nil
-    }
-
-    /// Asynchronous `poster(_:)` for callers on a Swift concurrency path. `image(at:)` is available
-    /// on the macOS 13 deployment target, so there is no synchronous fallback below macOS 15.
-    static func poster(_ url: URL, maxPixel: CGFloat?) async -> CGImage? {
-        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        gen.appliesPreferredTrackTransform = true
-        if let maxPixel { gen.maximumSize = CGSize(width: maxPixel, height: maxPixel) }
-        // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
-        for t in [0.1, 0] {
-            if let img = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image { return img }
+            if let image = result.withLock({ $0 }) { return image }
         }
         return nil
     }
@@ -347,13 +334,14 @@ final class VideoPlayback {
         guard let url = next else { return }
         self.url = url
         let slow = Volumes.isSlowStorage(url)
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             let meta = await Video.meta(url)
             self?.attach(url, meta: meta, slowStorage: slow)
         }
     }
 
     private func attach(_ url: URL, meta: Video.Meta?, slowStorage: Bool) {
+        assert(Thread.isMainThread)
         guard self.url == url, player == nil else { return }
         guard let meta, meta.playable else {
             unplayable = true
@@ -638,20 +626,4 @@ enum VideoInfo {
         let link = ChinaCoordinate.mapsURL(latitude: lat, longitude: lon)
         return ExifEntry(label: L10n.t("exif.location", "拍摄地点"), value: text, link: link, coordinate: (lat, lon))
     }
-}
-
-/// Hands one value from a completion handler or detached task to the GCD thread waiting on a
-/// semaphore. Not `Sendable`-annotated because only the waiting thread reads after `signal()`.
-private final class PosterBox {
-    private let lock = NSLock()
-    private var image: CGImage?
-    func store(_ image: CGImage?) { lock.lock(); self.image = image; lock.unlock() }
-    func load() -> CGImage? { lock.lock(); defer { lock.unlock() }; return image }
-}
-
-private final class MetaBox {
-    private let lock = NSLock()
-    private var meta: Video.Meta?
-    func store(_ meta: Video.Meta?) { lock.lock(); self.meta = meta; lock.unlock() }
-    func load() -> Video.Meta? { lock.lock(); defer { lock.unlock() }; return meta }
 }
