@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 extension ViewerViewController {
@@ -245,3 +246,4 @@ extension ViewerViewController {
         runNext()
     }
 }
+#endif

@@ -86,6 +86,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
         return super.supplementalTarget(forAction: action, sender: sender)
     }
 
+    #if DEBUG
     func runSelfTest() { viewerVC?.runSelfTest() }
     func runShotSequence(outDir: String) { viewerVC?.runShotSequence(outDir: outDir) }
     func runBrowseShots(outDir: String) { viewerVC?.runBrowseShots(outDir: outDir) }
@@ -142,6 +143,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
                        state: { vc.debugZoomState }, hasImage: { vc.debugHasImage },
                        capture: { vc.debugCapture(to: $0) }, shownLevel: { vc.debugShownLevel })
     }
+    #endif
 
     var makeSystemLibrarySource: () -> SystemLibraryProviding = { SystemPhotoLibrarySource() }
 
