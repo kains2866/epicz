@@ -30,7 +30,7 @@ jobs:
           swift --version
           set +e
           bash scripts/run_photos_regression.sh packaging lut-core photo-search-index library-picks-core \
-            library-batch-core photokit-protocol-core export-preset-core | tee regression.log
+            library-batch-core photokit-protocol-core export-preset-core folder-cleanup live-photo-core | tee regression.log
           status=${PIPESTATUS[0]}
           set -e
           mkdir -p regression-logs
