@@ -67,6 +67,29 @@ enum EpiczBeforeAfterViewerSelfTest {
         viewer.open(url: before)
         let ready = await waitUntil { viewer.imageView.debugHasImage }
         check(ready && viewer.folder.current?.url == before, "viewer loaded the original")
+        do {
+            let output = directory.appendingPathComponent("delivery", isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let delivered = output.appendingPathComponent(before.lastPathComponent)
+            try writePhoto(.systemYellow, to: delivered, size: CGSize(width: 610, height: 500))
+            let command = NSMenuItem(title: "", action: NSSelectorFromString("compareDelivery:"), keyEquivalent: "")
+            command.representedObject = try DeliveryFolder(output)
+            let routed = NSApp.sendAction(command.action!, to: viewer, from: command)
+            check(routed, "favorite folder comparison command is available")
+            if routed {
+                let found = await waitUntil {
+                    descendants(of: viewer.view).compactMap { $0 as? ZoomableImageView }.contains { $0.pixelSize.width == 610 }
+                }
+                check(found, "explicit favorite comparison uses same-stem delivery instead of local edit")
+                viewer.toggleBeforeAfter(nil)
+                try writePhoto(.systemBlue, to: output.appendingPathComponent(after.lastPathComponent))
+                _ = NSApp.sendAction(command.action!, to: viewer, from: command)
+                let manual = await waitUntil { window.attachedSheet is NSOpenPanel }
+                check(manual, "multiple delivery candidates ask for the edited photo")
+                (window.attachedSheet as? NSOpenPanel)?.cancel(nil)
+                _ = await waitUntil { viewer.mainViewerActive }
+            }
+        } catch { check(false, "create delivery fixtures: \(error)") }
         check(viewer.validateMenuItem(comparisonItem) && comparisonItem.state == .off,
               "comparison menu enables for a photo")
         window.makeFirstResponder(viewer.imageView)

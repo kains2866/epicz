@@ -4575,12 +4575,21 @@ final class ViewerViewController: NSViewController {
             beforeAfterComparison.close()
             return
         }
-        guard canOpenBeforeAfterComparison, let current = folder.current?.url else { return }
+        openComparison(delivery: nil)
+    }
+
+    @objc func compareDelivery(_ item: NSMenuItem) {
+        guard let delivery = item.representedObject as? DeliveryFolder, stripPicked.isEmpty else { return }
+        openComparison(delivery: delivery)
+    }
+
+    private func openComparison(delivery: DeliveryFolder?) {
+        guard canOpenBeforeAfterComparison, !beforeAfterComparison.isActive, let current = folder.current?.url else { return }
         photoSearchController?.cancel()
         stopSlideshow()
         imageView.endPeek()
         beforeAfterComparison.open(in: view, sourceImageView: imageView, current: current,
-                                   candidates: folder.allItems.map(\.url))
+                                   candidates: delivery == nil ? folder.allItems.map(\.url) : [], delivery: delivery)
     }
     #endif
     private var compareActive = 0
@@ -6169,6 +6178,9 @@ extension ViewerViewController: NSMenuItemValidation {
            filmstrip.collectionView.selectionIndexPaths.count > 1 { return false }
         #if !FLIPIC_PRO
         if menuItem.action == #selector(zoomToEye(_:)) { return canZoomToEye }
+        if menuItem.action == #selector(compareDelivery(_:)) {
+            return canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
+        }
         #endif
         if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
         if menuItem.action == #selector(selectByFilename(_:)) {

@@ -19,10 +19,14 @@ struct DeliveryFolder: Codable {
     }
 
     var available: Bool {
+        availableForReading && FileManager.default.isWritableFile(atPath: url.path)
+    }
+
+    var availableForReading: Bool {
         var stale = false
         guard let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
                                       relativeTo: nil, bookmarkDataIsStale: &stale) else { return false }
-        return !stale && matches(resolved) && FileManager.default.isWritableFile(atPath: url.path)
+        return !stale && matches(resolved) && FileManager.default.isReadableFile(atPath: url.path)
     }
 
     static func hasSpace(for files: [URL], available: Int?) -> Bool {
@@ -48,13 +52,22 @@ struct DeliveryFolder: Codable {
         menu.removeAllItems()
         let folders = saved
         let remove = NSMenu(title: L10n.t("delivery.remove", "移出常用文件夹"))
+        #if !FLIPIC_PRO
+        let compare = NSMenu(title: L10n.t("menu.beforeAfter", "修图前后对比"))
+        #endif
         for folder in folders {
             let path = (folder.url.path as NSString).abbreviatingWithTildeInPath
             let copy = menu.addItem(withTitle: path + "…", action: #selector(ViewerViewController.copyToFavorite(_:)), keyEquivalent: "")
             copy.representedObject = folder
+            #if !FLIPIC_PRO
+            compare.addItem(withTitle: path, action: #selector(ViewerViewController.compareDelivery(_:)), keyEquivalent: "").representedObject = folder
+            #endif
             remove.addItem(withTitle: path, action: #selector(ViewerViewController.removeFavoriteFolder(_:)), keyEquivalent: "").representedObject = folder
         }
         if !folders.isEmpty { menu.addItem(.separator()) }
+        #if !FLIPIC_PRO
+        if !folders.isEmpty { menu.addItem(withTitle: compare.title, action: nil, keyEquivalent: "").submenu = compare }
+        #endif
         menu.addItem(withTitle: L10n.t("delivery.add", "添加常用文件夹…"), action: #selector(ViewerViewController.addFavoriteFolder(_:)), keyEquivalent: "")
         if !folders.isEmpty { menu.addItem(withTitle: remove.title, action: nil, keyEquivalent: "").submenu = remove }
     }

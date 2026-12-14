@@ -55,7 +55,8 @@ final class EpiczBeforeAfterController: NSObject {
     }
 
     @discardableResult
-    func open(in host: NSView, sourceImageView: ZoomableImageView, current: URL, candidates: [URL]) -> Bool {
+    func open(in host: NSView, sourceImageView: ZoomableImageView, current: URL, candidates: [URL],
+              delivery: DeliveryFolder? = nil) -> Bool {
         guard session == nil, let window = host.window, sourceImageView.window === window,
               window.attachedSheet == nil else { return false }
 
@@ -77,6 +78,23 @@ final class EpiczBeforeAfterController: NSObject {
             return nil
         }
         mount(active, in: host)
+
+        if let delivery {
+            active.progress.startAnimation(nil)
+            loadTask = Task.detached(priority: .userInitiated) { [weak self] in
+                guard delivery.availableForReading,
+                      let files = try? FileManager.default.contentsOfDirectory(at: delivery.url, includingPropertiesForKeys: nil,
+                                                                               options: [.skipsHiddenFiles]) else {
+                    await self?.showLoadError(.unreadable(delivery.url), id: id)
+                    return
+                }
+                let candidates = files.filter { ImageLoader.isSupportedExtension($0.lastPathComponent) && !$0.hasDirectoryPath }
+                let pair = EpiczBeforeAfterPair.delivery(current: current, candidates: candidates)
+                guard !Task.isCancelled else { return }
+                await self?.finishLookup(pair, directory: delivery.url, id: id)
+            }
+            return true
+        }
 
         let photos = candidates.filter { ImageLoader.isSupportedExtension($0.lastPathComponent) }
         if ImageLoader.isSupportedExtension(current.lastPathComponent),
@@ -188,7 +206,16 @@ final class EpiczBeforeAfterController: NSObject {
         window.makeFirstResponder(responder === window ? window : source)
     }
 
-    private func chooseImage(for active: Session, before: URL?) {
+    private func finishLookup(_ pair: EpiczBeforeAfterPair?, directory: URL, id: UUID) {
+        guard let active = session, active.id == id else { return }
+        if let pair { load(pair, for: active) }
+        else {
+            active.progress.stopAnimation(nil)
+            chooseImage(for: active, before: active.current, directory: directory)
+        }
+    }
+
+    private func chooseImage(for active: Session, before: URL?, directory: URL? = nil) {
         guard let window = active.window, window.attachedSheet == nil else {
             close()
             return
@@ -200,7 +227,7 @@ final class EpiczBeforeAfterController: NSObject {
         panel.title = title
         panel.message = title
         panel.prompt = L10n.t("panel.choose", "选择")
-        panel.directoryURL = (before ?? active.current).deletingLastPathComponent()
+        panel.directoryURL = directory ?? (before ?? active.current).deletingLastPathComponent()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
