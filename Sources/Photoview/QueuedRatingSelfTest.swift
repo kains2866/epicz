@@ -97,6 +97,14 @@ enum QueuedRatingSelfTest {
         drainCompletions()
         check(try Data(contentsOf: lockedPhoto) == replacement && viewer.ratingCache[lockedPhoto] == 0,
               "unwritable directory preserves the file and restores the on-disk rating")
+        gated { viewer.setRating(5, for: [lockedPhoto]) }
+        viewer.open(url: x)
+        drainCompletions()
+        viewer.open(url: lockedPhoto)
+        viewer.loadRating(for: lockedPhoto)
+        viewer.ratingQueue.sync {}
+        drainCompletions()
+        check(viewer.currentRating == 0, "a failed write cannot survive a round trip to another folder")
     }
 }
 #endif

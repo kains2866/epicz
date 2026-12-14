@@ -1379,6 +1379,7 @@ final class ViewerViewController: NSViewController {
         filmUI.panel?.forgetThumbs()
         #endif
         folderGeneration += 1
+        ratingCache.removeAll()
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         showFirstAfterResort = isDir.boolValue
