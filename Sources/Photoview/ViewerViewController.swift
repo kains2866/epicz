@@ -2639,10 +2639,15 @@ final class ViewerViewController: NSViewController {
         Trash.revealInFinder(rec.moved.values.sorted { $0.path < $1.path })
     }
 
-    @objc func zoomIn(_ sender: Any?) { imageView.zoomIn() }
-    @objc func zoomOut(_ sender: Any?) { imageView.zoomOut() }
-    @objc func zoomFit(_ sender: Any?) { imageView.fit(animate: true) }
-    @objc func zoomActual(_ sender: Any?) { imageView.actualSize() }
+    private var zoomTarget: ZoomableImageView {
+        guard let panes = compareView?.panes, panes.indices.contains(compareActive) else { return imageView }
+        return panes[compareActive].imageView
+    }
+
+    @objc func zoomIn(_ sender: Any?) { zoomTarget.zoomIn() }
+    @objc func zoomOut(_ sender: Any?) { zoomTarget.zoomOut() }
+    @objc func zoomFit(_ sender: Any?) { zoomTarget.fit(animate: true) }
+    @objc func zoomActual(_ sender: Any?) { zoomTarget.actualSize() }
 
     #if !FLIPIC_PRO
     private let eyeZoom = EyeZoom()
@@ -4604,15 +4609,25 @@ final class ViewerViewController: NSViewController {
     private var debugOptionHeld = false
 
     @objc func toggleCompare(_ sender: Any?) {
-        video.clear()
         if let cv = compareView, cv.panes.count == 2 { exitCompare() } else { enterCompare(2) }
     }
 
     @objc func toggleCompare4(_ sender: Any?) {
-        if let cv = compareView, cv.panes.count >= 3 { exitCompare() } else { enterCompare(4) }
+        if compareView?.panes.count == min(4, folder.count) { exitCompare() } else { enterCompare(4) }
     }
 
-    private func enterCompare(_ want: Int) {
+    @objc func compareSelection(_ sender: NSMenuItem) {
+        guard compareView == nil, filmstrip.collectionView.selectionIndexPaths.count >= 2 else { return }
+        enterCompare(CompareView.counts.upperBound)
+    }
+
+    @objc func compareCount(_ sender: NSMenuItem) {
+        guard CompareView.counts.contains(sender.tag) else { return }
+        if compareView?.panes.count == min(sender.tag, folder.count) { exitCompare() }
+        else { enterCompare(sender.tag, selectionLimit: sender.tag) }
+    }
+
+    private func enterCompare(_ want: Int, selectionLimit: Int = CompareView.counts.upperBound) {
         #if FLIPIC_PRO
         exitBeforeAfter()
         #else
@@ -4623,17 +4638,19 @@ final class ViewerViewController: NSViewController {
             flash(L10n.t("msg.compareNeedsTwo", "至少要两张照片才能并排对比"))
             return
         }
+        video.clear()
         if slideshowActive { stopSlideshow() }
         imageView.endPeek()
-        // 缩略图栏里多选了几张：就对比选中的这几张（最多 4 张），不再从当前这张往后排
+        // C and Shift-C honor the whole selection. An explicit count takes its ordered prefix.
         let picked = compareView == nil
             ? filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) }.sorted()
             : []
         let usePicked = picked.count >= 2
-        if usePicked, picked.count > 4 {
-            flash(L10n.f("msg.compareFirstFour", "选了 %d 张，只对比前 4 张", picked.count))
+        if picked.count > CompareView.counts.upperBound, selectionLimit == CompareView.counts.upperBound {
+            flash(CompareView.limitMessage)
         }
-        let n = usePicked ? min(picked.count, 4) : min(want, folder.count)
+        let n = usePicked ? min(picked.count, selectionLimit) : min(want, folder.count)
+        prefetchQueue.cancelAllOperations()
         let cv: CompareView
         if let existing = compareView {
             cv = existing
@@ -4655,7 +4672,7 @@ final class ViewerViewController: NSViewController {
         // 已有的格子保持原样，新加的格子接着往后放还没出现过的照片
         var used = cv.panes.map(\.photoIndex)
         let startCount = cv.panes.count
-        // 4 格时按 C 缩成 2 格：正在看的那格要是被去掉了，把它的照片挪进留下的最后一格
+        // Keep the active photo in the last surviving pane when shrinking the grid.
         let activePhoto = cv.panes.indices.contains(compareActive) ? cv.panes[compareActive].photoIndex : nil
         // 格数一变格子大小就变，放大中的格子会保持绝对像素比例，看起来一下放大好几倍。
         // 记下各格相对适应窗口的缩放和中心，布局完照原样摆回去
@@ -4663,10 +4680,16 @@ final class ViewerViewController: NSViewController {
         let shared = compareState
         compareLoading = true   // 布局引起的缩放变化不回传成共享状态
         cv.setPaneCount(n)
+        if (startCount > 4) != (n > 4) {
+            for pane in cv.panes { pane.imageView.resetDetailRequest() }
+        }
         cv.layoutSubtreeIfNeeded()
         for (i, s) in states.prefix(n).enumerated() { if let s { cv.panes[i].imageView.applyViewState(s) } }
         compareLoading = false
         compareState = shared
+        if startCount <= 4 && n > 4 {
+            for pane in cv.panes.prefix(startCount) { loadPane(pane, index: pane.photoIndex) }
+        }
         if n < startCount, compareActive >= n, let activePhoto {
             loadPane(cv.panes[n - 1], index: activePhoto)
             compareActive = n - 1
@@ -4730,13 +4753,22 @@ final class ViewerViewController: NSViewController {
             if adjustOnly { self.refreshCompareInfo() }
         }
         iv.onNeedsDetail = { [weak self, weak pane] in
-            guard let self, let pane, let url = pane.url else { return }
+            guard let self, let pane, let url = pane.url, let grid = self.compareView else { return }
+            // One synced zoom requests detail in every pane. Bound the extra RAW decodes.
+            let largeGrid = grid.panes.count > 4
+            let id = pane.loadID
+            let size = pane.imageView.pixelSizeOfDisplayedImage
+            if largeGrid && max(size.width, size.height) >= 2048 { return }
             let loader = self.loader
-            self.decodeQueue.addOperation {
-                guard let info = loader.info(for: url), let full = loader.fullImage(for: url) else { return }
-                DispatchQueue.main.async {
-                    guard pane.url == url else { return }
-                    pane.imageView.set(image: full, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
+            self.decodeQueue.addOperation { [weak pane, weak self] in
+                guard pane != nil, let info = loader.info(for: url),
+                      let detail = largeGrid ? loader.preview(for: url, maxPixel: 2048).flatMap({ ImageExporter.scaled($0, longEdge: 2048) }) : loader.fullImage(for: url) else { return }
+                DispatchQueue.main.async { [weak pane, weak self] in
+                    guard let self, let pane, pane.loadID == id, pane.url == url, let panes = self.compareView?.panes,
+                          panes.contains(pane), (panes.count > 4) == largeGrid else { return }
+                    self.compareLoading = true
+                    pane.imageView.set(image: detail, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
+                    self.compareLoading = false
                 }
             }
         }
@@ -4748,13 +4780,18 @@ final class ViewerViewController: NSViewController {
         let url = folder.items[index].url
         pane.photoIndex = index
         pane.url = url
+        let id = UUID()
+        pane.loadID = id
+        pane.loadError = nil
         refreshCompareInfo()
-        let px = previewPixelTarget
+        // Larger grids share the decode queue. Avoid nine full-window RAW previews.
+        let largeGrid = (compareView?.panes.count ?? 0) > 4
+        let px = largeGrid ? min(previewPixelTarget, 1536) : previewPixelTarget
         // 换了照片：之前单独调的偏差作废；不同步时新照片沿用这一格原来的缩放和位置
         pane.resetAdjustment()
         let previous = pane.imageView.debugHasImage ? pane.imageView.viewState : nil
         let place: (CGImage, CGSize) -> Void = { [weak self, weak pane] img, size in
-            guard let self, let pane, pane.url == url else { return }
+            guard let self, let pane, pane.loadID == id, self.compareView?.panes.contains(pane) == true else { return }
             pane.imageView.pendingFadeDuration = nil
             self.compareLoading = true
             pane.imageView.set(image: img, logicalSize: size, resetToFit: true, isNew: true)
@@ -4762,13 +4799,26 @@ final class ViewerViewController: NSViewController {
             self.compareLoading = false
         }
         if let info = loader.cachedInfo(for: url),
-           let hit = loader.cachedFull(for: url) ?? loader.cachedPreview(for: url, maxPixel: px) {
+           let hit = (largeGrid ? nil : loader.cachedFull(for: url)) ?? loader.cachedPreview(for: url, maxPixel: px),
+           !largeGrid || max(hit.width, hit.height) <= 2048 {
             place(hit, info.pixelSize)
             return
         }
+        compareLoading = true
+        pane.imageView.pendingFadeDuration = 0
+        pane.imageView.set(image: nil, resetToFit: true, isNew: true)
+        compareLoading = false
         let loader = self.loader
-        decodeQueue.addOperation {
-            guard let info = loader.info(for: url), let pv = loader.preview(for: url, maxPixel: px) else { return }
+        decodeQueue.addOperation { [weak self, weak pane] in
+            guard let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px),
+                  let pv = largeGrid ? ImageExporter.scaled(raw, longEdge: 2048) : raw else {
+                DispatchQueue.main.async { [weak self, weak pane] in
+                    guard let pane, pane.loadID == id else { return }
+                    pane.loadError = L10n.f("beforeAfter.unreadableImage", "无法打开「%@」。", url.lastPathComponent)
+                    self?.refreshCompareInfo()
+                }
+                return
+            }
             DispatchQueue.main.async { place(pv, info.pixelSize) }
         }
     }
@@ -4851,7 +4901,7 @@ final class ViewerViewController: NSViewController {
             let status = !compareSynced ? L10n.t("ui.compareUnsynced", "未同步")
                 : p.isAdjusted ? L10n.t("ui.compareAdjusted", "单独调过") : nil
             p.setInfo(position: p.photoIndex + 1, total: folder.count, name: url.lastPathComponent,
-                      rating: ratingCache[url] ?? 0, marked: item.marked, status: status)
+                      rating: ratingCache[url] ?? 0, marked: item.marked, status: p.loadError ?? status)
         }
     }
 
@@ -6261,8 +6311,17 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.state = (compareView?.panes.count ?? 0) == 2 ? .on : .off
             return folder.count >= 2
         } else if menuItem.action == #selector(toggleCompare4(_:)) {
-            menuItem.state = (compareView?.panes.count ?? 0) >= 3 ? .on : .off
+            menuItem.state = compareView?.panes.count == 4 ? .on : .off
             return folder.count >= 2
+        } else if menuItem.action == #selector(compareCount(_:)) {
+            menuItem.state = compareView?.panes.count == menuItem.tag ? .on : .off
+            let selected = filmstrip.collectionView.selectionIndexPaths.count
+            let available = compareView == nil && selected >= 2 ? selected : folder.count
+            return cleanup == nil && CompareView.counts.contains(menuItem.tag) && available >= menuItem.tag
+        } else if menuItem.action == #selector(compareSelection(_:)) {
+            let count = filmstrip.collectionView.selectionIndexPaths.count
+            CompareView.updateSelectionTitle(menuItem, count: count)
+            return cleanup == nil && compareView == nil && count >= 2
         } else if menuItem.action == #selector(setRatingFilter(_:)) {
             let current: Int = { if case .minRating(let n) = folder.filter { return n }; return folder.filter == nil ? 0 : -1 }()
             menuItem.state = menuItem.tag == current ? .on : .off

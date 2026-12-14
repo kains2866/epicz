@@ -1029,6 +1029,8 @@ extension ViewerViewController {
         }
         func report(_ tag: String) {
             let panes = compareView?.panes ?? []
+            let bytes = panes.compactMap { $0.imageView.debugImage }.reduce(0) { $0 + $1.bytesPerRow * $1.height }
+            NSLog("CMP %@ footprint=%.1f MiB paneBitmaps=%ld bytes", tag, BenchProbe.footprintMB(), bytes)
             NSLog("CMP %@ | panes=%d active=%d current=%@ main=%@ | %@", tag, panes.count, diagnostics.compareActive,
                   folder.current?.url.lastPathComponent ?? "-", imageView.isHidden ? "hidden" : "shown",
                   panes.map { "[\($0.photoIndex) \(fmt($0.imageView.viewState)) img=\($0.imageView.debugImage?.width ?? 0)/\(Int($0.imageView.pixelSize.width)) \($0.debugInfo)]" }.joined(separator: " "))
@@ -1061,7 +1063,9 @@ extension ViewerViewController {
         at(0.2) { key("C", 8, .shift) }
         at(1.5) { report("5-shift-C four panes"); self.captureWindow(to: "\(outDir)/3-four.png", raw: true) }
         // 用户报的崩溃：四格时按 C。先 Tab 到第 4 格，缩成两格后它那张要留在第 2 格
-        at(0.2) { while self.diagnostics.compareActive < (self.compareView?.panes.count ?? 1) - 1 { key("\t", 48) } }
+        at(0.2) {
+            for _ in 0..<4 where self.diagnostics.compareActive < (self.compareView?.panes.count ?? 1) - 1 { key("\t", 48) }
+        }
         at(0.3) { report("5a-active on last pane") }
         at(0.2) { key("c", 8) }
         at(1.2) { report("5b-C in four panes: shrinks to two, keeps active photo"); self.captureWindow(to: "\(outDir)/3b-four-to-two.png", raw: true) }
@@ -1072,6 +1076,59 @@ extension ViewerViewController {
         at(0.2) { key("\u{1B}", 53) }
         at(1.0) { report("6-Esc exits to single view"); self.captureWindow(to: "\(outDir)/4-exit.png", raw: true) }
         at(0.3) { if self.folder.current?.marked == true { self.toggleMark(nil) } }
+        if folder.count >= 9 {
+            var failures = 0
+            func check(_ result: Bool, _ message: String) {
+                if !result { failures += 1; NSLog("CMP FAIL %@", message) }
+            }
+            at(0.5) {
+                self.filmstrip.collectionView.selectionIndexPaths = Set((0..<min(11, self.folder.count)).map { IndexPath(item: $0, section: 0) })
+                key("c", 8)
+                check(self.compareView?.panes.map(\.photoIndex) == Array(0..<9), "C honors ordered picks up to nine")
+            }
+            at(4) {
+                report("7-nine selected")
+                guard let grid = self.compareView, grid.panes.count == 9 else { check(false, "nine panes"); return }
+                self.captureWindow(to: "\(outDir)/5-nine.png", raw: true)
+                check(grid.panes.allSatisfy { $0.imageView.debugHasImage }, "all nine previews loaded")
+                check(grid.panes.allSatisfy {
+                    let pixels = $0.imageView.pixelSizeOfDisplayedImage
+                    return max(pixels.width, pixels.height) <= 2048
+                }, "large grids bound decoded pixels even on cache hits")
+                for _ in 1..<9 { key("\t", 48) }
+                check(self.folder.index == 8 && self.view.window?.firstResponder === grid.panes[8].imageView &&
+                      grid.panes[8].debugInfo.contains(self.folder.items[8].url.lastPathComponent), "Tab selects ninth photo and info")
+                self.zoomActual(nil)
+            }
+            at(2) {
+                guard let grid = self.compareView, grid.panes.count == 9 else { check(false, "zoom retains grid"); return }
+                report("8-nine zoomed")
+                let zoom = grid.panes[8].imageView.viewState
+                check(!zoom.fit && grid.panes.allSatisfy { abs($0.imageView.viewState.zoom - zoom.zoom) < 0.02 }, "nine synchronized panes")
+                key("L", 37, .shift)
+                self.zoomFit(nil)
+                check(grid.panes[8].imageView.viewState.fit && !grid.panes[0].imageView.viewState.fit, "independent menu zoom follows active pane")
+                key("L", 37, .shift)
+                key("C", 8, .shift)
+                check(grid.panes.count == 4 && self.folder.index == 8, "shrink to four retains active photo")
+                for count in [2, 3, 4, 5, 6, 7, 8, 9] {
+                    let command = NSMenuItem(title: "", action: #selector(self.compareCount(_:)), keyEquivalent: "")
+                    command.tag = count
+                    self.compareCount(command)
+                    self.view.layoutSubtreeIfNeeded()
+                    check(self.validateMenuItem(command) && command.state == .on && grid.panes.count == count &&
+                          Set(grid.panes.map(\.photoIndex)).count == count && self.folder.index == 8 &&
+                          grid.panes.allSatisfy { !$0.frame.isEmpty && grid.bounds.contains($0.frame) }, "layout and menu \(count)")
+                }
+                key("\u{1B}", 53)
+                check(self.compareView == nil && self.view.window?.firstResponder === self.imageView, "Escape restores canvas focus")
+            }
+            at(0.5) {
+                report("9-after exit")
+                NSLog("CMP summary failures=%d", failures)
+                if failures > 0 { exit(1) }
+            }
+        }
         at(0.8) { NSApp.terminate(nil) }
     }
 

@@ -7,6 +7,8 @@ final class ComparePane: NSView {
     var photoIndex = 0
     /// 正在显示的文件，换图后加载回来时用来核对
     var url: URL?
+    var loadID = UUID()
+    var loadError: String?
     /// 按住 ⌥ 单独调过：相对大家共用的缩放和位置差多少，之后一起动时保持这个差
     var zoomRatio: CGFloat = 1
     var centerDelta: CGPoint = .zero
@@ -149,6 +151,16 @@ final class ComparePane: NSView {
 
 /// 自适应多格对比布局：2 格左右/上下，3 格横排或 2+1，4 格 2×2，5 格上 3 下 2，6 格 3×2，7 格上 4 下 3，8 格 4×2，9 格 3×3
 final class CompareView: NSView {
+    static let counts = 2...9
+
+    static func updateSelectionTitle(_ item: NSMenuItem, count: Int) {
+        item.title = L10n.f("wb.compareSelected", "对比选中的 %d 张照片", min(count, counts.upperBound))
+    }
+
+    static var limitMessage: String {
+        L10n.f("wb.compareMaxHint", "最多同时对比 %d 张照片", counts.upperBound)
+    }
+
     private(set) var panes: [ComparePane] = []
 
     /// Keep each pane's Option-drag offset relative to the shared normalized viewport.

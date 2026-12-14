@@ -151,6 +151,12 @@ final class SystemPhotoLibraryReviewView: NSStackView {
         guard let tag = categories.selectedItem?.tag, let category = CleanupCategory(rawValue: tag) else { return }
         let groups = report.groups[category] ?? []
         let grouped = category == .duplicate || category == .similar
+        var flagged: [CleanupCategory: Set<String>] = [:]
+        if category == .similar {
+            for issue in [CleanupCategory.closedEyes, .blurry] {
+                flagged[issue] = Set((report.groups[issue] ?? []).flatMap { $0.map(\.id) })
+            }
+        }
         let filenames = grouped ? [:] : Dictionary(grouping: groups.flatMap { $0 }) { report.titles[$0.id] ?? "" }
         let menu = NSMenu()
         for (groupIndex, group) in groups.enumerated() {
@@ -158,7 +164,15 @@ final class SystemPhotoLibraryReviewView: NSStackView {
             for item in group {
                 let position = (report.positions[item.id, default: 0] + 1).formatted()
                 let name = report.titles[item.id] ?? "#\(position)"
-                let title = grouped || (filenames[name]?.count ?? 0) > 1 ? "\(name) · #\(position)" : name
+                var title = grouped || (filenames[name]?.count ?? 0) > 1 ? "\(name) · #\(position)" : name
+                if category == .similar {
+                    var labels: [String] = []
+                    if report.burstKeepers[groupIndex] == item.id { labels.append(L10n.t("cleanup.keep", "推荐保留")) }
+                    for issue in [CleanupCategory.closedEyes, .blurry] where flagged[issue]?.contains(item.id) == true {
+                        labels.append(issue.title)
+                    }
+                    title = (labels + [title]).joined(separator: " · ")
+                }
                 let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 entry.representedObject = item
                 menu.addItem(entry)

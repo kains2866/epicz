@@ -1917,6 +1917,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for it in menu.items {
                 if let sub = it.submenu { walk(sub) }
                 guard let sel = it.action else { continue }
+                if sel == #selector(ViewerViewController.compareSelection(_:)) || sel == #selector(ViewerViewController.compareCount(_:)) {
+                    // Give an existing user binding precedence over the grid menu defaults.
+                    let codes: [UInt16] = [19, 20, 21, 23, 22, 26, 28, 25]
+                    let combo = CompareView.counts.contains(it.tag)
+                        ? KeyCombo(keyCode: codes[it.tag - 2], mods: [.control, .command], chars: String(it.tag))
+                        : KeyCombo(keyCode: 8, mods: .option, chars: "c")
+                    it.keyEquivalent = Shortcuts.owner(of: combo) == nil ? combo.menuKey : ""
+                    it.keyEquivalentModifierMask = combo.modifiers
+                    continue
+                }
                 #if FLIPIC_PRO
                 let mapped = Self.shortcutMenuActions[sel] ?? Self.proMenuActions[sel] ?? Self.appMenuAction(sel)
                 #else
@@ -2196,6 +2206,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.compare2", "并排对比 2 张"), #selector(ViewerViewController.toggleCompare(_:)))
             item(m, L10n.t("menu.compare4", "并排对比 4 张"), #selector(ViewerViewController.toggleCompare4(_:)))
+            let comparison = NSMenu(title: L10n.t("wb.view.compare", "对比") + " 2–9")
+            item(m, comparison.title, nil).submenu = comparison
+            let selected = item(comparison, "", #selector(ViewerViewController.compareSelection(_:)))
+            CompareView.updateSelectionTitle(selected, count: 0)
+            comparison.addItem(.separator())
+            for count in CompareView.counts {
+                item(comparison, String(count), #selector(ViewerViewController.compareCount(_:))).tag = count
+            }
             item(m, L10n.t("menu.compareSync", "对比时同步缩放和位置"), #selector(ViewerViewController.toggleCompareSync(_:)))
             #if !FLIPIC_PRO
             item(m, L10n.t("menu.beforeAfter", "修图前后对比"), #selector(ViewerViewController.toggleBeforeAfter(_:)))
