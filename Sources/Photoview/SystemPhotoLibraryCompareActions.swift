@@ -11,12 +11,18 @@ extension SystemPhotoLibraryViewController {
     func validateComparison(_ menu: NSMenuItem) -> Bool? {
         let action = (menu.representedObject as? LibraryContextTarget)?.action ?? menu.action
         switch action {
-        case #selector(toggleCompare(_:)), #selector(toggleCompare4(_:)):
+        case #selector(compareSelection(_:)):
+            let count = orderedSelectionIDs.count
+            CompareView.updateSelectionTitle(menu, count: count)
+            return comparison?.grid == nil && count >= 2 && comparisonTarget(menu) != nil
+        case #selector(toggleCompare(_:)), #selector(toggleCompare4(_:)), #selector(compareCount(_:)):
             let count = comparison?.grid?.panes.count ?? 0
-            menu.state = (action == #selector(toggleCompare(_:)) ? count == 2 : count >= 3) ? .on : .off
+            let explicit = action == #selector(compareCount(_:))
+            let desired = explicit ? menu.tag : (action == #selector(toggleCompare(_:)) ? 2 : 4)
+            guard CompareView.counts.contains(desired) else { return false }
+            menu.state = count == desired ? .on : .off
             guard let target = comparisonTarget(menu), let assets else { return false }
-            let desired = action == #selector(toggleCompare(_:)) ? 2 : 4
-            return gridCandidates(from: target, in: assets, upTo: desired).count >= 2
+            return gridCandidates(from: target, in: assets, upTo: explicit ? desired : 2).count >= (explicit ? desired : 2)
         case #selector(toggleCompareSync(_:)):
             menu.state = comparison?.synced == true ? .on : .off
             return displayedAsset != nil && comparison?.grid != nil
@@ -55,6 +61,14 @@ extension SystemPhotoLibraryViewController {
 
     @objc func toggleCompare(_ sender: Any?) { openGrid(2, sender: sender) }
     @objc func toggleCompare4(_ sender: Any?) { openGrid(4, sender: sender) }
+    @objc func compareCount(_ sender: NSMenuItem) {
+        guard CompareView.counts.contains(sender.tag) else { return }
+        openGrid(sender.tag, sender: sender)
+    }
+    @objc func compareSelection(_ sender: NSMenuItem) {
+        guard comparison?.grid == nil, orderedSelectionIDs.count >= 2 else { return }
+        openGrid(CompareView.counts.upperBound, sender: sender)
+    }
     @objc func toggleCompareSync(_ sender: Any?) {
         guard displayedAsset != nil, let assets else { return }
         comparison?.toggleSync()
@@ -112,15 +126,18 @@ extension SystemPhotoLibraryViewController {
         guard let target = comparisonTarget(sender), let assets, assets.count >= 2 else { return }
         let existing = comparison?.grid != nil ? comparison : nil
         let oldCount = existing?.renditions.count ?? 0
-        if desired == 2 ? oldCount == 2 : oldCount >= 3 { endComparison(resume: true); return }
+        if oldCount == desired { endComparison(resume: true); return }
+        let selectionCount = existing == nil ? orderedSelectionIDs.count : 0
         let items = gridCandidates(from: target, in: assets, upTo: desired)
         guard items.count >= 2 else { return }
         let active = min(existing?.active ?? (items.count == 2 ? 1 : 0), items.count - 1)
         let session = existing ?? makeComparison(beforeAfter: false)
         session.setItems(items, active: active)
         session.updateLabels(in: assets, details: details)
-        if desired == 4, existing == nil, orderedSelectionIDs.count > 4 {
-            session.showMessage(L10n.f("msg.compareFirstFour", "选了 %d 张，只对比前 4 张", orderedSelectionIDs.count), empty: false)
+        if desired == 4, selectionCount > 4 {
+            session.showMessage(L10n.f("msg.compareFirstFour", "选了 %d 张，只对比前 4 张", selectionCount), empty: false)
+        } else if desired == CompareView.counts.upperBound, selectionCount > desired {
+            session.showMessage(CompareView.limitMessage, empty: false)
         }
     }
 

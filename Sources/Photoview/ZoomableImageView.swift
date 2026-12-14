@@ -110,6 +110,8 @@ final class ZoomableImageView: NSView {
     var cropBottomInset: CGFloat = 0 { didSet { if oldValue != cropBottomInset, isCropping { layoutCrop() } } }
     private var logicalSize: CGSize = .zero   // 原图（已校正方向、未旋转）像素尺寸
     private var detailRequested = false
+    /// Recheck detail on the next layout or zoom when the comparison grid changes resolution limits.
+    func resetDetailRequest() { detailRequested = false }
     /// 正在显示快速连翻时的低清草图：清晰预览马上就来，这时不按草图的分辨率去要原图
     private var showingDraft = false
     private var spacePeeking = false

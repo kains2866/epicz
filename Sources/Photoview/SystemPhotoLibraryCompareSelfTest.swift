@@ -294,6 +294,52 @@ enum SystemPhotoLibraryCompareSelfTest {
                       "Compare 2 uses the first two assets of a larger selection")
                 perform(.compare)
                 check(viewer.comparison == nil, "invoking Compare 2 again closes its grid")
+                for count in 3...8 {
+                    strip.collectionView.onClick?(1, [])
+                    strip.collectionView.onClick?(count, .shift)
+                    _ = key(KeyCombo(keyCode: 8, mods: .option, chars: "c"))
+                    check(viewer.comparison?.renditions.map(\.item.id) == (1...count).map(String.init),
+                          "selection shortcut opens exactly \(count) photos without padding")
+                    viewer.endComparison(resume: true)
+                }
+                strip.collectionView.onClick?(1, [])
+                strip.collectionView.onClick?(11, .shift)
+                let selectedCommand = item(#selector(ViewerViewController.compareSelection(_:)), in: NSApp.mainMenu)
+                check(selectedCommand.map(viewer.validateMenuItem) == true && selectedCommand?.title.contains("9") == true,
+                      "selection menu reports the capped count")
+                check(key(KeyCombo(keyCode: 8, mods: .option, chars: "c")), "selection shortcut routes through Photo menu")
+                guard let session = viewer.comparison, let multi = session.grid, multi.panes.count == 9 else {
+                    check(false, "eleven selections open nine panes"); return
+                }
+                check(session.renditions.map(\.item.id) == (1...9).map(String.init), "first nine selected assets in strip order")
+                for slot in session.renditions {
+                    requests().last { $0.asset == slot.item.id }?.finish(.image(pixels, final: true))
+                }
+                viewer.zoomActual(nil)
+                let reference = multi.panes[0].imageView.viewState
+                check(!reference.fit && multi.panes.allSatisfy { abs($0.imageView.viewState.zoom - reference.zoom) < 0.02 },
+                      "all nine loaded panes follow zoom")
+                for _ in 1..<9 { perform(.comparePane) }
+                check(viewer.displayedAsset?.id == "9" && window.firstResponder === multi.panes[8].imageView &&
+                      multi.panes[8].debugInfo.hasPrefix("10 / 12"), "Tab updates focus and asset info through the ninth pane")
+                for (n, code) in [(2,19), (3,20), (4,21), (5,23), (6,22), (7,26), (8,28), (9,25)] {
+                    check(key(KeyCombo(keyCode: UInt16(code), mods: [.control, .command], chars: String(n))), "count shortcut \(n)")
+                    viewer.view.layoutSubtreeIfNeeded()
+                    check(multi.panes.count == n && multi.panes.filter(\.isActive).count == 1 &&
+                          viewer.displayedAsset?.id == "9" && window.firstResponder === multi.panes[1].imageView,
+                          "resize to \(n) preserves active asset and responder")
+                    for (appearance, size) in [(NSAppearance.Name.darkAqua, NSSize(width: 640, height: 760)), (.aqua, NSSize(width: 1000, height: 520))] {
+                        window.appearance = NSAppearance(named: appearance)
+                        window.setContentSize(size)
+                        viewer.view.layoutSubtreeIfNeeded()
+                        let rows = Dictionary(grouping: multi.panes, by: { $0.frame.minY }).sorted { $0.key < $1.key }
+                        check(rows.map { $0.value.count } == CompareView.rowDistribution(for: n, size: multi.bounds.size) &&
+                              multi.panes.allSatisfy { !$0.frame.isEmpty && multi.bounds.contains($0.frame) },
+                              "\(n) panes fit in \(appearance.rawValue)")
+                    }
+                }
+                perform(.compare4)
+                check(session.renditions.count == 4 && viewer.displayedAsset?.id == "9", "Shift-C reduces nine to four")
                 viewer.endComparison(resume: true)
                 strip.collectionView.onClick?(2, [])
                 source.mainRequest?.finish(.cloud)
