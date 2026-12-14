@@ -27,6 +27,21 @@ enum SystemPhotoLibraryCompareSelfTest {
             checks += 1
             if !value { failures += 1; NSLog("LIBRARYCOMPARE FAIL %@", description) }
         }
+        do {
+            let names = SystemPhotoLibraryToolsSelfTest.Details()
+            let first = Snapshot().item(at: 0)
+            let pane = LibraryComparisonRendition(first, version: .current, image: viewer.canvas, source: source)
+            pane.canRead = { true }
+            pane.loadFilename(using: names) {}
+            let stale = names.info.last
+            pane.replace(with: Snapshot().item(at: 1))
+            pane.replace(with: first)
+            pane.loadFilename(using: names) {}
+            names.info.last?.finish(LibraryPhotoDetails(filename: "fresh.jpg", pixelSize: .zero, captureDate: nil, modificationDate: nil))
+            stale?.finish(nil)
+            check(names.cancelledInfo.contains(0) && pane.filename == "fresh.jpg",
+                  "returning to the same asset rejects its cancelled filename callback")
+        }
         func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
             if let match = view as? T { return match }
             return view.subviews.lazy.compactMap { find(type, in: $0) }.first

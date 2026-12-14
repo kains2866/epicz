@@ -5,8 +5,7 @@ import PhotosUI
 @MainActor
 final class LibraryLivePhotoPlayback {
     private let source: SystemLibraryProviding
-    private var generation = 0
-    private var token: Int32?
+    private let transfer = LibraryCanvasRequest()
     private(set) var status: LibraryImageStatus?
     private(set) var view: LibraryLivePhotoView?
 
@@ -17,20 +16,19 @@ final class LibraryLivePhotoPlayback {
     func request(_ item: LibraryImageItem, canvas: NSView, network: Bool, isCurrent: @escaping () -> Bool,
                  present: @escaping (PHLivePhoto) -> Void, didChange: @escaping () -> Void) {
         guard let provider = source as? LibraryLivePhotoProviding else { return }
-        let requestGeneration = generation
+        let generation = transfer.generation
         status = network ? .downloading(0) : .loading
         didChange()
         let backing = canvas.convertToBacking(canvas.bounds).size
         let size = CGSize(width: max(1, backing.width.rounded(.up)), height: max(1, backing.height.rounded(.up)))
         let requestToken = provider.requestLivePhoto(item, size: size, network: network) { [weak self] value in
-            guard let self, self.generation == requestGeneration, isCurrent(), network,
+            guard let self, self.transfer.isCurrent(generation), isCurrent(), network,
                   let next = self.status?.advancingDownload(to: value) else { return }
             self.status = next
             didChange()
         } completion: { [weak self] result in
-            guard let self, self.generation == requestGeneration, isCurrent() else { return }
-            self.generation += 1
-            self.token = nil
+            guard let self, self.transfer.isCurrent(generation), isCurrent() else { return }
+            self.transfer.finish(generation)
             switch result {
             case .photo(let photo): present(photo)
             case .cloud: self.status = network ? .failure(network: true) : .cloud
@@ -39,7 +37,7 @@ final class LibraryLivePhotoPlayback {
             }
             didChange()
         }
-        if generation == requestGeneration { token = requestToken } else { source.cancel(requestToken) }
+        if !transfer.accept(requestToken, for: generation) { source.cancel(requestToken) }
     }
 
     func setPlaying(_ view: LibraryLivePhotoView) {
@@ -48,12 +46,9 @@ final class LibraryLivePhotoPlayback {
     }
 
     func stop() -> Bool {
-        generation += 1
         guard status != nil else { return false }
         status = nil
-        let requestToken = token
-        token = nil
-        if let requestToken { source.cancel(requestToken) }
+        if let token = transfer.cancel() { source.cancel(token) }
         let player = view
         view = nil
         player?.dismiss()

@@ -32,7 +32,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// The pending panel read. Only the request for the current asset may fill the panel.
     private let detailsRequest = InfoRequestSlot()
     private var flashGeneration = 0
-    private var cancelDetails: (() -> Void)?
     var handoffEndpoints = LibraryHandoffEndpoints()
     private var handoff: LibraryPhotoHandoff?
     private var exportBusy: Bool { photoExport != nil || handoff != nil }
@@ -2783,9 +2782,6 @@ extension SystemPhotoLibraryViewController {
 
     private func clearDetails() {
         detailsRequest.invalidate()
-        let cancel = cancelDetails
-        cancelDetails = nil
-        cancel?()
         if let panel = detailsPanel {
             setDetailsVisible(false, panel: panel)
             panel.clear(isVideo: false)
@@ -2879,15 +2875,12 @@ extension SystemPhotoLibraryViewController {
     private func fetchDetails(_ item: LibraryImageItem) {
         guard canShowDetails, !suspendsOverlays, displayedAsset == item, hasAccess() else { return }
         let request = detailsRequest.begin()
-        cancelDetails?()
-        cancelDetails = nil
         let panel = detailsPanel ?? makeDetailsPanel()
         panel.emptyMessage = L10n.t("photoLibrary.loading", "正在载入…")
         updateDetailsPresentation()
         let cancel = details.details(item: item) { [weak self, weak panel] details in
-            guard let self, self.detailsRequest.finish(request) else { return }
-            self.cancelDetails = nil
-            guard let panel, self.showsInfo, self.canShowDetails, self.displayedAsset == item, self.hasAccess() else { return }
+            guard let self, self.detailsRequest.finish(request), let panel, self.showsInfo, self.canShowDetails,
+                  self.displayedAsset == item, self.hasAccess() else { return }
             guard let details, self.source.isCurrent(item) else {
                 panel.emptyMessage = item.isVideo ? L10n.t("photoLibrary.detailsFailure", "无法载入信息。")
                     : L10n.t("photoLibrary.failure", "无法载入此照片。")
@@ -2895,8 +2888,7 @@ extension SystemPhotoLibraryViewController {
             }
             panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration), isVideo: item.isVideo, summary: self.picksSummary(for: item))
         }
-        // PhotoKit may complete before `details` returns its cancel closure.
-        if detailsRequest.current === request { cancelDetails = cancel }
+        detailsRequest.onCancel(cancel, for: request)
     }
 
     private func canStartOriginals(_ sender: Any?) -> Bool {
