@@ -214,18 +214,29 @@ final class ViewerViewController: NSViewController {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
-    private(set) var folderGeneration = 0
+    private(set) var folderGeneration = 0 {
+        didSet {
+            pendingRemovalCheck?.cancel()
+            pendingScanRetry?.cancel()
+            removalCandidates.removeAll()
+            scanningFolder = false
+            needsFolderScan = false
+        }
+    }
     private var photoSearchController: EpiczPhotoSearchController?
     private var photoSearchGeneration = 0
     private var photoSearchSelection: (current: URL?, picked: [URL], count: Int)?
     private var deferredPhotoSearchResults: [URL]?
     private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
     /// 别的软件（Photoshop 等）存了文件夹里的照片，自动换成新的
-    private lazy var folderWatcher: FolderWatcher = {
-        let w = FolderWatcher { [weak self] in self?.folderDidChange() }
-        w.onOwnWrites = { [weak self] urls in self?.folder.noteOwnWrites(urls) }
-        return w
-    }()
+    private lazy var folderWatcher = FolderWatcher { [weak self] paths in
+        self?.requestFolderScan(eventPaths: paths)
+    }
+    private var scanNumber = 0
+    private var scanningFolder = false
+    private var needsFolderScan = false
+    private var removalCandidates = Set<URL>()
+    private var pendingScanRetry: DispatchWorkItem?
     /// 翻到视频时的播放器和底部控制条
     private(set) lazy var video = VideoPlayback(imageView: imageView)
     var currentIsVideo: Bool { folder.current.map { Video.isVideo($0.url) } ?? false }
@@ -1701,7 +1712,7 @@ final class ViewerViewController: NSViewController {
         timer.resume()
     }
 
-    @objc private func appDidBecomeActive(_ note: Notification) { folderDidChange() }
+    @objc private func appDidBecomeActive(_ note: Notification) { requestFolderScan() }
 
     /// 翻到视频或离开视频：照片工具栏和视频控制条换位置，可见状态跟着当前的控件显隐走
     private func videoActiveChanged() {
@@ -1734,22 +1745,122 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    /// 文件夹有变化：先换掉被改过的照片，再对一遍新增和不见了的
+    #if DEBUG
+    var debugBeforeFolderScan: (() -> Void)?
+    var debugAfterFolderScan: (() -> Void)?
+    private var debugWorkers = 0
+    var debugScanningFolder: Bool { debugWorkers > 0 }
+    private(set) var debugScanApplyMS = 0.0
+    func debugStopFolderWatcher() { folderWatcher.stop() }
+    #endif
+
+    // Explicit file operations may need the updated list before returning. Invalidate an older worker.
     func folderDidChange(removing: Bool = false) {
-        guard folder.folderURL != nil else { return }
-        let changes = folder.takeModifiedOutside()
-        syncFolderWithDisk(removing: removing, replaced: changes.replaced)
+        guard let url = folder.folderURL else { return }
+        scanNumber &+= 1
+        needsFolderScan = false
+        let changes = FolderModel.scan(folderURL: url, knownItems: folder.allItems)
+        applyFolderScan(changes, confirmed: removing ? changes.missing : [])
+    }
+
+    // A burst during a scan requires just one more full enumeration, even if paths were dropped.
+    func requestFolderScan(eventPaths: [String]? = nil, retry: Bool = true) {
+        guard let url = folder.folderURL else { return }
+        guard !scanningFolder else { needsFolderScan = true; return }
+        scanningFolder = true
+        scanNumber &+= 1
+        let number = scanNumber, generation = folderGeneration, revision = folder.membershipRevision
+        let items = folder.allItems, confirmed = removalCandidates
+        let writes = FolderWatcher.ownWriteRevision(in: url)
+        removalCandidates.removeAll()
+        #if DEBUG
+        debugWorkers += 1
+        let before = debugBeforeFolderScan, after = debugAfterFolderScan
+        #endif
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            #if DEBUG
+            before?()
+            #endif
+            let changes = FolderModel.scan(folderURL: url, knownItems: items, eventPaths: eventPaths)
+            #if DEBUG
+            after?()
+            #endif
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                #if DEBUG
+                self.debugWorkers -= 1
+                #endif
+                guard self.folderGeneration == generation else { return }
+                self.scanningFolder = false
+                defer {
+                    if self.needsFolderScan {
+                        self.needsFolderScan = false
+                        self.requestFolderScan()
+                    }
+                }
+                guard self.folder.folderURL == url, self.scanNumber == number else { return }
+                guard self.folder.membershipRevision == revision, FolderWatcher.ownWriteRevision(in: url) == writes else {
+                    self.removalCandidates.formUnion(confirmed)
+                    self.needsFolderScan = true
+                    return
+                }
+                #if DEBUG
+                let start = ProcessInfo.processInfo.systemUptime
+                #endif
+                self.applyFolderScan(changes, confirmed: confirmed)
+                if changes.listingFailed && retry && !self.needsFolderScan {
+                    self.pendingScanRetry?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self, self.folderGeneration == generation, self.folder.folderURL == url else { return }
+                        self.requestFolderScan(retry: false)
+                    }
+                    self.pendingScanRetry = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+                }
+                #if DEBUG
+                self.debugScanApplyMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                #endif
+            }
+        }
+    }
+
+    private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        folder.applyStamps(changes.stamps)
+        syncFolderWithDisk(changes, confirmed: confirmed)
         reloadChangedFiles(changes.changed)
     }
 
     /// 别处新放进来的照片加进列表和缩略图栏，删掉、改名走的拿掉；当前这张还在就停在它上面。
     /// 并排对比、清理模式里先不动，回到看图时（切回来、下次有变化）再对
-    private func syncFolderWithDisk(removing: Bool, replaced: Set<URL>) {
+    private func syncFolderWithDisk(_ r: FolderModel.DiskChanges, confirmed: Set<URL>) {
         #if FLIPIC_PRO
         guard mainViewerActive, cleanup == nil else { return }
         #else
         guard compareView == nil, cleanup == nil else { return }
         #endif
+        guard r.sidecars != nil || !r.changed.isEmpty else { return }
+        if r.sidecars != nil {
+            pendingScanRetry?.cancel()
+            pendingRemovalCheck?.cancel()
+            // Confirm only the files that were already missing when the delay started.
+            let missing = r.missing.subtracting(confirmed)
+            if !missing.isEmpty {
+                let generation = folderGeneration
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.folderGeneration == generation else { return }
+                    self.removalCandidates = missing
+                    self.requestFolderScan()
+                }
+                pendingRemovalCheck = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+            }
+        }
+        let removed = r.folded.union(r.missing.intersection(confirmed))
+        let replaced = r.replaced
+        guard !r.added.isEmpty || !removed.isEmpty || !replaced.isEmpty else {
+            folder.applyMembership(r, removing: [])
+            return
+        }
         let before = folder.current?.url
         let wasEmpty = folder.count == 0
         let picked = Set(stripPicked).subtracting(replaced)
@@ -1758,15 +1869,7 @@ final class ViewerViewController: NSViewController {
             guard folder.items.indices.contains(position.index) else { return nil }
             return (folder.items[position.index].url, position.offset)
         }
-        let r = folder.syncWithDisk(removing: removing)
-        if !removing, !r.missing.isEmpty {
-            pendingRemovalCheck?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.folderDidChange(removing: true) }
-            pendingRemovalCheck = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
-        }
-        let removed = removing ? r.missing.union(r.folded) : r.folded
-        guard !r.added.isEmpty || !removed.isEmpty || !replaced.isEmpty else { return }
+        folder.applyMembership(r, removing: removed)
         let invalid = removed.union(replaced)
         if var saved = photoSearchSelection {
             saved.picked.removeAll(where: invalid.contains)

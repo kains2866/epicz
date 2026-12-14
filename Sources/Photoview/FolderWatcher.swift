@@ -5,11 +5,9 @@ import CoreServices
 final class FolderWatcher {
     private var stream: FSEventStreamRef?
     private var watching: URL?
-    private let onChange: () -> Void
-    /// 一批变化全是自己写的时回调（只带真正的照片文件，临时文件不算）
-    var onOwnWrites: (([URL]) -> Void)?
+    private let onChange: ([String]?) -> Void
 
-    init(onChange: @escaping () -> Void) { self.onChange = onChange }
+    init(onChange: @escaping ([String]?) -> Void) { self.onChange = onChange }
 
     func watch(_ folder: URL?) {
         guard folder?.standardizedFileURL != watching else { return }
@@ -17,17 +15,12 @@ final class FolderWatcher {
         guard let folder else { return }
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                        retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, eventPaths, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, flags, _ in
             guard let info else { return }
-            // 这一批变化全是 Flipic 自己写的（保存裁剪时的临时文件、换上去的新文件）：不用再扫一遍文件夹。
-            // 几千张照片的文件夹里，扫一遍要卡主线程一百多毫秒，一次保存会触发两次
             let watcher = Unmanaged<FolderWatcher>.fromOpaque(info).takeUnretainedValue()
-            // 文件夹里记的修改时间和大小还是要跟上（之后别的软件把文件改回老样子才认得出来），只更新这几个文件
-            if count > 0, let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String], let own = FolderWatcher.ownWriteURLs(paths) {
-                if !own.isEmpty { watcher.onOwnWrites?(own) }
-                return
-            }
-            watcher.onChange()
+            let lost = UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped)
+            let requiresScan = UnsafeBufferPointer(start: flags, count: count).contains { $0 & lost != 0 }
+            watcher.onChange(requiresScan ? nil : unsafeBitCast(eventPaths, to: NSArray.self) as? [String])
         }
         guard let s = FSEventStreamCreate(nil, callback, &ctx, [folder.path] as CFArray,
                                           FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3,
@@ -55,7 +48,13 @@ final class FolderWatcher {
     /// 打星写进 JPEG/HEIC、旋转写回原图都会改文件：记下写完时的修改时间和大小，
     /// 文件夹有变化时据此认出是自己写的，不当成别的软件改过重新解码
     private static var ownWrites: [URL: Stamp] = [:]
+    private static var writeRevisions: [URL: Int] = [:]
     private static let lock = NSLock()
+
+    static func ownWriteRevision(in folder: URL) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return writeRevisions[folder, default: 0]
+    }
 
     struct Stamp: Equatable {
         let modified: Date
@@ -80,18 +79,26 @@ final class FolderWatcher {
             var info = stat()
             return stat(url.path, &info) == 0 ? info.st_ino : nil
         }
+
+        init?(values: URLResourceValues, at url: URL) {
+            guard let size = values.fileSize else { return nil }
+            self.init(modified: values.contentModificationDate, size: size, fileID: Self.fileID(in: values, at: url))
+        }
     }
 
     /// 读磁盘上的修改时间和大小；新建 URL 读，免得拿到 URL 自己缓存的旧值
     static func stamp(of url: URL) -> Stamp? {
-        guard let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: Set(Stamp.resourceKeys)),
-              let size = values.fileSize else { return nil }
-        return Stamp(modified: values.contentModificationDate, size: size, fileID: Stamp.fileID(in: values, at: url))
+        guard let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: Set(Stamp.resourceKeys)) else { return nil }
+        return Stamp(values: values, at: url)
     }
 
     static func noteOwnWrite(_ url: URL) {
         guard let s = stamp(of: url) else { return }
-        lock.lock(); ownWrites[url.standardizedFileURL] = s; lock.unlock()
+        let file = url.standardizedFileURL, folder = file.deletingLastPathComponent()
+        lock.lock()
+        ownWrites[file] = s
+        writeRevisions[folder, default: 0] &+= 1
+        lock.unlock()
     }
 
     /// 保存裁剪、拉直时先写的临时文件（Straighten.tempURL）
@@ -99,15 +106,15 @@ final class FolderWatcher {
 
     /// 这批文件事件都是自己造成的（临时文件，或者已经记下的自己写的文件，修改时间和大小对得上）时，
     /// 返回其中真正的照片文件；有别的变化就返回 nil
-    static func ownWriteURLs(_ paths: [String]) -> [URL]? {
+    static func ownWriteStamps(_ paths: [String]) -> [URL: Stamp]? {
         guard !paths.isEmpty else { return nil }
-        var files: [URL] = []
+        var files: [URL: Stamp] = [:]
         for p in paths {
             // replaceItemAt 还会再造一个叫 ".<临时文件名>-xxxx" 的中转文件，所以是「包含」不是「开头」
             if (p as NSString).lastPathComponent.contains(tempPrefix) { continue }
             let url = URL(fileURLWithPath: p)
             guard let s = stamp(of: url), isOwnWrite(url, s) else { return nil }
-            if !files.contains(url) { files.append(url) }
+            files[url.standardizedFileURL] = s
         }
         return files
     }

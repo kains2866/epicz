@@ -50,6 +50,7 @@ enum FilmstripCenterSelfTest {
         exerciseDelivery(folder, in: dir, check: check)
         exerciseFilenameSelection(folder, window: folderWindow, check: check)
         exerciseWatchedSelection(folder, check: check)
+        exerciseFolderScan(folder, in: dir, check: check)
         let smallFolder = dir.appendingPathComponent("small")
         do {
             try FileManager.default.createDirectory(at: smallFolder, withIntermediateDirectories: true)
@@ -240,6 +241,148 @@ enum FilmstripCenterSelfTest {
               "changing size while hidden preserves the displayed photo and multiselection")
     }
 
+    private static func waitForScan(_ viewer: ViewerViewController) {
+        let deadline = Date().addingTimeInterval(10)
+        while viewer.debugScanningFolder && Date() < deadline { spin(0.002) }
+    }
+
+    private static func exerciseFolderScan(_ viewer: ViewerViewController, in dir: URL, check: (Bool, String) -> Void) {
+        let fm = FileManager.default, large = dir.appendingPathComponent("large", isDirectory: true)
+        guard let source = viewer.folder.current?.url else { check(false, "missing scan fixture"); return }
+        do {
+            try fm.createDirectory(at: large, withIntermediateDirectories: false)
+            for index in 0..<2000 { try fm.linkItem(at: source, to: large.appendingPathComponent("photo-\(index).jpg")) }
+            viewer.open(url: large)
+            viewer.debugStopFolderWatcher()
+            waitForScan(viewer)
+            let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            let worker = DispatchSemaphore(value: 0)
+            viewer.debugBeforeFolderScan = {
+                if !Thread.isMainThread { worker.signal() }
+                entered.signal()
+                if !Thread.isMainThread { release.wait() }
+            }
+            defer { viewer.debugBeforeFolderScan = nil; viewer.debugAfterFolderScan = nil; release.signal() }
+            viewer.requestFolderScan()
+            check(entered.wait(timeout: .now() + 5) == .success && worker.wait(timeout: .now()) == .success,
+                  "directory reader runs off the main thread")
+            viewer.filmstripClicked(3, [])
+            for _ in 0..<8 { viewer.requestFolderScan() }
+            check(viewer.folder.index == 3 && viewer.debugScanningFolder, "paging works during a paused scan")
+            viewer.debugBeforeFolderScan = { entered.signal() }
+            release.signal()
+            waitForScan(viewer)
+            check(entered.wait(timeout: .now()) == .success && entered.wait(timeout: .now()) == .timedOut,
+                  "one follow-up scan services an event burst")
+            viewer.debugBeforeFolderScan = nil
+            let edited = large.appendingPathComponent("photo-2.jpg")
+            try Data(contentsOf: source).write(to: edited, options: .atomic)
+            FolderWatcher.noteOwnWrite(edited)
+            let own = FolderModel.scan(folderURL: large, knownItems: viewer.folder.allItems, eventPaths: [edited.path])
+            check(own.sidecars == nil && own.changed.isEmpty && own.stamps[edited] == FolderWatcher.stamp(of: edited),
+                  "own-write events use only the matching file stamps")
+            viewer.requestFolderScan(eventPaths: [edited.path])
+            waitForScan(viewer)
+            viewer.filmstripClicked(3, [])
+            viewer.filmstripClicked(5, .command)
+            let ownSelection = viewer.actionURLs
+            let writing = ownSelection[0]
+            try Data(contentsOf: source).write(to: writing, options: .atomic)
+            viewer.debugAfterFolderScan = { entered.signal(); release.wait() }
+            viewer.requestFolderScan()
+            check(entered.wait(timeout: .now() + 5) == .success, "scan held while a self-write is being published")
+            FolderWatcher.noteOwnWrite(writing)
+            viewer.debugAfterFolderScan = nil
+            release.signal()
+            waitForScan(viewer)
+            check(viewer.actionURLs == ownSelection, "publishing a self-write invalidates an older external-replacement classification")
+            viewer.filmstripClicked(3, [])
+            let sidecar = large.appendingPathComponent("photo-2.xmp")
+            try Data("sidecar".utf8).write(to: sidecar)
+            viewer.folderDidChange()
+            check(viewer.folder.hasSidecar(for: edited), "explicit reconciliation records sidecars before returning")
+            let moved = large.appendingPathComponent("sync-late.jpg")
+            try fm.linkItem(at: source, to: moved)
+            viewer.debugAfterFolderScan = { entered.signal(); release.wait() }
+            viewer.requestFolderScan()
+            check(entered.wait(timeout: .now() + 5) == .success, "scan held before explicit reconciliation")
+            viewer.folderDidChange()
+            try fm.removeItem(at: moved)
+            viewer.folderDidChange(removing: true)
+            viewer.debugAfterFolderScan = nil
+            release.signal()
+            waitForScan(viewer)
+            check(!viewer.debugScanningFolder && !viewer.folder.items.contains { $0.url == moved },
+                  "an older worker cannot undo explicit reconciliation")
+            let transient = large.appendingPathComponent("photo-1.jpg"), saved = dir.appendingPathComponent("temporarily-missing.jpg")
+            try fm.moveItem(at: transient, to: saved)
+            viewer.requestFolderScan()
+            waitForScan(viewer)
+            check(viewer.folder.items.contains { $0.url == transient }, "first missing observation leaves the photo visible")
+            try fm.moveItem(at: saved, to: transient)
+            // Wait for the actual delayed scan rather than assuming the timer fired after a fixed sleep.
+            viewer.debugBeforeFolderScan = { entered.signal() }
+            let confirmationDeadline = Date().addingTimeInterval(5)
+            var confirmed = false
+            while !confirmed && Date() < confirmationDeadline {
+                spin(0.002)
+                confirmed = entered.wait(timeout: .now()) == .success
+            }
+            waitForScan(viewer)
+            viewer.debugBeforeFolderScan = nil
+            check(confirmed && viewer.folder.items.contains { $0.url == transient }, "temporary disappearance survives the delayed confirmation")
+            try fm.removeItem(at: transient)
+            viewer.requestFolderScan()
+            waitForScan(viewer)
+            let removalDeadline = Date().addingTimeInterval(5)
+            while viewer.folder.items.contains(where: { $0.url == transient }) && Date() < removalDeadline { spin(0.002) }
+            check(!viewer.folder.items.contains { $0.url == transient }, "persistent missing file is removed by the delayed scan")
+            try fm.linkItem(at: source, to: transient)
+            viewer.folderDidChange()
+            for _ in 0..<5 {
+                let start = ProcessInfo.processInfo.systemUptime
+                viewer.requestFolderScan()
+                let dispatched = ProcessInfo.processInfo.systemUptime
+                waitForScan(viewer)
+                check(!viewer.debugScanningFolder && viewer.folder.count == 2000 && viewer.folder.index == 3,
+                      "no-change scan finishes without disturbing the displayed photo")
+                NSLog("FOLDERSCAN entries=%d main_ms=%.3f total_ms=%.3f", viewer.folder.count,
+                      (dispatched - start) * 1000 + viewer.debugScanApplyMS, (ProcessInfo.processInfo.systemUptime - start) * 1000)
+            }
+            let offline = dir.appendingPathComponent("offline-large", isDirectory: true)
+            try fm.moveItem(at: large, to: offline)
+            viewer.requestFolderScan()
+            waitForScan(viewer)
+            check(viewer.folder.count == 2000, "failed listing keeps the current members")
+            try fm.moveItem(at: offline, to: large)
+            let recovered = large.appendingPathComponent("recovered.jpg")
+            try fm.linkItem(at: source, to: recovered)
+            let recoveryDeadline = Date().addingTimeInterval(5)
+            while !viewer.folder.items.contains(where: { $0.url == recovered }) && Date() < recoveryDeadline { spin(0.002) }
+            check(viewer.folder.items.contains { $0.url == recovered }, "one bounded retry recovers after a listing failure")
+            viewer.debugAfterFolderScan = {
+                entered.signal()
+                if !Thread.isMainThread { release.wait() }
+            }
+            try fm.linkItem(at: source, to: large.appendingPathComponent("late.jpg"))
+            viewer.requestFolderScan()
+            check(entered.wait(timeout: .now() + 5) == .success, "old directory scan started")
+            viewer.debugAfterFolderScan = nil
+            viewer.open(url: source)
+            viewer.debugStopFolderWatcher()
+            let newFolderFile = source.deletingLastPathComponent().appendingPathComponent("while-old-blocked.jpg")
+            try fm.copyItem(at: source, to: newFolderFile)
+            viewer.requestFolderScan()
+            let newFolderDeadline = Date().addingTimeInterval(5)
+            while !viewer.folder.items.contains(where: { $0.url == newFolderFile }) && Date() < newFolderDeadline { spin(0.002) }
+            check(viewer.folder.items.contains { $0.url == newFolderFile }, "a new folder does not wait for the previous folder's blocked I/O")
+            release.signal()
+            waitForScan(viewer)
+            check(!viewer.debugScanningFolder && viewer.folder.current?.url == source && !viewer.folder.items.contains { $0.url.lastPathComponent == "late.jpg" },
+                  "switching folders discards the old result")
+        } catch { check(false, "scan fixture failed: \(error)") }
+    }
+
     private static func exerciseWatchedSelection(_ viewer: ViewerViewController, check: (Bool, String) -> Void) {
         let model = viewer.folder, strip = viewer.filmstrip
         guard let root = model.folderURL, model.count > 15 else { check(false, "missing selection fixture"); return }
@@ -257,7 +400,8 @@ enum FilmstripCenterSelfTest {
         do {
             for name in ["000-first.jpg", "zz-last.jpg"] {
                 try FileManager.default.copyItem(at: anchor, to: root.appendingPathComponent(name))
-                viewer.folderDidChange()
+                viewer.requestFolderScan()
+                waitForScan(viewer)
                 check(viewer.actionURLs == original && viewer.exportableTargets() == original, "external insert preserves export selection")
                 check(offset != nil && relativeOffset() == offset, "external insert preserves relative viewport")
             }
@@ -267,7 +411,8 @@ enum FilmstripCenterSelfTest {
             check(viewer.actionURLs == group, "Shift uses the surviving anchor")
             let bytes = try Data(contentsOf: end)
             try bytes.write(to: end, options: .atomic)
-            viewer.folderDidChange()
+            viewer.requestFolderScan()
+            waitForScan(viewer)
             check(viewer.actionURLs == Array(group.dropLast()) && viewer.folder.current?.url != end, "same-name replacement leaves the batch")
             try FileManager.default.removeItem(at: anchor)
             viewer.folderDidChange(removing: true)
@@ -277,7 +422,8 @@ enum FilmstripCenterSelfTest {
             viewer.toggleMarkedOnly(nil)
             viewer.selectAll(nil)
             try FileManager.default.copyItem(at: end, to: root.appendingPathComponent("outside-filter.jpg"))
-            viewer.folderDidChange()
+            viewer.requestFolderScan()
+            waitForScan(viewer)
             check(model.markedOnly && viewer.exportableTargets() == survivors, "filtered export selection survives insertion")
             viewer.toggleMarkedOnly(nil)
         } catch { check(false, "selection fixture failed: \(error)") }
