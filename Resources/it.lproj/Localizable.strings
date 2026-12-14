@@ -491,6 +491,8 @@ Trascina una cartella o un'immagine per aprire";
 "menu.switchPair" = "Passa JPG / RAW";
 "menu.trashUnmarked" = "Non contrassegnate nel cestino…";
 "menu.trashUnrated" = "Senza valutazione nel cestino…";
+"folderCleanup.outside" = "Sposta le foto non selezionate nel cestino…";
+"folderCleanup.scope" = "Si controlla solo l’elenco attuale. Le foto selezionate, nascoste, abbinate, con file XMP associati o con metadati non verificabili vengono conservate. Controlla i contrassegni e le valutazioni qui sotto.";
 "pro.f.merge" = "Unisci JPG e RAW";
 "pro.f.openAll" = "Apri tutto nell’editor";
 "pro.f.trashUnpicked" = "Elimina le foto non scelte";

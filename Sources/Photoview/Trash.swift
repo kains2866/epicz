@@ -93,7 +93,7 @@ enum Trash {
     /// 把文件移到废纸篓；completion 一定回到主线程。
     /// 先按卷分组：要复制到本机的走复制，其余用系统的 trashItem（进所在卷的废纸篓）。
     static func trash(_ urls: [URL], known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
-                      units: [[URL]] = [], completion: @escaping (Outcome) -> Void) {
+                      units: [[URL]] = [], standaloneOnly: Bool = false, completion: @escaping (Outcome) -> Void) {
         var seen = Set<URL>()
         let files = urls.filter { seen.insert($0).inserted }
         guard !files.isEmpty else {
@@ -102,7 +102,7 @@ enum Trash {
         }
         var out = Outcome()
         out.volumeName = files.lazy.compactMap(volumeName(of:)).first
-        out.usedLocalTrash = copyExternalToLocal && files.contains { externalVolume(of: $0) != nil }
+        out.usedLocalTrash = !standaloneOnly && copyExternalToLocal && files.contains { externalVolume(of: $0) != nil }
 
         // 以实际落点为准：复制成功进了 ~/.Trash 的才算「本机废纸篓」，
         // 复制不成退回盘上废纸篓的那些不能被说成本机废纸篓
@@ -138,7 +138,8 @@ enum Trash {
                     continue
                 }
                 if let reason = RawFileSafety.destructiveBlock(
-                    for: [url], known: knownGroups[RawFileSafety.GroupKey(url)] ?? [], leaveSidecars: true
+                    for: [url], known: knownGroups[RawFileSafety.GroupKey(url)] ?? [], leaveSidecars: true,
+                    standaloneOnly: standaloneOnly
                 ) {
                     failed.append(url)
                     out.blockedReason = reason

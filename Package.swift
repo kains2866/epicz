@@ -29,6 +29,7 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
             ]
         ),
+        .testTarget(name: "FolderCleanupTests", dependencies: ["Flipic"]),
         .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
         .testTarget(name: "EpiczExportPresetsCoreTests", dependencies: ["EpiczExportPresetsCore"]),
         .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),

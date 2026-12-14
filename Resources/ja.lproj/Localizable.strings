@@ -491,6 +491,8 @@ Return  表示中の画像を名称変更
 "menu.switchPair" = "JPG / RAW を切り替え";
 "menu.trashUnmarked" = "マークなしをゴミ箱へ…";
 "menu.trashUnrated" = "評価なしをゴミ箱へ…";
+"folderCleanup.outside" = "複数選択した写真以外をゴミ箱へ…";
+"folderCleanup.scope" = "現在のリストのみを確認します。選択中、非表示、ペア、XMP サイドカー付き、またはメタデータを確認できない写真は残します。以下のマークと評価をご確認ください。";
 "pro.f.merge" = "JPG と RAW をまとめて表示";
 "pro.f.openAll" = "まとめて編集アプリで開く";
 "pro.f.trashUnpicked" = "選ばなかった写真の削除";

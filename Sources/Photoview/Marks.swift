@@ -56,12 +56,17 @@ enum Marks {
 
     /// 颜色标签（Tags.swift）读写同一个属性，所以不是 private
     static func readTags(_ url: URL) -> [String] {
-        let size = getxattr(url.path, attr, nil, 0, 0, 0)
-        guard size > 0 else { return [] }
+        verifiedTags(url, options: 0) ?? []
+    }
+
+    /// Only ENOATTR proves absence. Cleanup must distinguish an unreadable tag list.
+    static func verifiedTags(_ url: URL, options: Int32 = XATTR_NOFOLLOW) -> [String]? {
+        let size = getxattr(url.path, attr, nil, 0, 0, options)
+        guard size > 0 else { return size < 0 && errno == ENOATTR ? [] : nil }
         var data = Data(count: size)
-        let n = data.withUnsafeMutableBytes { getxattr(url.path, attr, $0.baseAddress, size, 0, 0) }
+        let n = data.withUnsafeMutableBytes { getxattr(url.path, attr, $0.baseAddress, size, 0, options) }
         guard n == size,
-              let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String] else { return [] }
+              let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String] else { return nil }
         return list
     }
 

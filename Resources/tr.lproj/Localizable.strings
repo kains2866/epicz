@@ -491,6 +491,8 @@ Açmak için klasör veya resim sürükleyin";
 "menu.switchPair" = "JPG / RAW geçişi";
 "menu.trashUnmarked" = "İşaretlenmemişleri Çöp Sepeti’ne…";
 "menu.trashUnrated" = "Puanlanmamışları Çöp Sepeti’ne…";
+"folderCleanup.outside" = "Seçim dışındaki fotoğrafları Çöp Sepeti’ne taşı…";
+"folderCleanup.scope" = "Yalnızca geçerli liste kontrol edilir. Seçilen, gizli, eşleştirilmiş, XMP ek dosyası olan veya üst verileri doğrulanamayan fotoğraflar korunur. Aşağıdaki işaretleri ve puanları kontrol edin.";
 "pro.f.merge" = "JPG ve RAW’ı birleştir";
 "pro.f.openAll" = "Tümünü düzenleyicide aç";
 "pro.f.trashUnpicked" = "Seçilmeyen fotoğrafları sil";

@@ -2253,6 +2253,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.trashUnmarked", "没标记的移到废纸篓…"), #selector(ViewerViewController.trashUnpicked(_:))).tag = 0
             item(m, L10n.t("menu.trashUnrated", "没评星的移到废纸篓…"), #selector(ViewerViewController.trashUnpicked(_:))).tag = 1
+            #else
+            m.addItem(.separator())
+            for rule in FolderCleanup.Rule.allCases {
+                item(m, rule.title, #selector(ViewerViewController.reviewFolderCleanup(_:))).tag = rule.rawValue
+            }
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.cleanup", "清理模式"), #selector(ViewerViewController.toggleCleanup(_:)))

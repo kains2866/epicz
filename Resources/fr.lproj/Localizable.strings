@@ -491,6 +491,8 @@ Déposez un dossier ou une image pour ouvrir";
 "menu.switchPair" = "Basculer JPG / RAW";
 "menu.trashUnmarked" = "Non marquées à la corbeille…";
 "menu.trashUnrated" = "Sans note à la corbeille…";
+"folderCleanup.outside" = "Placer les photos hors sélection dans la corbeille…";
+"folderCleanup.scope" = "Seule la liste actuelle est vérifiée. Les photos sélectionnées, masquées, jumelées, avec fichier annexe XMP ou aux métadonnées invérifiables sont conservées. Vérifiez les marques et les notes ci-dessous.";
 "pro.f.merge" = "Fusionner JPG et RAW";
 "pro.f.openAll" = "Tout ouvrir dans l’éditeur";
 "pro.f.trashUnpicked" = "Supprimer les photos non retenues";

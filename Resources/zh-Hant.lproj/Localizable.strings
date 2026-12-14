@@ -491,6 +491,8 @@ Return  重新命名目前圖片
 "menu.switchPair" = "切換看 JPG / RAW";
 "menu.trashUnmarked" = "沒標記的移到垃圾桶…";
 "menu.trashUnrated" = "沒評星的移到垃圾桶…";
+"folderCleanup.outside" = "將多選以外的照片移到垃圾桶…";
+"folderCleanup.scope" = "只檢查目前列表。保留多選、隱藏、配對、附有 XMP 附屬檔或無法確認中繼資料的照片。請核對下列檔案的標記和星等。";
 "pro.f.merge" = "合併顯示 JPG 和 RAW";
 "pro.f.openAll" = "批次在後製軟體中打開";
 "pro.f.trashUnpicked" = "刪除沒挑中的照片";

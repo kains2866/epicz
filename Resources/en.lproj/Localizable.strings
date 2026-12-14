@@ -503,6 +503,8 @@ Drop a folder or image to open";
 "menu.switchPair" = "Switch JPG / RAW";
 "menu.trashUnmarked" = "Move Unmarked to Trash…";
 "menu.trashUnrated" = "Move Unrated to Trash…";
+"folderCleanup.outside" = "Move Photos Outside the Selection to Trash…";
+"folderCleanup.scope" = "Only the current list is checked. Selected, hidden and paired photos, photos with XMP sidecars and those with unverifiable metadata are kept. Review the marks and ratings below.";
 "pro.f.merge" = "Merge JPG and RAW";
 "pro.f.openAll" = "Open all in editor";
 "pro.f.trashUnpicked" = "Delete photos you didn’t pick";

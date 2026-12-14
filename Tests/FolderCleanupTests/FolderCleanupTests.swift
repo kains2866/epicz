@@ -1,0 +1,93 @@
+import XCTest
+import AppKit
+@testable import Flipic
+
+final class FolderCleanupTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    private func photo(_ name: String, stars: Int = 0) throws -> URL {
+        let url = root.appendingPathComponent(name + ".jpg")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [:])).write(to: url)
+        if stars > 0 { XCTAssertTrue(Rating.write(stars, to: url, allowsSidecar: false)) }
+        return url
+    }
+
+    private func scope(_ urls: [URL], picked: Set<URL> = []) -> FolderCleanup.Scope {
+        .init(directory: root, generation: 1, visible: urls, known: urls, picked: picked)
+    }
+
+    func testIndependentRulesAndSelection() throws {
+        let plain = try photo("plain"), rated = try photo("rated", stars: 4), marked = try photo("marked")
+        XCTAssertTrue(Marks.writeTags(["Flipic\n2"], to: marked))
+        let all = [plain, rated, marked]
+        XCTAssertEqual(FolderCleanup.scan(scope(all), .unmarked)?.photos, [plain, rated])
+        XCTAssertEqual(FolderCleanup.scan(scope(all), .unrated)?.photos, [plain, marked])
+        XCTAssertNil(FolderCleanup.scan(scope(all, picked: [plain]), .outside))
+        let selected = scope(all, picked: [plain, rated])
+        XCTAssertEqual(FolderCleanup.scan(selected, .outside)?.photos, [marked])
+        XCTAssertEqual(FolderCleanup.scan(selected, .unmarked)?.photos, [])
+    }
+
+    func testUnknownHiddenFilteredPairedAndLinkedAreProtected() throws {
+        let plain = try photo("plain"), hidden = try photo(".hidden"), filtered = try photo("filtered")
+        let broken = root.appendingPathComponent("broken.jpg"), unknown = try photo("badTags")
+        try Data([1]).write(to: broken)
+        XCTAssertEqual(setxattr(unknown.path, "com.apple.metadata:_kMDItemUserTags", "bad", 3, 0, 0), 0)
+        var urls = [plain, hidden, broken, unknown]
+        for ext in ["DNG", "MoV", "XMP"] {
+            urls.append(try photo(ext))
+            try Data().write(to: root.appendingPathComponent(ext + "." + ext))
+        }
+        let link = root.appendingPathComponent("link.jpg")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: filtered)
+        urls.append(link)
+        try Data().write(to: root.appendingPathComponent("plain.custom"))
+        XCTAssertEqual(FolderCleanup.scan(scope(urls), .unrated)?.photos, [plain])
+    }
+
+    func testCancelHandoffAndStaleSources() throws {
+        let a = try photo("a"), b = try photo("b"), c = try photo("c")
+        let source = scope([a,b,c], picked: [b,c])
+        let preview = try XCTUnwrap(FolderCleanup.scan(source, .outside))
+        XCTAssertNil(preview.handoff(confirmed: false, current: source))
+        let transfer = try XCTUnwrap(preview.handoff(confirmed: true, current: source))
+        XCTAssertEqual(transfer.photos, [a])
+        XCTAssertEqual(transfer.expected, RawFileSafety.FileIdentity.snapshot([a]))
+        XCTAssertNil(preview.handoff(confirmed: true, current: scope([a,b,c], picked: [a,b])))
+        XCTAssertNil(preview.handoff(confirmed: true, current: scope([b,c], picked: [b,c])))
+        try Data(contentsOf: a).write(to: a, options: .atomic)
+        XCTAssertNil(preview.handoff(confirmed: true, current: source))
+        let second = try XCTUnwrap(FolderCleanup.scan(source, .outside))
+        try Data().write(to: root.appendingPathComponent("a.MOV"))
+        XCTAssertNil(second.handoff(confirmed: true, current: source))
+        XCTAssertNotNil(RawFileSafety.destructiveBlock(for: [a], leaveSidecars: true, standaloneOnly: true))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: a.path))
+    }
+
+    func testMetadataChangesAndReopeningSameDirectoryInvalidatePreview() throws {
+        let a = try photo("a"), b = try photo("b")
+        let source = scope([a, b])
+        let preview = try XCTUnwrap(FolderCleanup.scan(source, .unmarked))
+        XCTAssertEqual(preview.photos, [a, b])
+        let reopened = FolderCleanup.Scope(directory: root, generation: 2, visible: [a, b], known: [a, b], picked: [])
+        XCTAssertNil(preview.handoff(confirmed: true, current: reopened))
+        XCTAssertTrue(Marks.writeTags(["Flipic\n2"], to: b))
+        XCTAssertNil(preview.handoff(confirmed: true, current: source))
+        let unrated = try XCTUnwrap(FolderCleanup.scan(source, .unrated))
+        XCTAssertTrue(Rating.write(3, to: a, allowsSidecar: false))
+        XCTAssertNil(unrated.handoff(confirmed: true, current: source))
+        XCTAssertEqual(FolderCleanup.scan(source, .unrated)?.photos, [b])
+    }
+}

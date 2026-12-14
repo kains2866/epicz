@@ -491,6 +491,8 @@ Arrastra una carpeta o imagen para abrir";
 "menu.switchPair" = "Alternar JPG / RAW";
 "menu.trashUnmarked" = "Sin marcar a la papelera…";
 "menu.trashUnrated" = "Sin valorar a la papelera…";
+"folderCleanup.outside" = "Mover las fotos no seleccionadas a la papelera…";
+"folderCleanup.scope" = "Solo se revisa la lista actual. Se conservan las fotos seleccionadas, ocultas, emparejadas, con archivo XMP adjunto o con metadatos no verificables. Comprueba las marcas y valoraciones de abajo.";
 "pro.f.merge" = "Combinar JPG y RAW";
 "pro.f.openAll" = "Abrir todo en el editor";
 "pro.f.trashUnpicked" = "Borrar las fotos no elegidas";
