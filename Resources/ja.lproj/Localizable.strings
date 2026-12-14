@@ -1338,6 +1338,11 @@ Return  表示中の画像を名称変更
 "exp.stripSerial" = "カメラとレンズのシリアル番号を削除";
 "wm.f.textNote2" = "複数行に対応。{date} は当日の日付、{name} は拡張子なしのファイル名、{index} は連番（001…）になります。";
 "menu.nameMatch" = "ファイル名リストで絞り込み…";
+"nameSelect.hint" = "ファイル名または末尾の数字全体を改行かカンマで区切って入力してください。現在のリストの写真だけが対象です。";
+"nameSelect.apply" = "%d 枚を選択";
+"nameSelect.ambiguous" = "複数の候補";
+"nameSelect.duplicates" = "重複";
+"nameSelect.changed" = "リストが変更されました。結果を再確認してください。";
 "pro.f.nameMatch" = "ファイル名リストで絞り込み";
 "ui.nameListPill" = "リスト一致 · %1$d / %2$d";
 "exp.f.summaryNameList" = "表示中の %d 枚を書き出す（リスト一致）";

@@ -22,6 +22,7 @@ To browse, drag a photo or folder onto the window or use **File → Open**. Sett
 
 | Feature | How to use it |
 | --- | --- |
+| Select photos from a list | In a folder, choose **Photo → Match by File Name List…**. Paste names or complete number suffixes such as `IMG_0021.JPG, 0042`. Keep leading zeros. Only visible photos are considered. Review the preview and select the unique matches. Ambiguous entries are skipped, and a grouped RAW/JPEG pair counts once. You can then export the selection. |
 | Browse and zoom | Scroll the mouse wheel over the main image to change photos, or hold `⌘` while scrolling to zoom. Trackpad gestures keep their existing settings. Arrow keys also change photos. |
 | Search by content or text | Press `⌘F` and choose **All**, **Content**, or **Text** to search the current folder's filtered photo list. When RAW/JPEG grouping is on, only the displayed member is searched. Content search recognizes common categories and text search uses on-device OCR. Clear the query to restore the previous view. |
 | Compare original and edited photos | Press `B` to compare using a divider or opacity. epicz looks for a unique same-folder match with an `-edited`, `_edited`, `-编辑`, or `_编辑` suffix. If no unique match is found, choose both files manually. |

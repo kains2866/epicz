@@ -2182,6 +2182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))
+            #else
+            item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.selectByFilename(_:)))
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.compare2", "并排对比 2 张"), #selector(ViewerViewController.toggleCompare(_:)))

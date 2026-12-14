@@ -1139,6 +1139,20 @@ final class ViewerViewController: NSViewController {
         mountPhotoSearch()
     }
 
+    private var canSelectByFilename: Bool {
+        canMountPhotoSearch && !photoSearchProtectsCurrentEdit && !rotationPromptOpen && folder.count > 0
+    }
+
+    @objc func selectByFilename(_ sender: Any?) {
+        guard canSelectByFilename, let window = view.window, window.attachedSheet == nil else { return }
+        FilenameSelectionSheet().present(in: window, snapshot: { [weak self] in
+            guard let self, self.canSelectByFilename, self.view.window === window else { return nil }
+            return self.folder.items.map { FilenameSelectionSheet.Photo(url: $0.url, partner: self.folder.pairPartner(of: $0.url)) }
+        }, select: { [weak self] indices in
+            self?.selectFilmstripItems(indices)
+        })
+    }
+
     @discardableResult
     func mountPhotoSearch(engine: EpiczPhotoSearch? = nil) -> EpiczPhotoSearchController? {
         guard canMountPhotoSearch else { return nil }
@@ -1294,6 +1308,10 @@ final class ViewerViewController: NSViewController {
         open(url: first, preferring: want)
         let idx = Set(want.compactMap { folder.index(of: $0) }).sorted()
         guard idx.count > 1 else { return }
+        selectFilmstripItems(idx)
+    }
+
+    private func selectFilmstripItems(_ idx: [Int]) {
         if !idx.contains(folder.index), let i = idx.first { goTo(i) }
         keepStripSelection = true
         filmstrip.collectionView.selectionIndexPaths = Set(idx.map { IndexPath(item: $0, section: 0) })
@@ -1301,7 +1319,7 @@ final class ViewerViewController: NSViewController {
         stripAnchor = nil
         updateRatingLabel()
         refreshExportControl()
-        flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5)
+        if idx.count > 1 { flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5) }
     }
 
     func open(url: URL, preferring explicit: Set<URL> = []) {
@@ -6086,6 +6104,9 @@ extension ViewerViewController: NSMenuItemValidation {
         if let parent = menuItem.menu?.supermenu, parent === imageView.menu,
            [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))].contains(menuItem.action),
            filmstrip.collectionView.selectionIndexPaths.count > 1 { return false }
+        if menuItem.action == #selector(selectByFilename(_:)) {
+            return canSelectByFilename && view.window?.attachedSheet == nil
+        }
         if menuItem.action == #selector(showPhotoSearch(_:)) {
             menuItem.title = L10n.t("photoSearch.field", "搜索照片")
             return canMountPhotoSearch

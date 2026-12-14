@@ -1343,6 +1343,11 @@ Return  重新命名目前圖片
 "exp.stripSerial" = "移除相機和鏡頭序號";
 "wm.f.textNote2" = "可輸入多行。{date} 為當天日期，{name} 為檔名（不含副檔名），{index} 為批次編號（001…）。";
 "menu.nameMatch" = "依檔名清單挑圖…";
+"nameSelect.hint" = "輸入檔名或完整尾號，以換行或逗號分隔。只比對目前清單中的照片。";
+"nameSelect.apply" = "選取 %d 張";
+"nameSelect.ambiguous" = "多筆符合";
+"nameSelect.duplicates" = "重複";
+"nameSelect.changed" = "清單已變更，請重新核對。";
 "pro.f.nameMatch" = "依檔名清單挑圖";
 "ui.nameListPill" = "清單比對 · %1$d / %2$d";
 "exp.f.summaryNameList" = "匯出目前顯示的 %d 張照片（檔名清單比對）";
