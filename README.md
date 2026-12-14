@@ -22,6 +22,7 @@ To browse, drag a photo or folder onto the window or use **File → Open**. Sett
 
 | Feature | How to use it |
 | --- | --- |
+| Check eye focus | In a folder or the System Photo Library, press `E` on a still photo to center the eyes of the largest face with both eyes detected. Press `E` again to restore the previous view. Detection runs on your Mac using the displayed image. If you already assigned `E`, use **Photo → Zoom to Eyes** or customize the shortcut. |
 | Select photos from a list | In a folder, choose **Photo → Match by File Name List…**. Paste names or complete number suffixes such as `IMG_0021.JPG, 0042`. Keep leading zeros. Only visible photos are considered. Review the preview and select the unique matches. Ambiguous entries are skipped, and a grouped RAW/JPEG pair counts once. You can then export the selection. |
 | Browse and zoom | Scroll the mouse wheel over the main image to change photos, or hold `⌘` while scrolling to zoom. Trackpad gestures keep their existing settings. Arrow keys also change photos. |
 | Search by content or text | Press `⌘F` and choose **All**, **Content**, or **Text** to search the current folder's filtered photo list. When RAW/JPEG grouping is on, only the displayed member is searched. Content search recognizes common categories and text search uses on-device OCR. Clear the query to restore the previous view. |

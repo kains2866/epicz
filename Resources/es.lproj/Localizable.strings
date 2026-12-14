@@ -551,7 +551,7 @@ Arrastra una carpeta o imagen para abrir";
 "menu.zoomEye" = "Ampliar a los ojos";
 "pro.keepZoom" = "Mantener el mismo zoom y posición al pasar a la siguiente foto";
 "pro.culling" = "Descarte:";
-"msg.noFace" = "No se encontró ninguna cara en esta foto";
+"msg.noFace" = "No se pudieron localizar ambos ojos";
 "set.wrap" = "Volver a la primera foto después de la última";
 "msg.atLast" = "Es la última foto";
 "msg.atFirst" = "Es la primera foto";

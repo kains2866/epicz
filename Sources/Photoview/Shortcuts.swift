@@ -98,9 +98,9 @@ enum ShortcutAction: String, CaseIterable {
 
     var isPro: Bool {
         #if FLIPIC_PRO
-        if self == .beforeAfter { return true }
+        if self == .beforeAfter || self == .zoomEye { return true }
         #endif
-        return [.splitByRating, .zoomEye, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self)
+        return [.splitByRating, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self)
             || presetNumber != nil
     }
 
@@ -243,7 +243,7 @@ enum ShortcutAction: String, CaseIterable {
         case .share: return plain(L10n.t("menu.share", "分享…"))
         case .playLive: return L10n.t("menu.playLive", "播放实况照片")
         case .playVideo: return L10n.t("photoLibrary.playVideo", "播放或暂停视频")
-        case .zoomEye: return L10n.t("menu.zoomEye", "放大到眼睛") + ShortcutAction.proSuffix
+        case .zoomEye: return L10n.t("menu.zoomEye", "放大到眼睛") + (isPro ? Self.proSuffix : "")
         case .workbench: return L10n.t("menu.workbench", "工作台") + ShortcutAction.proSuffix
         case .copyText: return L10n.t("menu.copyText", "复制图中全部文字")
         case .makeDefaultViewer: return L10n.t("set.makeDefault", "设为默认看图软件")
@@ -389,7 +389,7 @@ enum Shortcuts {
         #if FLIPIC_PRO
         defersToCustomBinding = action == .photoSearch || action == .lutPanel
         #else
-        defersToCustomBinding = action == .beforeAfter || action == .photoSearch || action == .lutPanel
+        defersToCustomBinding = action == .beforeAfter || action == .zoomEye || action == .photoSearch || action == .lutPanel
         #endif
         if defersToCustomBinding, let defaultCombo,
            ShortcutAction.allCases.contains(where: {

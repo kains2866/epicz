@@ -1792,6 +1792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.toggleClipping(_:)): .clipping,
         #selector(ViewerViewController.toggleFocusPeaking(_:)): .focusPeaking,
         #selector(ViewerViewController.toggleAFPoint(_:)): .afPoint,
+        #selector(ViewerViewController.zoomToEye(_:)): .zoomEye,
         #selector(ViewerViewController.toggleInfoPanel(_:)): .info,
         #selector(ViewerViewController.toggleInfoLevel(_:)): .infoLevel,
         #selector(ViewerViewController.toggleFilmstrip(_:)): .filmstrip,
@@ -1833,7 +1834,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if FLIPIC_PRO
     private static let proMenuActions: [Selector: ShortcutAction] = [
         #selector(ViewerViewController.splitByRating(_:)): .splitByRating,
-        #selector(ViewerViewController.zoomToEye(_:)): .zoomEye,
         #selector(AppDelegate.showWorkbench(_:)): .workbench,
         #selector(ViewerViewController.searchContent(_:)): .searchContent,
         #selector(ViewerViewController.toggleFilmPanel(_:)): .filmPanel,
@@ -2204,9 +2204,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #if FLIPIC_PRO
             m.addItem(.separator())
             item(m, L10n.t("menu.beforeAfter", "修图前后对比"), #selector(ViewerViewController.toggleBeforeAfter(_:)))
+            #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.zoomEye", "放大到眼睛"), #selector(ViewerViewController.zoomToEye(_:)))
-            #endif
         }
         addMenu(L10n.t("menu.go", "前往")) { m in
             item(m, L10n.t("menu.prev", "上一张"), #selector(ViewerViewController.navigateBackward(_:)))

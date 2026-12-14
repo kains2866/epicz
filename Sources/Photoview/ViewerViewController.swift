@@ -1422,6 +1422,7 @@ final class ViewerViewController: NSViewController {
     func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil) {
         invalidateLUTSource()
         #if !FLIPIC_PRO
+        eyeZoom.reset()
         beforeAfterComparison.close()
         #endif
         generation += 1
@@ -2643,6 +2644,23 @@ final class ViewerViewController: NSViewController {
     @objc func zoomFit(_ sender: Any?) { imageView.fit(animate: true) }
     @objc func zoomActual(_ sender: Any?) { imageView.actualSize() }
 
+    #if !FLIPIC_PRO
+    private let eyeZoom = EyeZoom()
+    private var canZoomToEye: Bool {
+        shown == .sharp && mainViewerActive && cleanup == nil && !currentIsVideo && !imageView.isAnimated &&
+        !imageView.isPeeking && !imageView.isCropping && !slideshowActive && liveView?.isHidden != false &&
+        !isProcessing && border == nil && imageView.currentImage != nil && view.window?.attachedSheet == nil
+    }
+
+    @objc func zoomToEye(_ sender: Any?) {
+        guard canZoomToEye, let url = folder.current?.url else { return }
+        eyeZoom.toggle(in: imageView, valid: { [weak self] in
+            guard let self else { return false }
+            return self.canZoomToEye && self.folder.current?.url == url
+        }, missing: { [weak self] in self?.flash(L10n.t("msg.noFace", "未能定位双眼")) })
+    }
+    #endif
+
     @objc func toggleInfoPanel(_ sender: Any?) {
         if exifPanel.isHidden {
             exifPanel.isHidden = false
@@ -2763,10 +2781,7 @@ final class ViewerViewController: NSViewController {
         case .lutPanel: toggleLUTPanel(nil)
         case .makeDefaultViewer:
             (NSApp.delegate as? AppDelegate)?.makeDefaultViewer(nil)
-        case .zoomEye:
-            #if FLIPIC_PRO
-            zoomToEye(nil)
-            #endif
+        case .zoomEye: zoomToEye(nil)
         #if FLIPIC_PRO
         case .filmPanel: toggleFilmPanel(nil)
         case .filmToggle: toggleFilm(nil)
@@ -3376,6 +3391,9 @@ final class ViewerViewController: NSViewController {
 
     @objc private func windowWillClose(_ note: Notification) {
         guard (note.object as? NSWindow) === view.window else { return }
+        #if !FLIPIC_PRO
+        eyeZoom.reset()
+        #endif
         folderGeneration += 1
         generation += 1
         endRapidPaging()
@@ -6104,6 +6122,9 @@ extension ViewerViewController: NSMenuItemValidation {
         if let parent = menuItem.menu?.supermenu, parent === imageView.menu,
            [#selector(toggleBeforeAfter(_:)), #selector(toggleLUTPanel(_:)), #selector(switchRawJPEGMember(_:))].contains(menuItem.action),
            filmstrip.collectionView.selectionIndexPaths.count > 1 { return false }
+        #if !FLIPIC_PRO
+        if menuItem.action == #selector(zoomToEye(_:)) { return canZoomToEye }
+        #endif
         if menuItem.action == #selector(selectByFilename(_:)) {
             return canSelectByFilename && view.window?.attachedSheet == nil
         }

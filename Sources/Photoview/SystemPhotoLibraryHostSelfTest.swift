@@ -614,6 +614,8 @@ enum SystemPhotoLibraryHostSelfTest {
         let clipping = #selector(ViewerViewController.toggleClipping(_:))
         let peaking = #selector(ViewerViewController.toggleFocusPeaking(_:))
         source.fullImage?(.image(pixels, final: false))
+        let eyes = NSMenuItem(title: "", action: #selector(ViewerViewController.zoomToEye(_:)), keyEquivalent: "")
+        try expect(!photos.validateMenuItem(eyes), "eye zoom must skip a draft")
         try withKeyWindow(window) {
             for action in [histogram, clipping, peaking] {
                 guard let item = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first(where: { $0.action == action })
@@ -665,6 +667,11 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let final = context.makeImage() else { throw Failure("missing final rendition") }
         source.fullImage?(.image(final, final: true))
         try wait("final rendition did not replace preview analysis") { graph.histogram?.highlightPercent == 100 }
+        try expect(photos.validateMenuItem(eyes), "eye zoom unavailable for a final still")
+        try withKeyWindow(window) {
+            try expect(NSApp.target(forAction: eyes.action!, to: nil, from: eyes) as? SystemPhotoLibraryViewController === photos,
+                       "eye zoom routed to the background folder")
+        }
         // Finish analysis while its callback is still waiting for this main-thread turn.
         try press(binding)
         try press(binding)
@@ -681,6 +688,7 @@ enum SystemPhotoLibraryHostSelfTest {
         source.fullImage?(.image(pixels, final: false))
         source.permission = .denied
         try wait("inspection completion did not discard pixels after revocation") { source.stops == 1 }
+        try expect(!photos.validateMenuItem(eyes), "revoked Photos access still permits eye zoom")
         try expect(graph.histogram == nil && !canvas.debugInspectHasMask, "revoked pixels still inspected")
         try expect(viewer.inspect.showHistogram && !viewer.inspect.showClipping && !viewer.inspect.showPeaking &&
                    viewer.inspect.histogramView.histogram == expected, "Photos changed the background folder inspection")

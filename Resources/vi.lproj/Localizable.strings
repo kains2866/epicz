@@ -551,7 +551,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "menu.zoomEye" = "Phóng to vào mắt";
 "pro.keepZoom" = "Giữ nguyên mức phóng to và vị trí khi chuyển sang ảnh tiếp theo";
 "pro.culling" = "Lọc ảnh:";
-"msg.noFace" = "Không tìm thấy khuôn mặt nào trong ảnh này";
+"msg.noFace" = "Không xác định được vị trí cả hai mắt";
 "set.wrap" = "Sau ảnh cuối quay lại ảnh đầu tiên";
 "msg.atLast" = "Đây là ảnh cuối cùng";
 "msg.atFirst" = "Đây là ảnh đầu tiên";

@@ -675,7 +675,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, KeyCombo(event: event)?.isMenuCombo == false else { return false }
             if self.handleVideoKey(event) { return true }
             switch Shortcuts.action(for: event) {
-            case .prev, .next, .first, .last, .info, .filmstrip, .fullscreen, .pinWindow:
+            case .prev, .next, .first, .last, .info, .filmstrip, .fullscreen, .pinWindow, .zoomEye:
                 self.canvas.keyDown(with: event)
                 return true
             default: return false
@@ -683,6 +683,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         canvas.onCommand = { [weak self] action in
             switch action {
+            case .zoomEye: self?.zoomToEye(nil)
             case .lutPanel: self?.toggleLUTPanel(nil)
             case .pinWindow: self?.togglePinned(nil)
             case .share: self?.shareCurrent(nil)
@@ -723,6 +724,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .clipping: self?.toggleClipping(nil); return true
             case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .afPoint: self?.toggleAFPoint(nil); return true
+            case .zoomEye: return false
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
                  .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText, .photoSearch,
                  .edit, .reveal, .wallpaper, .peek, .slideshow, .switchPair:
@@ -1002,6 +1004,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func stop() {
         guard !stopped else { return }
+        eyeZoom.reset()
         stopped = true
         clearWritebackHint()
         lutPanel?.close()
@@ -1121,6 +1124,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(toggleVideoPlayback(_:)): return videoTarget(menuItem) != nil
         case #selector(switchRawJPEGMember(_:)): return canChangePair && preview.pair != nil && matchesSelection(menuItem)
         case #selector(showSavedPhoto(_:)): return canChangePair && preview.member != nil && matchesSelection(menuItem)
+        case #selector(zoomToEye(_:)): return canZoomToEye
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomFit(_:)), #selector(zoomActual(_:)):
             return canZoom
         case #selector(navigateBackward(_:)), #selector(navigateForward(_:)), #selector(goFirst(_:)), #selector(goLast(_:)):
@@ -2030,6 +2034,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func zoomOut(_ sender: Any?) { zoomTarget?.zoomOut() }
     @objc func zoomFit(_ sender: Any?) { zoomTarget?.fit(animate: true) }
     @objc func zoomActual(_ sender: Any?) { zoomTarget?.actualSize() }
+
+    private let eyeZoom = EyeZoom()
+    private var canZoomToEye: Bool {
+        canInspect && mediaScopeReady && comparison == nil && !isPeeking && !canvas.isAnimated &&
+        !canvas.isShowingDraft && !canvas.isCropping && view.window?.attachedSheet == nil
+    }
+
+    @objc func zoomToEye(_ sender: Any?) {
+        guard canZoomToEye, let item = displayedAsset else { return }
+        let member = preview.member
+        eyeZoom.toggle(in: canvas, valid: { [weak self] in
+            guard let self else { return false }
+            return self.hasAccess() && self.canZoomToEye && self.displayedAsset == item && self.preview.member == member
+        }, missing: { [weak self] in self?.flashMessage(L10n.t("msg.noFace", "未能定位双眼")) })
+    }
     @objc func toggleFilmstrip(_ sender: Any?) {
         guard browseToolsAvailable else { return }
         stripVisible.toggle()
@@ -2099,6 +2118,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func cancelImage() {
+        eyeZoom.reset()
         let pending = canvasRequest.cancel()
         endPageFade()
         preview.cancelTransfer()

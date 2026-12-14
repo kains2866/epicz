@@ -551,7 +551,7 @@ Return  重新命名目前圖片
 "menu.zoomEye" = "放大到眼睛";
 "pro.keepZoom" = "放大後翻頁，下一張保持同樣的倍率和位置";
 "pro.culling" = "挑片：";
-"msg.noFace" = "這張沒找到人臉";
+"msg.noFace" = "無法定位雙眼";
 "set.wrap" = "翻過最後一張回到第一張";
 "msg.atLast" = "已是最後一張";
 "msg.atFirst" = "已是第一張";

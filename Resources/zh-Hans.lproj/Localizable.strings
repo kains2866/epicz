@@ -563,7 +563,7 @@ Esc  先关掉右上角的照片信息
 "menu.zoomEye" = "放大到眼睛";
 "pro.keepZoom" = "放大后翻页，下一张保持同样的倍数和位置";
 "pro.culling" = "挑片：";
-"msg.noFace" = "这张没找到人脸";
+"msg.noFace" = "未能定位双眼";
 "set.wrap" = "翻过最后一张回到第一张";
 "msg.atLast" = "已是最后一张";
 "msg.atFirst" = "已是第一张";

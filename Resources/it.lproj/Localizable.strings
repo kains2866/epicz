@@ -551,7 +551,7 @@ Trascina una cartella o un'immagine per aprire";
 "menu.zoomEye" = "Zoom sugli occhi";
 "pro.keepZoom" = "Mantieni lo stesso zoom e la stessa posizione passando alla foto successiva";
 "pro.culling" = "Selezione:";
-"msg.noFace" = "Nessun volto trovato in questa foto";
+"msg.noFace" = "Impossibile individuare entrambi gli occhi";
 "set.wrap" = "Dopo l’ultima foto torna alla prima";
 "msg.atLast" = "Questa è l’ultima foto";
 "msg.atFirst" = "Questa è la prima foto";

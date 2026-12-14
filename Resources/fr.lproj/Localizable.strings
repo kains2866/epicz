@@ -551,7 +551,7 @@ Déposez un dossier ou une image pour ouvrir";
 "menu.zoomEye" = "Zoomer sur les yeux";
 "pro.keepZoom" = "Garder le même zoom et la même position en passant à la photo suivante";
 "pro.culling" = "Tri :";
-"msg.noFace" = "Aucun visage trouvé sur cette photo";
+"msg.noFace" = "Impossible de localiser les deux yeux";
 "set.wrap" = "Revenir à la première photo après la dernière";
 "msg.atLast" = "C’est la dernière photo";
 "msg.atFirst" = "C’est la première photo";

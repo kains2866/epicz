@@ -44,6 +44,7 @@ enum FilmstripCenterSelfTest {
         check(folder.folder.index == 15 && settled == 1 && !folderStrip.isFastScrolling,
               "click takeover delivers the pending visible thumbnail reload exactly once (\(settled))")
         folderStrip.onScrollSettled = settle
+        exerciseEyeZoom(check: check)
         exerciseFilenameSelection(folder, window: folderWindow, check: check)
         let smallFolder = dir.appendingPathComponent("small")
         do {
@@ -233,6 +234,53 @@ enum FilmstripCenterSelfTest {
               "reopening a hidden Photos strip uses the updated dimensions")
         check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
               "changing size while hidden preserves the displayed photo and multiselection")
+    }
+
+    private static func exerciseEyeZoom(check: (Bool, String) -> Void) {
+        #if !FLIPIC_PRO
+        let e = KeyCombo(keyCode: 14, chars: "e")
+        let oldBinding = Shortcuts.combo(for: .histogram)
+        check(Shortcuts.owner(of: e) == .zoomEye, "E invokes eye zoom by default")
+        Shortcuts.set(e, for: .histogram)
+        check(Shortcuts.combo(for: .zoomEye) == nil && Shortcuts.owner(of: e) == .histogram,
+              "existing custom E bindings take precedence")
+        Shortcuts.set(oldBinding, for: .histogram)
+        #endif
+        let left = CGPoint(x: 0.35, y: 0.42), middle = CGPoint(x: 0.5, y: 0.5)
+        check(EyeZoom.target([(left, 2), (middle, 1)]) == left && EyeZoom.target([(left, 2), (middle, 2)]) == middle,
+              "eye zoom prefers the largest face, breaking ties by distance to center")
+        guard let image = CGContext(data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        else { check(false, "missing eye zoom fixture"); return }
+        let canvas = ZoomableImageView()
+        canvas.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+        guard let preview = ImageExporter.scaled(image, longEdge: 400) else {
+            check(false, "missing eye zoom preview"); return
+        }
+        canvas.set(image: preview, logicalSize: CGSize(width: 800, height: 600), resetToFit: true, isNew: true)
+        let original = canvas.viewState, zoom = EyeZoom()
+        var misses = 0
+        func toggle(_ point: CGPoint?) {
+            zoom.toggle(in: canvas, detect: { _ in point }, valid: { true }, missing: { misses += 1 })
+        }
+        toggle(left)
+        spin(0.05)
+        check(canvas.viewState.center == left && canvas.displayedScale == 1, "eye midpoint centered at actual size")
+        canvas.set(image: image, resetToFit: false, isNew: false)
+        toggle(left)
+        check(canvas.viewState == original, "second press restores the viewport after the full image replaces its preview")
+        toggle(nil)
+        spin(0.05)
+        check(misses == 1 && canvas.viewState == original, "missing eyes leave zoom unchanged")
+        toggle(left)
+        zoom.reset()
+        spin(0.05)
+        check(canvas.viewState == original && misses == 1, "paging discards pending eye zoom")
+        toggle(left)
+        canvas.zoomIn()
+        let manual = canvas.viewState
+        spin(0.05)
+        check(canvas.viewState == manual, "manual zoom supersedes pending eye detection")
     }
 
     private static func exerciseFilenameSelection(_ viewer: ViewerViewController, window: NSWindow,

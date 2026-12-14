@@ -305,7 +305,7 @@ final class CleanupScanner {
     static let closedEyeDarkThreshold: Float = 0.14
 
     /// 眼睛轮廓的外接矩形（左上原点像素坐标）
-    private static func eyeRect(_ region: VNFaceLandmarkRegion2D, _ size: CGSize) -> CGRect {
+    static func eyeRect(_ region: VNFaceLandmarkRegion2D, _ size: CGSize) -> CGRect {
         let pts = region.pointsInImage(imageSize: size)
         guard let minX = pts.map(\.x).min(), let maxX = pts.map(\.x).max(),
               let minY = pts.map(\.y).min(), let maxY = pts.map(\.y).max() else { return .zero }
