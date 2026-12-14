@@ -499,7 +499,7 @@ enum SystemPhotoLibraryMembershipSelfTest {
         func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                      completion: @escaping (LibraryImageResult) -> Void) -> Int32 { 1 }
         func cancel(_ request: Int32) {}
-        func observe(_ changed: @escaping () -> Void) { self.changed = changed }
+        func observe(_ changed: @escaping (Set<String>?) -> Void) { self.changed = { changed(nil) } }
         func stop() { changed = nil }
     }
 

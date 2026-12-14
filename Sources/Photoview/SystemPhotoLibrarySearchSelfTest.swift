@@ -1606,7 +1606,7 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         completion(item.id == "3" || item.id == "5" ? "IMG_0003.JPG" : "IMG_00\(item.id).JPG")
     }
-    func observe(_ changed: @escaping () -> Void) {}
+    func observe(_ changed: @escaping (Set<String>?) -> Void) {}
     func stop() { stops += 1 }
 }
 #endif

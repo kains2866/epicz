@@ -1062,7 +1062,7 @@ enum SystemPhotoLibraryHostSelfTest {
             return requests
         }
         func cancel(_ request: Int32) {}
-        func observe(_ changed: @escaping () -> Void) { lastObserver = changed }
+        func observe(_ changed: @escaping (Set<String>?) -> Void) { lastObserver = { changed(nil) } }
         func stop() { stops += 1 }
     }
 
