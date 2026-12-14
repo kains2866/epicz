@@ -142,6 +142,16 @@ enum SystemPhotoLibraryLiveSelfTest {
                 finished = true
             }
             check(wait { finished } && live != nil, "native paired fixture yields a full PHLivePhoto")
+            var staged: Bool?
+            Task {
+                do {
+                    let files = try await LiveShareDirectory().stage(still: jpeg, movie: mov)
+                    staged = files.urls.count == 2 && zip(files.urls, [jpeg, mov]).allSatisfy {
+                        FileManager.default.contentsEqual(atPath: $0.path, andPath: $1.path)
+                    }
+                } catch { NSLog("LIVE stage error %@", error.localizedDescription); staged = false }
+            }
+            check(wait { staged != nil } && staged == true, "share staging preserves both validated Live Photo resources byte for byte")
         }
 
         viewer.playLivePhoto(command)

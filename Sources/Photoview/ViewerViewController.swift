@@ -3397,8 +3397,8 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc private func windowWillClose(_ note: Notification) {
-        liveShare?.cancel()
         guard (note.object as? NSWindow) === view.window else { return }
+        liveShare?.cancel()
         #if !FLIPIC_PRO
         eyeZoom.reset()
         #endif

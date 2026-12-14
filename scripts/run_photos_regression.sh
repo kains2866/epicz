@@ -12,6 +12,9 @@ suites=(
     library-batch-core
     photokit-protocol-core
     export-preset-core
+    folder-cleanup
+    live-photo-core
+    project-desk-test
     system-photo-library-test
     system-photo-library-viewer-test
     system-photo-library-preview-test
@@ -58,6 +61,8 @@ standalone_suites=(
     library-batch-core:LibrarySelectionBatchCoreTests
     photokit-protocol-core:PhotoKitProtocolCoreTests
     export-preset-core:EpiczExportPresetsCoreTests
+    folder-cleanup:FolderCleanupTests
+    live-photo-core:LivePhotoTests
 )
 
 # 请求里有不在 standalone_suites 中的套件（即隔离 Debug 应用里的自测）时返回 0
