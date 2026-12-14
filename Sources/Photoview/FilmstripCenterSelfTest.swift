@@ -120,6 +120,38 @@ enum FilmstripCenterSelfTest {
         spin(0.35)
         check(photos.displayedAsset?.id == "2" && photos.strip.debugScrollX == 0, "a fitting strip stays in place")
         exerciseBar("fitting Photos", strip, fits: true, check: check)
+
+        func rule(_ position: Int, _ modifiers: NSEvent.ModifierFlags, selected: [Int], anchor: Int? = nil,
+                  displayed: Int, expect: ([Int], Int, Int?)) {
+            var members = Dictionary(uniqueKeysWithValues: selected.map { ($0, $0) })
+            let change = FilmstripSelectionRules.click(position, modifiers: modifiers, selected: &members,
+                                                       anchor: anchor, displayed: displayed) { $0 }
+            check((members.keys.sorted(), change.display, change.anchor) == expect,
+                  "click \(position) with \(modifiers) in \(selected) produced \(members.keys.sorted()), \(change)")
+        }
+        rule(4, [], selected: [1, 2, 3], anchor: 2, displayed: 2, expect: ([4], 4, nil))
+        for modifier: NSEvent.ModifierFlags in [.command, .control] {
+            rule(5, modifier, selected: [2, 3], displayed: 2, expect: ([2, 3, 5], 5, 5))
+        }
+        rule(3, .command, selected: [2, 3], displayed: 2, expect: ([2], 2, 3))
+        rule(2, .command, selected: [2, 5, 9], displayed: 2, expect: ([5, 9], 5, 2))
+        rule(2, .command, selected: [2], displayed: 2, expect: ([2], 2, 2))
+        rule(6, .shift, selected: [1, 2, 9], anchor: 4, displayed: 9, expect: ([4, 5, 6], 6, 4))
+        rule(1, .shift, selected: [], displayed: 3, expect: ([1, 2, 3], 1, 3))
+        rule(7, [.shift, .command], selected: [1, 2], anchor: 4, displayed: 2, expect: ([1, 2, 4, 5, 6, 7], 7, 4))
+        func next(_ description: String, _ actual: Int?, _ expected: Int?) {
+            check(actual == expected, "\(description) (actual \(actual.map(String.init) ?? "nil"), expected \(expected.map(String.init) ?? "nil"))")
+        }
+        next("paging inside a group steps to the next selected item",
+             FilmstripSelectionRules.next(in: [1, 3, 7], displayed: 3, delta: 1, wrap: false), 7)
+        next("paging stops at the group boundary without wrap",
+             FilmstripSelectionRules.next(in: [1, 3], displayed: 3, delta: 1, wrap: false), nil)
+        next("paging wraps inside the group when enabled",
+             FilmstripSelectionRules.next(in: [1, 3, 7], displayed: 7, delta: 1, wrap: true), 1)
+        next("backward paging picks the previous selected item",
+             FilmstripSelectionRules.next(in: [1, 3, 7], displayed: 7, delta: -1, wrap: false), 3)
+        next("a single-item group has nowhere to page",
+             FilmstripSelectionRules.next(in: [4], displayed: 4, delta: 1, wrap: true), nil)
         NSLog("FILMSTRIPCENTER summary %d checks, %d failures", checks, failures)
         return failures
     }

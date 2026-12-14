@@ -11,10 +11,9 @@ final class LibraryComparisonRendition: NSObject {
     let button = NSButton()
     private(set) var item: LibraryImageItem
     private var state = LibraryImageStatus.loading
-    private var request: Int32?
-    private var generation = 0
+    private let pixels = LibraryCanvasRequest()
     private var edge = 0
-    private var cancelName: (() -> Void)?
+    private let nameRequest = InfoRequestSlot()
     private(set) var filename: String?
     private(set) var previousViewport: ZoomableImageView.ViewState?
     var title = ""
@@ -66,17 +65,18 @@ final class LibraryComparisonRendition: NSObject {
     }
 
     func loadFilename(using details: LibraryDetailsProviding, update: @escaping () -> Void) {
-        guard filename == nil, cancelName == nil else { return }
-        cancelName = details.filename(item: item) { [weak self, item] name in
-            guard let self, self.item == item, self.canRead?() == true else { return }
+        guard filename == nil, !nameRequest.isPending else { return }
+        let ticket = nameRequest.begin()
+        let cancel = details.filename(item: item) { [weak self] name in
+            guard let self, self.nameRequest.finish(ticket), self.canRead?() == true else { return }
             self.filename = name ?? ""
             update()
         }
+        nameRequest.onCancel(cancel, for: ticket)
     }
 
     func clear() {
-        cancelName?()
-        cancelName = nil
+        nameRequest.invalidate()
         filename = nil
         cancel()
         edge = 0
@@ -85,9 +85,7 @@ final class LibraryComparisonRendition: NSObject {
     }
 
     private func cancel() {
-        generation += 1
-        if let request { source.cancel(request) }
-        request = nil
+        if let request = pixels.cancel() { source.cancel(request) }
     }
 
     @objc private func act() {
@@ -103,15 +101,15 @@ final class LibraryComparisonRendition: NSObject {
     private func load(network: Bool) {
         guard edge > 0, canRead?() == true else { return }
         cancel()
-        let token = generation
+        let generation = pixels.generation
         show(network ? .downloading(0) : .loading)
         let id = source.request(item: item, size: CGSize(width: edge, height: edge), version: version,
                                 resize: .exact, network: network, progress: { [weak self] progress in
-            guard let self, self.generation == token, self.canRead?() == true,
+            guard let self, self.pixels.isCurrent(generation), self.canRead?() == true,
                   let next = self.state.advancingDownload(to: progress) else { return }
             self.show(next)
         }) { [weak self, edge] result, originalSize in
-            guard let self, self.generation == token, self.canRead?() == true else { return }
+            guard let self, self.pixels.isCurrent(generation), self.canRead?() == true else { return }
             guard self.source.isCurrent(self.item) else {
                 self.clear()
                 self.onStale?()
@@ -129,15 +127,14 @@ final class LibraryComparisonRendition: NSObject {
                     size = CGSize(width: size.height, height: size.width)
                 }
                 self.place?(bounded, size, !final)
-                if !final { return }
+                guard final, self.pixels.isCurrent(generation) else { return }
                 self.show(.ready)
             case .cloud: self.show(network ? .failure(network: true) : .cloud)
             case .failure: self.show(.failure(network: network))
             }
-            self.generation += 1
-            self.request = nil
+            self.pixels.finish(generation)
         }
-        if generation == token { request = id }
+        if !pixels.accept(id, for: generation) { source.cancel(id) }
     }
 
     private func show(_ next: LibraryImageStatus) {

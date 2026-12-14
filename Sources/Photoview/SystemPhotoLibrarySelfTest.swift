@@ -147,6 +147,11 @@ enum SystemPhotoLibrarySelfTest {
         ViewerViewController.wrapAround = false
         let folder = ViewerViewController()
         final class PagingLibrary: FakeLibrary {
+            var contentChecks = 0
+            override func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
+                if operation == .content { contentChecks += 1 }
+                return super.canPerform(operation, on: items)
+            }
             override func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
                 completion("\(item.id).png")
             }
@@ -403,11 +408,15 @@ enum SystemPhotoLibrarySelfTest {
             _ = photosArrows[1].sendAction(photosArrows[1].action, to: photosArrows[1].target)
             check(unavailable(photosArrows) && photos.displayedAsset?.id == previous, description)
         }
-        do {
+        func checkPeekControls() {
             let mode = ViewerViewController.toolbarMode
             ViewerViewController.toolbarMode = .mouseMove
             defer { ViewerViewController.toolbarMode = mode }
             let infoItem = NSMenuItem(title: "", action: #selector(photos.toggleInfoPanel(_:)), keyEquivalent: "")
+            let searchItem = NSMenuItem(title: "", action: #selector(photos.showLibraryPhotoSearch(_:)), keyEquivalent: "")
+            source.contentChecks = 0
+            photos.updateBrowseBar()
+            check(source.contentChecks == 1, "one browse bar refresh checks editing access once (\(source.contentChecks))")
             let stripItem = NSMenuItem(title: "", action: #selector(photos.toggleFilmstrip(_:)), keyEquivalent: "")
             let stripButton = browseButtons.first { $0.identifier?.rawValue == "photoLibrary.browse.strip" }
             check(photos.tools.info.isEnabled && photos.validateMenuItem(infoItem), "Info is available before a temporary preview")
@@ -416,6 +425,7 @@ enum SystemPhotoLibrarySelfTest {
             checkBlocked("temporary preview hides and disables the paging buttons")
             check(!photos.tools.info.isEnabled && !photos.validateMenuItem(infoItem),
                   "entering temporary preview disables the Info button and menu item")
+            check(!photos.tools.search.isEnabled && !photos.validateMenuItem(searchItem), "temporary preview disables Search")
             check(stripButton?.isEnabled == false && !photos.validateMenuItem(stripItem),
                   "entering temporary preview disables the filmstrip button and menu item")
 
@@ -431,6 +441,33 @@ enum SystemPhotoLibrarySelfTest {
                   "ending temporary preview after paging restores the visible Info button and menu item")
             check(stripButton?.isEnabled == true && photos.validateMenuItem(stripItem),
                   "ending temporary preview restores the filmstrip button and menu item")
+            check(photos.tools.search.isEnabled && photos.validateMenuItem(searchItem), "ending temporary preview restores Search")
+        }
+        do { try SystemPhotoLibraryHostSelfTest.withKeyWindow(photosWindow, check: checkPeekControls) }
+        catch { check(false, "cannot focus the paging fixture for temporary preview: \(error)") }
+        // Folder information panel: a read that finishes after the panel was hidden cannot refill it,
+        // even when the same photo is shown again before the read completes.
+        do {
+            let reader = folder.loadPanelInfo
+            defer { folder.loadPanelInfo = reader }
+            var reads: [ExifReader.PanelCompletion] = []
+            folder.loadPanelInfo = { _, finish in reads.append(finish) }
+            if !folder.exifPanel.isHidden { folder.toggleInfoPanel(nil) }
+            for order in [[0, 1], [1, 0]] {
+                reads.removeAll()
+                folder.toggleInfoPanel(nil)
+                folder.toggleInfoPanel(nil)
+                folder.toggleInfoPanel(nil)
+                guard reads.count == 2 else { check(false, "reopening Info starts a new read"); break }
+                for index in order {
+                    var info = PhotoInfo()
+                    info.title = index == 0 ? "Stale" : "Fresh"
+                    reads[index](info, [])
+                    check(!folder.exifPanel.debugText.contains("Stale"), "a closed panel's read cannot refill Info")
+                }
+                check(folder.exifPanel.debugText.contains("Fresh"), "the reopened panel accepts its own read")
+                folder.toggleInfoPanel(nil)
+            }
         }
         photos.toggleSlideshow(nil)
         check(photos.slideshow.active, "paging fixture starts a slideshow")
@@ -486,7 +523,7 @@ enum SystemPhotoLibrarySelfTest {
                 photos.showLibraryPhotoSearch(nil)
                 move(photos, to: CGPoint(x: width / 2, y: photos.canvas.frame.midY))
                 wait(1.5)
-                func searchField(in view: NSView) -> NSSearchField? {
+                @MainActor func searchField(in view: NSView) -> NSSearchField? {
                     (view as? NSSearchField) ?? view.subviews.lazy.compactMap { searchField(in: $0) }.first
                 }
                 let field = searchField(in: photos.view)
@@ -617,6 +654,13 @@ enum SystemPhotoLibrarySelfTest {
               "docking and fallback preserve the pixel scale and off-center zoom (\(viewport.center) → \(resizedViewport.center))")
         check(source.mainRequest?.token == request.token && details.info.count == 1,
               "layout changes reuse the pending pixel and metadata requests")
+        let previous = details.info.last
+        viewer.toggleInfoPanel(nil)
+        viewer.toggleInfoPanel(nil)
+        previous?.finish(nil)
+        details.info.last?.finish(LibraryPhotoDetails(filename: "Fresh.jpg", pixelSize: .zero, captureDate: nil, modificationDate: nil))
+        check(details.cancelledInfo.contains(0) && panel.debugText.contains("Fresh.jpg"),
+              "a cancelled Photos callback cannot consume the reopened panel's request")
 
         resize(660)
         viewer.showLibraryPhotoSearch(nil)

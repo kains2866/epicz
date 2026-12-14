@@ -6,28 +6,16 @@ struct LibraryFilmstripSelection {
     private var anchor: (position: Int, id: String)?
     var orderedIDs: [String] { members.keys.sorted().compactMap { members[$0] } }
 
+    /// Applies the shared Finder-style click rules to this snapshot. Positions map back to identities
+    /// so a later snapshot refresh can reconcile the group.
     mutating func pick(_ position: Int, modifiers: NSEvent.ModifierFlags, displayed: Int, in assets: LibraryAssets) -> Int {
-        let toggle = !modifiers.intersection([.command, .control]).isEmpty
-        if modifiers.contains(.shift) {
-            let start = anchor?.position ?? displayed
-            if anchor == nil { anchor = (start, assets.item(at: start).id) }
-            if !toggle { members.removeAll() }
-            for i in min(start, position)...max(start, position) where members[i] == nil {
-                members[i] = assets.item(at: i).id
-            }
-        } else if toggle {
-            let id = members[position] ?? assets.item(at: position).id
-            anchor = (position, id)
-            if members[position] == nil { members[position] = id }
-            else if members.count > 1 { members.removeValue(forKey: position) }
-        } else {
-            let id = assets.item(at: position).id
-            members = [position: id]
-            anchor = (position, id)
-        }
-        if members[position] != nil { return position }
-        if members[displayed] != nil { return displayed }
-        return nearest(to: position) ?? position
+        let previousID = members[position]
+        let change = FilmstripSelectionRules.click(position, modifiers: modifiers, selected: &members,
+                                                   anchor: anchor?.position, displayed: displayed) { assets.item(at: $0).id }
+        // The Photos viewer keeps the anchor on a plain click so a later Shift-click extends from it.
+        let next = change.anchor ?? position
+        anchor = (next, members[next] ?? previousID ?? assets.item(at: next).id)
+        return change.display
     }
 
     mutating func selectAll(in assets: LibraryAssets, displayed: Int) {
@@ -48,7 +36,7 @@ struct LibraryFilmstripSelection {
     }
 
     func nearest(to position: Int) -> Int? {
-        members.keys.min { (abs($0 - position), $0) < (abs($1 - position), $1) }
+        FilmstripSelectionRules.nearest(to: position, in: members.keys)
     }
 
     mutating func reconcile(in assets: LibraryAssets) {

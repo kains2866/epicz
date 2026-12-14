@@ -299,9 +299,13 @@ enum SystemPhotoLibraryPicksSelfTest {
         }
         let restingY = frame(rating).minY
         // Hover the bottom edge so the bar is really shown; a hidden bar has no layout meaning.
-        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
-        try wait("the bottom edge did not reveal the Photos photo actions") { !bar.isHiddenOrHasHiddenAncestor }
-        try expect(bar.alphaValue > 0.99, "the revealed photo actions finish their fade-in (\(bar.alphaValue))")
+        func revealActions() throws {
+            SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
+            try wait("the bottom edge did not reveal the Photos photo actions") {
+                !bar.isHiddenOrHasHiddenAncestor && bar.alphaValue > 0.99
+            }
+        }
+        try revealActions()
         // Root coordinates are not flipped: a badge above the bar has minY >= bar.maxY.
         // The badge rises with the bar's fade, so wait until it has cleared the bar's top edge.
         try wait("the rating badge did not rise above the shown photo actions (rating \(frame(rating)), bar \(frame(bar)))") {
@@ -310,14 +314,13 @@ enum SystemPhotoLibraryPicksSelfTest {
         try expectRatingClearance(barShown: true, "bar shown")
         // Leaving the bottom zone hides the bar again; the badge drops back to where it rests
         // when no bar has ever been shown, and still avoids the floating panel.
-        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.midY))
+        viewer.exitBrowsePointer()
         try wait("the photo actions did not hide after leaving the bottom zone") { bar.isHiddenOrHasHiddenAncestor }
         try wait("the rating badge did not drop back to its resting position (rating \(frame(rating)), expected y \(restingY))") {
             abs(frame(rating).minY - restingY) <= 1
         }
         try expectRatingClearance(barShown: false, "bar hidden")
-        viewer.moveBrowsePointer(to: CGPoint(x: viewer.canvas.frame.midX, y: viewer.canvas.frame.minY + 6))
-        try wait("the bottom edge did not reveal the Photos photo actions again") { !bar.isHiddenOrHasHiddenAncestor }
+        try revealActions()
         viewer.toggleInfoPanel(nil)
         ViewerViewController.showRatingBadge = false
         SettingsWindowController.notify("rating")
