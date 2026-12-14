@@ -45,6 +45,7 @@ enum FilmstripCenterSelfTest {
               "click takeover delivers the pending visible thumbnail reload exactly once (\(settled))")
         folderStrip.onScrollSettled = settle
         exerciseEyeZoom(check: check)
+        exerciseDelivery(folder, in: dir, check: check)
         exerciseFilenameSelection(folder, window: folderWindow, check: check)
         let smallFolder = dir.appendingPathComponent("small")
         do {
@@ -234,6 +235,93 @@ enum FilmstripCenterSelfTest {
               "reopening a hidden Photos strip uses the updated dimensions")
         check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
               "changing size while hidden preserves the displayed photo and multiselection")
+    }
+
+    private static func exerciseDelivery(_ viewer: ViewerViewController, in dir: URL, check: (Bool, String) -> Void) {
+        let fm = FileManager.default, target = dir.appendingPathComponent("delivery", isDirectory: true)
+        let raw = dir.appendingPathComponent("shot.dng"), jpg = dir.appendingPathComponent("shot.jpg")
+        let side = dir.appendingPathComponent("shot.xmp"), files = [raw, jpg, side]
+        do {
+            try fm.createDirectory(at: target, withIntermediateDirectories: false)
+            for file in files { try Data(file.pathExtension.utf8).write(to: file) }
+            let favorite = try DeliveryFolder(target)
+            let restored = try JSONDecoder().decode(DeliveryFolder.self, from: JSONEncoder().encode(favorite))
+            check(restored.matches(target), "saved destination survives a restart")
+            let existing = target.appendingPathComponent("shot.jpg")
+            try Data([1]).write(to: existing)
+            guard let snapshot = ViewerViewController.deliverySnapshot([raw, jpg]) else {
+                check(false, "missing delivery snapshot"); return
+            }
+            func copy() -> Int {
+                ViewerViewController.transfer([raw, jpg], to: target, move: false, expected: snapshot, favorite: restored).done.count
+            }
+            check(!DeliveryFolder.hasSpace(for: files, available: 8), "space estimate includes XMP")
+            check(copy() == 2 && (try? Data(contentsOf: existing)) == Data([1]), "copy preserves existing files")
+            let copies = try fm.contentsOfDirectory(at: target, includingPropertiesForKeys: nil).filter { $0.lastPathComponent != existing.lastPathComponent }
+            check(copies.count == 3 && Set(copies.map { $0.deletingPathExtension().lastPathComponent }).count == 1,
+                  "collision renames the whole group: \(copies.map(\.lastPathComponent))")
+            check(Set(snapshot.keys.map(\.lastPathComponent)) == Set(files.map(\.lastPathComponent)),
+                  "snapshot includes all source files: \(snapshot.keys)")
+            for file in files {
+                check((try? Data(contentsOf: file)) == Data(file.pathExtension.utf8), "source changed: \(file.lastPathComponent)")
+            }
+            let movie = dir.appendingPathComponent("shot.MOV")
+            try fm.createDirectory(at: movie, withIntermediateDirectories: false)
+            check(ViewerViewController.deliverySnapshot([jpg]) == nil, "directory cannot be confirmed as a movie")
+            check(copy() == 0, "MOV directory must not be copied recursively")
+            try fm.removeItem(at: movie)
+            try fm.createSymbolicLink(at: movie, withDestinationURL: side)
+            check(ViewerViewController.deliverySnapshot([jpg]) == nil, "symlink cannot be confirmed as a movie")
+            check(copy() == 0, "MOV symlink must not enter delivery")
+            try fm.removeItem(at: movie)
+            try Data([3]).write(to: movie)
+            check(copy() == 0, "new companion invalidates confirmation")
+            try fm.removeItem(at: movie)
+            try Data([4]).write(to: side, options: .atomic)
+            check(copy() == 0, "replaced XMP invalidates confirmation")
+            try fm.removeItem(at: side)
+            check(copy() == 0, "removed XMP invalidates confirmation")
+            let second = dir.appendingPathComponent("second.jpg")
+            try Data([5]).write(to: second)
+            let pair = [jpg, second]
+            let partial = ViewerViewController.transfer(pair, to: target, move: false,
+                expected: RawFileSafety.FileIdentity.snapshot(pair), favorite: restored) { progress in
+                if progress == 1 { try? Data([6]).write(to: second, options: .atomic) }
+            }
+            check(partial.done == [jpg] && partial.failed == 1 && !fm.fileExists(atPath: target.appendingPathComponent("second.jpg").path),
+                  "changes during batch prevent delivery of the replacement")
+            try Data([2]).write(to: raw, options: .atomic)
+            check(copy() == 0, "replacement after confirmation blocks the group")
+            try fm.removeItem(at: target)
+            check(!restored.matches(target) && copy() == 0 && !fm.fileExists(atPath: target.path), "offline folder is never recreated")
+            try fm.createDirectory(at: target, withIntermediateDirectories: false)
+            check(!restored.matches(target), "same path with a different directory identity is rejected")
+            let old = DeliveryFolder.saved, moves = ViewerViewController.exportFolderMoves
+            defer { DeliveryFolder.saved = old; ViewerViewController.exportFolderMoves = moves }
+            ViewerViewController.exportFolderMoves = true
+            DeliveryFolder.saved = [try DeliveryFolder(target)]
+            let menu = NSMenu()
+            DeliveryFolder.populate(menu)
+            guard let item = menu.items.first, let window = viewer.view.window, let current = viewer.folder.current?.url else {
+                check(false, "missing delivery window"); return
+            }
+            viewer.copyToFavorite(item)
+            spin(0.3)
+            guard let sheet = window.attachedSheet else { check(false, "copy must ask first"); return }
+            window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+            spin(0.4)
+            check(try fm.contentsOfDirectory(atPath: target.path).isEmpty, "cancel does not copy")
+            viewer.copyToFavorite(item)
+            spin(0.3)
+            guard let confirmation = window.attachedSheet else { check(false, "missing second confirmation"); return }
+            window.endSheet(confirmation, returnCode: .alertFirstButtonReturn)
+            spin(0.5)
+            let names = try fm.contentsOfDirectory(atPath: target.path)
+            check(names == [current.lastPathComponent] && fm.fileExists(atPath: current.path) && ViewerViewController.exportFolderMoves,
+                  "favorite copies only current photo and ignores remembered move: \(names)")
+            if let remove = menu.items.last?.submenu?.items.first { viewer.removeFavoriteFolder(remove) }
+            check(DeliveryFolder.saved.isEmpty && fm.fileExists(atPath: target.path), "forgetting a destination keeps its files")
+        } catch { check(false, "delivery fixture failed: \(error)") }
     }
 
     private static func exerciseEyeZoom(check: (Bool, String) -> Void) {

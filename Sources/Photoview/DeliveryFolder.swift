@@ -1,0 +1,128 @@
+import AppKit
+
+struct DeliveryFolder: Codable {
+    let url: URL
+    private let bookmark: Data
+    private let identity: RawFileSafety.FileIdentity
+
+    init(_ directory: URL) throws {
+        url = directory.resolvingSymlinksInPath().standardizedFileURL
+        guard let id = RawFileSafety.FileIdentity(at: url, directory: true) else { throw CocoaError(.fileNoSuchFile) }
+        identity = id
+        bookmark = try url.bookmarkData()
+    }
+
+    // Never silently redirect a delivery to a moved folder or a replacement volume.
+    func matches(_ directory: URL) -> Bool {
+        directory.standardizedFileURL.path == url.path &&
+            RawFileSafety.FileIdentity(at: directory, directory: true).map(identity.isSameFile(as:)) == true
+    }
+
+    var available: Bool {
+        var stale = false
+        guard let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                                      relativeTo: nil, bookmarkDataIsStale: &stale) else { return false }
+        return !stale && matches(resolved) && FileManager.default.isWritableFile(atPath: url.path)
+    }
+
+    static func hasSpace(for files: [URL], available: Int?) -> Bool {
+        guard var remaining = available else { return true }
+        for file in Set(files) {
+            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
+            guard size <= remaining else { return false }
+            remaining -= size
+        }
+        return true
+    }
+
+    private static let key = "deliveryFolders"
+    static var saved: [Self] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+            return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+
+    static func populate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let folders = saved
+        let remove = NSMenu(title: L10n.t("delivery.remove", "移出常用文件夹"))
+        for folder in folders {
+            let path = (folder.url.path as NSString).abbreviatingWithTildeInPath
+            let copy = menu.addItem(withTitle: path + "…", action: #selector(ViewerViewController.copyToFavorite(_:)), keyEquivalent: "")
+            copy.representedObject = folder
+            remove.addItem(withTitle: path, action: #selector(ViewerViewController.removeFavoriteFolder(_:)), keyEquivalent: "").representedObject = folder
+        }
+        if !folders.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: L10n.t("delivery.add", "添加常用文件夹…"), action: #selector(ViewerViewController.addFavoriteFolder(_:)), keyEquivalent: "")
+        if !folders.isEmpty { menu.addItem(withTitle: remove.title, action: nil, keyEquivalent: "").submenu = remove }
+    }
+}
+
+extension ViewerViewController {
+    @objc func addFavoriteFolder(_ sender: NSMenuItem) {
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = L10n.t("preset.add", "添加")
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                let folder = try DeliveryFolder(url)
+                DeliveryFolder.saved = [folder] + DeliveryFolder.saved.filter { $0.url.path != folder.url.path }
+            } catch { self?.flash(error.localizedDescription) }
+        }
+    }
+
+    @objc func removeFavoriteFolder(_ sender: NSMenuItem) {
+        guard let folder = sender.representedObject as? DeliveryFolder else { return }
+        DeliveryFolder.saved.removeAll { $0.url == folder.url }
+    }
+
+    var canCopyToFavorite: Bool {
+        mainViewerActive && cleanup == nil && folder.current != nil && !isProcessing && view.window?.attachedSheet == nil
+    }
+
+    @objc func copyToFavorite(_ sender: NSMenuItem) {
+        guard canCopyToFavorite, let destination = sender.representedObject as? DeliveryFolder,
+              let window = view.window, let source = folder.current?.url.deletingLastPathComponent() else { return }
+        let selection = actionURLs, generation = folderGeneration
+        let urls = folder.withHiddenPartners(selection)
+        isProcessing = true
+        ratingQueue.async { [weak self] in
+            let expected = Self.deliverySnapshot(urls)
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self else { return }
+                self.isProcessing = false
+                guard let window, self.view.window === window, self.canCopyToFavorite else { return }
+                guard let expected, self.folderGeneration == generation, self.actionURLs == selection,
+                      self.folder.withHiddenPartners(selection) == urls else {
+                    self.flash(RawFileSafety.unverifiedMessage); return
+                }
+                self.confirmDelivery(destination, in: window, selection: selection, urls: urls, source: source,
+                                     generation: generation, expected: expected)
+            }
+        }
+    }
+
+    private func confirmDelivery(_ destination: DeliveryFolder, in window: NSWindow, selection: [URL], urls: [URL],
+                                 source: URL, generation: Int, expected: [URL: RawFileSafety.FileIdentity]) {
+        let alert = NSAlert()
+        alert.messageText = L10n.f("delivery.confirm", "复制所选的 %d 项？", selection.count)
+        alert.informativeText = destination.url.path + "\n\n" + L10n.t("delivery.note", "一并复制配对和附属文件。同名文件会自动编号。")
+        alert.addButton(withTitle: L10n.t("menu.copy", "拷贝"))
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            guard self.folderGeneration == generation, self.actionURLs == selection,
+                  self.folder.withHiddenPartners(selection) == urls, !self.isProcessing else {
+                self.flash(RawFileSafety.unverifiedMessage); return
+            }
+            self.runFolderExport(urls, to: destination.url, from: source, move: false, known: [], expected: expected,
+                                 selectedCompanions: [:], folderGen: generation, favorite: destination)
+        }
+    }
+}

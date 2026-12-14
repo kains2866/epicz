@@ -464,6 +464,11 @@ Esc  先关掉右上角的照片信息
 "pro.enterKey" = "输入激活码…";
 "pro.f.beforeAfter" = "修图前后对比";
 "pro.f.sendTo" = "常用文件夹";
+"delivery.add" = "添加常用文件夹…";
+"delivery.remove" = "移出常用文件夹";
+"delivery.confirm" = "复制所选的 %d 项？";
+"delivery.note" = "一并复制配对和附属文件。同名文件会自动编号，不会覆盖已有文件。";
+"delivery.unavailable" = "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。";
 "pro.f.split" = "按星级分到子文件夹";
 "pro.key" = "激活码：";
 "pro.keyPlaceholder" = "粘贴激活码 FP1-…";

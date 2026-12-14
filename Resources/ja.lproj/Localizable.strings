@@ -452,6 +452,11 @@ Return  表示中の画像を名称変更
 "pro.enterKey" = "ライセンスキーを入力…";
 "pro.f.beforeAfter" = "編集前後の比較";
 "pro.f.sendTo" = "よく使うフォルダ";
+"delivery.add" = "よく使うフォルダに追加…";
+"delivery.remove" = "よく使うフォルダから削除";
+"delivery.confirm" = "選択した%d項目をコピーしますか？";
+"delivery.note" = "ペアとサイドカーファイルもコピーします。同名のファイルは上書きせず、番号を付けます。";
+"delivery.unavailable" = "フォルダにアクセスできません。ドライブの接続を確認するか、フォルダを再度追加してください。";
 "pro.f.split" = "評価ごとにフォルダ分け";
 "pro.key" = "ライセンスキー：";
 "pro.keyPlaceholder" = "キーを貼り付け FP1-…";
