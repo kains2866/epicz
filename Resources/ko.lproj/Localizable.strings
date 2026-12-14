@@ -339,6 +339,7 @@ Return  현재 이미지 이름 변경
 "update.errSignature" = "내려받은 파일이 서명 또는 공증 검사를 통과하지 못해 설치를 중단했습니다.";
 "update.errNotNewer" = "내려받은 버전이 현재 버전보다 새롭지 않습니다.";
 "update.errInstall" = "이전 버전을 교체하지 못했습니다: %@";
+"update.errRollback" = "이전 버전을 복원할 수 없습니다. 다음 위치에서 복구할 수 있습니다: %@";
 "set.openPeek" = "사진을 열 때:";
 "set.openPeekCheck" = "창을 사진 비율에 맞춤";
 "set.openPeekNote" = "Finder에서 사진을 이중 클릭하면 창이 사진 비율로 바뀝니다. %1$@나 Esc로 일반 창으로 돌아갑니다. 폴더를 열 때는 일반 창입니다.";

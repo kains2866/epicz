@@ -339,6 +339,7 @@ Trascina una cartella o un'immagine per aprire";
 "update.errSignature" = "Il download non ha superato il controllo di firma o notarizzazione; non è stato installato nulla.";
 "update.errNotNewer" = "La versione scaricata non è più recente.";
 "update.errInstall" = "Sostituzione della versione precedente non riuscita: %@";
+"update.errRollback" = "Impossibile ripristinare la versione precedente. Puoi recuperarla da %@.";
 "set.openPeek" = "Quando apri una foto:";
 "set.openPeekCheck" = "Adatta la finestra alla foto";
 "set.openPeekNote" = "Con un doppio clic su una foto nel Finder la finestra prende la forma della foto; %1$@ o Esc per la finestra normale. Le cartelle si aprono nella finestra normale.";

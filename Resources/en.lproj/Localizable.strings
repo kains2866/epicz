@@ -351,6 +351,7 @@ Drop a folder or image to open";
 "update.errSignature" = "The download failed the signature or notarization check, so nothing was installed.";
 "update.errNotNewer" = "The downloaded version isn’t newer than this one.";
 "update.errInstall" = "Replacing the old version failed: %@";
+"update.errRollback" = "The previous version could not be restored. You can recover it from %@.";
 "set.openPeek" = "Open photo:";
 "set.openPeekCheck" = "Wrap the window to the photo";
 "set.openPeekNote" = "Double-click a photo in Finder and the window takes the photo's shape; press %1$@ or Esc for the regular window. Opening a folder still uses the regular window.";

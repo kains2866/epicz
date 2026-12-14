@@ -339,6 +339,7 @@ Déposez un dossier ou une image pour ouvrir";
 "update.errSignature" = "Le téléchargement n’a pas passé la vérification de signature ou de notarisation ; rien n’a été installé.";
 "update.errNotNewer" = "La version téléchargée n’est pas plus récente.";
 "update.errInstall" = "Le remplacement de l’ancienne version a échoué : %@";
+"update.errRollback" = "La version précédente n’a pas pu être restaurée. Vous pouvez la récupérer à cet emplacement : %@.";
 "set.openPeek" = "À l’ouverture d’une photo :";
 "set.openPeekCheck" = "Ajuster la fenêtre à la photo";
 "set.openPeekNote" = "Un double-clic sur une photo dans le Finder donne à la fenêtre la forme de la photo ; %1$@ ou Échap pour la fenêtre normale. Un dossier s’ouvre toujours dans la fenêtre normale.";

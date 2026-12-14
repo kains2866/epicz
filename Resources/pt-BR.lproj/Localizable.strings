@@ -339,6 +339,7 @@ Arraste uma pasta ou imagem para abrir";
 "update.errSignature" = "O download não passou na verificação de assinatura ou notarização; nada foi instalado.";
 "update.errNotNewer" = "A versão baixada não é mais nova.";
 "update.errInstall" = "Falha ao substituir a versão antiga: %@";
+"update.errRollback" = "Não foi possível restaurar a versão anterior. Você pode recuperá-la em %@.";
 "set.openPeek" = "Ao abrir uma foto:";
 "set.openPeekCheck" = "Ajustar a janela à foto";
 "set.openPeekNote" = "Ao clicar duas vezes numa foto no Finder, a janela assume a forma da foto; %1$@ ou Esc volta à janela normal. Pastas abrem na janela normal.";

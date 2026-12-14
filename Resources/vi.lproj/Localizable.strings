@@ -339,6 +339,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "update.errSignature" = "Tệp tải về không qua được kiểm tra chữ ký hoặc công chứng nên chưa cài gì.";
 "update.errNotNewer" = "Bản tải về không mới hơn bản hiện tại.";
 "update.errInstall" = "Không thay được bản cũ: %@";
+"update.errRollback" = "Không thể khôi phục phiên bản trước. Bạn có thể lấy lại tại %@.";
 "set.openPeek" = "Khi mở ảnh:";
 "set.openPeekCheck" = "Khớp cửa sổ theo tỷ lệ ảnh";
 "set.openPeekNote" = "Bấm đúp ảnh trong Finder thì cửa sổ thu theo tỷ lệ ảnh; nhấn %1$@ hoặc Esc để về cửa sổ thường. Mở thư mục vẫn dùng cửa sổ thường.";

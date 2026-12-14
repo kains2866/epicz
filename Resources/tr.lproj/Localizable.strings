@@ -339,6 +339,7 @@ Açmak için klasör veya resim sürükleyin";
 "update.errSignature" = "İndirilen dosya imza veya noter onayı denetiminden geçmedi; hiçbir şey yüklenmedi.";
 "update.errNotNewer" = "İndirilen sürüm bundan daha yeni değil.";
 "update.errInstall" = "Eski sürüm değiştirilemedi: %@";
+"update.errRollback" = "Önceki sürüm geri yüklenemedi. Şuradan kurtarabilirsiniz: %@.";
 "set.openPeek" = "Fotoğraf açılınca:";
 "set.openPeekCheck" = "Pencereyi fotoğrafa uydur";
 "set.openPeekNote" = "Finder'da bir fotoğrafa çift tıklayınca pencere fotoğrafın oranını alır; normal pencere için %1$@ veya Esc'e basın. Klasörler normal pencerede açılır.";
