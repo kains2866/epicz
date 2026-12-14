@@ -239,7 +239,7 @@ Return  重新命名目前圖片
 "set.esc" = "Esc 鍵：";
 "set.escNote" = "符合視窗時按 Esc 直接關閉，放大時先復原。搭配 Finder 的 ⌘↓ 開啟，可以當快速查看用。";
 "set.editor" = "後製軟體：";
-"set.editorNote" = "「在後製軟體中編輯」用它開啟目前的照片，同名 RAW 也在時開啟 RAW。";
+"set.editorNote" = "可一次打開多張照片。資料夾內 JPEG 僅有一個相符的 RAW 時優先打開 RAW，否則打開所選檔案。";
 "set.editorNone" = "未設定";
 "set.choose" = "選擇…";
 "set.clear" = "清除";
@@ -340,8 +340,8 @@ Return  重新命名目前圖片
 "update.errNotNewer" = "下載的安裝包不比目前的版本新。";
 "update.errInstall" = "取代舊版本時出錯：%@";
 "set.openPeek" = "打開照片時：";
-"set.openPeekCheck" = "視窗貼合照片比例（和按空白鍵一樣）";
-"set.openPeekNote" = "從 Finder 按兩下照片打開時，視窗直接收成照片的比例；按空白鍵或 Esc 回到一般視窗。打開資料夾時還是一般視窗。";
+"set.openPeekCheck" = "視窗貼合照片比例";
+"set.openPeekNote" = "從 Finder 按兩下照片打開時，視窗直接收成照片的比例；按%1$@或 Esc 回到一般視窗。打開資料夾時還是一般視窗。";
 "menu.newWindow" = "新增視窗";
 "set.newWindowCheck" = "在新視窗裡打開，可以同時開好幾個";
 "menu.mark" = "標記這張";
@@ -362,7 +362,7 @@ Return  重新命名目前圖片
 "set.toolbar.edges" = "滑鼠移到邊緣時顯示";
 "set.toolbar.move" = "移動滑鼠就顯示";
 "set.toolbar.never" = "不顯示";
-"set.toolbarNote" = "看照片時工具列不會出現，滑鼠移到視窗底部才出現；上方的按鈕和兩側箭頭也一樣。";
+"set.toolbarNote" = "將指標移到右上角的問號查看按鍵，點按可開啟指南。隱藏工具列後仍可使用「輔助說明」選單。";
 "menu.toolbar" = "工具列";
 "ui.marked" = "已標記";
 "menu.compare2" = "並排對比 2 張";
@@ -907,7 +907,7 @@ Return  重新命名目前圖片
 "set.rotSave" = "儲存修改：";
 "set.rotSave.ask" = "每次詢問";
 "set.rotRemind" = "切換到其他照片時，提醒尚未儲存的修改";
-"set.rotSaveNote" = "選「每次詢問」時，旋轉（R / L）、裁切和拉直（⇧R）先只改變顯示，按 ⌘⌥S 或底部的「儲存…」才寫入檔案；選「覆蓋原始檔案」或「輸出副本」，改完會自動儲存。裁切過的照片不會不問就覆蓋原圖，儲存時仍會問一次。RAW 轉 90° 是無損的，裁切或拉直過的 RAW 只能另存成 JPEG。";
+"set.rotSaveNote" = "選「每次詢問」時，旋轉（%1$@）、裁切和拉直（%2$@）先只改變顯示，按 %3$@ 或底部的「儲存…」才寫入檔案；選「覆蓋原始檔案」或「輸出副本」，改完會自動儲存。裁切過的照片不會不問就覆蓋原圖，儲存時仍會問一次。RAW 轉 90° 是無損的，裁切或拉直過的 RAW 只能另存成 JPEG。";
 "msg.atLastPicked" = "已是選取的最後一張";
 "msg.atFirstPicked" = "已是選取的第一張";
 "msg.pickedPos" = "選取的第 %1$d / %2$d 張";
@@ -1720,3 +1720,10 @@ Return  重新命名目前圖片
 "live.invalid" = "無法取得完整的原況照片。";
 "live.edit" = "編輯原況照片…";
 "live.revert" = "移除所有編輯並回復原始原況照片？";
+"guide.title" = "使用指南";
+"guide.context" = "目前操作";
+"guide.selection" = "比較所選照片";
+"guide.presets" = "在輸出面板依序套用預設";
+"guide.refresh" = "重新整理進度";
+"guide.desk" = "按 + 加入資料夾。按兩下左側專案或點鉛筆修改群組、顏色與專案狀態。選照片按「打開」，評分或標記後回來按 ↻ 更新進度。";
+"guide.pick" = "在縮圖列按住 ⌘ 點選多張，按住 ⇧ 連選。用星形按鈕篩選。系統圖庫支援評分，標記與顏色標籤僅用於資料夾。";

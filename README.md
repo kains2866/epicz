@@ -20,12 +20,14 @@ To browse, drag a photo or folder onto the window or use **File → Open**. Sett
 
 ## Photo workflows
 
+Search for features, menu items and keys in **Settings → User Guide** or open the guide from the start screen. Hover over **?** in the upper right for current shortcuts, or click it for the guide and shortcut settings. With controls hidden, use **Help → Available actions**. Press `⌘/` to review and customize shortcuts.
+
 | Feature | How to use it |
 | --- | --- |
 | Review bursts | In Cleanup Mode, review similar photos together. Photos uses capture times and visual similarity to suggest a frame, with closed-eye and blur indicators. Missing dates fall back to nearby matches. |
 | Copy by rating | **Photo → Sort into Folders by Rating…** previews the visible photos by star count. Unique RAW/JPEG pairs use the higher rating. Unrated groups stay in place. For favorite-folder copies, select `.dop` or `.pp3` in the confirmation sheet to include verified sidecars. |
 | Review before Trash | Under **Tools**, choose unmarked, unrated or outside the filmstrip selection. Review the filenames and ratings. The command protects selected, hidden, paired and uncertain items on supported local volumes. Use `⌘Z` to restore the latest batch. |
-| Manage folder projects | In **Window → Workbench**, add folders and set groups, colors and status. Progress counts photos marked or rated, once each. Refresh after editing in the viewer. Relocate a missing or replaced folder explicitly. |
+| Manage folder projects | Open Workbench from the start screen, the top-right toolbar or **Window → Workbench** (default `⌥⌘B`). Add folders with +. Double-click a project or use the pencil to change its group, color and status. Select photos and click Open to rate or mark them in the viewer. Click ↻ in Workbench to refresh progress. Each rated or marked photo counts once. |
 | Share a Live Photo | Select one Live Photo and choose **File → Share Complete Live Photo…**. When native sharing is unavailable, confirm whether to share two files. Those files can include location and audio. |
 | Adjust Live Photo exposure | In the System Photo Library, use **View → Edit Live Photo…** to preview exposure from −2 to +2 EV before saving. Revert removes all edits and restores the original pair. |
 | Compare a delivered edit | Choose **File → Favorite folders → Before & After** and a destination. The current photo stays on the original side. A unique file with the same stem or an edited suffix opens automatically. Otherwise choose the edited image. |

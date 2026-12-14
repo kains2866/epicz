@@ -42,7 +42,10 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
                    button("minus", L10n.t("wb.remove", "从工作台移除"), #selector(removeProject))]
         heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
         heading.lineBreakMode = .byTruncatingTail
-        let tools = NSStackView(views: [heading, add] + actions)
+        let help = button("questionmark.circle", ContextHelp.title, #selector(AppDelegate.showContextHelp(_:)))
+        help.target = NSApp.delegate
+        help.toolTip = ContextHelp.desk.tooltip
+        let tools = NSStackView(views: [heading, add] + actions + [help])
         tools.spacing = 4
         let column = NSTableColumn(identifier: .init("project"))
         column.resizingMask = .autoresizingMask
@@ -63,7 +66,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         progress.controlSize = .small
         summary.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         summary.lineBreakMode = .byTruncatingTail
-        let retry = button("arrow.clockwise", L10n.t("photoLibrary.retry", "重试"), #selector(refresh))
+        let retry = button("arrow.clockwise", L10n.t("guide.refresh", "刷新进度"), #selector(refresh))
         for view in [sidebar, browser] as [NSView] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
         for view in [tools, scroll, summary, retry, progress] as [NSView] { sidebar.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([

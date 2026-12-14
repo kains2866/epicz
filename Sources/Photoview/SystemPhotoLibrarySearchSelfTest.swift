@@ -73,11 +73,18 @@ enum SystemPhotoLibrarySearchSelfTest {
         viewer.zoomIn(nil)
         SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         let nativeControls = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
+        let discovery = descendants(viewer.tools.corner).compactMap { $0 as? ToolbarButton }.filter {
+            ["guide.context", "menu.workbench"].contains($0.identifier?.rawValue ?? "")
+        }
+        #if !FLIPIC_PRO
+        check(discovery.count == 2 && discovery.allSatisfy { $0.image != nil && $0.target === NSApp.delegate },
+              "help and workbench have visible icons and route to the application")
+        #endif
         let titleControls = [viewer.albums, viewer.tools.sort, viewer.tools.pickFilter, viewer.tools.search,
-                             viewer.tools.info, viewer.tools.pin, viewer.tools.share]
+                             viewer.tools.info, viewer.tools.pin, viewer.tools.share] + discovery
         check([viewer.tools.search, viewer.tools.pickFilter].allSatisfy { $0.isDescendant(of: viewer.tools.corner) },
-              "search and rating share the corner material with the four browsing tools")
-        let trailingControls = [viewer.tools.pickFilter, viewer.tools.sort, viewer.tools.info, viewer.tools.pin, viewer.tools.share]
+              "search and rating share the corner material with the browsing tools")
+        let trailingControls = [viewer.tools.pickFilter, viewer.tools.sort, viewer.tools.info, viewer.tools.pin, viewer.tools.share] + discovery
         let restingFrames = trailingControls.map(rect)
         func trailingOffset(_ frame: NSRect) -> CGFloat {
             root.userInterfaceLayoutDirection == .rightToLeft ? frame.minX - rect(root).minX : rect(root).maxX - frame.maxX
@@ -157,7 +164,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         let wideSearch = rect(bar)
         check(wideToolbar.insetBy(dx: -0.5, dy: -0.5).contains(wideSearch) && viewer.tools.search.isHiddenOrHasHiddenAncestor,
               "at wide widths the field replaces the magnifier inside the toolbar backing (\(wideSearch) in \(wideToolbar))")
-        check(restingFrames == trailingControls.map(rect), "opening search fixes all five trailing hit targets in place")
+        check(restingFrames == trailingControls.map(rect), "opening search fixes all trailing hit targets in place")
         func rect(_ view: NSView) -> NSRect {
             // AppKit includes shadow and focus-ring outsets in the frames of legacy bezels.
             if view is NSControl, let parent = view.superview {
@@ -262,7 +269,7 @@ enum SystemPhotoLibrarySearchSelfTest {
                 let hitFrames = trailingControls.map(rect)
                 let edgeOffsets = hitFrames.map(trailingOffset)
                 check(edgeOffsets == restingOffsets,
-                      "\(context) preserves all five physical button anchors while indexing (\(edgeOffsets), expected \(restingOffsets))")
+                      "\(context) preserves all physical button anchors while indexing (\(edgeOffsets), expected \(restingOffsets))")
                 if width == 640 {
                     check(rect(bar).maxY <= rect(root).maxY && rect(viewer.canvas).contains(rect(bar)),
                           "\(context) keeps compact search over the full-height photo")
@@ -423,7 +430,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         viewer.searchController.close()
         sampleTransition()
         check(!moved && !collisions && buttonsKeptHits && expandedWidth > restingWidth && widths.last == restingWidth,
-              "both transitions keep metadata clear and all five targets fixed and clickable (moved=\(moved), collisions=\(collisions), hits=\(buttonsKeptHits))")
+              "both transitions keep metadata clear and all targets fixed and clickable (moved=\(moved), collisions=\(collisions), hits=\(buttonsKeptHits))")
         for samples in [openingWidths, widths] {
             let intermediate = samples.contains { restingWidth < $0 && $0 < expandedWidth }
             check(intermediate != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,

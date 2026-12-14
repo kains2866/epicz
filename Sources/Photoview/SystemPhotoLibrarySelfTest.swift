@@ -32,8 +32,18 @@ enum SystemPhotoLibrarySelfTest {
         root.layoutSubtreeIfNeeded()
         photos.view.layoutSubtreeIfNeeded()
         let folderHUDs = descendants(root).compactMap { $0 as? NSVisualEffectView }
-        let tools = [photos.tools.search, photos.tools.pickFilter, photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
+        var tools = [photos.tools.search, photos.tools.pickFilter, photos.tools.sort, photos.tools.info, photos.tools.pin, photos.tools.share]
         func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
+        var expected = ["guide.context"]
+        #if !FLIPIC_PRO
+        expected.append("menu.workbench")
+        #endif
+        for id in expected {
+            guard let tool = descendants(photos.tools.corner).compactMap({ $0 as? ToolbarButton }).first(where: { $0.identifier?.rawValue == id }) else {
+                check(false, "missing corner control \(id)"); return
+            }
+            tools.append(tool)
+        }
         guard let original = folderHUDs.first(where: { hud in descendants(hud).contains {
             ($0 as? NSButton)?.action == #selector(folder.showSortMenu(_:))
         } }), let chip = folderHUDs.first(where: { $0.identifier?.rawValue == "folder.filenameHUD" }),
@@ -62,12 +72,12 @@ enum SystemPhotoLibrarySelfTest {
             let folderEdge = rtl ? original.frame.minX : root.bounds.maxX - original.frame.maxX
             check(type(of: corner) == type(of: original) && edge == folderEdge && edge == 10
                   && frame.maxY == original.frame.maxY && root.bounds.maxY - frame.maxY == 6
-                  && frame.size == NSSize(width: 210, height: 34) && corner.layer?.cornerRadius == 13,
+                  && frame.size == original.frame.size && frame.size == NSSize(width: tools.count * 34 + 6, height: 34) && corner.layer?.cornerRadius == 13,
                   "both viewers mount the same corner HUD at the folder position (Photos \(frame), folder \(original.frame), edge \(edge), folder edge \(folderEdge))")
             check(tools.allSatisfy { $0.bounds.size == NSSize(width: 32, height: 28) && $0.contentTintColor == .labelColor },
                   "shared controls use the folder hit areas and inactive tint")
             check(!descendants(corner).contains { ($0 as? NSButton)?.action == #selector(photos.toggleSlideshow(_:)) || $0 is NSProgressIndicator },
-                  "Photos slideshow and name-sort progress stay outside the shared six-button HUD")
+                  "Photos slideshow and name-sort progress stay outside the shared corner HUD")
             let starMenu = photos.buildPickFilterMenu()
             let commands = starMenu.items + starMenu.items.flatMap { $0.submenu?.items ?? [] }
             check([#selector(photos.setLibraryRatingMenu(_:)), #selector(photos.toggleFavoriteMenu(_:)),
@@ -78,7 +88,7 @@ enum SystemPhotoLibrarySelfTest {
                 check(commands.contains { $0.identifier?.rawValue == key && $0.action == nil && !$0.isEnabled },
                       "Photos shows the unsupported \(key) command disabled")
             }
-        } else { check(false, "Photos mounts the shared six-button HUD") }
+        } else { check(false, "Photos mounts the shared corner HUD") }
         let positionHUD = photos.positionHUD
         check(positionHUD.material == photos.filenameHUD.material && positionHUD.blendingMode == photos.filenameHUD.blendingMode
               && positionHUD.frame.height == photos.filenameHUD.frame.height && positionHUD.frame.midY == photos.filenameHUD.frame.midY,

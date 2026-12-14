@@ -98,9 +98,9 @@ enum ShortcutAction: String, CaseIterable {
 
     var isPro: Bool {
         #if FLIPIC_PRO
-        if self == .beforeAfter || self == .zoomEye { return true }
+        if [.beforeAfter, .zoomEye, .splitByRating, .workbench].contains(self) { return true }
         #endif
-        return [.splitByRating, .workbench, .searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self)
+        return [.searchContent, .filmPanel, .filmToggle, .filmPrev, .filmNext, .filmHold].contains(self)
             || presetNumber != nil
     }
 
@@ -236,7 +236,7 @@ enum ShortcutAction: String, CaseIterable {
         case .comparePane: return L10n.t("sc.a.comparePane", "对比时切换当前格")
         case .compareSync: return L10n.t("menu.compareSync", "对比时同步缩放和位置")
         case .beforeAfter: return L10n.t("menu.beforeAfter", "修图前后对比") + (isPro ? Self.proSuffix : "")
-        case .splitByRating: return plain(L10n.t("menu.splitByRating", "按星级分到子文件夹…")) + ShortcutAction.proSuffix
+        case .splitByRating: return plain(L10n.t("menu.splitByRating", "按星级分到子文件夹…")) + (isPro ? Self.proSuffix : "")
         case .mergePairs: return L10n.t("menu.mergePairs", "合并显示 JPG 和 RAW")
         case .switchPair: return L10n.t("menu.switchPair", "切换看 JPG / RAW")
         case .pinWindow: return L10n.t("menu.pin", "窗口置顶")
@@ -244,7 +244,7 @@ enum ShortcutAction: String, CaseIterable {
         case .playLive: return L10n.t("menu.playLive", "播放实况照片")
         case .playVideo: return L10n.t("photoLibrary.playVideo", "播放或暂停视频")
         case .zoomEye: return L10n.t("menu.zoomEye", "放大到眼睛") + (isPro ? Self.proSuffix : "")
-        case .workbench: return L10n.t("menu.workbench", "工作台") + ShortcutAction.proSuffix
+        case .workbench: return L10n.t("menu.workbench", "工作台") + (isPro ? Self.proSuffix : "")
         case .copyText: return L10n.t("menu.copyText", "复制图中全部文字")
         case .makeDefaultViewer: return L10n.t("set.makeDefault", "设为默认看图软件")
         case .photoSearch: return L10n.t("photoSearch.field", "搜索照片")
@@ -389,7 +389,7 @@ enum Shortcuts {
         #if FLIPIC_PRO
         defersToCustomBinding = action == .photoSearch || action == .lutPanel
         #else
-        defersToCustomBinding = action == .beforeAfter || action == .zoomEye || action == .photoSearch || action == .lutPanel
+        defersToCustomBinding = [.beforeAfter, .zoomEye, .photoSearch, .lutPanel, .workbench].contains(action)
         #endif
         if defersToCustomBinding, let defaultCombo,
            ShortcutAction.allCases.contains(where: {

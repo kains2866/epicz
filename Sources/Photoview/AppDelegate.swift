@@ -1840,6 +1840,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(AppDelegate.makeDefaultViewer(_:)): .makeDefaultViewer,
     ]
     private static func appMenuAction(_ sel: Selector) -> ShortcutAction? {
+        #if !FLIPIC_PRO
+        if sel == #selector(showProjectDesk(_:)) { return .workbench }
+        if sel == #selector(ViewerViewController.copyByRating(_:)) { return .splitByRating }
+        #endif
         return appMenuActions[sel]
     }
     #if FLIPIC_PRO
@@ -1928,12 +1932,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let sel = it.action else { continue }
                 if sel == #selector(ViewerViewController.compareSelection(_:)) || sel == #selector(ViewerViewController.compareCount(_:)) {
                     // Give an existing user binding precedence over the grid menu defaults.
-                    let codes: [UInt16] = [19, 20, 21, 23, 22, 26, 28, 25]
-                    let combo = CompareView.counts.contains(it.tag)
-                        ? KeyCombo(keyCode: codes[it.tag - 2], mods: [.control, .command], chars: String(it.tag))
-                        : KeyCombo(keyCode: 8, mods: .option, chars: "c")
-                    it.keyEquivalent = Shortcuts.owner(of: combo) == nil ? combo.menuKey : ""
-                    it.keyEquivalentModifierMask = combo.modifiers
+                    let combo = ContextHelp.comparisonKey(it.tag)
+                    it.keyEquivalent = combo?.menuKey ?? ""
+                    it.keyEquivalentModifierMask = combo?.modifiers ?? []
                     continue
                 }
                 #if FLIPIC_PRO
@@ -2298,6 +2299,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let helpItem = NSMenuItem()
         main.addItem(helpItem)
         let helpMenu = NSMenu(title: L10n.t("menu.help", "帮助"))
+        item(helpMenu, ContextHelp.title, #selector(showContextHelp(_:))).target = self
+        item(helpMenu, ContextHelp.guide, #selector(showGuide(_:))).target = self
         helpMenu.addItem(NSMenuItem(title: L10n.t("menu.shortcuts", "快捷键说明"),
                                     action: #selector(ViewerViewController.showShortcuts(_:)),
                                     keyEquivalent: "/"))
