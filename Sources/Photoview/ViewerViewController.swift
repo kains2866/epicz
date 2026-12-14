@@ -4373,7 +4373,7 @@ final class ViewerViewController: NSViewController {
                 continue
             }
             var associated = companions(of: u)
-            if move { associated += selectedCompanions[u] ?? [] }
+            associated += selectedCompanions[u] ?? []
             for f in associated where !files.contains(f) {
                 if hasRAW, f.pathExtension.lowercased() == "xmp", RawFileSafety.stem(f) == RawFileSafety.stem(u) { continue }
                 files.append(f)
@@ -4407,9 +4407,15 @@ final class ViewerViewController: NSViewController {
         if let favorite, move || !favorite.available || !favorite.matches(target) {
             return ([], urls.count, [], L10n.t("delivery.unavailable", "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。"))
         }
+        if !move && favorite != nil && !selectedCompanions.isEmpty {
+            let current = CopySidecars.find(urls)
+            guard selectedCompanions.allSatisfy({ owner, files in
+                files.allSatisfy { current.files[owner]?.contains($0) == true }
+            }) else { return ([], urls.count, [], RawFileSafety.unverifiedMessage) }
+        }
         let knownGroups = Dictionary(grouping: known + urls, by: RawFileSafety.GroupKey.init)
         let (groups, initialFailures, initialReason) = transferGroups(urls, move: move, knownGroups: knownGroups,
-                                                                    selectedCompanions: selectedCompanions)
+                                                                    selectedCompanions: move || favorite != nil ? selectedCompanions : [:])
         var failed = initialFailures, blockedReason = initialReason
         guard !groups.isEmpty else { return ([], failed, [], blockedReason) }
         if let favorite {
@@ -4448,7 +4454,12 @@ final class ViewerViewController: NSViewController {
                 continue
             }
             guard let destinations = destination.availableDestinations(in: target, base: g.base, names: { name in
-                g.files.map { companionName($0, main: g.main, newStem: name) }
+                g.files.map { file in
+                    if favorite != nil, ["dop", "pp3"].contains(file.pathExtension.lowercased()) {
+                        return name + file.lastPathComponent.dropFirst(g.base.count)
+                    }
+                    return companionName(file, main: g.main, newStem: name)
+                }
             }) else {
                 blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
                 failed += count
@@ -6232,7 +6243,7 @@ extension ViewerViewController: NSMenuItemValidation {
             return canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
         }
         #endif
-        if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
+        if menuItem.action == #selector(copyToFavorite(_:)) || menuItem.action == #selector(copyByRating(_:)) { return canCopyToFavorite && folder.folderURL != nil }
         if menuItem.action == #selector(selectByFilename(_:)) {
             return canSelectByFilename && view.window?.attachedSheet == nil
         }

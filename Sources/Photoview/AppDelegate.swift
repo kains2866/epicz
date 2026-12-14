@@ -2202,6 +2202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.matchNameList(_:)))
             #else
             item(m, L10n.t("menu.nameMatch", "按文件名清单挑图…"), #selector(ViewerViewController.selectByFilename(_:)))
+            item(m, L10n.t("menu.splitByRating", "按星级分到子文件夹…"), #selector(ViewerViewController.copyByRating(_:)))
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.compare2", "并排对比 2 张"), #selector(ViewerViewController.toggleCompare(_:)))
