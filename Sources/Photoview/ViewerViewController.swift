@@ -3205,7 +3205,7 @@ final class ViewerViewController: NSViewController {
         guard let controller = cleanup else { return }
         // The new source owns the next reload, even if finish delivers a late mutation callback.
         cleanup = nil
-        controller.finish(nil)
+        controller.parentClosed()
     }
 
     private func exitCleanup(changed: Bool, folderURL: URL) {

@@ -125,7 +125,7 @@ enum Trash {
             var reviewed: [URL: [URL]] = [:]
             // Standalone items have no multi-file unit to preflight. Verify the live directory at each move.
             for unit in units where !standaloneOnly {
-                if reviewedCleanup, unit.contains(where: { CleanupUnit.isRaw($0) || RawFileSafety.isSidecar($0) }) {
+                if reviewedCleanup, unit.count > 1 || unit.contains(where: { CleanupUnit.isRaw($0) || RawFileSafety.isSidecar($0) }) {
                     for file in unit { reviewed[file] = unit }
                     continue
                 }

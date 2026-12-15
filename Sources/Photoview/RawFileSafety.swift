@@ -405,12 +405,12 @@ enum RawFileSafety {
         let sidecars = files.filter(isSidecar)
         guard files.count == photos.count + movies.count + sidecars.count,
               sidecars.count <= 1, movies.count <= 1,
-              movies.isEmpty || photos.contains(where: { jpegExtensions.contains($0.pathExtension.lowercased()) })
+              movies.isEmpty || photos.contains(where: { ["heic", "heif", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) })
         else { return false }
         if photos.contains(where: CleanupUnit.isRaw), photos.count > 1 {
             return uniquePair(in: photos) != nil && photos.count == 2
         }
-        return photos.count == 1 && sidecars.count == 1
+        return photos.count == 1 && (sidecars.count == 1 || movies.count == 1)
     }
 
     static func restoreGroupNeedsCompleteRecord(_ originals: [URL]) -> Bool {

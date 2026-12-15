@@ -351,7 +351,18 @@ private final class CleanupPanel: NSWindow {
     func invalidate() {
         run?.cancel(); stale = true; notice.stringValue = cleanupText("changed"); controls()
     }
-    @objc private func parentClosed() { window?.close() }
+    private var detached = false
+    @objc func parentClosed() {
+        detached = true
+        generation = UUID()
+        parent = nil
+        invalidate()
+        window?.orderOut(nil)
+        closeIfDetached()
+    }
+    func closeIfDetached() {
+        if detached && !checking && !mutation.isBusy { window?.close() }
+    }
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {

@@ -112,7 +112,7 @@ extension CleanupWindowController {
         let external = files && Trash.usesLocalCopy(plan.keys.flatMap { run.photos[$0.id]?.file?.urls ?? [] })
         let warning = files ? (external ? L10n.t("set.trashNote", "") : "") : albumOnly ? album?.title ?? "" : cleanupText("warning")
         checking = true; controls()
-        guard confirm(plan, title: title, warning: warning, run: run) else { checking = false; controls(); return }
+        guard confirm(plan, title: title, warning: warning, run: run) else { checking = false; controls(); closeIfDetached(); return }
         let targets = plan.keys.compactMap { run.photos[$0.id] }
         let peers = Array(run.session.duplicates.values) + run.matches.map { [$0.a, $0.b] }
         let required = ids.union(peers.filter { !ids.isDisjoint(with: $0) }.flatMap { $0 })
@@ -120,13 +120,14 @@ extension CleanupWindowController {
             self?.run === run && self?.canDelete == true && self?.window?.isVisible == true &&
                 (try? plan.validate(in: decisions, confirmedLast: plan.requiresConfirmation)) != nil
         }
+        let revision = mutation.fileRevision
         let finish: (Set<String>, String?) -> Void = { [self] succeeded, message in
             checking = false
+            defer { closeIfDetached() }
+            if !succeeded.isEmpty || mutation.fileRevision != revision { changed = true; invalidate() }
             if !succeeded.isEmpty {
-                changed = true
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
                 do { try decisions.setStaged(false, for: keys) } catch { notice.stringValue = cleanupText("error") }
-                invalidate()
             }
             if let message { notice.stringValue = message; notice.toolTip = message }
             refresh()
@@ -152,7 +153,7 @@ extension CleanupWindowController {
                     urls[photo.id] = photo.file?.urls
                     expected.merge(photo.file?.identities ?? [:]) { first, _ in first }
                 }
-                mutation.trash(urls, known: known, expected: expected, completion: finish)
+                mutation.trash(urls, known: known, expected: expected, whileCurrent: current, completion: finish)
             case let .photos(provider, _, _, _, _):
                 guard required.allSatisfy({ run.photos[$0]?.asset.map(provider.isCurrent) == true }), current() else {
                     finish([], cleanupText("changed")); return
@@ -166,6 +167,7 @@ extension CleanupWindowController {
         guard !checking, mutation.canUndo else { return }
         mutation.undo { [self] message in
             changed = true; invalidate(); notice.stringValue = message ?? ""
+            closeIfDetached()
         }
     }
 }

@@ -71,6 +71,13 @@ enum CleanupMutationSelfTest {
             }
         }
         try check(partial.isEmpty && !mutation.canUndo && [photo, movie].allSatisfy { fm.fileExists(atPath: $0.path) })
+        let unrelated: Set<String> = await withCheckedContinuation { continuation in
+            mutation.trash(["clip": [photo, movie]], known: [photo, movie],
+                           expected: RawFileSafety.FileIdentity.snapshot([photo, movie])) { ids, _ in
+                continuation.resume(returning: ids)
+            }
+        }
+        try check(unrelated.isEmpty && !mutation.canUndo && [photo, movie].allSatisfy { fm.fileExists(atPath: $0.path) })
 
         let original = try write("restore-\(UUID().uuidString).jpg")
         let moved: Set<String> = await withCheckedContinuation { continuation in

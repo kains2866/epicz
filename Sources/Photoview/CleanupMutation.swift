@@ -7,6 +7,7 @@ final class CleanupMutation {
     static var busy: Bool { active != nil }
     private var operation: UUID?
     private var history: [Trash.Outcome] = []
+    private(set) var fileRevision = 0
     var isBusy: Bool { operation != nil }
     var canUndo: Bool { !Self.busy && !Trash.busy && !history.isEmpty }
 
@@ -26,6 +27,7 @@ final class CleanupMutation {
     }
 
     func trash(_ files: [String: [URL]], known: [URL], expected: [URL: RawFileSafety.FileIdentity],
+               whileCurrent: @escaping () -> Bool = { true },
                completion: @escaping (Set<String>, String?) -> Void) {
         let units = Array(files.values)
         let urls = units.flatMap { $0 }
@@ -36,13 +38,36 @@ final class CleanupMutation {
             completion([], RawFileSafety.unverifiedMessage)
             return
         }
-        Trash.trash(urls, known: known, expected: expected, units: units, reviewedCleanup: true) { [self] outcome in
+        Task {
+            for unit in units {
+                guard let primary = unit.first else { continue }
+                for movie in unit where Video.isVideo(movie) {
+                    do { try await LivePair.verify(primary, movie) }
+                    catch {
+                        if finish(token) { completion([], RawFileSafety.unverifiedMessage) }
+                        return
+                    }
+                }
+            }
+            guard whileCurrent() else {
+                if finish(token) { completion([], RawFileSafety.unverifiedMessage) }
+                return
+            }
+            moveVerified(files, units: units, known: known, expected: expected, token: token, completion: completion)
+        }
+    }
+
+    private func moveVerified(_ files: [String: [URL]], units: [[URL]], known: [URL],
+                              expected: [URL: RawFileSafety.FileIdentity], token: UUID,
+                              completion: @escaping (Set<String>, String?) -> Void) {
+        Trash.trash(units.flatMap { $0 }, known: known, expected: expected, units: units, reviewedCleanup: true) { [self] outcome in
             guard finish(token) else { return }
             let moved = Set(outcome.moved.keys)
             let successes = Set(files.compactMap { id, members in
                 moved.isSuperset(of: members) ? id : nil
             })
             if !moved.isEmpty {
+                fileRevision += 1
                 history.append(outcome)
                 for url in moved { ImageLoader.shared.evict(url: url) }
             }

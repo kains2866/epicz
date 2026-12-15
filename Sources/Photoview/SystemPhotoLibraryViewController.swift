@@ -2145,7 +2145,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard let controller = reviewView else { return }
         // A scope transition must not let the outgoing session refresh the incoming album.
         reviewView = nil
-        controller.finish(nil)
+        controller.parentClosed()
     }
 
     @objc func navigateBackward(_ sender: Any?) { navigateFromSender(sender, delta: -1) }

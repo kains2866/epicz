@@ -71,8 +71,11 @@ struct CleanupPhoto {
     }
 
     static func read(_ unit: CleanupUnit, inventory: CleanupFolderResources.Inventory) async -> Self? {
-        autoreleasepool {
-            guard let file = CleanupFolderResources(unit: unit, inventory: inventory) else { return nil }
+        guard let file = CleanupFolderResources(unit: unit, inventory: inventory) else { return nil }
+        for movie in file.urls where Video.isVideo(movie) {
+            do { try await LivePair.verify(unit.primary, movie) } catch { return nil }
+        }
+        return autoreleasepool {
             let url = unit.primary
             let properties = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
                 CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any]
