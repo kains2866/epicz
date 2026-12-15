@@ -203,9 +203,10 @@ enum SystemPhotoLibraryLiveSelfTest {
             check(wait { canvas.debugAFVisible }, "the Live Photo still shows focus boxes before playback")
             let focusRequests = details.focus.count
             source.liveRequests.last?.finish(.photo(live))
-            check(player()?.livePhoto === live && player()?.frame == canvas.frame && window.firstResponder === canvas,
+            let cancelledPlayer = player()
+            check(cancelledPlayer != nil && cancelledPlayer?.frame == canvas.frame && window.firstResponder === canvas,
                   "native playback fits the canvas while the still keeps keyboard focus")
-            check(player()?.livePhotoBadgeView?.isHidden != false, "playback hides the duplicate system LIVE badge")
+            check(cancelledPlayer?.livePhoto == nil, "same-turn Escape can cancel before PhotosUI prepares a player item")
             check(!canvas.debugAFVisible && !viewer.validateMenuItem(focus) && focus.state == .on,
                   "Live playback clears still focus boxes and preserves the user's AF setting")
             if let escape = keyEvent(KeyCombo(keyCode: 53, chars: "\u{1B}")) { window.sendEvent(escape) }
@@ -218,11 +219,34 @@ enum SystemPhotoLibraryLiveSelfTest {
             check(click(badgeTitle), "the LIVE button can start native playback after Escape")
             source.liveRequests.last?.finish(.photo(live))
             check(player() != nil && badge() == nil, "native replay replaces the LIVE button with playback")
-            let completed = wait { player() == nil }
-            check(completed && saved === canvas.debugImage, "native playback completion returns to the still")
+            let replay = player() as? LibraryLivePhotoView
+            let start = ProcessInfo.processInfo.systemUptime
+            var prepared = false, badgeHidden = false
+            let completed = wait {
+                if replay?.livePhoto === live {
+                    prepared = true
+                    badgeHidden = replay?.livePhotoBadgeView?.isHidden != false
+                }
+                return player() == nil
+            }
+            NSLog("LIBRARYLIVE replay prepared=%d removed=%d sameStill=%d seconds=%.3f", prepared ? 1 : 0,
+                  completed ? 1 : 0, saved === canvas.debugImage ? 1 : 0, ProcessInfo.processInfo.systemUptime - start)
+            check(cancelledPlayer?.livePhoto == nil, "cancelled player stays detached during replay")
+            check(prepared && badgeHidden, "replay prepares the requested photo and hides the duplicate LIVE badge")
+            check(replay?.debugBegan == true, "PhotosUI reports full playback beginning")
+            check(replay?.debugEnded == true, "PhotosUI reports full playback ending")
+            check(completed, "native playback removes the player within five seconds")
+            check(saved === canvas.debugImage && zoom == canvas.displayedScale, "native replay preserves the still and zoom")
             if !completed { canvas.onEscape?() }
             SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
             check(badge() != nil, "the LIVE button is available after playback")
+            check(click(badgeTitle), "start a fresh playback to cancel after preparation")
+            source.liveRequests.last?.finish(.photo(live))
+            let running = player() as? LibraryLivePhotoView
+            check(wait { running?.debugBegan == true }, "playback starts before a mid-playback Escape")
+            if let escape = keyEvent(KeyCombo(keyCode: 53, chars: "\u{1B}")) { window.sendEvent(escape) }
+            check(player() == nil && running?.livePhoto == nil && saved === canvas.debugImage && zoom == canvas.displayedScale,
+                  "Escape also tears down an already playing photo and preserves the canvas")
         } else {
             canvas.onEscape?()
         }
