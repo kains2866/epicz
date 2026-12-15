@@ -1,7 +1,7 @@
 import AppKit
 
 // Exercise the packaged executable through its normal file-open path, without AX or screen recording.
-let app = URL(fileURLWithPath: CommandLine.arguments[1])
+let app = URL(fileURLWithPath: CommandLine.arguments[1]).absoluteURL.standardizedFileURL
 let fm = FileManager.default
 let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
 try fm.createDirectory(at: home.appendingPathComponent("Library/Preferences"), withIntermediateDirectories: true)
