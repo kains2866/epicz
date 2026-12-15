@@ -36,8 +36,7 @@ final class CleanupMutation {
             completion([], RawFileSafety.unverifiedMessage)
             return
         }
-        // Trash checks every expected identity both at unit preflight and immediately before moving.
-        Trash.trash(urls, known: known, expected: expected, units: units) { [self] outcome in
+        Trash.trash(urls, known: known, expected: expected, units: units, reviewedCleanup: true) { [self] outcome in
             guard finish(token) else { return }
             let moved = Set(outcome.moved.keys)
             let successes = Set(files.compactMap { id, members in

@@ -95,14 +95,15 @@ enum Trash {
     /// 把文件移到废纸篓；completion 一定回到主线程。
     /// 先按卷分组：要复制到本机的走复制，其余用系统的 trashItem（进所在卷的废纸篓）。
     static func trash(_ urls: [URL], known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
-                      units: [[URL]] = [], standaloneOnly: Bool = false, completion: @escaping (Outcome) -> Void) {
+                      units: [[URL]] = [], standaloneOnly: Bool = false, reviewedCleanup: Bool = false,
+                      completion: @escaping (Outcome) -> Void) {
         var seen = Set<URL>()
         let files = urls.filter { seen.insert($0).inserted }
         guard !files.isEmpty else {
             completion(Outcome())
             return
         }
-        guard !busy else {
+        guard !busy, !reviewedCleanup || (!standaloneOnly && expected != nil && units.flatMap({ $0 }) == files) else {
             var rejected = Outcome()
             rejected.failed = files
             rejected.blockedReason = RawFileSafety.unverifiedMessage
@@ -121,8 +122,13 @@ enum Trash {
         DispatchQueue.global(qos: .userInitiated).async {
             let knownGroups = Dictionary(grouping: known + files, by: RawFileSafety.GroupKey.init)
             var blocked = Set<URL>()
+            var reviewed: [URL: [URL]] = [:]
             // Standalone items have no multi-file unit to preflight. Verify the live directory at each move.
             for unit in units where !standaloneOnly {
+                if reviewedCleanup, unit.contains(where: { CleanupUnit.isRaw($0) || RawFileSafety.isSidecar($0) }) {
+                    for file in unit { reviewed[file] = unit }
+                    continue
+                }
                 if let expected, unit.contains(where: { expected[$0]?.stillMatches($0) != true }) {
                     blocked.formUnion(unit)
                     out.blockedReason = RawFileSafety.unverifiedMessage
@@ -150,16 +156,24 @@ enum Trash {
                     failed.append(url)
                     continue
                 }
-                if let reason = RawFileSafety.destructiveBlock(
-                    for: [url], known: knownGroups[RawFileSafety.GroupKey(url)] ?? [], leaveSidecars: true,
-                    standaloneOnly: standaloneOnly
-                ) {
+                let siblings = knownGroups[RawFileSafety.GroupKey(url)] ?? []
+                let reason: String?
+                if let unit = reviewed[url], let expected {
+                    reason = RawFileSafety.cleanupGroupBlock(unit, known: siblings, expected: expected,
+                                                           moved: moved, identities: identities)
+                } else {
+                    reason = RawFileSafety.destructiveBlock(for: [url], known: siblings, leaveSidecars: true,
+                                                           standaloneOnly: standaloneOnly)
+                }
+                if let reason {
+                    if let unit = reviewed[url] { blocked.formUnion(unit) }
                     failed.append(url)
                     out.blockedReason = reason
                     continue
                 }
                 guard let identity = RawFileSafety.FileIdentity(at: url),
                       expected.map({ $0[url] == identity }) ?? true else {
+                    if let unit = reviewed[url] { blocked.formUnion(unit) }
                     failed.append(url)
                     out.blockedReason = RawFileSafety.unverifiedMessage
                     continue
@@ -189,9 +203,47 @@ enum Trash {
                     }
                     if dest.standardizedFileURL.path.hasPrefix(localRoot + "/") { localCount += 1 }
                 } else {
+                    if let unit = reviewed[url] { blocked.formUnion(unit) }
                     failed.append(url)
                     if let expected, expected[url]?.stillMatches(url) != true {
                         out.blockedReason = RawFileSafety.unverifiedMessage
+                    }
+                }
+            }
+            // A native move may fail halfway through a reviewed group. Rejoin it only if the
+            // untouched members and Trash receipts still match. Never overwrite a new arrival.
+            if reviewedCleanup, let expected, !blocked.isEmpty {
+                for unit in units {
+                    guard let first = unit.first, reviewed[first] != nil, blocked.contains(first), moved[first] != nil,
+                          RawFileSafety.cleanupGroupBlock(unit, known: knownGroups[RawFileSafety.GroupKey(first)] ?? [],
+                                                         expected: expected, moved: moved, identities: identities) == nil
+                    else { continue }
+                    let originals = unit.filter { moved[$0] != nil }
+                    let moves = originals.compactMap { original -> RawFileSafety.FileMove? in
+                        guard let source = moved[original], let identity = identities[original] else { return nil }
+                        return .init(source: source, destination: original, identity: identity)
+                    }
+                    guard moves.count == originals.count else { continue }
+                    do {
+                        let volumes = originals.reduce(into: [URL: String]()) { $0[$1] = originalVolumeUUIDs[$1] }
+                        if let warning = try RawFileSafety.restoreTogether(moves, originals: originals, originalVolumeUUIDs: volumes) {
+                            out.blockedReason = warning
+                            continue
+                        }
+                        for move in moves {
+                            if move.source.standardizedFileURL.path.hasPrefix(localRoot + "/") { localCount -= 1 }
+                            moved[move.destination] = nil
+                            identities[move.destination] = nil
+                            originalVolumeUUIDs[move.destination] = nil
+                            failed.append(move.destination)
+                        }
+                    } catch {
+                        if let failure = error as? RawFileSafety.MoveError {
+                            for move in moves {
+                                if let stamp = failure.rolledBack[move.source] { identities[move.destination] = stamp }
+                            }
+                        }
+                        out.blockedReason = error.localizedDescription
                     }
                 }
             }

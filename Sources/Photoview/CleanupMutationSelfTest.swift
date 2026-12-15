@@ -14,6 +14,7 @@ enum CleanupMutationSelfTest {
               RawPairSelfTest.canonical(fixtures.path) == root else { return 2 }
         do {
             try await testFiles(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            try await testGroups(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
             try await testLibrary()
             try check(!CleanupMutation.busy && !Trash.busy)
             print("CleanupMutation PASS")
@@ -89,6 +90,71 @@ enum CleanupMutationSelfTest {
         await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
         try check(mutation.canUndo && !fm.fileExists(atPath: original.path))
         try check(try Data(contentsOf: destination) == Data("changed".utf8))
+    }
+
+    @MainActor
+    private static func testGroups(in directory: URL) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        func write(_ name: String) throws -> URL {
+            let url = directory.appendingPathComponent(name)
+            try Data(name.utf8).write(to: url, options: .withoutOverwriting)
+            return url
+        }
+        func group(_ stem: String) throws -> [URL] {
+            try ["jpg", "dng", "xmp"].map { try write("\(stem).\($0)") }
+        }
+        let valid = try group("valid")
+        let unchanged: Trash.Outcome = await withCheckedContinuation { continuation in
+            Trash.trash(valid, known: valid, expected: RawFileSafety.FileIdentity.snapshot(valid), units: [valid]) {
+                continuation.resume(returning: $0)
+            }
+        }
+        try check(unchanged.moved.isEmpty && unchanged.failed.count == valid.count)
+
+        let changed = try group("changed"), omitted = try group("omitted"), ambiguous = try group("ambiguous")
+        let mismatch = try group("mismatch"), missing = try group("missing")
+        let other = try write("other.xmp")
+        let pair = [try write("pair.jpg"), try write("pair.dng")]
+        let added = [try write("added.jpg"), try write("added.dng")]
+        let single = [try write("single.jpg"), try write("single.xmp")]
+        let shared = [try write("shared.jpg"), try write("shared.jpeg"), try write("shared.xmp")]
+        let linked = [try write("linked.jpg"), directory.appendingPathComponent("linked.xmp")]
+        try fm.createSymbolicLink(at: linked[1], withDestinationURL: other)
+        let known = [valid, changed, omitted, ambiguous, mismatch, missing, pair, added, single, shared, linked, [other]].flatMap { $0 }
+        var expected = RawFileSafety.FileIdentity.snapshot(known)
+        expected[missing[2]] = nil
+        try Data("new".utf8).write(to: changed[2], options: .atomic)
+        let newSidecar = try write("added.xmp")
+        let secondRaw = try write("ambiguous.nef")
+        let mutation = CleanupMutation()
+        let groups = ["valid": valid, "changed": changed, "omitted": Array(omitted.prefix(2)),
+                      "ambiguous": ambiguous, "mismatch": Array(mismatch.prefix(2)) + [other],
+                      "missing": missing, "pair": pair, "added": added, "single": single, "shared": shared, "linked": linked]
+        let result: (Set<String>, String?) = await withCheckedContinuation { continuation in
+            mutation.trash(groups, known: known, expected: expected) { continuation.resume(returning: ($0, $1)) }
+        }
+        try check(result.0 == ["valid", "pair", "single"] && result.1 != nil && mutation.canUndo)
+        let moved = Set(valid + pair + single)
+        try check((known + [newSidecar, secondRaw]).allSatisfy { fm.fileExists(atPath: $0.path) != moved.contains($0) })
+        let collision = try write("valid.xmp")
+        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
+        try check(mutation.canUndo && valid.prefix(2).allSatisfy { !fm.fileExists(atPath: $0.path) })
+        try fm.moveItem(at: collision, to: directory.appendingPathComponent("collision"))
+        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
+        try check(!mutation.canUndo)
+        for url in moved { try check(try Data(contentsOf: url) == Data(url.lastPathComponent.utf8)) }
+
+        // Force the second native move to fail after a successful first move.
+        let locked = try group("locked")
+        try fm.setAttributes([.immutable: true], ofItemAtPath: locked[1].path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: locked[1].path) }
+        let rejected: Set<String> = await withCheckedContinuation { continuation in
+            mutation.trash(["locked": locked], known: locked, expected: RawFileSafety.FileIdentity.snapshot(locked)) { ids, _ in
+                continuation.resume(returning: ids)
+            }
+        }
+        try check(rejected.isEmpty && !mutation.canUndo && locked.allSatisfy { fm.fileExists(atPath: $0.path) })
     }
 
     @MainActor
