@@ -45,6 +45,7 @@ final class FilenameSelectionSheet: NSObject, NSTextViewDelegate {
         cancel.keyEquivalent = "\u{1b}"
         apply.bezelStyle = .rounded
         apply.keyEquivalent = "\r"
+        apply.keyEquivalentModifierMask = .command
         apply.target = self
         apply.action = #selector(confirm)
         let buttons = NSStackView(views: [cancel, apply])
@@ -64,7 +65,7 @@ final class FilenameSelectionSheet: NSObject, NSTextViewDelegate {
         text.string = message
         text.scrollToBeginningOfDocument(nil)
         apply.isEnabled = preview != nil
-        apply.title = L10n.f("nameSelect.apply", "选中 %d 张", preview?.indices.count ?? 0)
+        apply.title = L10n.f("nameSelect.apply", "选中 %d 张", preview?.indices.count ?? 0) + "  ⌘↩"
     }
 
     func textDidChange(_ notification: Notification) {

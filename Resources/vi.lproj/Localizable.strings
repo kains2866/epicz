@@ -108,8 +108,8 @@
 Duyệt, chọn, tìm và xuất ảnh từ các thư mục Finder và Thư viện ảnh hệ thống. Việc tìm kiếm diễn ra trên máy Mac. Ứng dụng Ảnh có thể tải bản gốc từ iCloud theo yêu cầu. Một số tính năng cần macOS tải mô hình nhận dạng hoặc gói ngôn ngữ dịch.
 
 ■ CÁCH DÙNG
-Kéo thư mục hoặc ảnh vào cửa sổ để duyệt; hoặc nhấp phải ảnh trong Finder và mở bằng Flipic.
-← / → chuyển ảnh; cuộn / chụm / ↑↓ thu phóng; kéo để di chuyển; nhấp đúp chuyển vừa cửa sổ ⇄ 100%; Esc đặt lại.
+Kéo thư mục hoặc ảnh vào cửa sổ để duyệt; hoặc nhấp phải ảnh trong Finder và mở bằng epicz.
+Theo mặc định, dùng ← → hoặc con lăn chuột để chuyển ảnh. Dùng ⌘ + con lăn, chụm hoặc mở hai ngón tay hoặc nhấn ↑↓ để thu phóng. Kéo để di chuyển; nhấp đúp chuyển vừa cửa sổ ⇄ 100%; Esc đặt lại.
 R / L xoay ảnh; ⌘⌥S ghi kiểu xoay vào tệp không mất dữ liệu; Return đổi tên; ⌘⌫ chuyển vào Thùng rác.
 ⌘S xuất bản nén (vị trí / định dạng / chất lượng); menu Công cụ có chuyển đổi và đổi tên hàng loạt.
 S trình chiếu; I thông tin ảnh; T thanh hình thu nhỏ; F toàn màn hình. Bộ điều khiển tự ẩn sau vài giây không hoạt động và hiện lại khi di chuột.
@@ -124,8 +124,8 @@ Dấu cách  Xem trước vừa khít tỉ lệ ảnh (nhấn lại để thoát
 Nhấp đúp  Vừa cửa sổ ⇄ 100%
 Esc  Về vừa cửa sổ (thoát toàn màn hình trước)
 0  Phóng 100% tại vị trí con trỏ, nhấn lần nữa để vừa cửa sổ    1  Kích thước thật
-Chụm / cuộn  Thu phóng tại con trỏ, kéo hoặc ⌘+cuộn để di chuyển
-Hiển thị › Con lăn chuột  có thể đổi sang chuyển ảnh
+Con lăn chuột: Ảnh trước / sau    ⌘ + con lăn chuột: Phóng to / thu nhỏ
+Cài đặt → Chuột và bàn di chuột
 I  Thông tin ảnh    T  Thanh hình thu nhỏ    F  Toàn màn hình
 Esc  Đóng bảng thông tin ảnh trước
 Khi bật Hiển thị › Esc đóng cửa sổ: Esc đóng khi ảnh vừa cửa sổ, còn khi phóng to thì trước hết về vừa cửa sổ
@@ -1751,5 +1751,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "exp.f.summaryVisible" = "Xuất tất cả %d ảnh đang hiển thị";
 "photoSearch.submitHint" = "Nhập từ khóa rồi nhấn Return";
 "photoSearch.nextBatchHelp" = "Kết quả tìm kiếm của nhóm tiếp theo sẽ thay thế kết quả hiện tại.";
+"guide.folder" = "Thư mục";
+"guide.library" = "Thư viện ảnh hệ thống";
 "guide.folderStart" = "Kéo thư mục vào cửa sổ và dùng các phím mũi tên để duyệt ảnh. Giữ ⌘ và bấm vào hình thu nhỏ để chọn nhiều ảnh.";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";

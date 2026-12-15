@@ -108,8 +108,8 @@
 Finder klasörlerindeki ve Sistem Fotoğraf Arşivi’ndeki fotoğrafları görüntüleyin, seçin, arayın ve dışa aktarın. Arama Mac’inizde yapılır. Fotoğraflar, isteğiniz üzerine özgün dosyaları iCloud’dan indirebilir. Bazı özellikler için macOS’un tanıma modellerini veya çeviri dillerini indirmesi gerekir.
 
 ■ KULLANIM
-Gezinmek için bir klasörü veya resmi bu pencereye sürükleyin; ya da Finder'da bir resme sağ tıklayıp Flipic ile açın.
-← / → gezinme; kaydırma / tutup açma / ↑↓ zoom; taşıma için sürükleme; çift tık sığdır ⇄ %100; Esc sıfırlar.
+Gezinmek için bir klasörü veya resmi bu pencereye sürükleyin; ya da Finder'da bir resme sağ tıklayıp epicz ile açın.
+Varsayılan olarak ← → veya fare tekerleğiyle fotoğraflar arasında geçiş yapın. Yakınlaştırmak ve uzaklaştırmak için ⌘ + fare tekerleğini, iki parmak hareketini veya ↑↓ tuşlarını kullanın. Taşıma için sürükleme; çift tık sığdır ⇄ %100; Esc sıfırlar.
 R / L görünümü döndürür; ⌘⌥S döndürmeyi dosyaya kayıpsız yazar; Return yeniden adlandırır; ⌘⌫ Çöp Kutusu'na taşır.
 ⌘S sıkıştırılmış kopya dışa aktarır (konum / biçim / kalite); Araçlar menüsünde toplu dönüştürme ve yeniden adlandırma var.
 S slayt gösterisi; I fotoğraf bilgisi; T küçük resim şeridi; F tam ekran. Kontroller birkaç saniye hareketsizlikte gizlenir, fare oynayınca geri gelir.
@@ -124,8 +124,8 @@ Boşluk  Görsel oranında önizleme (çıkmak için tekrar basın)
 Çift tık  Pencereye sığdır ⇄ %100
 Esc  Sığdırmaya dön (tam ekrandan çıkış)
 0  İmlecin olduğu yerde %100 yakınlaştır, tekrar basınca sığdır    1  Gerçek boyut
-Tutup açma / kaydırma  İmleçte yakınlaştır, taşıma için sürükle veya ⌘+kaydır
-Görüntü › Kaydırma tekerleği  fotoğraf değiştirmeye ayarlanabilir
+Fare tekerleği: Önceki / sonraki fotoğraf    ⌘ + fare tekerleği: Yakınlaştır
+Ayarlar → Fare ve İzleme Dörtgeni
 I  Fotoğraf bilgisi    T  Küçük resim şeridi    F  Tam ekran
 Esc  Önce fotoğraf bilgi panelini kapatır
 Görüntü › Esc pencereyi kapatır açıkken: sığdırılmışken Esc kapatır, yakınlaştırılmışken önce sığdırır
@@ -1751,5 +1751,7 @@ Açmak için klasör veya resim sürükleyin";
 "exp.f.summaryVisible" = "Görünen %d fotoğrafın tümünü dışa aktar";
 "photoSearch.submitHint" = "Sözcük yazıp Return tuşuna basın";
 "photoSearch.nextBatchHelp" = "Sonraki grubun arama sonuçları mevcut sonuçların yerini alır.";
+"guide.folder" = "Klasörler";
+"guide.library" = "Sistem Fotoğraf Arşivi";
 "guide.folderStart" = "Bir klasörü pencereye sürükleyin ve ok tuşlarıyla gezinin. Birden fazla fotoğraf seçmek için ⌘ tuşunu basılı tutarak küçük resimlere tıklayın.";
 "guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";

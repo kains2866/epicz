@@ -108,8 +108,8 @@
 Explora, selecciona, busca y exporta fotos de las carpetas del Finder y de la fototeca del sistema. Las búsquedas se realizan en tu Mac. Fotos puede descargar los originales de iCloud cuando los solicites. Algunas funciones requieren que macOS descargue modelos de reconocimiento o idiomas de traducción.
 
 ■ USO
-Arrastra una carpeta o imagen a esta ventana para verla; o clic derecho sobre una imagen en el Finder y abrir con Flipic.
-← → navega; rueda / pellizco / ↑↓ zoom; arrastra para mover; doble clic alterna ajustar ⇄ 100 %; Esc restablece.
+Arrastra una carpeta o imagen a esta ventana para verla; o clic derecho sobre una imagen en el Finder y abrir con epicz.
+Por omisión, usa ← → o la rueda del ratón para cambiar de foto. Para ampliar o reducir, usa ⌘ + rueda, pellizca o pulsa ↑↓. Arrastra para mover; doble clic alterna ajustar ⇄ 100 %; Esc restablece.
 R / L giran la vista; ⌘⌥S guarda la rotación en el archivo sin pérdidas; Retorno renombra; ⌘⌫ mueve a la papelera.
 ⌘S exporta una copia comprimida (ubicación / formato / calidad); el menú Herramientas añade conversión y renombrado por lotes.
 S inicia la presentación; I muestra la información; T la tira de miniaturas; F pantalla completa. Los controles se ocultan tras unos segundos y reaparecen al mover el ratón.
@@ -124,8 +124,8 @@ Espacio  Vista previa ajustada a la imagen (pulsa de nuevo para salir)
 Doble clic  Ajustar ⇄ 100 %
 Esc  Volver a ajustar (sale de pantalla completa)
 0  Zoom al 100 % en el puntero; pulsa otra vez para ajustar    1  Tamaño real
-Pellizcar / desplazar  Zoom en el cursor, arrastrar o ⌘+desplazar para mover
-Visualización › Rueda del ratón  puede cambiar de foto
+Rueda del ratón: Foto anterior / siguiente    ⌘ + rueda del ratón: Zoom
+Ajustes → Ratón y trackpad
 I  Información    T  Tira de miniaturas    F  Pantalla completa
 Esc  Cierra primero el panel de información
 Con Visualización › Esc cierra la ventana: Esc cierra cuando la foto está ajustada y, con zoom, primero vuelve a ajustar
@@ -1751,5 +1751,7 @@ Arrastra una carpeta o imagen para abrir";
 "exp.f.summaryVisible" = "Exportar las %d fotos visibles";
 "photoSearch.submitHint" = "Escribe una palabra y pulsa Retorno";
 "photoSearch.nextBatchHelp" = "Los resultados del siguiente lote sustituyen a los actuales.";
+"guide.folder" = "Carpetas";
+"guide.library" = "Fototeca del sistema";
 "guide.folderStart" = "Arrastra una carpeta y navega con las flechas. Mantén pulsada ⌘ y haz clic en las miniaturas para seleccionar varias fotos.";
 "guide.libraryStart" = "Permite el acceso a Fotos, abre un álbum y selecciona una foto.";

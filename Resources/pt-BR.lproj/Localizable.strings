@@ -108,8 +108,8 @@
 Explore, selecione, busque e exporte fotos das pastas do Finder e da Fototeca do Sistema. A busca é feita no Mac. O app Fotos pode baixar os originais do iCloud quando você solicitar. Alguns recursos exigem que o macOS baixe modelos de reconhecimento ou idiomas para tradução.
 
 ■ COMO USAR
-Arraste uma pasta ou imagem para esta janela para navegar; ou clique direito numa imagem no Finder e abra com o Flipic.
-← / → navega; rolagem / pinça / ↑↓ amplia; arraste para mover; clique duplo alterna ajustar ⇄ 100%; Esc reseta.
+Arraste uma pasta ou imagem para esta janela para navegar; ou clique direito numa imagem no Finder e abra com o epicz.
+Por padrão, use ← → ou a roda do mouse para mudar de foto. Para ajustar o zoom, use ⌘ + roda, o gesto de pinça ou ↑↓. Arraste para mover; clique duplo alterna ajustar ⇄ 100%; Esc reseta.
 R / L giram a visualização; ⌘⌥S grava a rotação no arquivo sem perdas; Return renomeia; ⌘⌫ move para o Lixo.
 ⌘S exporta uma cópia comprimida (local / formato / qualidade); o menu Ferramentas tem conversão e renomeação em lote.
 S inicia a apresentação; I mostra as informações; T a tira de miniaturas; F tela cheia. Os controles se ocultam após alguns segundos parados e voltam ao mover o mouse.
@@ -124,8 +124,8 @@ Espaço  Pré-visualização ajustada à imagem (pressione de novo para sair)
 Clique duplo  Ajustar ⇄ 100%
 Esc  Voltar ao ajuste (sai da tela cheia)
 0  Zoom de 100% no ponteiro; pressione de novo para ajustar    1  Tamanho real
-Pinçar / rolar  Zoom no cursor, arraste ou ⌘+rolar para mover
-Visualizar › Roda do mouse  pode trocar de foto
+Roda do mouse: Foto anterior / seguinte    ⌘ + roda do mouse: Zoom
+Ajustes → Mouse e trackpad
 I  Informações    T  Tira de miniaturas    F  Tela cheia
 Esc  Fecha primeiro o painel de informações
 Com Visualizar › Esc fecha a janela: Esc fecha quando a foto está ajustada e, com zoom, primeiro volta a ajustar
@@ -1751,5 +1751,7 @@ Arraste uma pasta ou imagem para abrir";
 "exp.f.summaryVisible" = "Exportar todas as %d fotos visíveis";
 "photoSearch.submitHint" = "Digite uma palavra e pressione Return";
 "photoSearch.nextBatchHelp" = "Os resultados do próximo lote substituem os atuais.";
+"guide.folder" = "Pastas";
+"guide.library" = "Fototeca do Sistema";
 "guide.folderStart" = "Arraste uma pasta e navegue com as setas. Mantenha ⌘ pressionada e clique nas miniaturas para selecionar várias fotos.";
 "guide.libraryStart" = "Permita o acesso ao Fotos, abra um álbum e selecione uma foto.";

@@ -108,8 +108,8 @@
 Parcourez, sélectionnez, recherchez et exportez vos photos depuis les dossiers du Finder et la photothèque système. La recherche se fait sur votre Mac. Photos peut télécharger les originaux depuis iCloud à votre demande. Certaines fonctions nécessitent que macOS télécharge des modèles de reconnaissance ou des langues de traduction.
 
 ■ UTILISATION
-Déposez un dossier ou une image dans la fenêtre pour parcourir ; ou clic droit sur une image dans le Finder → Ouvrir avec Flipic.
-← → pour naviguer ; molette / pincement / ↑↓ pour zoomer ; glisser pour déplacer ; double-clic pour ajuster ⇄ 100 % ; Échap pour réinitialiser.
+Déposez un dossier ou une image dans la fenêtre pour parcourir ; ou clic droit sur une image dans le Finder → Ouvrir avec epicz.
+Par défaut, utilisez ← → ou la molette pour changer de photo. Pour zoomer, utilisez ⌘ + molette, pincez ou appuyez sur ↑↓. Glisser pour déplacer ; double-clic pour ajuster ⇄ 100 % ; Échap pour réinitialiser.
 R / L pivotent la vue ; ⌘⌥S écrit la rotation dans le fichier sans perte ; Retour renomme ; ⌘⌫ met à la corbeille.
 ⌘S exporte une copie compressée (emplacement / format / qualité) ; le menu Outils ajoute conversion et renommage par lot.
 S lance le diaporama ; I affiche les infos ; T la bande de vignettes ; F le plein écran. Les contrôles se masquent après quelques secondes d'inactivité et reviennent au moindre mouvement.
@@ -124,8 +124,8 @@ Espace  Aperçu ajusté à l’image (appuyez à nouveau pour quitter)
 Double-clic  Ajuster ⇄ 100 %
 Esc  Revenir à l'ajustement (quitte le plein écran)
 0  Zoom à 100 % sous le pointeur ; appuyer à nouveau pour ajuster    1  Taille réelle
-Pincer / défilement  Zoom au curseur, glisser ou ⌘+défilement pour déplacer
-Présentation › Molette  peut servir à changer de photo
+Molette de la souris : Photo précédente / suivante    ⌘ + molette de la souris : Zoomer
+Réglages → Souris et trackpad
 I  Infos photo    T  Bande de vignettes    F  Plein écran
 Échap  Ferme d’abord le panneau d’infos
 Avec Présentation › Échap ferme la fenêtre : Échap ferme quand la photo est ajustée, et revient d’abord à l’ajustement si elle est agrandie
@@ -1751,5 +1751,7 @@ Déposez un dossier ou une image pour ouvrir";
 "exp.f.summaryVisible" = "Exporter les %d photos visibles";
 "photoSearch.submitHint" = "Saisissez un mot et appuyez sur Retour";
 "photoSearch.nextBatchHelp" = "Les résultats du lot suivant remplacent les résultats actuels.";
+"guide.folder" = "Dossiers";
+"guide.library" = "Photothèque système";
 "guide.folderStart" = "Déposez un dossier et parcourez les photos avec les flèches. Cliquez sur les vignettes en maintenant ⌘ pour sélectionner plusieurs photos.";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";

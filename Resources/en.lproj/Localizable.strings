@@ -119,8 +119,8 @@
 Browse, select, search and export photos from Finder folders and your System Photo Library. Photo search runs on your Mac. Photos may download originals from iCloud when you request them. Some features require macOS to download recognition models or translation languages.
 
 ■ HOW TO USE
-Drop a folder or image into the window to browse; or right-click an image in Finder and open it with Flipic.
-← → to flip; scroll / pinch / ↑↓ to zoom; drag to pan; double-click toggles fit ⇄ 100%; Esc resets.
+Drop a folder or image into the window to browse; or right-click an image in Finder and open it with epicz.
+By default, use ← → or the mouse wheel to browse. Hold ⌘ while scrolling, pinch or use ↑↓ to zoom. Drag to pan; double-click toggles fit ⇄ 100%; Esc resets.
 R / L rotate the view; ⌘⌥S writes the rotation back to the file losslessly; Return renames; ⌘⌫ moves to Trash.
 ⌘S exports a compressed copy (location / format / quality); the Tools menu adds batch convert and batch rename.
 S starts a slideshow; I shows photo info; T toggles the thumbnail strip; F for full screen. Controls auto-hide after a few idle seconds and reappear on mouse movement.
@@ -135,8 +135,8 @@ Space  Preview fitted to the image (press again to exit)
 Double-click  Fit ⇄ 100%
 Esc  Back to fit (exits full screen first)
 0  Zoom to 100% at the pointer; press again to fit    1  Actual size
-Pinch / scroll  Zoom at cursor, drag or ⌘+scroll to pan
-View › Scroll Wheel  switch to paging through photos
+Mouse wheel: Previous / Next Photo    ⌘ + mouse wheel: Zoom
+Settings → Mouse & Trackpad
 I  Photo info    T  Thumbnail strip    F  Full screen
 Esc  Closes the photo info panel first
 With View › Esc Closes Window on: Esc closes when fitted, and returns to fit first when zoomed
@@ -1763,5 +1763,7 @@ Drop a folder or image to open";
 "exp.f.summaryVisible" = "Export all %d visible photos";
 "photoSearch.submitHint" = "Type a keyword and press Return";
 "photoSearch.nextBatchHelp" = "Results from the next batch replace the current results.";
+"guide.folder" = "Folders";
+"guide.library" = "System Photo Library";
 "guide.folderStart" = "Drag in a folder and browse with the arrow keys. Hold ⌘ and click thumbnails to select multiple photos.";
 "guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";

@@ -108,8 +108,8 @@
 Sfoglia, seleziona, cerca ed esporta le foto dalle cartelle del Finder e dalla libreria foto di sistema. La ricerca avviene sul Mac. Foto può scaricare gli originali da iCloud su richiesta. Alcune funzioni richiedono il download di modelli di riconoscimento o lingue di traduzione da parte di macOS.
 
 ■ UTILIZZO
-Trascina una cartella o un'immagine nella finestra per sfogliare; oppure clic destro su un'immagine nel Finder e apri con Flipic.
-← / → sfoglia; rotella / pizzico / ↑↓ per lo zoom; trascina per spostare; doppio clic alterna adatta ⇄ 100%; Esc ripristina.
+Trascina una cartella o un'immagine nella finestra per sfogliare; oppure clic destro su un'immagine nel Finder e apri con epicz.
+Di default, usa ← → o la rotella del mouse per cambiare foto. Per lo zoom usa ⌘ + rotella, il gesto di pizzicare o ↑↓. Trascina per spostare; doppio clic alterna adatta ⇄ 100%; Esc ripristina.
 R / L ruotano la vista; ⌘⌥S riscrive la rotazione nel file senza perdita; Return rinomina; ⌘⌫ sposta nel Cestino.
 ⌘S esporta una copia compressa (posizione / formato / qualità); il menu Strumenti aggiunge conversione e rinomina in blocco.
 S avvia la presentazione; I mostra le info; T la striscia miniature; F schermo intero. I controlli si nascondono dopo pochi secondi di inattività e ritornano al primo movimento del mouse.
@@ -124,8 +124,8 @@ Spazio  Anteprima adattata all’immagine (premi di nuovo per uscire)
 Doppio clic  Adatta ⇄ 100%
 Esc  Torna ad adatta (esce da schermo intero)
 0  Zoom al 100% sul puntatore; premi di nuovo per adattare    1  Dimensioni reali
-Pizzica / scorri  Zoom sul cursore, trascina o ⌘+scorri per spostare
-Vista › Rotella  può servire a cambiare foto
+Rotella del mouse: Foto precedente / successiva    ⌘ + rotella del mouse: Zoom
+Impostazioni → Mouse e trackpad
 I  Info foto    T  Striscia miniature    F  Schermo intero
 Esc  Chiude prima il pannello info
 Con Vista › Esc chiude la finestra: Esc chiude se la foto è adattata, con lo zoom prima torna ad adattare
@@ -1751,5 +1751,7 @@ Trascina una cartella o un'immagine per aprire";
 "exp.f.summaryVisible" = "Esporta tutte le %d foto visibili";
 "photoSearch.submitHint" = "Scrivi una parola e premi Invio";
 "photoSearch.nextBatchHelp" = "I risultati del gruppo successivo sostituiscono quelli attuali.";
+"guide.folder" = "Cartelle";
+"guide.library" = "Libreria foto di sistema";
 "guide.folderStart" = "Trascina una cartella nella finestra e sfoglia le foto con le frecce. Tieni premuto ⌘ e fai clic sulle miniature per selezionare più foto.";
 "guide.libraryStart" = "Consenti l’accesso a Foto, apri un album e seleziona una foto.";

@@ -108,8 +108,8 @@
 Fotos in Finder-Ordnern und der Systemfotomediathek ansehen, auswählen, suchen und exportieren. Die Suche läuft auf deinem Mac. Bei Bedarf lädt „Fotos“ Originale aus iCloud. Für manche Funktionen lädt macOS Erkennungsmodelle oder Sprachpakete für Übersetzungen.
 
 ■ BENUTZUNG
-Ordner oder Bild in dieses Fenster ziehen zum Ansehen; oder im Finder Rechtsklick → Mit Flipic öffnen.
-← → blättern; Scrollen / Pinzen / ↑↓ zoomen; Ziehen verschiebt; Doppelklick wechselt An Fenster ⇄ 100 %; Esc setzt zurück.
+Ordner oder Bild in dieses Fenster ziehen zum Ansehen; oder im Finder Rechtsklick → Mit epicz öffnen.
+Standardmäßig blätterst du mit ← → oder dem Mausrad. Zoome mit ⌘ + Mausrad, einer Pinch-Geste oder ↑↓. Ziehen verschiebt; Doppelklick wechselt zwischen Fenstergröße und 100 %; Esc setzt zurück.
 R / L drehen die Ansicht; ⌘⌥S schreibt die Drehung verlustfrei in die Datei zurück; Return benennt um; ⌘⌫ in den Papierkorb.
 ⌘S exportiert eine komprimierte Kopie (Ort / Format / Qualität); im Werkzeuge-Menü gibt es Stapelkonvertierung und -umbenennung.
 S startet die Diashow; I Foto-Info; T Miniaturleiste; F Vollbild. Bedienelemente blenden sich nach kurzer Pause aus und erscheinen bei Mausbewegung wieder.
@@ -124,8 +124,8 @@ Leertaste  Vorschau im Bildformat (erneut drücken zum Beenden)
 Doppelklick  An Fenster ⇄ 100 %
 Esc  Zurück zur Anpassung (verlässt den Vollbildmodus)
 0  Am Zeiger auf 100 % zoomen, erneut drücken zum Einpassen    1  Originalgröße
-Pinzen / scrollen  Zoom am Cursor, ziehen oder ⌘+Scrollen zum Verschieben
-Darstellung › Mausrad  kann auch Fotos wechseln
+Mausrad: Vorheriges / nächstes Foto    ⌘ + Mausrad: Zoomen
+Einstellungen  → Maus & Trackpad
 I  Foto-Info    T  Miniaturleiste    F  Vollbild
 Esc  Schließt zuerst das Foto-Info-Fenster
 Mit Darstellung › Esc schließt das Fenster: Esc schließt im eingepassten Zustand, bei Zoom wird zuerst eingepasst
@@ -1751,5 +1751,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "exp.f.summaryVisible" = "Alle %d sichtbaren Fotos exportieren";
 "photoSearch.submitHint" = "Suchbegriff eingeben und Return drücken";
 "photoSearch.nextBatchHelp" = "Die Ergebnisse der nächsten Gruppe ersetzen die aktuellen Ergebnisse.";
+"guide.folder" = "Ordner";
+"guide.library" = "Systemfotomediathek";
 "guide.folderStart" = "Ziehe einen Ordner ins Fenster und blättere mit den Pfeiltasten. Klicke bei gedrückter ⌘-Taste auf mehrere Miniaturen, um sie auszuwählen.";
 "guide.libraryStart" = "Erlaube den Zugriff auf Fotos, öffne ein Album und wähle ein Foto aus.";

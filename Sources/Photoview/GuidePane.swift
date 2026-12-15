@@ -78,13 +78,14 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             for key in keys { result.append(HelpLayoutManager.line(key, shortcut: true, indent: 14)) }
         }
         let t = L10n.t
+        let folder = t("guide.folder", "文件夹") + " · "
         let photo = t("menu.photo", "照片") + " → "
         let file = t("menu.file", "文件") + " → "
         let delivery = file + t("pro.f.sendTo", "常用文件夹") + " → "
         let tools = t("menu.tools", "工具") + " → "
         let find = photo + t("photoSearch.field", "搜索照片") + " → " + EpiczPhotoSearchBar.submitHint
         section(
-            "Finder · " + file + t("menu.open", "打开…"),
+            folder + file + t("menu.open", "打开…"),
             [
                 t("guide.folderStart", "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。"),
                 tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
@@ -124,12 +125,12 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             ShortcutAction.Group.browse.title, [t("sc.fixed", "⌘O"), t("set.trackpadNote", "双指左右滑翻页")],
             [.filmstrip, .info, .zoomEye, .histogram, .clipping, .focusPeaking, .afPoint])
         section(
-            "Finder · " + ShortcutAction.Group.pick.title,
+            ShortcutAction.Group.pick.title,
             [
                 t("guide.pick", "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。标记和颜色标签仅用于文件夹。"),
-                ratings ?? "", "Photos · " + t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持"),
-                photo + t("menu.nameMatch", "按文件名清单挑图…") + "  " + t("nameSelect.hint", "输入文件名或完整尾号。")
-                    + "  IMG_0021.JPG, 0042",
+                ratings ?? "", t("lib.rating.requiresSupport", "需要 macOS 27+ 的照片评分支持"),
+                folder + photo + t("menu.nameMatch", "按文件名清单挑图…") + "  " + t("nameSelect.hint", "输入文件名或完整尾号。")
+                    + "  IMG_0021.JPG, 0042  ⌘↩",
             ], [.mark, .markedOnly, .rate0, .tagRed, .tagYellow, .tagGreen, .tagBlue])
         section(
             t("wb.view.compare", "对比") + " 2–9",
@@ -149,8 +150,8 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 [
                     t("cleanup.duplicate", "完全重复"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
                     t("cleanup.blurry", "模糊 / 虚焦"),
-                ].joined(separator: " · "), "Finder · " + ContextHelp.cleanupKeys,
-                "Finder · " + t("menu.tools", "工具") + " → "
+                ].joined(separator: " · "), folder + ContextHelp.cleanupKeys,
+                folder + tools
                     + [
                         t("menu.trashUnmarked", "没标记的移到废纸篓…"), t("menu.trashUnrated", "没评星的移到废纸篓…"),
                         t("folderCleanup.outside", "将多选以外的照片移到废纸篓…"),
@@ -169,7 +170,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 file + ShortcutAction.exportPresets.title + " → " + t("exp.preset.save", "保存当前设置…"), ContextHelp.presets,
             ], [.lutPanel, .exportAs, .exportPresets])
         section(
-            "Finder · " + t("pro.f.sendTo", "常用文件夹"),
+            folder + t("pro.f.sendTo", "常用文件夹"),
             [
                 delivery + t("delivery.add", "添加常用文件夹…"), t("delivery.note", "一并复制配对和附属文件。"),
                 photo + ShortcutAction.splitByRating.title,
@@ -178,11 +179,10 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             ShortcutAction.beforeAfter.title,
             [
                 delivery + ShortcutAction.beforeAfter.title, "IMG_0021.jpg ↔ IMG_0021-edited.jpg",
-                t("ba.split", "分割") + " → " + t("ba.splitHint", "拖动中间的线") + "   ·   " + t("ba.overlay", "叠放") + " → "
-                    + t("ba.opacity", "修图后不透明度"),
+                t("beforeAfter.split", "对比分割线") + " ↔   ·   " + t("beforeAfter.opacity", "修图后透明度"),
             ], [.beforeAfter])
         section(
-            file + t("library.open", "打开系统照片图库"),
+            t("live.edit", "编辑实况照片…"),
             [
                 t("menu.view", "显示") + " → " + t("live.edit", "编辑实况照片…") + " → −2 … +2 EV",
                 file + t("live.share", "分享完整实况照片…"), t("live.disclosure", "照片和视频可能包含位置和声音。"),
