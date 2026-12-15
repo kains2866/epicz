@@ -8,13 +8,13 @@ English · [简体中文](README.zh-CN.md)
 
 epicz is a native macOS photo viewer for browsing, culling, and exporting photos from Finder folders and your Mac’s System Photo Library.
 
-[Download epicz 1.0.72](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.72/epicz-1.0.72-universal-development.dmg) · [Release notes](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.72) · [Report an issue](https://github.com/kains2866/epicz/issues)
+[Download epicz 1.0.73](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.73/epicz-1.0.73-universal-development.dmg) · [Release notes](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.73) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
 ## Install
 
 The universal DMG supports Apple silicon and Intel Macs running macOS 13 or later. Open the DMG and drag **epicz** into Applications.
 
-Version 1.0.72 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
+Version 1.0.73 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
 
 To browse, drag a photo or folder onto the window or use **File → Open**. Settings can also make epicz your default viewer for common image formats. Choose **Open System Photo Library** on the start screen or in the **File** menu to browse Photos albums.
 
