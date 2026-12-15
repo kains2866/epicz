@@ -796,6 +796,7 @@ enum BatchExportUI {
                          exported: Bool = false, summaryNote: String? = nil,
                          setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
         setProcessing(true)
+        ViewerViewController.folderWrites.enter()
         let progress = NSAlert()
         let progressKey = exported ? "exp.batch.progress" : "bc.progress"
         let progressFallback = exported ? "正在导出 %1$d / %2$d" : "正在转换 %1$d / %2$d"
@@ -839,6 +840,7 @@ enum BatchExportUI {
                     window.makeKey()
                 }
                 setProcessing(false)
+                ViewerViewController.folderWrites.leave()
                 debugLastSummary = sum
                 onComplete?(sum)
                 guard !debugSkipDoneAlert else { return }

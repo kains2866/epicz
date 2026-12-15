@@ -4810,6 +4810,7 @@ final class ViewerViewController: NSViewController {
         }
         isProcessing = true
         let total = urls.count
+        Self.folderWrites.enter()
         ratingQueue.async { [weak self] in
             let (done, failed, movedAll, blocked) = Self.transfer(urls, to: target, move: move, known: known,
                 expected: expected, selectedCompanions: selectedCompanions, favorite: favorite) { processed in
@@ -4817,6 +4818,7 @@ final class ViewerViewController: NSViewController {
                 DispatchQueue.main.async { self?.flash(L10n.f("msg.batchProgress", "正在处理 %1$d / %2$d", processed, total), seconds: 5) }
             }
             DispatchQueue.main.async {
+                defer { ViewerViewController.folderWrites.leave() }
                 guard let self else { return }
                 self.isProcessing = false
                 if let blocked, done.isEmpty {
@@ -5367,6 +5369,9 @@ final class ViewerViewController: NSViewController {
     func holdForWindowExit(_ proceed: @escaping () -> Void) -> Bool {
         guard protectsEditDraft else { return false }
         guard !rotationPromptOpen, view.window?.attachedSheet == nil else { return true }
+        // A scan can prevent an autosave without being a pending write. Veto this
+        // attempt rather than returning success to the application's quit retry.
+        if isProcessing && savingURL == nil { return true }
         return holdForUnsavedRotation(proceed)
     }
 
@@ -5618,6 +5623,7 @@ final class ViewerViewController: NSViewController {
         isProcessing = true
         flash(L10n.t("msg.exporting", "导出中…"), seconds: 3600)
         let q = quality <= 1 ? quality * 100 : quality
+        Self.folderWrites.enter()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var result: String
             var lutError: Error?
@@ -5644,6 +5650,7 @@ final class ViewerViewController: NSViewController {
                 }
             }
             DispatchQueue.main.async {
+                defer { ViewerViewController.folderWrites.leave() }
                 self?.isProcessing = false
                 completion(result)
             }
