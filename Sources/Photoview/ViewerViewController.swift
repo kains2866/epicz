@@ -2829,7 +2829,7 @@ final class ViewerViewController: NSViewController {
         Trash.revealInFinder(rec.moved.values.sorted { $0.path < $1.path })
     }
 
-    private var zoomTarget: ZoomableImageView {
+    var zoomTarget: ZoomableImageView {
         guard let panes = compareView?.panes, panes.indices.contains(compareActive) else { return imageView }
         return panes[compareActive].imageView
     }
@@ -5987,7 +5987,10 @@ final class ViewerViewController: NSViewController {
 
     /// ⌘⌥S：保存修改（旋转、拉直、裁剪）。按设置覆盖原图或另存一份（每次询问时弹框，可勾「以后都这样保存」）；RAW 等只能另存成 JPEG。
     /// 裁剪过的照片，设置是「覆盖原图」也照样弹框问一次
-    @objc func saveRotation(_ sender: Any?) { saveRotation(then: nil) }
+    @objc func saveRotation(_ sender: Any?) {
+        if border != nil { saveBorder(); return }
+        saveRotation(then: nil)
+    }
 
     func saveRotation(source expected: Straighten.SaveSource? = nil, then: (() -> Void)?) {
         if isStraightening { finishStraighten(apply: true) }
@@ -6175,8 +6178,12 @@ final class ViewerViewController: NSViewController {
         return folder.items.filter { selected.contains($0.url) }
     }
 
+    private var canBatchRename: Bool {
+        !isProcessing && cleanup == nil && mainViewerActive && folder.folderURL != nil && folder.current != nil
+    }
+
     @objc func batchRename(_ sender: Any?) {
-        guard !isProcessing, cleanup == nil, compareView == nil, let directory = folder.folderURL else { return }
+        guard canBatchRename, let directory = folder.folderURL else { return }
         let items = batchRenameItems
         guard !items.isEmpty else { return }
         let generation = folderGeneration
@@ -6526,6 +6533,7 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(batchRename(_:)) { return canBatchRename }
         if menuItem.action == #selector(revealInFinder(_:)) { menuItem.title = L10n.t("menu.reveal", "在 Finder 中显示") }
         if menuItem.action == #selector(setWallpaper(_:)) { menuItem.title = L10n.t("menu.wallpaper", "设为桌面壁纸") }
         // A right-click inside a multiple selection preserves it. Single-photo tools

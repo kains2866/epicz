@@ -46,11 +46,43 @@ enum ViewerLUTKeyboardSelfTest {
         let canvas = viewer.imageView
         try await wait("folder photo did not load") { canvas.unfilteredDisplayImage != nil && !canvas.isShowingDraft }
         try await verifyFolderExit(controller, viewer: viewer, window: window)
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            let old = Shortcuts.combo(for: .peek), begin = canvas.onPeekBegin
+            defer { viewer.cleanup = nil; canvas.onPeekBegin = begin; Shortcuts.set(old, for: .peek) }
+            let key = KeyCombo(keyCode: 41, mods: [.option, .command], chars: ";")
+            Shortcuts.set(key, for: .peek)
+            var calls = 0
+            canvas.onPeekBegin = { calls += 1; return false }
+            let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: key.modifiers,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: ";", charactersIgnoringModifiers: ";",
+                isARepeat: false, keyCode: key.keyCode), "missing preview shortcut")
+            _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
+            try expect(calls == 1, "custom preview shortcut did not reach browsing canvas")
+            viewer.cleanup = CleanupController(folderURL: root, units: [], knownPhotoFiles: []) { _ in }
+            _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
+            try expect(calls == 1, "preview shortcut reached hidden canvas during cleanup")
+        }
         let strip = try unwrap(descendant(FilmstripView.self, in: viewer.view), "missing folder filmstrip")
         try await verify(window: window, canvas: canvas, strip: strip, toggleGrid: { viewer.toggleCompare(nil) }, grid: { viewer.compareView }) { intensity in
             let task = try unwrap(viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity)), "folder did not start rendering the LUT")
             await task.value
         }
+        let rename = NSMenuItem(title: "", action: #selector(ViewerViewController.batchRename(_:)), keyEquivalent: "")
+        try expect(!viewer.validateMenuItem(rename), "rename enabled during comparison")
+        viewer.toggleCompare(nil)
+        try await wait("folder did not return to browsing") { viewer.compareView == nil && canvas.canStraighten }
+        viewer.addBorder(nil)
+        try expect(viewer.border != nil, "border did not open")
+        let save = try unwrap(NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
+            $0.action == #selector(ViewerViewController.saveRotation(_:))
+        }, "missing Save Changes menu command")
+        try expect(viewer.validateMenuItem(save) && NSApp.sendAction(save.action!, to: viewer, from: save), "border save disabled")
+        try expect(viewer.border == nil && viewer.isProcessing, "menu did not start a border save")
+        try await wait("border write did not finish") { !viewer.isProcessing }
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        try expect(files.contains { !["A.png", "B.png"].contains($0.lastPathComponent) && CGImageSourceCreateWithURL($0 as CFURL, nil) != nil }, "border copy missing")
+        viewer.showStartPage()
+        try expect(!viewer.validateMenuItem(rename), "rename enabled without a folder")
     }
 
     private static func verifyFolderExit(_ controller: ViewerWindowController, viewer: ViewerViewController,
@@ -62,6 +94,15 @@ enum ViewerLUTKeyboardSelfTest {
         let source = viewer.folder.current?.url
         viewer.imageView.rotate(clockwise: 1)
         try expect(viewer.protectsEditDraft, "rotation did not protect the folder")
+        Straighten.saveTarget = .copy
+        Straighten.remindUnsaved = false
+        viewer.isProcessing = true
+        var retried = false
+        viewer.requestQuit { retried = true }
+        try expect(!retried && !controller.windowShouldClose(window), "busy folder skipped pending autosave")
+        viewer.isProcessing = false
+        Straighten.saveTarget = .ask
+        Straighten.remindUnsaved = true
         viewer.closePhotosOrWindow(nil)
         let close = try unwrap(window.attachedSheet, "Command-W skipped unsaved changes")
         window.endSheet(close, returnCode: .alertThirdButtonReturn)
@@ -193,6 +234,18 @@ enum ViewerLUTKeyboardSelfTest {
         Shortcuts.set(tab, for: .comparePane)
         try press(tab)
         try expect(window.firstResponder === second, "default Tab did not cycle the comparison pane")
+        if window.contentViewController is ViewerViewController {
+            let modified = KeyCombo(keyCode: 41, mods: [.option, .command], chars: ";")
+            Shortcuts.set(modified, for: .comparePane)
+            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                _ = window.makeFirstResponder(nil)
+                let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modified.modifiers,
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: ";", charactersIgnoringModifiers: ";",
+                    isARepeat: false, keyCode: modified.keyCode), "missing comparison key")
+                try expect(NSApp.mainMenu?.performKeyEquivalent(with: event) == true && window.firstResponder === first,
+                           "modified shortcut missed active comparison pane")
+            }
+        }
     }
 
     private static func image() throws -> CGImage {

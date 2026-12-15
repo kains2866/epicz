@@ -14,7 +14,6 @@ extension ViewerViewController: ViewerCommandHandling {
 
     func performEditCommand(_ action: ShortcutAction) {
         if action == .exportAs { exportAs(nil) }
-        else if border != nil { saveBorder() }
         else { saveRotation(nil) }
     }
 

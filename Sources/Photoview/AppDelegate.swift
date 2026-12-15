@@ -2366,6 +2366,8 @@ private final class ViewerMainMenu: NSMenu {
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
             let folder = window.contentViewController as? ViewerViewController
             let photos = window.contentViewController as? SystemPhotoLibraryViewController
+            if folder?.cleanup != nil, let action,
+               action.routesToViewer || action == .saveRotation || action == .exportAs { return true }
             if let viewer = window.contentViewController as? ViewerCommandHandling,
                let action, action == .exportAs || action == .saveRotation {
                 let handled = MainActor.assumeIsolated {
@@ -2385,7 +2387,7 @@ private final class ViewerMainMenu: NSMenu {
             }
             if action?.routesToViewer == true, folder != nil || photos != nil,
                photos?.isEditingLibraryPhoto != true,
-               let image = (window.firstResponder as? ZoomableImageView) ?? folder?.imageView ?? photos?.canvas {
+               let image = folder?.zoomTarget ?? (window.firstResponder as? ZoomableImageView) ?? photos?.canvas {
                 if action != .comparePane || image.onComparePane != nil || photos?.comparison?.grid != nil {
                     image.keyDown(with: event)
                 }
