@@ -1646,7 +1646,9 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.location" = "新しい写真はシステム写真ライブラリに保存され、このリストに表示されない場合があります。";
 "photoLibrary.edit.created" = "新しい写真として保存しました";
 "photoLibrary.edit.reveal" = "ライブラリに表示";
-"photoLibrary.edit.relinked" = "フィルタを再リンクしました。エディタを開き直してください。";
+"photoLibrary.edit.baked" = "保存済みの編集を適用した状態から編集を始めます。保存後は以前の調整を個別に変更できなくなる場合があります。";
+"photoLibrary.edit.notVisible" = "新しい写真は保存されましたが、まだライブラリで見つかりません。";
+"photoLibrary.edit.savedLocation" = "新しい写真はシステム写真ライブラリに保存されましたが、このリストには表示されていません。";
 "photoLibrary.edit.relink" = "LUTを再リンク…";
 "photoLibrary.edit.wrongLUT" = "元のフィルタと内容が同じ.cubeファイルを選択してください。";
 "photoLibrary.edit.reverted" = "元の写真に戻しました";

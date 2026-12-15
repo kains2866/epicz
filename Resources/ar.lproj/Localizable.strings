@@ -1646,7 +1646,9 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.location" = "ستُحفظ الصورة الجديدة في مكتبة صور النظام وقد لا تظهر في هذه القائمة.";
 "photoLibrary.edit.created" = "تم الحفظ كصورة جديدة";
 "photoLibrary.edit.reveal" = "إظهار في المكتبة";
-"photoLibrary.edit.relinked" = "تمت إعادة ربط الفلتر. أعد فتح المحرر.";
+"photoLibrary.edit.baked" = "ستبدأ بتعديل النسخة المحفوظة من هذه الصورة. بعد الحفظ، قد يتعذّر تغيير كل تعديل سابق على حدة.";
+"photoLibrary.edit.notVisible" = "حُفظت الصورة الجديدة، لكن تعذّر العثور عليها في المكتبة حتى الآن.";
+"photoLibrary.edit.savedLocation" = "حُفظت الصورة الجديدة في مكتبة صور النظام ولا تظهر في هذه القائمة.";
 "photoLibrary.edit.relink" = "إعادة ربط LUT…";
 "photoLibrary.edit.wrongLUT" = "اختر ملف ‎.cube له نفس محتوى الفلتر الأصلي.";
 "photoLibrary.edit.reverted" = "تمت استعادة الصورة الأصلية";

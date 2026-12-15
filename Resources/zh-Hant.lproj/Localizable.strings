@@ -1651,7 +1651,9 @@ Return  重新命名目前圖片
 "photoLibrary.edit.location" = "新照片將儲存至系統圖庫，可能不會出現在目前的列表中。";
 "photoLibrary.edit.created" = "已另存為新照片";
 "photoLibrary.edit.reveal" = "在圖庫中顯示";
-"photoLibrary.edit.relinked" = "已重新連結濾鏡，請重新開啟編輯器。";
+"photoLibrary.edit.baked" = "將從這張照片已儲存的效果開始編輯。儲存後，先前的調整可能無法再個別修改。";
+"photoLibrary.edit.notVisible" = "新照片已儲存，但暫時無法在圖庫中找到。";
+"photoLibrary.edit.savedLocation" = "新照片已存入系統圖庫，未顯示在目前的列表中。";
 "photoLibrary.edit.relink" = "重新連結 LUT…";
 "photoLibrary.edit.wrongLUT" = "請選擇與原濾鏡內容相同的 .cube 檔案。";
 "photoLibrary.edit.reverted" = "已回復圖庫原始照片";
