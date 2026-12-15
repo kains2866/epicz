@@ -857,7 +857,7 @@ final class SystemPhotoLibraryEditView: NSView {
         status.stringValue = L10n.t("msg.exporting", "导出中…")
         updateControls()
         focus()
-        let pixels = conflicted ? LibraryEditingInput(image: input.image) : input
+        let pixels = conflicted ? LibraryEditingInput(image: input.image, originalFilename: input.originalFilename) : input
         operation.beginDraft(item: exportRevision ?? item, albumID: conflicted ? nil : albumID, input: pixels, image: output, provider: details, in: window,
                              directory: exportDirectory, isCurrent: { [weak self, weak operation] in
             guard let self, let operation else { return false }

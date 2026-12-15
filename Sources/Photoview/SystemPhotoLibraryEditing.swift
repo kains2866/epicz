@@ -26,7 +26,7 @@ struct LibraryEditingInput {
     let canAdd: Bool
     fileprivate let source: (item: LibraryImageItem, input: PHContentEditingInput)?
 
-    init(image: CGImage, metadataURL: URL? = nil, recipe: LibraryEditRecipe? = nil,
+    init(image: CGImage, metadataURL: URL? = nil, originalFilename: String? = nil, recipe: LibraryEditRecipe? = nil,
          requiresConfirmation: Bool = false, canRevert: Bool = false, canUpdate: Bool = true, canAdd: Bool = true) {
         self.recipe = recipe ?? LibraryEditRecipe(image: image)
         self.requiresConfirmation = requiresConfirmation
@@ -36,7 +36,7 @@ struct LibraryEditingInput {
         self.canAdd = canAdd
         self.image = image
         self.metadataURL = metadataURL
-        originalFilename = metadataURL?.lastPathComponent
+        self.originalFilename = originalFilename ?? metadataURL?.lastPathComponent
         source = nil
     }
 

@@ -1271,7 +1271,9 @@ enum SystemPhotoLibraryEditSelfTest {
         }
         func openDraft() -> SystemPhotoLibraryEditView? {
             press("photoLibrary.browse.edit")
-            editing.prepares.last?.finish(.success(LibraryEditingInput(image: image, metadataURL: directory.appendingPathComponent("source.jpg"))))
+            let input = LibraryEditingInput(image: image, metadataURL: directory.appendingPathComponent("source.jpg"),
+                                            originalFilename: "IMG_0042.HEIC")
+            editing.prepares.last?.finish(.success(input))
             press("menu.rotateCW")
             return viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first
         }
@@ -1412,9 +1414,12 @@ enum SystemPhotoLibraryEditSelfTest {
             let revisedSnapshot = FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(1))
             guard let recovery = try sheet(for: draft, name: "recovery.jpg") else { return failures + 1 }
             let recovered = try confirm(recovery, name: "recovery.jpg")
+            check(recovered.lastPathComponent == "IMG_0042-draft.jpg", "recovery keeps the original filename stem")
             check(wait { draft.draftExport == nil } && ExportSelfTest.size(recovered) == (40, 56) &&
                   details.validation.withLock { $0.checked.last == revisedSnapshot.item(at: 0) } && editing.saves.isEmpty,
                   "recovery exports the old draft pixels after validating access to the new revision")
+            check(ExportSelfTest.sub(ExportSelfTest.props(recovered), kCGImagePropertyTIFFDictionary)[kCGImagePropertyTIFFMake as String] == nil,
+                  "recovery omits metadata from the stale revision")
             press("alert.cancel")
             source.loads.last?.finish([album], revisedSnapshot)
             guard let refreshingDraft = openDraft(), let refreshing = try sheet(for: refreshingDraft, name: "refreshing.jpg")
