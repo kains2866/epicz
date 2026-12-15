@@ -156,10 +156,8 @@ final class ViewerViewController: NSViewController {
     private var imageAboveFilmstrip: NSLayoutConstraint!
     private var imageToBottom: NSLayoutConstraint!
     private var imageTrailing: NSLayoutConstraint!
-    private var infoFloatingConstraints: [NSLayoutConstraint] = []
-    private var infoDockedConstraints: [NSLayoutConstraint] = []
-    /// 照片信息面板现在是不是贴在右边（照片区让出了它的宽度）
-    private(set) var infoDocked = false
+    private let infoLayout = ViewerInfoPanelCoordinator()
+    var infoDocked: Bool { infoLayout.isDocked }
     /// 测试用
     var nextArrowContainerForTest: NSView { nextArrowContainer }
     var toolbarForTest: NSView { toolbarView }
@@ -189,7 +187,7 @@ final class ViewerViewController: NSViewController {
         return 0
     }
     private var generation = 0
-    private var slideshowTimer: Timer?
+    private let slideshow = ViewerPeekSlideshowCoordinator()
     var isProcessing = false {
         didSet { if oldValue != isProcessing { refreshExportControl() } }
     }
@@ -215,11 +213,7 @@ final class ViewerViewController: NSViewController {
     private var fullRequested = false
     private(set) var folderGeneration = 0 {
         didSet {
-            pendingRemovalCheck?.cancel()
-            pendingScanRetry?.cancel()
-            removalCandidates.removeAll()
-            scanningFolder = false
-            needsFolderScan = false
+            session.resetScans()
             warmup?.cancel()
             warmup = nil
             pendingSlowBackground?.cancel()
@@ -235,16 +229,9 @@ final class ViewerViewController: NSViewController {
     private lazy var folderWatcher = FolderWatcher { [weak self] paths in
         self?.requestFolderScan(eventPaths: paths)
     }
-    private var scanNumber = 0
-    private var scanningFolder = false
-    private var needsFolderScan = false
-    private var removalCandidates = Set<URL>()
-    private var pendingScanRetry: DispatchWorkItem?
     /// 翻到视频时的播放器和底部控制条
     private(set) lazy var video = VideoPlayback(imageView: imageView)
     var currentIsVideo: Bool { folder.current.map { Video.isVideo($0.url) } ?? false }
-    /// 看到有文件不见了，过一会儿再对一次才从列表拿掉
-    private var pendingRemovalCheck: DispatchWorkItem?
     /// 打开的是文件夹且用户还没翻页：拍摄时间读完重排后回到新的第一张
     private var showFirstAfterResort = false
     /// 按住空格预览：进入前的窗口与界面状态，退出时原样恢复；非 nil 即正在预览
@@ -497,7 +484,7 @@ final class ViewerViewController: NSViewController {
         imageTrailing = imageView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         // 浮动：卡片在右上角，叠在照片上
         floatingInfoTop = exifPanel.topAnchor.constraint(equalTo: view.topAnchor, constant: 46)
-        infoFloatingConstraints = [
+        infoLayout.floating = [
             floatingInfoTop,
             exifPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             // 「全部」里内容比窗口高：面板最多到缩略图栏上方，里面滚动
@@ -505,7 +492,7 @@ final class ViewerViewController: NSViewController {
         ]
         // 贴边：从窗口顶到缩略图栏，靠右，不挡照片
         dockedInfoTop = exifPanel.topAnchor.constraint(equalTo: view.topAnchor)
-        infoDockedConstraints = [
+        infoLayout.docked = [
             dockedInfoTop,
             exifPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             exifPanel.bottomAnchor.constraint(equalTo: filmstrip.topAnchor),
@@ -532,7 +519,7 @@ final class ViewerViewController: NSViewController {
 
             emptyState.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -30),
-        ] + infoFloatingConstraints)
+        ] + infoLayout.floating)
         setupRotationBar()
         setupInspectOverlay()
     }
@@ -1748,23 +1735,17 @@ final class ViewerViewController: NSViewController {
     // Explicit file operations may need the updated list before returning. Invalidate an older worker.
     func folderDidChange(removing: Bool = false) {
         guard let url = folder.folderURL else { return }
-        scanNumber &+= 1
-        removalCandidates.removeAll()
-        let changes = FolderModel.scan(folderURL: url, knownItems: folder.allItems)
-        needsFolderScan = scanningFolder && changes.listingFailed
+        let changes = session.scanImmediately(in: url)
         applyFolderScan(changes, confirmed: removing ? changes.missing : [])
     }
 
     // A burst during a scan requires just one more full enumeration, even if paths were dropped.
     func requestFolderScan(eventPaths: [String]? = nil, retry: Bool = true) {
         guard let url = folder.folderURL else { return }
-        guard !scanningFolder else { needsFolderScan = true; return }
-        scanningFolder = true
-        scanNumber &+= 1
-        let number = scanNumber, generation = folderGeneration, revision = folder.membershipRevision
-        let items = folder.allItems, confirmed = removalCandidates
+        guard let (number, confirmed) = session.beginScan() else { return }
+        let generation = folderGeneration, revision = folder.membershipRevision
+        let items = folder.allItems
         let writes = FolderWatcher.ownWriteRevision(in: url)
-        removalCandidates.removeAll()
         #if DEBUG
         debugWorkers += 1
         let before = debugBeforeFolderScan, after = debugAfterFolderScan
@@ -1783,32 +1764,24 @@ final class ViewerViewController: NSViewController {
                 self.debugWorkers -= 1
                 #endif
                 guard self.folderGeneration == generation else { return }
-                self.scanningFolder = false
-                defer {
-                    if self.needsFolderScan {
-                        self.needsFolderScan = false
-                        self.requestFolderScan()
-                    }
-                }
-                guard self.folder.folderURL == url, self.scanNumber == number else { return }
-                // Applying an obsolete replacement even briefly can permanently shrink a selection.
-                guard !self.needsFolderScan, self.folder.membershipRevision == revision,
-                      FolderWatcher.ownWriteRevision(in: url) == writes else {
-                    self.removalCandidates.formUnion(confirmed)
-                    self.needsFolderScan = true
-                    return
+                let current = self.folder.folderURL == url && self.folder.membershipRevision == revision &&
+                    FolderWatcher.ownWriteRevision(in: url) == writes
+                switch self.session.finishScan(number, confirmed: confirmed, current: current) {
+                case .retry: self.requestFolderScan(); return
+                case .discard: return
+                case .apply: break
                 }
                 #if DEBUG
                 let start = ProcessInfo.processInfo.systemUptime
                 #endif
                 self.applyFolderScan(changes, confirmed: confirmed)
-                if changes.listingFailed && retry && !self.needsFolderScan {
-                    self.pendingScanRetry?.cancel()
+                if changes.listingFailed && retry {
+                    self.session.pendingScanRetry?.cancel()
                     let work = DispatchWorkItem { [weak self] in
                         guard let self, self.folderGeneration == generation, self.folder.folderURL == url else { return }
                         self.requestFolderScan(retry: false)
                     }
-                    self.pendingScanRetry = work
+                    self.session.pendingScanRetry = work
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
                 }
                 #if DEBUG
@@ -1850,18 +1823,18 @@ final class ViewerViewController: NSViewController {
         #endif
         guard r.sidecars != nil || !r.changed.isEmpty else { return }
         if r.sidecars != nil {
-            pendingScanRetry?.cancel()
-            pendingRemovalCheck?.cancel()
+            session.pendingScanRetry?.cancel()
+            session.pendingRemovalCheck?.cancel()
             // Confirm only the files that were already missing when the delay started.
             let missing = r.missing.subtracting(confirmed)
             if !missing.isEmpty {
                 let generation = folderGeneration
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, self.folderGeneration == generation else { return }
-                    self.removalCandidates = missing
+                    self.session.removalCandidates = missing
                     self.requestFolderScan()
                 }
-                pendingRemovalCheck = work
+                session.pendingRemovalCheck = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
             }
         }
@@ -2876,14 +2849,10 @@ final class ViewerViewController: NSViewController {
     /// （适应窗口时重新适应，放大时 ZoomableImageView 自己保持画面中心看的还是同一处）
     func updateInfoDock(layoutNow: Bool = true) {
         guard imageTrailing != nil else { return }
-        let want = ViewerInfoPanelCoordinator.shouldDock(exifPanel, width: view.bounds.width,
-                                                         obstructed: filmstripFloating || isPeeking)
-        guard want != infoDocked else { return }
-        infoDocked = want
-        NSLayoutConstraint.deactivate(want ? infoFloatingConstraints : infoDockedConstraints)
-        NSLayoutConstraint.activate(want ? infoDockedConstraints : infoFloatingConstraints)
-        imageTrailing.constant = want ? -InfoPanelView.width : 0
-        exifPanel.docked = want
+        let previous = infoDocked
+        infoLayout.update(exifPanel, width: view.bounds.width, obstructed: filmstripFloating || isPeeking,
+                          trailing: imageTrailing)
+        guard previous != infoDocked else { return }
         stopLivePhoto()
         if layoutNow { view.layoutSubtreeIfNeeded() }
     }
@@ -3003,7 +2972,7 @@ final class ViewerViewController: NSViewController {
             applySort()
             loadCaptureDatesIfNeeded()
         case .slideshow:
-            if slideshowTimer != nil { scheduleSlideshowTimer() }
+            if slideshow.playing { scheduleSlideshowTimer() }
         case .rating:
             updateRatingLabel()
         case .infoDock:
@@ -3287,7 +3256,7 @@ final class ViewerViewController: NSViewController {
     /// 只分析停下来以后屏幕上的清晰图（预览；放大后已经换成原图就用原图），草图、动图、对比、清理、放映时都不分析
     private func startLiveTextIfSettled() {
         guard let liveText, TextRecognition.autoAnalyze, !currentIsVideo, liveTextGen != generation, shown == .sharp, !rapidPaging,
-              mainViewerActive, cleanup == nil, slideshowTimer == nil, !imageView.isAnimated, !isStraightening,
+              mainViewerActive, cleanup == nil, !slideshow.playing, !imageView.isAnimated, !isStraightening,
               let image = textSourceImage() else { return }
         liveTextGen = generation
         liveText.analyze(image)
@@ -3380,24 +3349,17 @@ final class ViewerViewController: NSViewController {
 
     // MARK: - 幻灯片放映
 
-    /// 放映中暂停：计时器停掉但仍在放映状态（全屏、缩略图栏自动隐藏），可以翻页、打星，再点一下继续
-    private var slideshowPaused = false
-    /// 右键菜单开着时计时器先停下，不然照片在菜单底下换掉，「复制图片」「移到废纸篓」落到别的照片上；菜单关了接着放
-    private(set) var slideshowHeldByMenu = false
-    var slideshowActive: Bool { slideshowTimer != nil || slideshowPaused || slideshowHeldByMenu }
+    var slideshowHeldByMenu: Bool { slideshow.heldByMenu }
+    var slideshowActive: Bool { slideshow.active }
 
     @objc private func contextMenuDidBeginTracking(_ note: Notification) {
-        guard slideshowTimer != nil else { return }
-        slideshowTimer?.invalidate()
-        slideshowTimer = nil
-        slideshowHeldByMenu = true
+        slideshow.holdForMenu()
     }
 
     /// 菜单关掉在前、菜单项的动作在后：选的是「停止幻灯片放映」时这里先接着放，随后动作把它停掉。
     /// 用户自己暂停的不归这里管，菜单关了仍是暂停
     @objc private func contextMenuDidEndTracking(_ note: Notification) {
         guard slideshowHeldByMenu else { return }
-        slideshowHeldByMenu = false
         scheduleSlideshowTimer()
     }
 
@@ -3412,16 +3374,11 @@ final class ViewerViewController: NSViewController {
     private func toggleSlideshowPause() {
         guard slideshowActive else { return }
         debugPauseToggles += 1
-        if slideshowPaused {
-            slideshowPaused = false
+        if slideshow.paused {
             scheduleSlideshowTimer()
             flashSlideshowHint(.resumed)
         } else {
-            slideshowTimer?.invalidate()
-            slideshowTimer = nil
-            // 单击后半秒内又点开了右键菜单：算用户暂停的，菜单关了不接着放
-            slideshowHeldByMenu = false
-            slideshowPaused = true
+            slideshow.pause()
             flashSlideshowHint(.paused)
         }
     }
@@ -3477,8 +3434,7 @@ final class ViewerViewController: NSViewController {
     }
 
     private func scheduleSlideshowTimer() {
-        slideshowTimer?.invalidate()
-        let timer = Timer(timeInterval: TimeInterval(slideshowInterval), repeats: true) { [weak self] _ in
+        slideshow.play(interval: slideshowInterval) { [weak self] in
             guard let self else { return }
             // 渐变不超过间隔的 80%，免得上一张还没淡完下一张就来了
             if Self.slideshowFade {
@@ -3489,14 +3445,12 @@ final class ViewerViewController: NSViewController {
             self.navigate(1)
             self.advancingSlideshow = false
         }
-        RunLoop.main.add(timer, forMode: .common)
-        slideshowTimer = timer
     }
 
     @objc func setSlideshowInterval(_ sender: NSMenuItem) {
         slideshowInterval = sender.tag
         // 放映中改间隔立即生效
-        if slideshowTimer != nil { scheduleSlideshowTimer() }
+        if slideshow.playing { scheduleSlideshowTimer() }
         flash(L10n.f("msg.slideInterval", "幻灯片间隔：每张 %d 秒", sender.tag))
     }
 
@@ -3535,10 +3489,7 @@ final class ViewerViewController: NSViewController {
         guard slideshowActive else { return }
         imageView.onSingleClick = nil
         debugSlideshowStops += 1
-        slideshowTimer?.invalidate()
-        slideshowTimer = nil
-        slideshowPaused = false
-        slideshowHeldByMenu = false
+        slideshow.stop()
         updateSlideshowButton()
         setFilmstripFloating(false)
         flashSlideshowHint(.stopped)
@@ -3592,7 +3543,7 @@ final class ViewerViewController: NSViewController {
         video.clear(notify: false)
         liveTextWork?.cancel()
         rotationAutoSave?.cancel()
-        pendingRemovalCheck?.cancel()
+        session.pendingRemovalCheck?.cancel()
         liveShare?.cancel()
         #if !FLIPIC_PRO
         eyeZoom.reset()
@@ -5386,7 +5337,7 @@ final class ViewerViewController: NSViewController {
         endRapidPaging()
         folder.clear()
         folderWatcher.stop()
-        pendingRemovalCheck?.cancel()
+        session.pendingRemovalCheck?.cancel()
         video.clear()
         prefetchedURLs.removeAll()
         imageView.set(image: nil, resetToFit: true, isNew: true)
@@ -6243,7 +6194,7 @@ final class ViewerViewController: NSViewController {
                 self.requestFolderScan()
                 return
             }
-            self.scanNumber &+= 1
+            self.session.invalidateScan()
             self.applyFolderScan(changes, confirmed: Set(result.newNameMap.keys))
             func mapped(_ url: URL) -> URL {
                 result.newNameMap[url].map { directory.appendingPathComponent($0) } ?? url
@@ -6800,8 +6751,8 @@ extension ViewerViewController {
         // Modes.
         var compareActive: Int { owner.compareActive }
         var rapidPaging: Bool { owner.rapidPaging }
-        var slideshowPaused: Bool { owner.slideshowPaused }
-        var slideshowTimerRunning: Bool { owner.slideshowTimer != nil }
+        var slideshowPaused: Bool { owner.slideshow.paused }
+        var slideshowTimerRunning: Bool { owner.slideshow.playing }
         var peekActive: Bool { owner.peekSaved != nil }
         var peekOpenedFromOpen: Bool { owner.peekFromOpen }
         var batchAlertWindow: NSWindow? { owner.shotBatchAlert?.window }

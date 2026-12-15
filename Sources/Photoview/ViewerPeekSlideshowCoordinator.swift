@@ -1,6 +1,36 @@
 import AppKit
 
-@MainActor enum ViewerPeekSlideshowCoordinator {
+@MainActor final class ViewerPeekSlideshowCoordinator {
+    private enum State { case stopped, playing, paused, trackingMenu }
+    private var state = State.stopped
+    private var timer: Timer?
+    var active: Bool { state != .stopped }
+    var playing: Bool { state == .playing }
+    var paused: Bool { state == .paused }
+    var heldByMenu: Bool { state == .trackingMenu }
+
+    private func suspend(_ next: State) {
+        timer?.invalidate()
+        timer = nil
+        state = next
+    }
+
+    func stop() { suspend(.stopped) }
+    func pause() { if active { suspend(.paused) } }
+    func holdForMenu() { if playing { suspend(.trackingMenu) } }
+
+    func play(interval: Int, advance: @escaping () -> Void) {
+        suspend(.playing)
+        let next = Timer(timeInterval: TimeInterval(interval), repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard self?.timer === timer else { timer.invalidate(); return }
+                advance()
+            }
+        }
+        timer = next
+        RunLoop.main.add(next, forMode: .common)
+    }
+
     static let intervals = [1, 2, 3, 5, 10]
     static let intervalKey = "slideshowInterval"
 

@@ -41,8 +41,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                        canRate: source.supportsNativeRatings && writableProperties(nil) != nil)
     }
     private var detailsPanel: InfoPanelView?
-    private var floatingDetailsConstraints: [NSLayoutConstraint] = []
-    private var dockedDetailsConstraints: [NSLayoutConstraint] = []
+    private let detailsLayout = ViewerInfoPanelCoordinator()
     private var dockedDetailsTop: NSLayoutConstraint?
     private var detailsAboveVideoBar: NSLayoutConstraint?
     /// Flipic-local picks, color labels and fallback ratings (issue #39); tests inject an isolated store.
@@ -3069,16 +3068,10 @@ extension SystemPhotoLibraryViewController {
     @objc private func updateDetailsLayout() {
         guard let panel = detailsPanel else { return }
         // The floating search row spans the window. Keep its noninteractive area above the canvas for gestures.
-        let docked = ViewerInfoPanelCoordinator.shouldDock(panel, width: view.bounds.width,
-                                                           obstructed: tools.corner.isFloatingSearchVisible)
-        if panel.docked != docked {
-            NSLayoutConstraint.deactivate(docked ? floatingDetailsConstraints : dockedDetailsConstraints)
-            NSLayoutConstraint.activate(docked ? dockedDetailsConstraints : floatingDetailsConstraints)
-            canvasTrailing.constant = docked ? -InfoPanelView.width : 0
-            panel.docked = docked
-        }
+        detailsLayout.update(panel, width: view.bounds.width, obstructed: tools.corner.isFloatingSearchVisible,
+                             trailing: canvasTrailing)
         dockedDetailsTop?.constant = searchIsMounted && !titleBar.isHidden ? Self.titleBarHeight + 8 : 0
-        let besidePanel = !panel.isHidden && !docked
+        let besidePanel = !panel.isHidden && !detailsLayout.isDocked
         if besidePanel && centeredNotice.isActive {
             centeredNotice.isActive = false
             NSLayoutConstraint.activate(noticeBesideDetails + feedbackBesideDetails)
@@ -3106,7 +3099,7 @@ extension SystemPhotoLibraryViewController {
         browser.addSubview(panel, positioned: .below, relativeTo: titleBar)
         detailsAboveBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
         detailsAboveVideoBar = panel.bottomAnchor.constraint(lessThanOrEqualTo: video.bar.topAnchor, constant: -8)
-        floatingDetailsConstraints = [
+        detailsLayout.floating = [
             panel.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: 8),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             panel.bottomAnchor.constraint(lessThanOrEqualTo: canvas.bottomAnchor, constant: -8),
@@ -3115,10 +3108,10 @@ extension SystemPhotoLibraryViewController {
         let dockedBottom = panel.bottomAnchor.constraint(equalTo: strip.topAnchor)
         dockedBottom.priority = .defaultHigh
         dockedDetailsTop = dockedTop
-        dockedDetailsConstraints = [dockedTop, dockedBottom,
+        detailsLayout.docked = [dockedTop, dockedBottom,
                                     panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                                     panel.bottomAnchor.constraint(lessThanOrEqualTo: strip.topAnchor)]
-        NSLayoutConstraint.activate(floatingDetailsConstraints)
+        NSLayoutConstraint.activate(detailsLayout.floating)
         let visibleCanvas = NSLayoutGuide()
         browser.addLayoutGuide(visibleCanvas)
         noticeBesideDetails = [notice.centerXAnchor.constraint(equalTo: visibleCanvas.centerXAnchor),
