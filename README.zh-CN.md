@@ -97,6 +97,6 @@ bash scripts/run_photos_regression.sh --fixtures /path/to/fixtures
 
 ## 项目来源与许可
 
-epicz 在 **[xmasdong](https://github.com/xmasdong)** 开源的 **[Flipic Lens](https://github.com/xmasdong/flipic)** 基础上独立开发和维护。感谢原作者提供的图像浏览器实现。为兼容已有选片记录，epicz 仍会识别名为 `Flipic` 的 Finder 标签。
+epicz 在 **[xmasdong](https://github.com/xmasdong)** 开源的 **[Flipic Lens](https://github.com/xmasdong/flipic)** 基础上独立开发和维护。感谢原作者提供的图像浏览器实现。
 
 原项目版权 © 2026 xmasdong。epicz 沿用 [MIT 许可证](LICENSE)，源码和应用包均保留原版权声明及许可全文。

@@ -97,6 +97,6 @@ To regenerate the app and documentation icons from the [1024 × 1024 Twilight Le
 
 ## Origins and license
 
-epicz is independently developed and maintained. It grew from **[Flipic Lens](https://github.com/xmasdong/flipic)**, an open-source photo viewer by **[xmasdong](https://github.com/xmasdong)**. We thank the original author for sharing that work. To keep earlier picks visible, epicz still recognizes the `Flipic` Finder tag.
+epicz is independently developed and maintained. It grew from **[Flipic Lens](https://github.com/xmasdong/flipic)**, an open-source photo viewer by **[xmasdong](https://github.com/xmasdong)**. We thank the original author for sharing that work.
 
 Original work © 2026 xmasdong. epicz continues under the [MIT License](LICENSE). The source distribution and app bundle include the original copyright notice and full license text.
