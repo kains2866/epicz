@@ -37,7 +37,7 @@ struct VisualRaster {
 
     // Select isolated corners using the weakest of four diameters. A straight
     // edge has at least one diameter with little contrast on both sides.
-    func points(limit: Int) -> [Point] {
+    func points(limit: Int, steps: [Int] = [4, 6]) -> [Point] {
         var peaks: [(score: Int, index: Int)] = []
         let directions = [3, 3*w, 2*w+2, 2*w-2]
         for y in 9..<max(9, h-9) {
@@ -59,7 +59,7 @@ struct VisualRaster {
             for row in -radius...radius {
                 for col in -radius...radius { blocked[i+row*w+col] = true }
             }
-            for step in [4, 6] {
+            for step in steps {
                 guard i%w >= step*4, i%w+step*4 < w, i/w >= step*4, i/w+step*4 < h else { continue }
                 var samples = [Int]()
                 for y in -4..<4 {

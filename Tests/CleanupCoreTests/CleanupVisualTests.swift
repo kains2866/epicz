@@ -98,3 +98,43 @@ extension CleanupVisualTests {
         XCTAssertTrue(hits.contains("photo-0"))
     }
 }
+
+extension CleanupVisualTests {
+    func testFullFrameEvidence() throws {
+        let image = scene(19)
+        for mirror in [false, true] {
+            for turns in 0...3 {
+                let sample = variant(image, turns: turns, mirror: mirror)
+                let match = try XCTUnwrap(CleanupVisualVerification.verify(image, sample))
+                XCTAssertEqual(match.transformed, turns != 0 || mirror)
+                XCTAssertNil(match.crop)
+                XCTAssertFalse(match.colorShift)
+                XCTAssertFalse(match.compressed)
+                _ = try JSONDecoder().decode(CleanupVisualEvidence.self, from: JSONEncoder().encode(match))
+            }
+        }
+        XCTAssertTrue(try XCTUnwrap(CleanupVisualVerification.verify(image, variant(image, tint: true))).colorShift)
+        XCTAssertTrue(try XCTUnwrap(CleanupVisualVerification.verify(image, jpeg(variant(image, scale: 0.47)))).compressed)
+        XCTAssertNil(CleanupVisualVerification.verify(image, scene(20)))
+        let flat = draw { _ in }
+        XCTAssertNil(CleanupVisualVerification.verify(flat, flat))
+    }
+
+    func testCropEvidence() throws {
+        for seed in 1...4 {
+            let image = scene(UInt64(seed))
+            for rect in crops {
+                let crop = image.cropping(to: rect)!
+                let sample = variant(crop, scale: 480 / Double(crop.width))
+                for reverse in [false, true] {
+                    let match = reverse ? CleanupVisualVerification.verify(sample, image) : CleanupVisualVerification.verify(image, sample)
+                    guard let box = match?.crop else { XCTFail("missing crop \(seed) \(rect) \(reverse)"); continue }
+                    XCTAssertEqual(box.minX, rect.minX/480, accuracy: 0.02)
+                    XCTAssertEqual(box.minY, rect.minY/360, accuracy: 0.02)
+                    XCTAssertEqual(box.width, rect.width/480, accuracy: 0.02)
+                    XCTAssertEqual(box.height, rect.height/360, accuracy: 0.02)
+                }
+            }
+        }
+    }
+}
