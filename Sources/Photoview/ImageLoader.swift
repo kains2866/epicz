@@ -25,7 +25,7 @@ final class ImageLoader {
     private func publish(_ box: CGBox, for url: URL, to cache: KeyedCache, generation: Int) {
         publicationLock.withLock {
             guard generation == invalidation else { return }
-            cache.set(box, for: url, cost: pixelBytes(box.image))
+            cache.set(box, for: url, cost: pixelBytes(box.image), preferLarger: cache === thumbCache)
             if cache === previewCache { draftCache.remove(url) }
         }
     }
@@ -590,8 +590,8 @@ final class ImageLoader {
 
     /// 文件夹传入枚举时的版本，不在主线程探测磁盘；迟到的旧解码不能冒充新版本缓存。
     /// 格子调大后旧的小图也不算命中（Retina 两倍像素）。
-    func cachedThumb(for url: URL, stamp: FolderWatcher.Stamp? = nil) -> CGImage? {
-        guard let hit = thumbCache.object(url, stamp: stamp), hit.px >= FilmstripView.thumbPixel else { return nil }
+    func cachedThumb(for url: URL, stamp: FolderWatcher.Stamp? = nil, minimum: CGFloat = FilmstripView.thumbPixel) -> CGImage? {
+        guard let hit = thumbCache.object(url, stamp: stamp), hit.px >= minimum else { return nil }
         return hit.image
     }
 
@@ -813,9 +813,11 @@ final class KeyedCache {
         return hit
     }
 
-    func set(_ box: CGBox, for url: URL, cost: Int) {
+    func set(_ box: CGBox, for url: URL, cost: Int, preferLarger: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
+        if preferLarger, let hit = cache.object(forKey: url as NSURL), hit.thumbnailStamp == box.thumbnailStamp,
+           max(hit.image.width, hit.image.height) > max(box.image.width, box.image.height) { return }
         // 缓存淘汰后旧解码也可能完成，不能让它挤掉已经写入的较新版本。
         if let existing = cache.object(forKey: url as NSURL)?.thumbnailStamp,
            existing != box.thumbnailStamp,

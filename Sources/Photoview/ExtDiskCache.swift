@@ -94,7 +94,7 @@ final class ExtDiskCache {
     /// 目录枚举阶段已拿到的 (size, mtime)，避免查缓存键时再去外接盘 stat()
     private var stamps: [URL: (volumeKey: String, stamp: FolderWatcher.Stamp)] = [:]
     /// 正在后台写盘的键（去重 & 限制积压）
-    private var pendingWrites = Set<String>()
+    private var pendingWrites = [String: Int]()
     /// 上次 touch mtime 的时间（同一键 1 小时内不重复 touch，减少 SSD 写放大）
     private var touchedAt: [String: TimeInterval] = [:]
     private var bytesWrittenSinceTrim: Int64 = 0
@@ -226,24 +226,32 @@ final class ExtDiskCache {
               !ImageLoader.isHDR(image), version.stillMatchesFile else { return }
         let key = version.key(for: kind)
 
+        let edge = max(image.width, image.height)
         lock.lock()
-        // 已经排着写、或者队列积压太多（连翻几十张）时跳过，等用户停下来自然会写入正在看的图
-        if pendingWrites.contains(key) || pendingWrites.count >= 24 {
+        if let pending = pendingWrites[key] {
+            guard kind == .thumb, edge > pending else { lock.unlock(); return }
+        } else if pendingWrites.count >= 24 {
             lock.unlock()
             return
         }
-        pendingWrites.insert(key)
+        pendingWrites[key] = edge
         lock.unlock()
 
         let quality: Double = kind == .preview ? 0.86 : 0.80
-        // 缩略图上限放宽到 640 px（覆盖工作台最大格子 320pt @2x），否则工作台 384px 格子写盘被截到 240px、下次重开直接 miss
-        let capEdge: CGFloat = kind == .preview ? Self.maxPreviewEdge : max(FilmstripView.thumbPixel, 640)
+        let capEdge = Self.maxPreviewEdge
         writeQueue.async { [weak self] in
             guard let self else { return }
             defer {
                 self.lock.lock()
-                self.pendingWrites.remove(key)
+                if self.pendingWrites[key] == edge { self.pendingWrites.removeValue(forKey: key) }
                 self.lock.unlock()
+            }
+            let dst = self.directory.appendingPathComponent("\(key).fpc")
+            guard self.lock.withLock({ self.pendingWrites[key] == edge }) else { return }
+            if kind == .thumb, let file = try? FileHandle(forReadingFrom: dst) {
+                defer { try? file.close() }
+                if let data = try? file.read(upToCount: Self.headerBytes),
+                   let header = self.parseHeader(data), header.encodedLongEdge >= edge { return }
             }
             let targetImg = Self.downscaleIfNeeded(image, maxEdge: capEdge)
             let encodedLong = max(targetImg.width, targetImg.height)
@@ -264,7 +272,7 @@ final class ExtDiskCache {
 
             let fm = FileManager.default
             try? fm.createDirectory(at: self.directory, withIntermediateDirectories: true)
-            let dst = self.directory.appendingPathComponent("\(key).fpc")
+            guard version.stillMatchesFile else { return }
             let tmp = self.directory.appendingPathComponent(".\(key)-\(UUID().uuidString).tmp")
             do {
                 try payload.write(to: tmp)
