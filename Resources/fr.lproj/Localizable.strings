@@ -1755,3 +1755,5 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.library" = "Photothèque système";
 "guide.folderStart" = "Déposez un dossier et parcourez les photos avec les flèches. Cliquez sur les vignettes en maintenant ⌘ pour sélectionner plusieurs photos.";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";
+"cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";
+"cleanup.scope" = "Toutes les catégories sont incluses. Les photos présentes dans plusieurs catégories ne comptent qu’une fois dans le total.";

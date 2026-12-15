@@ -1755,3 +1755,5 @@ Arraste uma pasta ou imagem para abrir";
 "guide.library" = "Fototeca do Sistema";
 "guide.folderStart" = "Arraste uma pasta e navegue com as setas. Mantenha ⌘ pressionada e clique nas miniaturas para selecionar várias fotos.";
 "guide.libraryStart" = "Permita o acesso ao Fotos, abra um álbum e selecione uma foto.";
+"cleanup.confirmAll" = "Mover %d fotos selecionadas para o Lixo?";
+"cleanup.scope" = "Todas as categorias estão incluídas. Fotos em várias categorias contam apenas uma vez no total.";

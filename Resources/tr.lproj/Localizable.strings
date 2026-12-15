@@ -1755,3 +1755,5 @@ Açmak için klasör veya resim sürükleyin";
 "guide.library" = "Sistem Fotoğraf Arşivi";
 "guide.folderStart" = "Bir klasörü pencereye sürükleyin ve ok tuşlarıyla gezinin. Birden fazla fotoğraf seçmek için ⌘ tuşunu basılı tutarak küçük resimlere tıklayın.";
 "guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";
+"cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";
+"cleanup.scope" = "Tüm kategoriler dahildir. Birden fazla kategoride bulunan fotoğraflar toplamda yalnızca bir kez sayılır.";
