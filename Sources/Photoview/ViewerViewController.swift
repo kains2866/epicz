@@ -2847,6 +2847,7 @@ final class ViewerViewController: NSViewController {
 
     @objc func undo(_ sender: Any?) {
         if let w = view.window, w.firstResponder is NSText { w.undoManager?.undo(); return }
+        if let cleanup { cleanup.undo(); return }
         guard !isProcessing else { return }
         let groups = Self.lastBatchRename
         if let source = groups.first?.first?.destination {
@@ -6583,8 +6584,8 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.title = L10n.t("photoSearch.field", "搜索照片")
             return canMountPhotoSearch
         }
-        if cleanup != nil {
-            // 清理模式里只留退出清理和打开别的文件夹，其余看图操作都停用
+        if let cleanup {
+            if menuItem.action == #selector(undo(_:)) { return cleanup.canUndo }
             return menuItem.action == #selector(toggleCleanup(_:)) || menuItem.action == #selector(showSettings(_:))
                 || menuItem.action == #selector(closePhotosOrWindow(_:))
                 || menuItem.action == #selector(showAbout(_:)) || menuItem.action == #selector(showShortcuts(_:))
