@@ -57,6 +57,7 @@ extension CleanupWindowController {
             default:
                 guard let row else { return }
                 let ids = row.ids.filter { selected.contains($0) }
+                if key == "both" && row.ids.count > 2 && ids.count != 2 { notice.stringValue = cleanupText("selectPair"); return }
                 let members = (ids.count >= 2 && key != "complete" ? ids : row.ids).compactMap { run.photos[$0]?.key }
                 if key == "ignore" && members.count != 2 { notice.stringValue = cleanupText("selectPair"); return }
                 let choice: CleanupPairDecision = key == "ignore" ? .notSimilar : key == "later" ? .later : key == "both" ? .keepBoth : .completed

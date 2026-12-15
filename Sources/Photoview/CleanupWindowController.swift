@@ -22,6 +22,7 @@ private final class CleanupPanel: NSWindow {
     private var onClose: ((Bool) -> Void)?
     private var loader: SystemLibraryProviding?
     private var generation = UUID()
+    private var refreshQueued = false
     private let scope = NSPopUpButton()
     private let sectionButton = NSPopUpButton()
     private let sidebar = NSStackView()
@@ -256,8 +257,9 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc private func decisionsChanged(_ notification: Notification) {
-        guard notification.object as? CleanupDecisions === decisions else { return }
-        DispatchQueue.main.async { [weak self] in self?.refresh() }
+        guard notification.object as? CleanupDecisions === decisions, !refreshQueued else { return }
+        refreshQueued = true
+        DispatchQueue.main.async { [weak self] in self?.refreshQueued = false; self?.refresh() }
     }
 
     @objc private func togglePause() {
@@ -328,6 +330,10 @@ private final class CleanupPanel: NSWindow {
         for case let button as NSButton in sidebar.arrangedSubviews {
             button.state = button.tag == sectionButton.indexOfSelectedItem ? .on : .off
             button.isEnabled = !checking && !mutation.isBusy
+            if CleanupSection.allCases[button.tag] == .pending, let decisions, let run {
+                let count = decisions.staged.lazy.filter { run.photos[$0.id]?.key == $0 }.count
+                button.title = count > 0 ? L10n.f("cleanup.ui.pendingCount", "%d 张待删除", count) : cleanupText("pending")
+            }
         }
         let inGroup = focused != nil
         gallery.isHidden = inGroup

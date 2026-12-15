@@ -94,6 +94,12 @@ public struct CleanupVisualSignature: Codable, Sendable {
     let global: [Global]
     let local: [UInt64]
 
+    /// A coarse preview key only narrows the original-resource reads. It cannot
+    /// establish identity, even when both component hashes are identical.
+    public var previewKey: String? {
+        global.first.map { String($0.perceptual >> 48, radix: 16) + "-" + String($0.difference >> 48, radix: 16) }
+    }
+
     private static let basis = (0..<8).map { frequency in
         (0..<16).map { cos(.pi * (Double($0)+0.5) * Double(frequency) / 16) }
     }

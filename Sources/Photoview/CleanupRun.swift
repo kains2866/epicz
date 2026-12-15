@@ -137,7 +137,11 @@ import PhotoKitProtocolCore
         photos[id] = photo
         order.append(id)
         if candidate == nil && !full { missing.insert(id) }
-        for target in session.append(id: id, candidate: candidate) {
+        var bucket = candidate
+        if photo.asset != nil, let candidate, let preview = features?.signature?.previewKey {
+            bucket = candidate + "|" + preview
+        }
+        for target in session.append(id: id, candidate: bucket) {
             guard await ready(), let prior = photos[target] else { return }
             let digest: String?
             let hashID = "sha256:" + target
