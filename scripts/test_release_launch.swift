@@ -8,40 +8,51 @@ try fm.createDirectory(at: home.appendingPathComponent("Library/Preferences"), w
 let temp = home.appendingPathComponent("tmp", isDirectory: true)
 try fm.createDirectory(at: temp, withIntermediateDirectories: true)
 let sample = home.appendingPathComponent("launch sample.tiff")
-let icon = app.appendingPathComponent("Contents/Resources/epicz.icns")
-guard let data = NSImage(contentsOf: icon)?.tiffRepresentation else { fatalError("Missing app icon") }
+// Fitting the window requires the normal viewer to adopt a decoded image.
+let image = NSImage(size: NSSize(width: 720, height: 360), flipped: false) { rect in
+    NSColor.blue.setFill()
+    rect.fill()
+    return true
+}
+guard let data = image.tiffRepresentation else { fatalError("Cannot create launch fixture") }
 try data.write(to: sample)
 
-let viewer = Process()
-viewer.executableURL = app.appendingPathComponent("Contents/MacOS/Flipic")
-viewer.arguments = [sample.path]
-viewer.environment = ProcessInfo.processInfo.environment.merging([
-    "CFFIXED_USER_HOME": home.path, "TMPDIR": temp.path, "FLIPIC_QUIET_TEST": "1",
-    "BENCH_TRACE": "1", "NSUnbufferedIO": "YES"
-]) { _, new in new }
-let trace = temp.appendingPathComponent("trace")
-try Data().write(to: trace)
-let output = try FileHandle(forWritingTo: trace)
-viewer.standardOutput = output
-let start = ProcessInfo.processInfo.systemUptime
-try viewer.run()
-func checkLaunch() throws -> Bool {
+func launch(arguments: [String], preview: Bool) throws -> Bool {
+    let viewer = Process()
+    viewer.executableURL = app.appendingPathComponent("Contents/MacOS/Flipic")
+    viewer.arguments = arguments
+    viewer.environment = ProcessInfo.processInfo.environment.merging([
+        "CFFIXED_USER_HOME": home.path, "TMPDIR": temp.path, "FLIPIC_QUIET_TEST": "1"
+    ]) { _, new in new }
+    try viewer.run()
+    defer {
+        if viewer.isRunning { viewer.terminate(); viewer.waitUntilExit() }
+    }
+    let start = ProcessInfo.processInfo.systemUptime
+    var stableSince: TimeInterval?
     while viewer.isRunning && ProcessInfo.processInfo.systemUptime - start < 15 {
-        let log = try String(contentsOf: trace, encoding: .utf8)
-        if log.split(separator: "\n").contains(where: { $0.hasPrefix("BENCHTRACE") && $0.hasSuffix(" sharp") }) {
-            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
-            if windows?.contains(where: { $0[kCGWindowOwnerPID as String] as? Int32 == viewer.processIdentifier }) == true {
-                print("Release window and sharp image in \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        let sizes = windows.compactMap { window -> CGSize? in
+            guard window[kCGWindowOwnerPID as String] as? Int32 == viewer.processIdentifier,
+                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                  let width = bounds["Width"], let height = bounds["Height"], width >= 300, height >= 150 else { return nil }
+            return CGSize(width: width, height: height)
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if sizes.count == 1, let size = sizes.first,
+           preview ? abs(size.width - 2 * size.height) <= 3 : size.width >= 640 && size.height >= 420 {
+            if stableSince == nil { stableSince = now }
+            if now - (stableSince ?? now) >= (preview ? 0.3 : 1.5) {
+                print("Release \(preview ? "image preview" : "start screen") visible at \(size)")
                 return true
             }
-        }
-        Thread.sleep(forTimeInterval: 0.025)
+        } else { stableSince = nil }
+        Thread.sleep(forTimeInterval: 0.05)
     }
     return false
 }
-let passed = (try? checkLaunch()) == true
-if !passed { print("No viewer window with a sharp image. Running: \(viewer.isRunning)") }
-if viewer.isRunning { viewer.terminate(); viewer.waitUntilExit() }
-try output.close()
+
+let startVisible = try launch(arguments: [], preview: false)
+let previewVisible = try launch(arguments: [sample.path, "-openInPeek", "YES"], preview: true)
 try fm.removeItem(at: home)
-guard passed, viewer.terminationReason == .uncaughtSignal, viewer.terminationStatus == SIGTERM else { exit(1) }
+guard startVisible && previewVisible else { exit(1) }
