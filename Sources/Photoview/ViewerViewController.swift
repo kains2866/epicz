@@ -5360,7 +5360,20 @@ final class ViewerViewController: NSViewController {
             w.performClose(nil)
             return
         }
-        showStartPage()
+        if !holdForWindowExit({ [weak self] in self?.showStartPage() }) { showStartPage() }
+    }
+
+    static let rotationWrites = DispatchGroup()
+
+    var protectsEditDraft: Bool {
+        savingURL != nil || isStraightening || rotationPromptOpen ||
+            (imageView.hasPendingRotation && rotationJustSaved != folder.current?.url)
+    }
+
+    func holdForWindowExit(_ proceed: @escaping () -> Void) -> Bool {
+        guard protectsEditDraft else { return false }
+        guard !rotationPromptOpen, view.window?.attachedSheet == nil else { return true }
+        return holdForUnsavedRotation(proceed)
     }
 
     func showStartPage() {
@@ -5944,8 +5957,8 @@ final class ViewerViewController: NSViewController {
         a.messageText = L10n.t("rot.unsaved.title", "这张照片的修改还没保存")
         a.informativeText = L10n.t("rot.unsaved.info", "不保存的话，离开后就恢复原样。")
         a.addButton(withTitle: L10n.t("rot.save", "保存…"))
-        a.addButton(withTitle: L10n.t("rot.discard", "不保存"))
-        a.addButton(withTitle: L10n.t("rot.bar.cancel", "取消"))
+        a.addButton(withTitle: L10n.t("rot.discard", "不保存")).hasDestructiveAction = true
+        a.addButton(withTitle: L10n.t("rot.bar.cancel", "取消")).keyEquivalent = "\u{1b}"
         a.showsSuppressionButton = true
         a.suppressionButton?.title = L10n.t("rot.unsaved.dontAsk", "以后不再提醒")
         a.beginSheetModal(for: window) { [weak self, weak window] r in
@@ -6062,11 +6075,13 @@ final class ViewerViewController: NSViewController {
         let partners = (source == nil && overwrite && degrees == 0 && crop == nil)
             ? Straighten.pairedPartners(of: url, among: folder.allItems.map(\.url))
             : []
+        Self.rotationWrites.enter()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             Straighten.profile?("at.2bgStart", 0)
             let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: maxLongEdge, pairedPartners: partners, source: source)
             Straighten.profile?("file.done", 0)
             DispatchQueue.main.async {
+                defer { ViewerViewController.rotationWrites.leave() }
                 guard let self else { return }
                 Straighten.profile?("at.3mainCb", 0)
                 defer { Straighten.profile?("at.4mainDone", 0) }

@@ -1745,28 +1745,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.post(name: Recents.didChange, object: nil)
     }
 
-    @MainActor private func canQuitLibraryEditors(_ app: NSApplication) -> Bool {
-        let draftWindow = app.windows.first {
-            ($0.contentViewController as? SystemPhotoLibraryViewController)?.protectsEditDraft == true
+    @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
+        for window in app.windows {
+            let retry = { DispatchQueue.main.async { app.terminate(nil) } }
+            if let library = window.contentViewController as? SystemPhotoLibraryViewController,
+               library.protectsEditDraft {
+                window.makeKeyAndOrderFront(nil)
+                DispatchQueue.main.async { [weak self, weak library] in
+                    guard self != nil else { return }
+                    library?.requestQuit(retry)
+                }
+                return false
+            }
+            if let folder = window.contentViewController as? ViewerViewController, folder.protectsEditDraft {
+                window.makeKeyAndOrderFront(nil)
+                if folder.holdForWindowExit(retry) { return false }
+            }
         }
-        draftWindow?.makeKeyAndOrderFront(nil)
-        return draftWindow == nil && !SystemPhotoLibraryEditing.hasActiveSave
+        return true
     }
 
-    /// 裁剪、拉直的保存正在写盘时，等写完再退出（写的是临时文件，原图不会写一半，但临时文件会留在文件夹里）
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard canQuitLibraryEditors(sender) else { return .terminateCancel }
-        let testing = CommandLine.arguments.contains("--cropquittest")
-        guard Trash.busy || Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }
-        if testing { NSLog("QUITTEST applicationShouldTerminate: save running, terminate later") }
-        // 回复放到下一轮主队列：保存刚好这时写完的话，回复不能赶在「稍后退出」之前发出去
-        Straighten.whenSavesDone {
-            LibraryFilePromise.writes.notify(queue: .main) {
-                Trash.writes.notify(queue: .main) {
-                    if testing { NSLog("QUITTEST replying to terminate") }
-                    sender.reply(toApplicationShouldTerminate: self.canQuitLibraryEditors(sender))
-                }
-            }
+        // Include time spent queued before rendering and delivering results to the UI.
+        let writes = [ViewerViewController.rotationWrites, SystemPhotoLibraryEditing.writes,
+                      LibraryFilePromise.writes, Trash.writes]
+        guard Straighten.hasActiveSave || writes.contains(where: { $0.wait(timeout: .now()) == .timedOut }) else {
+            return resolveDraftBeforeQuit(sender) ? .terminateNow : .terminateCancel
+        }
+        let pending = DispatchGroup()
+        for group in writes {
+            pending.enter()
+            group.notify(queue: .main) { pending.leave() }
+        }
+        pending.enter()
+        Straighten.whenSavesDone { pending.leave() }
+        pending.notify(queue: .main) {
+            let idle = !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
+            sender.reply(toApplicationShouldTerminate: idle && self.resolveDraftBeforeQuit(sender))
         }
         return .terminateLater
     }
