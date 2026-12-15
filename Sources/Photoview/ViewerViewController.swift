@@ -214,18 +214,29 @@ final class ViewerViewController: NSViewController {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
-    private(set) var folderGeneration = 0
+    private(set) var folderGeneration = 0 {
+        didSet {
+            pendingRemovalCheck?.cancel()
+            pendingScanRetry?.cancel()
+            removalCandidates.removeAll()
+            scanningFolder = false
+            needsFolderScan = false
+        }
+    }
     private var photoSearchController: EpiczPhotoSearchController?
     private var photoSearchGeneration = 0
     private var photoSearchSelection: (current: URL?, picked: [URL], count: Int)?
     private var deferredPhotoSearchResults: [URL]?
     private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
     /// 别的软件（Photoshop 等）存了文件夹里的照片，自动换成新的
-    private lazy var folderWatcher: FolderWatcher = {
-        let w = FolderWatcher { [weak self] in self?.folderDidChange() }
-        w.onOwnWrites = { [weak self] urls in self?.folder.noteOwnWrites(urls) }
-        return w
-    }()
+    private lazy var folderWatcher = FolderWatcher { [weak self] paths in
+        self?.requestFolderScan(eventPaths: paths)
+    }
+    private var scanNumber = 0
+    private var scanningFolder = false
+    private var needsFolderScan = false
+    private var removalCandidates = Set<URL>()
+    private var pendingScanRetry: DispatchWorkItem?
     /// 翻到视频时的播放器和底部控制条
     private(set) lazy var video = VideoPlayback(imageView: imageView)
     var currentIsVideo: Bool { folder.current.map { Video.isVideo($0.url) } ?? false }
@@ -1702,7 +1713,7 @@ final class ViewerViewController: NSViewController {
         timer.resume()
     }
 
-    @objc private func appDidBecomeActive(_ note: Notification) { folderDidChange() }
+    @objc private func appDidBecomeActive(_ note: Notification) { requestFolderScan() }
 
     /// 翻到视频或离开视频：照片工具栏和视频控制条换位置，可见状态跟着当前的控件显隐走
     private func videoActiveChanged() {
@@ -1735,22 +1746,141 @@ final class ViewerViewController: NSViewController {
         }
     }
 
-    /// 文件夹有变化：先换掉被改过的照片，再对一遍新增和不见了的
+    #if DEBUG
+    var debugBeforeFolderScan: (() -> Void)?
+    var debugAfterFolderScan: (() -> Void)?
+    private var debugWorkers = 0
+    var debugScanningFolder: Bool { debugWorkers > 0 }
+    private(set) var debugScanApplyMS = 0.0
+    func debugStopFolderWatcher() { folderWatcher.stop() }
+    #endif
+
+    // Explicit file operations may need the updated list before returning. Invalidate an older worker.
     func folderDidChange(removing: Bool = false) {
-        guard folder.folderURL != nil else { return }
-        let changes = folder.takeModifiedOutside()
-        syncFolderWithDisk(removing: removing, replaced: changes.replaced)
+        guard let url = folder.folderURL else { return }
+        scanNumber &+= 1
+        removalCandidates.removeAll()
+        let changes = FolderModel.scan(folderURL: url, knownItems: folder.allItems)
+        needsFolderScan = scanningFolder && changes.listingFailed
+        applyFolderScan(changes, confirmed: removing ? changes.missing : [])
+    }
+
+    // A burst during a scan requires just one more full enumeration, even if paths were dropped.
+    func requestFolderScan(eventPaths: [String]? = nil, retry: Bool = true) {
+        guard let url = folder.folderURL else { return }
+        guard !scanningFolder else { needsFolderScan = true; return }
+        scanningFolder = true
+        scanNumber &+= 1
+        let number = scanNumber, generation = folderGeneration, revision = folder.membershipRevision
+        let items = folder.allItems, confirmed = removalCandidates
+        let writes = FolderWatcher.ownWriteRevision(in: url)
+        removalCandidates.removeAll()
+        #if DEBUG
+        debugWorkers += 1
+        let before = debugBeforeFolderScan, after = debugAfterFolderScan
+        #endif
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            #if DEBUG
+            before?()
+            #endif
+            let changes = FolderModel.scan(folderURL: url, knownItems: items, eventPaths: eventPaths)
+            #if DEBUG
+            after?()
+            #endif
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                #if DEBUG
+                self.debugWorkers -= 1
+                #endif
+                guard self.folderGeneration == generation else { return }
+                self.scanningFolder = false
+                defer {
+                    if self.needsFolderScan {
+                        self.needsFolderScan = false
+                        self.requestFolderScan()
+                    }
+                }
+                guard self.folder.folderURL == url, self.scanNumber == number else { return }
+                // Applying an obsolete replacement even briefly can permanently shrink a selection.
+                guard !self.needsFolderScan, self.folder.membershipRevision == revision,
+                      FolderWatcher.ownWriteRevision(in: url) == writes else {
+                    self.removalCandidates.formUnion(confirmed)
+                    self.needsFolderScan = true
+                    return
+                }
+                #if DEBUG
+                let start = ProcessInfo.processInfo.systemUptime
+                #endif
+                self.applyFolderScan(changes, confirmed: confirmed)
+                if changes.listingFailed && retry && !self.needsFolderScan {
+                    self.pendingScanRetry?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self, self.folderGeneration == generation, self.folder.folderURL == url else { return }
+                        self.requestFolderScan(retry: false)
+                    }
+                    self.pendingScanRetry = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+                }
+                #if DEBUG
+                self.debugScanApplyMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                #endif
+            }
+        }
+    }
+
+    private func evictScannedFile(_ url: URL, volume: VolumeInfo?) {
+        loader.evictFromMemory(url: url)
+        if currentFolderSlow { ExtDiskCache.shared.invalidateRegistration(for: url, volume: volume) }
+        else { ExtDiskCache.shared.forgetRegistration(for: url) }
+        prefetchedURLs.remove(url)
+    }
+
+    private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        // Evict using the previous registration, then publish the new version before any UI reload.
+        for url in changes.changed { evictScannedFile(url, volume: changes.volume) }
+        if !changes.replacements.isEmpty {
+            ratingRevision &+= 1
+            for url in changes.replacements.keys { ratingCache[url] = nil }
+        }
+        folder.applyStamps(changes.stamps, replacements: changes.replacements)
+        if !changes.stamps.isEmpty {
+            ExtDiskCache.shared.register(stamps: changes.stamps.map { ($0.key, $0.value) }, volumeKey: changes.volume?.previewCacheKey)
+        }
+        syncFolderWithDisk(changes, confirmed: confirmed)
         reloadChangedFiles(changes.changed)
     }
 
     /// 别处新放进来的照片加进列表和缩略图栏，删掉、改名走的拿掉；当前这张还在就停在它上面。
     /// 并排对比、清理模式里先不动，回到看图时（切回来、下次有变化）再对
-    private func syncFolderWithDisk(removing: Bool, replaced: Set<URL>) {
+    private func syncFolderWithDisk(_ r: FolderModel.DiskChanges, confirmed: Set<URL>) {
         #if FLIPIC_PRO
         guard mainViewerActive, cleanup == nil else { return }
         #else
         guard compareView == nil, cleanup == nil else { return }
         #endif
+        guard r.sidecars != nil || !r.changed.isEmpty else { return }
+        if r.sidecars != nil {
+            pendingScanRetry?.cancel()
+            pendingRemovalCheck?.cancel()
+            // Confirm only the files that were already missing when the delay started.
+            let missing = r.missing.subtracting(confirmed)
+            if !missing.isEmpty {
+                let generation = folderGeneration
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.folderGeneration == generation else { return }
+                    self.removalCandidates = missing
+                    self.requestFolderScan()
+                }
+                pendingRemovalCheck = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+            }
+        }
+        let removed = r.folded.union(r.missing.intersection(confirmed))
+        let replaced = r.replaced
+        guard !r.added.isEmpty || !removed.isEmpty || !replaced.isEmpty else {
+            folder.applyMembership(r, removing: [])
+            return
+        }
         let before = folder.current?.url
         let wasEmpty = folder.count == 0
         let picked = Set(stripPicked).subtracting(replaced)
@@ -1759,15 +1889,8 @@ final class ViewerViewController: NSViewController {
             guard folder.items.indices.contains(position.index) else { return nil }
             return (folder.items[position.index].url, position.offset)
         }
-        let r = folder.syncWithDisk(removing: removing)
-        if !removing, !r.missing.isEmpty {
-            pendingRemovalCheck?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.folderDidChange(removing: true) }
-            pendingRemovalCheck = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
-        }
-        let removed = removing ? r.missing.union(r.folded) : r.folded
-        guard !r.added.isEmpty || !removed.isEmpty || !replaced.isEmpty else { return }
+        if !r.added.isEmpty { ExtDiskCache.shared.register(items: r.added, volumeKey: r.volume?.previewCacheKey) }
+        folder.applyMembership(r, removing: removed)
         let invalid = removed.union(replaced)
         if var saved = photoSearchSelection {
             saved.picked.removeAll(where: invalid.contains)
@@ -1779,8 +1902,7 @@ final class ViewerViewController: NSViewController {
         if let first = selection.min(), !selection.contains(IndexPath(item: folder.index, section: 0)) {
             folder.jump(to: first.item)
         }
-        if !r.added.isEmpty { ExtDiskCache.shared.register(items: folder.allItems) }
-        for u in removed { loader.evict(url: u); prefetchedURLs.remove(u) }
+        for u in removed { evictScannedFile(u, volume: r.volume) }
         filmstrip.collectionView.reloadData()
         if folder.count == 0 {
             #if !FLIPIC_PRO
@@ -1826,14 +1948,15 @@ final class ViewerViewController: NSViewController {
     private func reloadChangedFiles(_ changed: [URL]) {
         guard !changed.isEmpty else { return }
         refreshPhotoSearchScope(invalidate: true)
-        for u in changed { loader.evict(url: u) }
         #if FLIPIC_PRO
         for u in changed { FilmCache.shared.invalidate(path: u.standardizedFileURL.path) }
         #endif
-        prefetchedURLs.subtract(changed)
-        let rows = changed.compactMap { u in folder.items.firstIndex { $0.url == u } }
-        filmstrip.collectionView.reloadItems(at: Set(rows.map { IndexPath(item: $0, section: 0) }))
-        guard let url = folder.current?.url, changed.contains(url) else { return }
+        let changedURLs = Set(changed)
+        let rows = folder.items.enumerated().compactMap { index, item in
+            changedURLs.contains(item.url) ? IndexPath(item: index, section: 0) : nil
+        }
+        filmstrip.collectionView.reloadItems(at: Set(rows))
+        guard let url = folder.current?.url, changedURLs.contains(url) else { return }
         guard mainViewerActive else { showImage(resetToFit: false); return }
         invalidateLUTSource()
         // 直接解全分辨率：放大着看的时候不用再等一轮
@@ -3464,6 +3587,8 @@ final class ViewerViewController: NSViewController {
         #if !FLIPIC_PRO
         eyeZoom.reset()
         #endif
+        folderWatcher.stop()
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         folderGeneration += 1
         generation += 1
         endRapidPaging()
@@ -3751,6 +3876,7 @@ final class ViewerViewController: NSViewController {
     // MARK: - 评分
 
     /// 读过的评分；写入后同步更新，避免每次翻页都去读文件
+    private var ratingRevision = 0
     var ratingCache: [URL: Int] = [:]
     let ratingQueue = DispatchQueue(label: "flipic.rating", qos: .userInitiated)
     private var pendingRatingRequests: [URL: UUID] = [:]
@@ -3762,6 +3888,7 @@ final class ViewerViewController: NSViewController {
         updateRatingLabel()
         let hasSide = folder.allowsSidecar(for: url) && folder.hasSidecar(for: url)
         let side = folder.xmpFiles[Rating.sidecarStem(for: url)]
+        let revision = ratingRevision
         let gen = folderGeneration
         ratingQueue.async { [weak self] in
             guard let res = DiskIO.run(for: url, priority: .background,
@@ -3771,6 +3898,10 @@ final class ViewerViewController: NSViewController {
             let (r, label) = res
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == gen, self.ratingCache[url] == nil else { return }
+                guard self.ratingRevision == revision else {
+                    if self.folder.current?.url == url { self.loadRating(for: url) }
+                    return
+                }
                 self.ratingCache[url] = r
                 self.folder.setRating(r, url: url)
                 if let label {
@@ -4171,6 +4302,7 @@ final class ViewerViewController: NSViewController {
         if missing.count > 40 { flash(L10n.t("msg.readingRatings", "正在读取评分…"), seconds: 5) }
         let gen = folderGeneration
         let sidecars = folder.xmpStems
+        let revision = ratingRevision
         let sidecarFiles = folder.xmpFiles
         let blockedSidecars = Set(missing.filter { !folder.allowsSidecar(for: $0) })
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -4188,6 +4320,7 @@ final class ViewerViewController: NSViewController {
             }
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == gen else { return }
+                guard self.ratingRevision == revision else { self.loadMissingRatings(then); return }
                 var tagChanged = false
                 for (u, (r, label)) in zip(missing, values) {
                     let rating = self.ratingCache[u] ?? r
@@ -5004,12 +5137,15 @@ final class ViewerViewController: NSViewController {
             let url = item.url
             if ratingCache[url] == nil, !compareRatingPending.contains(url) {
                 compareRatingPending.insert(url)
+                let generation = folderGeneration, revision = ratingRevision
                 ratingQueue.async { [weak self] in
                     let r = Rating.read(url)
                     DispatchQueue.main.async {
-                        self?.ratingCache[url] = r
-                        self?.compareRatingPending.remove(url)
-                        self?.refreshCompareInfo()
+                        guard let self else { return }
+                        self.compareRatingPending.remove(url)
+                        if self.folderGeneration == generation, self.ratingRevision == revision,
+                           self.ratingCache[url] == nil { self.ratingCache[url] = r }
+                        self.refreshCompareInfo()
                     }
                 }
             }

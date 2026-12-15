@@ -95,6 +95,7 @@ final class FolderModel {
     private var rawCounts: [String: Int] = [:]
     /// 打开的文件夹；照片全被删光了也还记着，别处再放进来能接着显示
     private(set) var folderURL: URL?
+    private(set) var membershipRevision = 0
     private let photoSearchIndex: PhotoSearchIndex?
     private(set) var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
     /// 当前目录里已存在的 .xmp 旁车文件无扩展名小写集合（列目录时顺带收集，0 额外磁盘探测）
@@ -192,35 +193,6 @@ final class FolderModel {
         }
     }
 
-    /// 自己写了这些文件（保存裁剪、写星级）：只把它们记的修改时间和大小更新到磁盘上现在的，不扫整个文件夹
-    func noteOwnWrites(_ urls: [URL]) {
-        for u in urls {
-            guard let s = FolderWatcher.stamp(of: u) else { continue }
-            let name = u.lastPathComponent, target = u.standardizedFileURL.path
-            updateItems(where: { $0.url.lastPathComponent == name && $0.url.standardizedFileURL.path == target }) {
-                $0.modified = s.modified
-                $0.fileSize = s.size
-                $0.fileID = s.fileID
-            }
-        }
-    }
-
-    /// 被别的软件改过的照片（修改时间或大小和记下的不一样）：更新记录，返回这些文件。
-    /// Flipic 自己写星级、旋转造成的变化只更新记录，不算在内
-    func takeModifiedOutside() -> (changed: [URL], replaced: Set<URL>) {
-        var changed: [URL] = [], replaced = Set<URL>()
-        for item in allItems {
-            guard let s = FolderWatcher.stamp(of: item.url),
-                  s.fileID != item.fileID || s.modified != item.modified || s.size != item.fileSize else { continue }
-            update(item.url) { $0.modified = s.modified; $0.fileSize = s.size; $0.fileID = s.fileID }
-            if !FolderWatcher.isOwnWrite(item.url, s) {
-                changed.append(item.url)
-                if item.fileID == nil || s.fileID != item.fileID { replaced.insert(item.url) }
-            }
-        }
-        return (changed, replaced)
-    }
-
     func setMarked(_ on: Bool, url: URL) { update(url) { $0.marked = on } }
     func setRating(_ rating: Int?, url: URL) { update(url) { $0.rating = rating } }
     func setTagColors(_ colors: TagColorSet, url: URL) { update(url) { $0.tagColors = colors } }
@@ -234,6 +206,7 @@ final class FolderModel {
 
     /// 移动走的文件从列表里拿掉；当前这张被拿掉时停在原位置的下一张
     func remove(urls: Set<URL>) {
+        membershipRevision &+= 1
         let cur = current?.url
         let oldIndex = index
         if Self.mergeRawJPEG {
@@ -342,6 +315,7 @@ final class FolderModel {
     }
 
     private func rebuildPairs(_ all: [ImageItem], keeping current: URL?, preferring explicit: Set<URL> = []) {
+        membershipRevision &+= 1
         let previous = pairs
         let previousHidden = hidden
         pairs = [:]
@@ -530,52 +504,133 @@ final class FolderModel {
                          fileID: FolderWatcher.Stamp.fileID(in: v, at: u))
     }
 
-    /// 和磁盘对一遍：别处新放进来的照片按当前排序插进列表，当前这张不动。
-    /// 不见了的文件（删掉、改名、移走）返回在 missing 里；removing 为 true 时才从列表拿掉。
-    /// 有的软件存盘是先删再写，看到不见了先别急着拿，过一会儿再对一次
-    func syncWithDisk(removing: Bool) -> (added: [URL], missing: Set<URL>, folded: Set<URL>) {
-        guard let folderURL else { return ([], [], []) }
-        // 列不出目录（桌面、文稿还没获准访问，App Store 版只拿到这一个文件的权限）时什么都不动：
-        // 以前这里当成空目录，正在看的照片被认成「不见了」，0.8 秒后被拿掉，退回开始页
-        let (keys, skipTags) = Self.enumerationKeys(for: folderURL)
+    struct DiskChanges {
+        var added: [ImageItem] = []
+        var missing = Set<URL>()
+        var folded = Set<URL>()
+        var sidecars: [URL]?
+        var listingFailed = false
+        var volume: VolumeInfo?
+        var stamps: [URL: FolderWatcher.Stamp] = [:]
+        var changed: [URL] = []
+        var replacements: [URL: ImageItem] = [:]
+        var replaced: Set<URL> { Set(replacements.keys) }
+    }
+
+    /// The worker only receives a value snapshot. Paging, selecting and rating can continue while it reads.
+    static func scan(folderURL: URL, knownItems: [ImageItem], eventPaths: [String]? = nil) -> DiskChanges {
+        var result = DiskChanges()
+        result.volume = Volumes.cachedInfo(for: folderURL)
+        if let eventPaths, let own = FolderWatcher.ownWriteStamps(eventPaths),
+           Set(own.keys).isSubset(of: Set(knownItems.map(\.url))) {
+            result.stamps = own
+            return result
+        }
+        let (keys, skipTags) = enumerationKeys(for: folderURL)
         let keySet = Set(keys)
-        guard let listed = try? FileManager.default.contentsOfDirectory(
-            at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return ([], [], []) }
-        var sidecars: [URL] = []
+        let listed = try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: keys,
+                                                                  options: [.skipsHiddenFiles])
         var prefetched: [URL: URLResourceValues] = [:]
-        var mapped: [URL] = []
-        var hiddenVideos = Set<URL>()
-        for raw in listed {
+        var mapped: [URL] = [], present = Set<URL>()
+        var sidecars: [URL] = []
+        let showVideos = Video.enabled
+        result.listingFailed = listed == nil
+        for raw in listed ?? [] {
             let name = raw.lastPathComponent
+            let url = folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath)
+            present.insert(url)
             if !raw.hasDirectoryPath, raw.pathExtension.lowercased() == "xmp" {
-                sidecars.append(folderURL.appendingPathComponent(name, isDirectory: false))
-            } else if Self.isListable(name) {
-                let canonical = folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath)
-                mapped.append(canonical)
-                if let v = try? raw.resourceValues(forKeys: keySet) { prefetched[canonical] = v }
-            } else if Video.isVideoName(name) {
-                hiddenVideos.insert(folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath))
+                sidecars.append(url)
+            } else if ImageLoader.isSupportedExtension(name) || (showVideos && Video.isVideoName(name)) {
+                mapped.append(url)
+                prefetched[url] = try? raw.resourceValues(forKeys: keySet)
             }
         }
-        recordSidecars(sidecars)
-        let onDisk = Set(Video.dropLiveCompanions(mapped))
-        let known = Set(allItems.map(\.url))
-        // 目录里没列出来、但按路径还在的（比如只拿到单个文件的权限）不算不见了
-        let present = Set(mapped).union(hiddenVideos)
-        let folded = known.intersection(present).subtracting(onDisk)
-        let missing = known.subtracting(present).filter { !FileManager.default.fileExists(atPath: $0.path) }
-        let added = onDisk.subtracting(known).sorted { $0.path < $1.path }
-        let removed = removing ? folded.union(missing) : folded
+        let visible = Set(Video.dropLiveCompanions(mapped))
+        lazy var card = CardMarks.markedNames(inFolder: folderURL)
+        let known = Set(knownItems.map(\.url))
+        if listed != nil {
+            result.sidecars = sidecars
+            let added = visible.subtracting(known)
+            if !added.isEmpty {
+                result.added = added.sorted { $0.path < $1.path }.map {
+                    makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card)
+                }
+            }
+        }
+        for item in knownItems {
+            let url = item.url
+            if listed != nil, present.contains(url), !visible.contains(url), Video.isVideo(url) {
+                result.folded.insert(url)
+                continue
+            }
+            let stamp: FolderWatcher.Stamp?
+            if let values = prefetched[url], let prefetchedStamp = FolderWatcher.Stamp(values: values, at: url) {
+                stamp = prefetchedStamp
+            } else {
+                // A sandbox grant can cover the opened file without allowing its parent to be listed.
+                stamp = FolderWatcher.stamp(of: url)
+                if listed != nil, !present.contains(url), stamp == nil, RawFileSafety.pathStatus(url) == .vacant {
+                    result.missing.insert(url)
+                }
+            }
+            guard let stamp, stamp.modified != item.modified || stamp.size != item.fileSize || stamp.fileID != item.fileID else { continue }
+            result.stamps[url] = stamp
+            if !FolderWatcher.isOwnWrite(url, stamp) {
+                result.changed.append(url)
+                if item.fileID == nil || item.fileID != stamp.fileID {
+                    result.replacements[url] = makeItem(url, prefetched: prefetched[url], keySet: keySet,
+                                                        skipTags: skipTags, card: card)
+                }
+            }
+        }
+        return result
+    }
+
+    /// Explicit overwrite notifications can arrive while a watcher snapshot is being read.
+    func noteOwnWrites(_ urls: [URL]) {
+        var stamps: [URL: FolderWatcher.Stamp] = [:]
+        for url in urls { stamps[url.standardizedFileURL] = FolderWatcher.stamp(of: url) }
+        if !stamps.isEmpty { membershipRevision &+= 1 }
+        applyStamps(stamps)
+    }
+
+    func applyStamps(_ stamps: [URL: FolderWatcher.Stamp], replacements: [URL: ImageItem] = [:]) {
+        guard !stamps.isEmpty else { return }
+        updateItems(where: { stamps[$0.url] != nil }) { item in
+            if let replacement = replacements[item.url] { item = replacement; return }
+            guard let stamp = stamps[item.url] else { return }
+            item.modified = stamp.modified
+            item.fileSize = stamp.size
+            item.fileID = stamp.fileID
+        }
+    }
+
+    func applyMembership(_ changes: DiskChanges, removing removed: Set<URL>) {
+        if let sidecars = changes.sidecars, sidecars != listedSidecars { recordSidecars(sidecars) }
         if !removed.isEmpty { remove(urls: removed) }
-        if !added.isEmpty {
+        if !changes.added.isEmpty {
             let cur = current?.url
-            let card = CardMarks.markedNames(inFolder: folderURL)
-            let all = allItems + added.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
-            rebuildPairs(all, keeping: cur)
+            rebuildPairs(allItems + changes.added, keeping: cur)
             resort(keeping: cur ?? current?.url)
         }
-        return (added, missing, folded)
     }
+
+    #if DEBUG
+    func takeModifiedOutside() -> DiskChanges {
+        guard let folderURL else { return DiskChanges() }
+        let result = Self.scan(folderURL: folderURL, knownItems: allItems)
+        applyStamps(result.stamps, replacements: result.replacements)
+        return result
+    }
+
+    @discardableResult
+    func syncWithDisk(removing: Bool) -> DiskChanges {
+        let result = takeModifiedOutside()
+        applyMembership(result, removing: removing ? result.folded.union(result.missing) : result.folded)
+        return result
+    }
+    #endif
 
     func closePhotoSearchIndexSource() {
         photoSearchIndexSource?.close()
@@ -583,6 +638,7 @@ final class FolderModel {
     }
 
     func clear() {
+        membershipRevision &+= 1
         closePhotoSearchIndexSource()
         folderURL = nil
         baseItems = []
@@ -701,6 +757,7 @@ final class FolderModel {
     /// 当前文件已重命名后更新列表中的路径（不重扫目录）
     func renameCurrent(to newName: String) {
         guard items.indices.contains(index) else { return }
+        membershipRevision &+= 1
         let old = items[index].url
         update(old) { item in
             item = ImageItem(url: item.url.deletingLastPathComponent().appendingPathComponent(newName),

@@ -701,9 +701,13 @@ final class ImageLoader {
     }
 
     func evict(url: URL) {
+        ExtDiskCache.shared.invalidate(url: url)
+        evictFromMemory(url: url)
+    }
+
+    func evictFromMemory(url: URL) {
         Video.forget(url)
         EmbeddedPreview.forget(url)
-        ExtDiskCache.shared.invalidate(url: url)
         previewCache.remove(url)
         fullCache.remove(url)
         thumbCache.remove(url)
