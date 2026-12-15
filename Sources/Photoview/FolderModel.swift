@@ -7,6 +7,7 @@ struct ImageItem {
     var modified: Date?
     var created: Date?
     var fileSize: Int = 0
+    var fileID: NSObject?
     /// EXIF 拍摄时间；nil 表示尚未读取，读过但没有则回落为修改时间
     var captureDate: Date?
     /// 挑片标记（访达标签「Flipic」）
@@ -199,21 +200,25 @@ final class FolderModel {
             updateItems(where: { $0.url.lastPathComponent == name && $0.url.standardizedFileURL.path == target }) {
                 $0.modified = s.modified
                 $0.fileSize = s.size
+                $0.fileID = s.fileID
             }
         }
     }
 
     /// 被别的软件改过的照片（修改时间或大小和记下的不一样）：更新记录，返回这些文件。
     /// Flipic 自己写星级、旋转造成的变化只更新记录，不算在内
-    func takeModifiedOutside() -> [URL] {
-        var changed: [URL] = []
+    func takeModifiedOutside() -> (changed: [URL], replaced: Set<URL>) {
+        var changed: [URL] = [], replaced = Set<URL>()
         for item in allItems {
             guard let s = FolderWatcher.stamp(of: item.url),
-                  s.modified != item.modified || s.size != item.fileSize else { continue }
-            update(item.url) { $0.modified = s.modified; $0.fileSize = s.size }
-            if !FolderWatcher.isOwnWrite(item.url, s) { changed.append(item.url) }
+                  s.fileID != item.fileID || s.modified != item.modified || s.size != item.fileSize else { continue }
+            update(item.url) { $0.modified = s.modified; $0.fileSize = s.size; $0.fileID = s.fileID }
+            if !FolderWatcher.isOwnWrite(item.url, s) {
+                changed.append(item.url)
+                if item.fileID == nil || s.fileID != item.fileID { replaced.insert(item.url) }
+            }
         }
-        return changed
+        return (changed, replaced)
     }
 
     func setMarked(_ on: Bool, url: URL) { update(url) { $0.marked = on } }
@@ -436,9 +441,9 @@ final class FolderModel {
         sortKey == .captureDate && items.contains { $0.captureDate == nil }
     }
 
-    private static let resourceKeys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey, .tagNamesKey, .addedToDirectoryDateKey]
+    private static let resourceKeys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey, .fileResourceIdentifierKey, .tagNamesKey, .addedToDirectoryDateKey]
     /// exFAT / FAT / NTFS / 网络盘没有原生扩展属性与 addedDate，只取原生目录项里的修改时间/创建时间/大小，避免触发 AppleDouble (._*) 寻道
-    private static let fastResourceKeys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey]
+    private static let fastResourceKeys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .fileSizeKey, .fileResourceIdentifierKey]
 
     private static func enumerationKeys(for folderURL: URL) -> (keys: [URLResourceKey], skipTags: Bool) {
         if Volumes.skipsFinderTags(for: folderURL) { return (fastResourceKeys, true) }
@@ -519,7 +524,7 @@ final class FolderModel {
         let v = prefetched ?? (try? u.resourceValues(forKeys: keySet ?? Set(resourceKeys)))
         let tags = skipTags ? nil : v?.tagNames
         return ImageItem(url: u, pixelSize: nil, modified: v?.contentModificationDate,
-                         created: v?.creationDate, fileSize: v?.fileSize ?? 0,
+                         created: v?.creationDate, fileSize: v?.fileSize ?? 0, fileID: v?.fileResourceIdentifier as? NSObject,
                          marked: Marks.isMarked(tagNames: tags) || (card?.contains(CardMarks.normalized(u.lastPathComponent)) ?? false),
                          tagColors: FinderTags.colors(fromTagNames: tags), added: v?.addedToDirectoryDate)
     }
@@ -699,7 +704,7 @@ final class FolderModel {
         update(old) { item in
             item = ImageItem(url: item.url.deletingLastPathComponent().appendingPathComponent(newName),
                              pixelSize: item.pixelSize, modified: item.modified, created: item.created,
-                             fileSize: item.fileSize, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
+                             fileSize: item.fileSize, fileID: item.fileID, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
                              tagColors: item.tagColors, added: item.added)
         }
         if Self.mergeRawJPEG { refreshPairing() }

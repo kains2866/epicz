@@ -60,13 +60,14 @@ final class FolderWatcher {
     struct Stamp: Equatable {
         let modified: Date
         let size: Int
+        let fileID: NSObject?
     }
 
     /// 读磁盘上的修改时间和大小；新建 URL 读，免得拿到 URL 自己缓存的旧值
     static func stamp(of url: URL) -> Stamp? {
-        let v = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let v = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey])
         guard let m = v?.contentModificationDate else { return nil }
-        return Stamp(modified: m, size: v?.fileSize ?? 0)
+        return Stamp(modified: m, size: v?.fileSize ?? 0, fileID: v?.fileResourceIdentifier as? NSObject)
     }
 
     static func noteOwnWrite(_ url: URL) {
