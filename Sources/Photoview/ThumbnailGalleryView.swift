@@ -61,6 +61,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let slider = GallerySlider()
     private let open = NSButton()
     private let mode = NSSegmentedControl()
+    private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
     private var settle: DispatchWorkItem?
     private var reconciliation: Task<Void, Never>?
     private var committing: Task<Void, Never>?
@@ -115,6 +116,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         center.addObserver(self, selector: #selector(preferencesChanged), name: SettingsWindowController.didChange, object: nil)
         center.addObserver(self, selector: #selector(updateHint), name: Shortcuts.didChange, object: nil)
+        center.addObserver(self, selector: #selector(windowResigned(_:)), name: NSWindow.didResignKeyNotification, object: nil)
         scroll.contentView.postsBoundsChangedNotifications = true
         func button(_ symbol: String, _ title: String, _ action: Selector, control existing: NSButton? = nil) {
             let control = existing ?? NSButton()
@@ -147,6 +149,13 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         mode.target = self
         mode.action = #selector(changeGalleryMode)
         bar.addArrangedSubview(mode)
+        compactMode.addItems(withTitles: ["", GalleryPreferences.fitTitle, GalleryPreferences.fillTitle])
+        compactMode.imagePosition = .imageOnly
+        compactMode.target = self
+        compactMode.action = #selector(changeCompactMode)
+        compactMode.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        syncMode()
+        bar.addArrangedSubview(compactMode)
         button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller))
         slider.gallery = self
         slider.maxValue = endpoint
@@ -174,6 +183,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         let top = max(safeAreaInsets.top, window?.contentView === self ? 0 : window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0)
         let height = max(open.fittingSize.height, mode.fittingSize.height) + 2 * margin
         counter.isHidden = bounds.width < 520
+        mode.isHidden = bounds.width < 480
+        compactMode.isHidden = !mode.isHidden
         bar.frame = CGRect(x: margin, y: top + margin, width: max(0, bounds.width - 2 * margin), height: height - 2 * margin)
         let rect = CGRect(x: 0, y: top + height, width: bounds.width, height: max(0, bounds.height - height - top))
         guard rect.size != viewportSize, rect.width > 0, rect.height > 0 else { return }
@@ -258,7 +269,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         cell.highlight(focused: i == (zoomAnchor?.index ?? selection.focus), selected: selection.selected.contains(i), fill: fill)
     }
     private func refresh() {
-        counter.stringValue = "\((zoomAnchor?.index ?? selection.focus) + 1) / \(snapshot.count)"
+        let opening = trackingZoom && slider.doubleValue >= endpoint
+        counter.stringValue = opening ? GalleryPreferences.openTitle : "\((zoomAnchor?.index ?? selection.focus) + 1) / \(snapshot.count)"
+        slider.setAccessibilityValueDescription(opening ? GalleryPreferences.openTitle : nil)
         for case let cell as ThumbnailGalleryItem in grid.visibleItems() { update(cell) }
     }
     @objc private func scrolled() {
@@ -321,9 +334,21 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     @objc private func preferencesChanged(_ note: Notification) {
         guard ViewerSettingsChange.read(note) == .gallery, !trackingZoom else { return }
         fill = GalleryPreferences.fill
-        mode.selectedSegment = fill ? 1 : 0
+        syncMode()
         slider.doubleValue = GalleryPreferences.size
         applySize(visibleAnchor(at: nil))
+    }
+    private func syncMode() {
+        mode.selectedSegment = fill ? 1 : 0
+        compactMode.item(at: 0)?.image = mode.image(forSegment: mode.selectedSegment)
+        compactMode.toolTip = fill ? GalleryPreferences.fillTitle : GalleryPreferences.fitTitle
+        compactMode.setAccessibilityLabel(compactMode.toolTip)
+        compactMode.item(at: 1)?.state = fill ? .off : .on
+        compactMode.item(at: 2)?.state = fill ? .on : .off
+    }
+    @objc private func changeCompactMode() {
+        mode.selectedSegment = compactMode.indexOfSelectedItem - 1
+        changeGalleryMode()
     }
     @objc private func changeGalleryMode() {
         GalleryPreferences.fill = mode.selectedSegment == 1
@@ -331,6 +356,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         takeFocus()
     }
     @objc private func slid() {
+        if slider.tracking && !trackingZoom { slider.doubleValue = GalleryPreferences.size; return }
         if !trackingZoom { beginZoom(at: nil) }
         applySize(zoomAnchor)
         if !slider.tracking { finishZoom() }
@@ -344,17 +370,25 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         finishZoom()
     }
     func beginZoom(at point: CGPoint?) {
-        guard !trackingZoom else { return }
+        guard !trackingZoom, !suspended, committing == nil else { return }
         previousSize = GalleryPreferences.size
         zoomAnchor = visibleAnchor(at: point)
     }
     func zoom(_ event: NSEvent, delta: CGFloat) {
         guard !suspended, event.momentumPhase.isEmpty else { return }
         if event.phase.contains(.cancelled) { cancelZoom(); return }
-        if !trackingZoom { beginZoom(at: grid.convert(event.locationInWindow, from: nil)) }
+        if !trackingZoom {
+            // A refresh or cancellation invalidates the rest of that gesture, including its release.
+            guard event.phase.isEmpty || event.phase.contains(.began) else { return }
+            beginZoom(at: grid.convert(event.locationInWindow, from: nil))
+        }
+        guard trackingZoom else { return }
         slider.doubleValue += delta
         applySize(zoomAnchor)
         if event.phase.isEmpty || event.phase.contains(.ended) { finishZoom() }
+    }
+    @objc private func windowResigned(_ note: Notification) {
+        if note.object as? NSWindow === window, trackingZoom { cancelZoom() }
     }
     private func cancelZoom() {
         let anchor = zoomAnchor

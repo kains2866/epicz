@@ -1326,9 +1326,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 从工作台回来：这张就在当前列表里时直接翻过去，不重新读文件夹
     func show(photo url: URL) {
-        gallery.invalidate()
         let path = url.standardizedFileURL.path
         if let i = folder.items.firstIndex(where: { $0.url.standardizedFileURL.path == path }) {
+            gallery.invalidate()
             exitCompare()
             if i != folder.index { goTo(i) }
         } else {
@@ -1337,10 +1337,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     /// 从访达多选几张一起打开（同一个文件夹）：打开第一张，并在缩略图栏里选中这几张，← → 只在它们之间翻
-    func open(urls: [URL]) {
+    func open(urls: [URL], prepared: FolderModel? = nil) {
         guard let first = urls.first else { return }
         let want = Set(urls.map(\.standardizedFileURL))
-        open(url: first, preferring: want)
+        open(url: first, preferring: want, prepared: prepared)
+        guard !gallery.active else { return }
         let idx = Set(want.compactMap { folder.index(of: $0) }).sorted()
         guard idx.count > 1 else { return }
         selectFilmstripItems(idx)
@@ -1357,22 +1358,26 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if idx.count > 1 { flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5) }
     }
 
-    func open(url: URL, preferring explicit: Set<URL> = []) {
+    static func prepareFolder(_ url: URL, preferring explicit: Set<URL>) -> FolderModel? {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        let candidate = FolderModel(photoSearchIndex: .shared)
+        guard candidate.open(url: url, preferring: explicit) else {
+            candidate.closePhotoSearchIndexSource()
+            return nil
+        }
+        return candidate
+    }
+
+    func open(url: URL, preferring explicit: Set<URL> = [], prepared: FolderModel? = nil) {
         if ViewerWindowController.isPhotosPackage(url) {
             (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
             return
         }
         // Stage a replacement before touching the live projection or closing its search session.
-        var replacement: FolderModel?
+        var replacement = prepared
         if gallery.active {
-            guard FileManager.default.isReadableFile(atPath: url.path) else { NSSound.beep(); return }
-            let candidate = FolderModel(photoSearchIndex: .shared)
-            guard candidate.open(url: url, preferring: explicit) else {
-                candidate.closePhotoSearchIndexSource()
-                NSSound.beep()
-                return
-            }
-            replacement = candidate
+            replacement = Self.prepareFolder(url, preferring: explicit)
+            guard replacement != nil else { NSSound.beep(); return }
         }
         gallery.invalidate()
         closeCleanupForTransition()

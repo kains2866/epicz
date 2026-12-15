@@ -191,8 +191,12 @@ enum ThumbnailGallerySelfTest {
 
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)
-        let libraryWindow = host(photos)
-        defer { photos.stop(); libraryWindow.orderOut(nil) }
+        let owner = ViewerWindowController()
+        guard let libraryWindow = owner.window else { check(false, "library window"); return }
+        owner.contentViewController = photos
+        libraryWindow.alphaValue = 0
+        libraryWindow.orderBack(nil)
+        defer { photos.stop(); owner.close() }
         source.loads.last?.finish([], FakeAssets(count: 10000))
         photos.view.layoutSubtreeIfNeeded()
         let boundary = source.requests.count
@@ -203,6 +207,17 @@ enum ThumbnailGallerySelfTest {
         try? await Task.sleep(nanoseconds: 150_000_000)
         check(source.requests.count > boundary && source.requests.dropFirst(boundary).allSatisfy { !$0.network }, "Photos only requests local previews")
         check(!photos.canDeleteFromPhotosLibrary(nil), "Photos deletion blocked during gallery")
+        let empty = fixtures.appendingPathComponent("empty-gallery-source")
+        do { try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true) }
+        catch { check(false, "create empty folder"); return }
+        owner.open(empty)
+        check(owner.contentViewController === photos && photos.gallery.panel === panel, "empty folder preserves Photos session")
+        let loads = source.loads.count
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        check(source.loads.count == loads + 1, "activation revalidates access")
+        source.loads.last?.finish([], FakeAssets(count: 10000))
+        check(photos.gallery.panel === panel && panel.selection.selected == [0, 1] && panel.selection.focus == 1,
+              "activation preserves temporary selection and focus")
         pressReturn(libraryWindow)
         check(!photos.gallery.active && photos.displayedAsset?.id == "1" && photos.orderedSelectionIDs == ["0", "1"], "Photos group commit")
         photos.toggleThumbnailGallery(nil)
@@ -212,8 +227,10 @@ enum ThumbnailGallerySelfTest {
         await Task.yield()
         check(!photos.gallery.active && photos.orderedSelectionIDs == ["0", "1"], "cancelling large commit leaves the host selection unchanged")
         photos.toggleThumbnailGallery(nil)
+        photos.gallery.panel?.beginZoom(at: nil)
         source.changed?()
         source.loads.last?.finish([], FakeAssets(count: 20, offset: 1))
+        check(photos.gallery.panel?.trackingZoom == false, "replacement invalidates pending zoom")
         check(photos.gallery.panel?.selection.focus == 0, "Photos refresh by id")
         source.permission = .denied
         source.changed?()

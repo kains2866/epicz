@@ -191,20 +191,29 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
         presentMessage(L10n.t("library.packageHint", "请通过「文件 → 打开系统照片图库」浏览这台 Mac 的系统照片图库。"))
     }
 
-    private func folderViewer(for urls: [URL]) -> ViewerViewController? {
-        guard !urls.isEmpty, libraryVC?.isEditingLibraryPhoto != true else { return nil }
+    private func openFolder(_ urls: [URL], multiple: Bool = false, reveal: Bool = false) {
+        guard let first = urls.first, libraryVC?.isEditingLibraryPhoto != true else { return }
         sourceRevision += 1
-        guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return nil }
-        if let viewerVC { return viewerVC }
-        libraryVC?.stop()
-        let viewer = ViewerViewController()
-        display(viewer)
-        return viewer
+        guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return }
+        if reveal, let viewerVC { viewerVC.show(photo: first); return }
+        var prepared: FolderModel?
+        if libraryVC?.gallery.active == true {
+            let explicit = multiple ? Set(urls.map(\.standardizedFileURL)) : []
+            prepared = ViewerViewController.prepareFolder(first, preferring: explicit)
+            guard prepared != nil else { NSSound.beep(); return }
+        }
+        let viewer = viewerVC ?? ViewerViewController()
+        if viewerVC == nil {
+            libraryVC?.stop()
+            display(viewer)
+        }
+        if multiple { viewer.open(urls: urls, prepared: prepared) }
+        else { viewer.open(url: first, prepared: prepared) }
     }
 
-    func open(_ url: URL) { folderViewer(for: [url])?.open(url: url) }
-    func open(urls: [URL]) { folderViewer(for: urls)?.open(urls: urls) }
-    func show(photo url: URL) { folderViewer(for: [url])?.show(photo: url) }
+    func open(_ url: URL) { openFolder([url]) }
+    func open(urls: [URL]) { openFolder(urls, multiple: true) }
+    func show(photo url: URL) { openFolder([url], reveal: true) }
 
     func makeSourcePanel() -> NSOpenPanel {
         let panel = NSOpenPanel()

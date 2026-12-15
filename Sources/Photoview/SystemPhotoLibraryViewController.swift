@@ -1088,7 +1088,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
         if checkLiveEditor() { return }
-        if searchController.isMounted {
+        if searchController.isMounted || gallery.active {
             if let pause, let selected, selected.id == pause.id {
                 restoreSelection = (selected, index, pause.status)
             }
