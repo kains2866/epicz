@@ -102,6 +102,16 @@ enum SystemPhotoLibraryVideoSelfTest {
         }
         defer { NSLog("LIBRARYVIDEO summary %d checks, %d failures", total, failures) }
         do {
+            let url = fixtures.appendingPathComponent("slow.mov")
+            let result = Video.blockingMeta(url, timeout: 0.01) { _ in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                return Video.Meta(size: CGSize(width: 640, height: 480), duration: 1, playable: true)
+            }
+            check(result == nil, "a stalled video read must release the worker without a late result")
+            check(Video.timeText(.nan) == "0:00" && Video.timeText(.infinity) == "0:00" && Video.timeText(3661.9) == "1:01:01",
+                  "invalid player times are safe and normal timestamps still truncate")
+        }
+        do {
             let url = fixtures.appendingPathComponent("reopen.mov")
             var requests: [CheckedContinuation<Video.Meta?, Never>] = []
             var messages = 0

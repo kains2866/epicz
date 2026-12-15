@@ -182,9 +182,12 @@ final class ImageLoader {
     func info(for url: URL) -> ImageInfo? {
         if let hit = infoCache.object(forKey: url as NSURL) { return hit.info }
         if Video.isVideo(url) {
+            let generation = cacheGeneration
             guard let m = Video.meta(url) else { return nil }
             let info = ImageInfo(pixelSize: m.size, isAnimated: false)
-            infoCache.setObject(InfoBox(info), forKey: url as NSURL)
+            publicationLock.withLock {
+                if generation == invalidation { infoCache.setObject(InfoBox(info), forKey: url as NSURL) }
+            }
             return info
         }
         if let cached = ExtDiskCache.shared.readInfo(for: url) {
