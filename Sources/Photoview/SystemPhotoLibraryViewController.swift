@@ -679,6 +679,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         showsInfo = false
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
+        draft.refreshAfterConflict = { [weak self] in self?.revalidateSnapshot() }
         draft.canWriteContent = { [weak self] in self?.source.canPerform(.content, on: [selected]) == true }
         let paused = status.awaitingAction
         let viewport = canvas.imageViewport
@@ -1156,6 +1157,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard let editor, editor.protectsDraft else { return !protectsEditDraft }
         editor.requestLeave { [weak self] in self?.view.window?.close() }
         return false
+    }
+
+    func requestQuit(_ proceed: @escaping () -> Void) {
+        if let editor { editor.requestLeave(then: proceed) }
+        else if liveEditor == nil { proceed() }
     }
 
     @objc func closePhotosOrWindow(_ sender: Any?) {

@@ -11,6 +11,7 @@ final class SystemPhotoLibraryEditView: NSView {
     let item: LibraryImageItem
     private let albumID: String?
     var checkAccess: () -> Bool = { false }
+    var refreshAfterConflict: (() -> Void)?
     var canWriteContent: () -> Bool = { false }
     var onFinish: ((LibraryEditResult) -> Void)?
     enum LeaveDecision { case save, create, discard, continueEditing }
@@ -66,7 +67,10 @@ final class SystemPhotoLibraryEditView: NSView {
     private var cancelPrepare: (() -> Void)?
     private var generation = 0
     private var validating = false
-    private var invalidated = false
+    // A newer snapshot authorizes export of the draft pixels only. Never rebase a PhotoKit write.
+    private var conflicted = false
+    private var exportRevision: LibraryImageItem?
+    private var invalidated: Bool { conflicted && exportRevision == nil }
 
     private enum Phase {
         case preparing, cloud, prepareFailed(network: Bool), editing(LibraryEditingInput), saving
@@ -204,9 +208,9 @@ final class SystemPhotoLibraryEditView: NSView {
 
     var canAdjust: Bool { editableInput != nil && !validating && !invalidated && draftExport == nil }
     var canSubmitDraft: Bool { canAdjust && dirty && output != nil }
-    var canSaveDraft: Bool { canSubmitDraft && editableInput?.canUpdate == true && canWriteContent() }
-    var canCreateDraft: Bool { canSubmitDraft && editableInput?.canAdd == true }
-    var canRevert: Bool { canStartCrop && editableInput?.canRevert == true && canWriteContent() }
+    var canSaveDraft: Bool { !conflicted && canSubmitDraft && editableInput?.canUpdate == true && canWriteContent() }
+    var canCreateDraft: Bool { !conflicted && canSubmitDraft && editableInput?.canAdd == true }
+    var canRevert: Bool { !conflicted && canStartCrop && editableInput?.canRevert == true && canWriteContent() }
     var canStartCrop: Bool { canAdjust && !canvas.isCropping }
 
     private func updateControls() {
@@ -314,31 +318,18 @@ final class SystemPhotoLibraryEditView: NSView {
 
     /// Keep the outcome of work that has reached publication when Photos removes or replaces its asset.
     func canContinue(with current: LibraryImageItem?) -> Bool {
-        if current == item {
+        if current == (conflicted ? exportRevision : item) {
             setValidating(false)
             return true
         }
+        guard protectsDraft || conflicted else { return false }
+        conflicted = true
+        exportRevision = current?.id == item.id ? current : nil
         cancelDraftExport()
-        if draftExport != nil {
-            clearInaccessibleImage()
-            updateControls()
-            return true
-        }
-        switch phase {
-        case .saveFailed: phase = .unavailable
-        case .saving, .unavailable: break
-        default: return false
-        }
-        clearInaccessibleImage()
-        updateControls()
+        panel?.close()
+        status.stringValue = LibraryEditingError.changed.localizedDescription
+        setValidating(false)
         return true
-    }
-
-    private func clearInaccessibleImage() {
-        guard !invalidated else { return }
-        invalidated = true
-        stopFilters()
-        canvas.set(image: nil, resetToFit: true, isNew: true)
     }
 
     var canLeavePreparation: Bool { pendingIntent != nil && !validating && !invalidated }
@@ -702,13 +693,12 @@ final class SystemPhotoLibraryEditView: NSView {
                 action?()
             case let .failure(error):
                 self.navigationID = nil
-                switch error as? LibraryEditingError {
-                case .changed, .permission:
-                    self.clearInaccessibleImage()
-                default: break
-                }
-                self.phase = self.invalidated ? .unavailable : .saveFailed(input)
+                self.phase = .saveFailed(input)
                 self.status.stringValue = L10n.f("msg.rotFailed", "保存失败： %@", error.localizedDescription)
+                if let reason = error as? LibraryEditingError, reason == .changed || reason == .permission {
+                    self.conflicted = true
+                    self.refreshAfterConflict?()
+                }
                 self.updateControls()
             }
         }
@@ -723,14 +713,14 @@ final class SystemPhotoLibraryEditView: NSView {
         status.stringValue = L10n.t("msg.exporting", "导出中…")
         updateControls()
         focus()
-        operation.beginDraft(item: item, albumID: albumID, input: input, image: output, provider: details, in: window,
+        let pixels = conflicted ? LibraryEditingInput(image: input.image) : input
+        operation.beginDraft(item: exportRevision ?? item, albumID: conflicted ? nil : albumID, input: pixels, image: output, provider: details, in: window,
                              directory: exportDirectory, isCurrent: { [weak self, weak operation] in
             guard let self, let operation else { return false }
             return self.draftExport === operation && self.checkAccess()
         }) { [weak self] result in
             guard let self else { return }
             self.draftExport = nil
-            if self.invalidated { self.phase = .unavailable }
             do { self.status.stringValue = try result.get() ?? "" }
             catch { self.status.stringValue = L10n.f("msg.exportFailed", "导出失败： %@", error.localizedDescription) }
             self.updateControls()

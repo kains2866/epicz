@@ -753,7 +753,15 @@ enum SystemPhotoLibraryEditSelfTest {
         let narrowed = FakeAssets(count: 2, offset: 8)
         source.loads.last?.finish([], narrowed)
         SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
-        check(button("photoLibrary.browse.edit") != nil && editor.saves.count == 2, "asset removal abandons draft")
+        check(viewer.protectsEditDraft && canvas() == nil && editor.saves.count == 2, "asset removal masks and protects the draft")
+        var quits = 0
+        viewer.leaveDecision = { .continueEditing }
+        viewer.requestQuit { quits += 1 }
+        check(quits == 0 && viewer.protectsEditDraft, "cancelled quit preserves the draft")
+        viewer.leaveDecision = { .discard }
+        viewer.requestQuit { quits += 1 }
+        check(quits == 1 && !viewer.isEditingLibraryPhoto, "discard completes quit once")
+        source.loads.last?.finish([], narrowed)
         press("photoLibrary.browse.edit")
         editor.prepares.last?.finish(.success(input))
         press("menu.rotateCW")
@@ -768,9 +776,8 @@ enum SystemPhotoLibraryEditSelfTest {
         check(viewer.isEditingLibraryPhoto && canvas() == nil &&
               visible(NSTextField.self, in: root) { $0.stringValue == failedMessage } != nil,
               "invalidated commit failure stays visible through refresh with inaccessible pixels hidden")
-        check(button("photoLibrary.retry") == nil && button("photoLibrary.edit.save") == nil &&
-              button("trashhelp.ok")?.isEnabled == true, "stale input offers dismissal only")
-        press("trashhelp.ok")
+        check(button("photoLibrary.edit.save") == nil && viewer.protectsEditDraft, "stale input cannot overwrite the library")
+        press("alert.cancel")
         source.loads.last?.finish([], assets)
         check(!viewer.isEditingLibraryPhoto && editor.saves.count == 3, "dismissing stale save failure does not retry")
         press("photoLibrary.browse.edit")
@@ -1298,13 +1305,21 @@ enum SystemPhotoLibraryEditSelfTest {
                   "the destination stays open when the album and revision still match")
             source.changed?()
             source.loads.last?.finish([album], FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(1)))
-            check(wait { window.attachedSheet == nil } && !viewer.isEditingLibraryPhoto && draft.draftExport == nil,
-                  "changed revision dismisses the draft and invalidates its open destination")
+            check(wait { window.attachedSheet == nil } && viewer.isEditingLibraryPhoto && draft.draftExport == nil &&
+                  draft.canSubmitDraft && !draft.canSaveDraft && !draft.canCreateDraft && !draft.canRevert,
+                  "changed revision cancels the stale destination and protects the draft for export")
             check((try manager.contentsOfDirectory(atPath: directory.appendingPathComponent("obsolete.jpg").path)).isEmpty,
                   "obsolete draft has no output")
             _ = obsolete // Keep the retired sheet alive until the stale revision has been processed.
 
             let revisedSnapshot = FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(1))
+            guard let recovery = try sheet(for: draft, name: "recovery.jpg") else { return failures + 1 }
+            let recovered = try confirm(recovery, name: "recovery.jpg")
+            check(wait { draft.draftExport == nil } && ExportSelfTest.size(recovered) == (40, 56) &&
+                  details.validation.withLock { $0.checked.last == revisedSnapshot.item(at: 0) } && editing.saves.isEmpty,
+                  "recovery exports the old draft pixels after validating access to the new revision")
+            press("alert.cancel")
+            source.loads.last?.finish([album], revisedSnapshot)
             guard let refreshingDraft = openDraft(), let refreshing = try sheet(for: refreshingDraft, name: "refreshing.jpg")
             else { return failures + 1 }
             let refreshGate = DispatchSemaphore(value: 0)
@@ -1329,8 +1344,10 @@ enum SystemPhotoLibraryEditSelfTest {
             source.changed?()
             source.loads.last?.finish([], revisedSnapshot)
             source.loads.last?.finish([], revisedSnapshot)
-            check(wait { window.attachedSheet == nil } && !viewer.isEditingLibraryPhoto && removedAlbumDraft.draftExport == nil,
-                  "falling back to All Photos cannot revive a draft from a deleted album, even for the same revision")
+            check(wait { window.attachedSheet == nil } && removedAlbumDraft.canSubmitDraft && !removedAlbumDraft.canSaveDraft,
+                  "falling back to All Photos permits recovery without reviving stale writes")
+            press("alert.cancel")
+            source.loads.last?.finish([], revisedSnapshot)
             _ = removedAlbumSheet
 
             guard let publishingDraft = openDraft(), let publishing = try sheet(for: publishingDraft, name: "publishing.jpg")
@@ -1349,8 +1366,7 @@ enum SystemPhotoLibraryEditSelfTest {
             source.changed?()
             source.loads.last?.finish([album], FakeAssets(count: 2, modificationDate: revision.addingTimeInterval(2)))
             check(wait { publishingDraft.draftExport == nil } && manager.fileExists(atPath: published.path) &&
-                  viewer.isEditingLibraryPhoto && !publishingDraft.canSubmitDraft &&
-                  find(NSButton.self, in: publishingDraft, key: "trashhelp.ok")?.isHidden == false,
+                  viewer.isEditingLibraryPhoto && publishingDraft.canSubmitDraft && !publishingDraft.canSaveDraft,
                   "publication that won cancellation still reports an outcome after the originating revision becomes inaccessible")
         } catch {
             check(false, "draft copy fixture failed: \(error)")
