@@ -32,13 +32,15 @@ final class SettingsWindowController: NSWindowController {
         root.panes.append((.pro, "Pro", "seal", ProSettingsPane()))
         #endif
         window.contentViewController = root
-        window.center()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ pane: Pane? = nil) {
-        root.select(pane.flatMap { p in root.panes.firstIndex { $0.id == p } } ?? root.selected)
+        let opening = window?.isVisible != true
+        let screen = NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen ?? NSScreen.main
+        root.select(pane.flatMap { p in root.panes.firstIndex { $0.id == p } } ?? root.selected,
+                    openingOn: opening ? screen : nil)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -118,6 +120,68 @@ final class SettingsWindowController: NSWindowController {
     /// --settingstabtest <输出文件夹>：选中鼠标页截图，并量每个分页按钮里图标和标题的位置
     func debugTabTest(outDir: String) {
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SETTAB_LAYOUT"] == "1", let w = window {
+            show(.general)
+            DispatchQueue.main.async { [self] in
+                guard let visible = w.screen?.visibleFrame else { fatalError("Missing settings screen") }
+                func capture(_ view: NSView, _ name: String) {
+                    view.layoutSubtreeIfNeeded()
+                    let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                    view.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: image) }
+                    let snapshot = NSImage(size: view.bounds.size)
+                    snapshot.lockFocus()
+                    view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                        view.window?.backgroundColor.setFill()
+                        NSRect(origin: .zero, size: view.bounds.size).fill()
+                        image.draw(in: NSRect(origin: .zero, size: view.bounds.size), from: .zero,
+                                   operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    }
+                    snapshot.unlockFocus()
+                    let bitmap = NSBitmapImageRep(data: snapshot.tiffRepresentation!)!
+                    try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(outDir)/\(name).png"))
+                }
+                func checkCenter() {
+                    precondition(abs(w.frame.midX - visible.midX) <= 1 && abs(w.frame.midY - visible.midY) <= 1)
+                }
+                checkCenter()
+                w.setFrameOrigin(NSPoint(x: visible.maxX - w.frame.width, y: visible.minY))
+                for index in [1, 2, 3, 4, 0, 1] {
+                    root.select(index)
+                    w.layoutIfNeeded()
+                    print("settings", index, w.frame, visible)
+                    precondition(visible.contains(w.frame))
+                    capture(root.view, "pane-\(index)")
+                    if index == 1, let scroll = root.view.subviews.flatMap(\.subviews).first(where: { $0 is NSScrollView }) as? NSScrollView,
+                       let document = scroll.documentView {
+                        let bottom = document.bounds.height - scroll.contentView.bounds.height
+                        precondition(bottom > 0)
+                        scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+                        scroll.reflectScrolledClipView(scroll.contentView)
+                        w.layoutIfNeeded()
+                        precondition(abs(document.visibleRect.maxY - document.bounds.maxY) <= 1)
+                        capture(root.view, "viewing-bottom")
+                    }
+                }
+                w.orderOut(nil)
+                show(.guide)
+                checkCenter()
+                let field = root.panes[root.selected].vc.view.subviews.flatMap(\.subviews).compactMap { $0 as? NSSearchField }.first!
+                field.stringValue = "RAW"
+                field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+                capture(root.view, "guide-search")
+                let hints = HelpLayoutManager.menuView(ContextHelp.browse([.mark, .exportAs], multiple: true, canRate: true).lines)
+                let panel = NSPanel(contentRect: hints.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                panel.contentView = hints
+                panel.backgroundColor = .windowBackgroundColor
+                print("help", hints.frame)
+                capture(hints, "help")
+                print(root.debugTabReport())
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        #endif
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         let mouse = root.panes.firstIndex { $0.id == .mouse } ?? 0
@@ -385,8 +449,10 @@ private final class SettingsRoot: NSViewController {
 
     @objc private func tabClicked(_ sender: NSButton) { select(sender.tag) }
 
-    func select(_ index: Int) {
+    func select(_ index: Int, openingOn screen: NSScreen? = nil) {
         _ = view
+        let previous = view.window?.frame ?? .zero
+        let visible = (screen ?? view.window?.screen ?? NSScreen.main)?.visibleFrame
         selected = index
         for b in buttons { b.isSelected = b.tag == index }
         let pane = panes[index].vc
@@ -394,8 +460,8 @@ private final class SettingsRoot: NSViewController {
         let pv = pane.view
         pv.translatesAutoresizingMaskIntoConstraints = false
         (pane as? SettingsPane)?.reload()
-        // 页面比屏幕高（13 寸屏上的 Pro 页）就放进滚动视图，窗口最高到屏幕可用高度
-        let maxHeight = ((view.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800) - 150
+        // 长页面在标签栏下滚动，小屏幕还要留出标签栏和窗口边距。
+        let maxHeight = min(620, (visible?.height ?? 800) - 150)
         // 按窗口宽度量高度，不限宽时文字排成一长行，量出来偏矮
         let widthPin = pv.widthAnchor.constraint(equalToConstant: 600)
         widthPin.isActive = true
@@ -444,9 +510,16 @@ private final class SettingsRoot: NSViewController {
         view.layoutSubtreeIfNeeded()
         view.layoutSubtreeIfNeeded()
         let content = window.frameRect(forContentRect: NSRect(origin: .zero, size: view.fittingSize))
-        var frame = window.frame
-        frame.origin.y += frame.height - content.height
-        frame.size = content.size
+        var frame = NSRect(x: previous.minX, y: previous.maxY - content.height, width: content.width, height: content.height)
+        if let visible {
+            if screen != nil {
+                frame.origin = NSPoint(x: (visible.midX - frame.width / 2).rounded(),
+                                       y: (visible.midY - frame.height / 2).rounded())
+            }
+            // Keep the tabs under the pointer unless the larger pane would extend past the Dock.
+            frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
+            frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
+        }
         window.setFrame(frame, display: true, animate: false)
     }
 }
