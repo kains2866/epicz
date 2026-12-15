@@ -93,7 +93,11 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     var busy: Bool { isSaving || draftExport != nil || pendingRenderAction != nil }
-    var protectsDraft: Bool { busy || dirty || canvas.isCropping }
+    var protectsDraft: Bool {
+        // Reverting a saved edit can fail even when the draft matches its initial recipe.
+        if case .saveFailed = phase { return true }
+        return busy || dirty || canvas.isCropping
+    }
 
     private lazy var geometry = zip(
         ViewerBarAction.geometry(left: #selector(turnLeft), right: #selector(turnRight), crop: #selector(beginCrop)),

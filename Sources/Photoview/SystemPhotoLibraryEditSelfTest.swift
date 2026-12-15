@@ -20,12 +20,17 @@ enum SystemPhotoLibraryEditSelfTest {
         var creations: [(Result<String, Error>) -> Void] = []
         var copiedRecipe: LibraryEditRecipe?
         var reversions = 0
+        var failRevert = false
         func saveAsNew(input: LibraryEditingInput, image: CGImage, recipe: LibraryEditRecipe, albumID: String?, completion: @escaping (Result<String, Error>) -> Void) {
             copiedRecipe = recipe
             creations.append(completion)
         }
         func revert(item: LibraryImageItem, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
             reversions += 1
+            if failRevert {
+                SystemPhotoLibraryEditing.submitChange({ throw LibraryEditingError.encoding }, completion: completion)
+                return
+            }
             completion(.success(()))
         }
         func save(input: LibraryEditingInput, image: CGImage, recipe: LibraryEditRecipe, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -183,8 +188,22 @@ enum SystemPhotoLibraryEditSelfTest {
         savedCopy.revertOriginal()
         guard provider.reversions == 0 else { return false }
         savedCopy.confirmation = { _ in true }
+        guard !viewer.protectsEditDraft else { return false }
+        provider.failRevert = true
         savedCopy.revertOriginal()
-        return provider.reversions == 1 && !viewer.isEditingLibraryPhoto && provider.creations.count == 1
+        var quit = false, prompted = false, drained = false
+        savedCopy.leaveDecision = { prompted = true; return .continueEditing }
+        viewer.requestQuit { quit = true }
+        guard !quit, !prompted, SystemPhotoLibraryEditing.hasActiveSave else { return false }
+        SystemPhotoLibraryEditing.writes.notify(queue: .main) {
+            viewer.requestQuit { quit = true }
+            drained = true
+        }
+        guard wait({ drained }), !quit, prompted, viewer.protectsEditDraft,
+              editor() === savedCopy, savedCopy.canRevert else { return false }
+        provider.failRevert = false
+        savedCopy.revertOriginal()
+        return provider.reversions == 2 && !quit && !viewer.isEditingLibraryPhoto && provider.creations.count == 1
     }
 
     static func run(captures: URL? = nil) -> Int32 {

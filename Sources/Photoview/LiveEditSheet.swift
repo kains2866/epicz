@@ -90,6 +90,8 @@ final class LiveEditSheet: NSObject {
             return
         }
         guard draft.exposure.ev != 0 else {
+            // A failed revert has no exposure delta. Keep its error visible until retry or cancel.
+            guard draft.phase != .failed else { return }
             draft.cancel()
             proceed()
             return

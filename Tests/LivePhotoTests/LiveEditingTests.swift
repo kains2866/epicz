@@ -113,6 +113,26 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertEqual(sheet.draft.phase, .closed)
     }
 
+    @MainActor func testFailedRevertAtZeroExposureBlocksQuitAfterWritesDrain() async {
+        _ = NSApplication.shared
+        let access = Access(), renderer = Renderer()
+        let sheet = LiveEditSheet(target: access.target, current: { true })
+        sheet.draft.attach(renderer)
+        renderer.previews.last?(.success { _ in })
+        XCTAssertEqual(sheet.draft.exposure.ev, 0)
+        access.beforeTransaction = { [weak access] in access?.member = false }
+        sheet.draft.revert()
+        XCTAssertEqual(sheet.draft.phase, .committing)
+        sheet.requestQuit { XCTFail("A failed revert must cancel pending quit") }
+        let drained = expectation(description: "Revert result delivered")
+        SystemPhotoLibraryEditing.writes.notify(queue: .main) { drained.fulfill() }
+        await fulfillment(of: [drained], timeout: 2)
+        XCTAssertEqual(sheet.draft.phase, .failed)
+        sheet.requestQuit { XCTFail("Quit must preserve the failed revert") }
+        XCTAssertEqual(sheet.draft.phase, .failed)
+        sheet.draft.cancel()
+    }
+
     func testScopeAndOriginalPairCheckedInsideRevert() throws {
         let access = Access(), target = access.target
         XCTAssertNoThrow(try target.validate())
