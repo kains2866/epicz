@@ -124,11 +124,9 @@ final class CleanupController: NSViewController {
             b.font = .systemFont(ofSize: 12)
             b.target = self
             b.action = a
-            b.refusesFirstResponder = true
         }
         let done = NSButton(title: L10n.t("cleanup.done", "完成"), target: self, action: #selector(finish(_:)))
         done.bezelStyle = .rounded
-        done.refusesFirstResponder = true
 
         // 网格
         let layout = NSCollectionViewFlowLayout()
@@ -179,7 +177,6 @@ final class CleanupController: NSViewController {
         trashButton.hasDestructiveAction = true
         trashButton.target = self
         trashButton.action = #selector(trashChecked(_:))
-        trashButton.refusesFirstResponder = true
         for v in [line, statusLabel, hint, trashButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             bottomBar.addSubview(v)
@@ -498,6 +495,12 @@ extension CleanupController: NSCollectionViewDataSource, NSCollectionViewDelegat
         guard let u = unit(at: indexPath) else { return item }
         let url = u.primary
         item.url = url
+        item.onToggle = { [weak self] in
+            guard let self, let ip = self.indexPath(of: url) else { return }
+            self.grid.selectionIndexPaths = [ip]
+            self.toggle(at: ip)
+        }
+        item.categoryTitle = category.title
         item.isChecked = isChecked(url)
         item.isKeeper = sections[indexPath.section].keeper == url && result.keepers.contains(url)
         item.faces = category == .closedEyes ? (result.closedFaces[url] ?? []) : []
@@ -545,15 +548,16 @@ extension CleanupController: NSCollectionViewDataSource, NSCollectionViewDelegat
 
 // MARK: - 左侧分类行
 
-private final class CategoryRow: NSView {
+private final class CategoryRow: NSButton {
     var onClick: (() -> Void)?
     private let titleLabel: NSTextField
     private let countLabel = NSTextField(labelWithString: "")
 
-    var count: Int = 0 { didSet { countLabel.stringValue = "\(count)" } }
+    var count: Int = 0 { didSet { countLabel.stringValue = "\(count)"; updateLabel() } }
     var isActive = false {
         didSet {
-            layer?.backgroundColor = isActive ? NSColor.labelColor.withAlphaComponent(0.1).cgColor : nil
+            Theme.paint(self, background: isActive ? Theme.overlay(0.1) : .clear)
+            setAccessibilitySelected(isActive)
             titleLabel.textColor = isActive ? .labelColor : .secondaryLabelColor
         }
     }
@@ -561,6 +565,11 @@ private final class CategoryRow: NSView {
     init(title: String) {
         titleLabel = NSTextField(labelWithString: title)
         super.init(frame: .zero)
+        self.title = ""
+        isBordered = false
+        target = self
+        action = #selector(choose)
+        updateLabel()
         wantsLayer = true
         layer?.cornerRadius = 6
         titleLabel.font = .systemFont(ofSize: 13)
@@ -583,7 +592,12 @@ private final class CategoryRow: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    private func updateLabel() { setAccessibilityLabel("\(titleLabel.stringValue) · \(count)") }
+    @objc private func choose() { onClick?() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
 }
 
 // MARK: - 网格：点击即勾选，空格放大，方向键移动
@@ -639,6 +653,8 @@ final class CleanupGridView: NSCollectionView {
 
 final class CleanupItem: NSCollectionViewItem {
     var url: URL?
+    var categoryTitle = ""
+    var onToggle: (() -> Void)?
     private let imageLayer = CALayer()
     private let faceLayer = CAShapeLayer()
     private let check = NSImageView()
@@ -653,16 +669,19 @@ final class CleanupItem: NSCollectionViewItem {
         }
     }
     var isChecked = false { didSet { updateCheck() } }
-    var isKeeper = false { didSet { keepLabel.isHidden = !isKeeper } }
+    var isKeeper = false { didSet { keepLabel.isHidden = !isKeeper; updateAccessibility() } }
     var faces: [CGRect] = [] { didSet { view.needsLayout = true } }
-    var badge: String? { didSet { badgeLabel.stringValue = badge ?? ""; badgeLabel.isHidden = badge == nil } }
+    var badge: String? { didSet { badgeLabel.stringValue = badge ?? ""; badgeLabel.isHidden = badge == nil; updateAccessibility() } }
 
     override func loadView() {
         let v = CleanupItemView(frame: NSRect(x: 0, y: 0, width: 164, height: 164))
         v.onLayout = { [weak self] in self?.layoutLayers() }
+        v.onPress = { [weak self] in self?.onToggle?() }
+        v.setAccessibilityElement(true)
+        v.setAccessibilityRole(.checkBox)
         v.wantsLayer = true
         v.layer?.cornerRadius = 6
-        v.layer?.backgroundColor = NSColor(calibratedWhite: 0.13, alpha: 1).cgColor
+        Theme.paint(v, background: .controlBackgroundColor, border: .keyboardFocusIndicatorColor)
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.contentsScale = 2
         v.layer?.addSublayer(imageLayer)
@@ -701,6 +720,14 @@ final class CleanupItem: NSCollectionViewItem {
         check.contentTintColor = isChecked ? .controlAccentColor : NSColor.white.withAlphaComponent(0.85)
         // 勾上的（将被删除）略压暗，保留的保持原样，扫一眼就分得清
         imageLayer.opacity = isChecked ? 0.55 : 1
+        updateAccessibility()
+    }
+
+    private func updateAccessibility() {
+        view.setAccessibilityLabel([url?.lastPathComponent, categoryTitle, badge, isKeeper ? keepLabel.stringValue : nil]
+            .compactMap { $0 }.joined(separator: " · "))
+        view.setAccessibilityValue(NSNumber(value: isChecked))
+        view.setAccessibilitySelected(isSelected)
     }
 
     /// 图片在格子里按比例居中后的实际矩形
@@ -731,13 +758,17 @@ final class CleanupItem: NSCollectionViewItem {
     override var isSelected: Bool {
         didSet {
             view.layer?.borderWidth = isSelected ? 2 : 0
-            view.layer?.borderColor = NSColor.white.cgColor
+            updateAccessibility()
         }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         url = nil
+        onToggle = nil
+        categoryTitle = ""
+        isKeeper = false
+        isChecked = false
         thumbnail = nil
         faces = []
         badge = nil
@@ -746,6 +777,16 @@ final class CleanupItem: NSCollectionViewItem {
 
 private final class CleanupItemView: NSView {
     var onLayout: (() -> Void)?
+    var onPress: (() -> Void)?
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return false }
+        onPress()
+        return true
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
     override func layout() {
         super.layout()
         onLayout?()

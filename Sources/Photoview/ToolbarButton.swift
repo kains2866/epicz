@@ -1,9 +1,7 @@
 import AppKit
 
-/// 工具条按钮（不抢第一响应者；悬停/按压有圆角高亮，仿系统 HUD 控件）
+/// 工具条按钮，支持键盘聚焦及悬停/按压高亮。
 final class ToolbarButton: NSButton {
-    private static let hoverColor = NSColor.labelColor.withAlphaComponent(0.09).cgColor
-    private static let pressedColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
     private var trackingArea: NSTrackingArea?
 
     override init(frame: NSRect) {
@@ -14,7 +12,21 @@ final class ToolbarButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var acceptsFirstResponder: Bool { false }
+    override var acceptsFirstResponder: Bool { isEnabled && !refusesFirstResponder }
+
+    override func keyDown(with event: NSEvent) {
+        if isEnabled, [36, 49, 76].contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if !event.isARepeat { performClick(nil) }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
 
     /// NSButton 会为内容生成必需优先级的宽高约束，顶掉外部尺寸约束——设置完图标后调用
     func stripInternalSizeConstraints() {
@@ -70,18 +82,19 @@ final class ToolbarButton: NSButton {
                 popover.show(relativeTo: self.bounds, of: self, preferredEdge: .minY)
             }
         }
-        layer?.backgroundColor = Self.hoverColor
+        Theme.paint(self, background: Theme.overlay(0.09))
     }
 
     override func mouseExited(with event: NSEvent) {
         hideHelp()
-        layer?.backgroundColor = nil
+        Theme.paint(self, background: .clear)
     }
 
     override func mouseDown(with event: NSEvent) {
         hideHelp()
-        layer?.backgroundColor = Self.pressedColor
+        Theme.paint(self, background: Theme.overlay(0.18))
         super.mouseDown(with: event)
-        layer?.backgroundColor = Self.hoverColor
+        let inside = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+        Theme.paint(self, background: inside ? Theme.overlay(0.09) : .clear)
     }
 }

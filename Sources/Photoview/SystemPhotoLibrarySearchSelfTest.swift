@@ -1379,6 +1379,30 @@ enum SystemPhotoLibrarySearchSelfTest {
     }
 
     private static func testCleanup(_ check: (Bool, String) -> Void) async {
+        let button = ToolbarButton(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
+        button.setButtonType(.toggle)
+        check(button.acceptsFirstResponder, "toolbar buttons accept keyboard focus")
+        for (code, text) in [(49, " "), (36, "\r")] {
+            let before = button.state
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                                            isARepeat: false, keyCode: UInt16(code)) { button.keyDown(with: event) }
+            check(button.state != before, "key \(code) activates the toolbar button")
+        }
+        let tile = CleanupItem()
+        _ = tile.view
+        tile.url = URL(fileURLWithPath: "/example.jpg")
+        tile.categoryTitle = CleanupCategory.blurry.title
+        tile.isKeeper = true
+        tile.badge = "RAW"
+        tile.onToggle = { [weak tile] in tile?.isChecked.toggle() }
+        let label = tile.view.accessibilityLabel() ?? ""
+        check(label.contains("example.jpg") && label.contains("RAW") && label.contains(CleanupCategory.blurry.title)
+              && label.contains(L10n.t("cleanup.keep", "推荐保留")), "cleanup announces file, pair, category and keeper")
+        check(tile.view.accessibilityPerformPress() && (tile.view.accessibilityValue() as? NSNumber)?.boolValue == true,
+              "an accessibility press toggles the cleanup checkbox value")
+        tile.prepareForReuse()
+        check(!(tile.view.accessibilityLabel() ?? "").contains("example.jpg") && !tile.isChecked, "reuse clears cleanup state")
         await testBursts(check)
         let items = [item("dup-a"), item("dup-b"), item("dup-raw"),
                      item("sim-a", size: CGSize(width: 110, height: 100)), item("sim-b", size: CGSize(width: 120, height: 100)),
