@@ -1453,9 +1453,14 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
     private let mouseWheelAction = NSSegmentedControl(labels: [L10n.t("wheel.navigate", "切换上一张 / 下一张"),
                                                               L10n.t("wheel.zoom", "缩放图片")],
                                                      trackingMode: .selectOne, target: nil, action: nil)
+    private let horizontalWheelAction = NSPopUpButton()
     private let commandWheelAction = note("")
 
     override func loadView() {
+        horizontalWheelAction.addItems(withTitles: [L10n.t("hwheel.navigate", "切换上一张 / 下一张"), L10n.t("hwheel.pan", "放大后左右平移")])
+        horizontalWheelAction.setAccessibilityLabel(L10n.t("set.hwheel", "鼠标横向滚轮："))
+        horizontalWheelAction.target = self
+        horizontalWheelAction.action = #selector(horizontalWheelChanged)
         mouseWheelAction.target = self
         mouseWheelAction.action = #selector(mouseWheelChanged)
         mouseWheelAction.setAccessibilityLabel(L10n.t("set.mouseWheel", "鼠标滚轮："))
@@ -1476,7 +1481,7 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
             [label(L10n.t("set.zoomDirection", "缩放方向：")), invert],
             spacerRow(note(L10n.t("set.invertNote", "用 Mos 等工具改过滚轮方向导致缩放相反时勾选（不影响双指捏合）。"))),
             [label(L10n.t("set.trackpad", "触控板与侧键：")), note(L10n.t("set.trackpadNote", "触控板双指左右滑翻页、捏合缩放、双指轻点切换 100%；鼠标前进 / 后退侧键固定用于翻页。"))],
-            [label(L10n.t("set.hwheel", "鼠标横向滚轮：")), note(ZoomableImageView.hWheelNavigates ? L10n.t("hwheel.navigate", "切换上一张 / 下一张") : L10n.t("hwheel.pan", "放大后左右平移"))],
+            [label(L10n.t("set.hwheel", "鼠标横向滚轮：")), horizontalWheelAction],
             spacerRow(note(L10n.t("set.hwheelNote", "仅对带拇指滚轮或左右拨轮的鼠标生效（如 MX Master）。"))),
         ])
         g.cell(atColumnIndex: 0, rowIndex: 2).yPlacement = .top
@@ -1489,6 +1494,7 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
     }
 
     func reload() {
+        horizontalWheelAction.selectItem(at: ZoomableImageView.hWheelNavigates ? 0 : 1)
         let mouseZooms = ZoomableImageView.mouseWheelZooms
         mouseWheelAction.selectedSegment = mouseZooms ? 1 : 0
         commandWheelAction.stringValue = mouseZooms ? L10n.t("wheel.navigate", "切换上一张 / 下一张") : L10n.t("wheel.zoom", "缩放图片")
@@ -1499,6 +1505,10 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
         invertNav.state = ZoomableImageView.wheelNavInverted ? .on : .off
         wheelNote.stringValue = nav ? L10n.t("wheel.navigate.on", "按住 ⌘ 并用双指上下滑动即可缩放。")
                                     : L10n.t("wheel.zoom.on", "按住 ⌘ 并用双指滑动即可平移。")
+    }
+
+    @objc private func horizontalWheelChanged() {
+        ZoomableImageView.hWheelNavigates = horizontalWheelAction.indexOfSelectedItem == 0
     }
 
     @objc private func mouseWheelChanged() {
@@ -1739,7 +1749,7 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
     }
 
     private func name(for action: ShortcutAction) -> String {
-        action == .playVideo ? "Photos · " + action.title : action.title
+        action == .playVideo ? L10n.t("guide.library", "系统照片图库") + " · " + action.title : action.title
     }
 
     func controlTextDidChange(_ obj: Notification) {
