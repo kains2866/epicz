@@ -42,6 +42,7 @@ public enum CleanupVisualVerification {
 
     public static func verify(_ a: CGImage, _ b: CGImage) -> CleanupVisualEvidence? {
         guard let left = VisualRaster(a), let right = VisualRaster(b) else { return nil }
+        guard textured(left), textured(right) else { return nil }
         let resized = max(a.width,a.height) != max(b.width,b.height)
         for orientation in 0..<8 {
             let view = View(image: right, orientation: orientation)
@@ -64,6 +65,14 @@ public enum CleanupVisualVerification {
             }
         }
         return nil
+    }
+
+    // Flat backgrounds dominate document screenshots. A few strong glyph
+    // edges alone can otherwise produce a perfect correlation.
+    private static func textured(_ image: VisualRaster) -> Bool {
+        var bins = [Int](repeating: 0, count: 64)
+        for luma in image.gray { bins[luma/4] += 1 }
+        return bins.sorted().suffix(2).reduce(0,+) * 2 < image.gray.count
     }
 
     private static func valid(_ m: Model, _ ref: VisualRaster, _ view: View) -> Bool {
@@ -177,6 +186,17 @@ public enum CleanupVisualVerification {
         let coverage = box.width*box.height
         let cropped = coverage < 0.975
         guard similarity >= (cropped ? 0.94 : 0.98), error < (cropped ? 18 : 10) else { return nil }
+        // Localized changes (eyes, expressions, small moving objects) can be
+        // nearly invisible in the global RMS. Reject concentrated residuals.
+        if !cropped {
+            let columns = (other.w-1)/2
+            var tiles = [Int](repeating: 0, count: 16*16)
+            for i in ac.indices where abs(ac[i]*sb/sa-bc[i]) > 48 {
+                let tile = (i/columns/8)*16 + (i%columns)/8
+                tiles[tile] += 1
+                if tiles[tile] >= 12 { return nil }
+            }
+        }
         let offset = sqrt((color*color).sum()/3)/Double(n)
         return CleanupVisualEvidence(crop: cropped ? box : nil, cropInFirst: forward,
             quarterTurns: view.orientation%4, mirrored: view.orientation >= 4,

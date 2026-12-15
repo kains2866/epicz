@@ -138,3 +138,72 @@ extension CleanupVisualTests {
         }
     }
 }
+
+extension CleanupVisualTests {
+    func testDirectEvidence() {
+        let edges = [("b","c"), ("a","b"), ("b","a"), ("a","a")]
+        XCTAssertEqual(CleanupVisualGroups.groups(edges), [["a","b"], ["b","c"]])
+        XCTAssertEqual(CleanupVisualGroups.groups(edges + [("c","a")]), [["a","b","c"]])
+        XCTAssertEqual(CleanupVisualGroups.groups(edges.reversed()), CleanupVisualGroups.groups(edges))
+    }
+
+    func testClassificationMatrix() {
+        let original = scene(8)
+        let bounds = CGRect(x: 0, y: 0, width: 480, height: 360)
+        func edit(_ rect: CGRect, gray: CGFloat) -> CGImage {
+            draw { c in
+                c.draw(original, in: bounds)
+                c.setFillColor(gray: gray, alpha: 1)
+                c.fillEllipse(in: rect)
+            }
+        }
+        func bordered(_ image: CGImage) -> CGImage {
+            draw { $0.draw(image, in: bounds.insetBy(dx: 65, dy: 65)) }
+        }
+        let text = draw { c in
+            c.setFillColor(gray: 0, alpha: 1)
+            for y in stride(from: 30, to: 320, by: 22) {
+                for x in stride(from: 28, to: 440, by: 10) {
+                    c.fill(CGRect(x: x, y: y, width: 3, height: 12))
+                    c.fill(CGRect(x: x, y: y+10, width: 7, height: 2))
+                }
+            }
+        }
+        let flat = draw { _ in }
+        let mouth = CGRect(x: 210, y: 145, width: 48, height: 10)
+        let negatives = [(original, scene(9)), (original, edit(CGRect(x: 120,y: 100,width: 65,height: 40), gray: 0.1)),
+                         (edit(mouth, gray: 0.05), edit(mouth, gray: 0.95)), (bordered(original), bordered(scene(12))),
+                         (flat, flat), (text, text), (original, original.cropping(to: CGRect(x: 64,y: 84,width: 95,height: 90))!)]
+        let positives = [jpeg(original), variant(original, scale: 0.6), variant(original, tint: true),
+                         variant(original, turns: 3, mirror: true), original.cropping(to: crops[1])!]
+        let tp = positives.filter { CleanupVisualVerification.verify(original,$0) != nil }.count
+        let fp = negatives.enumerated().filter { i, pair in
+            let accepted = CleanupVisualVerification.verify(pair.0,pair.1) != nil
+            XCTAssertFalse(accepted, "negative \(i)")
+            return accepted
+        }.count
+        print("visual TP=\(tp) FP=\(fp) TN=\(negatives.count-fp) FN=\(positives.count-tp)")
+        XCTAssertEqual(tp, positives.count)
+    }
+}
+
+extension CleanupVisualTests {
+    func testExhaustiveCandidateRecall() {
+        let index = CleanupVisualSearch()
+        let images = [scene(30),scene(31),scene(32)]
+        for (i,image) in images.enumerated() { _ = index.insert(CleanupVisualSignature(image: image)!, id: String(i)) }
+        var verified = 0, recovered = 0
+        for (i,image) in images.enumerated() {
+            for (j,query) in [jpeg(image), image.cropping(to: crops[1])!].enumerated() {
+                let hits = index.insert(CleanupVisualSignature(image: query)!, id: "query-\(i)-\(j)")
+                for (k,source) in images.enumerated() where CleanupVisualVerification.verify(source,query) != nil {
+                    verified += 1
+                    if hits.contains(String(k)) { recovered += 1 }
+                }
+            }
+        }
+        print("visual exhaustive recovered \(recovered)/\(verified)")
+        XCTAssertEqual(verified,6)
+        XCTAssertEqual(recovered,verified)
+    }
+}
