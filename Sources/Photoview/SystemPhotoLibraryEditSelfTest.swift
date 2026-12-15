@@ -49,11 +49,16 @@ enum SystemPhotoLibraryEditSelfTest {
             draft.canWriteContent = { true }
             draft.initialFilter = selection
             draft.prepare()
+            draft.setValidating(true)
             provider.prepares.last?.finish(.success(.init(image: image)))
+            guard !draft.canSaveDraft, draft.canContinue(with: draft.item) else { return false }
             guard !draft.canSaveDraft else { return false }
             draft.cancelOperation(nil)
             let deadline = Date().addingTimeInterval(5)
             while !draft.canSaveDraft && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+            guard draft.canSaveDraft else {
+                NSLog("LIBRARYEDITTEST lost initial filter during validation"); return false
+            }
             draft.saveEdit()
             draft.saveEdit()
             guard provider.recipes.count == 1, provider.recipes.first?.lut?.intensity == 0.4,
@@ -118,6 +123,19 @@ enum SystemPhotoLibraryEditSelfTest {
         provider.prepares.last?.finish(.success(.init(image: image, recipe: recipe, canRevert: true)))
         guard let reopened = editor(), wait({ reopened.toggleFilters(); return panel() != nil }),
               let controls = panel(), !reopened.canSaveDraft else { return false }
+        reopened.setValidating(true)
+        controls.showSelection(.init(asset: selection.asset, lut: selection.lut, intensity: 0.3))
+        guard !reopened.canSaveDraft, reopened.canContinue(with: reopened.item), wait({ reopened.canSaveDraft }) else {
+            NSLog("LIBRARYEDITTEST lost pending selection during validation"); return false
+        }
+        // A transient failure blocks publication until the next matching render succeeds.
+        controls.onSelectionFailure?()
+        guard !reopened.canSubmitDraft else { return false }
+        reopened.beginCrop()
+        reopened.cancelOperation(nil)
+        guard wait({ reopened.canSaveDraft }) else {
+            NSLog("LIBRARYEDITTEST matching rerender did not recover"); return false
+        }
         let start = CFAbsoluteTimeGetCurrent()
         for step in (20...60).reversed() {
             controls.showSelection(.init(asset: selection.asset, lut: selection.lut, intensity: Double(step) / 100))

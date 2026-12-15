@@ -516,7 +516,9 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     private func loadFilter(_ saved: LibraryEditRecipe) {
-        if let initialFilter { changeFilter(initialFilter); return }
+        // Preparation can finish while a Photos snapshot is being revalidated. The
+        // initial selection belongs to this draft even while its controls are locked.
+        if let initialFilter { filter = initialFilter; return }
         guard let ref = saved.lut else { return }
         loadingFilter = true
         filterTask = Task { [weak self] in
@@ -533,7 +535,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     private func changeFilter(_ selection: EpiczLUTPanel.Selection?) {
-        guard canAdjust else { return }
+        guard editableInput != nil, !invalidated, draftExport == nil else { return }
         filterTask?.cancel()
         loadingFilter = false
         filterFailed = false
@@ -542,6 +544,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     private func failFilter() {
+        rendered = nil
         filterFailed = true
         status.stringValue = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")
         updateControls()
@@ -552,13 +555,19 @@ final class SystemPhotoLibraryEditView: NSView {
         rendered = nil
         guard let source = canvas.unfilteredDisplayImage else { return }
         if filter == nil { canvas.setLUTPreview(nil, for: source) }
-        if status.stringValue == L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") { status.stringValue = "" }
+        if !filterFailed, status.stringValue == L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") { status.stringValue = "" }
         if let filter, let recipe, let input = editableInput {
             let cropping = canvas.isCropping
             let finish: @MainActor (Result<CGImage, Error>) -> Void = { [weak self] result in
                 guard let self, self.canvas.unfilteredDisplayImage === source, self.editableInput != nil else { return }
                 switch result {
                 case .success(let image):
+                    // A successfully retried render can recover a temporary failure. A
+                    // different unresolved panel selection must still block submission.
+                    if self.filterFailed, self.panel?.exportBlockReason == nil {
+                        self.filterFailed = false
+                        if self.status.stringValue == L10n.t("exp.preset.lutUnavailable", "LUT 无法使用") { self.status.stringValue = "" }
+                    }
                     if !cropping { self.rendered = (recipe, image) }
                     self.canvas.setLUTPreview(image, for: source, intensity: filter.intensity)
                     self.updateControls()
@@ -709,6 +718,7 @@ final class SystemPhotoLibraryEditView: NSView {
         guard canSubmitDraft, let input = editableInput, let output,
               let window, window.attachedSheet == nil, checkAccess() else { return }
         let operation = LibraryPhotoExport()
+        panel?.close()
         draftExport = operation
         status.stringValue = L10n.t("msg.exporting", "导出中…")
         updateControls()
