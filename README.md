@@ -26,7 +26,7 @@ Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel t
 2. **Compare the close calls.** Select 2–9 frames in the filmstrip and press `⌥C`. Press `⇧L` to pan and zoom the panes together. Return to a single portrait with `Esc`, then press `E` to inspect the eyes. Press `E` again to restore your view.
 3. **Check the files behind each frame.** If you shot both formats, turn on **Photo → Merge JPG and RAW**. A unique pair in the same folder occupies one spot in the filmstrip. Press `V` to switch between the two files. Both stay on disk.
 
-Use `⇧⌘K` to review possible duplicates, similar bursts, closed eyes and blur in Cleanup Mode. Check the filenames and ratings in the preview before moving anything to the Trash.
+Press `⇧⌘K` to open or close Cleanup Mode and review possible duplicates, similar bursts, closed eyes and blur. In folders, check filenames and ratings before moving files to the Trash. In Photos, the shortcut opens a read-only quality review of the first 2,000 items in the current album or search results, using only locally available images.
 
 ## Find, edit and deliver photos
 

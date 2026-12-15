@@ -2366,6 +2366,11 @@ private final class ViewerMainMenu: NSMenu {
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
             let folder = window.contentViewController as? ViewerViewController
             let photos = window.contentViewController as? SystemPhotoLibraryViewController
+            if action == .cleanup, folder != nil || photos != nil {
+                if let photos { photos.toggleCleanup(nil) }
+                if let folder, folder.cleanup != nil || folder.folder.count > 0 { folder.toggleCleanup(nil) }
+                return true
+            }
             if folder?.cleanup != nil, let action,
                action.routesToViewer || action == .saveRotation || action == .exportAs { return true }
             if let viewer = window.contentViewController as? ViewerCommandHandling,
