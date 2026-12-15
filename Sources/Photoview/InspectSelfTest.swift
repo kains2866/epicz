@@ -316,6 +316,8 @@ extension ViewerViewController {
         try? fm.copyItem(at: plainURL, to: br2)
         // 给 br1 配一个 .xmp 附属文件，验证重命名同步跟走
         let br1Xmp = brDir.appendingPathComponent("DSC001.xmp")
+        let movie = brDir.appendingPathComponent("DSC001.MOV")
+        try? Data("movie".utf8).write(to: movie)
         try? "<x:xmpmeta/>".write(to: br1Xmp, atomically: true, encoding: .utf8)
 
         let plainCompat = BatchRenameEngine.expand(template: "Tokyo", url: br1, seq: 1)
@@ -332,7 +334,8 @@ extension ViewerViewController {
             ImageItem(url: br1, modified: Date(), fileSize: 100),
             ImageItem(url: br2, modified: Date(), fileSize: 100),
         ]
-        let acc = BatchRenameAccessory(items: sampleItems, folderName: "Trip")
+        let acc = BatchRenameAccessory(items: sampleItems, folderName: "Trip",
+                                       sampleMetas: sampleItems.map { BatchRenameEngine.readMeta(url: $0.url) })
         acc.presetPopup.selectItem(at: 2)   // {date}_{time}_{camera}_{seq}
         acc.presetPopup.sendAction(acc.presetPopup.action, to: acc.presetPopup.target)
         check(acc.templateText == "{date}_{time}_{camera}_{seq}", "BatchRenameAccessory preset switch -> '\(acc.templateText)'")
@@ -356,11 +359,37 @@ extension ViewerViewController {
         }
 
         // Execute rename with EXIF template and verify .xmp sidecar moved too
-        let brRes = BatchRenameEngine.execute(items: sampleItems, template: "{date}_{camera}_{seq}", startSeq: 5)
+        let movieOnly = BatchRenameEngine.execute(items: [ImageItem(url: movie)], template: "split", startSeq: 1)
+        check(movieOnly.failed == 1 && fm.fileExists(atPath: movie.path), "selecting only a paired MOV cannot split the pair")
+        let brRes = BatchRenameEngine.execute(items: [ImageItem(url: movie)] + sampleItems, template: "{date}_{camera}_{seq}", startSeq: 5)
         let br1Expected = brDir.appendingPathComponent("20261122_ILCE-7M4_005.jpg")
         let br1XmpExpected = brDir.appendingPathComponent("20261122_ILCE-7M4_005.xmp")
         check(brRes.renamed == 2 && fm.fileExists(atPath: br1Expected.path) && fm.fileExists(atPath: br1XmpExpected.path),
               "BatchRenameEngine.execute renamed 2 files + companion .xmp (renamed=\(brRes.renamed))")
+
+        let collision = Data("occupied".utf8)
+        try? collision.write(to: br1Xmp, options: .withoutOverwriting)
+        let partial = BatchRenameEngine.undo(brRes.undoGroups)
+        check(partial.failed == 1 && partial.renamed == 1 && partial.undoGroups.count == 1
+              && (try? Data(contentsOf: br1Xmp)) == collision && fm.fileExists(atPath: br1Expected.path)
+              && fm.fileExists(atPath: br1XmpExpected.path) && fm.fileExists(atPath: br2.path),
+              "undo skips the entire colliding group and restores independent files")
+        try? fm.removeItem(at: br1Xmp)
+        let retry = BatchRenameEngine.undo(partial.undoGroups)
+        check(retry.renamed == 1 && retry.undoGroups.isEmpty && fm.fileExists(atPath: br1.path)
+              && fm.fileExists(atPath: br1Xmp.path) && (try? Data(contentsOf: movie)) == Data("movie".utf8),
+              "retry restores photo, MOV and XMP (\(retry.blockedReason ?? "ok"))")
+        let again = BatchRenameEngine.execute(items: [sampleItems[1]], template: "changed", startSeq: 1)
+        let replaced = brDir.appendingPathComponent("changed-001.png")
+        try? collision.write(to: replaced, options: .atomic)
+        check(BatchRenameEngine.undo(again.undoGroups).failed == 1 && !fm.fileExists(atPath: br2.path)
+              && (try? Data(contentsOf: replaced)) == collision, "undo refuses a replaced file")
+        let raw = brDir.appendingPathComponent("DSC001.dng")
+        try? Data("raw".utf8).write(to: raw)
+        let linked = BatchRenameEngine.execute(items: [sampleItems[0]], template: "linked", startSeq: 1)
+        check(linked.failed == 1 && linked.undoGroups.isEmpty && [raw, br1, br1Xmp, movie].allSatisfy {
+            fm.fileExists(atPath: $0.path)
+        }, "linked RAW, JPEG, XMP and MOV remain intact")
 
         // MARK: 5. External Drive Fast-Open (Prefetched FolderModel + EmbeddedPreview 4MB fast scan & fallback)
         let extDir = root.appendingPathComponent("extdrive")
@@ -461,6 +490,37 @@ extension ViewerViewController {
         check(inspect.histogramView.isHidden && !imageView.debugInspectHasMask && !imageView.debugAFVisible,
               "all 4 inspect overlays cleanly turned off")
 
+        let selectionDir = root.appendingPathComponent("rename-selection", isDirectory: true)
+        try? fm.createDirectory(at: selectionDir, withIntermediateDirectories: true)
+        let originals = ["one.jpg", "two.jpg", "three.jpg"].map { selectionDir.appendingPathComponent($0) }
+        for file in originals { try? fm.copyItem(at: sceneURL, to: file) }
+        open(url: originals[0])
+        let loaded = Date().addingTimeInterval(4)
+        while Date() < loaded && folder.count != 3 { pump() }
+        check(batchRenameItems.count == 1, "single selection targets only current photo")
+        if folder.count == 3 {
+            filmstrip.collectionView.selectionIndexPaths = [IndexPath(item: 0, section: 0), IndexPath(item: 2, section: 0)]
+            let targets = batchRenameItems, untouched = folder.items[1].url
+            check(targets.map(\.url) == [folder.items[0].url, folder.items[2].url], "rename follows filmstrip selection order")
+            runBatchRename(in: selectionDir) {
+                guard !Thread.isMainThread else { return BatchRenameEngine.Outcome() }
+                return BatchRenameEngine.execute(items: targets, template: "selected", startSeq: 1)
+            }
+            func waitForRename() {
+                let end = Date().addingTimeInterval(5)
+                while isProcessing && Date() < end { pump() }
+            }
+            waitForRename()
+            check(!isProcessing && fm.fileExists(atPath: untouched.path) && stripPicked.count == 2
+                  && stripPicked.allSatisfy { $0.lastPathComponent.hasPrefix("selected-") },
+                  "background rename retains selection and skips unrelated photo")
+            if !targets.isEmpty && !fm.fileExists(atPath: targets[0].url.path) {
+                undo(nil)
+                waitForRename()
+                check(originals.allSatisfy { fm.fileExists(atPath: $0.path) } && stripPicked == targets.map(\.url),
+                      "viewer undo restores names and selection")
+            }
+        }
         print("INSPECT summary [\(lang)] checks=\(checks) failures=\(failures)")
         fflush(stdout)
         NSApp.terminate(nil)

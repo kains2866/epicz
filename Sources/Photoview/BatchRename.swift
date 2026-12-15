@@ -98,28 +98,61 @@ enum BatchRenameEngine {
         return sanitized.isEmpty ? String(format: "%03d", max(0, seq)) : sanitized
     }
 
-    /// 执行批量重命名（重名自动避让、同步改 .xmp / .MOV / 关联文件与 CardMarks）
-    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = [])
-        -> (renamed: Int, newNameMap: [URL: String], blockedReason: String?, failed: Int) {
-        guard let folderURL = items.first?.url.deletingLastPathComponent() else { return (0, [:], nil, 0) }
-        let fm = FileManager.default
-        let knownGroups = Dictionary(grouping: known + items.map(\.url), by: RawFileSafety.GroupKey.init)
-        var planned: [(source: URL, destination: URL)] = []
-        var reserved = Set<String>()
-        var renamed = 0
-        var map: [URL: String] = [:]
+    typealias Group = [RawFileSafety.FileMove]
+    struct Outcome {
+        var newNameMap: [URL: String] = [:]
+        var renamed: Int { newNameMap.count }
+        var undoGroups: [Group] = []
         var blockedReason: String?
         var failed = 0
-        var seq = max(0, startSeq)
+
+        mutating func reject(_ error: Error) {
+            failed += 1
+            if blockedReason == nil || (error as? RawFileSafety.MoveError)?.remaining.isEmpty == false {
+                blockedReason = error.localizedDescription
+            }
+        }
+    }
+
+    static func undo(_ groups: [Group]) -> Outcome {
+        var result = Outcome()
+        for group in groups.reversed() {
+            guard let main = group.first else { continue }
+            do {
+                _ = try ViewerViewController.renamePhoto(from: main.destination, to: main.source,
+                                                        known: [], reversing: group)
+                result.newNameMap[main.destination] = main.source.lastPathComponent
+            } catch {
+                result.reject(error)
+                result.undoGroups.append(group)
+            }
+        }
+        result.undoGroups.reverse()
+        return result
+    }
+
+    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = []) -> Outcome {
+        var result = Outcome()
+        let fm = FileManager.default
+        let knownGroups = Dictionary(grouping: known + items.map(\.url), by: RawFileSafety.GroupKey.init)
+        let selected = Set(items.map(\.url))
+        var planned: [(source: URL, destination: URL)] = []
+        var reserved = Set<String>()
+        var seq = min(Int(Int32.max), max(0, startSeq))
         for item in items {
+            let folderURL = item.url.deletingLastPathComponent()
             let ext = item.url.pathExtension
+            if ext.lowercased() == "mov", let group = knownGroups[RawFileSafety.GroupKey(item.url)],
+               group.contains(where: { selected.contains($0) && LivePhoto.movie(for: $0) == item.url }) {
+                continue // The selected still owns this move, regardless of filmstrip order.
+            }
             let meta = readMeta(url: item.url, fallbackDate: item.modified)
             var base = expand(template: template, url: item.url, seq: seq, meta: meta)
             var candidate = ext.isEmpty ? base : "\(base).\(ext)"
             var suffix = 2
             while candidate != item.url.lastPathComponent,
                   fm.fileExists(atPath: folderURL.appendingPathComponent(candidate).path) || reserved.contains(candidate.lowercased()) {
-                if template.lowercased().contains("{seq") || !template.contains("{") {
+                if template.lowercased().contains("{seq}") || template.lowercased().contains("{seq4}") || !template.contains("{") {
                     seq += 1
                     base = expand(template: template, url: item.url, seq: seq, meta: meta)
                 } else {
@@ -138,19 +171,14 @@ enum BatchRenameEngine {
         for (source, destination) in planned {
             let related = knownGroups[RawFileSafety.GroupKey(source)] ?? []
             do {
-                _ = try ViewerViewController.renamePhoto(from: source, to: destination, known: related)
-                renamed += 1
-                map[source] = destination.lastPathComponent
+                let group = try ViewerViewController.renamePhoto(from: source, to: destination, known: related)
+                result.undoGroups.append(group)
+                result.newNameMap[source] = destination.lastPathComponent
             } catch {
-                failed += 1
-                if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty {
-                    blockedReason = failure.localizedDescription
-                } else {
-                    blockedReason = blockedReason ?? error.localizedDescription
-                }
+                result.reject(error)
             }
         }
-        return (renamed, map, blockedReason, failed)
+        return result
     }
 }
 
@@ -164,9 +192,9 @@ final class BatchRenameAccessory: NSView, NSTextFieldDelegate {
     private let sampleMetas: [BatchRenameEngine.Meta]
     private let folderName: String
 
-    init(items: [ImageItem], folderName: String) {
+    init(items: [ImageItem], folderName: String, sampleMetas: [BatchRenameEngine.Meta]) {
         self.sampleItems = Array(items.prefix(3))
-        self.sampleMetas = self.sampleItems.map { BatchRenameEngine.readMeta(url: $0.url, fallbackDate: $0.modified) }
+        self.sampleMetas = sampleMetas
         self.folderName = folderName
         super.init(frame: NSRect(x: 0, y: 0, width: 410, height: 158))
         build()
@@ -175,7 +203,7 @@ final class BatchRenameAccessory: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     var templateText: String { templateField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var startNumber: Int { max(0, Int(startField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 1) }
+    var startNumber: Int { min(Int(Int32.max), max(0, Int(startField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 1)) }
 
     private func build() {
         for p in BatchRenameEngine.presets {

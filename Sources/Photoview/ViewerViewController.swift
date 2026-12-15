@@ -2801,6 +2801,7 @@ final class ViewerViewController: NSViewController {
         get { storedTrash }
         set {
             storedTrash = newValue
+            if newValue != nil { lastBatchRename = [] }
             TrashLedger.save(newValue)
         }
     }
@@ -2842,9 +2843,17 @@ final class ViewerViewController: NSViewController {
         flash(msg, seconds: pending.isEmpty ? 2.8 : 5)
     }
 
-    /// 编辑菜单的「撤销」（⌘Z）：在输入框里时照常撤销文字，否则放回刚才删掉的照片
+    private static var lastBatchRename: [BatchRenameEngine.Group] = []
+
     @objc func undo(_ sender: Any?) {
         if let w = view.window, w.firstResponder is NSText { w.undoManager?.undo(); return }
+        guard !isProcessing else { return }
+        let groups = Self.lastBatchRename
+        if let source = groups.first?.first?.destination {
+            Self.lastBatchRename = []
+            runBatchRename(in: source.deletingLastPathComponent()) { BatchRenameEngine.undo(groups) }
+            return
+        }
         restoreLastTrash(sender)
     }
 
@@ -4593,7 +4602,11 @@ final class ViewerViewController: NSViewController {
     }
 
     static func renamePhoto(from source: URL, to destination: URL, known: [URL],
-                            migrateMark: (URL, URL) -> Bool = CardMarks.rename(from:to:)) throws -> [URL] {
+                            reversing previous: [RawFileSafety.FileMove]? = nil,
+                            migrateMark: (URL, URL) -> Bool = CardMarks.rename(from:to:)) throws -> [RawFileSafety.FileMove] {
+        if LivePhoto.movie(for: destination) != nil, RawFileSafety.GroupKey(source) != RawFileSafety.GroupKey(destination) {
+            throw RawFileSafety.safetyError(RawFileSafety.linkedMessage)
+        }
         if let reason = RawFileSafety.validRename(from: source, to: destination, known: known) {
             throw RawFileSafety.safetyError(reason)
         }
@@ -4601,14 +4614,35 @@ final class ViewerViewController: NSViewController {
               let directory = RawFileSafety.Directory(at: RawFileSafety.parent(of: source)) else {
             throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
         }
+        if source.pathExtension.lowercased() == "mov",
+           directory.members(of: source).contains(where: { LivePhoto.movie(for: $0) != nil }) {
+            throw RawFileSafety.safetyError(RawFileSafety.linkedMessage)
+        }
         let companions = try companionRenames(of: source, to: destination, sidecar: directory.sidecar(for: source))
-        let moves = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
+        var moves = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
+        if let previous {
+            // Never adopt a newly attached companion or rename a replacement at the same path.
+            guard moves.count == previous.count else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
+            moves = try moves.map { move in
+                guard let original = previous.first(where: {
+                    $0.destination.lastPathComponent == move.source.lastPathComponent &&
+                    RawFileSafety.parent(of: $0.destination) == RawFileSafety.parent(of: move.source)
+                }), original.identity.isSameFile(as: move.identity),
+                   RawFileSafety.parent(of: original.source) == RawFileSafety.parent(of: move.destination) else {
+                    throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                }
+                guard !RawFileSafety.pathExists(original.source) else {
+                    throw RawFileSafety.safetyError(RawFileSafety.restoreCollisionMessage)
+                }
+                return RawFileSafety.FileMove(source: move.source, destination: original.source, identity: move.identity)
+            }
+        }
         try RawFileSafety.moveTogether(moves) { count in
             if count == moves.count, !migrateMark(source, destination) {
                 throw RawFileSafety.safetyError(L10n.f("msg.markFailed", "标记没能写入：%@", source.lastPathComponent))
             }
         }
-        return moves.map(\.destination)
+        return moves
     }
 
     private typealias TransferGroup = (base: String, main: URL, files: [URL])
@@ -5602,7 +5636,7 @@ final class ViewerViewController: NSViewController {
         let renamedFiles: [URL]
         do {
             let dest = folderURL.appendingPathComponent(candidate)
-            renamedFiles = try Self.renamePhoto(from: item.url, to: dest, known: folder.knownPhotoFiles)
+            renamedFiles = try Self.renamePhoto(from: item.url, to: dest, known: folder.knownPhotoFiles).map(\.destination)
         } catch {
             if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty { folderDidChange(removing: true) }
             flash(L10n.f("msg.renameFailed", "重命名失败： %@", error.localizedDescription), seconds: 5)
@@ -6172,13 +6206,33 @@ final class ViewerViewController: NSViewController {
     var isPeeking: Bool { peekSaved != nil }
     // MARK: - 批量重命名
 
+    var batchRenameItems: [ImageItem] {
+        let selected = Set(actionURLs)
+        return folder.items.filter { selected.contains($0.url) }
+    }
+
     @objc func batchRename(_ sender: Any?) {
-        guard !folder.items.isEmpty, !isProcessing, let current = folder.current else { return }
-        let folderName = current.url.deletingLastPathComponent().lastPathComponent
+        guard !isProcessing, cleanup == nil, compareView == nil, let directory = folder.folderURL else { return }
+        let items = batchRenameItems
+        guard !items.isEmpty else { return }
+        let generation = folderGeneration
+        isProcessing = true
+        Task { @MainActor [weak self] in
+            let metas = await Task.detached(priority: .userInitiated) {
+                items.prefix(3).map { BatchRenameEngine.readMeta(url: $0.url, fallbackDate: $0.modified) }
+            }.value
+            guard let self else { return }
+            self.isProcessing = false
+            guard self.folderGeneration == generation, self.actionURLs == items.map(\.url) else { return }
+            self.confirmBatchRename(items, in: directory, metas: metas)
+        }
+    }
+
+    private func confirmBatchRename(_ items: [ImageItem], in directory: URL, metas: [BatchRenameEngine.Meta]) {
         let alert = NSAlert()
         alert.messageText = L10n.t("br.title", "批量重命名")
-        alert.informativeText = L10n.f("br.infoTemplate", "将当前文件夹 %d 张图片按模板重命名（支持 EXIF 变量，留纯前缀自动编号）。", folder.count)
-        let acc = BatchRenameAccessory(items: folder.items, folderName: folderName)
+        alert.informativeText = L10n.f("msg.picked", "已选中 %d 张", items.count)
+        let acc = BatchRenameAccessory(items: items, folderName: directory.lastPathComponent, sampleMetas: metas)
         alert.accessoryView = acc
         alert.addButton(withTitle: L10n.t("br.button", "重命名"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
@@ -6189,22 +6243,48 @@ final class ViewerViewController: NSViewController {
             flash(L10n.t("msg.prefixEmpty", "前缀不能为空"))
             return
         }
-        let oldCurrentURL = current.url
-        let folderURL = oldCurrentURL.deletingLastPathComponent()
-        let res = BatchRenameEngine.execute(items: folder.items, template: tpl, startSeq: acc.startNumber, known: folder.knownPhotoFiles)
-        let newNameOfCurrent = res.newNameMap[oldCurrentURL]
-        closePhotoSearchForTransition()
-        folderGeneration += 1
-        folder.open(url: folderURL)
-        if let newName = newNameOfCurrent {
-            folder.jump(to: folder.items.firstIndex { $0.url.lastPathComponent == newName } ?? 0)
+        guard folder.folderURL == directory, actionURLs == items.map(\.url), !isProcessing else { return }
+        let start = acc.startNumber, known = folder.knownPhotoFiles
+        runBatchRename(in: directory) {
+            BatchRenameEngine.execute(items: items, template: tpl, startSeq: start, known: known)
         }
-        prefetchedURLs.removeAll()
-        filmstrip.collectionView.reloadData()
-        showImage(resetToFit: true)
-        showFirstAfterResort = false
-        loadCaptureDatesIfNeeded()
-        view.window?.makeFirstResponder(imageView)
+    }
+
+    func runBatchRename(in directory: URL, operation: @escaping () -> BatchRenameEngine.Outcome) {
+        isProcessing = true
+        let generation = folderGeneration, selected = actionURLs, current = folder.current?.url
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { operation() }.value
+            if !result.undoGroups.isEmpty { Self.lastBatchRename = result.undoGroups }
+            guard let self else { return }
+            defer { self.isProcessing = false }
+            self.reportBatchRename(result)
+            guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
+            self.closePhotoSearchForTransition()
+            let items = self.folder.allItems, revision = self.folder.membershipRevision
+            let changes = await Task.detached(priority: .userInitiated) {
+                FolderModel.scan(folderURL: directory, knownItems: items)
+            }.value
+            guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
+            guard revision == self.folder.membershipRevision, !changes.listingFailed else {
+                self.requestFolderScan()
+                return
+            }
+            self.scanNumber &+= 1
+            self.applyFolderScan(changes, confirmed: Set(result.newNameMap.keys))
+            func mapped(_ url: URL) -> URL {
+                result.newNameMap[url].map { directory.appendingPathComponent($0) } ?? url
+            }
+            if let current, let index = self.folder.index(of: mapped(current)), index != self.folder.index {
+                self.folder.jump(to: index)
+                self.showImage(resetToFit: true)
+            }
+            let paths = self.selectionPaths(for: Set(selected.map(mapped)))
+            if !paths.isEmpty { self.filmstrip.collectionView.selectionIndexPaths = paths }
+        }
+    }
+
+    private func reportBatchRename(_ res: BatchRenameEngine.Outcome) {
         var message = L10n.f("msg.renamedCount", "已重命名 %d 张图片", res.renamed)
         if res.failed > 0 { message += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", res.failed) }
         if let reason = res.blockedReason { message += " · " + reason }
@@ -6521,7 +6601,7 @@ extension ViewerViewController: NSMenuItemValidation {
         }
         if menuItem.action == #selector(undo(_:)) {
             if let w = view.window, w.firstResponder is NSText { return w.undoManager?.canUndo ?? false }
-            return Self.canRestoreTrash && !isProcessing
+            return (!Self.lastBatchRename.isEmpty || Self.canRestoreTrash) && !isProcessing
         }
         if menuItem.action == #selector(NSText.selectAll(_:)) {
             if let w = view.window, w.firstResponder is NSText { return true }
