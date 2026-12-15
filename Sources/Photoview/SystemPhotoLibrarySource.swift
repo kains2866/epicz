@@ -615,6 +615,12 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
 
+    var cleanupNamespace: String? { access.status == .authorized ? access.searchLibraryIdentifier : nil }
+
+    // A new loader has its own generation, observation and sort queue. Loading
+    // All Photos must never replace the album snapshot used by the parent.
+    func cleanupLoader() -> SystemPhotoLibrarySource { SystemPhotoLibrarySource(access: access) }
+
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
