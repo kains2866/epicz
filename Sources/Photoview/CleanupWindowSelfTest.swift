@@ -70,6 +70,22 @@ import PhotoKitProtocolCore
         check(!review.canDelete, "stale review cannot delete")
         parent.close()
         check(closed == 2 && original == folder.current?.url, "parent closure restores source")
+        let index = CleanupIndex(root: fixtures.appendingPathComponent("index"), retention: .forever)
+        for pass in 0..<3 {
+            if pass == 2 {
+                do { try data.write(to: fixtures.appendingPathComponent("image-3.png")) } catch { return 1 }
+                _ = folder.open(url: fixtures.appendingPathComponent("image-0.png"))
+            }
+            let run = CleanupRun(.folder(folder), full: false, index: index)
+            run.start()
+            let deadline = Date().addingTimeInterval(20)
+            while !run.finished && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+            // Screenshot files live alongside the inputs but are absent from
+            // the original snapshot. A fresh listing includes them on pass 3.
+            let expected = pass == 0 ? 3 : pass == 1 ? 0 : run.total - 3
+            check(run.finished && !run.indexFailed && run.analyzed == expected, "incremental analysis pass \(pass)")
+            check(run.session.duplicates.values.contains { $0.count == (pass == 2 ? 4 : 3) }, "reuse still compares new entries")
+        }
         let large = SearchFakeLibrary()
         large.analysisResult = .cloud
         let digest = SHA256.hash(data: data)

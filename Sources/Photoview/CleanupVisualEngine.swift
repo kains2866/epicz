@@ -6,6 +6,11 @@ struct CleanupFeatures: Codable, Sendable {
     var metrics: CleanupMetrics
     var signature: CleanupVisualSignature?
     var exposure: Double? = nil
+    struct Comparison: Codable, Sendable {
+        let version: String
+        let evidence: CleanupVisualEvidence?
+    }
+    var comparisons = [String: Comparison]()
 
     // Both analyses consume the same upright rendition on the generic executor.
     nonisolated static func analyze(_ image: CGImage) async -> CleanupFeatures {
@@ -43,12 +48,14 @@ actor CleanupVisualEngine {
     private let prints = CleanupPrintArchive()
     private var representatives: [String: String] = [:]
     private var digests: [String: String] = [:]
+    private var versions = [String: String]()
 
-    func insert(id: String, features: CleanupFeatures, date: Date?, pixels: CGSize, digest: String?, favorite: Bool, rating: Int,
+    func insert(id: String, version: String, features: CleanupFeatures, date: Date?, pixels: CGSize, digest: String?, favorite: Bool, rating: Int,
                 image: @escaping @MainActor (String, Int) async -> CGImage?) async -> [CleanupMatch] {
         guard !Task.isCancelled else { return [] }
         if let digest { markVerified(id: id, digest: digest) }
         guard isRepresentative(id), frames[id] == nil else { return [] }
+        versions[id] = version
 
         // Publish to both indexes before the first suspension. Concurrent inserts
         // can see this frame, but only the later insert can emit their pair.
@@ -69,14 +76,21 @@ actor CleanupVisualEngine {
             .sorted { distances[$0, default: .infinity] < distances[$1, default: .infinity] }.prefix(4)
         let pairs = visual + burst.filter { !visual.contains($0) }
         guard !pairs.isEmpty, !Task.isCancelled else { return [] }
-        let current = await image(id, 512)
+        var current: CGImage?
         var matches = [CleanupMatch]()
         for other in pairs {
             guard !Task.isCancelled else { return [] }
             var evidence: CleanupVisualEvidence?
-            if let current, let previous = await image(other, 512) {
-                guard !Task.isCancelled else { return [] }
-                evidence = autoreleasepool { CleanupVisualVerification.verify(previous, current) }
+            if let previous = features.comparisons[other], previous.version == versions[other] {
+                evidence = previous.evidence
+                comparisons[other] = previous
+            } else {
+                if current == nil { current = await image(id, 512) }
+                if let current, let previous = await image(other, 512), let version = versions[other] {
+                    guard !Task.isCancelled else { return [] }
+                    evidence = autoreleasepool { CleanupVisualVerification.verify(previous, current) }
+                    comparisons[other] = CleanupFeatures.Comparison(version: version, evidence: evidence)
+                }
             }
             guard evidence != nil || burst.contains(other) else { continue }
             let keeper = await keeperForPair(other, id, burst: evidence == nil)
@@ -85,6 +99,14 @@ actor CleanupVisualEngine {
         // A digest may have arrived while the provider was loading renditions.
         guard !Task.isCancelled, isRepresentative(id) else { return [] }
         return matches.filter { isRepresentative($0.a) }
+    }
+
+    // The scan serializes insertion and consumption. Keep only the bounded
+    // shortlist for the current entry, including verified negative results.
+    private var comparisons = [String: CleanupFeatures.Comparison]()
+    func takeComparisons() -> [String: CleanupFeatures.Comparison] {
+        defer { comparisons.removeAll(keepingCapacity: true) }
+        return comparisons
     }
 
     func markVerified(id: String, digest: String) {

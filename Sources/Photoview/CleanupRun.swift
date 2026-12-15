@@ -23,13 +23,18 @@ import PhotoKitProtocolCore
     private var pending = [CleanupIndex.Entry]()
     private let full: Bool
     private var ticket: CleanupIndex.Ticket?
-    private let index = CleanupStorage.index
+    private let index: CleanupIndex
+    private let persist: Bool
+    private(set) var indexFailed = false
+    private(set) var analyzed = 0
     private var scope: String { source.title + (source.album?.id ?? "") + ":\(total)" }
     private var accessible: Bool { !stopped && (source.provider?.permission ?? .allowed) == .allowed }
     var valid: Bool { accessible && source.namespace == namespace }
 
-    init(_ source: CleanupSource, full: Bool) {
+    init(_ source: CleanupSource, full: Bool, index: CleanupIndex? = nil) {
         self.source = source
+        self.index = index ?? CleanupStorage.index
+        self.persist = source.namespace != nil && (index != nil || !QuietTest.on)
         namespace = source.namespace
         self.full = full
         session = CleanupScanSession(fullVerification: full)
@@ -44,11 +49,13 @@ import PhotoKitProtocolCore
 
     func start() {
         task = Task(priority: .utility) {
-            let lease = await index.begin(namespace: namespace ?? UUID().uuidString, persistent: namespace != nil && !QuietTest.on)
+            let lease = await index.begin(namespace: namespace ?? UUID().uuidString, persistent: persist)
             ticket = lease
+            indexFailed = lease.unavailable
             await enumerate()
             if valid && !Task.isCancelled {
-                await flush()
+                if !session.batchComplete { await flush() }
+                guard valid && !Task.isCancelled else { await index.end(lease); ticket = nil; return }
                 finished = true
                 update?(true)
             }
@@ -112,12 +119,13 @@ import PhotoKitProtocolCore
         guard await ready(), photos[original.id] == nil else { return }
         var photo = original
         let id = photo.id
-        let version = "v1-\(CleanupScanner.metricsVersion)-\(CleanupScanner.printRevision)-" + photo.key.version
+        let version = "v2-\(CleanupScanner.metricsVersion)-\(CleanupScanner.printRevision)-" + photo.key.version
         var features: CleanupFeatures?
         if let ticket, let data = try? await index.load(id: id, version: version, ticket: ticket) {
             features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data)
         }
         if features == nil, let image = await photo.image(Int(CleanupScanner.analysisMaxPixel), provider: source.provider) {
+            analyzed += 1
             features = await CleanupFeatures.analyze(image)
         }
         guard await ready() else { return }
@@ -125,9 +133,6 @@ import PhotoKitProtocolCore
             photo.quality = CleanupResult.quality(features.metrics)
             photo.blurry = CleanupResult.isBlurry(features.metrics)
             photo.closed = !features.metrics.closedFaces.isEmpty
-            if let data = try? PropertyListEncoder().encode(features) {
-                pending.append(.init(id: id, version: version, data: data))
-            }
         } else { missing.insert(id) }
         photos[id] = photo
         order.append(id)
@@ -135,8 +140,14 @@ import PhotoKitProtocolCore
         for target in session.append(id: id, candidate: candidate) {
             guard await ready(), let prior = photos[target] else { return }
             let digest: String?
-            if let asset = prior.asset, let provider = source.provider {
+            let hashID = "sha256:" + target
+            if !full, prior.asset != nil, let ticket,
+               let cached = try? await index.load(id: hashID, version: prior.key.version, ticket: ticket),
+               cached.count == 64, let saved = String(data: cached, encoding: .utf8), saved.allSatisfy(\.isHexDigit) {
+                digest = saved
+            } else if let asset = prior.asset, let provider = source.provider {
                 digest = await provider.reviewIdentity(for: asset)?.stableDigest
+                if let digest { pending.append(.init(id: hashID, version: prior.key.version, data: Data(digest.utf8))) }
             } else { digest = await prior.fileDigest() }
             guard await ready() else { return }
             session.verify(id: target, digest: digest)
@@ -144,8 +155,8 @@ import PhotoKitProtocolCore
             if let digest { await engine.markVerified(id: target, digest: digest) }
             else { missing.insert(target) }
         }
-        if let features {
-            let edges = await engine.insert(id: id, features: features, date: photo.date, pixels: photo.pixels,
+        if var features {
+            let edges = await engine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
                                             digest: photos[id]?.digest, favorite: photo.asset?.isFavorite ?? false,
                                             rating: photo.asset?.nativeRating ?? 0) { [weak self] id, size in
                 guard let self, await self.ready() else { return nil }
@@ -153,6 +164,10 @@ import PhotoKitProtocolCore
             }
             guard await ready() else { return }
             matches += edges
+            features.comparisons = await engine.takeComparisons()
+            if let data = try? PropertyListEncoder().encode(features) {
+                pending.append(.init(id: id, version: version, data: data))
+            }
         }
         await publish()
     }
@@ -170,7 +185,8 @@ import PhotoKitProtocolCore
         guard let ticket, valid else { return }
         // Replay always checks each key and version. An old cursor alone cannot
         // prove that an album still has the same members in the same order.
-        try? await index.commit(pending, scope: scope, checkpoint: session.checked, ticket: ticket)
+        do { try await index.commit(pending, scope: scope, checkpoint: session.checked, ticket: ticket) }
+        catch { indexFailed = true }
         pending.removeAll(keepingCapacity: true)
     }
 }
