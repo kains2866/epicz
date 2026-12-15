@@ -778,7 +778,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, KeyCombo(event: event)?.isMenuCombo == false else { return false }
             if self.handleVideoKey(event) { return true }
             switch Shortcuts.action(for: event) {
-            case .prev, .next, .first, .last, .info, .filmstrip, .fullscreen, .pinWindow, .zoomEye:
+            case .prev, .next, .first, .last, .info, .filmstrip, .fullscreen, .pinWindow, .zoomEye, .cleanup:
                 self.canvas.keyDown(with: event)
                 return true
             default: return false
@@ -804,6 +804,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .border: self?.addBorder(nil)
             case .copyText: self?.copyAllText(nil)
             case .photoSearch: self?.showLibraryPhotoSearch(nil)
+            case .cleanup: self?.toggleCleanup(nil)
             default: break
             }
         }
@@ -830,7 +831,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .clipping: self?.toggleClipping(nil); return true
             case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .afPoint: self?.toggleAFPoint(nil); return true
-            case .zoomEye: return false
+            case .zoomEye, .cleanup: return false
             case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
                  .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText, .photoSearch,
                  .edit, .reveal, .wallpaper, .peek, .slideshow, .switchPair:
@@ -1220,7 +1221,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         switch action {
         case #selector(changeAlbum(_:)): return browseToolsAvailable
-        case #selector(showPhotoReview(_:)):
+        case #selector(toggleCleanup(_:)), #selector(showPhotoReview(_:)):
             return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
         case #selector(showLibraryPhotoSearch(_:)):
             menuItem.title = L10n.t("photoSearch.library", "搜索图库照片")
@@ -2107,6 +2108,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private let reviewPermits = PhotoSearchPermits(limit: 1)
     private var reviewAboveTransport: NSLayoutConstraint?
     private(set) var reviewView: SystemPhotoLibraryReviewView? { didSet { updateBrowseBar() } }
+
+    @objc func toggleCleanup(_ sender: Any?) {
+        guard acceptsLibraryMenu(sender), view.window?.attachedSheet == nil, libraryToolsAvailable else { return }
+        guard reviewView == nil else { return }
+        showPhotoReview(sender)
+    }
 
     /// Read-only review of what the gallery currently shows: the album, or the
     /// active search results. Only the first `windowLimit` photos are inspected

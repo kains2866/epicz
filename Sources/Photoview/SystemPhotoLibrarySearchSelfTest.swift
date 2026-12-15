@@ -1004,7 +1004,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         albumMenu.selectItem(at: 1)
         _ = albumMenu.sendAction(albumMenu.action, to: albumMenu.target)
         source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 3, offset: 13))
-        let action = NSSelectorFromString("showPhotoReview:")
+        let action = #selector(ViewerViewController.toggleCleanup(_:))
         let command = NSApp.mainMenu?.items.compactMap(\.submenu)
             .flatMap(\.items).first { $0.action == action }
         guard let command else {
@@ -1016,7 +1016,25 @@ enum SystemPhotoLibrarySearchSelfTest {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 check(NSApp.target(forAction: action, to: command.target, from: command) as? NSViewController === viewer,
                       "review command targets the active library")
-                check(NSApp.sendAction(action, to: command.target, from: command), "Tools menu invokes review")
+                let previous = Shortcuts.combo(for: .cleanup)
+                defer { Shortcuts.set(previous, for: .cleanup) }
+                func press(_ modifiers: NSEvent.ModifierFlags, _ k: String, _ code: UInt16) {
+                    let combo = KeyCombo(keyCode: code, mods: modifiers, chars: k)
+                    Shortcuts.set(combo, for: .cleanup)
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                        characters: k, charactersIgnoringModifiers: k, isARepeat: false, keyCode: code) else {
+                        check(false, "construct cleanup key"); return
+                    }
+                    if combo.isMenuCombo {
+                        check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "Tools menu invokes cleanup shortcut")
+                    } else { window.sendEvent(event) }
+                    check(viewer.reviewView != nil, "cleanup key opens Photos review")
+                }
+                press([.shift, .command], "k", 40)
+                let opened = viewer.reviewView
+                press([.shift], "k", 40)
+                check(opened === viewer.reviewView, "repeating the command preserves the active scan")
             }
         } catch {
             check(false, "could not activate the review fixture")

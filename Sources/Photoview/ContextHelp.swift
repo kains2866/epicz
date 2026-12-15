@@ -134,7 +134,7 @@ enum ContextHelp {
         [
             L10n.t("sc.fixed", "Esc · ⌘O · ⌘W · ⌘= · ⌘- · ⌘0 · ⌘1"), grids,
             presets + "    ⌘/  " + L10n.t("menu.shortcuts", "快捷键说明"), transport,
-            L10n.t("menu.cleanup", "清理模式") + " (Finder)   " + cleanupKeys,
+            L10n.t("menu.cleanup", "清理模式") + "   " + cleanupKeys,
         ]
         .filter { !$0.isEmpty }.joined(separator: "\n")
     }

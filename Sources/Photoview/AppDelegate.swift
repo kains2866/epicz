@@ -2281,7 +2281,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.cleanup", "清理模式"), #selector(ViewerViewController.toggleCleanup(_:)))
-            item(m, L10n.t("menu.reviewQuality", "复查照片质量…"), #selector(SystemPhotoLibraryViewController.showPhotoReview(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.wallpaper", "设为桌面壁纸"), #selector(ViewerViewController.setWallpaper(_:)))
         }

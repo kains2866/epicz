@@ -103,7 +103,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 SystemPhotoLibraryEditView.createTitle + " · " + t("photoLibrary.edit.createTip", "在图库新增一张，保留当前版本"),
                 file + SystemPhotoLibraryEditView.exportTitle,
                 SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
-                tools + t("menu.reviewQuality", "复查照片质量…"),
+                tools + ShortcutAction.cleanup.title,
                 find, EpiczPhotoSearchBar.nextBatchHelp,
                 file + LibraryOriginalPanel.title,
             ])
