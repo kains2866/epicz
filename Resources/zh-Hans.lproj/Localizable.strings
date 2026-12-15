@@ -599,6 +599,11 @@ Esc  先关掉右上角的照片信息
 "tip.unpin" = "取消置顶";
 "tip.share" = "分享";
 "menu.share" = "分享…";
+"cleanup.compare.reference" = "参考图";
+"cleanup.compare.candidate" = "对比图";
+"cleanup.compare.select" = "选择照片";
+"cleanup.compare.unavailable" = "图片不可用";
+"cleanup.compare.crop" = "参考图上的裁切区域";
 "menu.copyImage" = "复制图片";
 "menu.copySelectedImages" = "复制所选图片（共 %d 张）";
 "menu.pin" = "窗口置顶";

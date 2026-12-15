@@ -587,6 +587,11 @@ Return  إعادة تسمية الصورة الحالية
 "tip.unpin" = "إيقاف الإبقاء في المقدمة";
 "tip.share" = "مشاركة";
 "menu.share" = "مشاركة…";
+"cleanup.compare.reference" = "الصورة المرجعية";
+"cleanup.compare.candidate" = "صورة المقارنة";
+"cleanup.compare.select" = "تحديد الصورة";
+"cleanup.compare.unavailable" = "الصورة غير متاحة";
+"cleanup.compare.crop" = "منطقة الاقتصاص على الصورة المرجعية";
 "menu.copyImage" = "نسخ الصورة";
 "menu.copySelectedImages" = "نسخ الصور المحددة (%d)";
 "menu.pin" = "إبقاء النافذة في المقدمة";

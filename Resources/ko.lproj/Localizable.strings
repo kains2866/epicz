@@ -587,6 +587,11 @@ Return  현재 이미지 이름 변경
 "tip.unpin" = "항상 위에 표시 끄기";
 "tip.share" = "공유";
 "menu.share" = "공유…";
+"cleanup.compare.reference" = "기준 사진";
+"cleanup.compare.candidate" = "비교 사진";
+"cleanup.compare.select" = "사진 선택";
+"cleanup.compare.unavailable" = "이미지를 사용할 수 없음";
+"cleanup.compare.crop" = "기준 사진의 자르기 영역";
 "menu.copyImage" = "이미지 복사";
 "menu.copySelectedImages" = "선택한 이미지 복사(총 %d장)";
 "menu.pin" = "창을 항상 위에";

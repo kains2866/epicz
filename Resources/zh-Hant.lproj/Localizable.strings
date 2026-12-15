@@ -587,6 +587,11 @@ Return  重新命名目前圖片
 "tip.unpin" = "取消置頂";
 "tip.share" = "分享";
 "menu.share" = "分享…";
+"cleanup.compare.reference" = "參考圖";
+"cleanup.compare.candidate" = "比較照片";
+"cleanup.compare.select" = "選取照片";
+"cleanup.compare.unavailable" = "影像無法使用";
+"cleanup.compare.crop" = "參考圖上的裁切區域";
 "menu.copyImage" = "拷貝圖片";
 "menu.copySelectedImages" = "拷貝所選圖片（共 %d 張）";
 "menu.pin" = "視窗置頂";
