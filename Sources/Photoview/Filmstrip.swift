@@ -16,6 +16,7 @@ final class FilmstripView: NSScrollView {
     private var scrollSettleWork: DispatchWorkItem?
     private var programmaticScroll = false
     private var centering: FilmstripCenterAnimation?
+    private var observers: [NSObjectProtocol] = []
 
     // NSCollectionView asks its enclosing scroll view to enable a native scroller on layout.
     // The filmstrip already supplies the horizontal control, including in Always mode.
@@ -79,7 +80,7 @@ final class FilmstripView: NSScrollView {
         collectionView.postsFrameChangedNotifications = true
         for (name, obj) in [(NSView.boundsDidChangeNotification, contentView as NSView),
                             (NSView.frameDidChangeNotification, collectionView as NSView)] {
-            NotificationCenter.default.addObserver(forName: name, object: obj, queue: .main) { [weak self] _ in
+            let token = NotificationCenter.default.addObserver(forName: name, object: obj, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.scrollBar.needsDisplay = true
                 if self.scrollBar.isAccessibilityElement() {
@@ -87,7 +88,24 @@ final class FilmstripView: NSScrollView {
                 }
                 if name == NSView.boundsDidChangeNotification { self.noteScrollBoundsChanged() }
             }
+            observers.append(token)
         }
+    }
+
+    func tearDown() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
+        scrollSettleWork?.cancel()
+        scrollSettleWork = nil
+        isFastScrolling = false
+        cancelCentering()
+        collectionView.cancelPendingClick()
+        for case let cell as FilmstripItem in collectionView.visibleItems() { cell.thumbnailRequest?.cancel() }
+    }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        scrollSettleWork?.cancel()
     }
 
     /// 记录滚动速度：高速甩滚（> 3200 pt/s，约每秒划过 40+ 张）时跳过中间一闪而过的未缓存缩略图，
@@ -393,6 +411,40 @@ private final class FileDragSource: NSObject, NSDraggingSource {
     }
 }
 
+private final class FilmstripThumbnailView: NSView {
+    weak var item: FilmstripItem?
+
+    override var acceptsFirstResponder: Bool { true }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           accessibilityPerformPress() { return }
+        super.keyDown(with: event)
+    }
+
+    override func accessibilityLabel() -> String? { item?.thumbnailLabel }
+    override func isAccessibilitySelected() -> Bool { item?.isSelected == true }
+    override func accessibilityPerformPress() -> Bool {
+        guard let item, let collection = item.collectionView as? FilmstripCollectionView,
+              let path = collection.indexPath(for: item), path.item == item.itemIndex,
+              let click = collection.onClick else { return false }
+        click(path.item, [])
+        return true
+    }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+    }
+    override var wantsUpdateLayer: Bool { true }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
 final class FilmstripItem: NSCollectionViewItem {
     private let holder = NSView()
     /// 选中框里面再描一圈细的深色边：白底照片上靠外圈的强调色，深色照片上靠这圈深色和外圈分开
@@ -413,11 +465,15 @@ final class FilmstripItem: NSCollectionViewItem {
     }
 
     override func loadView() {
-        let v = NSView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+        let v = FilmstripThumbnailView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+        v.item = self
+        v.focusRingType = .exterior
+        v.setAccessibilityElement(true)
+        v.setAccessibilityRole(.button)
+        v.setAccessibilityChildren([])
         v.wantsLayer = true
         v.layer?.cornerRadius = 6
         v.layer?.masksToBounds = true
-        v.layer?.backgroundColor = NSColor(calibratedWhite: 0.16, alpha: 1).cgColor
 
         holder.frame = v.bounds
         holder.autoresizingMask = [.width, .height]
@@ -435,6 +491,15 @@ final class FilmstripItem: NSCollectionViewItem {
         v.addSubview(innerRing)
 
         view = v
+    }
+
+    fileprivate var thumbnailLabel: String? {
+        guard itemIndex >= 0 else { return nil }
+        var parts = [representedURL?.lastPathComponent ?? L10n.t("menu.photo", "照片") + " \(itemIndex + 1)"]
+        if hasDuration && !durationLabel.isHidden { parts.append(durationLabel.stringValue.trimmingCharacters(in: .whitespaces)) }
+        if hasMarkIcon && !markIcon.isHidden { parts.append(L10n.t("ui.marked", "已标记")) }
+        if hasTagDots && !tagDots.isHidden { parts += tagDots.colors.map(\.title) }
+        return parts.joined(separator: ", ")
     }
 
     func setThumbnail(_ image: CGImage?) {
@@ -543,7 +608,8 @@ final class FilmstripItem: NSCollectionViewItem {
         didSet {
             // 只用白框的话，白底照片（产品、证件照）上几乎看不见选中的是哪张
             view.layer?.borderWidth = isSelected ? 3 : 0
-            view.layer?.borderColor = NSColor.controlAccentColor.cgColor
+            view.needsDisplay = true
+            if oldValue != isSelected { NSAccessibility.post(element: view, notification: .valueChanged) }
             innerRing.layer?.borderWidth = 1
             innerRing.isHidden = !isSelected
             view.alphaValue = isSelected ? 1 : 0.62

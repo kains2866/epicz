@@ -18,6 +18,23 @@ enum FilmstripCenterSelfTest {
             return window
         }
         FilmstripView.thumbSize = 64
+        let thumbnail = FilmstripItem()
+        _ = thumbnail.view
+        thumbnail.itemIndex = 2
+        thumbnail.representedURL = fixtures.appendingPathComponent("preview.mov")
+        thumbnail.setDuration(65)
+        thumbnail.setMarked(true)
+        thumbnail.setTagColors(TagColorSet([.blue]))
+        thumbnail.isSelected = true
+        let label = thumbnail.view.accessibilityLabel() ?? ""
+        check(thumbnail.view.isAccessibilitySelected() && label.contains("preview.mov") && label.contains("1:05") &&
+              label.contains(TagColor.blue.title) && label.contains(L10n.t("ui.marked", "已标记")),
+              "thumbnail exposes selection, filename, duration, mark and color")
+        thumbnail.prepareForReuse()
+        thumbnail.itemIndex = 4
+        let reused = thumbnail.view.accessibilityLabel() ?? ""
+        check(reused.contains("5") && !reused.contains("preview.mov") && !reused.contains("1:05") &&
+              !reused.contains(TagColor.blue.title), "reused Photos thumbnail announces its new position without stale state")
         exerciseFolderThumbnails(in: fixtures, host: host, check: check)
         let folder = ViewerViewController()
         let folderWindow = host(folder)
@@ -34,6 +51,20 @@ enum FilmstripCenterSelfTest {
 
         // Move twice within one run-loop turn to trigger the production fast-scroll threshold.
         let folderStrip = folder.filmstrip
+        if let cell = folderStrip.collectionView.visibleItems().first as? FilmstripItem {
+            let click = folderStrip.collectionView.onClick
+            var pressed: Int?
+            folderStrip.collectionView.onClick = { index, _ in pressed = index }
+            check(cell.view.accessibilityPerformPress() && pressed == cell.itemIndex, "VoiceOver press selects the represented item")
+            pressed = nil
+            if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: folderWindow.windowNumber, context: nil, characters: " ",
+                                          charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49) {
+                cell.view.keyDown(with: key)
+            }
+            check(cell.view.acceptsFirstResponder && pressed == cell.itemIndex, "Space activates a focused thumbnail")
+            folderStrip.collectionView.onClick = click
+        } else { check(false, "missing accessible filmstrip item") }
         let settle = folderStrip.onScrollSettled
         var settled = 0
         folderStrip.onScrollSettled = { settled += 1; settle?() }
