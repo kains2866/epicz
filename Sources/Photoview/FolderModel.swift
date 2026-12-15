@@ -9,7 +9,7 @@ struct ImageItem {
     var fileSize: Int = 0
     /// EXIF 拍摄时间；nil 表示尚未读取，读过但没有则回落为修改时间
     var captureDate: Date?
-    /// 挑片标记（访达标签「Flipic」）
+    /// 挑片标记（访达标签「epicz」）
     var marked = false
     /// 星级；nil 表示还没读过
     var rating: Int?

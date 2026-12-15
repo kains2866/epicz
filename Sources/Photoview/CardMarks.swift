@@ -1,6 +1,6 @@
 import Foundation
 
-/// 存储卡上的挑片标记：不往卡里写，记在这台电脑的 Application Support/Flipic/card-marks.json。
+/// 存储卡上的挑片标记：不往卡里写，记在本机应用数据目录的 card-marks.json。
 /// 哪些卷算「卡」见 Volumes.keepsMarksOffVolume。按卷标识（UUID，没有就退回卷名 + 容量）加相对卷根的路径记，
 /// 卡拔了再插、挂载点变了，标记照样回来。App Store 沙盒版里 Application Support 是容器内的同名路径，不需要额外权限
 enum CardMarks {
@@ -104,7 +104,7 @@ enum CardMarks {
     /// 这个文件夹里被标记的文件名（规范化）；文件夹不在「卡」上返回 nil（走访达标签那条路）
     static func markedNames(inFolder dir: URL) -> Set<String>? {
         guard let names = storedNames(inFolder: dir) else { return nil }
-        return Marks.includingLegacyTags(in: dir, names: names)
+        return Marks.includingCardTags(in: dir, names: names)
     }
 
     private static func storedNames(inFolder dir: URL) -> Set<String>? {

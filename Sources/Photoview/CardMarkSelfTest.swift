@@ -299,8 +299,8 @@ extension ViewerViewController {
             let copied = ((try? fm.contentsOfDirectory(atPath: dest.path)) ?? []).sorted()
             T.check(copied == ["IMG_0001.JPG", "IMG_0003.DNG", "IMG_0003.JPG"], "export: marked photos + the RAW partner copied, unmarked left behind \(copied)")
             T.check(copied.allSatisfy { T.sha(dest.appendingPathComponent($0)) == T.sha(dirB.appendingPathComponent($0)) && T.sha(dest.appendingPathComponent($0)) != "-" }, "export: copies are byte-identical (sha256) to the originals on the card")
-            T.check(copied.allSatisfy { Marks.isMarked(URL(fileURLWithPath: dest.appendingPathComponent($0).path)) && (TagSelfTest.rawTags(dest.appendingPathComponent($0)) ?? []).contains("\(Marks.tagName)\n2") },
-                    "export: every copy carries the Flipic Finder tag (independent xattr read)")
+            T.check(copied.allSatisfy { Marks.isMarked(URL(fileURLWithPath: dest.appendingPathComponent($0).path)) && (TagSelfTest.rawTags(dest.appendingPathComponent($0)) ?? []).contains("epicz\n2") },
+                    "export: every copy carries the epicz Finder tag (independent xattr read)")
             let m2 = FolderModel(); _ = m2.open(url: dest)
             T.check(m2.markedCount == 3, "export: the new folder lists all 3 as marked (\(m2.markedCount))")
             T.check(T.appleDouble(b).isEmpty && T.snapshot(b).contains("IMG_0002.JPG"), "export: nothing was written to the card by exporting")
@@ -354,15 +354,18 @@ extension ViewerViewController {
                         "transfer: failed source cleanup reports partial move without losing either mark")
             } catch { T.check(false, "transfer fixture: \(error)") }
 
-            // 老版本留在卡上的访达标签：认得出来
+            // 卡上已有的 Flipic 标签按普通标签处理。
             let legacy = dirB.appendingPathComponent("IMG_0002.JPG")
-            _ = Marks.writeTags(["\(Marks.tagName)\n2"], to: legacy)
+            T.check(Marks.writeTags(["Flipic\n2"], to: legacy), "write unrelated Finder tag")
             openFolder(dirB)
-            T.check(markedNames().contains("IMG_0002.JPG") && Marks.isMarked(URL(fileURLWithPath: legacy.path)), "legacy: a Finder tag left on the card by an older version still counts as marked \(markedNames())")
+            T.check(!markedNames().contains("IMG_0002.JPG") && !Marks.isMarked(URL(fileURLWithPath: legacy.path)), "Flipic alone does not mark a card photo")
+            _ = Marks.writeTags(["Flipic\n2", "epicz\n2"], to: legacy)
+            openFolder(dirB)
+            T.check(markedNames().contains("IMG_0002.JPG") && Marks.isMarked(URL(fileURLWithPath: legacy.path)), "card: epicz tag identifies a pick \(markedNames())")
             mark("IMG_0002.JPG")
-            T.check(!markedNames().contains("IMG_0002.JPG") && (TagSelfTest.rawTags(legacy) ?? []).isEmpty, "legacy: unmarking on a writable card removes the old tag (as before)")
-            // 再放一个老标签，留给只读那一轮
-            _ = Marks.writeTags(["\(Marks.tagName)\n2"], to: legacy)
+            T.check(!markedNames().contains("IMG_0002.JPG") && TagSelfTest.rawTags(legacy) == ["Flipic\n2"], "card: unmark preserves Flipic")
+            // 两个标签共存时，只读卡上的 epicz 标记不能取消。
+            T.check(Marks.writeTags(["Flipic\n2", "epicz\n2"], to: legacy), "prepare read-only tags")
             detachAndRemember(b, &T.attached)
             CardMarks.reloadFromDisk()
 
@@ -377,16 +380,16 @@ extension ViewerViewController {
             T.check(roInfo?.readOnly == true && Volumes.keepsMarksOffVolume(roInfo!), "read-only: classified as do-not-write")
             CardMarks.noticeShown = false
             openFolder(dirC)
-            T.check(markedNames() == ["IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.DNG", "IMG_0003.JPG"], "read-only: store marks + legacy tag both listed \(markedNames())")
+            T.check(markedNames() == ["IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.DNG", "IMG_0003.JPG"], "read-only: store marks + epicz tag both listed \(markedNames())")
             let snapRO = T.snapshot(c)
-            let adRO = T.appleDouble(c)   // 只剩上一轮写老标签时留下的 ._IMG_0002.JPG
+            let adRO = T.appleDouble(c)   // 只剩上一轮写标签时留下的 ._IMG_0002.JPG
             mark("IMG_0001.JPG")   // 取消（记录里的）
             T.check(!markedNames().contains("IMG_0001.JPG") && !storeText().contains("img_0001.jpg\""), "read-only: unmark of an app-side mark works without touching the card")
             mark("IMG_0001.JPG")   // 再标上
             T.check(markedNames().contains("IMG_0001.JPG") && storeText().contains("img_0001.jpg"), "read-only: marking works on a read-only card (kept on this Mac)")
-            mark("IMG_0002.JPG")   // 取消老标签：做不到
+            mark("IMG_0002.JPG")   // 只读卡无法移除 epicz 标签
             T.check(debugLastFlash == L10n.t("msg.markReadOnly", "这张卡是只读的，原来打的标记没法取消") && markedNames().contains("IMG_0002.JPG"),
-                    "read-only: unmarking a legacy-tagged file explains why it cannot: '\(debugLastFlash)'")
+                    "read-only: unmarking an epicz-tagged file explains why it cannot: '\(debugLastFlash)'")
             let legacyFile = dirC.appendingPathComponent("IMG_0002.JPG")
             T.info("read-only direct: tags on legacy file=\(Marks.readTags(legacyFile)) setResult(unmark)=\(Marks.setResult(false, for: legacyFile)) Rating.write=\(Rating.write(3, to: dirC.appendingPathComponent("IMG_0001.JPG"))) FinderTags.set=\(FinderTags.set(.red, on: true, for: dirC.appendingPathComponent("IMG_0001.JPG")))")
             if let i = idx("IMG_0001.JPG") { goTo(i) }
@@ -397,7 +400,8 @@ extension ViewerViewController {
             toggleTagColor(.red)
             settle(0.6)
             T.check(debugLastFlash == L10n.t("tag.readOnly", "这张卡是只读的，颜色标签没有写入"), "read-only: colour tag failure message '\(debugLastFlash)'")
-            T.check(T.snapshot(c) == snapRO && T.appleDouble(c) == adRO && adRO.count <= 1, "read-only: card untouched (listing identical; only the old-version legacy tag's ._ file, \(adRO.count))")
+            T.check(TagSelfTest.rawTags(legacyFile) == ["Flipic\n2", "epicz\n2"], "read-only: both tags preserved")
+            T.check(T.snapshot(c) == snapRO && T.appleDouble(c) == adRO && adRO.count <= 1, "read-only: card untouched (listing identical, \(adRO.count) tag files)")
             let prefix = BatchConvert.defaultOutputFolder(for: dirC.appendingPathComponent("IMG_0001.JPG"), ext: "jpg")
             let pictures = fm.urls(for: .picturesDirectory, in: .userDomainMask).first!.path
             T.check(prefix.redirected && prefix.url.path.hasPrefix(pictures), "batch convert default folder on a read-only card is under ~/Pictures: \(prefix.url.path)")

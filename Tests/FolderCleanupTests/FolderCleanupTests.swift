@@ -28,9 +28,31 @@ final class FolderCleanupTests: XCTestCase {
         .init(directory: root, generation: 1, visible: urls, known: urls, picked: picked)
     }
 
+    func testOnlyEpiczTagsDrivePicksAndCleanup() throws {
+        let plain = try photo("plain"), old = try photo("old"), current = try photo("current"), both = try photo("both")
+        let otherTags = ["Flipic\n2", "Work\n5", "Green\n2"]
+        XCTAssertTrue(Marks.writeTags(otherTags, to: old))
+        XCTAssertTrue(Marks.writeTags(["epicz\n2"], to: current))
+        XCTAssertTrue(Marks.writeTags(otherTags + ["epicz"], to: both))
+        let files = [plain, old, current, both]
+        XCTAssertEqual(files.map { Marks.isMarked($0) }, [false, false, true, true])
+        XCTAssertEqual(Set(FinderTags.listing(of: both).map(\.name)), ["Flipic", "Work", "Green"])
+        XCTAssertEqual(FolderCleanup.scan(scope(files), .unmarked)?.photos, [plain, old])
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        _ = folder.setMarkedOnly(true)
+        XCTAssertEqual(Set(folder.items.map { $0.url.lastPathComponent }), ["current.jpg", "both.jpg"])
+        XCTAssertTrue(Marks.set(true, for: old))
+        XCTAssertEqual(Marks.readTags(old), otherTags + ["epicz\n2"])
+        for url in [old, both] {
+            XCTAssertTrue(Marks.set(false, for: url))
+            XCTAssertEqual(Marks.readTags(url), otherTags)
+        }
+    }
+
     func testIndependentRulesAndSelection() throws {
         let plain = try photo("plain"), rated = try photo("rated", stars: 4), marked = try photo("marked")
-        XCTAssertTrue(Marks.writeTags(["Flipic\n2"], to: marked))
+        XCTAssertTrue(Marks.writeTags(["epicz\n2"], to: marked))
         let all = [plain, rated, marked]
         XCTAssertEqual(FolderCleanup.scan(scope(all), .unmarked)?.photos, [plain, rated])
         XCTAssertEqual(FolderCleanup.scan(scope(all), .unrated)?.photos, [plain, marked])
@@ -45,6 +67,8 @@ final class FolderCleanupTests: XCTestCase {
         let broken = root.appendingPathComponent("broken.jpg"), unknown = try photo("badTags")
         try Data([1]).write(to: broken)
         XCTAssertEqual(setxattr(unknown.path, "com.apple.metadata:_kMDItemUserTags", "bad", 3, 0, 0), 0)
+        XCTAssertFalse(Marks.set(true, for: unknown))
+        XCTAssertNil(Marks.verifiedTags(unknown))
         var urls = [plain, hidden, broken, unknown]
         for ext in ["DNG", "MoV", "XMP", "DOP", "jpg.pp3"] {
             urls.append(try photo(ext))
@@ -83,7 +107,7 @@ final class FolderCleanupTests: XCTestCase {
         XCTAssertEqual(preview.photos, [a, b])
         let reopened = FolderCleanup.Scope(directory: root, generation: 2, visible: [a, b], known: [a, b], picked: [])
         XCTAssertNil(preview.handoff(confirmed: true, current: reopened))
-        XCTAssertTrue(Marks.writeTags(["Flipic\n2"], to: b))
+        XCTAssertTrue(Marks.writeTags(["epicz\n2"], to: b))
         XCTAssertNil(preview.handoff(confirmed: true, current: source))
         let unrated = try XCTUnwrap(FolderCleanup.scan(source, .unrated))
         XCTAssertTrue(Rating.write(3, to: a, allowsSidecar: false))

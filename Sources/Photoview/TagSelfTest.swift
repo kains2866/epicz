@@ -111,7 +111,7 @@ enum TagSelfTest {
         let keep = copy(src, to: work, as: "keep.jpg")
         _ = Marks.writeTags(["Work\n5", "\(Marks.tagName)\n2", "OK to publish", "待修\n0"], to: keep)
         check(Marks.isMarked(URL(fileURLWithPath: keep.path)), "keep: marked before")
-        check(FinderTags.colors(of: keep).isEmpty, "keep: Flipic mark/custom tags are not colours")
+        check(FinderTags.colors(of: keep).isEmpty, "keep: epicz mark/custom tags are not colours")
         FinderTags.set(.red, on: true, for: keep)
         FinderTags.set(.blue, on: true, for: keep)
         var t = rawTags(keep) ?? []

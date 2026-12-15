@@ -66,7 +66,7 @@ Search for features, menu items and keys in **Settings → User Guide** or open 
 
 Photo search uses Apple Vision for classification and OCR on your Mac. epicz keeps recognized text and content classifications in a local index for folders and the system photo library. In **Settings → General → Search Index**, choose how long to keep the index after you last opened its source. The default is 30 days. **Do Not Store** moves the saved index to Trash. Search queries, search history, and photo pixels are excluded from the index. epicz does not upload photos for recognition.
 
-The optional RAW/JPEG grouping changes how files are displayed. The existing `Flipic` Finder tag continues to identify picks.
+The optional RAW/JPEG grouping changes how files are displayed. Only the `epicz` Finder tag identifies a pick. Existing `Flipic` tags are preserved as ordinary tags. Photos with only that tag appear as unpicked in filters and cleanup previews.
 
 The app uses its own bundle identifier, `io.github.kains2866.epicz`, for app data and preferences. The release ships without configured servers for update checks, feedback, or crash reports.
 

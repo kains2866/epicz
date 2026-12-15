@@ -14,7 +14,7 @@ enum UpdateStatSelfTest {
 
     static func run() {
         let epiczID = "io.github.kains2866.epicz"
-        check(Marks.tagName == "Flipic", "identity: retain the existing Finder pick tag")
+        check(Marks.tagName == "epicz", "identity: use the epicz Finder pick tag")
         check(Updater.acceptsIdentity(epiczID, current: epiczID), "identity: exact match")
         check(!Updater.acceptsIdentity("com.xmasdong.photoview", current: epiczID), "identity: reject upstream release")
         check(!Updater.acceptsIdentity("app.flipic.lens", current: epiczID), "identity: reject upstream identifier migration")
