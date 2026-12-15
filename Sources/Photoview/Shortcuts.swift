@@ -92,6 +92,14 @@ enum ShortcutAction: String, CaseIterable {
     case lutPanel, filmPanel, filmToggle, filmPrev, filmNext, filmHold
     case preset1, preset2, preset3, preset4, preset5, preset6, preset7, preset8, preset9
 
+    /// Navigation and continuous adjustments repeat. Toggles and file operations need a new press.
+    var allowsViewerRepeat: Bool {
+        switch self {
+        case .prev, .next, .zoomIn, .zoomOut, .rotateCW, .rotateCCW, .filmPrev, .filmNext, .comparePane: return true
+        default: return false
+        }
+    }
+
     /// Pro 功能；开源版里没有，不在快捷键设置里列出
     /// 快捷键页里 Pro 功能名后面的标
     static var proSuffix: String { " (Pro)" }

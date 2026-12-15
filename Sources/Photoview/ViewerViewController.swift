@@ -389,7 +389,6 @@ final class ViewerViewController: NSViewController {
         #if FLIPIC_PRO
         imageView.onKeyUp = { [weak self] event in self?.filmKeyUp(event) ?? false }
         #endif
-        imageView.onSingleClick = { [weak self] in self?.toggleSlideshowPause() }
         imageView.onFirstFrame = { [weak self] size in
             self?.folder.setCurrentPixelSize(size)
             self?.updateHUD()
@@ -1753,7 +1752,7 @@ final class ViewerViewController: NSViewController {
         // where 只约束 case 里最后一个模式，按键和修饰键分开判断
         let code = event.keyCode
         if (code == 36 || code == 76), mods.isEmpty {
-            video.toggle()
+            if !event.isARepeat { video.toggle() }
             return true
         }
         if (code == 123 || code == 124), mods == .shift {
@@ -3469,6 +3468,7 @@ final class ViewerViewController: NSViewController {
         if let window = view.window, !window.styleMask.contains(.fullScreen) {
             window.toggleFullScreen(window)
         }
+        imageView.onSingleClick = { [weak self] in self?.toggleSlideshowPause() }
         scheduleSlideshowTimer()
         updateSlideshowButton()
         setFilmstripFloating(true)
@@ -3561,6 +3561,7 @@ final class ViewerViewController: NSViewController {
 
     func stopSlideshow() {
         guard slideshowActive else { return }
+        imageView.onSingleClick = nil
         debugSlideshowStops += 1
         slideshowTimer?.invalidate()
         slideshowTimer = nil

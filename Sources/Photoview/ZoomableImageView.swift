@@ -1746,6 +1746,7 @@ final class ZoomableImageView: NSView {
 
     override func keyDown(with event: NSEvent) {
         wheelPaging.interrupt()
+        if event.isARepeat, event.keyCode == 53 || Shortcuts.action(for: event)?.allowsViewerRepeat == false { return }
         onActivity?()
         if onKeyIntercept?(event) == true { return }
         if let action = Shortcuts.action(for: event), action != .comparePane || onComparePane != nil {

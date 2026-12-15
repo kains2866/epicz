@@ -2336,6 +2336,11 @@ private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
+        if event.isARepeat, action?.allowsViewerRepeat == false,
+           let window = NSApp.keyWindow, !(window.firstResponder is NSText),
+           window.contentViewController is ViewerViewController || window.contentViewController is SystemPhotoLibraryViewController {
+            return true
+        }
         if action == .rotateCW || action == .rotateCCW,
            let viewer = NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController {
             return viewer.performRotationShortcut(event) { super.performKeyEquivalent(with: event) }

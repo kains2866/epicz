@@ -86,6 +86,28 @@ enum SystemPhotoLibraryPreviewSelfTest {
             if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
             return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
         }
+        // Hold a key across multiple events without touching files or the real library.
+        do {
+            let probe = ZoomableImageView()
+            var commands: [ShortcutAction] = []
+            probe.onCommand = { commands.append($0) }
+            probe.onToggleFilmstrip = { commands.append(.filmstrip) }
+            probe.onSlideshow = { commands.append(.slideshow) }
+            probe.onTrash = { commands.append(.trash) }
+            probe.onNavigate = { _ in commands.append(.next) }
+            for action: ShortcutAction in [.mark, .rate1, .filmstrip, .slideshow, .trash, .next] {
+                guard let combo = Shortcuts.combo(for: action) else { check(false, "missing binding for \(action)"); continue }
+                commands.removeAll()
+                for repeated in [false, true, true] {
+                    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+                        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: combo.chars,
+                        charactersIgnoringModifiers: combo.chars, isARepeat: repeated, keyCode: combo.keyCode) {
+                        probe.keyDown(with: key)
+                    }
+                }
+                check(commands == Array(repeating: action, count: action == .next ? 3 : 1), "held shortcut dispatch for \(action)")
+            }
+        }
         // A busy PhotoKit request can leave wheel events queued after the user has stopped.
         do {
             let keys = ["wheelNavInverted", "mouseWheelZooms", "wheelNavigates", "hWheelNavigates"]
