@@ -32,7 +32,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if canUseSavedStill { actions.append(.lutPanel) }
         if exportCommands(nil).isEnabled(.export) { actions.append(.exportAs) }
         if canZoomToEye { actions.append(.zoomEye) }
-        if canReviewPhotos { actions.append(.cleanup) }
         func available(_ action: Selector) -> Bool {
             validateComparison(NSMenuItem(title: "", action: action, keyEquivalent: "")) == true
         }
@@ -803,7 +802,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .border: self?.addBorder(nil)
             case .copyText: self?.copyAllText(nil)
             case .photoSearch: self?.showLibraryPhotoSearch(nil)
-            case .cleanup: self?.toggleCleanup(nil)
             default: break
             }
         }
@@ -1227,11 +1225,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         switch action {
         case #selector(changeAlbum(_:)): return browseToolsAvailable
-        case #selector(toggleCleanup(_:)):
-            menuItem.state = reviewView == nil ? .off : .on
-            return acceptsLibraryMenu(menuItem) && (reviewView != nil || canReviewPhotos)
         case #selector(showPhotoReview(_:)):
-            return acceptsLibraryMenu(menuItem) && canReviewPhotos
+            return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
         case #selector(showLibraryPhotoSearch(_:)):
             menuItem.title = L10n.t("photoSearch.library", "搜索图库照片")
             return acceptsLibraryMenu(menuItem) && browseToolsAvailable
@@ -2147,27 +2142,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var reviewAboveTransport: NSLayoutConstraint?
     private(set) var reviewView: SystemPhotoLibraryReviewView? { didSet { updateBrowseBar() } }
 
-    private var canReviewPhotos: Bool {
-        libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0 && view.window?.attachedSheet == nil
-    }
-
-    @objc func toggleCleanup(_ sender: Any?) {
-        guard acceptsLibraryMenu(sender) else { return }
-        if reviewView != nil {
-            closeReview()
-            focusCanvas()
-        } else {
-            showPhotoReview(sender)
-        }
-    }
-
     /// Read-only review of what the gallery currently shows: the album, or the
     /// active search results. Only the first `windowLimit` photos are inspected
     /// and only local renditions are read; nothing is written or downloaded.
     @objc func showPhotoReview(_ sender: Any?) {
-        guard canReviewPhotos, acceptsLibraryMenu(sender), let scope = assets else { return }
-        canvas.endPeek()
-        endComparison(resume: true)
+        guard libraryToolsAvailable, acceptsLibraryMenu(sender), !scopeLoadPending, let scope = assets, scope.count > 0 else { return }
         stopSlideshow()
         closeReview()
         let window = min(scope.count, LibraryCleanupScan.windowLimit)

@@ -1011,18 +1011,6 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(false, "Tools menu exposes Review Photo Quality")
             return
         }
-        do {
-            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
-                guard let menu = NSApp.mainMenu, let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
-                    modifierFlags: [.command, .shift], timestamp: 0, windowNumber: window.windowNumber,
-                    context: nil, characters: "K", charactersIgnoringModifiers: "K", isARepeat: false, keyCode: 40)
-                else { check(false, "missing cleanup shortcut fixture"); return }
-                check(menu.performKeyEquivalent(with: event) && viewer.reviewView?.debugIsScanning == true,
-                      "Command-Shift-K starts cleanup in the active Photos album")
-                check(menu.performKeyEquivalent(with: event) && viewer.reviewView == nil,
-                      "Command-Shift-K closes Photos cleanup")
-            }
-        } catch { check(false, "could not activate the cleanup shortcut fixture") }
         let before = source.requests.count
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {

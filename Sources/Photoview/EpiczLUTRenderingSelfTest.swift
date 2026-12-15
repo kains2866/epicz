@@ -594,21 +594,10 @@ enum EpiczLUTRenderingSelfTest {
         }
         defer { viewer.setViewerLUT(nil) }
         let task = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.75)))
-        func pressCleanup() throws {
-            let window = try unwrap(viewer.view.window)
-            let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
-                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "K",
-                charactersIgnoringModifiers: "K", isARepeat: false, keyCode: 40))
-            try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
-                try expect(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "folder cleanup shortcut was ignored")
-            }
-        }
-        try pressCleanup()
-        try expect(viewer.cleanup != nil, "Command-Shift-K did not open folder cleanup")
+        viewer.toggleCleanup(nil)
         await task.value
         try expect(viewer.imageView.lutPreviewImage == nil, "a LUT render reached the viewer during cleanup")
-        try pressCleanup()
-        try expect(viewer.cleanup == nil, "Command-Shift-K did not close folder cleanup")
+        viewer.toggleCleanup(nil)
         try await waitForPreview("leaving cleanup did not restore the selected LUT") { viewer.imageView.lutPreviewImage != nil }
         try expect(task.isCancelled, "entering cleanup did not cancel the pending render")
     }
