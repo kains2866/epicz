@@ -1830,3 +1830,13 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.confirmAll" = "%d ausgewählte Fotos in den Papierkorb legen?";
 "cleanup.scope" = "Die Auswahl umfasst alle Kategorien. Fotos in mehreren Kategorien zählen insgesamt nur einmal.";
 "live.exposure" = "Belichtung";
+
+/* Thumbnail gallery */
+"menu.thumbnailGallery" = "Miniaturgalerie";
+"gallery.fit" = "Einpassen";
+"gallery.fill" = "Ausfüllen";
+"gallery.size" = "Miniaturgröße in der Galerie";
+"gallery.open" = "Einzelfoto öffnen";
+"guide.galleryLayout" = "„Einpassen“ zeigt das ganze Foto. „Ausfüllen“ beschneidet die Ränder der Miniatur, um das Feld auszufüllen.";
+"guide.gallerySelect" = "Mit ⌘-Klick mehrere Fotos auswählen, mit ⇧-Klick einen Bereich. Esc verwirft die Auswahländerungen und kehrt zurück.";
+"guide.galleryOpen" = "Drücke ↩ oder lasse den Galerieregler am Anschlag los, um das fokussierte Foto zu öffnen und die Auswahl zu behalten.";

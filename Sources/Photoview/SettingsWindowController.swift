@@ -1191,6 +1191,8 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     private let wrap = NSButton(checkboxWithTitle: L10n.t("set.wrap", "翻过最后一张回到第一张"), target: nil, action: nil)
     private let intervalPopup = NSPopUpButton()
     private let thumbPopup = NSPopUpButton()
+    private let galleryLayout = NSPopUpButton()
+    private let gallerySize = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let slideFade = NSButton(checkboxWithTitle: L10n.t("set.slideFade", "切换时渐变"), target: nil, action: nil)
     private let fadePopup = NSPopUpButton()
     private let escCloses = NSButton(checkboxWithTitle: L10n.t("menu.escCloses", "按 Esc 关闭窗口"), target: nil, action: nil)
@@ -1245,6 +1247,17 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
             thumbPopup.lastItem?.tag = Int(size)
         }
         thumbPopup.action = #selector(thumbSizeChanged)
+        galleryLayout.addItems(withTitles: [GalleryPreferences.fitTitle, GalleryPreferences.fillTitle])
+        galleryLayout.setAccessibilityLabel(ShortcutAction.thumbnailGallery.title)
+        galleryLayout.target = self
+        galleryLayout.action = #selector(galleryLayoutChanged)
+        gallerySize.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        gallerySize.setAccessibilityLabel(GalleryPreferences.sizeTitle)
+        gallerySize.isContinuous = true
+        gallerySize.target = self
+        gallerySize.action = #selector(gallerySizeChanged)
+        NotificationCenter.default.addObserver(self, selector: #selector(galleryDidChange(_:)),
+                                               name: SettingsWindowController.didChange, object: nil)
         for c in [intervalPopup, fadePopup, thumbPopup] as [NSControl] { c.target = self }
         fadePopup.action = #selector(slideFadeChanged)
         slideFade.target = self; slideFade.action = #selector(slideFadeChanged)
@@ -1314,6 +1327,8 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
             spacerRow(fileNameRow),
             [label(L10n.t("set.backdrop", "背景：")), backdropRow],
             [label(L10n.t("set.thumbs", "缩略图：")), thumbPopup],
+            [label(ShortcutAction.thumbnailGallery.title), galleryLayout],
+            [label(GalleryPreferences.sizeTitle), gallerySize],
             [label(L10n.t("set.rotSave", "保存修改：")), rotRow],
             spacerRow(rotationNote),
             [label(L10n.t("set.recents", "最近打开：")), recentsCheck],
@@ -1380,6 +1395,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         transparencyCheck.state = ZoomableImageView.showsTransparencyGrid ? .on : .off
         recentsCheck.state = Recents.enabled ? .on : .off
         thumbPopup.selectItem(withTag: Int(FilmstripView.thumbSize))
+        reloadGallery()
         slideFade.state = ViewerViewController.slideshowFade ? .on : .off
         let hdrOK = ImageLoader.hdrSupported
         hdr.state = ImageLoader.hdrEnabled && hdrOK ? .on : .off
@@ -1487,6 +1503,25 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         f.minimumFractionDigits = 0
         f.maximumFractionDigits = 1
         return f.string(from: NSNumber(value: v)) ?? "\(v)"
+    }
+
+    private func reloadGallery() {
+        galleryLayout.selectItem(at: GalleryPreferences.fill ? 1 : 0)
+        gallerySize.doubleValue = GalleryPreferences.size
+    }
+
+    @objc private func galleryDidChange(_ note: Notification) {
+        if ViewerSettingsChange.read(note) == .gallery { reloadGallery() }
+    }
+
+    @objc private func galleryLayoutChanged() {
+        GalleryPreferences.fill = galleryLayout.indexOfSelectedItem == 1
+        SettingsWindowController.notify(.gallery)
+    }
+
+    @objc private func gallerySizeChanged() {
+        GalleryPreferences.size = gallerySize.doubleValue
+        SettingsWindowController.notify(.gallery)
     }
 
     @objc private func thumbSizeChanged() {

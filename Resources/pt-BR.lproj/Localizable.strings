@@ -1830,3 +1830,13 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.confirmAll" = "Mover %d fotos selecionadas para o Lixo?";
 "cleanup.scope" = "Todas as categorias estão incluídas. Fotos em várias categorias contam apenas uma vez no total.";
 "live.exposure" = "Exposição";
+
+/* Thumbnail gallery */
+"menu.thumbnailGallery" = "Galeria de miniaturas";
+"gallery.fit" = "Ajustar";
+"gallery.fill" = "Preencher";
+"gallery.size" = "Tamanho das miniaturas da galeria";
+"gallery.open" = "Abrir uma única foto";
+"guide.galleryLayout" = "Ajustar mostra a foto inteira. Preencher corta as bordas da miniatura para preencher a célula.";
+"guide.gallerySelect" = "Clique com ⌘ para selecionar várias fotos ou com ⇧ para selecionar um intervalo. Pressione Esc para voltar e desfazer as alterações na seleção.";
+"guide.galleryOpen" = "Pressione ↩ ou solte o controle deslizante da galeria no fim do percurso para abrir a foto em foco e manter a seleção.";

@@ -1847,3 +1847,13 @@ Esc  先关掉右上角的照片信息
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";
 "live.exposure" = "曝光";
+
+/* Thumbnail gallery */
+"menu.thumbnailGallery" = "图库";
+"gallery.fit" = "完整显示";
+"gallery.fill" = "铺满格子";
+"gallery.size" = "图库缩略图大小";
+"gallery.open" = "打开单图";
+"guide.galleryLayout" = "「完整显示」保留整张照片，「铺满格子」会裁去缩略图边缘。";
+"guide.gallerySelect" = "按住 ⌘ 点选多张，按住 ⇧ 连选。按 Esc 放弃本次选择并返回。";
+"guide.galleryOpen" = "按 ↩ 或将图库内的滑杆拖到最末端再松开，打开焦点照片并保留选区。";

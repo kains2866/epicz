@@ -1830,3 +1830,13 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";
 "cleanup.scope" = "Tüm kategoriler dahildir. Birden fazla kategoride bulunan fotoğraflar toplamda yalnızca bir kez sayılır.";
 "live.exposure" = "Pozlama";
+
+/* Thumbnail gallery */
+"menu.thumbnailGallery" = "Küçük Resim Galerisi";
+"gallery.fit" = "Sığdır";
+"gallery.fill" = "Doldur";
+"gallery.size" = "Galerideki küçük resim boyutu";
+"gallery.open" = "Tek Fotoğraf Aç";
+"guide.galleryLayout" = "Sığdır, fotoğrafın tamamını gösterir. Doldur, hücreyi doldurmak için küçük resmin kenarlarını kırpar.";
+"guide.gallerySelect" = "Birden çok fotoğraf seçmek için ⌘, bir aralık seçmek için ⇧ tuşunu basılı tutarak tıklayın. Seçim değişikliklerini iptal edip geri dönmek için Esc tuşuna basın.";
+"guide.galleryOpen" = "Seçimi koruyarak odaktaki fotoğrafı açmak için ↩ tuşuna basın veya galeri sürgüsünü sonuna kadar sürükleyip bırakın.";

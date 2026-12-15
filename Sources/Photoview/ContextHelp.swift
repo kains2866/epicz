@@ -77,7 +77,7 @@ final class HelpLayoutManager: NSLayoutManager {
 }
 
 enum ContextHelp {
-    case empty, desk, search
+    case empty, desk, search, gallery
     case slideshow(library: Bool)
     case review(library: Bool)
     case compare, beforeAfter, crop
@@ -91,7 +91,16 @@ enum ContextHelp {
         L10n.t("guide.desk", "点 + 添加文件夹。双击左侧项目或点铅笔修改分组、颜色和项目状态。选照片点「打开」，评星或标记后回到工作台点 ↻ 刷新进度。")
     }
 
+    static var gallerySteps: [String] {
+        [
+            L10n.t("guide.galleryLayout", "「完整显示」保留整张照片，「铺满格子」会裁去缩略图边缘。"),
+            L10n.t("guide.gallerySelect", "按住 ⌘ 点选多张，按住 ⇧ 连选。按 Esc 放弃本次选择并返回。"),
+            L10n.t("guide.galleryOpen", "按 ↩ 或将图库内的滑杆拖到最末端再松开，打开焦点照片并保留选区。"),
+        ]
+    }
+
     @MainActor static func current(_ controller: AnyObject?) -> Self {
+        if let host = controller as? GalleryHost, host.gallery.panel != nil { return .gallery }
         if let folder = controller as? ViewerViewController { return folder.helpContext }
         if let library = controller as? SystemPhotoLibraryViewController { return library.helpContext }
         return .empty
@@ -150,6 +159,7 @@ enum ContextHelp {
 
     var lines: [String] {
         switch self {
+        case .gallery: return Self.keys([.thumbnailGallery]) + Self.gallerySteps
         case .empty: return ["⌘O   " + L10n.t("menu.open", "打开…")] + Self.keys([.workbench])
         case .search:
             return [
@@ -187,9 +197,9 @@ enum ContextHelp {
             }
         case .video(let library):
             return (library ? ["↩   " + ShortcutAction.playVideo.title] + Self.keys([.playVideo]) : [Self.transport])
-                + Self.keys([.prev, .next, .info, .filmstrip])
+                + Self.keys([.prev, .next, .info, .filmstrip, .thumbnailGallery])
         case .browse(let actions, let multiple, let canRate):
-            var hints = Self.keys([.prev, .next, .filmstrip, .info, .photoSearch] + actions)
+            var hints = Self.keys([.prev, .next, .filmstrip, .thumbnailGallery, .info, .photoSearch] + actions)
             if multiple, let selectionKey = Self.selectionKey { hints.insert(selectionKey, at: 0) }
             if canRate, let ratings = Self.ratings { hints.append(ratings) }
             return hints
