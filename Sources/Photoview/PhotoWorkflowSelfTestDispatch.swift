@@ -98,7 +98,13 @@ extension AppDelegate {
             Theme.apply()
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
-                exit(MainActor.assumeIsolated { SystemPhotoLibraryEditSelfTest.run(captures: fixtures) })
+                Task { @MainActor in
+                    do { try await LibraryEditingProviderSelfTest.run() }
+                    catch { NSLog("LIBRARYEDITTEST provider failure %@", String(describing: error)); exit(1) }
+                    Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
+                        exit(MainActor.assumeIsolated { SystemPhotoLibraryEditSelfTest.run(captures: fixtures) })
+                    }
+                }
             }
             return true
         }

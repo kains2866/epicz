@@ -78,7 +78,8 @@ final class ViewerViewController: NSViewController {
         if canOpenBeforeAfterComparison { actions.append(.beforeAfter) }
         #endif
         let multiple = filmstrip.collectionView.selectionIndexPaths.count >= 2
-        if multiple { actions += [.edit, .exportAs] }
+        if multiple { actions.append(.edit) }
+        if exportCommands(targetCount: exportableTargetCount()).isEnabled(.export) { actions.append(.exportAs) }
         return .browse(actions, multiple: multiple, canRate: !isProcessing)
     }
     private var infoPanelObservation: NSKeyValueObservation?
@@ -388,7 +389,6 @@ final class ViewerViewController: NSViewController {
         #if FLIPIC_PRO
         imageView.onKeyUp = { [weak self] event in self?.filmKeyUp(event) ?? false }
         #endif
-        imageView.onSingleClick = { [weak self] in self?.toggleSlideshowPause() }
         imageView.onFirstFrame = { [weak self] size in
             self?.folder.setCurrentPixelSize(size)
             self?.updateHUD()
@@ -1100,7 +1100,12 @@ final class ViewerViewController: NSViewController {
 
         emptyState.addArrangedSubview(title)
         emptyState.addArrangedSubview(emptyHint)
-        let starts = NSStackView(views: [button])
+        let library = NSButton(title: L10n.t("library.open", "打开系统照片图库"), target: NSApp.delegate,
+                               action: #selector(AppDelegate.openSystemPhotoLibrary(_:)))
+        library.bezelStyle = .rounded
+        library.controlSize = .large
+        emptyState.addArrangedSubview(NSStackView(views: [button, library]))
+        let starts = NSStackView()
         #if !FLIPIC_PRO
         let desk = NSButton(title: ShortcutAction.workbench.title, target: NSApp.delegate, action: #selector(AppDelegate.showProjectDesk(_:)))
         desk.toolTip = ContextHelp.projectSteps
@@ -1747,7 +1752,7 @@ final class ViewerViewController: NSViewController {
         // where 只约束 case 里最后一个模式，按键和修饰键分开判断
         let code = event.keyCode
         if (code == 36 || code == 76), mods.isEmpty {
-            video.toggle()
+            if !event.isARepeat { video.toggle() }
             return true
         }
         if (code == 123 || code == 124), mods == .shift {
@@ -3463,6 +3468,7 @@ final class ViewerViewController: NSViewController {
         if let window = view.window, !window.styleMask.contains(.fullScreen) {
             window.toggleFullScreen(window)
         }
+        imageView.onSingleClick = { [weak self] in self?.toggleSlideshowPause() }
         scheduleSlideshowTimer()
         updateSlideshowButton()
         setFilmstripFloating(true)
@@ -3555,6 +3561,7 @@ final class ViewerViewController: NSViewController {
 
     func stopSlideshow() {
         guard slideshowActive else { return }
+        imageView.onSingleClick = nil
         debugSlideshowStops += 1
         slideshowTimer?.invalidate()
         slideshowTimer = nil
@@ -4483,7 +4490,7 @@ final class ViewerViewController: NSViewController {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = L10n.t("exp.f.prompt", "导出到这里")
-        panel.message = picked.isEmpty ? exportSummary(count: folder.items.count)
+        panel.message = picked.isEmpty ? exportSummary(count: folder.items.count) + "\n" + Self.folderExportScope
             : L10n.f("exp.f.summaryPicked", "导出选中的 %d 张照片", picked.count)
         let copy = NSButton(radioButtonWithTitle: L10n.t("exp.f.copy", "复制（原文件留在这里）"), target: nil, action: nil)
         let move = NSButton(radioButtonWithTitle: L10n.t("exp.f.move", "移动（从这里移走）"), target: nil, action: nil)
@@ -4508,12 +4515,16 @@ final class ViewerViewController: NSViewController {
 
     @objc private func exportModeChanged(_ sender: NSButton) {}
 
+    static var folderExportScope: String {
+        L10n.t("exp.f.scope", "单选时导出当前显示的全部照片。多选时只导出所选照片。")
+    }
+
     private func exportSummary(count: Int) -> String {
         switch folder.filter {
         case .marked: return L10n.f("exp.f.summaryMarked", "导出当前显示的 %d 张照片（已标记的）", count)
         case .colorTag(let c): return L10n.f("exp.f.summaryTag", "导出当前显示的 %1$d 张照片（「%2$@」标签）", count, c.title)
         case .minRating(let n): return L10n.f("exp.f.summaryRating", "导出当前显示的 %1$d 张照片（%2$@及以上）", count, String(repeating: "★", count: n))
-        case nil: return L10n.f("exp.f.summaryAll", "导出当前显示的 %d 张照片（整个文件夹）", count)
+        case nil: return L10n.f("exp.f.summaryVisible", "导出当前显示的全部 %d 张照片", count)
         #if FLIPIC_PRO
         case .content(let m): return L10n.f("exp.f.summaryContent", "导出当前显示的 %1$d 张照片（按内容查找「%2$@」）", count, m.query)
         case .nameList: return L10n.f("exp.f.summaryNameList", "导出当前显示的 %d 张照片（文件名清单匹配）", count)

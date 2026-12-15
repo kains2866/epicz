@@ -64,21 +64,39 @@ final class LibraryLivePhotoView: PHLivePhotoView, PHLivePhotoViewDelegate {
 
     func play(_ photo: PHLivePhoto, onEnd: @escaping () -> Void) {
         self.onEnd = onEnd
-        delegate = self
-        livePhoto = photo
-        livePhotoBadgeView?.isHidden = true
-        startPlayback(with: .full)
+        // Each presentation owns a new view. Let same-turn cancellation retire it
+        // before PhotosUI starts asynchronous preparation for the same photo twice.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.onEnd != nil else { return }
+            self.delegate = self
+            self.livePhoto = photo
+            self.livePhotoBadgeView?.isHidden = true
+            self.startPlayback(with: .full)
+        }
     }
 
     func dismiss() {
         onEnd = nil
         delegate = nil
-        stopPlayback(animated: false)
-        livePhoto = nil
+        if livePhoto != nil {
+            stopPlayback(animated: false)
+            livePhoto = nil
+        }
         removeFromSuperview()
     }
 
+    #if DEBUG
+    private(set) var debugBegan = false
+    private(set) var debugEnded = false
+    func livePhotoView(_ livePhotoView: PHLivePhotoView, willBeginPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
+        debugBegan = playbackStyle == .full
+    }
+    #endif
+
     func livePhotoView(_ livePhotoView: PHLivePhotoView, didEndPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
+        #if DEBUG
+        debugEnded = playbackStyle == .full
+        #endif
         onEnd?()
     }
 }

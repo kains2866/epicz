@@ -157,6 +157,7 @@ extension LibraryAssets {
 }
 
 protocol SystemLibraryProviding: AnyObject {
+    var canCreateStill: Bool { get }
     var permission: LibraryPermission { get }
     /// Namespace for Flipic-local picks, colors and fallback ratings (issue #39).
     var libraryIdentifier: String { get }
@@ -219,6 +220,7 @@ extension SystemLibraryProviding {
         load(albumID: albumID, completion: completion)
     }
     var libraryIdentifier: String { "system" }
+    var canCreateStill: Bool { false }
     var supportsNativeRatings: Bool { false }
     func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool { false }
     func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void) { completion(false) }
@@ -553,6 +555,7 @@ private final class PendingPhotoKitRequest {
 // Public entry points and session state belong to the main thread. Each window owns its
 // observer and request IDs. PhotoKit may call back before requestImage returns its ID.
 final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoProviding, LibraryVideoProviding {
+    var canCreateStill: Bool { permission == .allowed }
     private let access: PhotoKitAccess
     let membershipProvider: SystemPhotoLibraryMembership?
 

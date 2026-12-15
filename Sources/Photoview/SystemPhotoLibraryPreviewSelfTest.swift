@@ -86,6 +86,81 @@ enum SystemPhotoLibraryPreviewSelfTest {
             if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
             return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
         }
+        // Hold a key across multiple events without touching files or the real library.
+        do {
+            let probe = ZoomableImageView()
+            var commands: [ShortcutAction] = []
+            probe.onCommand = { commands.append($0) }
+            probe.onToggleFilmstrip = { commands.append(.filmstrip) }
+            probe.onSlideshow = { commands.append(.slideshow) }
+            probe.onTrash = { commands.append(.trash) }
+            probe.onNavigate = { _ in commands.append(.next) }
+            for action: ShortcutAction in [.mark, .rate1, .filmstrip, .slideshow, .trash, .next] {
+                guard let combo = Shortcuts.combo(for: action) else { check(false, "missing binding for \(action)"); continue }
+                commands.removeAll()
+                for repeated in [false, true, true] {
+                    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
+                        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: combo.chars,
+                        charactersIgnoringModifiers: combo.chars, isARepeat: repeated, keyCode: combo.keyCode) {
+                        probe.keyDown(with: key)
+                    }
+                }
+                check(commands == Array(repeating: action, count: action == .next ? 3 : 1), "held shortcut dispatch for \(action)")
+            }
+        }
+        // A busy PhotoKit request can leave wheel events queued after the user has stopped.
+        do {
+            let keys = ["wheelNavInverted", "mouseWheelZooms", "wheelNavigates", "hWheelNavigates"]
+            let values = keys.map { defaults.object(forKey: $0) }
+            defer { for (key, value) in zip(keys, values) { defaults.set(value, forKey: key) } }
+            ZoomableImageView.wheelNavInverted = false
+            ZoomableImageView.mouseWheelZooms = false
+            ZoomableImageView.wheelNavigates = true
+            ZoomableImageView.hWheelNavigates = true
+            func scroll(_ dy: Int32, x: Int32 = 0, age: Double = 0, phase: Int64 = 0, momentum: Int64 = 0) {
+                let precise = phase != 0
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line,
+                                       wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0) else { return }
+                cg.flags = []
+                cg.timestamp = UInt64((ProcessInfo.processInfo.systemUptime - age) * 1e9)
+                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+                cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+                if let event = NSEvent(cgEvent: cg) { canvas.scrollWheel(with: event) }
+            }
+            finish()
+            let original = source.mainRequest?.token
+            scroll(-1, age: 0.65)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.075))
+            scroll(0, x: -1, age: 0.5)
+            check(source.mainRequest?.token == original, "queued vertical and horizontal events cannot start new photo requests")
+            viewer.goFirst(nil)
+            finish()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(-1)
+            check(viewer.displayedAsset?.id == "1", "a fresh wheel step pages immediately")
+            scroll(1)
+            check(viewer.displayedAsset?.id == "0", "reversing the wheel takes priority over the same-direction throttle")
+            viewer.goFirst(nil)
+            finish()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(0, x: -1, momentum: 2)
+            check(viewer.displayedAsset?.id == "0", "horizontal mouse momentum cannot page")
+            viewer.goFirst(nil)
+            finish()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(-1)
+            scroll(1, phase: 1)
+            scroll(50, phase: 2)
+            scroll(0, phase: 4)
+            check(viewer.displayedAsset?.id == "0", "a fresh trackpad gesture takes over from the wheel")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(-1)
+            check(viewer.displayedAsset?.id == "0", "the interrupted wheel stream cannot reclaim control")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            scroll(-1)
+            check(viewer.displayedAsset?.id == "1", "the wheel works again after a pause")
+            viewer.goFirst(nil)
+        }
         // PhotoKit can complete later with a draft, a cloud result, or a failure.
         do {
             let fadeKey = "fadeTransition"
@@ -95,6 +170,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
                                         space: CGColorSpaceCreateDeviceRGB(),
                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
             ZoomableImageView.fadeTransition = true
+            window.orderFront(nil)
             finish()
             canvas.zoom(toFitMultiple: 2)
             let outgoingFrame = canvas.imageFrame
@@ -103,13 +179,16 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 if image != nil { firstFrames.append(isNew) }
             }
             press(.next)
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.045))
             check(source.mainRequest?.asset == "1" && viewer.status == .loading && canvas.currentImage == nil
-                && canvas.pixelSize == .zero && canvas.debugGhostFrame == nil,
-                "paging clears the old photo while the new local request is pending")
+                && canvas.pixelSize == .zero && canvas.debugGhostFrame == outgoingFrame && canvas.debugFadeDuration == 0,
+                "pending local paging retains the visible frame without exposing old pixels as the target")
             source.mainRequest?.finish(.image(draft, final: false))
             let firstDuration = canvas.debugFadeDuration
             check(canvas.unrotatedImage === draft && canvas.isShowingDraft && firstDuration == 0.25
-                && canvas.debugGhostFrame == outgoingFrame && canvas.imageFrame != outgoingFrame,
+                && canvas.debugGhostFrame == outgoingFrame && canvas.imageFrame != outgoingFrame
+                && canvas.debugImagePresentationOpacity == 1,
                 "the first target draft crossfades using the outgoing photo's original frame")
             finish()
             canvas.debugOnSet = nil
@@ -117,15 +196,26 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 && firstFrames == [true, false] && canvas.debugFadeDuration == firstDuration
                 && canvas.debugGhostFrame == outgoingFrame,
                 "the final target rendition replaces the draft without restarting the fade")
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.11))
+            let oldAlpha = canvas.debugGhostPresentation
+            let newAlpha = canvas.debugImagePresentationOpacity
+            NSLog("LIBRARYPREVIEWTEST transition old=%.3f new=%.3f", oldAlpha, newAlpha)
+            check(oldAlpha > 0 && oldAlpha < 1 && newAlpha == 1,
+                  "the old page fades over a fully opaque target without a dark midpoint")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            check(canvas.debugGhostFrame == nil && canvas.unrotatedImage === pixel, "the outgoing layer is released after the fade")
 
             press(.next)
             let superseded = source.mainRequest
+            let lastDisplayed = canvas.debugGhostFrame
             viewer.goFirst(nil)
             superseded?.finish(.image(draft, final: true))
             check(superseded.map { source.cancelled.contains($0.token) } == true && canvas.currentImage == nil
-                && canvas.debugGhostFrame == nil, "rapid paging cancels the old request and ignores late pixels")
+                && lastDisplayed != nil && canvas.debugGhostFrame == lastDisplayed, "rapid paging holds the last displayed photo and ignores late pixels")
             finish()
-            check(canvas.debugGhostFrame == nil, "a skipped page cannot supply the next fade")
+            check(canvas.debugGhostFrame == lastDisplayed && canvas.debugFadeDuration == 0.25,
+                  "rapid paging fades from the last displayed photo, never the skipped one")
 
             press(.next)
             source.mainRequest?.finish(.failure)
@@ -174,6 +264,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
 
             ZoomableImageView.fadeTransition = false
             press(.next)
+            check(canvas.debugGhostFrame != nil && canvas.currentImage == nil, "direct switching also avoids an empty frame")
             finish()
             check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
                   "disabling the shared setting skips the transition")

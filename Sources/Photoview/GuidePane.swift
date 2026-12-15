@@ -18,10 +18,14 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         let text = scroll.documentView as? NSTextView
         text?.isEditable = false
         text?.drawsBackground = false
-        text?.textContainerInset = NSSize(width: 6, height: 8)
+        text?.textContainer?.replaceLayoutManager(HelpLayoutManager())
+        text?.textContainerInset = NSSize(width: 15, height: 12)
+        let panel = settingsPanel()
+        panel.addSubview(scroll)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
-        for child in [row, scroll] as [NSView] {
+        for child in [row, panel] as [NSView] {
             root.addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
             child.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24).isActive = true
@@ -30,8 +34,12 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         NSLayoutConstraint.activate([
             root.heightAnchor.constraint(equalToConstant: 490),
             row.topAnchor.constraint(equalTo: root.topAnchor),
-            scroll.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 10),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            panel.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12),
+            panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: panel.topAnchor, constant: 6),
+            scroll.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -6),
+            scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
         ])
         view = root
     }
@@ -50,30 +58,55 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         guard let text = scroll.documentView as? NSTextView else { return }
         let result = NSMutableAttributedString()
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ratings = ContextHelp.ratings
         func section(_ heading: String, _ steps: [String], _ actions: [ShortcutAction] = []) {
-            let keys = ContextHelp.keys(actions).joined(separator: "     ")
-            let body = (steps + [keys]).filter { !$0.isEmpty }.joined(separator: "\n")
+            let keys = ContextHelp.keys(actions)
+            let body = (steps + keys).joined(separator: "\n")
             guard query.isEmpty || (heading + " " + body).localizedStandardContains(query) else { return }
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacingBefore = result.length == 0 ? 0 : 16
+            style.paragraphSpacing = 10
             result.append(
                 NSAttributedString(
                     string: heading + "\n",
                     attributes: [
-                        .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.labelColor,
+                        .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
                     ]))
-            let style = NSMutableParagraphStyle()
-            style.lineSpacing = 3
-            style.paragraphSpacingBefore = 4
-            result.append(
-                NSAttributedString(
-                    string: body + "\n\n",
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
-                    ]))
+            for step in steps where !step.isEmpty {
+                result.append(HelpLayoutManager.line(step, shortcut: step == ratings, indent: 14))
+            }
+            for key in keys { result.append(HelpLayoutManager.line(key, shortcut: true, indent: 14)) }
         }
         let t = L10n.t
         let photo = t("menu.photo", "照片") + " → "
         let file = t("menu.file", "文件") + " → "
         let delivery = file + t("pro.f.sendTo", "常用文件夹") + " → "
+        let tools = t("menu.tools", "工具") + " → "
+        let find = photo + t("photoSearch.field", "搜索照片") + " → " + EpiczPhotoSearchBar.submitHint
+        section(
+            "Finder · " + file + t("menu.open", "打开…"),
+            [
+                t("guide.folderStart", "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。"),
+                tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
+                find,
+                file + SinglePhotoExportPanel.copyTitle + " · " + t("wb.view.single", "单张"),
+                file + t("menu.exportFolder", "导出到文件夹…") + "  " + ViewerViewController.folderExportScope,
+                t("exp.f.copy", "复制（原文件留在这里）") + " / " + t("exp.f.move", "移动（从这里移走）"),
+            ])
+        section(
+            file + t("library.open", "打开系统照片图库"),
+            [
+                t("guide.libraryStart", "允许访问照片后，打开相簿，点选照片。"),
+                t("menu.view", "显示") + " → " + t("lut.panel.title", "LUT 滤镜") + " → " + t("photoLibrary.edit.apply", "应用到当前照片"),
+                "✎ " + t("menu.edit", "编辑") + " → " + ShortcutAction.straighten.title,
+                SystemPhotoLibraryEditView.saveTitle + " · " + t("photoLibrary.edit.updateTip", "更新当前照片，可恢复原片"),
+                SystemPhotoLibraryEditView.createTitle + " · " + t("photoLibrary.edit.createTip", "在图库新增一张，保留当前版本"),
+                file + SystemPhotoLibraryEditView.exportTitle,
+                SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
+                tools + t("menu.reviewQuality", "复查照片质量…"),
+                find, EpiczPhotoSearchBar.nextBatchHelp,
+                file + LibraryOriginalPanel.title,
+            ])
         #if !FLIPIC_PRO
             section(
                 t("menu.window", "窗口") + " → " + ShortcutAction.workbench.title,
@@ -94,7 +127,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             "Finder · " + ShortcutAction.Group.pick.title,
             [
                 t("guide.pick", "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。标记和颜色标签仅用于文件夹。"),
-                ContextHelp.ratings ?? "", "Photos · " + t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持"),
+                ratings ?? "", "Photos · " + t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持"),
                 photo + t("menu.nameMatch", "按文件名清单挑图…") + "  " + t("nameSelect.hint", "输入文件名或完整尾号。")
                     + "  IMG_0021.JPG, 0042",
             ], [.mark, .markedOnly, .rate0, .tagRed, .tagYellow, .tagGreen, .tagBlue])

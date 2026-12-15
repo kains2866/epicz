@@ -1654,6 +1654,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let inLibrary = (window?.sheetParent ?? window)?.contentViewController is SystemPhotoLibraryViewController
             menu.items.first { $0.action == #selector(ViewerViewController.saveRotation(_:)) }?.title = inLibrary
                 ? SystemPhotoLibraryEditView.saveTitle : L10n.t("menu.saveRotation", "保存修改")
+            for action in [#selector(SystemPhotoLibraryViewController.createEditedPhoto(_:)), #selector(SystemPhotoLibraryViewController.revertEditedPhoto(_:))] {
+                menu.items.first { $0.action == action }?.isHidden = !inLibrary
+            }
             return
         }
         if menu === photoMenu {
@@ -2098,6 +2101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
             item(m, L10n.t("menu.rename", "重命名…"), #selector(ViewerViewController.renameCurrent(_:)))
             item(m, L10n.t("menu.saveRotation", "保存修改"), #selector(ViewerViewController.saveRotation(_:)))
+            item(m, SystemPhotoLibraryEditView.createTitle, #selector(SystemPhotoLibraryViewController.createEditedPhoto(_:)))
+            item(m, SystemPhotoLibraryEditView.revertTitle, #selector(SystemPhotoLibraryViewController.revertEditedPhoto(_:)))
             item(m, L10n.t("menu.trash", "移到废纸篓"), #selector(ViewerViewController.trashCurrent(_:)))
             item(m, L10n.t("menu.restoreTrash", "放回刚才删掉的照片"), #selector(ViewerViewController.restoreLastTrash(_:)))
             item(m, L10n.t("menu.revealTrash", "在 Finder 中显示刚才删掉的照片"), #selector(ViewerViewController.revealLastTrash(_:)))
@@ -2331,6 +2336,11 @@ private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
+        if event.isARepeat, action?.allowsViewerRepeat == false,
+           let window = NSApp.keyWindow, !(window.firstResponder is NSText),
+           window.contentViewController is ViewerViewController || window.contentViewController is SystemPhotoLibraryViewController {
+            return true
+        }
         if action == .rotateCW || action == .rotateCCW,
            let viewer = NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController {
             return viewer.performRotationShortcut(event) { super.performKeyEquivalent(with: event) }

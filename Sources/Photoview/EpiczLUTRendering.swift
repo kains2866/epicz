@@ -72,6 +72,16 @@ enum EpiczLUTRendering {
             }
         }
 
+        func request(base: CGImage, geometry: CGImage, recipe: LibraryEditRecipe, resolved: EpiczLUT,
+                     completion: @escaping @MainActor (Result<CGImage, Error>) -> Void) {
+            _ = request(completion: completion) {
+                try await ViewerRenderJob { job in
+                    try job.checkCancellation()
+                    return try recipe.render(source: base, store: nil, geometry: geometry, resolved: resolved)
+                }.value()
+            }
+        }
+
         private func request(completion: @escaping @MainActor (Result<CGImage, Error>) -> Void,
                              render: @escaping () async throws -> CGImage) -> Task<Void, Never> {
             cancel()

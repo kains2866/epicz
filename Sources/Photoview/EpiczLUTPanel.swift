@@ -38,6 +38,27 @@ final class EpiczLUTPanel: NSWindowController {
     /// A preview host should cancel its previous render and check cancellation before displaying a result.
     var onChange: (@MainActor (Selection?) -> Void)?
     var onSelectionFailure: (@MainActor () -> Void)?
+    var canApplyToPhoto = true {
+        didSet { if oldValue != canApplyToPhoto { refreshControls() } }
+    }
+    var onApplyToPhoto: (() -> Void)? {
+        didSet {
+            applyPhoto.isHidden = onApplyToPhoto == nil
+            window?.contentMinSize.height = onApplyToPhoto == nil ? 295 : 345
+        }
+    }
+    private lazy var applyPhoto = NSButton(title: L10n.t("photoLibrary.edit.apply", "应用到当前照片"), target: self, action: #selector(applyToPhoto))
+
+    @objc private func applyToPhoto() {
+        guard activeSelection != nil, exportBlockReason == nil else { return }
+        onApplyToPhoto?()
+    }
+
+    func showSelection(_ selection: Selection) {
+        if !assets.contains(where: { $0.id == selection.asset.id }) { assets.append(selection.asset) }
+        rebuildMenu(selecting: .asset(selection.asset.id))
+        apply(selection, choice: .asset(selection.asset.id))
+    }
 
     private enum Choice: Equatable {
         case off
@@ -169,7 +190,8 @@ final class EpiczLUTPanel: NSWindowController {
         spinner.setContentHuggingPriority(.required, for: .horizontal)
         spinner.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let stack = NSStackView(views: [sourceLabel, popup, importButton, intensity, presetName, actions, statusRow])
+        applyPhoto.isHidden = true
+        let stack = NSStackView(views: [sourceLabel, popup, importButton, intensity, applyPhoto, presetName, actions, statusRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -238,6 +260,7 @@ final class EpiczLUTPanel: NSWindowController {
         popup.isEnabled = !isEditingPreset
         importButton.isEnabled = !isUpdatingLibrary
         slider.isEnabled = hasConfirmedSelection
+        applyPhoto.isEnabled = hasConfirmedSelection && canApplyToPhoto
         presetName.isEnabled = canEdit
         saveButton.isEnabled = canEdit
         if case .preset = activeChoice {

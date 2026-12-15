@@ -22,14 +22,23 @@ enum Video {
         let playable: Bool
     }
 
-    private static let metas = OSAllocatedUnfairLock(initialState: [URL: Meta]())
+    private struct MetadataCache {
+        var values: [URL: Meta] = [:]
+        var generation: UInt64 = 0
+    }
+    private static let metas = OSAllocatedUnfairLock(initialState: MetadataCache())
+    private static let readTimeout: TimeInterval = 30
 
     static func cachedMeta(_ url: URL) -> Meta? {
-        metas.withLock { $0[url] }
+        metas.withLock { $0.values[url] }
     }
 
     static func forget(_ url: URL) {
-        metas.withLock { $0[url] = nil }
+        guard isVideo(url) else { return }
+        metas.withLock {
+            $0.generation &+= 1
+            $0.values[url] = nil
+        }
     }
 
     /// 画面尺寸（按拍摄方向转正）、时长、这台 Mac 能不能播。会读文件头，别在主线程调
@@ -39,14 +48,21 @@ enum Video {
     /// detached task 跑异步 `load`。等待发生在 GCD 线程，不占 Swift 协作池。
     static func meta(_ url: URL) -> Meta? {
         if let hit = cachedMeta(url) { return hit }
+        return blockingMeta(url, timeout: readTimeout, load: loadMeta)
+    }
+
+    static func blockingMeta(_ url: URL, timeout: TimeInterval, load: @escaping @Sendable (URL) async -> Meta?) -> Meta? {
         let semaphore = DispatchSemaphore(value: 0)
         let result = OSAllocatedUnfairLock<Meta?>(initialState: nil)
-        Task.detached(priority: .userInitiated) {
-            let meta = await loadMeta(url)
+        let task = Task.detached(priority: .userInitiated) {
+            let meta = await load(url)
             result.withLock { $0 = meta }
             semaphore.signal()
         }
-        semaphore.wait()
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            task.cancel()
+            return nil
+        }
         return result.withLock { $0 }
     }
 
@@ -57,6 +73,7 @@ enum Video {
     }
 
     private static func loadMeta(_ url: URL) async -> Meta? {
+        let generation = metas.withLock { $0.generation }
         let asset = AVURLAsset(url: url)
         guard let track = (try? await asset.loadTracks(withMediaType: .video))?.first else { return nil }
         guard let natural = try? await track.load(.naturalSize),
@@ -68,7 +85,8 @@ enum Video {
         let m = Meta(size: CGSize(width: abs(r.width).rounded(), height: abs(r.height).rounded()),
                      duration: duration.seconds.isFinite ? duration.seconds : 0,
                      playable: assetPlayable && trackPlayable)
-        metas.withLock { $0[url] = m }
+        guard !Task.isCancelled else { return nil }
+        metas.withLock { if $0.generation == generation { $0.values[url] = m } }
         return m
     }
 
@@ -81,6 +99,7 @@ enum Video {
         gen.appliesPreferredTrackTransform = true
         if let maxPixel { gen.maximumSize = CGSize(width: maxPixel, height: maxPixel) }
         // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
+        let deadline = DispatchTime.now() + readTimeout
         for t in [0.1, 0] {
             let semaphore = DispatchSemaphore(value: 0)
             let result = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
@@ -88,7 +107,10 @@ enum Video {
                 result.withLock { $0 = image }
                 semaphore.signal()
             }
-            semaphore.wait()
+            guard semaphore.wait(timeout: deadline) == .success else {
+                gen.cancelAllCGImageGeneration()
+                return nil
+            }
             if let image = result.withLock({ $0 }) { return image }
         }
         return nil
@@ -102,7 +124,7 @@ enum Video {
     }
 
     static func timeText(_ s: Double) -> String {
-        let t = Int(max(s, 0).rounded(.down))
+        let t = Int(exactly: s.rounded(.down)).map { max($0, 0) } ?? 0
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
     }
 }
@@ -287,7 +309,10 @@ final class VideoPlayback {
         set { UserDefaults.standard.set(newValue, forKey: "videoMuted") }
     }
 
-    init(imageView: ZoomableImageView) {
+    private let loadMetadata: @MainActor (URL) async -> Video.Meta?
+
+    init(imageView: ZoomableImageView, loadMetadata: @escaping @MainActor (URL) async -> Video.Meta? = { await Video.meta($0) }) {
+        self.loadMetadata = loadMetadata
         self.imageView = imageView
         bar.focusFallback = imageView
         bar.isHidden = true
@@ -318,9 +343,10 @@ final class VideoPlayback {
         Self.playingLock.unlock()
     }
 
-    deinit { setPlayingFlag(false) }
+    deinit { metadataTask?.cancel(); setPlayingFlag(false) }
 
     var isActive: Bool { player != nil }
+    private var metadataTask: Task<Void, Never>?
     var isPlaying: Bool { (player?.rate ?? 0) != 0 }
 
     /// 换到 url：是视频就挂上播放器，不是就拆掉
@@ -334,8 +360,11 @@ final class VideoPlayback {
         guard let url = next else { return }
         self.url = url
         let slow = Volumes.isSlowStorage(url)
-        Task { @MainActor [weak self] in
-            let meta = await Video.meta(url)
+        metadataTask = Task { @MainActor [weak self, loadMetadata] in
+            guard !Task.isCancelled else { return }
+            let meta = await loadMetadata(url)
+            guard !Task.isCancelled else { return }
+            self?.metadataTask = nil
             self?.attach(url, meta: meta, slowStorage: slow)
         }
     }
@@ -390,6 +419,8 @@ final class VideoPlayback {
     }
 
     func clear(notify: Bool = true) {
+        metadataTask?.cancel()
+        metadataTask = nil
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil
@@ -430,7 +461,7 @@ final class VideoPlayback {
         onActiveChange?()
     }
 
-    func pause() { player?.pause(); refresh(); onActiveChange?() }
+    func pause() { playWhenReady = false; player?.pause(); refresh(); onActiveChange?() }
 
     /// 播放器暂停加载时可能还没有时长，先用后台已读到的文件时长。
     private var duration: Double {
@@ -467,9 +498,10 @@ final class VideoPlayback {
         guard let p = player else { return }
         setPlayingFlag(isPlaying)
         let dur = duration
-        let time = p.currentTime().seconds
+        let seconds = p.currentTime().seconds
+        let time = seconds.isFinite && seconds >= 0 && seconds < Double(Int.max) ? seconds : 0
         // 进度条按 420 点宽，千分之一足够；时间按秒显示
-        let state = (Int(time.rounded(.down)), dur, dur > 0 ? Int(time / dur * 1000) : 0, isPlaying, p.isMuted)
+        let state = (Int(time), dur, dur > 0 ? Int(min(1, time / dur) * 1000) : 0, isPlaying, p.isMuted)
         if let last = lastBarState, last == state { return }
         lastBarState = state
         bar.update(time: time, duration: dur, playing: isPlaying, muted: p.isMuted, volume: p.volume)

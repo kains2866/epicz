@@ -2,6 +2,14 @@ import AppKit
 import QuartzCore
 import CoreImage
 
+extension NSEvent {
+    /// Drop queued wheel ticks before they can start more work on a busy main thread.
+    /// Preserve gesture phases so AppKit sees the start and end of trackpad scrolling.
+    var isBackloggedWheelTick: Bool {
+        phase.isEmpty && momentumPhase.isEmpty && timestamp > 0 && ProcessInfo.processInfo.systemUptime - timestamp > 0.15
+    }
+}
+
 /// 以 CALayer 承载 CGImage 的可缩放平移视图。
 /// scale 是「每个原图像素对应多少屏幕点」，origin 是图像左上角在视图（翻转坐标系）里的位置。
 /// 坐标按原图逻辑尺寸计算，图层里放的可以是降采样预览：换成全分辨率图时画面不跳、比例不变。
@@ -212,6 +220,28 @@ final class ZoomableImageView: NSView {
     /// 当前显示图的旋转状态（导出时保持所见即所得）
     var rotationTurns: Int { quarterTurns }
 
+    func restoreGeometry(_ recipe: LibraryEditRecipe) {
+        guard let baseImage else { return }
+        quarterTurns = recipe.turns
+        fineDegrees = recipe.degrees
+        let q = turnedSize
+        crop = recipe.crop.map { rect in
+            CropGeometry.Crop(rect: rect.applying(.init(scaleX: q.width, y: q.height))
+                .offsetBy(dx: -q.width / 2, dy: -q.height / 2))
+        }
+        set(image: baseImage, logicalSize: logicalSize, resetToFit: true, isNew: false)
+    }
+
+    func recordGeometry(in recipe: inout LibraryEditRecipe) {
+        recipe.turns = quarterTurns
+        recipe.degrees = fineDegrees
+        let q = turnedSize
+        recipe.crop = crop.map {
+            CropGeometry.pixelRect($0, image: q, degrees: fineDegrees)
+                .applying(.init(scaleX: 1 / q.width, y: 1 / q.height))
+        }
+    }
+
     var displayedScale: CGFloat { scale }
     /// 测试用：图像当前位置
     var debugOrigin: CGPoint { origin }
@@ -263,7 +293,8 @@ final class ZoomableImageView: NSView {
         let fade: TimeInterval? = isNew ? (pendingFadeDuration ?? (Self.fadeTransition ? 0.25 : nil)) : nil
         if isNew { pendingFadeDuration = nil }
         // 草图换清晰图是同一张照片原位替换：翻页渐变还没走完就让它接着走
-        if isNew || newSrc == nil { endFade() }
+        let heldPage = previousFrame != nil && fade != nil ? fadeGhost : nil
+        if heldPage == nil && (isNew || newSrc == nil) { endFade() }
         let outgoing = fade == nil ? nil : previousFrame ?? fadeFrame()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -271,7 +302,10 @@ final class ZoomableImageView: NSView {
         setEDR(imageLayer, ImageLoader.isHDR(displayed))
         imageLayer.isHidden = (displayed == nil)
         CATransaction.commit()
-        if let fade, let outgoing {
+        if let fade, let heldPage {
+            // The incoming pixels stay opaque. Fading both layers reveals the background midway.
+            fadeOut(heldPage, duration: fade)
+        } else if let fade, let outgoing {
             crossfade(from: outgoing, duration: fade)
         }
         if isNew || displayed == nil { refreshBackdrop(fade: fade) }
@@ -432,6 +466,8 @@ final class ZoomableImageView: NSView {
         fileprivate let contents: Any
         fileprivate let frame: CGRect
         fileprivate let usesEDR: Bool
+        fileprivate let backdrop: Any?
+        fileprivate let background: CGColor?
     }
 
     /// Retains the rendered contents without keeping the photo on the canvas.
@@ -439,38 +475,67 @@ final class ZoomableImageView: NSView {
         guard !imageLayer.isHidden, let contents = imageLayer.contents else { return nil }
         var usesEDR = false
         if #available(macOS 14, *) { usesEDR = imageLayer.wantsExtendedDynamicRangeContent }
-        return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR)
+        return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR,
+                         backdrop: backdropLayer.isHidden ? nil : backdropLayer.contents, background: imageLayer.backgroundColor)
     }
 
-    private func crossfade(from previous: FadeFrame, duration: TimeInterval) {
-        guard let host = imageLayer.superlayer else { return }
+    private func outgoingPhoto(_ previous: FadeFrame) -> CALayer {
         let ghost = CALayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         ghost.frame = previous.frame
         ghost.contents = previous.contents
+        ghost.backgroundColor = previous.background
         ghost.contentsScale = imageLayer.contentsScale
         ghost.magnificationFilter = imageLayer.magnificationFilter
         ghost.minificationFilter = imageLayer.minificationFilter
         setEDR(ghost, previous.usesEDR)
-        ghost.opacity = 0
+        return ghost
+    }
+
+    /// A display-only layer. Zoom, sharing and analysis must never read the last photo as the new one.
+    func holdPage(_ previous: FadeFrame) {
+        guard let host = imageLayer.superlayer else { return }
+        let page = CALayer()
+        page.frame = bounds
+        page.contents = previous.backdrop
+        page.contentsGravity = .resizeAspectFill
+        page.masksToBounds = true
+        if previous.backdrop == nil && Self.backdropStyle != .glass { page.backgroundColor = NSColor.black.cgColor }
+        page.addSublayer(outgoingPhoto(previous))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.insertSublayer(page, above: imageLayer)
+        CATransaction.commit()
+        fadeGhost = page
+    }
+
+    private func crossfade(from previous: FadeFrame, duration: TimeInterval) {
+        guard let host = imageLayer.superlayer else { return }
+        let ghost = outgoingPhoto(previous)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         host.insertSublayer(ghost, above: imageLayer)
         CATransaction.commit()
         fadeGhost = ghost
-
-        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
-        let out = CABasicAnimation(keyPath: "opacity")
-        out.fromValue = 1
-        out.toValue = 0
-        out.duration = duration
-        out.timingFunction = timing
-        ghost.add(out, forKey: "fade")
+        fadeOut(ghost, duration: duration)
         let inn = CABasicAnimation(keyPath: "opacity")
         inn.fromValue = 0
         inn.toValue = 1
         inn.duration = duration
-        inn.timingFunction = timing
+        inn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         imageLayer.add(inn, forKey: "fade")
+    }
+
+    private func fadeOut(_ ghost: CALayer, duration: TimeInterval) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.opacity = 0
+        let out = CABasicAnimation(keyPath: "opacity")
+        out.fromValue = 1
+        out.toValue = 0
+        out.duration = duration
+        out.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        ghost.add(out, forKey: "fade")
+        CATransaction.commit()
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self, weak ghost] in
             guard let ghost, self?.fadeGhost === ghost else { return }
             self?.endFade()
@@ -1002,9 +1067,9 @@ final class ZoomableImageView: NSView {
 
     /// 下一次换图用的渐变时长（幻灯片自己设，和手动翻页的渐变开关分开）；用一次就清掉
     var pendingFadeDuration: TimeInterval?
-    var debugFadeDuration: CFTimeInterval { imageLayer.animation(forKey: "fade")?.duration ?? 0 }
+    var debugFadeDuration: CFTimeInterval { fadeGhost?.animation(forKey: "fade")?.duration ?? 0 }
     /// 渐变时旧图那一层的尺寸（测试用：应保持旧图自己的比例）
-    var debugGhostFrame: CGRect? { fadeGhost?.frame }
+    var debugGhostFrame: CGRect? { fadeGhost?.sublayers?.first?.frame ?? fadeGhost?.frame }
     var debugImageFrame: CGRect { imageLayer.frame }
     /// 照片在视图里的位置（翻转坐标，左上原点）
     var imageFrame: CGRect { imageLayer.frame }
@@ -1208,6 +1273,7 @@ final class ZoomableImageView: NSView {
 
     /// 触控板捏合：magnification 是相对上一事件的增量，(1 + delta) 乘当前缩放即严格跟手
     override func magnify(with event: NSEvent) {
+        wheelPaging.interrupt()
         if isCropping { return }
         let phase = event.phase
         if phase == .ended || phase == .cancelled {
@@ -1262,9 +1328,32 @@ final class ZoomableImageView: NSView {
     }
     private var wheelAccum: CGFloat = 0
     private var wheelFlippedInGesture = false
-    private var lastWheelFlip = Date.distantPast
+    /// A free-spinning wheel can keep sending ordinary ticks after another device takes over.
+    /// Only suppress the interrupted direction, until the ticks stop or the user reverses.
+    private struct WheelPaging {
+        private var lastTick = -TimeInterval.infinity
+        private var lastPage = -TimeInterval.infinity
+        private var direction = 0
+        private var interrupted = false
+
+        mutating func interrupt() { interrupted = true }
+
+        mutating func accepts(_ delta: Int, at time: TimeInterval) -> Bool {
+            guard time >= lastTick else { return false }
+            let reversed = direction != delta
+            if reversed || time - lastTick >= 0.18 { interrupted = false }
+            lastTick = time
+            guard !interrupted, reversed || time - lastPage >= 0.06 else { return false }
+            direction = delta
+            lastPage = time
+            return true
+        }
+    }
+    private var wheelPaging = WheelPaging()
 
     override func scrollWheel(with event: NSEvent) {
+        if event.isBackloggedWheelTick { return }
+        if event.hasPreciseScrollingDeltas && event.phase.contains(.began) { wheelPaging.interrupt() }
         onActivity?()
         // 裁剪时不缩放、不平移、不翻页
         if isCropping { return }
@@ -1402,13 +1491,10 @@ final class ZoomableImageView: NSView {
             guard abs(wheelAccum) >= 30 else { return }
             dy = wheelAccum
             wheelFlippedInGesture = true
+            onNavigate?(dy < 0 ? 1 : -1)
         } else {
-            // 滚轮一格一张；无极滚轮甩快了也限速，避免一下飞过几十张
-            guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
+            pageByMouseWheel(dy, event)
         }
-        lastWheelFlip = Date()
-        let navigate = gesture ? onNavigate : (onMouseWheelNavigate ?? onNavigate)
-        navigate?(dy < 0 ? 1 : -1)
     }
 
     /// 鼠标横向滚轮一格一张，限速同纵向滚轮；往左滚（deltaX 为负）= 下一张
@@ -1416,14 +1502,20 @@ final class ZoomableImageView: NSView {
         var dx = event.scrollingDeltaX
         if event.isDirectionInvertedFromDevice { dx = -dx }
         if Self.wheelNavInverted { dx = -dx }
-        guard dx != 0 else { return }
-        guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
-        lastWheelFlip = Date()
-        (onMouseWheelNavigate ?? onNavigate)?(dx < 0 ? 1 : -1)
+        pageByMouseWheel(dx, event)
+    }
+
+    private func pageByMouseWheel(_ distance: CGFloat, _ event: NSEvent) {
+        guard distance != 0, event.momentumPhase.isEmpty else { return }
+        let delta = distance < 0 ? 1 : -1
+        let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
+        guard wheelPaging.accepts(delta, at: time) else { return }
+        (onMouseWheelNavigate ?? onNavigate)?(delta)
     }
 
     /// 鼠标侧键：后退（3）= 上一张，前进（4）= 下一张
     override func otherMouseDown(with event: NSEvent) {
+        wheelPaging.interrupt()
         onActivity?()
         guard !isCropping else { super.otherMouseDown(with: event); return }
         switch event.buttonNumber {
@@ -1434,6 +1526,7 @@ final class ZoomableImageView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        wheelPaging.interrupt()
         onMouseDown?()
         mouseMovedSinceDown = false
         if event.clickCount >= 2 { pendingSingleClick?.cancel(); pendingSingleClick = nil }
@@ -1652,6 +1745,8 @@ final class ZoomableImageView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        wheelPaging.interrupt()
+        if event.isARepeat, event.keyCode == 53 || Shortcuts.action(for: event)?.allowsViewerRepeat == false { return }
         onActivity?()
         if onKeyIntercept?(event) == true { return }
         if let action = Shortcuts.action(for: event), action != .comparePane || onComparePane != nil {

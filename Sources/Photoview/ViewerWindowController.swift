@@ -164,6 +164,10 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
         libraryVC?.stop()
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        libraryVC?.allowWindowClose() ?? true
+    }
+
     private var libraryVC: SystemPhotoLibraryViewController? {
         contentViewController as? SystemPhotoLibraryViewController
     }
