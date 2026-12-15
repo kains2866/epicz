@@ -48,7 +48,7 @@ enum ViewerLUTKeyboardSelfTest {
         try await verifyFolderExit(controller, viewer: viewer, window: window)
         try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
             let old = Shortcuts.combo(for: .peek), begin = canvas.onPeekBegin
-            defer { viewer.cleanup = nil; canvas.onPeekBegin = begin; Shortcuts.set(old, for: .peek) }
+            defer { viewer.cleanup?.finish(nil); canvas.onPeekBegin = begin; Shortcuts.set(old, for: .peek) }
             let key = KeyCombo(keyCode: 41, mods: [.option, .command], chars: ";")
             Shortcuts.set(key, for: .peek)
             var calls = 0
@@ -58,7 +58,9 @@ enum ViewerLUTKeyboardSelfTest {
                 isARepeat: false, keyCode: key.keyCode), "missing preview shortcut")
             _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
             try expect(calls == 1, "custom preview shortcut did not reach browsing canvas")
-            viewer.cleanup = CleanupController(folderURL: root, units: [], knownPhotoFiles: []) { _ in }
+            viewer.toggleCleanup(nil)
+            try expect(viewer.cleanup?.window?.isVisible == true, "missing folder cleanup window")
+            window.makeKeyAndOrderFront(nil)
             _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
             try expect(calls == 1, "preview shortcut reached hidden canvas during cleanup")
         }

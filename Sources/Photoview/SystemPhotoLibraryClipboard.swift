@@ -1,5 +1,27 @@
 import AppKit
 import Photos
+#if SWIFT_PACKAGE
+import LibrarySelectionBatchCore
+#endif
+
+/// Serialize compression across superseded copies as well as within a selection.
+private actor LibraryClipboardEncoder {
+    static let shared = LibraryClipboardEncoder()
+    static let maximumItems = 256
+    static let maximumBytes = 256 * 1024 * 1024
+    static let maximumPixels = 128_000_000
+
+    func png(_ image: CGImage) -> Data? {
+        guard !Task.isCancelled, image.width <= Self.maximumPixels / max(1, image.height) else { return nil }
+        return autoreleasepool {
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { return nil }
+            return data as Data
+        }
+    }
+}
 
 /// A filmstrip menu has its own lifetime and may refer to a different asset than the canvas.
 final class LibraryMenuTarget {
@@ -115,14 +137,20 @@ extension SystemPhotoLibraryViewController {
     /// A filmstrip `target` records the clicked member so the command resolves that member of a
     /// multi-selection rather than the displayed asset, and an old menu cannot act on a later context.
     func addCopyCommands(to menu: NSMenu, item: LibraryImageItem, target: LibraryMenuTarget? = nil) {
-        for (key, title, action) in [("menu.copyImage", "复制图片", #selector(copyImage(_:))),
-                                     ("menu.copyNames", "拷贝文件名", #selector(copyFileNames(_:))),
-                                     ("menu.copyText", "复制图中全部文字", #selector(copyAllText(_:)))] {
-            guard action != #selector(copyAllText(_:)) || TextRecognition.isAvailable else { continue }
-            let command = menu.addItem(withTitle: L10n.t(key, title), action: action, keyEquivalent: "")
+        func add(_ title: String, _ action: Selector, scope: LibraryBatchScope? = nil) {
+            let command = menu.addItem(withTitle: title, action: #selector(performLibraryContextCommand(_:)), keyEquivalent: "")
             command.target = self
-            command.representedObject = LibraryContextTarget(viewer: self, asset: item, action: action, menuTarget: target)
-            command.action = #selector(performLibraryContextCommand(_:))
+            command.representedObject = LibraryContextTarget(viewer: self, asset: item, action: action,
+                                                             menuTarget: target, batchScope: scope)
+        }
+        add(L10n.t("menu.copyImage", "复制图片"), #selector(copyImage(_:)))
+        if let scope = batchScope(target: target), scope.members.count > 1, selectionCanUseSavedPhotos {
+            add(L10n.f("menu.copySelectedImages", "复制所选图片（共 %d 张）", scope.members.count),
+                #selector(copySelectedImages(_:)), scope: scope)
+        }
+        add(L10n.t("menu.copyNames", "拷贝文件名"), #selector(copyFileNames(_:)))
+        if TextRecognition.isAvailable {
+            add(L10n.t("menu.copyText", "复制图中全部文字"), #selector(copyAllText(_:)))
         }
     }
 
@@ -133,6 +161,12 @@ extension SystemPhotoLibraryViewController {
 
     func canCopy(_ action: Selector?, sender: Any?) -> Bool {
         guard let item = copyTarget(sender) else { return false }
+        if action == #selector(copySelectedImages(_:)) {
+            guard let context = (sender as? NSMenuItem)?.representedObject as? LibraryContextTarget,
+                  context.action == action, let scope = context.batchScope else { return false }
+            return (2...LibraryClipboardEncoder.maximumItems).contains(scope.members.count)
+                && canUseSavedStill && selectionCanUseSavedPhotos
+        }
         if action == #selector(copyFileNames(_:)) { return true }
         if action == #selector(copyAllText(_:)), !TextRecognition.isAvailable { return false }
         guard !item.isVideo else { return false }
@@ -184,6 +218,58 @@ extension SystemPhotoLibraryViewController {
         } write: { board, image in
             board.clearContents()
             board.writeObjects([NSImage(cgImage: image, size: .zero)])
+        }
+    }
+
+    @objc func copySelectedImages(_ sender: NSMenuItem) {
+        let action = #selector(copySelectedImages(_:))
+        guard canCopy(action, sender: sender), let context = sender.representedObject as? LibraryContextTarget,
+              let items = context.batchScope?.items, items.allSatisfy(canUseSavedPhoto) else { return }
+        let board = clipboard.pasteboard, change = board.changeCount
+        let current = { [weak self] in
+            self?.canCopy(action, sender: sender) == true && board.changeCount == change
+        }
+        clipboard.copyValue(target: context.menuTarget, whileCurrent: { [weak self] in
+            guard let self, current() else { return false }
+            return items.allSatisfy(self.source.isCurrent)
+        }, request: { finish in
+            let requests = LibraryBatchRequests(isCancelled: { Task.isCancelled })
+            let task = Task { @MainActor [source] in
+                // Keep only one full rendition and a bounded collection of encoded pasteboard items.
+                var remaining = LibraryClipboardEncoder.maximumBytes
+                var payload = [NSPasteboardItem]()
+                defer { finish(payload.count == items.count ? payload : nil) }
+                for item in items {
+                    guard !Task.isCancelled, current(), source.isCurrent(item) else { return }
+                    guard item.pixelSize.width * item.pixelSize.height <= CGFloat(LibraryClipboardEncoder.maximumPixels) else {
+                        NSSound.beep()
+                        return
+                    }
+                    let image: CGImage? = try? await requests.request { reply in
+                        let token = source.request(item: item, size: PHImageManagerMaximumSize, network: true, progress: { _ in }) {
+                            switch $0 {
+                            case .image(let image, final: true): reply(.success(image))
+                            case .image(_, final: false): break
+                            case .cloud, .failure: reply(.failure(CocoaError(.fileReadUnknown)))
+                            }
+                        }
+                        return { source.cancel(token) }
+                    }
+                    guard !Task.isCancelled, current() else { return }
+                    let entry = NSPasteboardItem()
+                    guard let image, let data = await LibraryClipboardEncoder.shared.png(image),
+                          data.count <= remaining, entry.setData(data, forType: .png) else {
+                        if !Task.isCancelled, current() { NSSound.beep() }
+                        return
+                    }
+                    remaining -= data.count
+                    payload.append(entry)
+                }
+            }
+            return { task.cancel(); requests.cancelPending() }
+        }) { board, payload in
+            board.clearContents()
+            if !board.writeObjects(payload) { NSSound.beep() }
         }
     }
 

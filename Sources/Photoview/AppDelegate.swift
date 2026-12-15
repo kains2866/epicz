@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ImageLoader.refreshHDRSupport()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        CleanupStorage.resetDecisions = { try CleanupReviewState.store(persistent: true).reset() }
         Theme.apply()
         #if DEBUG
         if dispatchSelfTests() { return }
@@ -1771,6 +1772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !CleanupMutation.busy else { return .terminateCancel }
         // Include time spent queued before rendering and delivering results to the UI.
         let writes = [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes,
                       LibraryFilePromise.writes, Trash.writes]
@@ -1785,7 +1787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pending.enter()
         Straighten.whenSavesDone { pending.leave() }
         pending.notify(queue: .main) {
-            let idle = !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
+            let idle = !CleanupMutation.busy && !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
             sender.reply(toApplicationShouldTerminate: idle && self.resolveDraftBeforeQuit(sender))
         }
         return .terminateLater
@@ -2303,7 +2305,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #endif
             m.addItem(.separator())
             item(m, L10n.t("menu.cleanup", "清理模式"), #selector(ViewerViewController.toggleCleanup(_:)))
-            item(m, L10n.t("menu.reviewQuality", "复查照片质量…"), #selector(SystemPhotoLibraryViewController.showPhotoReview(_:)))
             m.addItem(.separator())
             item(m, L10n.t("menu.wallpaper", "设为桌面壁纸"), #selector(ViewerViewController.setWallpaper(_:)))
         }
@@ -2366,6 +2367,11 @@ private final class ViewerMainMenu: NSMenu {
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
             let folder = window.contentViewController as? ViewerViewController
             let photos = window.contentViewController as? SystemPhotoLibraryViewController
+            if action == .cleanup, folder != nil || photos != nil {
+                folder?.toggleCleanup(nil)
+                photos?.toggleCleanup(nil)
+                return true
+            }
             if folder?.cleanup != nil, let action,
                action.routesToViewer || action == .saveRotation || action == .exportAs { return true }
             if let viewer = window.contentViewController as? ViewerCommandHandling,

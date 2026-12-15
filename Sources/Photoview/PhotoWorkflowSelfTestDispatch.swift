@@ -15,6 +15,16 @@ extension AppDelegate {
     }
 
     func dispatchPhotoWorkflowSelfTest(buildMenu: () -> Void) -> Bool {
+        if let fixtures = photoWorkflowFixtures(for: "--cleanup-window-test") {
+            Theme.apply()
+            buildMenu()
+            Task { @MainActor in exit(await CleanupWindowSelfTest.run(in: fixtures)) }
+            return true
+        }
+        if let fixtures = photoWorkflowFixtures(for: "--cleanup-mutation-test") {
+            Task { @MainActor in exit(await CleanupMutationSelfTest.run(in: fixtures)) }
+            return true
+        }
         if photoWorkflowFixtures(for: "--epicz-search-index-settings-test") != nil {
             let passed = SettingsWindowController.shared.checkSearchIndexRetentionControl()
             NSLog("SEARCHINDEXSETTINGS summary failures=%d", passed ? 0 : 1)

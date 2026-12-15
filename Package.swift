@@ -15,11 +15,12 @@ let package = Package(
         .target(name: "LibrarySelectionBatchCore"),
         .target(name: "PhotoSearchIndexCore"),
         .target(name: "PhotoKitProtocolCore"),
+        .target(name: "CleanupCore"),
         .executableTarget(
             name: "Flipic",
             dependencies: [
                 "EpiczLUTCore", "EpiczExportPresetsCore", "LibraryPicksCore", "LibrarySelectionBatchCore",
-                "PhotoSearchIndexCore", "PhotoKitProtocolCore"
+                "PhotoSearchIndexCore", "PhotoKitProtocolCore", "CleanupCore"
             ],
             path: "Sources/Photoview",
             swiftSettings: [
@@ -29,7 +30,8 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
             ]
         ),
-        .testTarget(name: "FolderCleanupTests", dependencies: ["Flipic"]),
+        .testTarget(name: "CleanupCoreTests", dependencies: ["CleanupCore"]),
+        .testTarget(name: "FolderCleanupTests", dependencies: ["Flipic", "CleanupCore"]),
         .testTarget(name: "LivePhotoTests", dependencies: ["Flipic"]),
         .testTarget(name: "EpiczLUTCoreTests", dependencies: ["EpiczLUTCore"]),
         .testTarget(name: "EpiczExportPresetsCoreTests", dependencies: ["EpiczExportPresetsCore"]),

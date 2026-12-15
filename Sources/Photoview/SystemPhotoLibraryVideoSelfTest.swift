@@ -599,15 +599,18 @@ enum SystemPhotoLibraryVideoSelfTest {
                 root.layoutSubtreeIfNeeded()
                 let posterFrame = transport.convert(transport.bounds, to: root)
                 let stripFrame = viewer.strip.frame
+                let videoRequests = source.videoRequests.count
                 viewer.showPhotoReview(nil)
                 root.layoutSubtreeIfNeeded()
-                if let review = viewer.reviewView, let cancelReview = button("photoLibrary.review.cancel") {
-                    let center = NSPoint(x: cancelReview.bounds.midX, y: cancelReview.bounds.midY)
-                    let hit = root.hitTest(cancelReview.convert(center, to: root.superview))
-                    check(!review.frame.intersects(transport.frame) && hit?.isDescendant(of: cancelReview) == true,
-                          "video transport leaves review controls visible and clickable")
-                    review.onClose?()
-                } else { check(false, "Photo Review opens on the selected video") }
+                if let review = viewer.reviewView, let cleanupWindow = review.window {
+                    check(cleanupWindow !== root.window && cleanupWindow.isVisible &&
+                          transport.convert(transport.bounds, to: root) == posterFrame && viewer.strip.frame == stripFrame,
+                          "cleanup opens separately without displacing the video controls")
+                    review.finish(nil)
+                    window.makeKeyAndOrderFront(nil)
+                    check(viewer.reviewView == nil && source.videoRequests.count == videoRequests,
+                          "opening cleanup on a video never requests playback")
+                } else { check(false, "Cleanup opens on the selected video") }
                 let cancel = L10n.t("alert.cancel", "取消")
                 @MainActor func checkStatus(_ title: String, _ text: String) {
                     root.layoutSubtreeIfNeeded()

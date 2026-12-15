@@ -1,4 +1,5 @@
 #if DEBUG
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -6,6 +7,29 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum PhotoSearchIndexIntegrationSelfTest {
+    static func checkCleanupRetention(in content: NSView, search: NSPopUpButton) -> Bool {
+        func find(_ view: NSView, _ id: String) -> NSView? {
+            if view.identifier?.rawValue == id { return view }
+            return view.subviews.lazy.compactMap { find($0, id) }.first
+        }
+        guard let popup = find(content, "cleanup-index-retention") as? NSPopUpButton,
+              let label = find(content, "cleanup-index-retention-label") as? NSTextField else { return false }
+        popup.scrollToVisible(popup.bounds)
+        content.layoutSubtreeIfNeeded()
+        popup.menu?.update()
+        let center = popup.convert(NSPoint(x: popup.bounds.midX, y: popup.bounds.midY), to: content.superview)
+        guard let hit = content.hitTest(center), hit === popup || hit.isDescendant(of: popup),
+              popup.selectedTag() == 0, popup.isEnabled, popup.target != nil, popup.action != nil,
+              popup.itemArray.map(\.tag) == [0, 7, 30, 365, -1], popup.itemTitles == search.itemTitles,
+              popup.itemArray.allSatisfy(\.isEnabled), label.intrinsicContentSize.width <= label.bounds.width + 1,
+              popup.visibleRect.contains(popup.bounds.insetBy(dx: 2, dy: 2)) else { return false }
+        defer { popup.selectItem(withTag: 0); search.selectItem(withTag: 30) }
+        popup.selectItem(withTag: 7)
+        guard search.selectedTag() == 30 else { return false }
+        search.selectItem(withTag: 365)
+        return popup.selectedTag() == 7
+    }
+
     static func run(in directory: URL, check: (Bool, String) -> Void) async throws {
         try await exerciseFolderSearch(in: directory, check: check)
         try await exercisePinnedSource(in: directory, check: check)

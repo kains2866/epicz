@@ -227,6 +227,10 @@ final class ViewerViewController: NSViewController {
     private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
     /// 别的软件（Photoshop 等）存了文件夹里的照片，自动换成新的
     private lazy var folderWatcher = FolderWatcher { [weak self] paths in
+        // Companion-only edits can leave every displayed photo's stamp unchanged.
+        if paths?.contains(where: { ["xmp", "mov"].contains(($0 as NSString).pathExtension.lowercased()) }) != false {
+            self?.cleanup?.invalidate()
+        }
         self?.requestFolderScan(eventPaths: paths)
     }
     /// 翻到视频时的播放器和底部控制条
@@ -236,8 +240,7 @@ final class ViewerViewController: NSViewController {
     private var showFirstAfterResort = false
     /// 按住空格预览：进入前的窗口与界面状态，退出时原样恢复；非 nil 即正在预览
     private var peekSaved: (frame: NSRect, minSize: NSSize, filmstripHidden: Bool, infoHidden: Bool)?
-    /// 清理模式开着时盖在整个看图界面上
-    var cleanup: CleanupController? {
+    private(set) var cleanup: CleanupWindowController? {
         didSet { refreshExportControl() }
     }
     /// 照片上的实况文本（系统支持时才有）；停在一张照片上半秒后才分析，连翻时不分析
@@ -1348,6 +1351,7 @@ final class ViewerViewController: NSViewController {
             (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
             return
         }
+        closeCleanupForTransition()
         closePhotoSearchForTransition()
         exitCompare()
         #if FLIPIC_PRO
@@ -1799,6 +1803,10 @@ final class ViewerViewController: NSViewController {
     }
 
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        if changes.listingFailed || !changes.added.isEmpty || !changes.missing.isEmpty ||
+            !changes.changed.isEmpty || !changes.folded.isEmpty || !changes.replacements.isEmpty {
+            cleanup?.invalidate()
+        }
         // Evict using the previous registration, then publish the new version before any UI reload.
         for url in changes.changed { evictScannedFile(url, volume: changes.volume) }
         if !changes.replacements.isEmpty {
@@ -2624,7 +2632,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func prepareToLeaveForLibrary(_ proceed: @escaping () -> Void) {
-        guard !isProcessing, cleanup == nil, border == nil, !imageView.isCropping,
+        guard !isProcessing, border == nil, !imageView.isCropping,
               !rotationPromptOpen, view.window?.attachedSheet == nil else {
             flash(L10n.t("library.busy", "请先完成当前文件操作或编辑，再打开系统照片图库。"))
             return
@@ -2916,7 +2924,7 @@ final class ViewerViewController: NSViewController {
         case .focusPeaking: toggleFocusPeaking(nil)
         case .afPoint: toggleAFPoint(nil)
         case .infoLevel: toggleInfoLevel(nil)
-        case .cleanup: if folder.count > 0 { toggleCleanup(nil) }
+        case .cleanup: toggleCleanup(nil)
         case .batchConvert: batchConvert(nil)
         case .batchRename: batchRename(nil)
         case .wallpaper: setWallpaper(nil)
@@ -3111,47 +3119,40 @@ final class ViewerViewController: NSViewController {
     // MARK: - 清理模式
 
     @objc func toggleCleanup(_ sender: Any?) {
+        if let cleanup { cleanup.present(); return }
+        guard let parent = view.window, parent.attachedSheet == nil, !isProcessing,
+              let folderURL = folder.folderURL else { return }
         closeBorder()
         exitCompare()
         video.clear()
-        if let cleanup {
-            cleanup.finish(nil)
-            return
-        }
         photoSearchController?.cancel()
-        guard let current = folder.current else { return }
         stopSlideshow()
         imageView.endPeek()
-        if folder.markedOnly { toggleMarkedOnly(nil) }
         #if FLIPIC_PRO
         closeContentSearch()
         #endif
-        let folderURL = current.url.deletingLastPathComponent()
-        let units = folder.cleanupUnits()
-        let c = CleanupController(folderURL: folderURL, units: units, knownPhotoFiles: folder.knownPhotoFiles) { [weak self] changed in
-            self?.exitCleanup(changed: changed, folderURL: folderURL)
+        weak var session: CleanupWindowController?
+        let controller = CleanupWindowController(parent: parent, source: .folder(folder)) { [weak self] changed in
+            guard let self, let session, self.cleanup === session else { return }
+            self.cleanup = nil
+            self.exitCleanup(changed: changed, folderURL: folderURL)
         }
-        addChild(c)
-        c.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(c.view)
-        NSLayoutConstraint.activate([
-            c.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            c.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            c.view.topAnchor.constraint(equalTo: view.topAnchor),
-            c.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        cleanup = c
+        session = controller
+        cleanup = controller
         clearLUTPreview()
         refreshInspectOverlays()
         refreshDefaultPrompt()
-        view.window?.makeFirstResponder(c.grid)
+        controller.present()
+    }
+
+    private func closeCleanupForTransition() {
+        guard let controller = cleanup else { return }
+        // The new source owns the next reload, even if finish delivers a late mutation callback.
+        cleanup = nil
+        controller.parentClosed()
     }
 
     private func exitCleanup(changed: Bool, folderURL: URL) {
-        guard let c = cleanup else { return }
-        c.view.removeFromSuperview()
-        c.removeFromParent()
-        cleanup = nil
         if changed {
             // 删过照片：重新列目录，尽量停在原来那张
             let cur = folder.current?.url
@@ -3159,6 +3160,8 @@ final class ViewerViewController: NSViewController {
             open(url: keep ?? folderURL)
         } else {
             refreshRawJPEGList()
+            requestFolderScan()
+            if currentIsVideo { video.show(folder.current?.url) }
             refreshInspectOverlays()
             refreshLUTPreview()
         }
@@ -3544,6 +3547,7 @@ final class ViewerViewController: NSViewController {
         liveTextWork?.cancel()
         rotationAutoSave?.cancel()
         session.pendingRemovalCheck?.cancel()
+        closeCleanupForTransition()
         liveShare?.cancel()
         #if !FLIPIC_PRO
         eyeZoom.reset()
@@ -5327,6 +5331,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func showStartPage() {
+        closeCleanupForTransition()
         closePhotoSearchForTransition()
         exitCompare()
         if slideshowActive { stopSlideshow() }
@@ -6516,7 +6521,7 @@ extension ViewerViewController: NSMenuItemValidation {
         }
         if menuItem.action == #selector(toggleCleanup(_:)) {
             menuItem.state = .off
-            return folder.count > 0
+            return folder.folderURL != nil && !isProcessing
         }
         if menuItem.action == #selector(restoreLastTrash(_:)) {
             return Self.canRestoreTrash && !isProcessing

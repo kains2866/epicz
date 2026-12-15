@@ -47,9 +47,11 @@ enum SystemPhotoLibraryToolsSelfTest {
     private struct SortedAssets: LibraryAssets {
         let ids: [String]
         var revision: Date? = nil
+        var videoIndex: Int? = nil
         var count: Int { ids.count }
         func item(at index: Int) -> LibraryImageItem {
-            LibraryImageItem(id: ids[index], pixelSize: CGSize(width: 24, height: 16), modificationDate: revision)
+            LibraryImageItem(id: ids[index], pixelSize: CGSize(width: 24, height: 16), modificationDate: revision,
+                             media: index == videoIndex ? .video(duration: 3) : .photo)
         }
         func index(of id: String) -> Int? { ids.firstIndex(of: id) }
     }
@@ -139,9 +141,85 @@ enum SystemPhotoLibraryToolsSelfTest {
             }
             return condition()
         }
-        // A strict subset needs only metadata, in visible order, regardless of click order.
-        source.loads.last?.finish([], SortedAssets(ids: ["first", "middle", "last"]))
         let batchStrip = viewer.strip
+        let images = #selector(viewer.copySelectedImages(_:))
+        func selectedImages(_ menu: NSMenu?) -> NSMenuItem? {
+            menu?.items.first { LibraryContextTarget.command(images, in: $0) }
+        }
+        source.loads.last?.finish([], SortedAssets(ids: ["first", "middle", "last"], videoIndex: 1))
+        check(selectedImages(viewer.canvas.menu) == nil, "single photo has no batch copy")
+        viewer.selectAll(nil)
+        check(selectedImages(batchStrip.collectionView.onContextMenu?(0)) == nil,
+              "mixed selection cannot silently omit a video")
+        source.changed?()
+        source.loads.last?.finish([], SortedAssets(ids: ["first", "middle", "last"]))
+        batchStrip.collectionView.onClick?(2, [])
+        batchStrip.collectionView.onClick?(0, .command)
+        func start(_ command: NSMenuItem) -> FakeLibrary.Request? {
+            let count = source.requests.count
+            viewer.performLibraryContextCommand(command)
+            guard waitForCopy({ source.requests.count > count && source.mainRequest?.asset == "first" }),
+                  let request = source.mainRequest, request.network, request.version == .current else {
+                check(false, "multi-copy starts with the first selected saved rendition and allows cloud download")
+                return nil
+            }
+            return request
+        }
+        let stripMenu = batchStrip.collectionView.onContextMenu?(2)
+        guard let canvasCopy = selectedImages(viewer.canvas.menu), let stripCopy = selectedImages(stripMenu),
+              let small = image.cropping(to: CGRect(x: 0, y: 0, width: 7, height: 5)) else {
+            check(false, "missing selected image commands or fixture"); return
+        }
+        for command in [canvasCopy, stripCopy] {
+            let index = command.menu?.index(of: command) ?? -1
+            check(index > 0 && command.menu?.item(at: index - 1).map {
+                LibraryContextTarget.command(#selector(viewer.copyImage(_:)), in: $0)
+            } == true && viewer.validateMenuItem(command) && command.keyEquivalent.isEmpty &&
+                  command.title == L10n.f("menu.copySelectedImages", "复制所选图片（共 %d 张）", 2),
+                  "counted multi-copy follows Copy Image without taking its shortcut")
+        }
+        board.setString("untouched", forType: .string)
+        let before = board.changeCount
+        for failure in [LibraryImageResult.cloud, .failure] {
+            start(canvasCopy)?.finish(.image(image, final: true))
+            check(waitForCopy { source.mainRequest?.asset == "last" }, "batch advances to last selected photo")
+            source.mainRequest?.finish(failure)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+            check(board.changeCount == before, "cloud or failure leaves the previous board intact")
+        }
+        start(canvasCopy)?.finish(.image(image, final: true))
+        check(waitForCopy { source.mainRequest?.asset == "last" }, "last photo pending during an earlier asset change")
+        source.staleAssetIDs.insert("first")
+        source.mainRequest?.finish(.image(small, final: true))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        check(board.changeCount == before, "a changed earlier rendition prevents publication of the entire batch")
+        source.staleAssetIDs.removeAll()
+        let cancelled = start(canvasCopy)
+        let first = start(stripCopy)
+        cancelled?.finish(.image(image, final: true))
+        check(cancelled.map { source.cancelled.contains($0.token) } == true, "new copy cancels the pending image request")
+        first?.finish(.image(image, final: false))
+        check(source.mainRequest?.token == first?.token && board.changeCount == before, "degraded photo is not published")
+        first?.finish(.image(small, final: true))
+        check(waitForCopy { source.mainRequest?.asset == "last" }, "filmstrip copy follows display order")
+        source.mainRequest?.finish(.image(image, final: true))
+        check(waitForCopy { board.changeCount != before }, "complete selection published")
+        let pasted = board.readObjects(forClasses: [NSImage.self]) as? [NSImage]
+        check(pasted?.compactMap { $0.representations.first?.pixelsWide } == [7, image.width],
+              "pasting returns both selected images in display order")
+        let superseded = start(canvasCopy)
+        board.clearContents()
+        board.setString("external", forType: .string)
+        superseded?.finish(.image(image, final: true))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        check(source.mainRequest?.token == superseded?.token && board.string(forType: .string) == "external",
+              "a newer external copy stops the batch")
+        let stale = start(canvasCopy)
+        batchStrip.collectionView.onClick?(0, [])
+        stale?.finish(.image(image, final: true))
+        check(!viewer.validateMenuItem(canvasCopy) && board.string(forType: .string) == "external",
+              "changing membership invalidates the retained canvas command")
+        // A strict subset needs only metadata, in visible order, regardless of click order.
         batchStrip.collectionView.onClick?(2, .command)
         let firstRequest = details.info.count
         viewer.copyFileNames(nil)

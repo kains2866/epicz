@@ -1,0 +1,182 @@
+import Foundation
+
+public struct CleanupResource: Hashable, Sendable {
+    public let id: String
+    public let bytes: Int64?
+    public let hardLink: Bool
+
+    public init(id: String, bytes: Int64? = nil, hardLink: Bool = false) {
+        self.id = id
+        self.bytes = bytes
+        self.hardLink = hardLink
+    }
+}
+
+public struct CleanupDeletionItem: Equatable, Sendable {
+    public let key: CleanupKey
+    public let bytes: Int64?
+    public let hardLink: Bool
+    public let favorite: Bool
+    public let edited: Bool
+    public let resources: [CleanupResource]
+    public let verified: Bool
+
+    public init(key: CleanupKey, bytes: Int64? = nil, hardLink: Bool = false,
+                favorite: Bool = false, edited: Bool = false, resources: [CleanupResource] = [],
+                verified: Bool = true) {
+        self.key = key
+        self.bytes = bytes
+        self.hardLink = hardLink
+        self.favorite = favorite
+        self.edited = edited
+        self.resources = resources
+        self.verified = verified
+    }
+
+    fileprivate var allResources: [CleanupResource] {
+        [CleanupResource(id: key.id, bytes: bytes, hardLink: hardLink)] + resources
+    }
+}
+
+public struct CleanupAlbumRemovalPlan: Sendable {
+    public let keys: Set<CleanupKey>
+}
+
+/// A snapshot, never an authorization to delete. Rebuild with current verified
+/// source data and .review after staging, including when reopening saved drafts.
+public struct CleanupDeletionPlan: Sendable {
+    public enum Mode: Sendable {
+        case manual, exactSuggestion, review
+    }
+
+    public let keys: Set<CleanupKey>
+    public let items: [CleanupDeletionItem]
+    public let retained: Set<CleanupKey>
+    public let requiresConfirmation: Bool
+    public let bytes: Int64
+    public let unknownCount: Int
+    public let hardLinks: Set<CleanupKey>
+    private let revision: UUID
+    private let mode: Mode
+
+    /// Pass all current group memberships, including overlaps, and only explicitly
+    /// accepted exact suggestions in automatic mode. Source order breaks ties.
+    @MainActor public init(items input: [CleanupDeletionItem], groups: [Set<CleanupKey>],
+                           requested: Set<CleanupKey>, decisions: CleanupDecisions, mode: Mode = .manual) {
+        self.mode = mode
+        revision = decisions.revision
+        var unique = [String: CleanupDeletionItem]()
+        var invalid = Set<String>()
+        var ordered = [CleanupDeletionItem]()
+        for item in input {
+            let id = item.key.id
+            if let previous = unique[id] {
+                if previous != item { invalid.insert(id) }
+            } else {
+                unique[id] = item
+                ordered.append(item)
+            }
+            if !item.verified || item.key.version.isEmpty || item.allResources.contains(where: { $0.id.isEmpty }) {
+                invalid.insert(id)
+            }
+        }
+        let verified = Set(ordered.lazy.map(\.key).filter { !invalid.contains($0.id) })
+        let existing = mode == .review ? [] : verified.intersection(decisions.staged)
+        var memberships = [CleanupKey: [Int]]()
+        var remaining = [Int]()
+        for (index, group) in groups.enumerated() {
+            // An unavailable peer cannot be relied on as the surviving copy.
+            let members = group.filter { verified.contains($0) && !existing.contains($0) }
+            remaining.append(members.count)
+            for key in members { memberships[key, default: []].append(index) }
+        }
+        var selected = Set<CleanupKey>()
+        for item in ordered {
+            let key = item.key
+            guard decisions.canDelete, requested.contains(key), verified.contains(key),
+                  !decisions.isLocked(key), !decisions.isKept(key),
+                  decisions.isStaged(key) == (mode == .review) else { continue }
+            let indices = memberships[key] ?? []
+            if mode == .exactSuggestion && (indices.isEmpty || indices.contains(where: { remaining[$0] <= 1 })) {
+                continue
+            }
+            selected.insert(key)
+            for index in indices { remaining[index] -= 1 }
+        }
+
+        // Retaining one owner protects every file in its bundle. Propagate to
+        // other owners, including transitive overlaps through RAW/MOV/XMP files.
+        var owners = [String: [CleanupKey]]()
+        var protected = Set<String>()
+        for item in input {
+            for resource in item.allResources {
+                if selected.contains(item.key) {
+                    owners[resource.id, default: []].append(item.key)
+                    // A paired file can itself be a locked photo outside this scope.
+                    if decisions.isLocked(CleanupKey(id: resource.id, version: item.key.version)) {
+                        protected.insert(resource.id)
+                    }
+                } else {
+                    protected.insert(resource.id)
+                }
+            }
+        }
+        while let id = protected.popFirst() {
+            for key in owners.removeValue(forKey: id) ?? [] {
+                guard selected.remove(key) != nil, let item = unique[key.id] else { continue }
+                protected.formUnion(item.allResources.map(\.id))
+                for index in memberships[key] ?? [] { remaining[index] += 1 }
+            }
+        }
+        keys = selected
+        items = ordered.filter { selected.contains($0.key) }
+        retained = Set(input.map(\.key)).subtracting(selected).subtracting(existing)
+        requiresConfirmation = selected.contains { key in
+            // A draft can be reopened after its reference disappeared, or in
+            // a narrower album. Never infer a surviving copy from that draft.
+            guard let groups = memberships[key] else { return mode == .review }
+            return groups.contains { remaining[$0] == 0 }
+        }
+
+        var links = Set<CleanupKey>()
+        var total: Int64 = 0
+        var unknown = 0
+        let resources = Dictionary(grouping: items.flatMap(\.allResources), by: \.id)
+        for (id, copies) in resources {
+            if copies.contains(where: \.hardLink) {
+                links.formUnion(owners[id] ?? [])
+            } else if let size = copies.first?.bytes, size >= 0, copies.allSatisfy({ $0.bytes == size }),
+                      size <= Int64.max - total {
+                total += size
+            } else {
+                unknown += 1
+            }
+        }
+        bytes = total
+        unknownCount = unknown
+        hardLinks = links
+    }
+
+    @MainActor public func stage(in decisions: CleanupDecisions, confirmedLast: Bool = false) throws {
+        guard mode != .review else { throw CleanupReviewError.invalidDecision }
+        try check(decisions, confirmedLast: confirmedLast)
+        try decisions.setStaged(true, for: keys)
+    }
+
+    /// Check immediately before acting on an explicitly confirmed final review.
+    /// The source adapter must independently revalidate identity and permissions.
+    @MainActor public func validate(in decisions: CleanupDecisions, confirmedLast: Bool = false) throws {
+        guard mode == .review, !keys.isEmpty else { throw CleanupReviewError.invalidDecision }
+        try check(decisions, confirmedLast: confirmedLast)
+    }
+
+    @MainActor private func check(_ decisions: CleanupDecisions, confirmedLast: Bool) throws {
+        guard decisions.canDelete, revision == decisions.revision else { throw CleanupReviewError.stalePlan }
+        guard !requiresConfirmation || confirmedLast else { throw CleanupReviewError.confirmationRequired }
+    }
+
+    public func albumRemoval(canRemove: Bool) -> CleanupAlbumRemovalPlan? {
+        guard canRemove, !keys.isEmpty else { return nil }
+        return CleanupAlbumRemovalPlan(keys: keys)
+    }
+}

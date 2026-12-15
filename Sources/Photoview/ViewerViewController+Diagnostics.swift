@@ -58,47 +58,55 @@ extension ViewerViewController {
         }
         let started = Date()
         toggleCleanup(nil)
-        func waitScan(_ then: @escaping () -> Void) {
-            if cleanup?.isScanFinished == true { then(); return }
+        guard let session = cleanup, let panel = session.window else {
+            NSLog("CLEANUP failed to open window")
+            NSApp.terminate(nil)
+            return
+        }
+        @MainActor func waitScan(_ then: @escaping @MainActor () -> Void) {
+            guard cleanup === session else { NSLog("CLEANUP session closed before scan finished"); NSApp.terminate(nil); return }
+            if session.isScanFinished { then(); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { waitScan(then) }
         }
         waitScan { [self] in
-            NSLog("CLEANUP scan finished in %.2fs: %@", Date().timeIntervalSince(started), cleanup?.debugSummary ?? "-")
+            NSLog("CLEANUP scan finished in %.2fs: %@", Date().timeIntervalSince(started), session.debugSummary)
             var t = 0.6
-            func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+            @MainActor func at(_ dt: Double, _ f: @escaping @MainActor () -> Void) {
+                t += dt
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { f() }
+            }
             for c in CleanupCategory.allCases {
-                at(0.1) { self.cleanup?.debugSelect(c) }
-                at(0.9) { self.captureWindow(to: "\(outDir)/cat-\(c).png", raw: true) }
+                at(0.1) { session.debugSelect(c) }
+                at(0.9) { self.captureWindow(to: "\(outDir)/cat-\(c).png", raw: true, target: panel) }
             }
             for c in [CleanupCategory.closedEyes, .similar] {
-                at(0.1) { self.cleanup?.debugSelect(c); self.cleanup?.debugFocusFirst(); self.cleanup?.debugTogglePreview() }
-                at(1.2) { self.captureWindow(to: "\(outDir)/preview-\(c).png", raw: true) }
-                at(1.5) { self.captureWindow(to: "\(outDir)/preview2-\(c).png", raw: true); self.cleanup?.debugTogglePreview() }
+                at(0.1) { session.debugSelect(c); session.debugFocusFirst(); session.debugTogglePreview() }
+                at(1.2) { self.captureWindow(to: "\(outDir)/preview-\(c).png", raw: true, target: panel) }
+                at(1.5) { self.captureWindow(to: "\(outDir)/preview2-\(c).png", raw: true, target: panel); session.debugTogglePreview() }
             }
             // 真实按键：→ 移到第二张，回车切换勾选，空格放大，再空格关闭
-            func key(_ code: UInt16, _ chars: String) {
-                guard let w = self.view.window, let grid = self.cleanup?.grid,
-                      let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                               windowNumber: w.windowNumber, context: nil, characters: chars,
+            @MainActor func key(_ code: UInt16, _ chars: String) {
+                guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: panel.windowNumber, context: nil, characters: chars,
                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { return }
-                grid.keyDown(with: e)
+                session.grid.keyDown(with: e)
             }
-            at(0.2) { self.cleanup?.debugSelect(.similar); self.cleanup?.debugFocusFirst(); NSLog("CLEANUP keys start %@", self.cleanup?.debugSummary ?? "-") }
+            at(0.2) { session.debugSelect(.similar); session.debugFocusFirst(); NSLog("CLEANUP keys start %@", session.debugSummary) }
             at(0.2) { key(124, String(UnicodeScalar(NSRightArrowFunctionKey)!)) }
-            at(0.2) { key(36, "\r"); NSLog("CLEANUP after return %@", self.cleanup?.debugSummary ?? "-") }
+            at(0.2) { key(36, "\r"); NSLog("CLEANUP after return %@", session.debugSummary) }
             at(0.2) { key(49, " ") }
-            at(1.0) { self.captureWindow(to: "\(outDir)/keys-preview.png", raw: true); key(49, " ") }
-            at(0.3) { key(36, "\r"); NSLog("CLEANUP after 2nd return %@", self.cleanup?.debugSummary ?? "-") }
+            at(1.0) { self.captureWindow(to: "\(outDir)/keys-preview.png", raw: true, target: panel); key(49, " ") }
+            at(0.3) { key(36, "\r"); NSLog("CLEANUP after 2nd return %@", session.debugSummary) }
             if folderURL?.path.contains("trash-test") == true {
-                at(0.3) { NSLog("CLEANUP before trash files=%d %@", fileCount(), self.cleanup?.debugSummary ?? "-"); self.cleanup?.debugTrash() }
+                at(0.3) { NSLog("CLEANUP before trash files=%d %@", fileCount(), session.debugSummary); session.debugTrash() }
                 at(2.0) {
-                    NSLog("CLEANUP after trash files=%d %@", fileCount(), self.cleanup?.debugSummary ?? "-")
-                    self.captureWindow(to: "\(outDir)/after-trash.png", raw: true)
-                    self.cleanup?.debugUndo()
+                    NSLog("CLEANUP after trash files=%d %@", fileCount(), session.debugSummary)
+                    self.captureWindow(to: "\(outDir)/after-trash.png", raw: true, target: panel)
+                    session.undo()
                 }
-                at(1.0) { NSLog("CLEANUP after undo files=%d %@", fileCount(), self.cleanup?.debugSummary ?? "-") }
+                at(1.0) { NSLog("CLEANUP after undo files=%d %@", fileCount(), session.debugSummary) }
             }
-            at(0.3) { self.cleanup?.finish(nil) }
+            at(0.3) { session.finish(nil) }
             at(1.0) {
                 NSLog("CLEANUP viewer after exit count=%d", self.folder.count)
                 self.captureWindow(to: "\(outDir)/viewer-after.png", raw: true)
@@ -2734,8 +2742,8 @@ extension ViewerViewController {
     /// 抓取自身窗口（.optionIncludingWindow 只渲染窗口自身内容，不受遮挡影响）；
     /// sheet 弹窗单独抓取后合成到相对位置。系统允许应用抓取自己的窗口，无需 TCC 授权
     /// raw：按窗口原尺寸保存，不规格化到商店截图尺寸
-    func captureWindow(to path: String, includePanel: NSWindow? = nil, raw: Bool = false) {
-        guard let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
+    func captureWindow(to path: String, includePanel: NSWindow? = nil, raw: Bool = false, target: NSWindow? = nil) {
+        guard let window = target ?? view.window, let screen = window.screen ?? NSScreen.main else { return }
         let wid = CGWindowID(window.windowNumber)
         // AppKit 坐标（左下原点）→ CG 坐标（左上原点），限定只抓窗口矩形
         let f = window.frame

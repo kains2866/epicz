@@ -595,9 +595,15 @@ enum EpiczLUTRenderingSelfTest {
         defer { viewer.setViewerLUT(nil) }
         let task = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.75)))
         viewer.toggleCleanup(nil)
+        let cleanup = try unwrap(viewer.cleanup)
+        let window = try unwrap(cleanup.window)
+        try expect(window !== viewer.view.window && window.isVisible, "cleanup did not open independently")
         await task.value
         try expect(viewer.imageView.lutPreviewImage == nil, "a LUT render reached the viewer during cleanup")
         viewer.toggleCleanup(nil)
+        try expect(viewer.cleanup === cleanup, "the repeated command replaced the cleanup session")
+        cleanup.finish(nil)
+        try expect(viewer.cleanup == nil && !window.isVisible, "cleanup did not detach on close")
         try await waitForPreview("leaving cleanup did not restore the selected LUT") { viewer.imageView.lutPreviewImage != nil }
         try expect(task.isCancelled, "entering cleanup did not cancel the pending render")
     }

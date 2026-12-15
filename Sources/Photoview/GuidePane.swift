@@ -104,7 +104,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 SystemPhotoLibraryEditView.createTitle + " · " + t("photoLibrary.edit.createTip", "在图库新增一张，保留当前版本"),
                 file + SystemPhotoLibraryEditView.exportTitle,
                 SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
-                tools + t("menu.reviewQuality", "复查照片质量…"),
+                tools + ShortcutAction.cleanup.title,
                 find, EpiczPhotoSearchBar.nextBatchHelp,
                 file + LibraryOriginalPanel.title,
             ])
@@ -148,10 +148,14 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             ShortcutAction.cleanup.title,
             [
                 [
-                    t("cleanup.duplicate", "完全重复"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
+                    t("cleanup.duplicate", "完全重复"), cleanupText("visual"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
                     t("cleanup.blurry", "模糊 / 虚焦"),
-                ].joined(separator: " · "), folder + ContextHelp.cleanupKeys,
-                folder + tools
+                ].joined(separator: " · "), ContextHelp.cleanupKeys,
+                [cleanupText("lock"), cleanupText("both"), cleanupText("ignore"), cleanupText("later"), cleanupText("undo")].joined(separator: " · "),
+                cleanupText("stage") + " → " + cleanupText("pending") + " → " + cleanupText("confirm"),
+                cleanupText("remove") + " / " + cleanupText("delete") + " · " + cleanupText("warning"),
+                t("set.cleanupIndex.retention", "清理索引保留") + " · " + t("set.cleanupIndex.note", ""),
+                "Finder · " + t("menu.tools", "工具") + " → "
                     + [
                         t("menu.trashUnmarked", "没标记的移到废纸篓…"), t("menu.trashUnrated", "没评星的移到废纸篓…"),
                         t("folderCleanup.outside", "将多选以外的照片移到废纸篓…"),

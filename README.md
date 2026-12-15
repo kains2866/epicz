@@ -26,7 +26,14 @@ Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel t
 2. **Compare the close calls.** Select 2–9 frames in the filmstrip and press `⌥C`. Press `⇧L` to pan and zoom the panes together. Return to a single portrait with `Esc`, then press `E` to inspect the eyes. Press `E` again to restore your view.
 3. **Check the files behind each frame.** If you shot both formats, turn on **Photo → Merge JPG and RAW**. A unique pair in the same folder occupies one spot in the filmstrip. Press `V` to switch between the two files. Both stay on disk.
 
-Use `⇧⌘K` to review possible duplicates, similar bursts, closed eyes and blur in Cleanup Mode. Check the filenames and ratings in the preview before moving anything to the Trash.
+## Review duplicates and bursts in Cleanup Mode
+
+1. **Choose what to scan.** Press `⇧⌘K` in a folder, album or search results. In the System Photo Library, you can also choose **Entire library**. epicz scans up to 2,000 photos at a time, continues automatically and compares photos across batches. It includes Live Photos and counts standalone videos separately. Download any iCloud-only originals in Photos before rescanning.
+2. **Compare each group.** Double-click a group or press Return to compare. Press Space to inspect details, use the arrow keys to switch groups and press `Esc` to go back. Exact duplicates must match across all resources. Choose **Visual duplicates** to find crops, color edits and re-encoded copies. Check **Photo quality** for blur and closed eyes when choosing a frame from a burst.
+3. **Protect your favorites.** Lock a photo to keep it safe across scans. **Not similar** dismisses only the current pair of versions. Put uncertain choices in **Later** or revisit decisions in **Kept**, **Ignored** or **Reviewed**.
+4. **Check where deletion applies.** **Add to pending deletion** queues photos for review. Preview filenames and ratings before confirming. Rescan if files have changed. Folder files go to the Trash. Press `⌘Z` in the cleanup window to undo that move. In Photos, **Remove from this album only** keeps the originals in your library. **Delete from entire library** also removes them from synced devices. Recover them in **Recently Deleted** in Photos.
+
+Choose **Verify all resources** to check every original, including those without a potential match. If you often rescan the same photos, enable **Settings → General → Cleanup Index**. The index is off by default. Clearing it preserves your review decisions.
 
 ## Find, edit and deliver photos
 
@@ -35,6 +42,7 @@ Use `⇧⌘K` to review possible duplicates, similar bursts, closed eyes and blu
 | Find a shop sign you remember | Press `⌘F`, choose **Text** and enter the words on the sign. Choose **Content** to search by subject instead. |
 | Turn a client’s list into a selection | In a folder, choose **Photo → Match by File Name List…** and paste entries such as `IMG_0021.JPG, 0042`. Keep leading zeros and review the matches before selecting them. |
 | Open the selection in an editor | Press `⌘E`. If a selected JPEG has exactly one RAW partner, epicz sends the RAW file to the editor. |
+| Copy several library photos at once | Command-click still photos, then right-click and choose **Copy Selected Images** to copy them to the clipboard in display order. |
 | Check a retouch against the original | Press `B`. Files such as `IMG_0021.jpg` and `IMG_0021-edited.jpg` in the same folder can match automatically. Choose the two images yourself if the match is ambiguous. |
 | Deliver the same sizes every week | Save dimensions, format, color space, watermark and filter settings under **File → Export Presets…**. In the export panel, use `⌥⌘1` through `⌥⌘9` to recall a preset, then confirm the destination. |
 | Copy originals with their companion files | Add a destination under **File → Favorite folders**. Choose it to review the copy, including recognized pairs and eligible sidecars. |
