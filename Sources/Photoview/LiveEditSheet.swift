@@ -4,6 +4,7 @@ import PhotosUI
 final class LiveEditSheet: NSObject {
     nonisolated static var title: String { L10n.t("live.edit", "Edit Live Photo…") }
     let draft: LiveDraft
+    private var downloadApproved = false
     private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 460),
                                 styleMask: [.titled], backing: .buffered, defer: true)
     private let player = PHLivePhotoView()
@@ -22,7 +23,7 @@ final class LiveEditSheet: NSObject {
         panel.title = Self.title
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        let exposure = L10n.t("exif.params", "Exposure")
+        let exposure = L10n.t("live.exposure", "Exposure")
         slider.setAccessibilityLabel(exposure)
         slider.isContinuous = false
         slider.target = self
@@ -101,7 +102,10 @@ final class LiveEditSheet: NSObject {
         }
     }
 
-    @objc private func prepare() { draft.prepare(network: draft.phase == .cloud) }
+    @objc func prepare() {
+        if draft.phase == .cloud { downloadApproved = true }
+        draft.prepare(network: downloadApproved)
+    }
     @objc private func discard() { draft.cancel() }
     @objc private func submit() { draft.save() }
     @objc private func replay() { if draft.revalidate() { player.startPlayback(with: .full) } }

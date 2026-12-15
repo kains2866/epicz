@@ -5,7 +5,17 @@ import UniformTypeIdentifiers
 /// Owns the private directory returned by prepareCurrentFile through the last background read.
 final class PreparedLibraryFile: Sendable {
     let url: URL
-    init(_ url: URL) { self.url = url }
+    let sizeSource: URL?
+    convenience init(_ url: URL) { self.init(url, sizeSource: url) }
+    init(_ url: URL, sizeSource: URL?) {
+        self.url = url
+        self.sizeSource = sizeSource
+    }
+
+    var sourceBytes: Int64? {
+        guard let sizeSource else { return nil }
+        return (try? FileManager.default.attributesOfItem(atPath: sizeSource.path))?[.size] as? Int64
+    }
     deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
     @MainActor static func request(_ item: LibraryImageItem, from provider: LibraryDetailsProviding,
@@ -74,7 +84,7 @@ final class LibraryPhotoExport {
                     guard !publication.isCancelled else { throw CancellationError() }
                     try validate()
                     guard !publication.isCancelled else { throw CancellationError() }
-                    return PreparedLibraryFile(try Self.stageDraft(image, metadataURL: input.metadataURL))
+                    return try Self.stageDraft(image, metadataURL: input.metadataURL, filename: input.originalFilename)
                 }
                 DispatchQueue.main.async { deliver(result) }
             }
@@ -112,7 +122,7 @@ final class LibraryPhotoExport {
                             guard let choice = try result.get() else { completion(.success(nil)); return }
                             let publication = self.publication
                             DispatchQueue.global(qos: .userInitiated).async {
-                                let result = Result { try Self.write(prepared.url, choice: choice, publication: publication, validate: validate) }
+                                let result = Result { try Self.write(prepared, choice: choice, publication: publication, validate: validate) }
                                 DispatchQueue.main.async { if !publication.isCancelled && isCurrent() { completion(result) } }
                             }
                         } catch { completion(.failure(error)) }
@@ -125,12 +135,15 @@ final class LibraryPhotoExport {
         if !replied { cancelDownload = cancel }
     }
 
-    private nonisolated static func stageDraft(_ image: CGImage, metadataURL: URL?) throws -> URL {
+    nonisolated static func stageDraft(_ image: CGImage, metadataURL: URL?, filename: String?) throws -> PreparedLibraryFile {
         let manager = FileManager.default
         let directory = manager.temporaryDirectory.appendingPathComponent("epicz-draft-\(UUID().uuidString)", isDirectory: true)
         try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
-            let url = directory.appendingPathComponent("Photo.tiff")
+            let stem = ((filename ?? "") as NSString).deletingPathExtension
+            let safeStem = stem.isEmpty || stem.hasPrefix(".") || stem.contains("/") || stem.utf8.count > 200 ||
+                stem.rangeOfCharacter(from: .controlCharacters) != nil ? "Photo" : stem
+            let url = directory.appendingPathComponent(safeStem).appendingPathExtension("tiff")
             guard let writer = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil)
             else { throw LibraryEditingError.encoding }
             let properties = [kCGImagePropertyOrientation: CGImagePropertyOrientation.up.rawValue] as CFDictionary
@@ -139,7 +152,7 @@ final class LibraryPhotoExport {
             if let metadata { CGImageDestinationAddImageAndMetadata(writer, image, metadata, properties) }
             else { CGImageDestinationAddImage(writer, image, properties) }
             guard CGImageDestinationFinalize(writer) else { throw LibraryEditingError.encoding }
-            return url
+            return PreparedLibraryFile(url, sizeSource: metadataURL)
         } catch {
             try? manager.removeItem(at: directory)
             throw error
@@ -152,8 +165,9 @@ final class LibraryPhotoExport {
         guard !parent.pathComponents.starts(with: stage.pathComponents) else { throw CocoaError(.fileWriteNoPermission) }
     }
 
-    private nonisolated static func write(_ source: URL, choice: SinglePhotoExportPanel.Choice,
+    private nonisolated static func write(_ prepared: PreparedLibraryFile, choice: SinglePhotoExportPanel.Choice,
                                           publication: ImageExporter.Publication, validate: () throws -> Void) throws -> String? {
+        let source = prepared.url
         try checkDestination(choice.destination, source: source)
         var error: Error?
         guard let out = ImageExporter.exportCopy(from: source, to: choice.destination, uti: choice.uti, quality: choice.quality,
@@ -170,7 +184,7 @@ final class LibraryPhotoExport {
         if !out.limitMet, let limit = choice.options.maxBytes {
             return L10n.f("msg.exportedOver", "已导出 %1$@：%2$@，没能压到 %3$@ 以内，这已经是最小的了", name, bytes, fmt(limit))
         }
-        let original = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? Int64) ?? 0
+        guard let original = prepared.sourceBytes, original > 0 else { return "\(name) (\(bytes))" }
         return L10n.f("msg.exported", "已导出 %1$@：%2$@ → %3$@", name, fmt(original), bytes)
     }
 }

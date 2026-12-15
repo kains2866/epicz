@@ -132,6 +132,27 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertFalse(LiveExposure.validTiming(duration: CMTime(value: 1, timescale: 2), photoTime: CMTime(value: 1, timescale: 1)))
     }
 
+    @MainActor func testRetryKeepsExplicitDownloadPermission() async {
+        _ = NSApplication.shared
+        let access = Access()
+        let sheet = LiveEditSheet(target: access.target, current: { true })
+        let cloud = expectation(description: "Cloud opt-in")
+        let failure = expectation(description: "Download failed")
+        sheet.draft.didChange = { phase, _ in
+            if phase == .cloud { cloud.fulfill() }
+            if phase == .failed { failure.fulfill() }
+        }
+        sheet.draft.prepare()
+        access.asset.callback?(nil, [PHContentEditingInputResultIsInCloudKey: true])
+        await fulfillment(of: [cloud], timeout: 2)
+        sheet.prepare()
+        access.asset.callback?(nil, [PHContentEditingInputErrorKey: URLError(.timedOut)])
+        await fulfillment(of: [failure], timeout: 2)
+        sheet.prepare()
+        XCTAssertEqual(access.asset.requests, [false, true, true])
+        sheet.draft.cancel()
+    }
+
     @MainActor func testLocalFirstAndCancelledDownload() async {
         let access = Access(), draft = LiveDraft(target: access.target, current: { true })
         let cloud = expectation(description: "Cloud opt-in")

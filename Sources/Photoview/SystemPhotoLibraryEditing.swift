@@ -17,6 +17,7 @@ protocol LibraryEditingProviding {
 struct LibraryEditingInput {
     let image: CGImage
     let metadataURL: URL?
+    let originalFilename: String?
     let recipe: LibraryEditRecipe
     let requiresConfirmation: Bool
     let missingLUTDigest: String?
@@ -35,10 +36,11 @@ struct LibraryEditingInput {
         self.canAdd = canAdd
         self.image = image
         self.metadataURL = metadataURL
+        originalFilename = metadataURL?.lastPathComponent
         source = nil
     }
 
-    fileprivate init(image: CGImage, item: LibraryImageItem, input: PHContentEditingInput,
+    fileprivate init(image: CGImage, item: LibraryImageItem, input: PHContentEditingInput, originalFilename: String?,
                      restored: LibraryEditRecipe?, missingLUTDigest: String?, canUpdate: Bool, canAdd: Bool) {
         self.missingLUTDigest = missingLUTDigest
         recipe = restored ?? LibraryEditRecipe(image: image)
@@ -48,6 +50,7 @@ struct LibraryEditingInput {
         self.canAdd = canAdd
         self.image = image
         metadataURL = input.fullSizeImageURL
+        self.originalFilename = originalFilename
         source = (item, input)
     }
 }
@@ -73,6 +76,7 @@ protocol LibraryEditingAccess: Sendable {
     func fetch(_ id: String) -> PHAsset?
     func contains(_ asset: PHAsset, inAlbum id: String) -> Bool
     func hasPairedVideo(_ asset: PHAsset) -> Bool
+    func originalFilename(for asset: PHAsset) -> String?
     func makeOutput(for input: PHContentEditingInput) -> PHContentEditingOutput
     func commit(_ output: PHContentEditingOutput, asset: @escaping () throws -> PHAsset) throws
     func revert(asset: @escaping () throws -> PHAsset) throws
@@ -80,6 +84,7 @@ protocol LibraryEditingAccess: Sendable {
 }
 
 extension LibraryEditingAccess {
+    func originalFilename(for asset: PHAsset) -> String? { nil }
     func revert(asset: @escaping () throws -> PHAsset) throws { throw LibraryEditingError.notEditable }
     func create(photo: Data, albumID: String?, asset: @escaping () throws -> PHAsset) throws -> String {
         throw LibraryEditingError.notEditable
@@ -87,6 +92,7 @@ extension LibraryEditingAccess {
 }
 
 struct SystemEditingAccess: LibraryEditingAccess {
+    func originalFilename(for asset: PHAsset) -> String? { LibraryPhotoFilename.original(for: asset) }
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
     func fetch(_ id: String) -> PHAsset? {
@@ -361,7 +367,8 @@ private final class PendingEdit {
                     selected = (current, try EditRaster.read(current), nil)
                 }
                 let asset = try access.editableAsset(item, updating: false)
-                return LibraryEditingInput(image: selected.image, item: item, input: selected.input, restored: selected.recipe,
+                return LibraryEditingInput(image: selected.image, item: item, input: selected.input,
+                                           originalFilename: access.originalFilename(for: asset), restored: selected.recipe,
                                            missingLUTDigest: missingLUTDigest, canUpdate: asset.canPerform(.content), canAdd: access.canAdd)
             }
             DispatchQueue.main.async { self.finish(result) }
