@@ -1,6 +1,6 @@
 import AppKit
 import Photos
-#if SWIFT_PACKAGE
+#if canImport(LibrarySelectionBatchCore)
 import LibrarySelectionBatchCore
 #endif
 

@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import Photos
 
@@ -245,3 +246,4 @@ enum CleanupMutationSelfTest {
         func stop() {}
     }
 }
+#endif
