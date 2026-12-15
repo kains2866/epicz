@@ -220,12 +220,18 @@ enum CropGeometry {
         return c
     }
 
+    private static let pixelSnap: CGFloat = 1e-3
+
+    // Each snapped edge can move by pixelSnap. Rotating the corner back projects
+    // at most the diagonal of those two errors onto either image axis.
+    static var pixelTolerance: CGFloat { hypot(pixelSnap, pixelSnap) }
+
     /// 落到整像素上的输出框（左上原点，照片左上角是 0,0）。
     /// 没拉直：宽高各自取整（正好 2000 宽的框不会因为压在半个像素上变成 1999），位置就近取整、夹在照片里。
     /// 拉直过：四边都往里取整，保证不伸出转过的照片；这时框可以伸到没转时的 W×H 外面（转过的照片四个角那里），所以不夹在 0…W 里
     static func pixelRect(_ crop: Crop, image: CGSize, degrees: Double) -> CGRect {
         let r = crop.rect.offsetBy(dx: image.width / 2, dy: image.height / 2)
-        let e: CGFloat = 1e-3
+        let e = pixelSnap
         if degrees == 0 {
             let w = max(1, min(image.width, (r.width + e).rounded(.down))), h = max(1, min(image.height, (r.height + e).rounded(.down)))
             return CGRect(x: min(max(0, r.minX.rounded()), image.width - w), y: min(max(0, r.minY.rounded()), image.height - h), width: w, height: h)

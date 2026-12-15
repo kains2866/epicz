@@ -47,7 +47,8 @@ struct LibraryEditRecipe: Codable, Equatable {
         if let crop, let pixelCrop {
             // Straightening can move a valid corner beyond the unrotated bounds.
             guard crop.size.width > 0, crop.size.height > 0,
-                  CropGeometry.contains(pixelCrop, image: turned, degrees: degrees) else { throw LibraryEditingError.invalidInput }
+                  CropGeometry.contains(pixelCrop, image: turned, degrees: degrees,
+                                        tolerance: CropGeometry.pixelTolerance) else { throw LibraryEditingError.invalidInput }
         }
     }
 
