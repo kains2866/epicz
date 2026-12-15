@@ -985,7 +985,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         _ = viewer.view
         func settleReviewRenditions() {
             for request in source.requests
-            where !source.settled.contains(request.token) && request.size.width == CleanupScanner.analysisMaxPixel {
+            where !source.settled.contains(request.token) && [CleanupScanner.analysisMaxPixel, 512].contains(request.size.width) {
                 source.settled.insert(request.token)
                 if let pixel = dummyPixel { request.finish(.image(pixel, final: true)) }
             }
@@ -1568,6 +1568,7 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     var settled = Set<Int32>()
     var analysisResult: LibraryImageResult?
     var identity: (LibraryImageItem) -> LibraryResourceIdentity? = { _ in nil }
+    func reviewCandidate(for item: LibraryImageItem) async -> String? { "fixture-\(item.pixelSize)" }
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { identity(item) }
     var stops = 0
 

@@ -14,6 +14,8 @@ suites=(
     export-preset-core
     folder-cleanup
     cleanup-core
+    cleanup-window-test
+    cleanup-mutation-test
     live-photo-core
     project-desk-test
     system-photo-library-test
