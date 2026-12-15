@@ -43,7 +43,7 @@ enum LibraryPickFilterTag {
 /// stable while the filter is applied; the base snapshot remains untouched.
 struct LibraryFilteredAssets: LibraryAssets {
     private let base: LibraryAssets
-    private let ids: [String]
+    private let positionsByID: [String: Int]
     private let baseIndices: [Int]
     let count: Int
 
@@ -59,7 +59,7 @@ struct LibraryFilteredAssets: LibraryAssets {
             }
         }
         self.base = base
-        self.ids = kept
+        positionsByID = Dictionary(kept.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
         self.baseIndices = indices
         self.count = kept.count
     }
@@ -69,5 +69,5 @@ struct LibraryFilteredAssets: LibraryAssets {
         return base.item(at: baseIndices[index])
     }
 
-    func index(of id: String) -> Int? { ids.firstIndex(of: id) }
+    func index(of id: String) -> Int? { positionsByID[id] }
 }
