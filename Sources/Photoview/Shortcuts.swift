@@ -456,6 +456,14 @@ enum Shortcuts {
     }
 
     /// 固定菜单项和系统惯例占用的组合，不允许分给别的操作
+    // Swap the two factory bindings while editing. Explicit user bindings always win.
+    static func contextual(_ action: ShortcutAction, editing: Bool) -> ShortcutAction {
+        guard editing, action == .exportAs || action == .saveRotation,
+              combo(for: .exportAs) == ShortcutAction.exportAs.defaultCombo,
+              combo(for: .saveRotation) == ShortcutAction.saveRotation.defaultCombo else { return action }
+        return action == .exportAs ? .saveRotation : .exportAs
+    }
+
     static func isReserved(_ c: KeyCombo) -> Bool {
         if c.keyCode == 53 { return true }   // Esc
         let m = c.modifiers

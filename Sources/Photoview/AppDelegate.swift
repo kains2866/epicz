@@ -1648,12 +1648,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
         if menu === fileMenu {
             if let deliveryMenu { DeliveryFolder.populate(deliveryMenu) }
             let window = NSApp.keyWindow
-            let inLibrary = (window?.sheetParent ?? window)?.contentViewController is SystemPhotoLibraryViewController
+            let content = (window?.sheetParent ?? window)?.contentViewController
+            let inLibrary = content is SystemPhotoLibraryViewController
+            let editing = (content as? ViewerCommandHandling)?.usesEditShortcuts == true
+            for item in menu.items {
+                guard let selector = item.action, let action = Self.shortcutMenuActions[selector],
+                      action == .saveRotation || action == .exportAs else { continue }
+                let binding = Shortcuts.combo(for: Shortcuts.contextual(action, editing: editing))
+                item.keyEquivalent = binding?.isMenuCombo == true ? binding?.menuKey ?? "" : ""
+                item.keyEquivalentModifierMask = binding?.modifiers ?? []
+            }
             menu.items.first { $0.action == #selector(ViewerViewController.saveRotation(_:)) }?.title = inLibrary
                 ? SystemPhotoLibraryEditView.saveTitle : L10n.t("menu.saveRotation", "保存修改")
             for action in [#selector(SystemPhotoLibraryViewController.createEditedPhoto(_:)), #selector(SystemPhotoLibraryViewController.revertEditedPhoto(_:))] {
@@ -2356,17 +2365,18 @@ private final class ViewerMainMenu: NSMenu {
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
             let folder = window.contentViewController as? ViewerViewController
             let photos = window.contentViewController as? SystemPhotoLibraryViewController
-            if event.keyCode == 1, event.modifierFlags.intersection(KeyCombo.relevantMods) == .command {
-                if let photos, photos.isEditingLibraryPhoto {
-                    if !event.isARepeat { photos.saveRotation(nil) }
+            if let viewer = window.contentViewController as? ViewerCommandHandling,
+               let action, action == .exportAs || action == .saveRotation {
+                let handled = MainActor.assumeIsolated {
+                    guard viewer.usesEditShortcuts else { return false }
+                    if !event.isARepeat { viewer.performEditCommand(Shortcuts.contextual(action, editing: true)) }
                     return true
                 }
-                if let folder, folder.isStraightening || folder.imageView.hasPendingRotation || folder.border != nil {
-                    if !event.isARepeat {
-                        if folder.border != nil { folder.saveBorder() } else { folder.saveRotation(nil) }
-                    }
-                    return true
-                }
+                if handled { return true }
+                // A closed File menu may still display the bindings from the previous draft.
+                if let menu = items.compactMap(\.submenu).first(where: { menu in
+                    menu.items.contains { $0.action == #selector(ViewerViewController.saveRotation(_:)) }
+                }) { menu.update() }
             }
             if let photos, action == .trash {
                 photos.deleteFromPhotosLibrary(nil)

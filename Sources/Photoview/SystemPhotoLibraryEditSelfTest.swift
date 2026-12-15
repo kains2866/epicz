@@ -1094,7 +1094,7 @@ enum SystemPhotoLibraryEditSelfTest {
         guard let repaired = draft.unfilteredDisplayImage else { return failures + 1 }
         check(repaired.width == 24 && repaired.height == 40 && button("photoLibrary.edit.exportDraft")?.isEnabled == true,
               "a corrected crop can be exported or saved")
-        guard let shortcut = Shortcuts.combo(for: .saveRotation),
+        guard let shortcut = ShortcutAction.exportAs.defaultCombo,
               let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shortcut.modifiers, timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, characters: shortcut.chars,
                                            charactersIgnoringModifiers: shortcut.chars, isARepeat: false, keyCode: shortcut.keyCode)
@@ -1263,7 +1263,7 @@ enum SystemPhotoLibraryEditSelfTest {
             draft.exportDirectory = destination
             if usingShortcut {
                 try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
-                    guard let combo = ShortcutAction.exportAs.defaultCombo,
+                    guard let combo = ShortcutAction.saveRotation.defaultCombo,
                           let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: combo.modifiers,
                                                        timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                        characters: combo.chars, charactersIgnoringModifiers: combo.chars,
@@ -1272,7 +1272,7 @@ enum SystemPhotoLibraryEditSelfTest {
                     }
                     draft.focus()
                     check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true,
-                          "the standard export shortcut opens a copy of the active Photos draft")
+                          "Option-Command-S opens a copy of the active Photos draft")
                 }
             } else {
                 press("photoLibrary.edit.exportDraft")

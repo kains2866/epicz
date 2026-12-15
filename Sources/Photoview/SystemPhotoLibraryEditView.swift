@@ -28,8 +28,14 @@ final class SystemPhotoLibraryEditView: NSView {
     private var filterTask: Task<Void, Never>?
     private var afterSave: (() -> Void)?
     private var pendingRenderAction: (() -> Void)?
-    private var history: [(recipe: LibraryEditRecipe, filter: EpiczLUTPanel.Selection?)] = []
-    private var historyIndex = 0
+    private typealias EditState = (recipe: LibraryEditRecipe, filter: EpiczLUTPanel.Selection?)
+    private var currentEdit: EditState?
+    private let history: UndoManager = {
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        manager.levelsOfUndo = 64
+        return manager
+    }()
     private var decisionSheet: NSWindow?
     private var recipe: LibraryEditRecipe? {
         guard var value = editableInput?.recipe else { return nil }
@@ -222,25 +228,30 @@ final class SystemPhotoLibraryEditView: NSView {
     }
     var acceptsSave: Bool { !conflicted && acceptsExport && editableInput?.canUpdate == true && canWriteContent() }
     var acceptsCreate: Bool { !conflicted && acceptsExport && editableInput?.canAdd == true }
-    var canUndo: Bool { canStartCrop && !loadingFilter && historyIndex > 0 }
-    var canRedo: Bool { canStartCrop && !loadingFilter && historyIndex + 1 < history.count }
+    var canUndo: Bool { canStartCrop && !loadingFilter && history.canUndo }
+    var canRedo: Bool { canStartCrop && !loadingFilter && history.canRedo }
 
-    // The interactive crop is one transaction. Only completed geometry enters history.
+    // One completed crop is one action, regardless of how many times its handles moved.
     private func recordEdit() {
-        guard !canvas.isCropping, let recipe, history.indices.contains(historyIndex), history[historyIndex].recipe != recipe else { return }
-        history.removeSubrange((historyIndex + 1)...)
-        history.append((recipe, filter))
-        if history.count > 64 { history.removeFirst() }
-        historyIndex = history.count - 1
+        guard !canvas.isCropping, !history.isUndoing, !history.isRedoing,
+              let recipe, let previous = currentEdit, previous.recipe != recipe else { return }
+        history.beginUndoGrouping()
+        registerRestore(previous)
+        history.endUndoGrouping()
+        currentEdit = (recipe, filter)
     }
 
-    func undo() { if canUndo { restoreEdit(at: historyIndex - 1) } }
-    func redo() { if canRedo { restoreEdit(at: historyIndex + 1) } }
+    private func registerRestore(_ state: EditState) {
+        history.registerUndo(withTarget: self) { editor in editor.restoreEdit(state) }
+    }
 
-    private func restoreEdit(at index: Int) {
-        guard window?.attachedSheet == nil, checkAccess() else { return }
-        historyIndex = index
-        let state = history[index]
+    func undo() { if canUndo, window?.attachedSheet == nil, checkAccess() { history.undo() } }
+    func redo() { if canRedo, window?.attachedSheet == nil, checkAccess() { history.redo() } }
+
+    private func restoreEdit(_ state: EditState) {
+        guard let currentEdit else { return }
+        registerRestore(currentEdit)
+        self.currentEdit = state
         panel?.close()
         panel = nil
         filterFailed = false
@@ -442,8 +453,8 @@ final class SystemPhotoLibraryEditView: NSView {
         if input.recipe.turns != 0 || input.recipe.degrees != 0 || input.recipe.crop != nil {
             canvas.restoreGeometry(input.recipe)
         }
-        history = [(input.recipe, nil)]
-        historyIndex = 0
+        history.removeAllActions()
+        currentEdit = (input.recipe, nil)
         if let initialFilter { filter = initialFilter; recordEdit() }
         else { loadFilter(input.recipe) }
         applyPendingIntent()
@@ -528,7 +539,7 @@ final class SystemPhotoLibraryEditView: NSView {
             }
         }
         guard let action = Shortcuts.action(for: event) else { return false }
-        switch action {
+        switch Shortcuts.contextual(action, editing: true) {
         case .rotateCW: turnRight()
         case .rotateCCW: turnLeft()
         case .straighten: beginCrop()
@@ -602,7 +613,7 @@ final class SystemPhotoLibraryEditView: NSView {
             loadingFilter = false
             guard let value, value.sourceSHA256 == saved.lutSHA256 else { failFilter(); return }
             filter = .init(asset: asset, lut: value, intensity: ref.intensity)
-            history[historyIndex].filter = filter
+            currentEdit?.filter = filter
             refreshFilter()
         }
     }
@@ -874,7 +885,8 @@ final class SystemPhotoLibraryEditView: NSView {
         stopFilters()
         generation += 1
         pendingRenderAction = nil
-        history.removeAll()
+        history.removeAllActions()
+        currentEdit = nil
         if let decisionSheet { decisionSheet.sheetParent?.endSheet(decisionSheet, returnCode: .cancel) }
         decisionSheet = nil
         phase = .stopped

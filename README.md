@@ -51,6 +51,8 @@ On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Fl
 | The existing photo and a finished copy | Save as New Photo | Photos gets a separate JPEG. The adjustments are baked into the copy and cannot be undone individually. |
 | A file to send to someone | Export to File… | The current result goes to disk. Your draft stays open and the library version stays as it was. |
 
+With the default bindings, `⌘S` saves a still-photo edit and `⌥⌘S` exports a copy. While browsing, `⌘S` opens export. Use `⌘Z` and `⇧⌘Z` to undo and redo completed adjustments. If Photos changes the source while you work, export the draft to a file while the photo is still accessible.
+
 **Discard Changes** drops the current draft. **Revert to Original** removes every saved edit to that photo, including work done in other apps. Sharing and copying from the library use the saved version.
 
 Live Photos have a separate exposure editor. Choose **File → Share Complete Live Photo…** to send the pair. If the system cannot share it as one item, you can confirm sending the still and video separately. These files can include location data or audio.
