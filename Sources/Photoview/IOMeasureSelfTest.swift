@@ -1,7 +1,6 @@
 #if DEBUG
 import AppKit
 import Darwin
-import CryptoKit
 
 /// `Flipic --iomeasure <文件夹> <mode> <输出目录> [秒数]`：量打开一个文件夹时从磁盘读了多少。
 /// mode：viewer（默认设置）、viewer-date（按拍摄时间排）、viewer-bigthumb（缩略图栏最大档）、
@@ -152,14 +151,7 @@ enum IOMeasure {
             let file = (outDir as NSString).appendingPathComponent("workbench-iomeasure.json")
             try? fm.removeItem(atPath: file)
             WorkbenchStore.fileOverride = file
-            // 清理检查的缓存按文件夹路径存在 Caches/Flipic/Cleanup：删掉这个文件夹的，量的是第一次打开
-            if let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
-                let cdir = base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
-                    .appendingPathComponent("Cleanup", isDirectory: true)
-                // 和 CleanupScanner.cacheFile 同一个算法
-                let name = SHA256.hash(data: Data(dir.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".plist"
-                if (try? fm.removeItem(at: cdir.appendingPathComponent(name))) != nil { log("removed cleanup cache \(name)") }
-            }
+            // QuietTest runs without the persistent cleanup index.
             let store = WorkbenchStore.shared
             let ids = store.add(folders: [dir])
             store.setUI { $0.lastProject = ids.first }

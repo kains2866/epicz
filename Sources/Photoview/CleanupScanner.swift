@@ -47,7 +47,7 @@ struct CleanupUnit: Hashable {
     }
 }
 
-/// 单张照片的分析结果，按「文件名 + 大小 + 修改时间」缓存到磁盘
+/// 单张照片的分析结果，由清理会话管理复用
 struct CleanupMetrics: Codable {
     var fileSize: Int
     var modified: Double
@@ -105,7 +105,6 @@ final class CleanupScanner {
         return min(max(ProcessInfo.processInfo.activeProcessorCount / 2, 2), 6)
     }()
     private let lock = NSLock()
-    private let cacheURL: URL?
     private var cancelled = false
     private var prints: [URL: VNFeaturePrintObservation] = [:]
 
@@ -114,7 +113,7 @@ final class CleanupScanner {
 
     init(folder: URL, units: [CleanupUnit], useCache: Bool = true) {
         self.units = units
-        cacheURL = useCache ? Self.cacheFile(for: folder) : nil
+        CleanupStorage.removeLegacyCacheIfNeeded()
         // 外置硬盘、存储卡、网络盘严格单路顺序读，绝不和前台或自身多线程抢磁头
         workerCount = Volumes.isSlowStorage(folder) ? 1 : Self.workers
         queue = OperationQueue()
@@ -135,21 +134,7 @@ final class CleanupScanner {
 
     func start() {
         let started = Date()
-        #if FLIPIC_PRO
-        // 工作台在后台还有没写完的缓存（刚查完又打开同一个文件夹）：等它写完再读；没有时立刻往下走
-        Self.saveQueue.sync {}
-        #endif
-        let cached = loadCache()
-        var todo: [CleanupUnit] = []
-        for u in units {
-            if let m = cached[u.primary.lastPathComponent], m.fileSize == u.fileSize,
-               m.modified == (u.modified?.timeIntervalSince1970 ?? 0), m.printRevision == Self.printRevision, m.version == Self.metricsVersion {
-                metrics[u.primary] = m
-            } else {
-                todo.append(u)
-            }
-        }
-        done = units.count - todo.count
+        done = 0
         DispatchQueue.main.async { self.onProgress?() }
 
         // 只对大小相同的文件算哈希，绝大多数文件一次都不用读全；
@@ -180,7 +165,7 @@ final class CleanupScanner {
         queue.addOperation(hashOp)
 
         var lastPing = Date()
-        for u in todo {
+        for u in units {
             queue.addOperation { [weak self] in
                 guard let self, !self.cancelled else { return }
                 let m = autoreleasepool {
@@ -205,7 +190,6 @@ final class CleanupScanner {
                 guard let self, !self.cancelled else { return }
                 self.finished = true
                 self.elapsed = Date().timeIntervalSince(started)
-                self.saveCache()
                 self.onProgress?()
                 self.onFinish?()
             }
@@ -215,7 +199,6 @@ final class CleanupScanner {
     func cancel() {
         cancelled = true
         queue.cancelAllOperations()
-        saveCache()
     }
 
     func hash(of url: URL) -> String? {
@@ -353,48 +336,12 @@ final class CleanupScanner {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - 缓存（放在 Flipic 自己的缓存目录，不往照片文件夹写任何东西）
-
-    private static func cacheFile(for folder: URL) -> URL? {
-        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let dir = base.appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
-            .appendingPathComponent("Cleanup", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let digest = SHA256.hash(data: Data(folder.standardizedFileURL.path.utf8))
-        let name = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
-        return dir.appendingPathComponent(name + ".plist")
-    }
-
-    private func loadCache() -> [String: CleanupMetrics] {
-        guard let cacheURL, let data = try? Data(contentsOf: cacheURL) else { return [:] }
-        return (try? PropertyListDecoder().decode([String: CleanupMetrics].self, from: data)) ?? [:]
-    }
-
     #if FLIPIC_PRO
-    /// 工作台用：缓存在后台编码写盘，几千张时不卡主线程（清理模式不设，照旧当场写）
+    // Retain the workbench interface. The session owns persistence now.
     var savesCacheInBackground = false
     private static let saveQueue = DispatchQueue(label: "flipic.cleanup.save", qos: .utility)
     #endif
 
-    private func saveCache() {
-        guard let cacheURL, !metrics.isEmpty else { return }
-        #if FLIPIC_PRO
-        if savesCacheInBackground {
-            let snapshot = metrics
-            Self.saveQueue.async { Self.write(snapshot, to: cacheURL) }
-            return
-        }
-        #endif
-        Self.write(metrics, to: cacheURL)
-    }
-
-    private static func write(_ metrics: [URL: CleanupMetrics], to cacheURL: URL) {
-        var out: [String: CleanupMetrics] = [:]
-        for (u, m) in metrics { out[u.lastPathComponent] = m }
-        let enc = PropertyListEncoder()
-        enc.outputFormat = .binary
-        try? enc.encode(out).write(to: cacheURL, options: .atomic)
-    }
 }
 
 // MARK: - 灰度图与清晰度

@@ -1,4 +1,7 @@
 import AppKit
+#if canImport(CleanupCore)
+import CleanupCore
+#endif
 import UniformTypeIdentifiers
 
 /// 设置窗口（⌘,）：通用 / 看图 / 鼠标与触控板 / 快捷键 / Pro。改动直接写进 UserDefaults，
@@ -85,15 +88,20 @@ final class SettingsWindowController: NSWindowController {
         guard let content = window?.contentView,
               let popup = find(content, id: "search-index-retention") as? NSPopUpButton,
               let label = find(content, id: "search-index-retention-label") as? NSTextField else { return false }
+        popup.scrollToVisible(popup.bounds)
         let frame = popup.convert(popup.bounds, to: content)
         let labelFits = label.intrinsicContentSize.width <= label.bounds.width + 1
         popup.menu?.update()
         let titles = ["disabled", "sevenDays", "thirtyDays", "oneYear", "forever"].compactMap {
             L10n.optional("set.searchIndex.\($0)")
         }
-        return popup.itemArray.map(\.tag) == [0, 7, 30, 365, -1] && popup.selectedTag() == 30
+        let passed = popup.itemArray.map(\.tag) == [0, 7, 30, 365, -1] && popup.selectedTag() == 30
             && popup.itemTitles == titles && popup.isEnabled && popup.itemArray.allSatisfy(\.isEnabled)
             && frame.width >= 40 && content.bounds.contains(frame) && labelFits
+            && PhotoSearchIndexIntegrationSelfTest.checkCleanupRetention(in: content, search: popup)
+        root.select(0)
+        window?.layoutIfNeeded()
+        return passed && PhotoSearchIndexIntegrationSelfTest.checkCleanupRetention(in: content, search: popup)
     }
     #endif
 
@@ -762,6 +770,15 @@ func spacerRow(_ v: NSView) -> [NSView] { [NSGridCell.emptyContentView, v] }
 
 private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private let languagePopup = NSPopUpButton()
+    private let cleanupPopup = NSPopUpButton()
+    private let cleanupDescription = L10n.t("set.cleanupIndex.note", "从上次扫描起计时。关闭存储或清除索引会将索引移到废纸篓，保留审阅决定。")
+    private lazy var cleanupNote = note(cleanupDescription)
+    private lazy var retryCleanup = pillButton(L10n.t("photoLibrary.retry", "重试"), self, #selector(retryCleanupChange))
+    private lazy var clearCleanup = pillButton(L10n.t("set.cleanupIndex.clear", "清除清理索引"), self, #selector(clearCleanupIndex))
+    private lazy var resetCleanup = pillButton(L10n.t("set.cleanupIndex.reset", "重置审阅决定…"), self, #selector(resetCleanupDecisions))
+    private enum CleanupAction { case clear, retention(CleanupIndexRetention) }
+    private var failedCleanup: CleanupAction?
+
     private let indexRetentionPopup = NSPopUpButton()
     private let indexRetentionDescription = L10n.t("set.searchIndex.note", "识别文字和内容保存在本机。从上次打开文件夹或图库起计时。选择不存储时，已有索引移到废纸篓。")
     private lazy var indexRetentionNote = note(indexRetentionDescription)
@@ -875,10 +892,78 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         g.insertRow(at: 1, with: spacerRow(restartNote)).topPadding = -4
         g.insertRow(at: 2, with: [indexLabel, indexOptions])
         g.insertRow(at: 3, with: spacerRow(indexRetentionNote)).topPadding = -4
+        let cleanupLabel = label(L10n.t("set.cleanupIndex.retention", "清理索引保留"))
+        cleanupLabel.identifier = NSUserInterfaceItemIdentifier("cleanup-index-retention-label")
+        cleanupPopup.identifier = NSUserInterfaceItemIdentifier("cleanup-index-retention")
+        cleanupPopup.setAccessibilityLabel(cleanupLabel.stringValue)
+        for option in indexRetentionPopup.itemArray {
+            cleanupPopup.addItem(withTitle: option.title)
+            cleanupPopup.lastItem?.tag = option.tag
+        }
+        cleanupPopup.target = self
+        cleanupPopup.action = #selector(cleanupRetentionChanged)
+        retryCleanup.isHidden = true
+        let options = NSStackView(views: [cleanupPopup, retryCleanup])
+        options.spacing = 8
+        g.insertRow(at: 4, with: [cleanupLabel, options])
+        g.insertRow(at: 5, with: spacerRow(cleanupNote)).topPadding = -4
+        g.insertRow(at: 6, with: spacerRow(clearCleanup))
+        g.insertRow(at: 7, with: spacerRow(resetCleanup))
         view = host(g)
         reload()
         NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerChanged),
                                                name: DefaultViewer.didChange, object: nil)
+    }
+
+    @objc private func cleanupRetentionChanged() {
+        if let value = CleanupIndexRetention(rawValue: cleanupPopup.selectedTag()) { applyCleanup(.retention(value)) }
+    }
+
+    @objc private func retryCleanupChange() {
+        if let failedCleanup { applyCleanup(failedCleanup) }
+    }
+
+    @objc private func clearCleanupIndex() { applyCleanup(.clear) }
+
+    private func applyCleanup(_ action: CleanupAction) {
+        guard cleanupPopup.isEnabled else { return }
+        cleanupPopup.isEnabled = false
+        clearCleanup.isEnabled = false
+        retryCleanup.isHidden = true
+        Task { @MainActor in
+            do {
+                switch action {
+                case .clear: try await CleanupStorage.index.clear()
+                case .retention(let value): try await CleanupStorage.index.applyRetention(value)
+                }
+                failedCleanup = nil
+                cleanupNote.stringValue = cleanupDescription
+            } catch {
+                failedCleanup = action
+                retryCleanup.isHidden = false
+                if case .retention(.disabled) = action, CleanupStorage.retention == .disabled {
+                    cleanupNote.stringValue = L10n.t("set.searchIndex.trashFailed", "索引存储已关闭，但原有索引尚未移到废纸篓。")
+                } else {
+                    cleanupNote.stringValue = L10n.t("set.cleanupIndex.failed", "无法更新清理索引。")
+                }
+            }
+            cleanupNote.invalidateIntrinsicContentSize()
+            cleanupPopup.selectItem(withTag: CleanupStorage.retention.rawValue)
+            cleanupPopup.isEnabled = true
+            clearCleanup.isEnabled = true
+        }
+    }
+
+    @objc private func resetCleanupDecisions() {
+        guard let reset = CleanupStorage.resetDecisions else { resetCleanup.isEnabled = false; return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = resetCleanup.title
+        alert.informativeText = L10n.t("set.cleanupIndex.confirm", "将清除所有文件夹和图库的锁定、忽略、审阅记录及待删除草稿。照片不会被删除。此操作无法撤销。")
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        alert.addButton(withTitle: resetCleanup.title).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        do { try reset() } catch { NSAlert(error: error).runModal() }
     }
 
     private func configureIndexRetention(label: NSTextField) {
@@ -954,6 +1039,8 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         peekNote.stringValue = L10n.f("set.openPeekNote", "从访达双击照片打开时，窗口直接收成照片的比例；按%1$@或 Esc 回到普通窗口。打开文件夹时还是普通窗口。", Shortcuts.combo(for: .peek)?.display ?? ShortcutAction.peek.title)
         let language = AppLanguage.selection
         languagePopup.select(languagePopup.itemArray.first { $0.representedObject as? String == language })
+        if cleanupPopup.isEnabled { cleanupPopup.selectItem(withTag: CleanupStorage.retention.rawValue) }
+        resetCleanup.isEnabled = CleanupStorage.resetDecisions != nil
         if !applyingIndexRetention { indexRetentionPopup.selectItem(withTag: PhotoSearchIndexRetention.selected.rawValue) }
         let follows = FolderModel.followsFinder
         sortPopup.selectItem(withTag: follows ? -1 : UserDefaults.standard.integer(forKey: "sortKey"))

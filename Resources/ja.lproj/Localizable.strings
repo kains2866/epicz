@@ -569,6 +569,12 @@ Return  表示中の画像を名称変更
 "set.language" = "言語：";
 "set.language.system" = "システム設定に従う";
 "set.language.restart" = "言語の変更は、アプリを終了して開き直すと反映されます。";
+"set.cleanupIndex.retention" = "整理用インデックス";
+"set.cleanupIndex.note" = "前回のスキャンからの保存期間です。保存をオフにするか消去すると、インデックスはゴミ箱に移動し、レビューの判断は残ります。";
+"set.cleanupIndex.clear" = "整理用インデックスを消去";
+"set.cleanupIndex.reset" = "レビューの判断をリセット…";
+"set.cleanupIndex.confirm" = "すべてのフォルダとライブラリのロック、無視した組み合わせ、レビュー履歴、削除候補を消去します。写真は削除されません。取り消しはできません。";
+"set.cleanupIndex.failed" = "整理用インデックスを更新できませんでした。";
 "set.searchIndex.retention" = "検索インデックス";
 "set.searchIndex.disabled" = "保存しない";
 "set.searchIndex.sevenDays" = "7日間";

@@ -581,6 +581,12 @@ Esc  先关掉右上角的照片信息
 "set.language" = "语言：";
 "set.language.system" = "跟随系统";
 "set.language.restart" = "更改语言后，退出并重新打开应用即可生效。";
+"set.cleanupIndex.retention" = "清理索引保留";
+"set.cleanupIndex.note" = "从上次扫描起计时。关闭存储或清除索引会将索引移到废纸篓，保留审阅决定。";
+"set.cleanupIndex.clear" = "清除清理索引";
+"set.cleanupIndex.reset" = "重置审阅决定…";
+"set.cleanupIndex.confirm" = "将清除所有文件夹和图库的锁定、忽略、审阅记录及待删除草稿。照片不会被删除。此操作无法撤销。";
+"set.cleanupIndex.failed" = "无法更新清理索引。";
 "set.searchIndex.retention" = "搜索索引保留";
 "set.searchIndex.disabled" = "不存储索引";
 "set.searchIndex.sevenDays" = "7 天";

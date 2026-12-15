@@ -569,6 +569,12 @@ Return  إعادة تسمية الصورة الحالية
 "set.language" = "اللغة:";
 "set.language.system" = "لغة النظام";
 "set.language.restart" = "قم بإنهاء التطبيق ثم افتحه مجددًا لتطبيق تغيير اللغة.";
+"set.cleanupIndex.retention" = "فهرس التنظيف";
+"set.cleanupIndex.note" = "تبدأ المدة من آخر فحص. يؤدي إيقاف التخزين أو مسح الفهرس إلى نقله إلى سلة المهملات مع الاحتفاظ بقرارات المراجعة.";
+"set.cleanupIndex.clear" = "مسح فهرس التنظيف";
+"set.cleanupIndex.reset" = "إعادة تعيين قرارات المراجعة…";
+"set.cleanupIndex.confirm" = "ستُزال الأقفال والتطابقات المتجاهلة وسجل المراجعة ومسودات الحذف من كل المجلدات والمكتبات. ستبقى الصور. لا يمكن التراجع عن هذا الإجراء.";
+"set.cleanupIndex.failed" = "تعذر تحديث فهرس التنظيف.";
 "set.searchIndex.retention" = "فهرس البحث";
 "set.searchIndex.disabled" = "عدم حفظ الفهرس";
 "set.searchIndex.sevenDays" = "٧ أيام";

@@ -569,6 +569,12 @@ Return  重新命名目前圖片
 "set.language" = "語言：";
 "set.language.system" = "跟隨系統";
 "set.language.restart" = "更改語言後，結束並重新開啟應用程式即可生效。";
+"set.cleanupIndex.retention" = "清理索引保留";
+"set.cleanupIndex.note" = "從上次掃描起計時。關閉儲存或清除索引會將索引移到垃圾桶，保留審閱決定。";
+"set.cleanupIndex.clear" = "清除清理索引";
+"set.cleanupIndex.reset" = "重置審閱決定…";
+"set.cleanupIndex.confirm" = "將清除所有檔案夾和圖庫的鎖定、忽略、審閱記錄及待刪除草稿。照片不會被刪除。此操作無法復原。";
+"set.cleanupIndex.failed" = "無法更新清理索引。";
 "set.searchIndex.retention" = "搜尋索引保留";
 "set.searchIndex.disabled" = "不儲存索引";
 "set.searchIndex.sevenDays" = "7 天";
