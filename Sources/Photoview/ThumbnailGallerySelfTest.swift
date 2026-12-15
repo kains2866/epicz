@@ -88,30 +88,81 @@ enum ThumbnailGallerySelfTest {
             }
             check(!panel.visibleIndices.isEmpty, "collection shows cells")
         }
+        func pressReturn(_ window: NSWindow) {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                               charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) else { return }
+            window.firstResponder?.keyDown(with: event)
+        }
+        func click(_ index: Int, in window: NSWindow, flags: NSEvent.ModifierFlags, clicks: Int) {
+            guard let grid = window.firstResponder as? NSCollectionView,
+                  let tile = grid.item(at: IndexPath(item: index, section: 0))?.view else {
+                check(false, "focused collection contains target cell"); return
+            }
+            let point = tile.convert(CGPoint(x: tile.bounds.midX, y: tile.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                                                     clickCount: clicks, pressure: 1) else { continue }
+                window.sendEvent(event)
+            }
+        }
         let action = #selector(ViewerViewController.toggleThumbnailGallery(_:))
         let item = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first { $0.action == action }
         check(item?.keyEquivalent.lowercased() == "t" && item?.keyEquivalentModifierMask == [.command, .shift], "menu default binding")
+        if let combo = ShortcutAction.thumbnailGallery.defaultCombo {
+            Shortcuts.set(combo, for: .info)
+            check(Shortcuts.combo(for: .thumbnailGallery) == nil && Shortcuts.owner(of: combo) == .info,
+                  "existing customized shortcut wins")
+            Shortcuts.set(ShortcutAction.info.defaultCombo, for: .info)
+            check(Shortcuts.owner(of: combo) == .thumbnailGallery, "default owner restored")
+        }
         let folder = ViewerViewController()
         let window = host(folder)
+        window.appearance = NSAppearance(named: .aqua)
         defer { folder.stopFolderSession(); window.orderOut(nil) }
         let dir = fixtures.appendingPathComponent("gallery")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for i in 0..<40 {
-                try FileManager.default.copyItem(at: fixtures.appendingPathComponent("LIVE_0001.jpg"),
-                                                 to: dir.appendingPathComponent("Frame-\(i).jpg"))
+                let widths = [640, 320, 1280, 480]
+                let width = widths[i % widths.count]
+                guard let ctx = CGContext(data: nil, width: width, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                else { check(false, "create fixture"); return }
+                ctx.setFillColor(NSColor(calibratedHue: CGFloat(i) / 40, saturation: 0.5, brightness: 0.65, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: 480))
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fillEllipse(in: CGRect(x: width / 2 - 80, y: 160, width: 160, height: 160))
+                ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+                guard let image = ctx.makeImage(), let bytes = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [:])
+                else { check(false, "encode fixture"); return }
+                try bytes.write(to: dir.appendingPathComponent("Frame-\(i).jpg"))
             }
             try FileManager.default.copyItem(at: fixtures.appendingPathComponent("LIVE_0001.jpg"), to: fixtures.appendingPathComponent("pair.jpg"))
         } catch { check(false, "prepare fixture: \(error)"); return }
         folder.open(url: dir)
         folder.goTo(18)
         if !folder.filmstrip.isHidden { folder.toggleFilmstrip(nil) }
-        folder.toggleThumbnailGallery(nil)
+        let plain = KeyCombo(keyCode: 5, chars: "g")
+        Shortcuts.set(plain, for: .thumbnailGallery)
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                        windowNumber: window.windowNumber, context: nil, characters: "g",
+                                        charactersIgnoringModifiers: "g", isARepeat: false, keyCode: plain.keyCode) {
+            folder.imageView.keyDown(with: event)
+        }
+        Shortcuts.set(nil, for: .thumbnailGallery)
+        check(Shortcuts.combo(for: .thumbnailGallery) == nil && item?.keyEquivalent == "", "unbound menu")
+        Shortcuts.set(ShortcutAction.thumbnailGallery.defaultCombo, for: .thumbnailGallery)
         guard let grid = folder.gallery.panel else { check(false, "folder enters gallery"); return }
         await waitForCells(grid)
         check(grid.visibleIndices.contains(18), "current frame visible on entry")
-        grid.click(19, flags: .command, double: false)
+        check(!folder.validateMenuItem(NSMenuItem(title: "", action: #selector(folder.trashCurrent(_:)), keyEquivalent: "")),
+              "hidden folder commands disabled")
+        click(19, in: window, flags: .command, clicks: 1)
         check(folder.folder.index == 18 && grid.selection.selected == [18, 19], "temporary selection")
+        folder.open(url: fixtures.appendingPathComponent("missing-folder"))
+        check(folder.gallery.panel === grid && grid.selection.selected == [18, 19], "failed source switch preserves the session")
         try? await Task.sleep(nanoseconds: 350_000_000)
         capture(grid, named: "gallery-fit")
         GalleryPreferences.fill = true
@@ -122,8 +173,8 @@ enum ThumbnailGallerySelfTest {
         try? await Task.sleep(nanoseconds: 250_000_000)
         capture(grid, named: "gallery-fill")
         check(folder.gallery.active && grid.visibleIndices.contains(19), "resize retains focus")
-        grid.click(19, flags: [], double: false)
-        grid.click(19, flags: [], double: true)
+        click(19, in: window, flags: [], clicks: 1)
+        click(19, in: window, flags: [], clicks: 2)
         check(!folder.gallery.active && folder.folder.index == 19 && folder.stripPicked.count == 2, "open group")
         check(folder.filmstrip.isHidden, "hidden strip stays hidden")
         folder.toggleThumbnailGallery(nil)
@@ -151,8 +202,15 @@ enum ThumbnailGallerySelfTest {
         panel.click(1, flags: .command, double: false)
         try? await Task.sleep(nanoseconds: 150_000_000)
         check(source.requests.count > boundary && source.requests.dropFirst(boundary).allSatisfy { !$0.network }, "Photos only requests local previews")
-        panel.openFocused()
+        check(!photos.canDeleteFromPhotosLibrary(nil), "Photos deletion blocked during gallery")
+        pressReturn(libraryWindow)
         check(!photos.gallery.active && photos.displayedAsset?.id == "1" && photos.orderedSelectionIDs == ["0", "1"], "Photos group commit")
+        photos.toggleThumbnailGallery(nil)
+        photos.selectAll(nil)
+        photos.gallery.panel?.openFocused()
+        photos.gallery.panel?.cancelOperation(nil)
+        await Task.yield()
+        check(!photos.gallery.active && photos.orderedSelectionIDs == ["0", "1"], "cancelling large commit leaves the host selection unchanged")
         photos.toggleThumbnailGallery(nil)
         source.changed?()
         source.loads.last?.finish([], FakeAssets(count: 20, offset: 1))

@@ -23,7 +23,17 @@ final class ZoomableImageView: NSView {
     var onToggleInfo: (() -> Void)?
     var onToggleFilmstrip: (() -> Void)?
     var onToggleGallery: (() -> Void)?
-    var galleryInputEnded = false
+    private var galleryInputEnded = false
+    private var galleryKey: UInt16?
+    func endGalleryInput() {
+        galleryInputEnded = true
+        galleryKey = NSApp.currentEvent.flatMap { $0.type == .keyDown ? $0.keyCode : nil }
+    }
+
+    func consumesGalleryRepeat(_ event: NSEvent) -> Bool {
+        if !event.isARepeat { galleryKey = nil }
+        return event.isARepeat && galleryKey == event.keyCode
+    }
     var onToggleFullscreen: (() -> Void)?
     var onTrash: (() -> Void)?
     var onEscape: (() -> Void)?
@@ -1275,6 +1285,10 @@ final class ZoomableImageView: NSView {
 
     /// 触控板捏合：magnification 是相对上一事件的增量，(1 + delta) 乘当前缩放即严格跟手
     override func magnify(with event: NSEvent) {
+        if galleryInputEnded {
+            guard event.phase.isEmpty || event.phase.contains(.began) else { return }
+            galleryInputEnded = false
+        }
         wheelPaging.interrupt()
         if isCropping { return }
         let phase = event.phase
@@ -1751,10 +1765,7 @@ final class ZoomableImageView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if galleryInputEnded {
-            if event.isARepeat { return }
-            galleryInputEnded = false
-        }
+        if consumesGalleryRepeat(event) { return }
         wheelPaging.interrupt()
         if event.isARepeat, event.keyCode == 53 || Shortcuts.action(for: event)?.allowsViewerRepeat == false { return }
         onActivity?()

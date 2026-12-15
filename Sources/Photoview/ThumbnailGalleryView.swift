@@ -1,7 +1,6 @@
 import AppKit
 
 enum GalleryPreferences {
-    static let change = "thumbnailGallery"
     private static let sizeKey = "thumbnailGallery.size"
     private static let fillKey = "thumbnailGallery.fill"
     static var fill: Bool {
@@ -64,6 +63,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let mode = NSSegmentedControl()
     private var settle: DispatchWorkItem?
     private var reconciliation: Task<Void, Never>?
+    private var committing: Task<Void, Never>?
+    private(set) var librarySelection: LibraryFilmstripSelection?
     private static let selectionBatchSize = 256
     private var requests: ThumbnailGalleryRequests
     private(set) var snapshot: GallerySnapshot
@@ -192,6 +193,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     func takeFocus() { window?.makeFirstResponder(grid) }
 
     func suspend() {
+        committing?.cancel()
+        committing = nil
+        librarySelection = nil
         reconciliation?.cancel()
         reconciliation = nil
         suspended = true
@@ -315,7 +319,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
 
     @objc private func updateHint() { open.toolTip = Shortcuts.tooltip(GalleryPreferences.openTitle, .thumbnailGallery) }
     @objc private func preferencesChanged(_ note: Notification) {
-        guard note.userInfo?["what"] as? String == GalleryPreferences.change, !trackingZoom else { return }
+        guard ViewerSettingsChange.read(note) == .gallery, !trackingZoom else { return }
         fill = GalleryPreferences.fill
         mode.selectedSegment = fill ? 1 : 0
         slider.doubleValue = GalleryPreferences.size
@@ -364,13 +368,13 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         let open = slider.doubleValue >= endpoint
         let value = min(1, slider.doubleValue)
         slider.doubleValue = value
-        if !open || previousSize < 1 { GalleryPreferences.size = open ? previousSize : value }
+        GalleryPreferences.size = open ? previousSize : value
         SettingsWindowController.notify(.gallery)
         if open { commit(anchor.index) } else { refresh() }
     }
 
     func click(_ index: Int, flags: NSEvent.ModifierFlags, double: Bool) {
-        guard !suspended, (0..<snapshot.count).contains(index) else { return }
+        guard !suspended, committing == nil, (0..<snapshot.count).contains(index) else { return }
         if double {
             if let (first, saved) = firstClick, first == index, saved.selected.contains(index) { selection = saved }
             commit(index)
@@ -380,9 +384,33 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             refresh()
         }
     }
-    override func selectAll(_ sender: Any?) { selection.selectAll(count: snapshot.count); refresh() }
+    override func selectAll(_ sender: Any?) {
+        guard !suspended, committing == nil else { return }
+        selection.selectAll(count: snapshot.count)
+        refresh()
+    }
     @objc func openFocused() { commit(selection.focus) }
-    private func commit(_ index: Int) { if !suspended { onExit?(index) } }
+    private func commit(_ index: Int) {
+        guard !suspended, committing == nil, (0..<snapshot.count).contains(index) else { return }
+        let indices = selection.committed(to: index)
+        guard case .photos(let assets, _, _) = snapshot, indices.count > Self.selectionBatchSize else {
+            onExit?(index); return
+        }
+        committing = Task { [weak self] in
+            var prepared = LibraryFilmstripSelection()
+            for (offset, i) in indices.enumerated() {
+                guard !Task.isCancelled, self != nil else { return }
+                if offset.isMultiple(of: Self.selectionBatchSize) { await Task.yield() }
+                guard !Task.isCancelled else { return }
+                prepared.includeGalleryItem(i, id: assets.item(at: i).id, isAnchor: i == index)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.committing = nil
+            self.librarySelection = prepared
+            self.onExit?(index)
+            self.librarySelection = nil
+        }
+    }
     override func cancelOperation(_ sender: Any?) {
         if trackingZoom { cancelZoom() } else { onExit?(nil) }
     }
@@ -390,8 +418,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         guard let combo = KeyCombo(event: event) else { return }
         let action = Shortcuts.owner(of: combo)
         if event.keyCode == 53 { cancelOperation(nil); return }
-        guard !suspended else { return }
-        if let action, Shortcuts.isCustomized(action) || ![123, 124, 125, 126].contains(event.keyCode) {
+        guard !suspended, committing == nil else { return }
+        let localKey = [36, 76, 48, 123, 124, 125, 126].contains(event.keyCode) && !combo.isMenuCombo
+        if let action, Shortcuts.isCustomized(action) || !localKey {
             if event.isARepeat && !action.allowsViewerRepeat { return }
             switch action {
             case .thumbnailGallery: openFocused()

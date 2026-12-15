@@ -358,6 +358,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         imageView.onRename = { [weak self] in self?.renameCurrent(nil) }
         imageView.onKeyIntercept = { [weak self] event in
             guard let self else { return false }
+            if let panel = self.gallery.panel { panel.handle(event); return true }
             #if !FLIPIC_PRO
             if event.isARepeat, Shortcuts.action(for: event) == .beforeAfter { return true }
             #endif
@@ -1325,6 +1326,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 从工作台回来：这张就在当前列表里时直接翻过去，不重新读文件夹
     func show(photo url: URL) {
+        gallery.invalidate()
         let path = url.standardizedFileURL.path
         if let i = folder.items.firstIndex(where: { $0.url.standardizedFileURL.path == path }) {
             exitCompare()
@@ -1359,6 +1361,18 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if ViewerWindowController.isPhotosPackage(url) {
             (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
             return
+        }
+        // Stage a replacement before touching the live projection or closing its search session.
+        var replacement: FolderModel?
+        if gallery.active {
+            guard FileManager.default.isReadableFile(atPath: url.path) else { NSSound.beep(); return }
+            let candidate = FolderModel(photoSearchIndex: .shared)
+            guard candidate.open(url: url, preferring: explicit) else {
+                candidate.closePhotoSearchIndexSource()
+                NSSound.beep()
+                return
+            }
+            replacement = candidate
         }
         gallery.invalidate()
         closeCleanupForTransition()
@@ -1397,7 +1411,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 }
             }
         }
-        let ok = folder.open(url: url, preferring: explicit)
+        let ok: Bool
+        if let replacement { session.install(replacement); ok = true }
+        else { ok = folder.open(url: url, preferring: explicit) }
         if ok { ExtDiskCache.shared.register(items: folder.allItems) }
         updateSortButtonTip()
         emptyState.isHidden = ok
@@ -1506,7 +1522,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             fullRequested = loader.cachedFull(for: url) != nil
             shown = .sharp
             adopt(hit, logicalSize: info.pixelSize, resetToFit: resetToFit, isNew: true)
-            if info.isAnimated { imageView.startAnimatedPlayback(url: url) }
+            if info.isAnimated && !gallery.active { imageView.startAnimatedPlayback(url: url) }
             if rapidPaging {
                 updateSmartCache(prefetch: false)
                 scheduleDrafts(includeCurrent: false)
@@ -1611,7 +1627,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         shown = .sharp
         adopt(image, logicalSize: info.pixelSize, resetToFit: first && shownResetToFit, isNew: first)
         // 动图：ImageIO 在主队列按帧时长驱动播放
-        if info.isAnimated { imageView.startAnimatedPlayback(url: url) }
+        if info.isAnimated && !gallery.active { imageView.startAnimatedPlayback(url: url) }
     }
 
     /// 低清图上屏：第一次算换了新图（重置旋转、按住的缩放照常恢复），之后的更清楚的版本原位替换
@@ -2922,7 +2938,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             }
             let same = original?.url == self.folder.current?.url && original?.thumbnailStamp == self.folder.current?.thumbnailStamp
             self.gallery.dismiss(canvas: self.imageView, target: target, current: same ? original.map { .file($0.url) } : nil)
-            self.imageView.galleryInputEnded = true
+            self.imageView.endGalleryInput()
             if let target {
                 let paths = panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) }
                 self.filmstrip.collectionView.selectionIndexPaths = Set(paths)
@@ -2936,7 +2952,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 self.filmstrip.scrollTo(index: target)
             } else if same {
                 if wasPlaying && !self.video.isPlaying { self.video.toggle() }
-                if animated, let url = original?.url { self.imageView.startAnimatedPlayback(url: url) }
+                if let url = original?.url, animated || self.loader.cachedInfo(for: url)?.isAnimated == true {
+                    self.imageView.startAnimatedPlayback(url: url)
+                }
             }
             self.updateControlsPresence()
         }

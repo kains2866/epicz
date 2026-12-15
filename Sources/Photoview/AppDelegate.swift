@@ -2361,6 +2361,12 @@ private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
+        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),
+           MainActor.assumeIsolated({
+               let canvas = (window.contentViewController as? ViewerViewController)?.imageView
+                   ?? (window.contentViewController as? SystemPhotoLibraryViewController)?.canvas
+               return canvas?.consumesGalleryRepeat(event) == true
+           }) { return true }
         if let window = NSApp.keyWindow, let host = window.contentViewController as? GalleryHost,
            window.attachedSheet == nil, !(window.firstResponder is NSText),
            let panel = MainActor.assumeIsolated({ host.gallery.panel }) {
@@ -2375,6 +2381,13 @@ private final class ViewerMainMenu: NSMenu {
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
             let folder = window.contentViewController as? ViewerViewController
             let photos = window.contentViewController as? SystemPhotoLibraryViewController
+            if action == .thumbnailGallery, folder != nil || photos != nil {
+                MainActor.assumeIsolated {
+                    folder?.toggleThumbnailGallery(nil)
+                    photos?.toggleThumbnailGallery(nil)
+                }
+                return true
+            }
             if action == .cleanup, folder != nil || photos != nil {
                 folder?.toggleCleanup(nil)
                 photos?.toggleCleanup(nil)

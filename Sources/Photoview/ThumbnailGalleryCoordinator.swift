@@ -80,7 +80,8 @@ final class ThumbnailGalleryCoordinator {
         guard active else { return nil }
         switch item.action {
         case #selector(Viewer.zoomIn(_:)), #selector(Viewer.zoomOut(_:)), #selector(Viewer.toggleFilmstrip(_:)),
-             #selector(NSText.selectAll(_:)), #selector(NSWindow.toggleFullScreen(_:)), #selector(Viewer.closePhotosOrWindow(_:)):
+             #selector(NSText.selectAll(_:)), #selector(NSWindow.toggleFullScreen(_:)), #selector(Viewer.closePhotosOrWindow(_:)),
+             #selector(Viewer.showSettings(_:)), #selector(Viewer.showShortcuts(_:)), #selector(Viewer.openFolderPanel(_:)):
             return true
         default: return false
         }

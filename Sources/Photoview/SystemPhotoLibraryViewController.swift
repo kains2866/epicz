@@ -821,6 +821,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onImageSet = { [weak self] in self?.displayedImageChanged() }
         canvas.onLUTPreviewChange = canvas.onImageSet
         canvas.onKeyIntercept = { [weak self] event in
+            if let panel = self?.gallery.panel { panel.handle(event); return true }
             if self?.slideshow.active == true, self?.handlePresentationKey(event) == true { return true }
             if self?.handleVideoKey(event) == true { return true }
             if self?.handlePresentationKey(event) == true || self?.handleComparisonKey(event) == true { return true }
@@ -1378,6 +1379,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func canDeleteFromPhotosLibrary(_ sender: NSMenuItem?) -> Bool {
+        guard !gallery.active else { return false }
         guard selectionAvailable, let selected, let window = view.window, window === NSApp.keyWindow,
               window.attachedSheet == nil, deletionOperation == nil, !membershipCommands.isBusy,
               source.deletionProvider != nil else { return false }
@@ -2102,6 +2104,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         thumbnails.replace(with: filter)
         selection.reconcile(in: filter)
         guard filter.count > 0 else {
+            gallery.invalidate()
             stopMotion()
             stopSlideshow()
             cancelImage()
@@ -2117,6 +2120,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if selection.members.isEmpty { _ = selection.pick(next, modifiers: [], displayed: next, in: filter) }
         let resumeStill = wasComparing && selected == filter.item(at: next) && selected?.isVideo == false
         display(next, in: filter, localOnly: true)
+        gallery.panel?.replace(.photos(filter, source, picksStore.state()), current: next)
         if resumeStill { requestImage(network: false, localOnly: true) }
     }
 
@@ -2155,6 +2159,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !beforeIntegration {
             if selection.members.isEmpty { _ = selection.pick(target, modifiers: [], displayed: target, in: base) }
             display(target, in: base, localOnly: true)
+            gallery.panel?.replace(.photos(base, source, picksStore.state()), current: target)
         }
     }
 
@@ -2247,11 +2252,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func toggleThumbnailGallery(_ sender: Any?) {
         if let panel = gallery.panel { panel.openFocused(); return }
         guard canEnterGallery, let assets, let original = selected, source.isCurrent(original) else { return }
-        let playing = video.isPlaying
-        stopMotion()
+        let playing = video.pauseForGallery()
+        stopLivePhoto()
         strip.cancelCentering()
         controlVisibility.setVisible(false)
-        let state = GallerySelection(current: index, selected: IndexSet(selection.members.keys))
+        let state = GallerySelection(current: index, selected: IndexSet(selection.members.keys), anchor: selection.rangeAnchor)
         gallery.present(in: view, canvas: canvas, snapshot: .photos(assets, source, picksStore.state()), selection: state,
                         toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
             guard let self else { return }
@@ -2259,9 +2264,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 guard self.canEnterGallery, let current = self.assets,
                       panel.snapshot.matches(target, in: .photos(current, self.source, self.picksStore.state()), at: target),
                       self.source.isCurrent(current.item(at: target)) else { self.revalidateSnapshot(); return }
-                var next = LibraryFilmstripSelection()
-                let paths = Set(panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) })
-                guard next.adopt(paths, preferred: target, displayed: self.index, in: current) == target else { return }
+                var next = panel.librarySelection ?? LibraryFilmstripSelection()
+                if next.members.isEmpty {
+                    let paths = Set(panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) })
+                    guard next.adopt(paths, preferred: target, displayed: self.index, in: current) == target else { return }
+                }
                 self.gallery.dismiss(canvas: self.canvas, target: target, current: nil)
                 self.selection = next
                 self.filmstripMenuTarget = nil
@@ -2270,7 +2277,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.gallery.dismiss(canvas: self.canvas, target: nil, current: original == self.selected ? .asset(original.id) : nil)
                 if playing && original == self.selected && self.canEnterGallery { self.toggleVideoPlayback(nil) }
             }
-            self.canvas.galleryInputEnded = true
+            self.canvas.endGalleryInput()
             self.updateBrowseBar()
         }
         updateBrowseBar()
