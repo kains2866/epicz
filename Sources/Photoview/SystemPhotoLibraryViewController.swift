@@ -567,7 +567,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             NotificationCenter.default.addObserver(self, selector: #selector(albumMembershipChanged(_:)),
                                                    name: SystemPhotoLibraryMembership.didChange, object: provider)
         }
-        source.observe { [weak self] ids in self?.revalidateSnapshot(changedIDs: ids) }
+        source.observe { [weak self] ids in
+            guard let self, self.hasAccess() else { return }
+            self.reviewView?.invalidate()
+            self.revalidateSnapshot(changedIDs: ids)
+        }
         reload()
     }
 
@@ -761,7 +765,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, let window = self.view.window, self.hasAccess() else { return }
             if self.video.status != nil { self.stopVideo(); return }
             if self.liveStatus != nil { self.stopLivePhoto(); return }
-            if self.reviewView != nil { self.closeReview(); return }
+            if let review = self.reviewView { review.finish(nil); return }
             if self.isPeeking { self.canvas.endPeek(); return }
             if self.slideshow.active { self.stopSlideshow(); return }
             if self.searchController.handleEscape() { return }
@@ -1222,7 +1226,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         switch action {
         case #selector(changeAlbum(_:)): return browseToolsAvailable
         case #selector(toggleCleanup(_:)), #selector(showPhotoReview(_:)):
-            return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && (assets?.count ?? 0) > 0
+            return acceptsLibraryMenu(menuItem) && libraryToolsAvailable && !scopeLoadPending && reviewScope != nil
         case #selector(showLibraryPhotoSearch(_:)):
             menuItem.title = L10n.t("photoSearch.library", "搜索图库照片")
             return acceptsLibraryMenu(menuItem) && browseToolsAvailable
@@ -1510,6 +1514,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.menu = nil
         selected = nil
         assets = nil
+        emptyReviewScope = nil
         pendingZoom = nil
         if !rememberSelection { restoredPeekZoom = nil }
         resetToolRequests(preservingOriginals: rememberSelection)
@@ -1628,6 +1633,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if snapshot.count == 0 {
             self.canvas.endPeek()
             self.clearSnapshot(preservingSearch: preservingSearch)
+            self.emptyReviewScope = snapshot
             if preservingSearch {
                 self.assets = snapshot
                 self.mediaScopeReady = (searchRemembered?.assets.count ?? 0) > 0
@@ -2104,103 +2110,42 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     // MARK: - Review
 
-    private lazy var reviewScan = LibraryCleanupScan()
-    private let reviewPermits = PhotoSearchPermits(limit: 1)
-    private var reviewAboveTransport: NSLayoutConstraint?
-    private(set) var reviewView: SystemPhotoLibraryReviewView? { didSet { updateBrowseBar() } }
+    // The browser clears its assets on an empty album. Keep the exact filtered snapshot for cleanup.
+    private var emptyReviewScope: LibraryAssets?
+    private var reviewScope: LibraryAssets? { assets ?? emptyReviewScope }
+    private(set) var reviewView: CleanupWindowController? { didSet { updateBrowseBar() } }
 
     @objc func toggleCleanup(_ sender: Any?) {
-        guard acceptsLibraryMenu(sender), view.window?.attachedSheet == nil, libraryToolsAvailable else { return }
-        guard reviewView == nil else { return }
-        showPhotoReview(sender)
-    }
-
-    /// Read-only review of what the gallery currently shows: the album, or the
-    /// active search results. Only the first `windowLimit` photos are inspected
-    /// and only local renditions are read; nothing is written or downloaded.
-    @objc func showPhotoReview(_ sender: Any?) {
-        guard libraryToolsAvailable, acceptsLibraryMenu(sender), !scopeLoadPending, let scope = assets, scope.count > 0 else { return }
+        guard acceptsLibraryMenu(sender), hasAccess(), libraryToolsAvailable,
+              let parent = view.window, parent.attachedSheet == nil else { return }
+        if let reviewView { reviewView.present(); return }
+        guard !scopeLoadPending, let scope = reviewScope else { return }
         stopSlideshow()
-        closeReview()
-        let window = min(scope.count, LibraryCleanupScan.windowLimit)
-        var items: [LibraryImageItem] = []
-        items.reserveCapacity(window)
-        for offset in 0..<window { items.append(scope.item(at: offset)) }
-        let review = SystemPhotoLibraryReviewView(scopeTitle: reviewScopeTitle, total: scope.count)
-        review.onCancel = { [weak self] in self?.cancelReview() }
-        review.onSelect = { [weak self] item in self?.displayReviewCandidate(item) }
-        review.onClose = { [weak self] in self?.closeReview(); self?.focusCanvas() }
-        review.translatesAutoresizingMaskIntoConstraints = false
-        browser.addSubview(review, positioned: .above, relativeTo: canvas)
-        let bottom = review.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -8)
-        bottom.priority = .defaultHigh
-        reviewAboveTransport = review.bottomAnchor.constraint(lessThanOrEqualTo: video.bar.topAnchor, constant: -6)
-        reviewAboveTransport?.isActive = !video.bar.isHidden
-        NSLayoutConstraint.activate([
-            review.topAnchor.constraint(greaterThanOrEqualTo: overlayArea.topAnchor, constant: 6),
-            review.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
-            bottom,
-            review.leadingAnchor.constraint(greaterThanOrEqualTo: canvas.leadingAnchor, constant: 8),
-            review.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -8),
-        ])
-        reviewView = review
-        reviewScan.run(
-            items: items,
-            sample: { [weak self] item in await self?.reviewSample(item) },
-            identity: { [weak self] item in await self?.source.reviewIdentity(for: item) }
-        ) { [weak self, weak review] event in
-            guard let self, let review, self.reviewView === review, self.hasAccess() else { return }
-            switch event {
-            case let .progress(progress): review.update(progress)
-            case let .finished(results):
-                review.finish(results, limitedTo: LibraryCleanupScan.windowLimit)
-            }
+        let album = membershipAlbums.first { $0.id == albumID }
+        let isSearch = searchRemembered != nil
+        let title = isSearch ? L10n.t("photoLibrary.review.searchScope", "搜索结果")
+            : album?.displayTitle ?? L10n.t("photoLibrary.allPhotos", "所有照片")
+        let snapshot = CleanupSource.photos(source, scope, title, album, isSearch)
+        weak var session: CleanupWindowController?
+        let controller = CleanupWindowController(parent: parent, source: snapshot) { [weak self] changed in
+            guard let self, let session, self.reviewView === session else { return }
+            self.reviewView = nil
+            guard self.hasAccess() else { return }
+            if changed { self.revalidateSnapshot() }
+            self.focusCanvas()
         }
+        session = controller
+        reviewView = controller
+        controller.present()
     }
 
-    private var reviewScopeTitle: String {
-        guard searchRemembered == nil, let title = albums.titleOfSelectedItem, !title.isEmpty else {
-            return L10n.t("photoLibrary.review.searchScope", "搜索结果")
-        }
-        return title
-    }
-
-    private func reviewSample(_ item: LibraryImageItem) async -> LibraryQualitySample? {
-        guard await reviewPermits.acquire() else { return nil }
-        let sample = await analyzeReviewItem(item)
-        await reviewPermits.release()
-        return sample
-    }
-
-    private func analyzeReviewItem(_ item: LibraryImageItem) async -> LibraryQualitySample? {
-        guard let pixel = await LibraryLocalImageRead().read(item, maxPixel: CleanupScanner.analysisMaxPixel, from: source)
-        else { return nil }
-        let name = await withCheckedContinuation { continuation in
-            source.analysisFilename(for: item) { continuation.resume(returning: $0) }
-        }
-        guard !Task.isCancelled, source.permission == .allowed else { return nil }
-        return await LibraryQualitySample.analyze(pixel, filename: name)
-    }
-
-    private func displayReviewCandidate(_ item: LibraryImageItem) {
-        guard reviewView != nil, hasAccess(), let scope = assets, let index = scope.index(of: item.id),
-              scope.item(at: index) == item, source.isCurrent(item) else { return }
-        focusCanvas()
-        select(index)
-    }
-
-    /// Cancelling keeps the bar so the user sees that the review stopped; the
-    /// in-flight local reads are cancelled and no late result can arrive.
-    private func cancelReview() {
-        reviewScan.cancel()
-        reviewView?.showCancelled()
-    }
+    @objc func showPhotoReview(_ sender: Any?) { toggleCleanup(sender) }
 
     private func closeReview() {
-        reviewScan.cancel()
-        reviewAboveTransport = nil
-        reviewView?.removeFromSuperview()
+        guard let controller = reviewView else { return }
+        // A scope transition must not let the outgoing session refresh the incoming album.
         reviewView = nil
+        controller.finish(nil)
     }
 
     @objc func navigateBackward(_ sender: Any?) { navigateFromSender(sender, delta: -1) }
@@ -2871,7 +2816,6 @@ extension SystemPhotoLibraryViewController {
         pagingHintBelowLive.isActive = !liveButton.isHidden
         ratingAboveBar.isActive = !browseBar.isHidden
         histogramAboveBar.isActive = !browseBar.isHidden
-        reviewAboveTransport?.isActive = !video.bar.isHidden
         updateDetailsClearance()
     }
 

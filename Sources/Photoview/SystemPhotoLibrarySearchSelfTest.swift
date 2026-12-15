@@ -633,7 +633,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         // A review started on a search filter inspects only the filtered scope.
         viewer.showPhotoReview(nil)
         let reviewDeadline = Date().addingTimeInterval(40)
-        while Date() < reviewDeadline, viewer.reviewView?.debugIsScanning == true {
+        while Date() < reviewDeadline, viewer.reviewView?.isScanFinished == false {
             finishRenditions()
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -645,16 +645,12 @@ enum SystemPhotoLibrarySearchSelfTest {
               "the review names the filtered scope")
         check(viewer.reviewView?.debugProgressText.contains("2") == true, "the review reports its indexed count")
         if let review = viewer.reviewView {
-            let members = review.debugResults
-            check(members.numberOfItems == 2, "both members of an exact group with the same filename are listed")
-            members.selectItem(at: 0)
-            _ = members.sendAction(members.action, to: members.target)
-            check(viewer.displayedAsset?.id == "3", "the first exact group member selects its own asset")
-            members.selectItem(at: 1)
-            _ = members.sendAction(members.action, to: members.target)
-            check(viewer.displayedAsset?.id == "5", "the second exact group member selects its own asset")
+            review.debugSelect(.duplicate)
+            review.debugFocusFirst()
+            check(review.isScanFinished && review.grid.numberOfSections > 0 && review.grid.numberOfItems(inSection: 0) > 0,
+                  "the duplicate group is available in the cleanup grid")
+            check(viewer.displayedAsset?.id == "5", "focusing a duplicate keeps the filtered photo in the viewer")
         }
-
 
         viewer.searchController.reset()
         check(viewer.reviewView == nil, "clearing the search closes the stale review")
@@ -986,11 +982,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         window.isReleasedWhenClosed = false
         window.contentViewController = viewer
         defer { viewer.stop(); window.close() }
-        let root = viewer.view
-        func find(_ id: String, in view: NSView) -> NSView? {
-            if view.identifier?.rawValue == id { return view }
-            return view.subviews.lazy.compactMap { find(id, in: $0) }.first
-        }
+        _ = viewer.view
         func settleReviewRenditions() {
             for request in source.requests
             where !source.settled.contains(request.token) && request.size.width == CleanupScanner.analysisMaxPixel {
@@ -1008,9 +1000,11 @@ enum SystemPhotoLibrarySearchSelfTest {
         let command = NSApp.mainMenu?.items.compactMap(\.submenu)
             .flatMap(\.items).first { $0.action == action }
         guard let command else {
-            check(false, "Tools menu exposes Review Photo Quality")
+            check(false, "Tools menu exposes Cleanup Mode")
             return
         }
+        let original = viewer.displayedAsset
+        let selection = viewer.orderedSelectionIDs
         let before = source.requests.count
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
@@ -1018,7 +1012,7 @@ enum SystemPhotoLibrarySearchSelfTest {
                       "review command targets the active library")
                 let previous = Shortcuts.combo(for: .cleanup)
                 defer { Shortcuts.set(previous, for: .cleanup) }
-                func press(_ modifiers: NSEvent.ModifierFlags, _ k: String, _ code: UInt16) {
+                @MainActor func press(_ modifiers: NSEvent.ModifierFlags, _ k: String, _ code: UInt16) {
                     let combo = KeyCombo(keyCode: code, mods: modifiers, chars: k)
                     Shortcuts.set(combo, for: .cleanup)
                     guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
@@ -1033,6 +1027,7 @@ enum SystemPhotoLibrarySearchSelfTest {
                 }
                 press([.shift, .command], "k", 40)
                 let opened = viewer.reviewView
+                window.makeKeyAndOrderFront(nil)
                 press([.shift], "k", 40)
                 check(opened === viewer.reviewView, "repeating the command preserves the active scan")
             }
@@ -1040,109 +1035,77 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(false, "could not activate the review fixture")
             return
         }
-        check(viewer.reviewView?.debugIsScanning == true, "review starts scanning the current album")
+        check(viewer.reviewView?.isScanFinished == false, "review starts scanning the current album")
         check(viewer.reviewView?.debugScopeText.contains("Review Fixture") == true
               && viewer.reviewView?.debugScopeText.contains("3") == true, "review names the album scope and its size")
         let deadline = Date().addingTimeInterval(45)
-        while Date() < deadline, viewer.reviewView?.debugIsScanning == true {
+        while Date() < deadline, viewer.reviewView?.isScanFinished == false {
             settleReviewRenditions()
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
-        guard let categories = find("photoLibrary.review.category", in: root) as? NSPopUpButton,
-              let results = find("photoLibrary.review.results", in: root) as? NSPopUpButton else {
-            check(false, "review exposes category and result pickers")
+        guard let opened = viewer.reviewView, let panel = opened.window, let content = panel.contentView else {
+            check(false, "cleanup has a standalone window")
             return
         }
-        check(categories.numberOfItems == 4, "all four review categories are available")
-        if let review = viewer.reviewView {
-            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-                window.appearance = NSAppearance(named: appearance)
-                root.layoutSubtreeIfNeeded()
-                let frame = review.convert(review.bounds, to: root)
-                check(!frame.isEmpty && root.bounds.contains(frame), "the review fits a 640-point window in \(appearance.rawValue)")
-            }
+        check(opened.isScanFinished && panel !== window && panel.isVisible, "album scan finishes in its own window")
+        opened.debugSelect(.blurry)
+        opened.debugFocusFirst()
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            panel.appearance = NSAppearance(named: appearance)
+            content.layoutSubtreeIfNeeded()
+            check(opened.grid.window === panel && !opened.grid.visibleRect.isEmpty,
+                  "the review grid is visible in \(appearance.rawValue)")
         }
-
-        // Identical fixture pixels make every pair similar, so Similar opens first.
-        check(categories.selectedItem?.tag == CleanupCategory.similar.rawValue,
-              "the review opens on the first category that has candidates")
-        categories.selectItem(withTag: CleanupCategory.blurry.rawValue)
-        _ = categories.sendAction(categories.action, to: categories.target)
-        check(results.itemTitles == ["IMG_0013.JPG", "IMG_0014.JPG", "IMG_0015.JPG"],
-              "the blur category lists candidates by filename in scope order (titles=\(results.itemTitles))")
-        results.selectItem(at: 1)
-        _ = results.sendAction(results.action, to: results.target)
-        check(viewer.displayedAsset?.id == "14" && viewer.orderedSelectionIDs == ["14"],
-              "selecting the second blur candidate displays that asset in the gallery")
-        categories.selectItem(withTag: CleanupCategory.duplicate.rawValue)
-        _ = categories.sendAction(categories.action, to: categories.target)
-        check(results.numberOfItems == 0, "assets without a verified resource-group twin are not listed as duplicates")
+        check(viewer.displayedAsset == original && viewer.orderedSelectionIDs == selection,
+              "focusing a quality result leaves the album selection intact")
         let scanRequests = source.requests.dropFirst(before).filter { $0.size.width == CleanupScanner.analysisMaxPixel }
         check(scanRequests.count == 3 && Set(scanRequests.map(\.asset)) == ["13", "14", "15"]
               && source.requests.dropFirst(before).allSatisfy { !$0.network },
               "review reads only the current album and only requests local pixels")
 
-        let candidate = source.requests.last { $0.asset == "14" && $0.size == PHImageManagerMaximumSize }
-        candidate?.finish(.failure)
-        canvasEscape(viewer)
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 3, offset: 13))
-        func retryButton(_ view: NSView) -> NSButton? {
-            if let button = view as? NSButton, !button.isHiddenOrHasHiddenAncestor,
-               button.title == L10n.t("photoLibrary.retry", "重试") { return button }
-            return view.subviews.lazy.compactMap(retryButton).first
-        }
-        let retry = retryButton(root)
-        let beforeRetry = source.requests.last { $0.asset == "14" && $0.size == PHImageManagerMaximumSize }
-        if let retry { _ = retry.sendAction(retry.action, to: retry.target) }
-        let retried = source.requests.last { $0.asset == "14" && $0.size == PHImageManagerMaximumSize }
-        retried?.finish(.cloud)
-        check(retry != nil && retried?.token != beforeRetry?.token && !source.requests.contains(where: \.network),
-              "a failed review result stays local after closing the panel and refreshing")
+        opened.finish(nil)
+        check(viewer.reviewView == nil && !panel.isVisible && viewer.displayedAsset == original,
+              "closing cleanup returns to the same album photo")
 
-        // Cancelling stops the scan and no late result can populate the pickers.
         let reviewCommand = command
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 check(NSApp.sendAction(action, to: reviewCommand.target, from: reviewCommand), "Tools menu restarts review")
             }
         } catch { check(false, "could not reactivate the review fixture") }
-        guard let review = viewer.reviewView, let cancel = find("photoLibrary.review.cancel", in: root) as? NSButton else {
-            check(false, "review shows a cancel control during the scan")
+        guard let review = viewer.reviewView, review !== opened else {
+            check(false, "a new command starts an independent scan")
             return
         }
-        check(!cancel.isHidden && review.debugIsScanning, "review shows a cancel control during the scan")
         await eventually { source.requests.contains { $0.size.width == CleanupScanner.analysisMaxPixel && !source.settled.contains($0.token) } }
         let lateRequests = source.requests.filter { !source.settled.contains($0.token) }
-        _ = cancel.sendAction(cancel.action, to: cancel.target)
-        check(viewer.reviewView === review && !review.debugIsScanning && review.debugCategory.isHidden,
-              "cancelling keeps the review bar without results (hidden=\(review.debugCategory.isHidden), progress=\(review.debugProgressText))")
+        review.finish(nil)
+        check(viewer.reviewView == nil, "closing the window detaches the pending scan")
         let pending = lateRequests.filter { $0.size.width == CleanupScanner.analysisMaxPixel }
         await eventually { pending.allSatisfy { source.cancelled.contains($0.token) } }
         check(!pending.isEmpty && pending.allSatisfy { source.cancelled.contains($0.token) },
               "cancel reaches the outstanding local rendition request")
-        check(review.debugProgressText == L10n.t("photoLibrary.review.cancelled", "复查已取消"),
-              "the cancelled review says so")
+        viewer.toggleCleanup(nil)
+        let replacement = viewer.reviewView
         for request in lateRequests where request.size.width == CleanupScanner.analysisMaxPixel {
             source.settled.insert(request.token)
             if let pixel = dummyPixel { request.finish(.image(pixel, final: true)) }
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
-        check(viewer.reviewView === review && review.debugCategory.isHidden && review.debugResults.numberOfItems == 0,
-              "late renditions cannot populate a cancelled review")
-        canvasEscape(viewer)
-        check(viewer.reviewView == nil, "Escape closes the review bar")
-
-        // A scope larger than the review window says so instead of hiding the rest.
-        let large = SystemPhotoLibraryReviewView(scopeTitle: "All Photos", total: 5000)
-        large.finish(LibraryCleanupScan.Results(), limitedTo: LibraryCleanupScan.windowLimit)
-        let limitText = L10n.f("photoLibrary.review.limit", "仅检查了前 %d 张", LibraryCleanupScan.windowLimit)
-        check(large.debugNoteText == CleanupCategory.duplicate.emptyText + " · " + limitText,
-              "a scope beyond the review window reports how many photos were checked (note=\(large.debugNoteText))")
-        let small = SystemPhotoLibraryReviewView(scopeTitle: "Trip", total: 12)
-        small.finish(LibraryCleanupScan.Results(), limitedTo: LibraryCleanupScan.windowLimit)
-        check(small.debugNoteText == CleanupCategory.duplicate.emptyText,
-              "a scope inside the window shows the category's empty text instead")
+        check(replacement != nil && viewer.reviewView === replacement && viewer.displayedAsset == original,
+              "late renditions cannot replace the new session or change the viewed photo")
+        source.notifyChange?(["13"])
+        check(viewer.reviewView == nil && replacement?.window?.isVisible != true,
+              "a changed snapshot retires the previous cleanup window")
+        source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 0))
+        viewer.toggleCleanup(nil)
+        let empty = viewer.reviewView
+        check(empty?.window?.isVisible == true && empty?.debugScopeText.contains("Review Fixture") == true,
+              "an empty album opens cleanup with its own scope")
+        source.permission = .denied
+        source.notifyChange?(nil)
+        check(viewer.reviewView == nil && empty?.window?.isVisible != true,
+              "losing library access closes the cleanup window")
     }
 
     private static func testSearchBatches(_ check: (Bool, String) -> Void) async {
@@ -1318,14 +1281,14 @@ enum SystemPhotoLibrarySearchSelfTest {
 
     @MainActor
     private static func runReview(
-        _ items: [LibraryImageItem], limit: Int = LibraryCleanupScan.windowLimit,
+        _ items: [LibraryImageItem],
         sample: @escaping LibraryQualitySampler, identity: @escaping LibraryIdentityResolver,
         distance: @escaping LibraryPrintDistance = { _, _ in nil }
     ) async -> (LibraryCleanupScan.Results, [LibraryCleanupScan.Progress]) {
         let scan = LibraryCleanupScan()
         var progress: [LibraryCleanupScan.Progress] = []
         let results: LibraryCleanupScan.Results = await withCheckedContinuation { continuation in
-            scan.run(items: items, limit: limit, sample: sample, identity: identity, distance: distance) { event in
+            scan.run(items: items, sample: sample, identity: identity, distance: distance) { event in
                 switch event {
                 case let .progress(value): progress.append(value)
                 case let .finished(results): continuation.resume(returning: results)
@@ -1361,7 +1324,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         let view = SystemPhotoLibraryReviewView(scopeTitle: "Test", total: frames.count)
         var selected: String?
         view.onSelect = { selected = $0.id }
-        view.finish(report, limitedTo: frames.count)
+        view.finish(report)
         view.debugCategory.selectItem(withTag: CleanupCategory.similar.rawValue)
         _ = view.debugCategory.sendAction(view.debugCategory.action, to: view.debugCategory.target)
         let menu = view.debugResults
@@ -1503,11 +1466,14 @@ enum SystemPhotoLibrarySearchSelfTest {
             check(false, "folder cleanup fixture failed: \(error)")
         }
 
-        let (windowed, _) = await runReview(items, limit: 4, sample: sample, identity: identity, distance: { _, _ in nil })
-        check(windowed.progress.total == 4 && windowed.progress.checked == 4
-              && windowed.groups[.duplicate]?.map { $0.map(\.id) } == [["dup-a", "dup-b"]]
-              && windowed.groups[.similar] == [] && windowed.groups[.blurry] == nil,
-              "the review window inspects an explicit prefix of the scope")
+        let large = (0...2000).map { item(String($0)) }
+        let shared = LibraryResourceIdentity(baseGroup)
+        let (complete, updates) = await runReview(large, sample: { _ in nil }, identity: { asset in
+            asset.id == "0" || asset.id == "2000" ? shared : nil
+        })
+        check(complete.progress.total == 2001 && complete.progress.checked == 2001 && updates.last == complete.progress
+              && complete.groups[.duplicate]?.map { $0.map(\.id) } == [["0", "2000"]],
+              "review verifies duplicates across the first 2,000 photos and the rest of the scope")
 
         // Cancellation and replacement: a superseded scan must not report.
         let slowCounter = RunCounter()
@@ -1639,7 +1605,8 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         completion(item.id == "3" || item.id == "5" ? "IMG_0003.JPG" : "IMG_00\(item.id).JPG")
     }
-    func observe(_ changed: @escaping (Set<String>?) -> Void) {}
+    private(set) var notifyChange: ((Set<String>?) -> Void)?
+    func observe(_ changed: @escaping (Set<String>?) -> Void) { notifyChange = changed }
     func stop() { stops += 1 }
 }
 #endif
