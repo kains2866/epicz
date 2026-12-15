@@ -231,14 +231,20 @@ private final class CleanupPanel: NSWindow {
         } catch { status.stringValue = cleanupText("error"); return }
         if source.namespace == nil { notice.stringValue = cleanupText("readOnly") }
         let scan = CleanupRun(source, full: full)
+        let started = Date()
         run = scan
         scan.update = { [weak self, weak scan] batch in
             guard let self, let scan, self.run === scan else { return }
             self.progress.maxValue = Double(max(1, scan.total))
             self.progress.doubleValue = Double(scan.session.checked)
             self.progress.isHidden = scan.finished
-            self.status.stringValue = L10n.f("cleanup.scanning", "正在检查 %d / %d", scan.session.checked, scan.total) + "   " +
-                L10n.f("cleanup.ui.progress", "已验证 %d · 跳过视频 %d · 不可用 %d", scan.session.verified, scan.session.skippedVideos, scan.missing.count)
+            let checked = scan.finished ? L10n.f("cleanup.scanned", "已检查 %d 张，用时 %d 秒", scan.session.checked, Int(Date().timeIntervalSince(started)))
+                : L10n.f("cleanup.scanning", "正在检查 %d / %d", scan.session.checked, scan.total)
+            self.status.stringValue = checked + "   " +
+                L10n.f("cleanup.ui.progress", "已验证 %d · 跳过视频 %d · 不可用 %d", scan.session.verified, scan.session.skippedVideos, scan.missing.count) +
+                " · " + cleanupText("unverified") + " \(scan.session.checked - scan.session.verified)"
+            if scan.indexFailed { self.notice.stringValue = L10n.t("set.cleanupIndex.failed", "") }
+            self.scope.selectedItem?.title = "\(source.title) (\(scan.total))"
             self.status.toolTip = self.status.stringValue
             if batch {
                 if self.focused != nil { self.notice.stringValue = cleanupText("updates") }

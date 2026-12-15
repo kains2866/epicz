@@ -11,6 +11,7 @@ extension CleanupWindowController {
         guard let run, let decisions else { return keys }
         if !isScanFinished { keys.append("stop") }
         if decisions.canUndo { keys.append("undo") }
+        if section == .duplicate && !rows.isEmpty && run.namespace != nil && !stale { keys.append("suggested") }
         if row?.record != nil { keys.append("restore") }
         if section == .pending, canDelete, run.source.album?.membership.contains(.remove) == true,
            run.source.provider?.canEditAlbumMembership == true { keys.append("remove") }
@@ -44,11 +45,13 @@ extension CleanupWindowController {
             case "seen": for k in keys { try decisions.setSeen(true, for: k) }
             case "unstage": try decisions.setStaged(false, for: keys)
             case "remove": applyDeletion(albumOnly: true); return
-            case "stage", "keep":
-                let ids = key == "keep" ? Set(row?.ids ?? []).subtracting(selected) : selected
-                let plan = deletionPlan(ids: ids, final: false, run: run, decisions: decisions)
+            case "stage", "keep", "suggested":
+                let suggested = key == "suggested"
+                let ids = suggested ? Set(rows.flatMap(\.ids)).subtracting(rows.compactMap(\.keeper))
+                    : key == "keep" ? Set(row?.ids ?? []).subtracting(selected) : selected
+                let plan = deletionPlan(ids: ids, final: false, run: run, decisions: decisions, automatic: suggested)
                 guard !plan.keys.isEmpty else { notice.stringValue = L10n.t("cleanup.noneSelected", "没有勾选照片"); return }
-                if (key == "keep" || plan.requiresConfirmation) && !confirm(plan, title: cleanupText("stage"), warning: "", run: run) { return }
+                if (suggested || key == "keep" || plan.requiresConfirmation) && !confirm(plan, title: cleanupText("stage"), warning: "", run: run) { return }
                 guard self.run === run, !stale else { return }
                 try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
             default:
@@ -65,7 +68,7 @@ extension CleanupWindowController {
         } catch { notice.stringValue = cleanupText("error") }
     }
 
-    private func deletionPlan(ids: Set<String>, final: Bool, run: CleanupRun, decisions: CleanupDecisions) -> CleanupDeletionPlan {
+    private func deletionPlan(ids: Set<String>, final: Bool, run: CleanupRun, decisions: CleanupDecisions, automatic: Bool = false) -> CleanupDeletionPlan {
         let items = run.order.compactMap { id -> CleanupDeletionItem? in
             guard let p = run.photos[id] else { return nil }
             return CleanupDeletionItem(key: p.key, bytes: p.file?.bytes, hardLink: p.file?.hardLink ?? false,
@@ -75,7 +78,7 @@ extension CleanupWindowController {
         }
         let groups = Array(run.session.duplicates.values) + run.matches.map { [$0.a, $0.b] }
         return CleanupDeletionPlan(items: items, groups: groups.map { ids in Set(ids.compactMap { run.photos[$0]?.key }) },
-            requested: Set(ids.compactMap { run.photos[$0]?.key }), decisions: decisions, mode: final ? .review : .manual)
+            requested: Set(ids.compactMap { run.photos[$0]?.key }), decisions: decisions, mode: final ? .review : automatic ? .exactSuggestion : .manual)
     }
 
     private func confirm(_ plan: CleanupDeletionPlan, title: String, warning: String, run: CleanupRun) -> Bool {
@@ -91,7 +94,8 @@ extension CleanupWindowController {
         text.isVerticallyResizable = true
         text.string = plan.items.compactMap { item in
             guard let photo = run.photos[item.key.id] else { return nil }
-            return photo.file?.urls.map(\.lastPathComponent).joined(separator: " + ") ?? photo.name
+            let name = photo.file?.urls.map(\.lastPathComponent).joined(separator: " + ") ?? photo.name
+            return name + (item.favorite ? " ♥" : "") + (item.edited ? " ✎" : "") + (item.hardLink ? " · " + cleanupText("hardlink") : "")
         }.joined(separator: "\n")
         list.documentView = text
         alert.accessoryView = list
