@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · Twilight Lens">
+  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · Jade Valley">
 </p>
 
 # epicz
@@ -93,7 +93,7 @@ Media tests expect `independent-video.mp4`, `LIVE_0001.jpg`, `LIVE_0001.mov` and
 
 Run `bash scripts/release_preflight.sh` to build and inspect a universal Release bundle. In a graphical macOS session, `bash scripts/run_photos_regression.sh packaging` also launches the bundle and checks that the viewer displays a test image. For Developer ID signing and notarization, see [build_devid.sh](scripts/build_devid.sh) and its [example configuration](scripts/devid.env.example).
 
-To regenerate the app and documentation icons from the [1024 × 1024 Twilight Lens artwork](scripts/icon/epicz-lens.png), install uv and run `uv run scripts/icon/make_icon.py` on macOS.
+To regenerate the app and documentation icons from the [1024 × 1024 Jade Valley artwork](scripts/icon/epicz-jade.png), install uv and run `uv run scripts/icon/make_icon.py` on macOS.
 
 </details>
 

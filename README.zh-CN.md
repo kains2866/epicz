@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · 镜中暮色">
+  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · 翡翠山谷">
 </p>
 
 # epicz
@@ -93,7 +93,7 @@ bash scripts/run_photos_regression.sh --fixtures /path/to/fixtures
 
 运行 `bash scripts/release_preflight.sh` 可构建通用 Release 包并检查内容。`bash scripts/run_photos_regression.sh packaging` 还会启动应用，确认窗口和测试图片正常显示，需要图形会话。正式签名和公证使用 [build_devid.sh](scripts/build_devid.sh)，凭据配置见[示例](scripts/devid.env.example)。
 
-图标「镜中暮色」的 [1024 × 1024 母版](scripts/icon/epicz-lens.png) 随源码提供。安装 uv 后，在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
+图标「翡翠山谷」的 [1024 × 1024 母版](scripts/icon/epicz-jade.png) 随源码提供。安装 uv 后，在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
 
 </details>
 
