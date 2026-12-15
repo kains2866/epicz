@@ -1757,3 +1757,4 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";
 "cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";
 "cleanup.scope" = "Toutes les catégories sont incluses. Les photos présentes dans plusieurs catégories ne comptent qu’une fois dans le total.";
+"live.exposure" = "Exposition";

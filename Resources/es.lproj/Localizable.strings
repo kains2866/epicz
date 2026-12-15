@@ -1757,3 +1757,4 @@ Arrastra una carpeta o imagen para abrir";
 "guide.libraryStart" = "Permite el acceso a Fotos, abre un álbum y selecciona una foto.";
 "cleanup.confirmAll" = "¿Mover %d fotos seleccionadas a la papelera?";
 "cleanup.scope" = "Se incluyen todas las categorías. Las fotos de varias categorías solo se cuentan una vez en el total.";
+"live.exposure" = "Exposición";

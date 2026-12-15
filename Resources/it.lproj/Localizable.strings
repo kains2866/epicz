@@ -1757,3 +1757,4 @@ Trascina una cartella o un'immagine per aprire";
 "guide.libraryStart" = "Consenti l’accesso a Foto, apri un album e seleziona una foto.";
 "cleanup.confirmAll" = "Spostare %d foto selezionate nel Cestino?";
 "cleanup.scope" = "Sono incluse tutte le categorie. Le foto presenti in più categorie vengono contate una sola volta nel totale.";
+"live.exposure" = "Esposizione";

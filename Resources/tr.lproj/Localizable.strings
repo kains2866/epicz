@@ -1757,3 +1757,4 @@ Açmak için klasör veya resim sürükleyin";
 "guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";
 "cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";
 "cleanup.scope" = "Tüm kategoriler dahildir. Birden fazla kategoride bulunan fotoğraflar toplamda yalnızca bir kez sayılır.";
+"live.exposure" = "Pozlama";

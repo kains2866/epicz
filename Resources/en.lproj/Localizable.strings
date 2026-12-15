@@ -1769,3 +1769,4 @@ Drop a folder or image to open";
 "guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";
 "cleanup.confirmAll" = "Move %d checked photos to the Trash?";
 "cleanup.scope" = "This includes all categories. Photos in multiple categories count only once toward the total.";
+"live.exposure" = "Exposure";

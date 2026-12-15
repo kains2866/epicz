@@ -1757,3 +1757,4 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";
+"live.exposure" = "Phơi sáng";

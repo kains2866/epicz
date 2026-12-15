@@ -1757,3 +1757,4 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.libraryStart" = "Erlaube den Zugriff auf Fotos, öffne ein Album und wähle ein Foto aus.";
 "cleanup.confirmAll" = "%d ausgewählte Fotos in den Papierkorb legen?";
 "cleanup.scope" = "Die Auswahl umfasst alle Kategorien. Fotos in mehreren Kategorien zählen insgesamt nur einmal.";
+"live.exposure" = "Belichtung";
