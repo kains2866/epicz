@@ -2353,6 +2353,34 @@ private final class ViewerMainMenu: NSMenu {
            window.contentViewController is ViewerViewController || window.contentViewController is SystemPhotoLibraryViewController {
             return true
         }
+        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
+            let folder = window.contentViewController as? ViewerViewController
+            let photos = window.contentViewController as? SystemPhotoLibraryViewController
+            if event.keyCode == 1, event.modifierFlags.intersection(KeyCombo.relevantMods) == .command {
+                if let photos, photos.isEditingLibraryPhoto {
+                    if !event.isARepeat { photos.saveRotation(nil) }
+                    return true
+                }
+                if let folder, folder.isStraightening || folder.imageView.hasPendingRotation || folder.border != nil {
+                    if !event.isARepeat {
+                        if folder.border != nil { folder.saveBorder() } else { folder.saveRotation(nil) }
+                    }
+                    return true
+                }
+            }
+            if let photos, action == .trash {
+                photos.deleteFromPhotosLibrary(nil)
+                return true
+            }
+            if action?.routesToViewer == true, folder != nil || photos != nil,
+               photos?.isEditingLibraryPhoto != true,
+               let image = (window.firstResponder as? ZoomableImageView) ?? folder?.imageView ?? photos?.canvas {
+                if action != .comparePane || image.onComparePane != nil || photos?.comparison?.grid != nil {
+                    image.keyDown(with: event)
+                }
+                return true
+            }
+        }
         if action == .rotateCW || action == .rotateCCW,
            let viewer = NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController {
             return viewer.performRotationShortcut(event) { super.performKeyEquivalent(with: event) }

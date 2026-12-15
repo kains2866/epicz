@@ -753,6 +753,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         NotificationCenter.default.addObserver(self, selector: #selector(copyWindowResigned(_:)),
                                                name: NSWindow.didResignKeyNotification, object: nil)
+        canvas.onTrash = { [weak self] in self?.deleteFromPhotosLibrary(nil) }
         canvas.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         canvas.onPeekBegin = { [weak self] in self?.beginPeek() ?? false }
         canvas.onPeekEnd = { [weak self] in self?.endPeek() }
@@ -789,6 +790,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             #if !FLIPIC_PRO
             case .workbench: ProjectDesk.shared.present()
             #endif
+            case .infoLevel: self?.toggleInfoLevel(nil)
+            case .saveRotation: self?.saveRotation(nil)
             case .zoomEye: self?.zoomToEye(nil)
             case .lutPanel: self?.toggleLUTPanel(nil)
             case .pinWindow: self?.togglePinned(nil)
@@ -1248,6 +1251,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(toggleSortReversed(_:)):
             menuItem.state = sort.reversed ? .on : .off
             return available
+        case #selector(toggleInfoLevel(_:)):
+            menuItem.state = InfoLevel.current == .all ? .on : .off
+            return canToggleInfo && selected?.isVideo == false
         case #selector(toggleInfoPanel(_:)):
             menuItem.state = showsInfo ? .on : .off
             return canToggleInfo
@@ -2995,6 +3001,12 @@ extension SystemPhotoLibraryViewController {
         updateToolButtons()
     }
 
+    @objc func toggleInfoLevel(_ sender: Any?) {
+        guard canToggleInfo, selected?.isVideo == false else { return }
+        InfoLevel.current = InfoLevel.current == .all ? .common : .all
+        if !showsInfo { toggleInfoPanel(nil) }
+    }
+
     @objc func toggleInfoPanel(_ sender: Any?) {
         guard editor == nil, !isPeeking, hasAccess(), canShowDetails, let selected else { return }
         showsInfo.toggle()
@@ -3109,7 +3121,7 @@ extension SystemPhotoLibraryViewController {
                     : L10n.t("photoLibrary.failure", "无法载入此照片。")
                 return
             }
-            panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration), isVideo: item.isVideo, summary: self.picksSummary(for: item))
+            panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration, isVideo: item.isVideo), isVideo: item.isVideo, summary: self.picksSummary(for: item))
         }
         detailsRequest.onCancel(cancel, for: request)
     }
@@ -3127,12 +3139,12 @@ extension SystemPhotoLibraryViewController {
         }
     }
 
-    private static func photoInfo(for details: LibraryPhotoDetails, duration: TimeInterval?) -> PhotoInfo {
+    private static func photoInfo(for details: LibraryPhotoDetails, duration: TimeInterval?, isVideo: Bool) -> PhotoInfo {
         var info = PhotoInfo()
         info.title = details.title
         info.caption = details.caption
         info.captionIsBoilerplate = details.captionIsBoilerplate
-        info.isFlat = true
+        info.isFlat = isVideo
         info.common = LibraryDetailsText.rows(for: details).map { ExifEntry(label: $0.label, value: $0.value) }
         if let duration, duration > 0 {
             info.common.append(ExifEntry(label: L10n.t("video.duration", "时长"), value: Video.timeText(duration)))
@@ -3142,6 +3154,11 @@ extension SystemPhotoLibraryViewController {
             let value = String(format: "%.4f° %@, %.4f° %@", abs(lat), lat >= 0 ? "N" : "S", abs(lon), lon >= 0 ? "E" : "W")
             info.common.append(ExifEntry(label: L10n.t("exif.location", "拍摄地点"), value: value,
                                          link: ChinaCoordinate.mapsURL(latitude: lat, longitude: lon), coordinate: (lat, lon)))
+        }
+        if !isVideo {
+            info.sections = [InfoSection(title: L10n.t("ui.exifTitle", "照片信息"), rows: info.common)]
+            let extra = [L10n.t("sort.added", "添加时间"), L10n.t("sort.modified", "修改时间"), L10n.t("exif.keywords", "关键词")]
+            info.common.removeAll { extra.contains($0.label) }
         }
         return info
     }

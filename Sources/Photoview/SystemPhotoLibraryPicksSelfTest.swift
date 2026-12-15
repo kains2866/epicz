@@ -636,7 +636,20 @@ enum SystemPhotoLibraryPicksSelfTest {
         let (viewer, source, window) = try makeViewer(library: "shortcut", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = true
-        try KeyWindowShim.withKey(window) { _ = viewer.applyShortcut(.rate3) }
+        for code: UInt16 in [6, 7, 8, 9] {
+            try expect(Shortcuts.isReserved(KeyCombo(keyCode: code, mods: .command, chars: "")), "standard edit shortcut is reserved")
+        }
+        try expect(Shortcuts.isReserved(KeyCombo(keyCode: 6, mods: [.shift, .command], chars: "z")), "redo is reserved")
+        try KeyWindowShim.withKey(window) {
+            viewer.focusCanvas()
+            let original = Shortcuts.combo(for: .rate3)
+            defer { Shortcuts.set(original, for: .rate3) }
+            Shortcuts.set(KeyCombo(keyCode: 38, mods: .command, chars: "j"), for: .rate3)
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "j", charactersIgnoringModifiers: "j",
+                isARepeat: false, keyCode: 38)!
+            try expect(NSApp.mainMenu?.performKeyEquivalent(with: key) == true, "custom rating reaches the active Photos viewer")
+        }
         try drainMainQueue()
         try expect(source.ratingWrites.first?.rating == 3, "a rating shortcut writes the current selection")
         _ = viewer.applyShortcut(.mark)

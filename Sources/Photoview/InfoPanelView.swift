@@ -405,11 +405,7 @@ final class InfoPanelView: NSVisualEffectView {
         addRating()
         addTags()
         addHistogram()
-        if !librarySummary.isEmpty {
-            let summary = NSTextField(wrappingLabelWithString: librarySummary)
-            summary.font = .systemFont(ofSize: 12)
-            stack.addArrangedSubview(summary)
-        }
+        addLibrarySummary()
         if info.common.isEmpty && !hasCaption {
             let none = NSTextField(labelWithString: L10n.t("ui.noExif", "此文件没有 EXIF 信息"))
             none.font = .systemFont(ofSize: 12)
@@ -422,7 +418,16 @@ final class InfoPanelView: NSVisualEffectView {
         }
     }
 
+    private func addLibrarySummary() {
+        if !librarySummary.isEmpty {
+            let summary = NSTextField(wrappingLabelWithString: librarySummary)
+            summary.font = .systemFont(ofSize: 12)
+            stack.addArrangedSubview(summary)
+        }
+    }
+
     private func buildAll() {
+        addLibrarySummary()
         measureLabelColumn()
         addFormatMismatchCard()
         let hasCaptionText = info.title != nil || info.caption != nil

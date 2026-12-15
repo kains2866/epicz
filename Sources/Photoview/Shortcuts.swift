@@ -100,6 +100,15 @@ enum ShortcutAction: String, CaseIterable {
         }
     }
 
+    // These bindings have no configurable NSMenuItem key equivalent.
+    var routesToViewer: Bool {
+        switch self {
+        case .mark, .markedOnly, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .peek, .fullscreen, .comparePane:
+            return true
+        default: return stars != nil || tagColor != nil
+        }
+    }
+
     /// Pro 功能；开源版里没有，不在快捷键设置里列出
     /// 快捷键页里 Pro 功能名后面的标
     static var proSuffix: String { " (Pro)" }
@@ -390,7 +399,7 @@ enum Shortcuts {
 
     static func combo(for action: ShortcutAction) -> KeyCombo? {
         if let customized = overrides[action.rawValue] {
-            return customized.keyCode == clearedCode ? nil : customized
+            return customized.keyCode == clearedCode || isReserved(customized) ? nil : customized
         }
         let defaultCombo = action.defaultCombo
         let defersToCustomBinding: Bool
@@ -451,9 +460,10 @@ enum Shortcuts {
         if c.keyCode == 53 { return true }   // Esc
         let m = c.modifiers
         if m == .command {
-            // ⌘A ⌘Q ⌘W ⌘O ⌘N ⌘H ⌘M ⌘, ⌘/ ⌘= ⌘- ⌘0 ⌘1
-            return [0, 12, 13, 31, 45, 4, 46, 43, 44, 24, 27, 29, 18].contains(c.keyCode)
+            // ⌘Z ⌘X ⌘C ⌘V ⌘A ⌘Q ⌘W ⌘O ⌘N ⌘H ⌘M ⌘, ⌘/ ⌘= ⌘- ⌘0 ⌘1
+            return [6, 7, 8, 9, 0, 12, 13, 31, 45, 4, 46, 43, 44, 24, 27, 29, 18].contains(c.keyCode)
         }
+        if m == [.command, .shift] && c.keyCode == 6 { return true } // Redo
         if m == [.command, .option] && c.keyCode == 4 { return true }   // ⌥⌘H
         if m == [.command, .control] && c.keyCode == 3 { return true }  // ⌃⌘F 全屏菜单
         return false
