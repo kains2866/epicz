@@ -147,9 +147,13 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             ShortcutAction.cleanup.title,
             [
                 [
-                    t("cleanup.duplicate", "完全重复"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
+                    t("cleanup.duplicate", "完全重复"), cleanupText("visual"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
                     t("cleanup.blurry", "模糊 / 虚焦"),
-                ].joined(separator: " · "), "Finder · " + ContextHelp.cleanupKeys,
+                ].joined(separator: " · "), ContextHelp.cleanupKeys,
+                [cleanupText("lock"), cleanupText("both"), cleanupText("ignore"), cleanupText("later"), cleanupText("undo")].joined(separator: " · "),
+                cleanupText("stage") + " → " + cleanupText("pending") + " → " + cleanupText("confirm"),
+                cleanupText("remove") + " / " + cleanupText("delete") + " · " + cleanupText("warning"),
+                t("set.cleanupIndex.retention", "清理索引保留") + " · " + t("set.cleanupIndex.note", ""),
                 "Finder · " + t("menu.tools", "工具") + " → "
                     + [
                         t("menu.trashUnmarked", "没标记的移到废纸篓…"), t("menu.trashUnrated", "没评星的移到废纸篓…"),

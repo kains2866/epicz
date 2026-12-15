@@ -32,13 +32,15 @@ Press `⇧F` to preview a LUT across photos. Browsing and saving a filter preset
 
 If a LUT is missing, relink a `.cube` file with identical contents. For older edits, other apps’ adjustments or an unmatched base, you can start from the saved rendition. Saving may make the earlier settings unavailable. Share and Copy use the saved version. Live Photos have their own editor.
 
-## Review photos in Cleanup (v1.1)
+## Review photos in Cleanup Mode
 
-Press `⇧⌘K` in a Finder folder or the System Photo Library. In Photos, choose **Current scope** or **Entire library**. Use **Verify all resources** to check for exact duplicates. Check the counts for skipped videos and unavailable resources before treating the scan as complete.
+Press `⇧⌘K` in a folder, Photos album or search results. In Photos, you can expand the scope to **Entire library**. Scanning continues automatically every 2,000 photos, including Live Photos. Standalone videos are counted separately. Cleanup uses local resources only. Download missing originals in Photos and rescan. Exact matches require identical resource groups. **Verify all resources** also reads originals without a candidate match.
 
-Open a group and select two photos to compare. **Visual duplicates** may include crops, color adjustments or re-encoded copies. **Photo quality** flags issues such as blur and closed eyes. Keep the selected photo, keep both versions or mark a pair **Not similar**. Use **Later** to revisit a group or **Review history** to undo a decision.
+Double-click a group or press Return to compare. Use Space to inspect, arrow keys to move between groups and Escape to return. **Visual duplicates** includes crops, color adjustments and re-encoded copies. **Photo quality** flags blur and closed eyes. Lock a photo to protect it across scans. **Not similar** dismisses only that pair of versions. Revisit decisions in **Later**, **Kept**, **Ignored** or **Reviewed**. Optional storage in **Settings → General → Cleanup Index** is off by default. Clearing it preserves review decisions.
 
 **Add to pending deletion** only queues photos. Preview the list before confirming. If photos have changed, rescan first. In Finder folders, deleted files go to Trash. In Photos, **Remove from this album only** keeps the photos in your library. **Delete from entire library** also deletes them from synced devices. To recover them, open **Recently Deleted** in Photos.
+
+Press `⌘Z` in the cleanup window to undo a folder Trash operation. In Photos, Command-click multiple stills and use **Copy Selected Images** below **Copy Image** to put the selection on the clipboard in display order.
 
 ## Photo workflows
 

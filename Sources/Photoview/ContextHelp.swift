@@ -129,7 +129,9 @@ enum ContextHelp {
         return stars.map { $0 ?? "–" }.joined(separator: "  ") + "   " + L10n.t("menu.rating", "评分")
     }
     static var presets: String { "⌥⌘1–9  " + L10n.t("guide.presets", "在导出面板按顺序应用预设") }
-    static var cleanupKeys: String { L10n.t("cleanup.hint", "点击 勾选 / 取消 · 空格 放大检查") + "    ↩ / X   ☑ ↔ ☐" }
+    static var cleanupKeys: String {
+        "↩  " + cleanupText("focus") + "    ← →  " + cleanupText("next") + "    ␣  " + cleanupText("preview") + "    Esc  " + cleanupText("back")
+    }
     static var fixed: String {
         [
             L10n.t("sc.fixed", "Esc · ⌘O · ⌘W · ⌘= · ⌘- · ⌘0 · ⌘1"), grids,
@@ -167,7 +169,7 @@ enum ContextHelp {
         case .beforeAfter: return ["Esc   " + L10n.t("ba.exit", "退出对比")]
         case .review(let library):
             let exit = "Esc   " + L10n.t("alert.close", "关闭")
-            return library ? [exit] : [Self.cleanupKeys, "⌘Z   " + L10n.t("menu.undo", "撤销"), exit]
+            return library ? [Self.cleanupKeys, exit] : [Self.cleanupKeys, "⌘Z   " + L10n.t("menu.undo", "撤销"), exit]
         case .crop:
             return [
                 L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°"), "↩   " + L10n.t("rot.bar.done", "完成"),
