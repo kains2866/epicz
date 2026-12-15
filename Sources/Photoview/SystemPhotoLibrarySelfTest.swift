@@ -85,8 +85,7 @@ enum SystemPhotoLibrarySelfTest {
                       commands.contains { $0.action == action && $0.target === photos }
                   } && starMenu.autoenablesItems, "the star exposes selection-bound native rating, favorite and filter commands")
             for key in ["lib.pick.mark", "menu.tags"] {
-                check(commands.contains { $0.identifier?.rawValue == key && $0.action == nil && !$0.isEnabled },
-                      "Photos shows the unsupported \(key) command disabled")
+                check(!commands.contains { $0.identifier?.rawValue == key }, "Photos omits unsupported \(key)")
             }
         } else { check(false, "Photos mounts the shared corner HUD") }
         let positionHUD = photos.positionHUD
@@ -975,8 +974,7 @@ enum SystemPhotoLibrarySelfTest {
             }
             let leaves = items.filter { !$0.isSeparatorItem && $0.submenu == nil }
             let unavailable = leaves.filter { $0.action == nil }
-            check(unavailable.count == 2 && Set(unavailable.compactMap { $0.identifier?.rawValue }) == ["lib.pick.mark", "menu.tags"]
-                  && unavailable.allSatisfy { !$0.isEnabled }, "\(surface) exposes each unsupported culling command disabled")
+            check(unavailable.isEmpty, "\(surface) omits unsupported culling commands")
             let commands = leaves.filter { $0.action != nil }
             let submenus = items.compactMap(\.submenu)
             let origins = commands.compactMap { $0.representedObject as? LibraryContextTarget }
@@ -1386,6 +1384,7 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     }
 
     var permission = LibraryPermission.allowed
+    var hasLimitedAccess = false
     var deletionProvider: LibraryDeletionProviding?
     var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
     var requests: [Request] = []

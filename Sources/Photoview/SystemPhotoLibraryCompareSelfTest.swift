@@ -91,6 +91,10 @@ enum SystemPhotoLibraryCompareSelfTest {
                 guard initial.count == 2 else { return }
                 details.info.first?.finish(LibraryPhotoDetails(filename: "before.jpg", pixelSize: .zero, captureDate: nil, modificationDate: nil))
                 check(grid.panes[0].debugInfo.contains("before.jpg"), "pane footer shows the matching asset filename")
+                viewer.picksStore.setPicked(true, ids: ["2"])
+                viewer.picksStore.setLocalRating(4, ids: ["2"])
+                check(grid.panes[0].debugInfo.contains("[marked] ★★★★") && !grid.panes[1].debugInfo.contains("[marked]"),
+                      "comparison updates the correct pane after a pick and rating change")
                 let oversized = CGContext(data: nil, width: 5120, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
                 initial[0].finish(.image(oversized, final: false))

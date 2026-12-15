@@ -211,14 +211,17 @@ final class LibraryPhotoComparison {
         if synced { shared = grid.resumeSync(from: grid.panes[active]) }
     }
 
-    func updateLabels(in snapshot: LibraryAssets, details: LibraryDetailsProviding) {
+    func updateLabels(in snapshot: LibraryAssets, details: LibraryDetailsProviding, picks: LibraryPicksState) {
         guard let grid else { return }
         for (pane, slot) in zip(grid.panes, renditions) {
             guard let i = snapshot.index(of: slot.item.id) else { continue }
             slot.loadFilename(using: details) { [weak self] in self?.onLabelsChanged?() }
             let status = !synced ? L10n.t("ui.compareUnsynced", "未同步")
                 : pane.isAdjusted ? L10n.t("ui.compareAdjusted", "单独调过") : nil
-            pane.setInfo(position: i + 1, total: snapshot.count, name: slot.filename ?? "", rating: 0, marked: false, status: status)
+            let item = snapshot.item(at: i)
+            let rating = LibraryRatingResolver.effective(local: picks.rating(of: item.id), native: item.nativeRating)
+            pane.setInfo(position: i + 1, total: snapshot.count, name: slot.filename ?? "",
+                         rating: rating ?? 0, marked: picks.isPicked(item.id), status: status)
         }
     }
 

@@ -1672,15 +1672,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if menu === photoMenu {
             let photos = keyPhotosViewer
-            let folderOnly = photos == nil ? nil : LibraryPickMenu.folderOnly
-            if let mark = menu.items.first(where: { $0.identifier?.rawValue == "menu.mark" }),
-               folderOnly != nil || mark.toolTip != nil {
-                let title = photos == nil ? ViewerViewController.markMenuTitle(false)
-                    : L10n.t("lib.pick.mark", "标记 / 取消标记")
-                LibraryPickMenu.describe(mark, title: title, reason: folderOnly)
-            }
-            if let tags = menu.items.first(where: { $0.identifier?.rawValue == "menu.tags" }) {
-                LibraryPickMenu.describe(tags, title: L10n.t("menu.tags", "颜色标签"), reason: folderOnly)
+            let picks = photos?.browsingPicks
+            for item in menu.items {
+                switch item.identifier?.rawValue {
+                case "menu.mark", "menu.tags": item.isHidden = photos != nil
+                case "menu.tagFilter": item.isHidden = picks?.hasColors == false
+                case "menu.markedOnly": item.isHidden = picks?.hasPicks == false
+                default: break
+                }
             }
             if let rating = menu.items.first(where: { $0.identifier == LibraryPickMenu.ratingIdentifier }) {
                 LibraryPickMenu.describe(rating, title: LibraryPickMenu.ratingTitle, reason: photos?.ratingUnavailableReason(for: rating))
@@ -2234,9 +2233,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             filterItem.submenu = filterMenu
             m.addItem(filterItem)
             let tagFilterItem = NSMenuItem(title: L10n.t("menu.tagFilter", "只看颜色标签"), action: nil, keyEquivalent: "")
+            tagFilterItem.identifier = NSUserInterfaceItemIdentifier("menu.tagFilter")
             tagFilterItem.submenu = ViewerViewController.buildTagFilterMenu()
             m.addItem(tagFilterItem)
             item(m, L10n.t("menu.markedOnly", "只看已标记"), #selector(ViewerViewController.toggleMarkedOnly(_:)))
+                .identifier = NSUserInterfaceItemIdentifier("menu.markedOnly")
             item(m, L10n.t("photoSearch.field", "搜索照片"), #selector(ViewerViewController.showPhotoSearch(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("menu.searchContent", "按内容查找…"), #selector(ViewerViewController.searchContent(_:)))

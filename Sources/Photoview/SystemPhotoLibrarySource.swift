@@ -159,6 +159,7 @@ extension LibraryAssets {
 protocol SystemLibraryProviding: AnyObject {
     var canCreateStill: Bool { get }
     var permission: LibraryPermission { get }
+    var hasLimitedAccess: Bool { get }
     /// Namespace for Flipic-local picks, colors and fallback ratings (issue #39).
     var libraryIdentifier: String { get }
     /// True when this runtime exposes the native per-asset rating (macOS 27).
@@ -213,6 +214,7 @@ extension SystemLibraryProviding {
     }
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
+    var hasLimitedAccess: Bool { false }
     var canEditAlbumMembership: Bool { false }
     var deletionProvider: LibraryDeletionProviding? { nil }
     var liveEditingAccess: LiveEditingAccess? { nil }
@@ -614,6 +616,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     deinit { stop() }
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
+    var hasLimitedAccess: Bool { access.status == .limited }
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 

@@ -228,7 +228,7 @@ Esc  先关掉右上角的照片信息
 "msg.openFailed" = "无法用 %1$@ 打开：%2$@";
 "menu.slideInterval" = "幻灯片间隔";
 "slide.seconds" = "%d 秒";
-"msg.slideshowOnN" = "幻灯片放映中 · 每张 %d 秒 · S 或退出全屏停止";
+"msg.slideshowOnN" = "幻灯片放映中 · 每张 %d 秒 · %@ 或退出全屏停止";
 "msg.slideInterval" = "幻灯片间隔：每张 %d 秒";
 
 /* 翻页渐变 */
@@ -1620,6 +1620,9 @@ Esc  先关掉右上角的照片信息
 "library.openHint" = "选择图片、文件夹或照片图库。";
 "library.denied" = "请在「系统设置」中允许 epicz 访问照片，以浏览系统照片图库。";
 "library.restricted" = "这台 Mac 对系统照片图库的访问设有限制。";
+"library.limited" = "只能查看获准访问的照片";
+"library.noMatches" = "没有符合筛选条件的照片";
+"library.clearFilters" = "清除筛选条件";
 "library.settings" = "打开系统设置";
 "library.packageSelection" = "只打开此 Mac 当前指定的系统照片图库，其他图库暂不支持。";
 "library.packageHint" = "使用「文件→打开系统照片图库」浏览此 Mac 的系统图库。";

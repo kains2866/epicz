@@ -216,7 +216,7 @@ Return  重新命名目前圖片
 "msg.openFailed" = "無法用 %1$@ 打開：%2$@";
 "menu.slideInterval" = "幻燈片間隔";
 "slide.seconds" = "%d 秒";
-"msg.slideshowOnN" = "幻燈片播放中 · 每張 %d 秒 · S 或退出全螢幕停止";
+"msg.slideshowOnN" = "幻燈片播放中 · 每張 %d 秒 · %@ 或退出全螢幕停止";
 "msg.slideInterval" = "幻燈片間隔：每張 %d 秒";
 
 /* 翻页渐变 */
@@ -1608,6 +1608,9 @@ Return  重新命名目前圖片
 "library.openHint" = "選擇圖片、檔案夾或照片圖庫。";
 "library.denied" = "請在「系統設定」中允許 epicz 取用照片，以瀏覽系統照片圖庫。";
 "library.restricted" = "這部 Mac 限制了系統照片圖庫的取用權限。";
+"library.limited" = "只能查看獲准取用的照片";
+"library.noMatches" = "沒有符合篩選條件的照片";
+"library.clearFilters" = "清除篩選條件";
 "library.settings" = "打開系統設定";
 "library.packageSelection" = "只能打開這部 Mac 目前指定的系統照片圖庫，暫不支援其他圖庫。";
 "library.packageHint" = "選擇「檔案→打開系統照片圖庫」來瀏覽這部 Mac 的系統照片圖庫。";

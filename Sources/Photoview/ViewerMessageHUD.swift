@@ -231,7 +231,9 @@ enum SlideshowHint {
 
     var text: String {
         switch self {
-        case .started(let interval): return L10n.f("msg.slideshowOnN", "幻灯片放映中 · 每张 %d 秒 · S 或退出全屏停止", interval)
+        case .started(let interval):
+            let stop = Shortcuts.combo(for: .slideshow)?.display ?? "Esc"
+            return L10n.f("msg.slideshowOnN", "幻灯片放映中 · 每张 %d 秒 · %@ 或退出全屏停止", interval, stop)
         case .paused: return L10n.t("msg.slidePaused", "已暂停 · 点一下继续")
         case .resumed: return L10n.t("msg.slideResumed", "继续播放")
         case .stopped: return L10n.t("msg.slideshowOff", "已停止幻灯片放映")

@@ -387,7 +387,6 @@ enum SystemPhotoLibraryPicksSelfTest {
         defer { viewer.stop(); window.orderOut(nil) }
         source.supportsNativeRatings = false
         viewer.picksStore.setLocalRating(4, ids: ["a"])
-        let folderOnly = L10n.t("lib.culling.folderOnly", "仅适用于文件夹中的照片")
         let requiresSupport = L10n.t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持")
         let readOnly = L10n.t("lib.rating.readOnlySelection", "所选照片在系统图库中为只读")
         try KeyWindowShim.withKey(window) {
@@ -398,9 +397,12 @@ enum SystemPhotoLibraryPicksSelfTest {
                 prepareMenu(menu)
                 for key in ["lib.pick.mark", "menu.tags"] {
                     let item = menu.items.first { $0.identifier?.rawValue == key }
-                    try expectMenuReason(item, folderOnly, "\(surface) \(key)")
-                    try expect(item?.isEnabled == false && item?.action == nil, "\(surface) \(key) has no write action")
+                    try expect(item == nil, "\(surface) omits unavailable \(key)")
                 }
+                let filter = #selector(viewer.setPickFilter(_:))
+                try expect(findItem(menu, action: filter, tag: LibraryPickFilterTag.picked) == nil &&
+                           findItem(menu, action: filter, tag: LibraryPickFilterTag.color(TagColor.orange.index)) == nil,
+                           "no legacy filters without legacy data")
                 guard let rating = findItem(menu, action: #selector(viewer.setLibraryRatingMenu(_:)), tag: 4) else {
                     throw Failure("missing \(surface) rating command")
                 }
@@ -483,14 +485,13 @@ enum SystemPhotoLibraryPicksSelfTest {
                   let label = findItem(photoMenu, action: #selector(ViewerViewController.setTagColorMenu(_:)), tag: TagColor.orange.index)
             else { throw Failure("missing Photos menu actions") }
             prepareMenu(photoMenu)
-            let folderOnly = L10n.t("lib.culling.folderOnly", "仅适用于文件夹中的照片")
-            try expectMenuReason(mark, folderOnly, "Photo menu Mark")
-            try expectMenuReason(label.parent, folderOnly, "Photo menu Color Tags")
+            try expect(mark.isHidden && label.parent?.isHidden == true, "Photos hides folder-only commands")
             try expectMenuReason(rating.parent, L10n.t("lib.rating.requiresSupport", "需要 macOS 27+ 的 Photos 评分支持"), "Photo menu Rating")
             try expect(!enabled(rating) && enabled(favorite), "older runtimes offer only the native favorite")
             viewer.picksStore.setColor(.orange, ids: ["c"])
+            prepareMenu(photoMenu)
             guard let filter = findItem(main, action: #selector(ViewerViewController.setTagFilter(_:)), tag: TagColor.orange.index),
-                  let filterMenu = filter.menu, enabled(filter) else { throw Failure("the legacy color filter must stay available") }
+                  let filterMenu = filter.menu, filter.parent?.isHidden == false, enabled(filter) else { throw Failure("the legacy color filter must stay available") }
             filterMenu.performActionForItem(at: filterMenu.index(of: filter))
             try expect(viewer.debugVisibleIDs == ["c"], "the app menu filters preserved labels")
             filterMenu.performActionForItem(at: filterMenu.index(of: filter))
@@ -530,7 +531,7 @@ enum SystemPhotoLibraryPicksSelfTest {
                   let rating = findItem(main, action: #selector(ViewerViewController.setRatingMenu(_:)), tag: 4)
             else { throw Failure("missing folder culling menu actions") }
             prepareMenu(photoMenu)
-            try expect(mark.title == L10n.t("menu.mark", "标记这张") && mark.toolTip == nil
+            try expect(!mark.isHidden && label.parent?.isHidden == false && mark.title == L10n.t("menu.mark", "标记这张") && mark.toolTip == nil
                        && label.parent?.title == L10n.t("menu.tags", "颜色标签") && label.parent?.toolTip == nil
                        && rating.parent?.title == L10n.t("menu.rating", "评分") && rating.parent?.toolTip == nil,
                        "switching to a folder clears the Photos explanations")
@@ -540,7 +541,7 @@ enum SystemPhotoLibraryPicksSelfTest {
     private static func filtering() throws {
         let (defaults, suite) = try isolatedDefaults()
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let (viewer, _, window) = try makeViewer(library: "filter", defaults: defaults)
+        let (viewer, source, window) = try makeViewer(library: "filter", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         viewer.picksStore.setPicked(true, ids: ["b"])
         viewer.picksStore.setLocalRating(3, ids: ["c"])
@@ -555,6 +556,22 @@ enum SystemPhotoLibraryPicksSelfTest {
         try drainMainQueue()
         try expect(viewer.debugVisibleIDs == ["a", "b", "c"], "clearing the filter restores every asset")
         try expect(viewer.displayedAsset != nil, "a displayed asset survives the round trip")
+        viewer.setPickFilter(filterItem(tag: LibraryPickFilterTag.rating(5)))
+        try drainMainQueue()
+        let clear = viewer.canvas.superview?.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+            .compactMap { $0 as? NSButton }.first { $0.title == L10n.t("library.clearFilters", "清除筛选条件") }
+        try expect(viewer.debugVisibleIDs.isEmpty && clear?.isHidden == false, "empty filter offers recovery")
+        clear?.performClick(nil)
+        try drainMainQueue()
+        try expect(viewer.debugVisibleIDs == ["a", "b", "c"], "clear button restores the album")
+        source.hasLimitedAccess = true
+        source.changed?()
+        try drainMainQueue()
+        source.loads.last?.finish([], Assets([]))
+        try drainMainQueue()
+        try expect(viewer.albums.menu?.items.last?.identifier?.rawValue == "library.settings" &&
+                   clear?.title == L10n.t("library.settings", "系统设置…") && clear?.isHidden == false,
+                   "limited access offers Settings in the album menu and empty view")
     }
 
     private static func pickNotification() throws {

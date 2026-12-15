@@ -23,6 +23,8 @@ package struct LibraryPicksState {
 
     package init() {}
 
+    package var hasPicks: Bool { !picks.isEmpty }
+    package var hasColors: Bool { !colors.isEmpty }
     package func isPicked(_ id: String) -> Bool { picks.contains(id) }
     package func color(of id: String) -> TagColor? { colors[id] }
     package func rating(of id: String) -> Int? { ratings[id] }

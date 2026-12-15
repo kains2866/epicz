@@ -228,7 +228,7 @@ Drop a folder or image to open";
 "msg.openFailed" = "Couldn't open in %1$@: %2$@";
 "menu.slideInterval" = "Slideshow Interval";
 "slide.seconds" = "%d s";
-"msg.slideshowOnN" = "Slideshow · %d s per photo · S or exit full screen to stop";
+"msg.slideshowOnN" = "Slideshow · %d s per photo · %@ or exit full screen to stop";
 "msg.slideInterval" = "Slideshow interval: %d s per photo";
 
 /* 翻页渐变 */
@@ -1615,6 +1615,9 @@ Drop a folder or image to open";
 "library.openHint" = "Choose an image, a folder, or a photo library.";
 "library.denied" = "Allow epicz to access Photos in System Settings to browse your System Photo Library.";
 "library.restricted" = "Access to your System Photo Library is restricted on this Mac.";
+"library.limited" = "Only photos you’ve allowed are visible";
+"library.noMatches" = "No photos match the filters";
+"library.clearFilters" = "Clear Filters";
 "library.settings" = "Open System Settings";
 "library.packageSelection" = "Only this Mac’s current System Photo Library can be opened. Other photo libraries are not yet supported.";
 "library.packageHint" = "Choose File → Open System Photo Library to browse this Mac’s System Photo Library.";

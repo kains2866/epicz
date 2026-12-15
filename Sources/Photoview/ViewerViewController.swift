@@ -368,6 +368,11 @@ final class ViewerViewController: NSViewController {
             #if !FLIPIC_PRO
             if event.isARepeat, Shortcuts.action(for: event) == .beforeAfter { return true }
             #endif
+            if self.slideshowActive, [36, 76].contains(event.keyCode),
+               event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty {
+                if !event.isARepeat { self.toggleSlideshowPause() }
+                return true
+            }
             return self.handleStraightenKey(event) || self.handleBorderKey(event) || self.handleVideoKey(event)
         }
         imageView.onCommand = { [weak self] action in self?.perform(action) }

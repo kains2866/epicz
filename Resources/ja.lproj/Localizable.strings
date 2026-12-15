@@ -216,7 +216,7 @@ Return  表示中の画像を名称変更
 "msg.openFailed" = "%1$@ で開けません：%2$@";
 "menu.slideInterval" = "スライドショーの間隔";
 "slide.seconds" = "%d 秒";
-"msg.slideshowOnN" = "スライドショー · 1 枚 %d 秒 · S またはフルスクリーン解除で停止";
+"msg.slideshowOnN" = "スライドショー · 1 枚 %d 秒 · %@ またはフルスクリーン解除で停止";
 "msg.slideInterval" = "スライドショーの間隔：1 枚 %d 秒";
 
 /* 翻页渐变 */
@@ -1603,6 +1603,9 @@ Return  表示中の画像を名称変更
 "library.openHint" = "画像、フォルダ、または写真ライブラリを選んでください。";
 "library.denied" = "システム写真ライブラリを表示するには、システム設定で epicz に写真へのアクセスを許可してください。";
 "library.restricted" = "この Mac ではシステム写真ライブラリへのアクセスが制限されています。";
+"library.limited" = "アクセスを許可した写真のみ表示されます";
+"library.noMatches" = "フィルタに一致する写真がありません";
+"library.clearFilters" = "フィルタを解除";
 "library.settings" = "システム設定を開く";
 "library.packageSelection" = "開けるのは、このMacで現在システム写真ライブラリに指定されているライブラリだけです。ほかのライブラリにはまだ対応していません。";
 "library.packageHint" = "このMacのシステム写真ライブラリを表示するには、「ファイル」→「システム写真ライブラリを開く」を選んでください。";

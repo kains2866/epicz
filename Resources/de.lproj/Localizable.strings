@@ -216,7 +216,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "msg.openFailed" = "Öffnen in %1$@ nicht möglich: %2$@";
 "menu.slideInterval" = "Diashow-Intervall";
 "slide.seconds" = "%d s";
-"msg.slideshowOnN" = "Diashow · %d s pro Foto · S oder Vollbild beenden zum Stoppen";
+"msg.slideshowOnN" = "Diashow · %d s pro Foto · %@ oder Vollbild beenden zum Stoppen";
 "msg.slideInterval" = "Diashow-Intervall: %d s pro Foto";
 
 /* 翻页渐变 */
@@ -1603,6 +1603,9 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "library.openHint" = "Wähle ein Bild, einen Ordner oder eine Fotomediathek aus.";
 "library.denied" = "Erlaube epicz in den Systemeinstellungen den Zugriff auf Fotos, um deine Systemfotomediathek zu durchsuchen.";
 "library.restricted" = "Der Zugriff auf die Systemfotomediathek ist auf diesem Mac eingeschränkt.";
+"library.limited" = "Nur freigegebene Fotos sind sichtbar";
+"library.noMatches" = "Keine Fotos entsprechen den Filtern";
+"library.clearFilters" = "Filter zurücksetzen";
 "library.settings" = "Systemeinstellungen öffnen";
 "library.packageSelection" = "Du kannst nur die Mediathek öffnen, die auf diesem Mac derzeit als Systemfotomediathek festgelegt ist. Andere Mediatheken werden noch nicht unterstützt.";
 "library.packageHint" = "Wähle „Ablage“ → „Systemfotomediathek öffnen“, um die Systemfotomediathek dieses Mac zu durchsuchen.";

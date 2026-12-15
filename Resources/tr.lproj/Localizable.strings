@@ -216,7 +216,7 @@ Açmak için klasör veya resim sürükleyin";
 "msg.openFailed" = "%1$@ ile açılamadı: %2$@";
 "menu.slideInterval" = "Slayt gösterisi aralığı";
 "slide.seconds" = "%d sn";
-"msg.slideshowOnN" = "Slayt gösterisi · fotoğraf başına %d sn · durdurmak için S veya tam ekrandan çık";
+"msg.slideshowOnN" = "Slayt gösterisi · fotoğraf başına %d sn · durdurmak için %@ veya tam ekrandan çık";
 "msg.slideInterval" = "Slayt gösterisi aralığı: fotoğraf başına %d sn";
 
 /* 翻页渐变 */
@@ -1603,6 +1603,9 @@ Açmak için klasör veya resim sürükleyin";
 "library.openHint" = "Bir görüntü, klasör veya fotoğraf arşivi seçin.";
 "library.denied" = "Sistem Fotoğraf Arşivinize göz atmak için Sistem Ayarları’nda epicz’in fotoğraflara erişmesine izin verin.";
 "library.restricted" = "Bu Mac’te Sistem Fotoğraf Arşivine erişim kısıtlanmış.";
+"library.limited" = "Yalnızca izin verilen fotoğraflar gösterilir";
+"library.noMatches" = "Filtrelerle eşleşen fotoğraf yok";
+"library.clearFilters" = "Filtreleri temizle";
 "library.settings" = "Sistem Ayarları’nı Aç";
 "library.packageSelection" = "Yalnızca bu Mac’te şu anda Sistem Fotoğraf Arşivi olarak ayarlanan arşivi açabilirsiniz. Diğer arşivler henüz desteklenmiyor.";
 "library.packageHint" = "Bu Mac’in Sistem Fotoğraf Arşivine göz atmak için Dosya → Sistem Fotoğraf Arşivini Aç komutunu seçin.";

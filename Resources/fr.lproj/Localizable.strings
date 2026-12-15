@@ -216,7 +216,7 @@ Déposez un dossier ou une image pour ouvrir";
 "msg.openFailed" = "Impossible d’ouvrir dans %1$@ : %2$@";
 "menu.slideInterval" = "Intervalle du diaporama";
 "slide.seconds" = "%d s";
-"msg.slideshowOnN" = "Diaporama · %d s par photo · S ou quitter le plein écran pour arrêter";
+"msg.slideshowOnN" = "Diaporama · %d s par photo · %@ ou quitter le plein écran pour arrêter";
 "msg.slideInterval" = "Intervalle du diaporama : %d s par photo";
 
 /* 翻页渐变 */
@@ -1603,6 +1603,9 @@ Déposez un dossier ou une image pour ouvrir";
 "library.openHint" = "Choisissez une image, un dossier ou une photothèque.";
 "library.denied" = "Pour parcourir votre photothèque système, autorisez epicz à accéder aux photos dans Réglages Système.";
 "library.restricted" = "L’accès à la photothèque système est restreint sur ce Mac.";
+"library.limited" = "Seules les photos autorisées sont visibles";
+"library.noMatches" = "Aucune photo ne correspond aux filtres";
+"library.clearFilters" = "Effacer les filtres";
 "library.settings" = "Ouvrir Réglages Système";
 "library.packageSelection" = "Seule la photothèque actuellement définie comme photothèque système sur ce Mac peut être ouverte. Les autres photothèques ne sont pas encore prises en charge.";
 "library.packageHint" = "Choisissez Fichier → Ouvrir la photothèque système pour parcourir la photothèque système de ce Mac.";

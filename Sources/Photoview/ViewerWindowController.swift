@@ -177,7 +177,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     private func display(_ controller: NSViewController) {
         viewerVC?.stopFolderSession()
-        window?.appearance = controller is SystemPhotoLibraryViewController ? nil : NSAppearance(named: .darkAqua)
+        window?.appearance = NSAppearance(named: .darkAqua)
         let frame = window?.frame
         contentViewController = controller
         if let frame { window?.setFrame(frame, display: true) }
@@ -342,10 +342,14 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
                     // The previous source may have stopped after access was revoked.
                     self.openSystemLibrary(using: self.makeSystemLibrarySource())
                 }
-                if let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") {
-                    NSWorkspace.shared.open(privacy)
-                }
+                Self.openPhotosSettings()
             }
+        }
+    }
+
+    static func openPhotosSettings() {
+        if let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") {
+            NSWorkspace.shared.open(privacy)
         }
     }
 

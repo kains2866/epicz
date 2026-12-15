@@ -216,7 +216,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "msg.openFailed" = "Không mở được bằng %1$@: %2$@";
 "menu.slideInterval" = "Khoảng thời gian trình chiếu";
 "slide.seconds" = "%d giây";
-"msg.slideshowOnN" = "Đang trình chiếu · %d giây mỗi ảnh · S hoặc thoát toàn màn hình để dừng";
+"msg.slideshowOnN" = "Đang trình chiếu · %d giây mỗi ảnh · %@ hoặc thoát toàn màn hình để dừng";
 "msg.slideInterval" = "Khoảng thời gian trình chiếu: %d giây mỗi ảnh";
 
 /* 翻页渐变 */
@@ -1603,6 +1603,9 @@ Kéo thư mục hoặc ảnh vào để mở";
 "library.openHint" = "Chọn một ảnh, thư mục hoặc thư viện ảnh.";
 "library.denied" = "Để duyệt Thư viện ảnh hệ thống, hãy cho phép epicz truy cập ảnh trong Cài đặt hệ thống.";
 "library.restricted" = "Quyền truy cập Thư viện ảnh hệ thống bị hạn chế trên máy Mac này.";
+"library.limited" = "Chỉ hiển thị ảnh bạn đã cho phép";
+"library.noMatches" = "Không có ảnh nào khớp với bộ lọc";
+"library.clearFilters" = "Xóa bộ lọc";
 "library.settings" = "Mở Cài đặt hệ thống";
 "library.packageSelection" = "Bạn chỉ có thể mở thư viện hiện được đặt làm Thư viện ảnh hệ thống trên máy Mac này. Các thư viện khác chưa được hỗ trợ.";
 "library.packageHint" = "Chọn Tệp → Mở Thư viện ảnh hệ thống để duyệt Thư viện ảnh hệ thống trên máy Mac này.";

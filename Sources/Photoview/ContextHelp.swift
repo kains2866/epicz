@@ -155,9 +155,8 @@ enum ContextHelp {
                 "⌘A   " + L10n.t("menu.selectAll", "全选"),
                 "Esc   " + L10n.t("photoSearch.stop", "停止搜索") + " / " + L10n.t("photoSearch.exit", "退出搜索"),
             ]
-        case .slideshow(let library):
-            let pause = library ? ["↩   ⏯"] : []
-            return pause + ["Esc   " + L10n.t("menu.slideshowStop", "停止幻灯片放映")]
+        case .slideshow:
+            return ["↩   ⏯", "Esc   " + L10n.t("menu.slideshowStop", "停止幻灯片放映")]
         case .desk:
             return [
                 "+   " + L10n.t("wb.addFolder", "添加文件夹…"), "✎   " + L10n.t("wb.status", "状态"),

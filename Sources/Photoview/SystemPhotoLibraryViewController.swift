@@ -47,7 +47,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var detailsAboveVideoBar: NSLayoutConstraint?
     /// Flipic-local picks, color labels and fallback ratings (issue #39); tests inject an isolated store.
     var picksStore: LibraryPicksStore
-    private var browsingPicks = LibraryPicksState()
+    private(set) var browsingPicks = LibraryPicksState()
     private var filterSelection = LibraryPickFilterSelection()
     private var baseAssets: LibraryAssets?
     private var picksObserver: NSObjectProtocol?
@@ -1466,13 +1466,29 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             item.representedObject = album.id
             menu.addItem(item)
         }
+        if source.hasLimitedAccess {
+            menu.addItem(.separator())
+            let settings = menu.addItem(withTitle: limitedAccessMessage + " · " + L10n.t("library.settings", "系统设置…"),
+                                        action: nil, keyEquivalent: "")
+            settings.identifier = NSUserInterfaceItemIdentifier("library.settings")
+        }
         albums.menu = menu
         let selectedIndex = albumID.flatMap { id in available.firstIndex { $0.id == id } }
         albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
-        albums.toolTip = albums.titleOfSelectedItem
+        albums.toolTip = source.hasLimitedAccess ? limitedAccessMessage : albums.titleOfSelectedItem
+    }
+
+    private var notifiedLimitedAccess = false
+    private var limitedAccessMessage: String {
+        L10n.t("library.limited", "只能查看获准访问的照片")
     }
 
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
+        if sender.selectedItem?.identifier?.rawValue == "library.settings" {
+            sender.selectItem(at: membershipAlbums.firstIndex { $0.id == albumID }.map { $0 + 1 } ?? 0)
+            ViewerWindowController.openPhotosSettings()
+            return
+        }
         let next = sender.selectedItem?.representedObject as? String
         guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
         cancelCopyLookup()
@@ -1604,6 +1620,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.restoreSearchScope(beforeIntegration: true)
             }
             self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
+            if self.source.hasLimitedAccess && !self.notifiedLimitedAccess && visible.count > 0 {
+                self.flashBrowseHint(self.limitedAccessMessage, duration: 4)
+            }
+            self.notifiedLimitedAccess = self.source.hasLimitedAccess
             if pendingScopeReload {
                 pendingScopeReload = false
                 self.reload(preservingSearch: preservingSearch)
@@ -1948,15 +1968,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func flashPagingHint(_ hint: ViewerPagingHint) {
         guard canUsePagingControls else { return }
+        flashBrowseHint(hint.text, duration: hint.duration)
+    }
+
+    private func flashBrowseHint(_ text: String, duration: TimeInterval) {
         hidePagingHint?.cancel()
         slideHint.isHidden = true
-        pagingHint.message.stringValue = hint.text
+        pagingHint.message.stringValue = text
         pagingHint.isHidden = false
         NSAccessibility.post(element: view, notification: .announcementRequested,
-                             userInfo: [.announcement: hint.text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         let hide = DispatchWorkItem { [weak self] in self?.clearPagingHint() }
         hidePagingHint = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + hint.duration, execute: hide)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: hide)
     }
 
     private func clearPagingHint() {
@@ -2418,6 +2442,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return
         }
         switch status {
+        case .empty:
+            guard hasAccess(), searchRemembered == nil else { return }
+            if filterSelection.filter.isActive {
+                setPickFilter(filterMenuItem(tag: LibraryPickFilterTag.all))
+            } else if source.hasLimitedAccess {
+                ViewerWindowController.openPhotosSettings()
+                return
+            }
         case .cloud: requestImage(network: true)
         case .failure(let network): requestImage(network: network && !keepsDisplayLocal, localOnly: keepsDisplayLocal)
         case .downloading:
@@ -2446,7 +2478,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             else if delayingPageNotice { text = "" }
             else { text = L10n.t("photoLibrary.loading", "正在载入…") }
             if isLive { action = L10n.t("alert.cancel", "取消") }
-        case .empty: text = L10n.t("photoLibrary.empty", "没有照片")
+        case .empty:
+            let filtered = searchRemembered == nil && filterSelection.filter.isActive
+            text = filtered ? L10n.t("library.noMatches", "没有符合筛选条件的照片") : L10n.t("photoLibrary.empty", "没有照片")
+                + (source.hasLimitedAccess ? "\n" + limitedAccessMessage : "")
+            if filtered { action = L10n.t("library.clearFilters", "清除筛选条件") }
+            else if searchRemembered == nil && source.hasLimitedAccess { action = L10n.t("library.settings", "系统设置…") }
         case .cloud:
             if isLive { text = L10n.t("photoLibrary.liveCloud", "实况照片的动态内容储存在 iCloud 中。") }
             else { text = L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。") }
@@ -3592,14 +3629,6 @@ extension SystemPhotoLibraryViewController {
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
 
-        // Keep the familiar folder commands visible without attaching a write action to them.
-        for (key, fallback) in [("lib.pick.mark", "标记 / 取消标记"), ("menu.tags", "颜色标签")] {
-            let unavailable = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
-            unavailable.identifier = NSUserInterfaceItemIdentifier(key)
-            LibraryPickMenu.describe(unavailable, title: L10n.t(key, fallback), reason: LibraryPickMenu.folderOnly)
-            unavailable.isEnabled = false
-        }
-
         let ratings = NSMenu(title: LibraryPickMenu.ratingTitle)
         for stars in (0...5).reversed() {
             let entry = NSMenuItem(title: stars == 0 ? L10n.t("rating.none", "未评分") : Rating.stars(stars),
@@ -3625,11 +3654,6 @@ extension SystemPhotoLibraryViewController {
         bind(all)
         filters.addItem(all)
         filters.addItem(.separator())
-        let picked = NSMenuItem(title: L10n.t("lib.filter.picked", "只看已标记"),
-                                action: #selector(setPickFilter(_:)), keyEquivalent: "")
-        picked.tag = LibraryPickFilterTag.picked
-        bind(picked)
-        filters.addItem(picked)
         for stars in 1...5 {
             let entry = NSMenuItem(title: L10n.f("lib.filter.rating", "星级 ≥ %d", stars),
                                    action: #selector(setPickFilter(_:)), keyEquivalent: "")
@@ -3637,16 +3661,27 @@ extension SystemPhotoLibraryViewController {
             bind(entry)
             filters.addItem(entry)
         }
-        filters.addItem(.separator())
-        for color in TagColor.allCases {
-            let entry = NSMenuItem(title: color.title, action: #selector(setPickFilter(_:)), keyEquivalent: "")
-            entry.tag = LibraryPickFilterTag.color(color.index)
-            entry.image = color.swatch
-            bind(entry)
-            filters.addItem(entry)
+        if browsingPicks.hasPicks {
+            filters.addItem(.separator())
+            let picked = NSMenuItem(title: L10n.t("lib.filter.picked", "只看已标记"),
+                                    action: #selector(setPickFilter(_:)), keyEquivalent: "")
+            picked.tag = LibraryPickFilterTag.picked
+            bind(picked)
+            filters.addItem(picked)
         }
-        filters.addItem(.separator())
-        filters.addItem(NSMenuItem(title: L10n.t("lib.filter.color", "按颜色标签筛选"), action: nil, keyEquivalent: ""))
+        if browsingPicks.hasColors {
+            filters.addItem(.separator())
+            let colors = NSMenu(title: L10n.t("lib.filter.color", "按颜色标签筛选"))
+            filters.addItem(withTitle: colors.title, action: nil, keyEquivalent: "").submenu = colors
+            for color in TagColor.allCases {
+                let entry = NSMenuItem(title: color.title, action: #selector(setPickFilter(_:)), keyEquivalent: "")
+                entry.tag = LibraryPickFilterTag.color(color.index)
+                entry.image = color.swatch
+                bind(entry)
+                colors.addItem(entry)
+            }
+        }
+        menu.addItem(.separator())
         let filterEntry = menu.addItem(withTitle: L10n.t("menu.pickFilter", "筛选"), action: nil, keyEquivalent: "")
         filterEntry.submenu = filters
     }
@@ -3735,6 +3770,7 @@ extension SystemPhotoLibraryViewController {
     private func refreshBrowsingPicks() {
         browsingPicks = picksStore.state()
         thumbnails.updatePicks(browsingPicks)
+        comparison?.onLabelsChanged?()
         updateRatingBadge()
     }
 
@@ -3777,6 +3813,7 @@ extension SystemPhotoLibraryViewController {
             flashMessage(LibraryPickMenu.folderOnly)
             return true
         case .markedOnly:
+            guard browsingPicks.hasPicks || filterSelection.matches(tag: LibraryPickFilterTag.picked) else { return true }
             setPickFilter(filterMenuItem(tag: LibraryPickFilterTag.picked))
             return true
         default:

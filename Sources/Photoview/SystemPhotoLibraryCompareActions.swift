@@ -72,7 +72,7 @@ extension SystemPhotoLibraryViewController {
     @objc func toggleCompareSync(_ sender: Any?) {
         guard displayedAsset != nil, let assets else { return }
         comparison?.toggleSync()
-        comparison?.updateLabels(in: assets, details: details)
+        comparison?.updateLabels(in: assets, details: details, picks: browsingPicks)
     }
 
     private func makeComparison(beforeAfter: Bool) -> LibraryPhotoComparison {
@@ -86,7 +86,7 @@ extension SystemPhotoLibraryViewController {
         comparison = session
         session.onLabelsChanged = { [weak self] in
             guard let self, let assets = self.assets else { return }
-            self.comparison?.updateLabels(in: assets, details: self.details)
+            self.comparison?.updateLabels(in: assets, details: self.details, picks: self.browsingPicks)
         }
         session.onStale = { [weak self] in self?.revalidateSnapshot() }
         session.onActivate = { [weak self] in self?.displayComparisonItem($0) }
@@ -134,7 +134,7 @@ extension SystemPhotoLibraryViewController {
         let active = min(existing?.active ?? (items.count == 2 ? 1 : 0), items.count - 1)
         let session = existing ?? makeComparison(beforeAfter: false)
         session.setItems(items, active: active)
-        session.updateLabels(in: assets, details: details)
+        session.updateLabels(in: assets, details: details, picks: browsingPicks)
         if desired == 4, selectionCount > 4 {
             session.showMessage(L10n.f("msg.compareFirstFour", "选了 %d 张，只对比前 4 张", selectionCount), empty: false)
         } else if desired == CompareView.counts.upperBound, selectionCount > desired {
@@ -158,7 +158,7 @@ extension SystemPhotoLibraryViewController {
         var items = comparison.renditions.map(\.item)
         items[comparison.active] = item
         comparison.setItems(items, active: comparison.active)
-        comparison.updateLabels(in: assets, details: details)
+        comparison.updateLabels(in: assets, details: details, picks: browsingPicks)
     }
 
     @objc func toggleBeforeAfter(_ sender: Any?) {
@@ -202,6 +202,6 @@ extension SystemPhotoLibraryViewController {
         guard current.count == old.count, !current.contains(where: \.isVideo) else { endComparison(resume: true); return }
         comparison.view.isHidden = false
         if !current.isEmpty { comparison.setItems(current, sameAsset: beforeAfterSubject != nil, active: comparison.active) }
-        comparison.updateLabels(in: snapshot, details: details)
+        comparison.updateLabels(in: snapshot, details: details, picks: browsingPicks)
     }
 }

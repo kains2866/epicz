@@ -86,6 +86,24 @@ enum SystemPhotoLibraryPreviewSelfTest {
             if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
             return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
         }
+        do {
+            let folder = ViewerViewController()
+            _ = folder.view
+            folder.diagnostics.scheduleSlideshowTimer()
+            defer { folder.stopSlideshow() }
+            for (code, repeated, paused) in [(36, false, true), (36, true, true), (76, false, false)] {
+                let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                    isARepeat: repeated, keyCode: UInt16(code))!
+                folder.imageView.keyDown(with: key)
+                check(folder.diagnostics.slideshowPaused == paused, "folder slideshow handles Return once per press")
+            }
+            let original = Shortcuts.combo(for: .slideshow)
+            defer { Shortcuts.set(original, for: .slideshow) }
+            let custom = KeyCombo(keyCode: 38, mods: .command, chars: "j")
+            Shortcuts.set(custom, for: .slideshow)
+            check(SlideshowHint.started(3).text.contains(custom.display), "slideshow hint uses the current shortcut")
+        }
         // Hold a key across multiple events without touching files or the real library.
         do {
             let probe = ZoomableImageView()
@@ -463,7 +481,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
         viewer.view.layoutSubtreeIfNeeded()
         check(albums.isHiddenOrHasHiddenAncestor && strip.isHidden && canvas.frame.size == viewer.view.bounds.size,
               "slideshow opens with the entire canvas and browsing controls tucked away")
-        check(visibleHint(L10n.f("msg.slideshowOnN", "幻灯片放映中 · 每张 %d 秒 · S 或退出全屏停止", 1), in: viewer.view),
+        check(visibleHint(SlideshowHint.started(1).text, in: viewer.view),
               "slideshow displays the interval and exit instructions")
         func movePointer(y: CGFloat) {
             let point = viewer.view.convert(NSPoint(x: viewer.view.bounds.midX, y: y), to: nil)

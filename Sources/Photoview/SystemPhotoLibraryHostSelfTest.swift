@@ -970,7 +970,7 @@ enum SystemPhotoLibraryHostSelfTest {
         guard let photos = library as? SystemPhotoLibraryViewController, let window = host.window,
               let frameView = window.contentView?.superview else { throw Failure("missing library window chrome") }
         source.loadCompletion?([], FakeAssets(count: 2))
-        try expect(window.appearance == nil, "the library title bar should inherit the application appearance")
+        try expect(window.appearance?.name == .darkAqua, "Photos uses the dark viewer appearance")
         window.setContentSize(NSSize(width: 640, height: 420))
         SystemPhotoLibrarySelfTest.hoverBar(.top, in: photos)
         let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap(window.standardWindowButton)
