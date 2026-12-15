@@ -5,6 +5,7 @@ final class LiveEditSheet: NSObject {
     nonisolated static var title: String { L10n.t("live.edit", "Edit Live Photo…") }
     let draft: LiveDraft
     private var downloadApproved = false
+    private var quitAfterSave: (() -> Void)?
     private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 460),
                                 styleMask: [.titled], backing: .buffered, defer: true)
     private let player = PHLivePhotoView()
@@ -62,8 +63,11 @@ final class LiveEditSheet: NSObject {
 
     func present(in window: NSWindow, completion: @escaping (Bool) -> Void) {
         draft.finish = { [weak self] saved in
+            let resume = self?.quitAfterSave
+            self?.quitAfterSave = nil
             self?.dismiss()
             completion(saved)
+            if saved { resume?() }
         }
         window.beginSheet(panel) { [weak self] _ in self?.draft.cancel() }
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -79,7 +83,36 @@ final class LiveEditSheet: NSObject {
         panel.sheetParent?.endSheet(panel)
     }
 
+    func requestQuit(_ proceed: @escaping () -> Void) {
+        guard panel.attachedSheet == nil else { return }
+        if draft.phase == .rendering || draft.phase == .committing {
+            quitAfterSave = proceed
+            return
+        }
+        guard draft.exposure.ev != 0 else {
+            draft.cancel()
+            proceed()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("photoLibrary.edit.leave", "要保存对这张照片的修改吗？")
+        alert.addButton(withTitle: save.title).isEnabled = draft.canSave
+        alert.addButton(withTitle: L10n.t("photoLibrary.edit.discard", "放弃修改")).hasDestructiveAction = true
+        alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            if response == .alertFirstButtonReturn, self.draft.canSave {
+                self.quitAfterSave = proceed
+                self.draft.save()
+            } else if response == .alertSecondButtonReturn {
+                self.draft.cancel()
+                proceed()
+            }
+        }
+    }
+
     private func update(_ phase: LiveDraft.Phase, error: Error?) {
+        if phase == .failed { quitAfterSave = nil }
         if phase != .ready {
             player.stopPlayback(animated: false)
             player.livePhoto = nil
@@ -119,7 +152,7 @@ final class LiveEditSheet: NSObject {
         guard draft.revalidate() else { return }
         let alert = NSAlert()
         alert.messageText = L10n.t("live.revert", "Remove all edits and restore the original Live Photo?")
-        alert.addButton(withTitle: cancel.title)
+        alert.addButton(withTitle: cancel.title).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: revert.title).hasDestructiveAction = true
         alert.beginSheetModal(for: panel) { [weak self] response in
             if response == .alertSecondButtonReturn { self?.draft.revert() }

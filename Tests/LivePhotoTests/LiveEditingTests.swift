@@ -86,6 +86,33 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertEqual(saved, false)
     }
 
+    @MainActor func testQuitDuringRenderResumesOnlyAfterSuccessfulPublication() async {
+        _ = NSApplication.shared
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        host.alphaValue = 0
+        host.orderFront(nil)
+        defer { host.close() }
+        let sheet = LiveEditSheet(target: Access().target, current: { true }), renderer = Renderer()
+        let finished = expectation(description: "quit after publication")
+        var saved = false
+        sheet.present(in: host) { saved = $0 }
+        sheet.draft.attach(renderer)
+        sheet.draft.preview(0.5)
+        renderer.previews.last?(.success { _ in })
+        sheet.draft.save()
+        sheet.requestQuit { XCTFail("Failed render must cancel quit") }
+        renderer.saves.last?(.failure(LibraryEditingError.encoding))
+        XCTAssertEqual(sheet.draft.phase, .failed)
+        sheet.draft.preview(0.2)
+        renderer.previews.last?(.success { _ in })
+        sheet.draft.save()
+        sheet.requestQuit { XCTAssertTrue(saved); finished.fulfill() }
+        renderer.saves.last?(.success {})
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertEqual(sheet.draft.phase, .closed)
+    }
+
     func testScopeAndOriginalPairCheckedInsideRevert() throws {
         let access = Access(), target = access.target
         XCTAssertNoThrow(try target.validate())

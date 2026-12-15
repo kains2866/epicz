@@ -1149,7 +1149,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func openFolderPanel(_ sender: Any?) { if editor == nil { onOpen?() } }
 
     func requestQuit(_ proceed: @escaping () -> Void) {
-        if let editor { editor.requestLeave(then: proceed) }
+        if let liveEditor { liveEditor.requestQuit(proceed) }
+        else if let editor { editor.requestLeave(then: proceed) }
         else if !protectsEditDraft { proceed() }
     }
 
