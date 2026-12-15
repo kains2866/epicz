@@ -285,7 +285,8 @@ final class ZoomableImageView: NSView {
         let fade: TimeInterval? = isNew ? (pendingFadeDuration ?? (Self.fadeTransition ? 0.25 : nil)) : nil
         if isNew { pendingFadeDuration = nil }
         // 草图换清晰图是同一张照片原位替换：翻页渐变还没走完就让它接着走
-        if isNew || newSrc == nil { endFade() }
+        let heldPage = previousFrame != nil && fade != nil ? fadeGhost : nil
+        if heldPage == nil && (isNew || newSrc == nil) { endFade() }
         let outgoing = fade == nil ? nil : previousFrame ?? fadeFrame()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -293,7 +294,10 @@ final class ZoomableImageView: NSView {
         setEDR(imageLayer, ImageLoader.isHDR(displayed))
         imageLayer.isHidden = (displayed == nil)
         CATransaction.commit()
-        if let fade, let outgoing {
+        if let fade, let heldPage {
+            // The incoming pixels stay opaque. Fading both layers reveals the background midway.
+            fadeOut(heldPage, duration: fade)
+        } else if let fade, let outgoing {
             crossfade(from: outgoing, duration: fade)
         }
         if isNew || displayed == nil { refreshBackdrop(fade: fade) }
@@ -454,6 +458,8 @@ final class ZoomableImageView: NSView {
         fileprivate let contents: Any
         fileprivate let frame: CGRect
         fileprivate let usesEDR: Bool
+        fileprivate let backdrop: Any?
+        fileprivate let background: CGColor?
     }
 
     /// Retains the rendered contents without keeping the photo on the canvas.
@@ -461,38 +467,67 @@ final class ZoomableImageView: NSView {
         guard !imageLayer.isHidden, let contents = imageLayer.contents else { return nil }
         var usesEDR = false
         if #available(macOS 14, *) { usesEDR = imageLayer.wantsExtendedDynamicRangeContent }
-        return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR)
+        return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR,
+                         backdrop: backdropLayer.isHidden ? nil : backdropLayer.contents, background: imageLayer.backgroundColor)
     }
 
-    private func crossfade(from previous: FadeFrame, duration: TimeInterval) {
-        guard let host = imageLayer.superlayer else { return }
+    private func outgoingPhoto(_ previous: FadeFrame) -> CALayer {
         let ghost = CALayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         ghost.frame = previous.frame
         ghost.contents = previous.contents
+        ghost.backgroundColor = previous.background
         ghost.contentsScale = imageLayer.contentsScale
         ghost.magnificationFilter = imageLayer.magnificationFilter
         ghost.minificationFilter = imageLayer.minificationFilter
         setEDR(ghost, previous.usesEDR)
-        ghost.opacity = 0
+        return ghost
+    }
+
+    /// A display-only layer. Zoom, sharing and analysis must never read the last photo as the new one.
+    func holdPage(_ previous: FadeFrame) {
+        guard let host = imageLayer.superlayer else { return }
+        let page = CALayer()
+        page.frame = bounds
+        page.contents = previous.backdrop
+        page.contentsGravity = .resizeAspectFill
+        page.masksToBounds = true
+        if previous.backdrop == nil && Self.backdropStyle != .glass { page.backgroundColor = NSColor.black.cgColor }
+        page.addSublayer(outgoingPhoto(previous))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.insertSublayer(page, above: imageLayer)
+        CATransaction.commit()
+        fadeGhost = page
+    }
+
+    private func crossfade(from previous: FadeFrame, duration: TimeInterval) {
+        guard let host = imageLayer.superlayer else { return }
+        let ghost = outgoingPhoto(previous)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         host.insertSublayer(ghost, above: imageLayer)
         CATransaction.commit()
         fadeGhost = ghost
-
-        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
-        let out = CABasicAnimation(keyPath: "opacity")
-        out.fromValue = 1
-        out.toValue = 0
-        out.duration = duration
-        out.timingFunction = timing
-        ghost.add(out, forKey: "fade")
+        fadeOut(ghost, duration: duration)
         let inn = CABasicAnimation(keyPath: "opacity")
         inn.fromValue = 0
         inn.toValue = 1
         inn.duration = duration
-        inn.timingFunction = timing
+        inn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         imageLayer.add(inn, forKey: "fade")
+    }
+
+    private func fadeOut(_ ghost: CALayer, duration: TimeInterval) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.opacity = 0
+        let out = CABasicAnimation(keyPath: "opacity")
+        out.fromValue = 1
+        out.toValue = 0
+        out.duration = duration
+        out.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        ghost.add(out, forKey: "fade")
+        CATransaction.commit()
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self, weak ghost] in
             guard let ghost, self?.fadeGhost === ghost else { return }
             self?.endFade()
@@ -1024,9 +1059,9 @@ final class ZoomableImageView: NSView {
 
     /// 下一次换图用的渐变时长（幻灯片自己设，和手动翻页的渐变开关分开）；用一次就清掉
     var pendingFadeDuration: TimeInterval?
-    var debugFadeDuration: CFTimeInterval { imageLayer.animation(forKey: "fade")?.duration ?? 0 }
+    var debugFadeDuration: CFTimeInterval { fadeGhost?.animation(forKey: "fade")?.duration ?? 0 }
     /// 渐变时旧图那一层的尺寸（测试用：应保持旧图自己的比例）
-    var debugGhostFrame: CGRect? { fadeGhost?.frame }
+    var debugGhostFrame: CGRect? { fadeGhost?.sublayers?.first?.frame ?? fadeGhost?.frame }
     var debugImageFrame: CGRect { imageLayer.frame }
     /// 照片在视图里的位置（翻转坐标，左上原点）
     var imageFrame: CGRect { imageLayer.frame }

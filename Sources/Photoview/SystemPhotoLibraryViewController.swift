@@ -319,6 +319,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
+    private var delayingPageNotice = false
     var request: Int32? { canvasRequest.token }
     private(set) var stopped = false
     /// The displayed frame stays local while search or review owns the canvas.
@@ -1789,10 +1790,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
         var fadeFrom: PageFadeSource?
-        if paging, ZoomableImageView.fadeTransition, mediaScopeReady, let selected, selected.id != item.id,
+        if paging, mediaScopeReady, let selected, selected.id != item.id,
            selected.media == .photo, item.media == .photo, preview.member == nil, editor == nil, comparison == nil,
-           !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil, let frame = canvas.fadeFrame() {
-            fadeFrom = (selected, frame)
+           !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil {
+            fadeFrom = canvas.fadeFrame().map { (selected, $0) } ?? pageFadeSource
         }
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
@@ -2291,6 +2292,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func endPageFade() {
         pageFadeSource = nil
+        delayingPageNotice = false
         canvas.endFade()
     }
 
@@ -2306,10 +2308,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                       fadeFrom: PageFadeSource? = nil) {
         guard let item = selected, !item.isVideo, comparison == nil, hasAccess() else { return }
         cancelImage()
-        pageFadeSource = fadeFrom
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         // cancelImage() already started this generation.
         let generation = canvasRequest.generation
+        if let fadeFrom, paused == nil, source.isCurrent(fadeFrom.item) {
+            pageFadeSource = fadeFrom
+            canvas.holdPage(fadeFrom.frame)
+            delayingPageNotice = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.canvasRequest.isCurrent(generation), self.pageFadeSource != nil else { return }
+                self.delayingPageNotice = false
+                if self.status == .loading && self.canvas.pixelSize == .zero { self.renderNotice() }
+            }
+        }
         show(paused ?? (network ? .downloading(0) : .loading))
         let member = preview.member
         let progress: (Double) -> Void = { [weak self] value in
@@ -2332,6 +2343,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 var fadeFrom: ZoomableImageView.FadeFrame?
                 if first, ZoomableImageView.fadeTransition, let outgoing, self.source.isCurrent(outgoing.item) {
                     fadeFrom = outgoing.frame
+                }
+                if outgoing != nil && !final {
+                    self.delayingPageNotice = true
+                    self.renderNotice()
                 }
                 self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
                                 isNew: first, draft: !final, fadeFrom: fadeFrom)
@@ -2418,6 +2433,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case .ready: text = ""
         case .loading:
             if isLive { text = L10n.t("photoLibrary.liveLoading", "正在准备实况照片…") }
+            else if delayingPageNotice { text = "" }
             else { text = L10n.t("photoLibrary.loading", "正在载入…") }
             if isLive { action = L10n.t("alert.cancel", "取消") }
         case .empty: text = L10n.t("photoLibrary.empty", "没有照片")

@@ -95,6 +95,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
                                         space: CGColorSpaceCreateDeviceRGB(),
                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
             ZoomableImageView.fadeTransition = true
+            window.orderFront(nil)
             finish()
             canvas.zoom(toFitMultiple: 2)
             let outgoingFrame = canvas.imageFrame
@@ -103,13 +104,16 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 if image != nil { firstFrames.append(isNew) }
             }
             press(.next)
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.045))
             check(source.mainRequest?.asset == "1" && viewer.status == .loading && canvas.currentImage == nil
-                && canvas.pixelSize == .zero && canvas.debugGhostFrame == nil,
-                "paging clears the old photo while the new local request is pending")
+                && canvas.pixelSize == .zero && canvas.debugGhostFrame == outgoingFrame && canvas.debugFadeDuration == 0,
+                "pending local paging retains the visible frame without exposing old pixels as the target")
             source.mainRequest?.finish(.image(draft, final: false))
             let firstDuration = canvas.debugFadeDuration
             check(canvas.unrotatedImage === draft && canvas.isShowingDraft && firstDuration == 0.25
-                && canvas.debugGhostFrame == outgoingFrame && canvas.imageFrame != outgoingFrame,
+                && canvas.debugGhostFrame == outgoingFrame && canvas.imageFrame != outgoingFrame
+                && canvas.debugImagePresentationOpacity == 1,
                 "the first target draft crossfades using the outgoing photo's original frame")
             finish()
             canvas.debugOnSet = nil
@@ -117,15 +121,26 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 && firstFrames == [true, false] && canvas.debugFadeDuration == firstDuration
                 && canvas.debugGhostFrame == outgoingFrame,
                 "the final target rendition replaces the draft without restarting the fade")
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.11))
+            let oldAlpha = canvas.debugGhostPresentation
+            let newAlpha = canvas.debugImagePresentationOpacity
+            NSLog("LIBRARYPREVIEWTEST transition old=%.3f new=%.3f", oldAlpha, newAlpha)
+            check(oldAlpha > 0 && oldAlpha < 1 && newAlpha == 1,
+                  "the old page fades over a fully opaque target without a dark midpoint")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            check(canvas.debugGhostFrame == nil && canvas.unrotatedImage === pixel, "the outgoing layer is released after the fade")
 
             press(.next)
             let superseded = source.mainRequest
+            let lastDisplayed = canvas.debugGhostFrame
             viewer.goFirst(nil)
             superseded?.finish(.image(draft, final: true))
             check(superseded.map { source.cancelled.contains($0.token) } == true && canvas.currentImage == nil
-                && canvas.debugGhostFrame == nil, "rapid paging cancels the old request and ignores late pixels")
+                && lastDisplayed != nil && canvas.debugGhostFrame == lastDisplayed, "rapid paging holds the last displayed photo and ignores late pixels")
             finish()
-            check(canvas.debugGhostFrame == nil, "a skipped page cannot supply the next fade")
+            check(canvas.debugGhostFrame == lastDisplayed && canvas.debugFadeDuration == 0.25,
+                  "rapid paging fades from the last displayed photo, never the skipped one")
 
             press(.next)
             source.mainRequest?.finish(.failure)
@@ -174,6 +189,7 @@ enum SystemPhotoLibraryPreviewSelfTest {
 
             ZoomableImageView.fadeTransition = false
             press(.next)
+            check(canvas.debugGhostFrame != nil && canvas.currentImage == nil, "direct switching also avoids an empty frame")
             finish()
             check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
                   "disabling the shared setting skips the transition")
