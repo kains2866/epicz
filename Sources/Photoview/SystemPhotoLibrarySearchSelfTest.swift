@@ -646,11 +646,11 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(viewer.reviewView?.debugProgressText.contains("2") == true, "the review reports its indexed count")
         if let review = viewer.reviewView {
             let members = review.debugResults
-            check(members.numberOfItems == 2, "both members of an exact group with the same filename are listed")
-            members.selectItem(at: 0)
+            check(members.numberOfItems == 3, "both members of an exact group with the same filename are listed")
+            members.selectItem(at: 1)
             _ = members.sendAction(members.action, to: members.target)
             check(viewer.displayedAsset?.id == "3", "the first exact group member selects its own asset")
-            members.selectItem(at: 1)
+            members.selectItem(at: 2)
             _ = members.sendAction(members.action, to: members.target)
             check(viewer.displayedAsset?.id == "5", "the second exact group member selects its own asset")
         }
@@ -1050,9 +1050,9 @@ enum SystemPhotoLibrarySearchSelfTest {
               "the review opens on the first category that has candidates")
         categories.selectItem(withTag: CleanupCategory.blurry.rawValue)
         _ = categories.sendAction(categories.action, to: categories.target)
-        check(results.itemTitles == ["IMG_0013.JPG", "IMG_0014.JPG", "IMG_0015.JPG"],
+        check(results.itemTitles.dropFirst() == ["IMG_0013.JPG", "IMG_0014.JPG", "IMG_0015.JPG"],
               "the blur category lists candidates by filename in scope order (titles=\(results.itemTitles))")
-        results.selectItem(at: 1)
+        results.selectItem(at: 2)
         _ = results.sendAction(results.action, to: results.target)
         check(viewer.displayedAsset?.id == "14" && viewer.orderedSelectionIDs == ["14"],
               "selecting the second blur candidate displays that asset in the gallery")
@@ -1347,14 +1347,29 @@ enum SystemPhotoLibrarySearchSelfTest {
         view.debugCategory.selectItem(withTag: CleanupCategory.similar.rawValue)
         _ = view.debugCategory.sendAction(view.debugCategory.action, to: view.debugCategory.target)
         let menu = view.debugResults
-        let titles = menu.itemArray.map(\.title)
+        let titles = menu.itemArray.dropFirst().map(\.title)
         check(titles.count == 6 && titles[0].contains(CleanupCategory.closedEyes.title)
               && titles[1].contains(CleanupCategory.blurry.title) && titles[2].contains(L10n.t("cleanup.keep", "推荐保留"))
-              && menu.itemArray[3].isSeparatorItem && selected == nil,
+              && menu.itemArray[4].isSeparatorItem && selected == nil,
               "review labels quality and keeper choices and separates bursts without selecting an asset")
-        menu.selectItem(at: 2)
+        menu.selectItem(at: 3)
         _ = menu.sendAction(menu.action, to: menu.target)
         check(selected == "sharp", "the suggested frame resolves by asset ID despite identical filenames")
+
+        for category in CleanupCategory.allCases {
+            selected = nil
+            var single = LibraryCleanupScan.Results()
+            single.groups[category] = [[item("only")]]
+            view.finish(single, limitedTo: frames.count)
+            check(menu.numberOfItems == 2 && menu.indexOfSelectedItem == 0 && menu.selectedItem?.isEnabled == false
+                  && menu.lastItem?.isEnabled == true && selected == nil, "\(category) starts on a non-result prompt")
+            menu.selectItem(at: 1)
+            _ = menu.sendAction(menu.action, to: menu.target)
+            check(selected == "only", "\(category) can open its only candidate")
+            single.groups[category] = [[]]
+            view.finish(single, limitedTo: frames.count)
+            check(menu.isHidden && menu.numberOfItems == 0 && !view.debugNoteText.isEmpty, "\(category) clears empty results")
+        }
 
         let (fallback, _) = await runReview([frame("first", 0), item("unknown"), frame("last", 500)],
             sample: { _ in LibraryQualitySample(metrics: reviewMetrics(100, print: Data([1]))) },

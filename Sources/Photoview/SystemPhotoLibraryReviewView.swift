@@ -120,7 +120,7 @@ final class SystemPhotoLibraryReviewView: NSStackView {
         limitNote = scopeTotal > limit ? L10n.f("photoLibrary.review.limit", "仅检查了前 %d 张", limit) : nil
         choices.isHidden = false
         categories.isHidden = false
-        if let first = Self.categoryOrder.first(where: { !(report.groups[$0] ?? []).isEmpty }) {
+        if let first = Self.categoryOrder.first(where: { report.groups[$0]?.contains(where: { !$0.isEmpty }) == true }) {
             categories.selectItem(withTag: first.rawValue)
         }
         showResults()
@@ -149,7 +149,7 @@ final class SystemPhotoLibraryReviewView: NSStackView {
 
     private func showResults() {
         guard let tag = categories.selectedItem?.tag, let category = CleanupCategory(rawValue: tag) else { return }
-        let groups = report.groups[category] ?? []
+        let groups = (report.groups[category] ?? []).enumerated().filter { !$0.element.isEmpty }
         let grouped = category == .duplicate || category == .similar
         var flagged: [CleanupCategory: Set<String>] = [:]
         if category == .similar {
@@ -157,10 +157,15 @@ final class SystemPhotoLibraryReviewView: NSStackView {
                 flagged[issue] = Set((report.groups[issue] ?? []).flatMap { $0.map(\.id) })
             }
         }
-        let filenames = grouped ? [:] : Dictionary(grouping: groups.flatMap { $0 }) { report.titles[$0.id] ?? "" }
+        let filenames = grouped ? [:] : Dictionary(grouping: groups.flatMap { $0.element }) { report.titles[$0.id] ?? "" }
         let menu = NSMenu()
-        for (groupIndex, group) in groups.enumerated() {
-            if grouped, groupIndex > 0 { menu.addItem(.separator()) }
+        menu.autoenablesItems = false
+        if !groups.isEmpty {
+            let prompt = menu.addItem(withTitle: L10n.t("photoLibrary.review.results", "复查结果"), action: nil, keyEquivalent: "")
+            prompt.isEnabled = false
+        }
+        for (groupIndex, group) in groups {
+            if grouped, menu.numberOfItems > 1 { menu.addItem(.separator()) }
             for item in group {
                 let position = (report.positions[item.id, default: 0] + 1).formatted()
                 let name = report.titles[item.id] ?? "#\(position)"
@@ -179,6 +184,7 @@ final class SystemPhotoLibraryReviewView: NSStackView {
             }
         }
         results.menu = menu
+        if !groups.isEmpty { results.selectItem(at: 0) }
         results.isHidden = groups.isEmpty
         let empty = category == .similar ? L10n.t("photoLibrary.review.noSimilar", "没有发现相似照片") : category.emptyText
         noteLabel.stringValue = [groups.isEmpty ? empty : nil, limitNote].compactMap { $0 }.joined(separator: " · ")
