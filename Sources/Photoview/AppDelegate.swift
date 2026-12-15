@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         // Finder URLs stay queued until crash recovery and the first window are ready.
         CrashReporter.checkOnLaunch()
-        newViewerWindow()
+        let initialWindow = newViewerWindow()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: nil) { note in
             if let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Volumes.forgetMount(at: url) }
         }
@@ -136,9 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             application(NSApp, open: pending)
         } else if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),
                   FileManager.default.fileExists(atPath: path) {
-            windowController.open(URL(fileURLWithPath: path))
-        } else {
-            windowController.openFolderPanel()
+            initialWindow.open(URL(fileURLWithPath: path))
         }
         startSearchIndexMaintenance()
         #if DEBUG
