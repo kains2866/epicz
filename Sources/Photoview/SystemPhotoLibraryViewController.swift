@@ -1114,6 +1114,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard !stopped else { return }
         eyeZoom.reset()
         stopped = true
+        strip.tearDown()
         liveEditor?.dismiss()
         liveEditor?.draft.cancel()
         liveEditor = nil

@@ -3618,6 +3618,7 @@ final class ViewerViewController: NSViewController {
         guard isViewLoaded else { return }
         NotificationCenter.default.removeObserver(self, name: Recents.didChange, object: nil)
         [decodeQueue, prefetchQueue, draftQueue, thumbQueue].forEach { $0.cancelAllOperations() }
+        filmstrip.tearDown()
         video.clear(notify: false)
         liveTextWork?.cancel()
         rotationAutoSave?.cancel()

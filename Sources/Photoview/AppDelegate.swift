@@ -96,7 +96,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastSearchIndexMaintenance: TimeInterval?
     private var maintainingSearchIndex = false
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    @MainActor @objc private func screensChanged(_ notification: Notification) {
+        ImageLoader.refreshHDRSupport()
+    }
+
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        ImageLoader.refreshHDRSupport()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
         Theme.apply()
         #if DEBUG
         if dispatchSelfTests() { return }
