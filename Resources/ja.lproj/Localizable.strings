@@ -1645,6 +1645,8 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.leave" = "この写真の変更を保存しますか？";
 "photoLibrary.edit.discard" = "変更を破棄";
 "photoLibrary.edit.stay" = "編集を続ける";
+"photoLibrary.edit.revertDraft" = "未保存の編集内容も破棄されます。";
+"photoLibrary.edit.conflict" = "「写真」でこの写真が変更されました。編集内容を残すには、下書きをファイルに書き出してください。";
 "photoLibrary.edit.revertWarning" = "ほかのアプリでの変更を含む保存済みの編集をすべて削除し、ライブラリの元の写真に戻します。";
 "photoLibrary.edit.flatCopy" = "現在の画像が新しい写真のオリジナルになります。以前の調整は個別に取り消せません。";
 "photoLibrary.edit.location" = "新しい写真はシステム写真ライブラリに保存され、このリストに表示されない場合があります。";

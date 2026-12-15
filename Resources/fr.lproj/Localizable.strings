@@ -1645,6 +1645,8 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.leave" = "Enregistrer les modifications de cette photo ?";
 "photoLibrary.edit.discard" = "Ignorer les modifications";
 "photoLibrary.edit.stay" = "Continuer les retouches";
+"photoLibrary.edit.revertDraft" = "Les modifications non enregistrées seront également perdues.";
+"photoLibrary.edit.conflict" = "La photo a changé dans Photos. Exportez le brouillon dans un fichier pour conserver vos modifications.";
 "photoLibrary.edit.revertWarning" = "Le retour à l’original supprime toutes les retouches enregistrées sur cette photo, y compris celles d’autres apps.";
 "photoLibrary.edit.flatCopy" = "L’image actuelle devient l’original de la nouvelle photo. Les réglages précédents ne pourront pas être annulés séparément.";
 "photoLibrary.edit.location" = "La nouvelle photo sera enregistrée dans la photothèque système et pourrait ne pas figurer dans cette liste.";

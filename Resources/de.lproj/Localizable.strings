@@ -1645,6 +1645,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.leave" = "Änderungen an diesem Foto sichern?";
 "photoLibrary.edit.discard" = "Änderungen verwerfen";
 "photoLibrary.edit.stay" = "Weiter bearbeiten";
+"photoLibrary.edit.revertDraft" = "Nicht gesicherte Änderungen werden ebenfalls verworfen.";
+"photoLibrary.edit.conflict" = "Das Foto wurde in „Fotos“ geändert. Exportiere den Entwurf als Datei, um deine Änderungen zu behalten.";
 "photoLibrary.edit.revertWarning" = "Beim Wiederherstellen des Originals werden alle gesicherten Änderungen an diesem Foto entfernt, auch die aus anderen Apps.";
 "photoLibrary.edit.flatCopy" = "Das aktuelle Bild wird zum Original des neuen Fotos. Frühere Anpassungen lassen sich nicht einzeln rückgängig machen.";
 "photoLibrary.edit.location" = "Das neue Foto wird in der Systemfotomediathek gesichert und erscheint eventuell nicht in dieser Liste.";

@@ -27,6 +27,10 @@ final class SystemPhotoLibraryEditView: NSView {
     private var rendered: (recipe: LibraryEditRecipe, image: CGImage)?
     private var filterTask: Task<Void, Never>?
     private var afterSave: (() -> Void)?
+    private var pendingRenderAction: (() -> Void)?
+    private var history: [(recipe: LibraryEditRecipe, filter: EpiczLUTPanel.Selection?)] = []
+    private var historyIndex = 0
+    private var decisionSheet: NSWindow?
     private var recipe: LibraryEditRecipe? {
         guard var value = editableInput?.recipe else { return nil }
         canvas.recordGeometry(in: &value)
@@ -82,7 +86,7 @@ final class SystemPhotoLibraryEditView: NSView {
         return false
     }
 
-    var busy: Bool { isSaving || draftExport != nil }
+    var busy: Bool { isSaving || draftExport != nil || pendingRenderAction != nil }
     var protectsDraft: Bool { busy || dirty || canvas.isCropping }
 
     private lazy var geometry = zip(
@@ -206,12 +210,46 @@ final class SystemPhotoLibraryEditView: NSView {
         }
     }
 
-    var canAdjust: Bool { editableInput != nil && !validating && !invalidated && draftExport == nil }
+    var canAdjust: Bool { editableInput != nil && !validating && !invalidated && !busy && decisionSheet == nil }
     var canSubmitDraft: Bool { canAdjust && dirty && output != nil }
     var canSaveDraft: Bool { !conflicted && canSubmitDraft && editableInput?.canUpdate == true && canWriteContent() }
     var canCreateDraft: Bool { !conflicted && canSubmitDraft && editableInput?.canAdd == true }
-    var canRevert: Bool { !conflicted && canStartCrop && editableInput?.canRevert == true && canWriteContent() }
+    var canRevert: Bool { !conflicted && canAdjust && editableInput?.canRevert == true && canWriteContent() }
     var canStartCrop: Bool { canAdjust && !canvas.isCropping }
+    var acceptsExport: Bool {
+        guard canAdjust, !filterFailed, panel?.exportBlockReason == nil else { return false }
+        return canvas.isCropping || (dirty && canvas.completedEditImage != nil)
+    }
+    var acceptsSave: Bool { !conflicted && acceptsExport && editableInput?.canUpdate == true && canWriteContent() }
+    var acceptsCreate: Bool { !conflicted && acceptsExport && editableInput?.canAdd == true }
+    var canUndo: Bool { canStartCrop && !loadingFilter && historyIndex > 0 }
+    var canRedo: Bool { canStartCrop && !loadingFilter && historyIndex + 1 < history.count }
+
+    // The interactive crop is one transaction. Only completed geometry enters history.
+    private func recordEdit() {
+        guard !canvas.isCropping, let recipe, history.indices.contains(historyIndex), history[historyIndex].recipe != recipe else { return }
+        history.removeSubrange((historyIndex + 1)...)
+        history.append((recipe, filter))
+        if history.count > 64 { history.removeFirst() }
+        historyIndex = history.count - 1
+    }
+
+    func undo() { if canUndo { restoreEdit(at: historyIndex - 1) } }
+    func redo() { if canRedo { restoreEdit(at: historyIndex + 1) } }
+
+    private func restoreEdit(at index: Int) {
+        guard window?.attachedSheet == nil, checkAccess() else { return }
+        historyIndex = index
+        let state = history[index]
+        panel?.close()
+        panel = nil
+        filterFailed = false
+        filter = state.filter
+        if filter == nil, state.recipe.lut != nil { loadFilter(state.recipe) }
+        canvas.restoreGeometry(state.recipe)
+        geometryChanged()
+        focus()
+    }
 
     private func updateControls() {
         let ready = (editableInput != nil || isSaving) && !invalidated
@@ -228,6 +266,7 @@ final class SystemPhotoLibraryEditView: NSView {
             rotationBar.showPending(false)
         }
         tools.isHidden = !ready
+        bar.isHidden = ready && cropping
         filters.isEnabled = canAdjust && !loadingFilter
         revert.isHidden = !ready || cropping
         revert.isEnabled = canRevert
@@ -314,6 +353,7 @@ final class SystemPhotoLibraryEditView: NSView {
         applyPendingIntent()
         updateControls()
         focus()
+        if !value { resumePendingAction() }
     }
 
     /// Keep the outcome of work that has reached publication when Photos removes or replaces its asset.
@@ -323,16 +363,18 @@ final class SystemPhotoLibraryEditView: NSView {
             return true
         }
         guard protectsDraft || conflicted else { return false }
+        pendingRenderAction = nil
         conflicted = true
         exportRevision = current?.id == item.id ? current : nil
         cancelDraftExport()
         panel?.close()
-        status.stringValue = LibraryEditingError.changed.localizedDescription
+        status.stringValue = invalidated ? LibraryEditingError.changed.localizedDescription
+            : L10n.t("photoLibrary.edit.conflict", "图库中的照片已更改。请将草稿导出到文件以保留修改。")
         setValidating(false)
         return true
     }
 
-    var canLeavePreparation: Bool { pendingIntent != nil && !validating && !invalidated }
+    var canLeavePreparation: Bool { pendingIntent != nil && !validating && !invalidated && decisionSheet == nil }
 
     private func applyPendingIntent() {
         guard canAdjust, let intent = pendingIntent else { return }
@@ -372,17 +414,9 @@ final class SystemPhotoLibraryEditView: NSView {
             self.cancelPrepare = nil
             switch result {
             case let .success(input):
-                if input.requiresConfirmation && !self.acceptFlattened(input, network: network) { return }
-                guard self.generation == token, self.checkAccess() else { return }
-                self.phase = .editing(input)
-                self.status.stringValue = ""
-                self.canvas.set(image: input.image, resetToFit: true, isNew: true)
-                if input.recipe.turns != 0 || input.recipe.degrees != 0 || input.recipe.crop != nil {
-                    self.canvas.restoreGeometry(input.recipe)
-                }
-                self.loadFilter(input.recipe)
-                self.applyPendingIntent()
-                self.refreshFilter()
+                if input.requiresConfirmation { self.acceptFlattened(input, network: network) }
+                else { self.startEditing(input) }
+                return
             case let .failure(error):
                 switch error as? LibraryEditingError {
                 case .notEditable, .livePhotoUnsupported:
@@ -401,20 +435,70 @@ final class SystemPhotoLibraryEditView: NSView {
         if generation == token, case .preparing = phase { cancelPrepare = cancel }
     }
 
-    private func acceptFlattened(_ input: LibraryEditingInput, network: Bool) -> Bool {
+    private func startEditing(_ input: LibraryEditingInput) {
+        phase = .editing(input)
+        status.stringValue = ""
+        canvas.set(image: input.image, resetToFit: true, isNew: true)
+        if input.recipe.turns != 0 || input.recipe.degrees != 0 || input.recipe.crop != nil {
+            canvas.restoreGeometry(input.recipe)
+        }
+        history = [(input.recipe, nil)]
+        historyIndex = 0
+        if let initialFilter { filter = initialFilter; recordEdit() }
+        else { loadFilter(input.recipe) }
+        applyPendingIntent()
+        refreshFilter()
+        focus()
+    }
+
+    private func present(_ alert: NSAlert, respond: @escaping (NSApplication.ModalResponse) -> Void) {
+        guard let window, window.attachedSheet == nil, decisionSheet == nil else { return }
+        panel?.close()
+        decisionSheet = alert.window
+        let token = generation
+        alert.beginSheetModal(for: window) { [weak self] response in
+            // AppKit can still report the ending sheet as attached inside its completion.
+            DispatchQueue.main.async {
+                guard let self, self.generation == token, self.checkAccess() else { return }
+                self.decisionSheet = nil
+                self.updateControls()
+                self.focus()
+                respond(response)
+            }
+        }
+    }
+
+    private func acceptFlattened(_ input: LibraryEditingInput, network: Bool) {
         let alert = NSAlert()
         alert.messageText = input.missingLUTDigest == nil
             ? L10n.t("photoLibrary.edit.baked", "将从当前照片的已保存效果开始编辑。保存后，之前的调整可能无法再单独修改。")
             : L10n.t("photoLibrary.edit.flatten", "无法恢复原参数。请重新关联相同的 LUT，或基于当前成片开始新编辑。保存后可能无法继续调整旧参数。")
-        alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消")).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: L10n.t("menu.edit", "编辑"))
         if input.missingLUTDigest != nil { alert.addButton(withTitle: L10n.t("photoLibrary.edit.relink", "重新关联 LUT…")) }
-        let response = alert.runModal()
-        if response == .alertSecondButtonReturn { return true }
-        guard response == .alertThirdButtonReturn, let digest = input.missingLUTDigest else { onFinish?(.discarded); return false }
+        present(alert) { [weak self] response in
+            guard let self else { return }
+            if response == .alertSecondButtonReturn { self.startEditing(input) }
+            else if response == .alertThirdButtonReturn, let digest = input.missingLUTDigest { self.pickLUT(digest, network: network) }
+            else { self.onFinish?(.discarded) }
+        }
+    }
+
+    private func pickLUT(_ digest: String, network: Bool) {
+        guard let window else { return }
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
-        guard picker.runModal() == .OK, let url = picker.url else { onFinish?(.discarded); return false }
+        let token = generation
+        decisionSheet = picker
+        picker.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.generation == token, self.checkAccess() else { return }
+            self.decisionSheet = nil
+            guard response == .OK, let url = picker.url else { self.onFinish?(.discarded); return }
+            self.relink(url, digest: digest, network: network)
+        }
+    }
+
+    private func relink(_ url: URL, digest: String, network: Bool) {
         let token = generation
         Task { [weak self] in
             let ok = await Task.detached(priority: .userInitiated) {
@@ -428,7 +512,6 @@ final class SystemPhotoLibraryEditView: NSView {
                 updateControls()
             }
         }
-        return false
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -496,6 +579,7 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     private func geometryChanged() {
+        recordEdit()
         refreshFilter()
         let message = LibraryEditingError.encoding.localizedDescription
         if !canvas.isCropping, canvas.hasPendingRotation, canvas.completedEditImage == nil {
@@ -507,9 +591,6 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     private func loadFilter(_ saved: LibraryEditRecipe) {
-        // Preparation can finish while a Photos snapshot is being revalidated. The
-        // initial selection belongs to this draft even while its controls are locked.
-        if let initialFilter { filter = initialFilter; return }
         guard let ref = saved.lut else { return }
         loadingFilter = true
         filterTask = Task { [weak self] in
@@ -521,20 +602,23 @@ final class SystemPhotoLibraryEditView: NSView {
             loadingFilter = false
             guard let value, value.sourceSHA256 == saved.lutSHA256 else { failFilter(); return }
             filter = .init(asset: asset, lut: value, intensity: ref.intensity)
+            history[historyIndex].filter = filter
             refreshFilter()
         }
     }
 
     private func changeFilter(_ selection: EpiczLUTPanel.Selection?) {
-        guard editableInput != nil, !invalidated, draftExport == nil else { return }
+        guard editableInput != nil, !invalidated, !busy, decisionSheet == nil else { return }
         filterTask?.cancel()
         loadingFilter = false
         filterFailed = false
         filter = selection
+        recordEdit()
         refreshFilter()
     }
 
     private func failFilter() {
+        pendingRenderAction = nil
         rendered = nil
         filterFailed = true
         status.stringValue = L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")
@@ -562,6 +646,7 @@ final class SystemPhotoLibraryEditView: NSView {
                     if !cropping { self.rendered = (recipe, image) }
                     self.canvas.setLUTPreview(image, for: source, intensity: filter.intensity)
                     self.updateControls()
+                    self.resumePendingAction()
                 case .failure: self.failFilter()
                 }
             }
@@ -597,28 +682,33 @@ final class SystemPhotoLibraryEditView: NSView {
         initialFilter = nil
     }
 
-    private func confirm(_ message: String, action: String) -> Bool {
-        if let confirmation { return confirmation(message) }
+    private func confirm(_ message: String, action: String, destructive: Bool = false, accepted: @escaping () -> Void) {
+        if let confirmation {
+            if confirmation(message) { accepted() }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
-        alert.addButton(withTitle: action)
-        return alert.runModal() == .alertSecondButtonReturn
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: action).hasDestructiveAction = destructive
+        present(alert) { if $0 == .alertSecondButtonReturn { accepted() } }
     }
 
-    private func askToLeave() -> LeaveDecision {
-        if let leaveDecision { return leaveDecision() }
+    private func askToLeave(_ respond: @escaping (LeaveDecision) -> Void) {
+        if let leaveDecision { respond(leaveDecision()); return }
         let alert = NSAlert()
         alert.messageText = L10n.t("photoLibrary.edit.leave", "要保存对这张照片的修改吗？")
-        alert.addButton(withTitle: Self.saveTitle).isEnabled = canSaveDraft
-        alert.addButton(withTitle: Self.createTitle).isEnabled = canCreateDraft
+        alert.addButton(withTitle: Self.saveTitle).isEnabled = acceptsSave
+        alert.addButton(withTitle: Self.createTitle).isEnabled = acceptsCreate
         alert.addButton(withTitle: L10n.t("photoLibrary.edit.discard", "放弃修改")).hasDestructiveAction = true
         alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\u{1b}"
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .save
-        case .alertSecondButtonReturn: return .create
-        case .alertThirdButtonReturn: return .discard
-        default: return .continueEditing
+        present(alert) { response in
+            switch response {
+            case .alertFirstButtonReturn: respond(.save)
+            case .alertSecondButtonReturn: respond(.create)
+            case .alertThirdButtonReturn: respond(.discard)
+            default: respond(.continueEditing)
+            }
         }
     }
 
@@ -626,15 +716,20 @@ final class SystemPhotoLibraryEditView: NSView {
 
     private(set) var navigationID: String?
     func requestLeave(target: String? = nil, then action: (() -> Void)? = nil) {
-        guard !busy, window?.attachedSheet == nil else { return }
-        navigationID = target
-        defer { if !isSaving { navigationID = nil } }
-        switch protectsDraft ? askToLeave() : .discard {
-        case .continueEditing: focus()
-        case .discard: onFinish?(.discarded); action?()
-        case .save: submit(createNew: false, then: action)
-        case .create: submit(createNew: true, then: action)
+        guard !busy, decisionSheet == nil, window?.attachedSheet == nil else { return }
+        let respond: (LeaveDecision) -> Void = { [weak self] decision in
+            guard let self else { return }
+            switch decision {
+            case .continueEditing: self.focus()
+            case .discard:
+                self.navigationID = target
+                self.onFinish?(.discarded)
+                action?()
+            case .save, .create:
+                self.submit(createNew: decision == .create, leaving: true, target: target, then: action)
+            }
         }
+        if protectsDraft { askToLeave(respond) } else { respond(.discard) }
     }
 
     @objc func saveEdit() { submit(createNew: false) }
@@ -642,28 +737,57 @@ final class SystemPhotoLibraryEditView: NSView {
 
     @objc func revertOriginal() {
         guard canRevert, let input = editableInput, checkAccess(), window?.attachedSheet == nil else { return }
-        if dirty {
-            switch askToLeave() {
-            case .save: saveEdit(); return
-            case .create: saveAsNew(); return
-            case .continueEditing: return
-            case .discard: break
+        var warning = L10n.t("photoLibrary.edit.revertWarning", "将移除这张照片的所有已保存编辑，包括其他应用的修改，恢复到图库原片。")
+        if protectsDraft { warning += "\n" + L10n.t("photoLibrary.edit.revertDraft", "未保存的修改也会丢失。") }
+        confirm(warning, action: Self.revertTitle, destructive: true) { [weak self] in
+            guard let self, self.canRevert, self.checkAccess() else { return }
+            self.beginSave(input) { finish in
+                self.provider.revert(item: self.item, albumID: self.albumID) { finish($0.map { .reverted }) }
             }
-        }
-        guard confirm(L10n.t("photoLibrary.edit.revertWarning", "将移除这张照片的所有已保存编辑，包括其他应用的修改，恢复到图库原片。"), action: Self.revertTitle), canRevert, checkAccess() else { return }
-        beginSave(input) { finish in
-            provider.revert(item: item, albumID: albumID) { finish($0.map { .reverted }) }
         }
     }
 
-    private func submit(createNew: Bool, then action: (() -> Void)? = nil) {
-        guard createNew ? canCreateDraft : canSaveDraft, let input = editableInput, let output, let recipe,
-              window?.attachedSheet == nil, checkAccess() else { return }
+    private func resolveCrop(_ action: @escaping () -> Void) {
+        if canvas.isCropping { finishCrop(apply: true) }
+        if canvas.completedEditImage != nil, (loadingFilter || filter != nil), output == nil, !filterFailed {
+            pendingRenderAction = action
+            updateControls()
+        } else { action() }
+    }
+
+    private func resumePendingAction() {
+        guard let action = pendingRenderAction, !validating, output != nil else { return }
+        pendingRenderAction = nil
+        updateControls()
+        action()
+    }
+
+    private func submit(createNew: Bool, leaving: Bool = false, target: String? = nil, then action: (() -> Void)? = nil) {
+        guard createNew ? acceptsCreate : acceptsSave, window?.attachedSheet == nil, checkAccess() else { return }
+        let commit = { [weak self] in
+            guard let self, self.canAdjust, !self.conflicted, self.checkAccess() else { return }
+            self.resolveCrop { [weak self] in
+                guard let self else { return }
+                if leaving && !self.dirty {
+                    self.navigationID = target
+                    self.onFinish?(.discarded)
+                    action?()
+                    return
+                }
+                self.writeDraft(createNew: createNew, target: target, then: action)
+            }
+        }
         if createNew {
             var message = L10n.t("photoLibrary.edit.flatCopy", "新照片将以当前效果作为原片，之前的调整无法单独撤销。")
             if !copyInScope { message += "\n" + L10n.t("photoLibrary.edit.location", "新照片将保存到系统图库，可能不会出现在当前列表中。") }
-            guard confirm(message, action: Self.createTitle), canCreateDraft, checkAccess() else { return }
-        }
+            confirm(message, action: Self.createTitle, accepted: commit)
+        } else { commit() }
+    }
+
+    private func writeDraft(createNew: Bool, target: String?, then action: (() -> Void)?) {
+        guard createNew ? canCreateDraft : canSaveDraft, let input = editableInput, let output, let recipe,
+              window?.attachedSheet == nil, checkAccess() else { return }
+        navigationID = target
         afterSave = action
         beginSave(input) { finish in
             if createNew {
@@ -705,6 +829,11 @@ final class SystemPhotoLibraryEditView: NSView {
     }
 
     @objc func exportDraftCopy() {
+        guard acceptsExport, window?.attachedSheet == nil, checkAccess() else { return }
+        resolveCrop { [weak self] in self?.exportCompletedDraft() }
+    }
+
+    private func exportCompletedDraft() {
         guard canSubmitDraft, let input = editableInput, let output,
               let window, window.attachedSheet == nil, checkAccess() else { return }
         let operation = LibraryPhotoExport()
@@ -744,6 +873,10 @@ final class SystemPhotoLibraryEditView: NSView {
     func stop() {
         stopFilters()
         generation += 1
+        pendingRenderAction = nil
+        history.removeAll()
+        if let decisionSheet { decisionSheet.sheetParent?.endSheet(decisionSheet, returnCode: .cancel) }
+        decisionSheet = nil
         phase = .stopped
         cancelDraftExport()
         let cancel = cancelPrepare

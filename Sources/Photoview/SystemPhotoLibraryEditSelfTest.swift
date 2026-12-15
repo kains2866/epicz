@@ -59,8 +59,14 @@ enum SystemPhotoLibraryEditSelfTest {
             guard draft.canSaveDraft else {
                 NSLog("LIBRARYEDITTEST lost initial filter during validation"); return false
             }
+            draft.undo()
+            guard !draft.canSaveDraft, draft.canRedo else { return false }
+            draft.redo()
+            draft.beginCrop()
             draft.saveEdit()
             draft.saveEdit()
+            let saveDeadline = Date().addingTimeInterval(5)
+            while provider.saves.isEmpty && Date() < saveDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
             guard provider.recipes.count == 1, provider.recipes.first?.lut?.intensity == 0.4,
                   provider.saves.first?.image !== image else { return false }
             provider.saves.first?.finish(.failure(LibraryEditingError.encoding))
@@ -435,6 +441,8 @@ enum SystemPhotoLibraryEditSelfTest {
             press("photoLibrary.browse.crop")
             editor.prepares.last?.finish(.success(input))
             check(canvas()?.isCropping == true && editor.saves.isEmpty, "crop opens the crop overlay only after the new input arrives")
+            check(button("alert.cancel") == nil, "only the crop cancel button is visible")
+            press("rot.bar.cancel")
             press("alert.cancel")
             source.loads.last?.finish([], assets)
             press("photoLibrary.browse.rotateRight")
@@ -470,6 +478,7 @@ enum SystemPhotoLibraryEditSelfTest {
                 window.setContentSize(size)
                 root.layoutSubtreeIfNeeded()
                 if let cropBar = visible(RotationBar.self, in: root, matching: { $0.isStraightening }) {
+                    capture("crop-\(Int(size.width))")
                     check(root.bounds.contains(cropBar.convert(cropBar.bounds, to: root)), "shared crop controls fit \(size)")
                     for control in buttonOrder(in: cropBar).filter({ !$0.isHiddenOrHasHiddenAncestor }) {
                         let center = NSPoint(x: control.bounds.midX, y: control.bounds.midY)
@@ -1037,11 +1046,15 @@ enum SystemPhotoLibraryEditSelfTest {
         source.loads.last?.finish([], FakeAssets(count: 1))
         SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
         press("photoLibrary.browse.edit")
-        editing.prepares.last?.finish(.success(LibraryEditingInput(image: image)))
+        editing.prepares.last?.finish(.success(LibraryEditingInput(image: image, canRevert: true)))
         guard let draft = visible(ZoomableImageView.self, in: root) else { return failures + 1 }
         let rotated = send(#selector(ViewerViewController.rotateCW(_:)))
         check(rotated && draft.rotationTurns == 1, "Photo menu rotates the active editor")
         if !rotated { press("menu.rotateCW") }
+        check(send(Selector(("undo:"))) && draft.rotationTurns == 0 && !viewer.protectsEditDraft,
+              "menu Undo restores the prepared photo")
+        check(send(Selector(("redo:"))) && draft.rotationTurns == 1 && viewer.protectsEditDraft,
+              "menu Redo restores the rotated draft")
         let background = ViewerWindowController()
         defer { background.close() }
         if let folderWindow = background.window {
@@ -1099,6 +1112,71 @@ enum SystemPhotoLibraryEditSelfTest {
         editing.saves.last?.finish(.failure(LibraryEditingError.notEditable))
         check(draft.unfilteredDisplayImage === repaired && button("photoLibrary.edit.exportDraft")?.isEnabled == true,
               "write-only failure keeps the recoverable draft available for export")
+        guard let editor = visible(SystemPhotoLibraryEditView.self, in: root) else { return failures + 1 }
+        editor.undo()
+        editor.redo()
+        check(draft.pixelSize == CGSize(width: 24, height: 40) && draft.fineDegrees == -7.3,
+              "crop and straighten redo together")
+        editor.beginCrop()
+        draft.setStraighten(degrees: 4)
+        var quits = 0
+        viewer.requestQuit { quits += 1 }
+        guard let sheet = window.attachedSheet else { return failures + 1 }
+        viewer.requestQuit { quits += 1 }
+        editor.saveAsNew()
+        check(window.sheets.count == 1 && window.attachedSheet === sheet, "only one decision sheet is presented")
+        func dismiss(_ response: NSApplication.ModalResponse) {
+            if let active = window.attachedSheet { window.endSheet(active, returnCode: response) }
+            let deadline = Date().addingTimeInterval(2)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            while (window.attachedSheet != nil || (editor.window != nil && !editor.canAdjust && !editor.busy)) && Date() < deadline
+        }
+        func buttons(_ view: NSView) -> [NSButton] {
+            if let button = view as? NSButton { return [button] }
+            return view.subviews.flatMap(buttons)
+        }
+        let choices = sheet.contentView.map(buttons) ?? []
+        check(choices.contains { $0.hasDestructiveAction } && choices.contains { $0.keyEquivalent == "\u{1b}" },
+              "leave sheet offers destructive discard and Escape to keep editing")
+        dismiss(.cancel)
+        check(quits == 0 && draft.isCropping && editor.acceptsSave, "cancelling quit retains the pending crop")
+        editor.revertOriginal()
+        editor.revertOriginal()
+        check(window.sheets.count == 1 && window.attachedSheet?.contentView.map(buttons)?.contains(where: { $0.hasDestructiveAction }) == true,
+              "dirty revert uses one destructive confirmation")
+        dismiss(.cancel)
+        check(editing.reversions == 0 && draft.isCropping && editor.acceptsSave, "cancelled revert keeps pending edits")
+        editor.saveAsNew()
+        editor.saveAsNew()
+        check(window.sheets.count == 1, "duplicate create requests use one sheet")
+        dismiss(.cancel)
+        check(editing.creations.isEmpty && draft.isCropping && editor.acceptsSave, "cancelled copy preserves the crop and save action")
+        viewer.requestQuit { quits += 1 }
+        dismiss(.alertFirstButtonReturn)
+        check(!draft.isCropping && editing.saves.count == 2 && editing.recipes.last?.degrees == 4 && quits == 0,
+              "quit applies the pending crop and waits for writeback")
+        editing.saves.last?.finish(.failure(LibraryEditingError.encoding))
+        check(quits == 0 && editor.canSaveDraft, "failed save cancels quit and enables retry")
+        editor.leaveDecision = { .save }
+        viewer.requestQuit { quits += 1 }
+        editing.saves.last?.finish(.success(()))
+        check(quits == 1 && !viewer.isEditingLibraryPhoto, "successful retry completes quit once")
+        source.loads.last?.finish([], FakeAssets(count: 1))
+        viewer.browseRotateRight()
+        editing.prepares.last?.finish(.success(LibraryEditingInput(image: image, requiresConfirmation: true)))
+        check(window.attachedSheet != nil, "flattened input requires a window-scoped decision")
+        dismiss(.alertSecondButtonReturn)
+        guard let flattened = visible(SystemPhotoLibraryEditView.self, in: root) else { return failures + 1 }
+        check(flattened.canSaveDraft, "accepting the flattened input applies the opening rotation")
+        flattened.undo()
+        flattened.turnLeft()
+        check(!flattened.canRedo && flattened.canSaveDraft, "a new turn replaces the redo branch")
+        flattened.leaveDecision = { .save }
+        viewer.requestQuit { quits += 1 }
+        editing.saves.last?.finish(.failure(LibraryEditingError.changed))
+        source.loads.last?.finish([], FakeAssets(count: 1, modificationDate: Date()))
+        check(quits == 1 && flattened.canSubmitDraft && !flattened.canSaveDraft && !flattened.canCreateDraft,
+              "a write conflict before observer delivery aborts quit and permits recovery only")
         return failures
     }
 

@@ -1662,6 +1662,8 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.leave" = "要保存对这张照片的修改吗？";
 "photoLibrary.edit.discard" = "放弃修改";
 "photoLibrary.edit.stay" = "继续编辑";
+"photoLibrary.edit.revertDraft" = "未保存的修改也会丢失。";
+"photoLibrary.edit.conflict" = "图库中的照片已更改。请将草稿导出到文件以保留修改。";
 "photoLibrary.edit.revertWarning" = "将移除这张照片的所有已保存编辑，包括其他应用的修改，恢复到图库原片。";
 "photoLibrary.edit.flatCopy" = "新照片将以当前效果作为原片，之前的调整无法单独撤销。";
 "photoLibrary.edit.location" = "新照片将保存到系统图库，可能不会出现在当前列表中。";

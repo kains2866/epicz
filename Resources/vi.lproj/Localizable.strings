@@ -1645,6 +1645,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.leave" = "Lưu thay đổi cho ảnh này?";
 "photoLibrary.edit.discard" = "Bỏ thay đổi";
 "photoLibrary.edit.stay" = "Tiếp tục sửa";
+"photoLibrary.edit.revertDraft" = "Các chỉnh sửa chưa lưu cũng sẽ bị hủy.";
+"photoLibrary.edit.conflict" = "Ảnh đã thay đổi trong ứng dụng Ảnh. Hãy xuất bản nháp ra tệp để giữ các chỉnh sửa.";
 "photoLibrary.edit.revertWarning" = "Khôi phục ảnh gốc sẽ xóa mọi chỉnh sửa đã lưu cho ảnh này, kể cả từ các ứng dụng khác.";
 "photoLibrary.edit.flatCopy" = "Ảnh hiện tại sẽ là bản gốc của ảnh mới. Bạn không thể hoàn tác riêng từng điều chỉnh trước đó.";
 "photoLibrary.edit.location" = "Ảnh mới sẽ được lưu vào thư viện ảnh hệ thống và có thể không xuất hiện trong danh sách này.";

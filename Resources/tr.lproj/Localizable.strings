@@ -1645,6 +1645,8 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.leave" = "Bu fotoğraftaki değişiklikler kaydedilsin mi?";
 "photoLibrary.edit.discard" = "Değişiklikleri Sil";
 "photoLibrary.edit.stay" = "Düzenlemeye Devam Et";
+"photoLibrary.edit.revertDraft" = "Kaydedilmemiş değişiklikler de silinecek.";
+"photoLibrary.edit.conflict" = "Fotoğraf, Fotoğraflar’da değişti. Düzenlemeleri korumak için taslağı dosyaya aktarın.";
 "photoLibrary.edit.revertWarning" = "Özgün hale dönüldüğünde diğer uygulamalardakiler dahil bu fotoğrafa kaydedilen tüm düzenlemeler silinir.";
 "photoLibrary.edit.flatCopy" = "Mevcut görüntü yeni fotoğrafın özgün hali olur. Önceki ayarlar tek tek geri alınamaz.";
 "photoLibrary.edit.location" = "Yeni fotoğraf Sistem Fotoğraf Arşivi’ne kaydedilir ve bu listede görünmeyebilir.";

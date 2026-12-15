@@ -1645,6 +1645,8 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.edit.leave" = "¿Guardar los cambios de esta foto?";
 "photoLibrary.edit.discard" = "Descartar cambios";
 "photoLibrary.edit.stay" = "Seguir editando";
+"photoLibrary.edit.revertDraft" = "También se descartarán los cambios sin guardar.";
+"photoLibrary.edit.conflict" = "La foto ha cambiado en Fotos. Exporta el borrador a un archivo para conservar los cambios.";
 "photoLibrary.edit.revertWarning" = "Al volver al original se eliminarán todos los cambios guardados en esta foto, incluidos los de otras apps.";
 "photoLibrary.edit.flatCopy" = "La imagen actual será el original de la nueva foto. Los ajustes anteriores no se podrán deshacer por separado.";
 "photoLibrary.edit.location" = "La nueva foto se guardará en la fototeca del sistema y puede que no aparezca en esta lista.";

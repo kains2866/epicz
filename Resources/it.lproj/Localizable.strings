@@ -1645,6 +1645,8 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.edit.leave" = "Salvare le modifiche a questa foto?";
 "photoLibrary.edit.discard" = "Scarta modifiche";
 "photoLibrary.edit.stay" = "Continua a modificare";
+"photoLibrary.edit.revertDraft" = "Anche le modifiche non salvate andranno perse.";
+"photoLibrary.edit.conflict" = "La foto è cambiata in Foto. Esporta la bozza in un file per conservare le modifiche.";
 "photoLibrary.edit.revertWarning" = "Il ripristino dell’originale rimuove tutte le modifiche salvate per questa foto, incluse quelle di altre app.";
 "photoLibrary.edit.flatCopy" = "L’immagine attuale diventa l’originale della nuova foto. Le regolazioni precedenti non si potranno annullare singolarmente.";
 "photoLibrary.edit.location" = "La nuova foto verrà salvata nella libreria foto di sistema e potrebbe non comparire in questo elenco.";

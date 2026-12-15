@@ -1657,6 +1657,8 @@ Drop a folder or image to open";
 "photoLibrary.edit.leave" = "Save changes to this photo?";
 "photoLibrary.edit.discard" = "Discard Changes";
 "photoLibrary.edit.stay" = "Keep Editing";
+"photoLibrary.edit.revertDraft" = "Your unsaved edits will also be discarded.";
+"photoLibrary.edit.conflict" = "This photo changed in Photos. Export your draft to a file to keep your edits.";
 "photoLibrary.edit.revertWarning" = "Reverting to the library original removes all saved edits to this photo, including changes made in other apps.";
 "photoLibrary.edit.flatCopy" = "The current image becomes the new photo’s original. Earlier adjustments can’t be undone individually.";
 "photoLibrary.edit.location" = "The new photo will be saved to the System Photo Library and may not appear in this list.";

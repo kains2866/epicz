@@ -1650,6 +1650,8 @@ Return  重新命名目前圖片
 "photoLibrary.edit.leave" = "要儲存對這張照片的更改嗎？";
 "photoLibrary.edit.discard" = "捨棄更改";
 "photoLibrary.edit.stay" = "繼續編輯";
+"photoLibrary.edit.revertDraft" = "未儲存的修改也會遺失。";
+"photoLibrary.edit.conflict" = "圖庫中的照片已更改。請將草稿輸出至檔案以保留修改。";
 "photoLibrary.edit.revertWarning" = "將移除這張照片所有已儲存的編輯，包括其他 App 的更改，並回復圖庫原始照片。";
 "photoLibrary.edit.flatCopy" = "新照片將以目前效果作為原始影像，先前的調整無法個別還原。";
 "photoLibrary.edit.location" = "新照片將儲存至系統圖庫，可能不會出現在目前的列表中。";

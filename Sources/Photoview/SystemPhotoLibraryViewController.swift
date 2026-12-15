@@ -1159,11 +1159,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         return false
     }
 
-    func requestQuit(_ proceed: @escaping () -> Void) {
-        if let editor { editor.requestLeave(then: proceed) }
-        else if liveEditor == nil { proceed() }
-    }
-
     @objc func closePhotosOrWindow(_ sender: Any?) {
         if let editor { editor.requestLeave { [weak self] in self?.onClose?() } }
         else if !protectsEditDraft { onClose?() }
@@ -1212,6 +1207,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc func saveRotation(_ sender: Any?) { if editCommandsAvailable { editor?.saveEdit() } }
+    @objc func undo(_ sender: Any?) { if editCommandsAvailable { editor?.undo() } }
+    @objc func redo(_ sender: Any?) { if editCommandsAvailable { editor?.redo() } }
 
     private var editCommandsAvailable: Bool {
         guard !stopped, source.permission == .allowed, let window = view.window else { return false }
@@ -1238,8 +1235,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return editCommandsAvailable && (editor?.canAdjust ?? canEditBrowseGeometry)
         case #selector(straighten(_:)):
             return editCommandsAvailable && (editor?.canStartCrop ?? canEditBrowseGeometry)
-        case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.canSaveDraft == true
-        case #selector(createEditedPhoto(_:)): return editCommandsAvailable && editor?.canCreateDraft == true
+        case #selector(undo(_:)): return editCommandsAvailable && editor?.canUndo == true
+        case #selector(redo(_:)): return editCommandsAvailable && editor?.canRedo == true
+        case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.acceptsSave == true
+        case #selector(createEditedPhoto(_:)): return editCommandsAvailable && editor?.acceptsCreate == true
         case #selector(revertEditedPhoto(_:)): return editCommandsAvailable && editor?.canRevert == true
         case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
             return canChangeMembership(menuItem.action, sender: menuItem)
@@ -3271,7 +3270,7 @@ extension SystemPhotoLibraryViewController {
     func exportCommands(_ sender: Any?) -> ViewerExportCommands {
         if let editor {
             let isCurrentDraft = (sender as? NSMenuItem)?.representedObject == nil && editCommandsAvailable
-            return ViewerExportCommands(selection: .draft, isReady: isCurrentDraft && editor.canSubmitDraft)
+            return ViewerExportCommands(selection: .draft, isReady: isCurrentDraft && editor.acceptsExport)
         }
         let ready = view.window?.attachedSheet == nil && canStartBatch(sender)
         return ViewerExportCommands(selection: .photos(selection.members.count), isReady: ready)
