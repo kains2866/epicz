@@ -86,6 +86,7 @@ final class FolderModel {
 
     private var baseItems: [ImageItem] = []
     private var photoSearchMatches: Set<URL>?
+    var hasCleanupSearchScope: Bool { photoSearchMatches != nil }
     private var photoSearchItems: [ImageItem]?
     var items: [ImageItem] { photoSearchItems ?? baseItems }
     private(set) var index: Int = 0

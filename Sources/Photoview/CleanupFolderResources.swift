@@ -78,6 +78,7 @@ struct CleanupFolderResources {
     let candidate: String
     let identities: [URL: RawFileSafety.FileIdentity]
     private let resources: [CleanupResourceIdentity]
+    var companionIDs: [String] { resources.dropFirst().map { "files:" + $0.id } }
     private let unit: CleanupUnit
     private let directoryModified: Date
 
