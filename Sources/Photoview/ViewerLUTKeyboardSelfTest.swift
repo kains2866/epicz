@@ -45,11 +45,39 @@ enum ViewerLUTKeyboardSelfTest {
         viewer.open(url: root.appendingPathComponent("A.png"))
         let canvas = viewer.imageView
         try await wait("folder photo did not load") { canvas.unfilteredDisplayImage != nil && !canvas.isShowingDraft }
+        try await verifyFolderExit(controller, viewer: viewer, window: window)
         let strip = try unwrap(descendant(FilmstripView.self, in: viewer.view), "missing folder filmstrip")
         try await verify(window: window, canvas: canvas, strip: strip, toggleGrid: { viewer.toggleCompare(nil) }, grid: { viewer.compareView }) { intensity in
             let task = try unwrap(viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity)), "folder did not start rendering the LUT")
             await task.value
         }
+    }
+
+    private static func verifyFolderExit(_ controller: ViewerWindowController, viewer: ViewerViewController,
+                                         window: NSWindow) async throws {
+        let target = Straighten.saveTarget, remind = Straighten.remindUnsaved
+        defer { Straighten.saveTarget = target; Straighten.remindUnsaved = remind }
+        Straighten.saveTarget = .ask
+        Straighten.remindUnsaved = true
+        let source = viewer.folder.current?.url
+        viewer.imageView.rotate(clockwise: 1)
+        try expect(viewer.protectsEditDraft, "rotation did not protect the folder")
+        viewer.closePhotosOrWindow(nil)
+        let close = try unwrap(window.attachedSheet, "Command-W skipped unsaved changes")
+        window.endSheet(close, returnCode: .alertThirdButtonReturn)
+        try await wait("Command-W cancellation did not finish") { window.attachedSheet == nil }
+        try expect(viewer.folder.current?.url == source && viewer.imageView.hasPendingRotation,
+                   "cancelling Command-W lost the draft")
+        try expect(!controller.windowShouldClose(window), "window close skipped unsaved changes")
+        let prompt = try unwrap(window.attachedSheet, "missing window close decision")
+        window.endSheet(prompt, returnCode: .alertThirdButtonReturn)
+        try await wait("close cancellation did not finish") { window.attachedSheet == nil }
+        var resumes = 0
+        viewer.requestQuit { resumes += 1 }
+        let quit = try unwrap(window.attachedSheet, "quit skipped unsaved changes")
+        window.endSheet(quit, returnCode: .alertSecondButtonReturn)
+        try await wait("explicit discard did not resume quit") { resumes == 1 }
+        try expect(!viewer.protectsEditDraft && viewer.folder.current?.url == source, "discard changed the current photo")
     }
 
     private static func photos(in directory: URL) async throws {
