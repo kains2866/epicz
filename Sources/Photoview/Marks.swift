@@ -1,20 +1,16 @@
 import Foundation
 
-/// 挑片标记：「这张我要」。存成访达标签「Flipic」（绿色），不改照片文件本身，
+/// 挑片标记：「这张我要」。存成访达标签「epicz」（绿色），不改照片文件本身，
 /// RAW、PSD 等任何格式都能标；在访达侧边栏点这个标签就能看到所有标记过的照片，换软件也不丢
 enum Marks {
-    static let tagName = "Flipic"
-    private static let alsoMarkedNames: [String] = []
-    /// 认作标记的所有标签名（写的那个排第一）
-    static var markNames: [String] { [tagName] + alsoMarkedNames }
+    static let tagName = "epicz"
     /// 访达标签颜色序号：1 灰 2 绿 3 紫 4 蓝 5 黄 6 红 7 橙
     private static let colorIndex = 2
     private static let attr = "com.apple.metadata:_kMDItemUserTags"
 
     /// 列目录时顺带取回的标签名里有没有它
     static func isMarked(tagNames: [String]?) -> Bool {
-        guard let tagNames else { return false }
-        return markNames.contains { tagNames.contains($0) }
+        tagNames?.contains(tagName) == true
     }
 
     /// 单个文件有没有标记：访达标签，或者（在存储卡上时）这台电脑记着的标记
@@ -22,9 +18,9 @@ enum Marks {
         isMarked(tagNames: (try? url.resourceValues(forKeys: [.tagNamesKey]))?.tagNames) || CardMarks.isStoreMarked(url)
     }
 
-    /// FAT stores legacy Finder tags in AppleDouble files. Foundation hides those entries,
+    /// FAT stores Finder tags in AppleDouble files. Foundation hides those entries,
     /// so scan their names with readdir and read attributes only for actual companions.
-    static func includingLegacyTags(in folder: URL, names stored: Set<String>) -> Set<String> {
+    static func includingCardTags(in folder: URL, names stored: Set<String>) -> Set<String> {
         var names = stored
         guard let volume = Volumes.cachedInfo(for: folder), ["exfat", "msdos"].contains(volume.fsType),
               let directory = opendir(folder.path) else { return names }
@@ -52,7 +48,7 @@ enum Marks {
     static func set(_ on: Bool, for url: URL) -> Bool { setResult(on, for: url) == .ok }
 
     /// 同 set，失败时说明是不是因为卷只读。
-    /// 存储卡（Volumes.keepsMarksOffVolume）上标记记在这台电脑里，不往卡里写；卡上老版本打的访达标签照样认，
+    /// 存储卡（Volumes.keepsMarksOffVolume）上标记记在这台电脑里，不往卡里写；卡上已有的 epicz 标签照样认，
     /// 取消这种标记要改卡上的文件：可写就去掉标签，只读就做不到
     static func setResult(_ on: Bool, for url: URL) -> Result {
         guard let vol = CardMarks.appSideVolume(for: url) else { return setTag(on, for: url) ? .ok : .failed }
@@ -66,9 +62,9 @@ enum Marks {
 
     /// 加上或去掉访达标签，保留文件原有的其他标签；成功返回 true
     private static func setTag(_ on: Bool, for url: URL) -> Bool {
-        var tags = readTags(url)
+        guard var tags = verifiedTags(url, options: 0) else { return false }
         // 标签存成「名称\n颜色序号」，没有颜色时只有名称
-        tags.removeAll { t in markNames.contains { t == $0 || t.hasPrefix($0 + "\n") } }
+        tags.removeAll { $0 == tagName || $0.hasPrefix(tagName + "\n") }
         if on { tags.append("\(tagName)\n\(colorIndex)") }
         guard writeTags(tags, to: url) else { return false }
         return isMarked(fresh(url)) == on
