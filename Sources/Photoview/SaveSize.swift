@@ -1,8 +1,6 @@
 import AppKit
 
-#if SWIFT_PACKAGE
 import EpiczExportPresetsCore
-#endif
 
 /// 保存修改（裁剪、拉直、旋转）时顺带选输出尺寸，比如裁成 3:4 发小红书时直接存成长边 1440。
 /// 只用于「另存一份」：原图永远保持原尺寸，选了会缩小的尺寸时「覆盖原图」点不了。不放大：裁出来已经比所选的小，就按原样存。

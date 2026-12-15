@@ -1,7 +1,5 @@
 import AppKit
-#if SWIFT_PACKAGE
 import LibrarySelectionBatchCore
-#endif
 
 @MainActor
 final class FilenameSelectionSheet: NSObject, NSTextViewDelegate {

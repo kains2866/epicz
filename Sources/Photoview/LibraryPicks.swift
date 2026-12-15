@@ -1,14 +1,12 @@
 import AppKit
 import Foundation
 
-#if SWIFT_PACKAGE
 import LibraryPicksCore
 
 typealias LibraryFilter = LibraryPicksCore.LibraryFilter
 typealias LibraryPicksState = LibraryPicksCore.LibraryPicksState
 typealias LibraryPicksStore = LibraryPicksCore.LibraryPicksStore
 typealias LibraryRatingResolver = LibraryPicksCore.LibraryRatingResolver
-#endif
 
 extension LibraryPicksStore {
     convenience init(libraryIdentifier: String, defaults: UserDefaults = .standard) {

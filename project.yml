@@ -4,18 +4,46 @@ options:
   deploymentTarget:
     macOS: "13.0"
   createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
+targetTemplates:
+  Core:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/${target_name}
+    settings:
+      base:
+        SKIP_INSTALL: YES
 targets:
+  EpiczLUTCore:
+    templates: [Core]
+  EpiczExportPresetsCore:
+    templates: [Core]
+    dependencies:
+      - target: EpiczLUTCore
+  LibraryPicksCore:
+    templates: [Core]
+  LibrarySelectionBatchCore:
+    templates: [Core]
+  PhotoSearchIndexCore:
+    templates: [Core]
+  PhotoKitProtocolCore:
+    templates: [Core]
   Flipic:
     type: application
     platform: macOS
+    dependencies:
+      - target: EpiczLUTCore
+      - target: EpiczExportPresetsCore
+      - target: LibraryPicksCore
+      - target: LibrarySelectionBatchCore
+      - target: PhotoSearchIndexCore
+      - target: PhotoKitProtocolCore
     sources:
       - path: Sources/Photoview
-      - path: Sources/EpiczLUTCore
-      - path: Sources/EpiczExportPresetsCore
-      - path: Sources/LibraryPicksCore
-      - path: Sources/LibrarySelectionBatchCore
-      - path: Sources/PhotoSearchIndexCore
-      - path: Sources/PhotoKitProtocolCore
       - path: LICENSE
         buildPhase: resources
       - path: Resources/epicz.icns
@@ -57,11 +85,9 @@ targets:
         EXECUTABLE_NAME: Flipic
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Resources/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Flipic.entitlements
+        CODE_SIGN_ENTITLEMENTS: Flipic-standalone.entitlements
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY: YES
-        SWIFT_VERSION: "5.0"
-        OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
         MACOSX_DEPLOYMENT_TARGET: "13.0"
         LSApplicationCategoryType: public.app-category.photography
         CODE_SIGN_STYLE: Automatic

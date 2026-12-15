@@ -1,8 +1,6 @@
 import Foundation
 
-#if SWIFT_PACKAGE
 import EpiczLUTCore
-#endif
 
 package enum EpiczExportPresetError: Error, Equatable {
     case invalidName

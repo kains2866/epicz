@@ -1,7 +1,5 @@
 import AppKit
-#if SWIFT_PACKAGE
 import LibrarySelectionBatchCore
-#endif
 
 /// Capture the ordered positions and their immutable album snapshot without fetching thumbnails or files.
 struct LibraryBatchScope {

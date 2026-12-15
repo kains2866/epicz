@@ -1,7 +1,5 @@
-#if SWIFT_PACKAGE
 import PhotoKitProtocolCore
 
 typealias LibraryResourceFingerprint = PhotoKitProtocolCore.LibraryResourceFingerprint
 typealias LibraryResourceIdentity = PhotoKitProtocolCore.LibraryResourceIdentity
 typealias LibraryResourceDigest = PhotoKitProtocolCore.LibraryResourceDigest
-#endif

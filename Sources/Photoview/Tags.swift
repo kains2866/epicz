@@ -1,10 +1,8 @@
 import AppKit
 
-#if SWIFT_PACKAGE
 import LibraryPicksCore
 
 typealias TagColor = LibraryPicksCore.TagColor
-#endif
 
 extension TagColor {
     fileprivate var bit: UInt8 { 1 << UInt8(rawValue) }

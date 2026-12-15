@@ -1,13 +1,11 @@
 import Foundation
 
-#if SWIFT_PACKAGE
 import EpiczExportPresetsCore
 
 typealias BorderSpec = EpiczExportPresetsCore.BorderSpec
 typealias WatermarkStyle = EpiczExportPresetsCore.WatermarkStyle
 typealias EpiczExportLUTToken = EpiczExportPresetsCore.EpiczExportLUTToken
 typealias EpiczExportPresetError = EpiczExportPresetsCore.EpiczExportPresetError
-#endif
 
 struct EpiczExportPreset: Equatable {
     typealias Format = ExportPresetRecord.Format

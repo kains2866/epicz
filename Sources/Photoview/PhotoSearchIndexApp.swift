@@ -1,11 +1,9 @@
 import Foundation
 
-#if SWIFT_PACKAGE
 import PhotoSearchIndexCore
 
 typealias PhotoSearchIndex = PhotoSearchIndexCore.PhotoSearchIndex
 typealias PhotoSearchIndexRetention = PhotoSearchIndexCore.PhotoSearchIndexRetention
-#endif
 
 extension PhotoSearchIndex {
     static let shared = PhotoSearchIndex(
