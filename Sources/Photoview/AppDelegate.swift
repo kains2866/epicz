@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var maintainingSearchIndex = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        CleanupStorage.resetDecisions = { try CleanupReviewState.store(persistent: true).reset() }
         Theme.apply()
         #if DEBUG
         if dispatchSelfTests() { return }
@@ -1755,6 +1756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 裁剪、拉直的保存正在写盘时，等写完再退出（写的是临时文件，原图不会写一半，但临时文件会留在文件夹里）
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !CleanupMutation.busy else { return .terminateCancel }
         guard canQuitLibraryEditors(sender) else { return .terminateCancel }
         let testing = CommandLine.arguments.contains("--cropquittest")
         guard Trash.busy || Straighten.hasActiveSave || LibraryFilePromise.writes.wait(timeout: .now()) == .timedOut else { return .terminateNow }

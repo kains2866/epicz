@@ -1,0 +1,98 @@
+import AppKit
+import CleanupCore
+
+enum CleanupSection: String, CaseIterable {
+    case duplicate, visual, similar, quality, later, kept, ignored, done, locked, pending
+    var title: String {
+        switch self {
+        case .duplicate: return CleanupCategory.duplicate.title
+        case .similar: return CleanupCategory.similar.title
+        default: return cleanupText(rawValue)
+        }
+    }
+}
+
+struct CleanupRow {
+    let id: String
+    let ids: [String]
+    let title: String
+    var keeper: String?
+    var crop: CGRect?
+    var record: CleanupReviewRecord?
+}
+
+@MainActor enum CleanupReviewState {
+    private static var shared: CleanupDecisions?
+    static func store(persistent: Bool) throws -> CleanupDecisions {
+        guard persistent && !QuietTest.on else { return try CleanupDecisions(directory: nil) }
+        if let shared { return shared }
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                appropriateFor: nil, create: true)
+        let url = root.appendingPathComponent(Bundle.main.bundleIdentifier ?? "epicz").appendingPathComponent("CleanupDecisions")
+        let store = try CleanupDecisions(directory: url)
+        shared = store
+        return store
+    }
+
+    static func rows(_ section: CleanupSection, run: CleanupRun, decisions: CleanupDecisions) -> [CleanupRow] {
+        let photos = run.photos
+        var rows = [CleanupRow]()
+        switch section {
+        case .duplicate:
+            for (digest, ids) in run.session.duplicates.sorted(by: { $0.key < $1.key }) {
+                // All members have the same digest. Separate already decided
+                // pairs when a later batch introduces a new member.
+                let available = ids.compactMap { photos[$0]?.key }.filter { !decisions.isStaged($0) }
+                guard available.count > 1 else { continue }
+                var groups = [[CleanupKey]]()
+                for key in available {
+                    if let index = groups.firstIndex(where: { group in
+                        group.allSatisfy { decisions.isPending($0, key, exact: true) }
+                    }) { groups[index].append(key) } else { groups.append([key]) }
+                }
+                for (i, group) in groups.enumerated() {
+                    if group.count > 1 {
+                        rows.append(CleanupRow(id: digest + group[0].id, ids: group.map(\.id), title: section.title,
+                                               keeper: group.first(where: decisions.isLocked)?.id ?? group[0].id))
+                    }
+                    for prior in groups.prefix(i) {
+                        for a in prior { for b in group where decisions.isPending(a, b, exact: true) {
+                            rows.append(CleanupRow(id: digest + a.id + b.id, ids: [a.id, b.id], title: section.title))
+                        } }
+                    }
+                }
+            }
+        case .visual, .similar:
+            for match in run.matches where (match.evidence == nil) == (section == .similar) {
+                guard let a = photos[match.a], let b = photos[match.b], a.digest == nil || a.digest != b.digest,
+                      decisions.isPending(a.key, b.key) else { continue }
+                var labels = [section.title]
+                if let evidence = match.evidence {
+                    if evidence.crop != nil { labels.append(cleanupText("crop")) }
+                    if evidence.colorShift { labels.append(cleanupText("color")) }
+                    if evidence.transformed { labels.append(cleanupText("transform")) }
+                    if evidence.compressed { labels.append(cleanupText("compression")) }
+                }
+                rows.append(CleanupRow(id: section.rawValue + a.id + "/" + b.id, ids: [a.id, b.id],
+                                       title: labels.joined(separator: " · "), keeper: match.keeper, crop: match.evidence?.crop))
+            }
+        case .quality, .pending, .locked:
+            for id in run.order {
+                guard let photo = photos[id] else { continue }
+                let include = section == .pending ? decisions.isStaged(photo.key) : section == .locked ? decisions.isLocked(photo.key)
+                    : (photo.closed || photo.blurry) && !decisions.isSeen(photo.key) && !decisions.isStaged(photo.key)
+                if include { rows.append(CleanupRow(id: id, ids: [id], title: section.title)) }
+            }
+        default:
+            for record in decisions.history {
+                guard record.keys.allSatisfy({ photos[$0.id]?.key == $0 }) else { continue }
+                switch (section, record.kind) {
+                case (.later, .later), (.kept, .keepBoth), (.ignored, .notSimilar), (.done, .completed), (.done, .seen):
+                    rows.append(CleanupRow(id: record.id.uuidString, ids: record.keys.map(\.id), title: section.title, record: record))
+                default: break
+                }
+            }
+        }
+        return rows
+    }
+}

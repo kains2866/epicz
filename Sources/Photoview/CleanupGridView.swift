@@ -335,6 +335,8 @@ private final class PhotoCell: NSCollectionViewItem {
             labels.append(text)
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: text)!)
             let label = NSTextField(labelWithString: text)
+            label.textColor = .white
+            icon.contentTintColor = .white
             label.font = .systemFont(ofSize: 11, weight: .medium)
             label.lineBreakMode = .byTruncatingTail
             let row = NSStackView(views: [icon, label])
@@ -342,7 +344,7 @@ private final class PhotoCell: NSCollectionViewItem {
             row.edgeInsets = NSEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
             row.wantsLayer = true
             row.layer?.cornerRadius = 4
-            row.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            row.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
             badges.addArrangedSubview(row)
         }
         if photo.locked { badge("lock.fill", L10n.t("cleanup.ui.locked", "已锁定")) }
