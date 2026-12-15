@@ -1271,7 +1271,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(beginEdit): return canEditSavedStill || liveTarget(nil) != nil
         case #selector(editLivePhoto(_:)): return liveTarget(menuItem) != nil
         case #selector(deleteFromPhotosLibrary(_:)): return canDeleteFromPhotosLibrary(menuItem)
-        case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
+        case #selector(copy(_:)), #selector(copyImage(_:)), #selector(copySelectedImages(_:)), #selector(copyFileNames(_:)), #selector(copyAllText(_:)):
             return canCopy(action, sender: menuItem)
         case #selector(exportOriginalResources(_:)): return canStartOriginals(menuItem)
         case #selector(setLibraryRatingMenu(_:)), #selector(ViewerViewController.setRatingMenu(_:)):
