@@ -15,6 +15,7 @@ final class CleanupController: NSViewController {
     private var previewMetadata: [URL: String] = [:]
 
     private var result = CleanupResult()
+    private var groupedPrimaries = Set<URL>()
     private var category: CleanupCategory = .similar
     /// 用户手动改过的勾选，覆盖默认建议
     private var userChecked = Set<URL>()
@@ -269,6 +270,9 @@ final class CleanupController: NSViewController {
         lastBuild = Date()
         let focused = focusedUnit?.primary
         result = CleanupResult.build(units: units, scanner: scanner)
+        groupedPrimaries = Set(result.groups.values.joined().lazy.flatMap { $0.units.map(\.primary) })
+        // 分组消失后清除手动勾选，保留取消勾选，避免再次出现时自动选中。
+        userChecked.formIntersection(groupedPrimaries)
         for c in CleanupCategory.allCases { rows[c]?.count = result.count(c) }
         reloadGrid(keeping: focused)
     }
@@ -276,7 +280,8 @@ final class CleanupController: NSViewController {
     private var sections: [CleanupGroup] { result.groups[category] ?? [] }
 
     private func isChecked(_ url: URL) -> Bool {
-        (result.suggested.contains(url) || userChecked.contains(url)) && !userUnchecked.contains(url)
+        groupedPrimaries.contains(url) && (result.suggested.contains(url) || userChecked.contains(url))
+            && !userUnchecked.contains(url)
     }
 
     private func setChecked(_ url: URL, _ on: Bool) {
@@ -492,7 +497,9 @@ final class CleanupController: NSViewController {
         }
     }
 
-    private func trashConfirmed(_ sel: [CleanupUnit]) {
+    private func trashConfirmed(_ reviewed: [CleanupUnit]) {
+        // 确认窗口打开期间扫描仍可能重排分组，只处理仍勾选的已审阅照片。
+        let sel = reviewed.filter { isChecked($0.primary) }
         guard !sel.isEmpty, !isTrashing else { return }
         let selections = sel.map {
             Array(Set((scannedFiles[$0.primary] ?? []) + ViewerViewController.trashFiles(for: $0.allURLs)))
@@ -563,7 +570,10 @@ final class CleanupController: NSViewController {
     func debugTogglePreview() { togglePreview() }
     func debugTrash() { trashConfirmed(checkedUnits) }
     func debugUndo() { undo() }
-    func debugCheck(_ url: URL) { setChecked(url, true) }
+    func debugCheck(_ url: URL) {
+        guard let ip = indexPath(of: url), !isChecked(url) else { return }
+        toggle(at: ip)
+    }
     var debugStatus: String { statusLabel.stringValue }
     var debugSummary: String {
         let cats = CleanupCategory.allCases.map { "\($0)=\(result.count($0))" }.joined(separator: " ")

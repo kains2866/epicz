@@ -111,8 +111,8 @@ extension ViewerViewController {
             try fm.moveItem(at: file, to: file.appendingPathExtension("original"))
             try replacement.write(to: file)
         }
-        func waitFor(_ condition: () -> Bool) async -> Bool {
-            for _ in 0..<120 {
+        func waitFor(attempts: Int = 120, _ condition: () -> Bool) async -> Bool {
+            for _ in 0..<attempts {
                 if condition() { return true }
                 try? await Task.sleep(nanoseconds: 25_000_000)
             }
@@ -297,10 +297,23 @@ extension ViewerViewController {
 
             let cleanupDir = dir.appendingPathComponent("cleanup-safety", isDirectory: true)
             try fm.createDirectory(at: cleanupDir, withIntermediateDirectories: false)
-            let replaced = cleanupDir.appendingPathComponent("replaced.jpg")
-            let safe = cleanupDir.appendingPathComponent("safe.jpg")
-            for file in [replaced, safe] { try data.write(to: file) }
-            let cleanupPhotos = CleanupUnit.make(from: [replaced, safe].map { ImageItem(url: $0) })
+            // A sharp duplicate leaves no blurry singleton when only the copy moves.
+            let pattern = NSImage(size: NSSize(width: 512, height: 512), flipped: false) { rect in
+                NSColor.white.setFill()
+                rect.fill()
+                NSColor.black.setFill()
+                for x in stride(from: 0, to: 512, by: 16) {
+                    NSRect(x: CGFloat(x), y: 0, width: 8, height: 512).fill()
+                    NSRect(x: 0, y: CGFloat(x), width: 512, height: 8).fill()
+                }
+                return true
+            }
+            guard let pixels = pattern.tiffRepresentation,
+                  let sharp = NSBitmapImageRep(data: pixels)?.representation(using: .jpeg, properties: [:]) else { return 1 }
+            let replaced = cleanupDir.appendingPathComponent("original.jpg")
+            let safe = cleanupDir.appendingPathComponent("original-copy.jpg")
+            for file in [replaced, safe] { try sharp.write(to: file) }
+            let cleanupPhotos = CleanupUnit.make(from: [replaced, safe].map { ImageItem(url: $0, fileSize: sharp.count) })
             var overlapping = CleanupResult()
             overlapping.groups[.duplicate] = [CleanupGroup(units: cleanupPhotos)]
             overlapping.groups[.blurry] = [CleanupGroup(units: [cleanupPhotos[1]])]
@@ -313,11 +326,18 @@ extension ViewerViewController {
             cleanupWindow.setContentSize(NSSize(width: 960, height: 600))
             cleanupWindow.orderFront(nil)
             defer { cleanupWindow.orderOut(nil) }
+            guard await waitFor(attempts: 600, { cleanup.isScanFinished }),
+                  cleanup.debugSummary.contains("checked=1"), cleanup.debugSummary.contains("duplicate=2") else {
+                check(false, "cleanup duplicate scan finished=\(cleanup.isScanFinished) \(cleanup.debugSummary)")
+                cleanup.finish(nil)
+                return finish()
+            }
             let backup = cleanupDir.appendingPathComponent("backup.jpg")
             try fm.moveItem(at: replaced, to: backup)
             try data.write(to: replaced)
+            cleanup.debugSelect(.duplicate)
             cleanup.debugCheck(replaced)
-            cleanup.debugCheck(safe)
+            check(cleanup.debugSummary.contains("checked=2"), "cleanup adds the manually checked keeper to the suggested copy")
             cleanup.trashCurrent(nil)
             if let sheet = cleanupWindow.attachedSheet {
                 cleanupWindow.endSheet(sheet, returnCode: .alertFirstButtonReturn)
@@ -339,12 +359,24 @@ extension ViewerViewController {
             let cleanupDone = await waitFor { !fm.fileExists(atPath: safe.path) && cleanup.canUndo }
             check(cleanupDone && (try? Data(contentsOf: replaced)) == data,
                   "cleanup retains a same-path replacement and trashes a verified selection")
+            check(cleanup.debugSummary.contains("units=1 checked=0") && CleanupCategory.allCases.allSatisfy {
+                cleanup.debugSummary.contains("\($0)=0")
+            },
+                  "partial failure drops the checked survivor when its duplicate group disappears")
+            cleanup.trashCurrent(nil)
+            check(cleanupWindow.attachedSheet == nil, "cleanup cannot review a hidden survivor for another trash operation")
+            if let sheet = cleanupWindow.attachedSheet {
+                cleanupWindow.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+                _ = await waitFor { cleanupWindow.attachedSheet == nil }
+            }
             if let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .capsLock],
                                            timestamp: 0, windowNumber: cleanupWindow.windowNumber, context: nil,
                                            characters: "Z", charactersIgnoringModifiers: "Z", isARepeat: false, keyCode: 6) {
                 _ = cleanup.grid.performKeyEquivalent(with: undo)
             }
-            check(!cleanup.canUndo && (try? Data(contentsOf: safe)) == data, "Command-Z with Caps Lock restores the verified photo")
+            check(!cleanup.canUndo && (try? Data(contentsOf: safe)) == sharp, "Command-Z with Caps Lock restores the verified photo")
+            check(cleanup.debugSummary.contains("units=2 checked=1") && cleanup.debugSummary.contains("duplicate=2"),
+                  "undo restores the duplicate group without resurrecting the manual keeper selection")
             cleanup.finish(nil)
 
             try sidecarText.write(to: sidecar, atomically: true, encoding: .utf8)
