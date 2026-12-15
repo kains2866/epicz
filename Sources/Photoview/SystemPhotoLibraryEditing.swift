@@ -360,12 +360,15 @@ private final class PendingEdit {
 }
 
 final class SystemPhotoLibraryEditing: LibraryEditingProviding {
+    nonisolated static let writes = DispatchGroup()
     @MainActor private static var activeSaves = 0
     @MainActor static func submitChange<T>(_ change: @escaping () throws -> T, completion: @escaping (Result<T, Error>) -> Void) {
         activeSaves += 1
+        writes.enter()
         saves.async {
             let result = Result { try change() }
             DispatchQueue.main.async {
+                defer { writes.leave() }
                 activeSaves -= 1
                 completion(result)
             }
