@@ -18,6 +18,10 @@ struct ImageItem {
     /// 放进这个文件夹的时间（访达的「添加日期」）；拷卡、下载、拖进来的时间，和拍摄、修改时间都不一样
     var added: Date?
     var fileID: UInt64?
+    var changed: Date?
+    var thumbnailStamp: FolderWatcher.Stamp? {
+        FolderWatcher.Stamp(modified: modified, size: fileSize, fileID: fileID, changed: changed)
+    }
 }
 
 /// 「只看」筛选：已标记，或某个星级以上
@@ -501,7 +505,7 @@ final class FolderModel {
                          created: v?.creationDate, fileSize: v?.fileSize ?? 0,
                          marked: Marks.isMarked(tagNames: tags) || (card?.contains(CardMarks.normalized(u.lastPathComponent)) ?? false),
                          tagColors: FinderTags.colors(fromTagNames: tags), added: v?.addedToDirectoryDate,
-                         fileID: FolderWatcher.Stamp.fileID(in: v, at: u))
+                         fileID: FolderWatcher.Stamp.fileID(in: v, at: u), changed: v?.attributeModificationDate)
     }
 
     struct DiskChanges {
@@ -574,7 +578,7 @@ final class FolderModel {
                     result.missing.insert(url)
                 }
             }
-            guard let stamp, stamp.modified != item.modified || stamp.size != item.fileSize || stamp.fileID != item.fileID else { continue }
+            guard let stamp, stamp != item.thumbnailStamp else { continue }
             result.stamps[url] = stamp
             if !FolderWatcher.isOwnWrite(url, stamp) {
                 result.changed.append(url)
@@ -603,6 +607,7 @@ final class FolderModel {
             item.modified = stamp.modified
             item.fileSize = stamp.size
             item.fileID = stamp.fileID
+            item.changed = stamp.changed
         }
     }
 
@@ -763,7 +768,7 @@ final class FolderModel {
             item = ImageItem(url: item.url.deletingLastPathComponent().appendingPathComponent(newName),
                              pixelSize: item.pixelSize, modified: item.modified, created: item.created,
                              fileSize: item.fileSize, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
-                             tagColors: item.tagColors, added: item.added, fileID: item.fileID)
+                             tagColors: item.tagColors, added: item.added, fileID: item.fileID, changed: item.changed)
         }
         if Self.mergeRawJPEG { refreshPairing() }
         else { updateKnownPairs(allItems) }

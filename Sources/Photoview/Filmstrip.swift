@@ -398,6 +398,18 @@ final class FilmstripItem: NSCollectionViewItem {
     private let innerRing = NSView()
     /// SDK 未提供 NSCollectionViewItem.indexPath，手动记录
     var itemIndex: Int = -1
+    var representedURL: URL?
+    var representedStamp: FolderWatcher.Stamp?
+    var thumbnailRequest: Operation?
+    var hasThumbnail: Bool { holder.layer?.contents != nil }
+
+    func clearFolderThumbnail() {
+        thumbnailRequest?.cancel()
+        thumbnailRequest = nil
+        representedURL = nil
+        representedStamp = nil
+        setThumbnail(nil)
+    }
 
     override func loadView() {
         let v = NSView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
@@ -431,6 +443,9 @@ final class FilmstripItem: NSCollectionViewItem {
 
     /// 测试用：这一格是否垫着棋盘格
     var debugChecker: Bool { holder.layer?.backgroundColor != nil }
+    #if DEBUG
+    var debugThumbnail: CGImage? { holder.layer?.contents as! CGImage? }
+    #endif
 
     /// 拖动时跟着鼠标走的小图
     var thumbnailImage: NSImage? {
@@ -517,8 +532,7 @@ final class FilmstripItem: NSCollectionViewItem {
     override func prepareForReuse() {
         super.prepareForReuse()
         itemIndex = -1
-        holder.layer?.contents = nil
-        holder.layer?.backgroundColor = nil
+        clearFolderThumbnail()
         if hasMarkIcon { markIcon.isHidden = true }
         if hasTagDots { tagDots.isHidden = true }
         if hasDuration { durationLabel.isHidden = true }

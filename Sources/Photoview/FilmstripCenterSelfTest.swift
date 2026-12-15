@@ -18,6 +18,7 @@ enum FilmstripCenterSelfTest {
             return window
         }
         FilmstripView.thumbSize = 64
+        exerciseFolderThumbnails(in: fixtures, host: host, check: check)
         let folder = ViewerViewController()
         let folderWindow = host(folder)
         defer { folderWindow.orderOut(nil) }

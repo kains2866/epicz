@@ -32,9 +32,11 @@ final class ExtDiskCache {
     struct SourceVersion {
         private let url: URL
         private let fingerprint: String
+        private let changed: Date?
 
         init(url: URL, volume: VolumeInfo, stamp: FolderWatcher.Stamp) {
             self.url = url
+            changed = stamp.changed
             let root = volume.root.standardizedFileURL.path
             let prefix = root.hasSuffix("/") ? root : root + "/"
             let path = url.path
@@ -47,7 +49,8 @@ final class ExtDiskCache {
 
         fileprivate var stillMatchesFile: Bool {
             guard let volume = Volumes.cachedInfo(for: url), let stamp = FolderWatcher.stamp(of: url) else { return false }
-            return fingerprint == SourceVersion(url: url, volume: volume, stamp: stamp).fingerprint
+            return (changed == nil || changed == stamp.changed) &&
+                fingerprint == SourceVersion(url: url, volume: volume, stamp: stamp).fingerprint
         }
 
         func key(for kind: Kind) -> String {
@@ -115,7 +118,7 @@ final class ExtDiskCache {
     }
 
     func register(items: [ImageItem], volumeKey: String?) {
-        register(stamps: items.map { ($0.url, FolderWatcher.Stamp(modified: $0.modified, size: $0.fileSize, fileID: $0.fileID)) },
+        register(stamps: items.map { ($0.url, $0.thumbnailStamp) },
                  volumeKey: volumeKey)
     }
 
@@ -358,10 +361,12 @@ final class ExtDiskCache {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
-    func sourceVersion(for url: URL) -> SourceVersion? {
+    func sourceVersion(for url: URL, stamp expected: FolderWatcher.Stamp? = nil) -> SourceVersion? {
         guard Self.enabled, !Video.isVideo(url), Volumes.isSlowStorage(url) else { return nil }
         let std = url.standardizedFileURL
         guard let volume = Volumes.cachedInfo(for: std) else { return nil }
+        // 排队后目录可能已重新登记；本次解码始终使用入队时的文件版本。
+        if let expected { return SourceVersion(url: std, volume: volume, stamp: expected) }
         lock.lock()
         let registered = stamps[std]
         lock.unlock()
