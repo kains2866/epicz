@@ -270,7 +270,7 @@ final class EpiczLUTCoreTests: XCTestCase {
         try FileManager.default.removeItem(at: source)
         try expect(store.load(first.asset).title == "Fixture Look", "import still depends on source")
         try expect(store.load(second.asset).dimension == 17, "second import could not be loaded")
-        try expect(EpiczLUTStore.applicationSupport().rootDirectory.lastPathComponent == "LUTs", "wrong App Support directory")
+        try expect(EpiczLUTStore.applicationSupport(directoryName: "app.test").rootDirectory.path.hasSuffix("/app.test/LUTs"), "wrong App Support directory")
     }
 
     func testRejectsInvalidImports() throws {

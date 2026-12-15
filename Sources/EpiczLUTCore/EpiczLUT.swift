@@ -299,11 +299,11 @@ package struct EpiczLUTStore: Sendable {
         let presets: [EpiczLUTPreset]
     }
 
-    package static func applicationSupport() throws -> Self {
+    package static func applicationSupport(directoryName: String) throws -> Self {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw EpiczLUTError.applicationSupportUnavailable
         }
-        let appDirectory = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kains2866.epicz",
+        let appDirectory = base.appendingPathComponent(directoryName,
                                                        isDirectory: true)
         return Self(rootDirectory: appDirectory.appendingPathComponent("LUTs", isDirectory: true))
     }

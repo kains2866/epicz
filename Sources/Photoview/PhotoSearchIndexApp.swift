@@ -8,7 +8,7 @@ typealias PhotoSearchIndexRetention = PhotoSearchIndexCore.PhotoSearchIndexReten
 extension PhotoSearchIndex {
     static let shared = PhotoSearchIndex(
         root: QuietTest.on ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kains2866.epicz", isDirectory: true)
+            .appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
             .appendingPathComponent("PhotoSearchIndex", isDirectory: true),
         persistRetention: !QuietTest.on,
         requireProcessLock: true

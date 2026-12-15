@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 // App Store 版在沙盒里读不了 ~/Library/Logs/DiagnosticReports，这个功能整个不编进去
 
@@ -85,10 +86,12 @@ enum CrashReporter {
 
     // MARK: - 找报告（启动时只列一次目录）
 
-    /// 文件名 Flipic-YYYY-MM-DD-HHMMSS.ips 里的本地时间
-    static func date(fromName name: String) -> Date? {
-        guard name.hasPrefix("Flipic-"), name.hasSuffix(".ips") else { return nil }
-        let core = name.dropFirst("Flipic-".count).dropLast(".ips".count)
+    private static let logger = Logger(subsystem: AppInfo.dataFolderName, category: "CrashReports")
+
+    static func date(fromName name: String, executable: String = AppInfo.executableName) -> Date? {
+        let prefix = executable + "-"
+        guard name.hasPrefix(prefix), name.hasSuffix(".ips") else { return nil }
+        let core = name.dropFirst(prefix.count).dropLast(".ips".count)
         let p = core.split(separator: "-", omittingEmptySubsequences: false)
         guard p.count == 4, p[3].count == 6, let y = Int(p[0]), let mo = Int(p[1]), let d = Int(p[2]), let t = Int(p[3]) else { return nil }
         var c = DateComponents()
@@ -103,7 +106,12 @@ enum CrashReporter {
         guard enabled(in: c.store, key: c.enabledKey), let bundleID = c.bundleID else { return nil }
         let last = (c.store.object(forKey: c.handledKey) as? Double) ?? 0
         let oldest = c.now.addingTimeInterval(-maxAge)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: c.reportsDir.path)) ?? []
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: c.reportsDir.path) }
+        catch {
+            logger.error("Cannot enumerate diagnostic reports (code \((error as NSError).code))")
+            return nil
+        }
         var cands: [(name: String, date: Date)] = []
         for n in names {
             guard let d = date(fromName: n), d.timeIntervalSince1970 > last, d >= oldest, d <= c.now.addingTimeInterval(3600) else { continue }
@@ -112,7 +120,13 @@ enum CrashReporter {
         guard let newest = cands.map({ $0.date }).max() else { return nil }
         for cand in cands.sorted(by: { $0.date > $1.date }) {
             let url = c.reportsDir.appendingPathComponent(cand.name)
-            guard let data = try? Data(contentsOf: url), headerBundleID(data) == bundleID,
+            let data: Data
+            do { data = try Data(contentsOf: url) }
+            catch {
+                logger.error("Cannot read diagnostic report (code \((error as NSError).code))")
+                continue
+            }
+            guard headerBundleID(data) == bundleID,
                   let cond = condense(data: data, home: c.home) else { continue }
             return Pending(file: url, date: cand.date, condensed: cond, handledMark: newest)
         }

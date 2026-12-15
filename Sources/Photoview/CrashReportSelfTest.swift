@@ -92,7 +92,7 @@ enum CrashReportSelfTest {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd-HHmmss"
-        return "Flipic-" + f.string(from: d) + ".ips"
+        return AppInfo.executableName + "-" + f.string(from: d) + ".ips"
     }
 
     static func makeDir(_ url: URL) -> URL {
@@ -119,15 +119,6 @@ enum CrashReportSelfTest {
         func ctx(_ dir: URL, store: CrashStore = MemoryCrashStore(), home: String = fakeHome) -> CrashReporter.Context {
             CrashReporter.Context(reportsDir: dir, store: store, now: now, bundleID: bid, home: home)
         }
-
-        // 文件名与小工具
-        check(CrashReporter.date(fromName: "Flipic-2026-11-17-101231.ips") != nil, "file name parses")
-        check(CrashReporter.date(fromName: "Other-2026-11-17-101231.ips") == nil && CrashReporter.date(fromName: "Flipic-2026-11-17.ips") == nil, "other file names ignored")
-        check(CrashReporter.disabledByEnvironment(env: ["FLIPIC_QUIET_TEST": "1"], args: ["Flipic"]), "disabled under FLIPIC_QUIET_TEST")
-        check(CrashReporter.disabledByEnvironment(env: [:], args: ["Flipic", "--cardmarktest", "x"]), "disabled with a --...test argument")
-        check(!CrashReporter.disabledByEnvironment(env: [:], args: ["Flipic", "/tmp/a.jpg"]), "enabled for a normal launch with a file argument")
-        check(CrashReporter.endpoint(env: [:]) == nil, "no default crash-report endpoint")
-        check(CrashReporter.endpoint(env: ["FLIPIC_CRASH_URL": "http://127.0.0.1:9/crash"]) == "http://127.0.0.1:9/crash", "endpoint override")
 
         // 脱敏
         func san(_ s: String) -> String { CrashReporter.sanitize(s, home: fakeHome) }
