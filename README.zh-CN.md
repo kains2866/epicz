@@ -112,6 +112,8 @@ bash scripts/test_app_identity.sh build/epicz.app
 
 ## 鸣谢
 
-感谢 **xmasdong** 开源 [Flipic Lens](https://github.com/xmasdong/flipic)。epicz 在该项目基础上独立维护。[图标源文件](scripts/icon/epicz.svg) 将小写字母 e 融入日落时的海浪。在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
+感谢 **xmasdong** 开源 [Flipic Lens](https://github.com/xmasdong/flipic)。epicz 在该项目基础上独立维护。
+
+epicz 的图标「镜中暮色」在镜片里映出落日与山海。在 macOS 上运行 `uv run scripts/icon/make_icon.py`，可从 [1024 × 1024 母版](scripts/icon/epicz-lens.png) 重新生成应用和文档图标。
 
 epicz 按 [MIT 许可证](LICENSE) 分发。仓库和构建出的应用均保留原版权声明与许可证。

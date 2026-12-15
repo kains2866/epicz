@@ -112,6 +112,8 @@ The `packaging` suite runs `scripts/release_preflight.sh` to build and inspect t
 
 ## Acknowledgments
 
-epicz is independently maintained and builds on [Flipic Lens](https://github.com/xmasdong/flipic) by **xmasdong**. The [epicz icon](scripts/icon/epicz.svg) traces a lowercase e in a wave at sunset. Run `uv run scripts/icon/make_icon.py` on macOS to regenerate the app and documentation icons.
+epicz is independently maintained and builds on [Flipic Lens](https://github.com/xmasdong/flipic) by **xmasdong**.
+
+The [epicz icon](scripts/icon/epicz-lens.png) shows a coastal sunset reflected in a camera lens. Run `uv run scripts/icon/make_icon.py` on macOS to regenerate the app and documentation icons from the 1024 × 1024 master.
 
 epicz is distributed under the [MIT License](LICENSE). The original copyright notice and license are included in the repository and the built application.
