@@ -1,7 +1,12 @@
 import Foundation
 
 @MainActor final class FolderSessionController {
-    let folder = FolderModel(photoSearchIndex: .shared)
+    private(set) var folder = FolderModel(photoSearchIndex: .shared)
+
+    func install(_ replacement: FolderModel) {
+        folder.closePhotoSearchIndexSource()
+        folder = replacement
+    }
     private var scanNumber = 0
     private var scanning = false
     private var rescan = false

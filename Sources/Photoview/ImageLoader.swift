@@ -25,7 +25,7 @@ final class ImageLoader {
     private func publish(_ box: CGBox, for url: URL, to cache: KeyedCache, generation: Int) {
         publicationLock.withLock {
             guard generation == invalidation else { return }
-            cache.set(box, for: url, cost: pixelBytes(box.image))
+            cache.set(box, for: url, cost: pixelBytes(box.image), preferLarger: cache === thumbCache)
             if cache === previewCache { draftCache.remove(url) }
         }
     }
@@ -340,9 +340,11 @@ final class ImageLoader {
         ctx.interpolationQuality = .high
         ctx.draw(src, in: CGRect(x: 0, y: 0, width: w, height: h))
         guard let img = ctx.makeImage() else { return }
-        publish(CGBox(image: img, px: px, thumbnailStamp: stamp), for: url, to: thumbCache, generation: generation)
-        if opaque, let version {
-            let orig = cachedInfo(for: url)?.pixelSize ?? CGSize(width: src.width, height: src.height)
+        // A by-product of a draft is not an attempted thumbnail decode.
+        let orig = cachedInfo(for: url)?.pixelSize
+        publish(CGBox(image: img, px: 0, thumbnailStamp: stamp, original: orig),
+                for: url, to: thumbCache, generation: generation)
+        if opaque, let version, let orig {
             ExtDiskCache.shared.store(img, origSize: orig, for: version, kind: .thumb)
         }
     }
@@ -590,14 +592,14 @@ final class ImageLoader {
 
     /// 文件夹传入枚举时的版本，不在主线程探测磁盘；迟到的旧解码不能冒充新版本缓存。
     /// 格子调大后旧的小图也不算命中（Retina 两倍像素）。
-    func cachedThumb(for url: URL, stamp: FolderWatcher.Stamp? = nil) -> CGImage? {
-        guard let hit = thumbCache.object(url, stamp: stamp), hit.px >= FilmstripView.thumbPixel else { return nil }
+    func cachedThumb(for url: URL, stamp: FolderWatcher.Stamp? = nil, minimum: CGFloat = FilmstripView.thumbPixel) -> CGImage? {
+        guard let hit = thumbCache.object(url, stamp: stamp), hit.satisfiesThumbnail(minimum) else { return nil }
         return hit.image
     }
 
     func thumb(for url: URL, targetPixel: CGFloat? = nil, stamp: FolderWatcher.Stamp? = nil) -> CGImage? {
         let px = targetPixel ?? FilmstripView.thumbPixel
-        if let hit = thumbCache.object(url, stamp: stamp), hit.px >= px { return hit.image }
+        if let hit = cachedThumb(for: url, stamp: stamp, minimum: px) { return hit }
         let generation = cacheGeneration
         return autoreleasepool {
             let slow = Volumes.isSlowStorage(url)
@@ -605,7 +607,7 @@ final class ImageLoader {
             if let version,
                let disk = ExtDiskCache.shared.load(for: version, kind: .thumb, minLongEdge: px) {
                 publishInfo(disk.info, for: url, generation: generation)
-                publish(CGBox(image: disk.image, px: px, thumbnailStamp: stamp),
+                publish(CGBox(image: disk.image, px: 0, thumbnailStamp: stamp, original: disk.info.pixelSize),
                         for: url, to: thumbCache, generation: generation)
                 return disk.image
             }
@@ -654,11 +656,11 @@ final class ImageLoader {
             }
             guard let img = decoded else { return nil }
             let finalMeta = meta ?? cachedInfo(for: url) ?? info(for: url)
-            if let version, finalMeta?.isAnimated != true {
-                let orig = finalMeta?.pixelSize ?? CGSize(width: img.width, height: img.height)
-                ExtDiskCache.shared.store(img, origSize: orig, for: version, kind: .thumb)
+            if let version, let finalMeta, !finalMeta.isAnimated {
+                ExtDiskCache.shared.store(img, origSize: finalMeta.pixelSize, for: version, kind: .thumb)
             }
-            publish(CGBox(image: img, px: px, thumbnailStamp: stamp), for: url, to: thumbCache, generation: generation)
+            publish(CGBox(image: img, px: px, thumbnailStamp: stamp, original: finalMeta?.pixelSize),
+                    for: url, to: thumbCache, generation: generation)
             return img
         }
     }
@@ -783,8 +785,18 @@ final class CGBox: NSObject {
     let image: CGImage
     let px: CGFloat
     let thumbnailStamp: FolderWatcher.Stamp?
+    let original: CGSize?
+    var actualEdge: CGFloat { CGFloat(max(image.width, image.height)) }
 
-    init(image: CGImage, px: CGFloat, thumbnailStamp: FolderWatcher.Stamp? = nil) {
+    func satisfiesThumbnail(_ minimum: CGFloat) -> Bool {
+        if max(actualEdge, px) >= minimum { return true }
+        guard let original else { return false }
+        let edge = max(original.width, original.height)
+        return edge > 0 && actualEdge >= edge
+    }
+
+    init(image: CGImage, px: CGFloat, thumbnailStamp: FolderWatcher.Stamp? = nil, original: CGSize? = nil) {
+        self.original = original
         self.thumbnailStamp = thumbnailStamp
         self.image = image
         self.px = px
@@ -813,9 +825,17 @@ final class KeyedCache {
         return hit
     }
 
-    func set(_ box: CGBox, for url: URL, cost: Int) {
+    func set(_ box: CGBox, for url: URL, cost: Int, preferLarger: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
+        if preferLarger, let hit = cache.object(forKey: url as NSURL), hit.thumbnailStamp == box.thumbnailStamp {
+            // The largest decode and the highest attempted tier may finish in either order.
+            let image = hit.actualEdge >= box.actualEdge ? hit.image : box.image
+            let merged = CGBox(image: image, px: max(hit.px, box.px), thumbnailStamp: box.thumbnailStamp,
+                               original: box.original ?? hit.original)
+            cache.setObject(merged, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+            return
+        }
         // 缓存淘汰后旧解码也可能完成，不能让它挤掉已经写入的较新版本。
         if let existing = cache.object(forKey: url as NSURL)?.thumbnailStamp,
            existing != box.thumbnailStamp,

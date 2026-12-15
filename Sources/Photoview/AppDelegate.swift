@@ -1835,6 +1835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #selector(ViewerViewController.toggleInfoPanel(_:)): .info,
         #selector(ViewerViewController.toggleInfoLevel(_:)): .infoLevel,
         #selector(ViewerViewController.toggleFilmstrip(_:)): .filmstrip,
+        #selector(ViewerViewController.toggleThumbnailGallery(_:)): .thumbnailGallery,
         #selector(ViewerViewController.toggleLUTPanel(_:)): .lutPanel,
         #selector(ViewerViewController.toggleSlideshow(_:)): .slideshow,
         #selector(ViewerViewController.revealInFinder(_:)): .reveal,
@@ -2159,6 +2160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(m, L10n.t("menu.focusPeaking", "焦点峰值"), #selector(ViewerViewController.toggleFocusPeaking(_:)))
             item(m, L10n.t("menu.afPoint", "显示相机对焦框"), #selector(ViewerViewController.toggleAFPoint(_:)))
             item(m, L10n.t("menu.filmstrip", "缩略图栏"), #selector(ViewerViewController.toggleFilmstrip(_:)))
+            item(m, ShortcutAction.thumbnailGallery.title, #selector(ViewerViewController.toggleThumbnailGallery(_:)))
             #if FLIPIC_PRO
             item(m, L10n.t("wb.menu.hideSidebar", "隐藏边栏"), #selector(WorkbenchViewController.toggleSidebar(_:)), "s", [.control, .command])
             #endif
@@ -2359,6 +2361,18 @@ private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
+        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),
+           MainActor.assumeIsolated({
+               let canvas = (window.contentViewController as? ViewerViewController)?.imageView
+                   ?? (window.contentViewController as? SystemPhotoLibraryViewController)?.canvas
+               return canvas?.consumesGalleryRepeat(event) == true
+           }) { return true }
+        if let window = NSApp.keyWindow, let host = window.contentViewController as? GalleryHost,
+           window.attachedSheet == nil, !(window.firstResponder is NSText),
+           let panel = MainActor.assumeIsolated({ host.gallery.panel }) {
+            if action != nil { MainActor.assumeIsolated { panel.handle(event) }; return true }
+            return super.performKeyEquivalent(with: event)
+        }
         if event.isARepeat, action?.allowsViewerRepeat == false,
            let window = NSApp.keyWindow, !(window.firstResponder is NSText),
            window.contentViewController is ViewerViewController || window.contentViewController is SystemPhotoLibraryViewController {
@@ -2367,6 +2381,13 @@ private final class ViewerMainMenu: NSMenu {
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
             let folder = window.contentViewController as? ViewerViewController
             let photos = window.contentViewController as? SystemPhotoLibraryViewController
+            if action == .thumbnailGallery, folder != nil || photos != nil {
+                MainActor.assumeIsolated {
+                    folder?.toggleThumbnailGallery(nil)
+                    photos?.toggleThumbnailGallery(nil)
+                }
+                return true
+            }
             if action == .cleanup, folder != nil || photos != nil {
                 folder?.toggleCleanup(nil)
                 photos?.toggleCleanup(nil)

@@ -1830,3 +1830,13 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";
 "live.exposure" = "Phơi sáng";
+
+/* Thumbnail gallery */
+"menu.thumbnailGallery" = "Thư viện hình thu nhỏ";
+"gallery.fit" = "Vừa khung";
+"gallery.fill" = "Lấp đầy";
+"gallery.size" = "Cỡ hình thu nhỏ trong thư viện";
+"gallery.open" = "Mở một ảnh";
+"guide.galleryLayout" = "Vừa khung hiển thị toàn bộ ảnh. Lấp đầy cắt các cạnh của hình thu nhỏ để phủ kín ô.";
+"guide.gallerySelect" = "Giữ ⌘ và bấm để chọn nhiều ảnh hoặc giữ ⇧ và bấm để chọn một dải ảnh. Nhấn Esc để quay lại và hủy thay đổi vùng chọn.";
+"guide.galleryOpen" = "Nhấn ↩ hoặc kéo thanh trượt trong thư viện đến cuối rồi thả để mở ảnh đang được đặt tiêu điểm và giữ nguyên vùng chọn.";

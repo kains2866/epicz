@@ -18,6 +18,12 @@ final class LibraryVideoPlayback {
     private var playbackError: NSObjectProtocol?
     private var keyMonitor: Any?
     private var playerView: LibraryVideoPlayerView?
+    func pauseForGallery() -> Bool {
+        guard let player = playerView?.player else { stop(); return false }
+        let resume = player.timeControlStatus != .paused
+        player.pause()
+        return resume
+    }
     private(set) var status: LibraryImageStatus? {
         didSet {
             let showedStatusAction = bar.showsStatusAction

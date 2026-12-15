@@ -103,6 +103,8 @@ enum FilmstripCenterSelfTest {
         let snapshot = FakeAssets(count: 32)
         source.loads.last?.finish([], snapshot)
         photos.view.layoutSubtreeIfNeeded()
+        folder.open(url: dir.appendingPathComponent("photos"))
+        exerciseStationaryPointer(folder, photos, check: check)
         exercise("Photos", photos.strip, displayed: { Int(photos.displayedAsset?.id ?? "") ?? -1 }, refresh: {
             source.changed?()
             source.loads.last?.finish([], snapshot)
@@ -199,6 +201,97 @@ enum FilmstripCenterSelfTest {
              FilmstripSelectionRules.next(in: [4], displayed: 4, delta: 1, wrap: true), nil)
         NSLog("FILMSTRIPCENTER summary %d checks, %d failures", checks, failures)
         return failures
+    }
+
+    private static func exerciseStationaryPointer(_ folder: ViewerViewController, _ photos: SystemPhotoLibraryViewController,
+                                                  check: (Bool, String) -> Void) {
+        let original = ViewerViewController.toolbarMode
+        defer { ViewerViewController.toolbarMode = original }
+        func buttons(_ view: NSView) -> [NSButton] {
+            if let button = view as? NSButton { return [button] }
+            return view.subviews.flatMap(buttons)
+        }
+        let viewers: [NSViewController] = [folder, photos]
+        let actions = [#selector(folder.navigateForward(_:)), #selector(folder.navigateBackward(_:)), #selector(folder.zoomFit(_:))]
+        func press(_ button: NSButton) {
+            let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            guard let window = button.window,
+                  let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
+                  let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.1,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
+            else { check(false, "cannot synthesize button press"); return }
+            // AppKit may consume mouse-up inside its nested button tracking loop.
+            NSApp.postEvent(up, atStart: true)
+            window.sendEvent(down)
+            if let release = NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true) {
+                window.sendEvent(release)
+            }
+        }
+        for mode in [ViewerViewController.ToolbarMode.mouseMove, .edges] {
+            ViewerViewController.toolbarMode = mode
+            for action in actions {
+                let controls = viewers.compactMap { viewer -> NSButton? in
+                    viewer.view.layoutSubtreeIfNeeded()
+                    guard let button = buttons(viewer.view).first(where: { $0.action == action }) else { return nil }
+                    let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view)
+                    if viewer === folder { folder.pointerMoved(to: point) } else { photos.moveBrowsePointer(to: point) }
+                    return button
+                }
+                guard controls.count == 2 else { check(false, "missing \(action) controls"); continue }
+                spin(0.25)
+                for _ in 0..<3 {
+                    for button in controls { button.performClick(nil) }
+                    spin(1.1)
+                }
+                for (viewer, button) in zip(viewers, controls) {
+                    let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view.superview)
+                    check(viewer.view.hitTest(point) === button && !button.isHiddenOrHasHiddenAncestor,
+                          "\(type(of: viewer)) \(mode) keeps \(action) clickable beyond the hide deadline")
+                    let others = buttons(viewer.view).filter { $0 !== button && $0.action.map(actions.contains) == true }
+                    check(others.allSatisfy(\.isHiddenOrHasHiddenAncestor), "\(type(of: viewer)) \(mode) hides unrelated controls")
+                    press(button)
+                }
+                let expected = action == actions.first ? 4 : 0
+                check(folder.folder.index == expected && photos.displayedAsset?.id == String(expected),
+                      "\(mode) delivers the click after the deadline for \(action)")
+            }
+            if mode == .mouseMove {
+                for viewer in viewers { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: viewer.view.window) }
+            } else {
+                folder.pointerMoved(to: NSPoint(x: 360, y: 240))
+                photos.moveBrowsePointer(to: NSPoint(x: 360, y: 240))
+            }
+            spin(1.6)
+            folder.navigateForward(nil)
+            photos.navigateForward(nil)
+            for viewer in viewers {
+                check(buttons(viewer.view).filter { $0.action.map(actions.contains) == true }.allSatisfy(\.isHiddenOrHasHiddenAncestor),
+                      "\(type(of: viewer)) \(mode) keeps controls hidden when paging after departure")
+            }
+            folder.goFirst(nil)
+            photos.goFirst(nil)
+        }
+
+        let arrow = NSView(frame: NSRect(x: 12, y: 200, width: 44, height: 56))
+        let visibility = ViewerControlVisibility(targets: { $0 == .left ? [arrow] : [] },
+                                                 requiredZones: { [.top] }) { _, _ in }
+        visibility.pointerMoved(to: CGPoint(x: 34, y: 228), in: folder.view.bounds)
+        visibility.scheduleHide(.left, after: 0.01)
+        spin(0.1)
+        check(visibility.shownZones == [.left, .top], "hover and required search survive a hide deadline")
+        arrow.setFrameOrigin(NSPoint(x: 12, y: 300))
+        spin(1.2)
+        check(visibility.shownZones == [.top], "relayout releases the stationary hover and preserves search")
+        for mode in [ViewerViewController.ToolbarMode.mouseMove, .edges] {
+            ViewerViewController.toolbarMode = mode
+            let tracking = ViewerControlVisibility(targets: { $0 == .left ? [arrow] : [] },
+                                                   livePointer: { CGPoint(x: 360, y: 240) }) { _, _ in }
+            tracking.pointerMoved(to: CGPoint(x: 34, y: 328), in: folder.view.bounds)
+            tracking.scheduleHide(.left, after: 0.01)
+            spin(0.1)
+            check(!tracking.shownZones.contains(.left), "\(mode) releases hover after dragging away without mouseMoved")
+        }
     }
 
     private static func exerciseThumbSettings(_ photos: SystemPhotoLibraryViewController, source: FakeLibrary,

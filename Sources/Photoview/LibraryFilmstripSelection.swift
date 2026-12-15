@@ -5,6 +5,13 @@ struct LibraryFilmstripSelection {
     private(set) var members: [Int: String] = [:]
     private var anchor: (position: Int, id: String)?
     var orderedIDs: [String] { members.keys.sorted().compactMap { members[$0] } }
+    var rangeAnchor: Int? { anchor?.position }
+
+    /// Build a new selection away from the live strip. Publish it only if the projection is still current.
+    mutating func includeGalleryItem(_ position: Int, id: String, isAnchor: Bool) {
+        members[position] = id
+        if isAnchor { anchor = (position, id) }
+    }
 
     /// Applies the shared Finder-style click rules to this snapshot. Positions map back to identities
     /// so a later snapshot refresh can reconcile the group.

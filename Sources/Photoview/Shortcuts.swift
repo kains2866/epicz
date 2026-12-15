@@ -76,7 +76,7 @@ enum ShortcutAction: String, CaseIterable {
     case toggleApp
     case prev, next, first, last
     case zoomIn, zoomOut, zoomAtPointer, actualSize, peek, fullscreen
-    case info, infoLevel, filmstrip, slideshow, rotateCW, rotateCCW, straighten, border
+    case info, infoLevel, filmstrip, thumbnailGallery, slideshow, rotateCW, rotateCCW, straighten, border
     case histogram, clipping, focusPeaking, afPoint
     case rename, trash, edit, reveal, exportAs, exportWatermarked, exportFolder, exportPresets, saveRotation
     case cleanup, batchConvert, batchRename, wallpaper
@@ -191,7 +191,7 @@ enum ShortcutAction: String, CaseIterable {
         switch self {
         case .toggleApp: return .global
         case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .peek, .zoomEye: return .browse
-        case .fullscreen, .info, .infoLevel, .filmstrip, .slideshow, .rotateCW, .rotateCCW, .straighten, .border,
+        case .fullscreen, .info, .infoLevel, .filmstrip, .thumbnailGallery, .slideshow, .rotateCW, .rotateCCW, .straighten, .border,
              .histogram, .clipping, .focusPeaking, .afPoint: return .view
         case .rename, .trash, .edit, .reveal, .exportAs, .exportWatermarked, .exportFolder, .exportPresets, .saveRotation, .share: return .file
         case .preset1, .preset2, .preset3, .preset4, .preset5, .preset6, .preset7, .preset8, .preset9: return .file
@@ -221,6 +221,7 @@ enum ShortcutAction: String, CaseIterable {
         case .info: return L10n.t("menu.info", "照片信息")
         case .infoLevel: return L10n.t("sc.a.infoLevel", "照片信息：常用 / 全部")
         case .filmstrip: return L10n.t("menu.filmstrip", "缩略图栏")
+        case .thumbnailGallery: return L10n.t("menu.thumbnailGallery", "图库")
         case .slideshow: return L10n.t("menu.slideshow", "幻灯片放映")
         case .rotateCW: return L10n.t("menu.rotateCW", "向右旋转 90°")
         case .rotateCCW: return L10n.t("menu.rotateCCW", "向左旋转 90°")
@@ -301,6 +302,7 @@ enum ShortcutAction: String, CaseIterable {
         case .info: return KeyCombo(keyCode: 34, chars: "i")
         case .infoLevel: return KeyCombo(keyCode: 34, mods: .shift, chars: "i")
         case .filmstrip: return KeyCombo(keyCode: 17, chars: "t")
+        case .thumbnailGallery: return KeyCombo(keyCode: 17, mods: [.command, .shift], chars: "t")
         case .slideshow: return KeyCombo(keyCode: 1, chars: "s")
         case .rotateCW: return KeyCombo(keyCode: 15, chars: "r")
         case .rotateCCW: return KeyCombo(keyCode: 37, chars: "l")
@@ -408,7 +410,7 @@ enum Shortcuts {
         #else
         defersToCustomBinding = [.beforeAfter, .zoomEye, .photoSearch, .lutPanel, .workbench].contains(action)
         #endif
-        if defersToCustomBinding, let defaultCombo,
+        if defersToCustomBinding || action == .thumbnailGallery, let defaultCombo,
            ShortcutAction.allCases.contains(where: {
                $0 != action && $0.isAvailable && same(overrides[$0.rawValue], defaultCombo)
            }) { return nil }

@@ -55,6 +55,16 @@ enum SystemPhotoLibraryDeletionSelfTest {
             var switchedWindow: ((NSApplication.ModalResponse) -> Void)?
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 source.loads.last?.finish([], initial)
+                if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                characters: "T", charactersIgnoringModifiers: "T", isARepeat: false, keyCode: 17) {
+                    check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true && viewer.gallery.active,
+                          "gallery key equivalent opens in the active Photos window")
+                    check(!delegate.validateMenuItem(command), "gallery disables deletion on the original selection")
+                    delegate.deleteFromPhotosLibrary(command)
+                    check(sheets.isEmpty && deleter.requests.isEmpty, "retained deletion action is inert during gallery browsing")
+                    viewer.gallery.panel?.cancelOperation(nil)
+                } else { check(false, "create gallery key event") }
                 SystemPhotoLibrarySelfTest.hoverBar(.bottom, in: viewer)
                 let controls = viewer.view.subviews.flatMap(\.subviews)
                 let strip = viewer.strip.collectionView

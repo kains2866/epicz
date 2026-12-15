@@ -94,7 +94,17 @@ final class ExtDiskCache {
     /// 目录枚举阶段已拿到的 (size, mtime)，避免查缓存键时再去外接盘 stat()
     private var stamps: [URL: (volumeKey: String, stamp: FolderWatcher.Stamp)] = [:]
     /// 正在后台写盘的键（去重 & 限制积压）
-    private var pendingWrites = Set<String>()
+    private struct Candidate {
+        let image: CGImage
+        let origSize: CGSize
+        let version: SourceVersion
+        var edge: Int { min(max(image.width, image.height), Int(ExtDiskCache.maxPreviewEdge)) }
+    }
+    private struct PendingWrite {
+        var bestEdge: Int
+        var next: Candidate?
+    }
+    private var pendingWrites = [String: PendingWrite]()
     /// 上次 touch mtime 的时间（同一键 1 小时内不重复 touch，减少 SSD 写放大）
     private var touchedAt: [String: TimeInterval] = [:]
     private var bytesWrittenSinceTrim: Int64 = 0
@@ -207,7 +217,7 @@ final class ExtDiskCache {
         let origLong = max(hdr.origSize.width, hdr.origSize.height)
         let need = min(minLongEdge, origLong > 0 ? origLong : minLongEdge)
         // 缓存图比当前窗口需要的明显小太多（例如 1080p 换到 5K 屏），不勉强用，回源重解更清的并覆盖
-        guard CGFloat(hdr.encodedLongEdge) >= need * 0.85 else { return nil }
+        guard CGFloat(hdr.encodedLongEdge) >= need * (kind == .thumb ? 1 : 0.85) else { return nil }
         let jpegSlice = data.subdata(in: Self.headerBytes..<data.count)
         guard let src = CGImageSourceCreateWithData(jpegSlice as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
@@ -226,26 +236,50 @@ final class ExtDiskCache {
               !ImageLoader.isHDR(image), version.stillMatchesFile else { return }
         let key = version.key(for: kind)
 
+        let candidate = Candidate(image: image, origSize: origSize, version: version)
         lock.lock()
-        // 已经排着写、或者队列积压太多（连翻几十张）时跳过，等用户停下来自然会写入正在看的图
-        if pendingWrites.contains(key) || pendingWrites.count >= 24 {
-            lock.unlock()
+        defer { lock.unlock() }
+        if let pending = pendingWrites[key] {
+            if candidate.edge > pending.bestEdge {
+                pendingWrites[key] = PendingWrite(bestEdge: candidate.edge, next: candidate)
+            }
             return
         }
-        pendingWrites.insert(key)
-        lock.unlock()
-
-        let quality: Double = kind == .preview ? 0.86 : 0.80
-        // 缩略图上限放宽到 640 px（覆盖工作台最大格子 320pt @2x），否则工作台 384px 格子写盘被截到 240px、下次重开直接 miss
-        let capEdge: CGFloat = kind == .preview ? Self.maxPreviewEdge : max(FilmstripView.thumbPixel, 640)
+        guard pendingWrites.count < 24 else { return }
+        pendingWrites[key] = PendingWrite(bestEdge: candidate.edge, next: candidate)
+        #if DEBUG
+        debugScheduledWrites += 1
+        #endif
         writeQueue.async { [weak self] in
             guard let self else { return }
-            defer {
-                self.lock.lock()
-                self.pendingWrites.remove(key)
-                self.lock.unlock()
+            while let next = self.takeCandidate(for: key) {
+                self.write(next, key: key, kind: kind)
             }
-            let targetImg = Self.downscaleIfNeeded(image, maxEdge: capEdge)
+        }
+    }
+
+    private func takeCandidate(for key: String) -> Candidate? {
+        lock.withLock {
+            guard let next = pendingWrites[key]?.next else {
+                pendingWrites[key] = nil
+                return nil
+            }
+            pendingWrites[key]?.next = nil
+            return next
+        }
+    }
+
+    private func write(_ candidate: Candidate, key: String, kind: Kind) {
+        let quality: Double = kind == .preview ? 0.86 : 0.80
+        let origSize = candidate.origSize
+        autoreleasepool {
+            let dst = self.directory.appendingPathComponent("\(key).fpc")
+            if let file = try? FileHandle(forReadingFrom: dst) {
+                defer { try? file.close() }
+                if let data = try? file.read(upToCount: Self.headerBytes),
+                   let header = self.parseHeader(data), header.encodedLongEdge >= candidate.edge { return }
+            }
+            let targetImg = Self.downscaleIfNeeded(candidate.image, maxEdge: Self.maxPreviewEdge)
             let encodedLong = max(targetImg.width, targetImg.height)
             let jpeg = NSMutableData()
             guard let dest = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { return }
@@ -264,7 +298,7 @@ final class ExtDiskCache {
 
             let fm = FileManager.default
             try? fm.createDirectory(at: self.directory, withIntermediateDirectories: true)
-            let dst = self.directory.appendingPathComponent("\(key).fpc")
+            guard candidate.version.stillMatchesFile else { return }
             let tmp = self.directory.appendingPathComponent(".\(key)-\(UUID().uuidString).tmp")
             do {
                 try payload.write(to: tmp)
@@ -292,6 +326,15 @@ final class ExtDiskCache {
     func scheduleStartupTrim() {
         writeQueue.asyncAfter(deadline: .now() + 8) { [weak self] in self?.trimLRU() }
     }
+
+    #if DEBUG
+    private(set) var debugScheduledWrites = 0
+    func debugWhileWritesSuspended(_ body: () -> Void) {
+        writeQueue.suspend()
+        defer { writeQueue.resume() }
+        body()
+    }
+    #endif
 
     /// 供测试等后台写盘全部落地
     func debugFlushWrites() {

@@ -3,7 +3,9 @@ import ImageIO
 import PhotosUI
 import UniformTypeIdentifiers
 
-final class ViewerViewController: NSViewController {
+final class ViewerViewController: NSViewController, GalleryHost {
+
+    let gallery = ThumbnailGalleryCoordinator()
 
     private let session = FolderSessionController()
     var folder: FolderModel { session.folder }
@@ -345,6 +347,7 @@ final class ViewerViewController: NSViewController {
         imageView.onLast = { [weak self] in self?.goTo(max(self?.folder.count ?? 1, 1) - 1) }
         imageView.onToggleInfo = { [weak self] in self?.toggleInfoPanel(nil) }
         imageView.onToggleFilmstrip = { [weak self] in self?.toggleFilmstrip(nil) }
+        imageView.onToggleGallery = { [weak self] in self?.toggleThumbnailGallery(nil) }
         imageView.onToggleFullscreen = { [weak self] in
             guard let window = self?.view.window else { return }
             self?.imageView.endPeek()
@@ -355,6 +358,7 @@ final class ViewerViewController: NSViewController {
         imageView.onRename = { [weak self] in self?.renameCurrent(nil) }
         imageView.onKeyIntercept = { [weak self] event in
             guard let self else { return false }
+            if let panel = self.gallery.panel { panel.handle(event); return true }
             #if !FLIPIC_PRO
             if event.isARepeat, Shortcuts.action(for: event) == .beforeAfter { return true }
             #endif
@@ -563,7 +567,11 @@ final class ViewerViewController: NSViewController {
     private lazy var controlVisibility = ViewerControlVisibility(
         targets: { [weak self] in self?.zoneTargets($0) ?? [] },
         requiredZones: { [weak self] in self?.showingFolderSearch == true ? [.top] : [] },
-        keepsHoveredControls: { [weak self] in self?.peekSaved == nil && self?.compareView == nil }
+        keepsHoveredControls: { [weak self] in self?.peekSaved == nil && self?.compareView == nil },
+        livePointer: { [weak self] in
+            guard let view = self?.view, let window = view.window, window.isKeyWindow else { return nil }
+            return view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        }
     ) { [weak self] showing, hiding in
         guard let self else { return }
         if showing.contains(.top) { self.placeFileName() }
@@ -616,6 +624,7 @@ final class ViewerViewController: NSViewController {
 
     /// 鼠标在窗口里移动（p 是 view 坐标）。滚轮、触控板轻扫、按键都不走这里
     func pointerMoved(to p: CGPoint) {
+        guard !gallery.active else { return }
         guard peekSaved == nil, compareView == nil, folder.current != nil else { return }
         controlVisibility.pointerMoved(to: p, in: imageView.frame)
     }
@@ -1278,6 +1287,7 @@ final class ViewerViewController: NSViewController {
     }
 
     private func reloadPhotoSearchProjection(previous: URL?, picked: [URL]) {
+        defer { refreshGallery() }
         prefetchedURLs.removeAll()
         filmstrip.collectionView.reloadData()
         if let current = folder.current?.url {
@@ -1318,6 +1328,7 @@ final class ViewerViewController: NSViewController {
     func show(photo url: URL) {
         let path = url.standardizedFileURL.path
         if let i = folder.items.firstIndex(where: { $0.url.standardizedFileURL.path == path }) {
+            gallery.invalidate()
             exitCompare()
             if i != folder.index { goTo(i) }
         } else {
@@ -1326,10 +1337,11 @@ final class ViewerViewController: NSViewController {
     }
 
     /// 从访达多选几张一起打开（同一个文件夹）：打开第一张，并在缩略图栏里选中这几张，← → 只在它们之间翻
-    func open(urls: [URL]) {
+    func open(urls: [URL], prepared: FolderModel? = nil) {
         guard let first = urls.first else { return }
         let want = Set(urls.map(\.standardizedFileURL))
-        open(url: first, preferring: want)
+        open(url: first, preferring: want, prepared: prepared)
+        guard !gallery.active else { return }
         let idx = Set(want.compactMap { folder.index(of: $0) }).sorted()
         guard idx.count > 1 else { return }
         selectFilmstripItems(idx)
@@ -1346,11 +1358,28 @@ final class ViewerViewController: NSViewController {
         if idx.count > 1 { flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5) }
     }
 
-    func open(url: URL, preferring explicit: Set<URL> = []) {
+    static func prepareFolder(_ url: URL, preferring explicit: Set<URL>) -> FolderModel? {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        let candidate = FolderModel(photoSearchIndex: .shared)
+        guard candidate.open(url: url, preferring: explicit) else {
+            candidate.closePhotoSearchIndexSource()
+            return nil
+        }
+        return candidate
+    }
+
+    func open(url: URL, preferring explicit: Set<URL> = [], prepared: FolderModel? = nil) {
         if ViewerWindowController.isPhotosPackage(url) {
             (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
             return
         }
+        // Stage a replacement before touching the live projection or closing its search session.
+        var replacement = prepared
+        if gallery.active {
+            replacement = Self.prepareFolder(url, preferring: explicit)
+            guard replacement != nil else { NSSound.beep(); return }
+        }
+        gallery.invalidate()
         closeCleanupForTransition()
         closePhotoSearchForTransition()
         exitCompare()
@@ -1387,7 +1416,9 @@ final class ViewerViewController: NSViewController {
                 }
             }
         }
-        let ok = folder.open(url: url, preferring: explicit)
+        let ok: Bool
+        if let replacement { session.install(replacement); ok = true }
+        else { ok = folder.open(url: url, preferring: explicit) }
         if ok { ExtDiskCache.shared.register(items: folder.allItems) }
         updateSortButtonTip()
         emptyState.isHidden = ok
@@ -1496,7 +1527,7 @@ final class ViewerViewController: NSViewController {
             fullRequested = loader.cachedFull(for: url) != nil
             shown = .sharp
             adopt(hit, logicalSize: info.pixelSize, resetToFit: resetToFit, isNew: true)
-            if info.isAnimated { imageView.startAnimatedPlayback(url: url) }
+            if info.isAnimated && !gallery.active { imageView.startAnimatedPlayback(url: url) }
             if rapidPaging {
                 updateSmartCache(prefetch: false)
                 scheduleDrafts(includeCurrent: false)
@@ -1601,7 +1632,7 @@ final class ViewerViewController: NSViewController {
         shown = .sharp
         adopt(image, logicalSize: info.pixelSize, resetToFit: first && shownResetToFit, isNew: first)
         // 动图：ImageIO 在主队列按帧时长驱动播放
-        if info.isAnimated { imageView.startAnimatedPlayback(url: url) }
+        if info.isAnimated && !gallery.active { imageView.startAnimatedPlayback(url: url) }
     }
 
     /// 低清图上屏：第一次算换了新图（重置旋转、按住的缩放照常恢复），之后的更清楚的版本原位替换
@@ -1803,6 +1834,7 @@ final class ViewerViewController: NSViewController {
     }
 
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        defer { if gallery.active && (!changes.changed.isEmpty || changes.sidecars != nil) { refreshGallery() } }
         if changes.listingFailed || !changes.added.isEmpty || !changes.missing.isEmpty ||
             !changes.changed.isEmpty || !changes.folded.isEmpty || !changes.replacements.isEmpty {
             cleanup?.invalidate()
@@ -2326,6 +2358,7 @@ final class ViewerViewController: NSViewController {
 
     /// 重排后当前看的图不变，只更新序号、胶片条与预取窗口
     private func applySort() {
+        defer { refreshGallery() }
         updateSortButtonTip()
         guard folder.totalCount > 0 else { return }
         exitCompare()
@@ -2607,6 +2640,7 @@ final class ViewerViewController: NSViewController {
 
     /// 编辑 › 全选（⌘A）：输入框或实况文本选中时全选文字；看图默认模式下全选当前列表里的全部照片
     @objc override func selectAll(_ sender: Any?) {
+        if let panel = gallery.panel { panel.selectAll(sender); return }
         if let text = view.window?.firstResponder as? NSText { text.selectAll(sender); return }
         if liveText?.hasTextSelection == true, let sv = liveText?.selectionView {
             _ = sv.tryToPerform(#selector(NSText.selectAll(_:)), with: sender)
@@ -2815,8 +2849,8 @@ final class ViewerViewController: NSViewController {
         return panes[compareActive].imageView
     }
 
-    @objc func zoomIn(_ sender: Any?) { zoomTarget.zoomIn() }
-    @objc func zoomOut(_ sender: Any?) { zoomTarget.zoomOut() }
+    @objc func zoomIn(_ sender: Any?) { if let panel = gallery.panel { panel.larger() } else { zoomTarget.zoomIn() } }
+    @objc func zoomOut(_ sender: Any?) { if let panel = gallery.panel { panel.smaller() } else { zoomTarget.zoomOut() } }
     @objc func zoomFit(_ sender: Any?) { zoomTarget.fit(animate: true) }
     @objc func zoomActual(_ sender: Any?) { zoomTarget.actualSize() }
 
@@ -2871,7 +2905,74 @@ final class ViewerViewController: NSViewController {
         if exifPanel.isHidden { toggleInfoPanel(nil) }
     }
 
+    private var canEnterGallery: Bool {
+        mainViewerActive && folder.current != nil && cleanup == nil && border == nil && !isProcessing &&
+        !isStraightening && !imageView.isCropping && !slideshowActive && peekSaved == nil &&
+        !rotationPromptOpen && savingURL == nil && view.window?.attachedSheet == nil && view.window != nil
+    }
+
+    @objc func toggleThumbnailGallery(_ sender: Any?) {
+        if let panel = gallery.panel { panel.openFocused(); return }
+        guard canEnterGallery, let url = folder.current?.url else { return }
+        // No gallery session exists until the rotation guard succeeds. Cancel and failure leave the viewer live.
+        let generation = folderGeneration
+        let enter = { [weak self] in
+            guard let self, self.canEnterGallery, !self.gallery.active, self.folderGeneration == generation,
+                  self.folder.current?.url == url else { return }
+            self.presentGallery()
+        }
+        if !holdForUnsavedRotation(enter) { enter() }
+    }
+
+    private func presentGallery() {
+        let indices = IndexSet(filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
+        let selection = GallerySelection(current: folder.index, selected: indices, anchor: stripAnchor)
+        let wasPlaying = video.isPlaying, animated = imageView.isAnimated
+        let original = folder.current
+        video.pause()
+        stopLivePhoto()
+        imageView.stopAnimation()
+        filmstrip.cancelCentering()
+        setControlsVisible(false)
+        gallery.present(in: view, canvas: imageView, snapshot: .folder(folder.items, thumbQueue), selection: selection,
+                        toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
+            guard let self else { return }
+            if let target {
+                guard self.canEnterGallery, panel.snapshot.matches(target, in: .folder(self.folder.items, self.thumbQueue), at: target)
+                else { self.refreshGallery(); return }
+            }
+            let same = original?.url == self.folder.current?.url && original?.thumbnailStamp == self.folder.current?.thumbnailStamp
+            self.gallery.dismiss(canvas: self.imageView, target: target, current: same ? original.map { .file($0.url) } : nil)
+            self.imageView.endGalleryInput()
+            if let target {
+                let paths = panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) }
+                self.filmstrip.collectionView.selectionIndexPaths = Set(paths)
+                self.stripAnchor = panel.selection.anchor ?? target
+                let previous = self.keepStripSelection
+                self.keepStripSelection = true
+                defer { self.keepStripSelection = previous }
+                self.folder.jump(to: target)
+                self.showImage(resetToFit: true)
+                self.refreshExportControl()
+                self.filmstrip.scrollTo(index: target)
+            } else if same {
+                if wasPlaying && !self.video.isPlaying { self.video.toggle() }
+                if let url = original?.url, animated || self.loader.cachedInfo(for: url)?.isAnimated == true {
+                    self.imageView.startAnimatedPlayback(url: url)
+                }
+            }
+            self.updateControlsPresence()
+        }
+    }
+
+    private func refreshGallery() {
+        guard let panel = gallery.panel else { return }
+        guard folder.current != nil else { gallery.invalidate(); return }
+        panel.replace(.folder(folder.items, thumbQueue), current: folder.index)
+    }
+
     @objc func toggleFilmstrip(_ sender: Any?) {
+        if let panel = gallery.panel { panel.onStrip?(); return }
         let show = filmstrip.isHidden
         filmstrip.isHidden = !show
         filmstripHeight.constant = show ? FilmstripView.stripHeight : 0
@@ -3038,6 +3139,7 @@ final class ViewerViewController: NSViewController {
     }
 
     private func refreshRawJPEGList() {
+        defer { refreshGallery() }
         guard folder.folderURL != nil, cleanup == nil else { return }
         if !mainViewerActive { exitCompare() }
         let items = folder.items
@@ -3108,6 +3210,7 @@ final class ViewerViewController: NSViewController {
         case #selector(toggleInfoPanel(_:)): return .info
         case #selector(toggleInfoLevel(_:)): return .infoLevel
         case #selector(toggleFilmstrip(_:)): return .filmstrip
+        case #selector(toggleThumbnailGallery(_:)): return .thumbnailGallery
         case #selector(exportAs(_:)): return .exportAs
         case #selector(exportToFolder(_:)): return .exportFolder
         case #selector(renameCurrent(_:)): return .rename
@@ -3539,6 +3642,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func stopFolderSession() {
+        gallery.invalidate()
         guard isViewLoaded else { return }
         NotificationCenter.default.removeObserver(self, name: Recents.didChange, object: nil)
         session.cancelRendering()
@@ -5331,6 +5435,7 @@ final class ViewerViewController: NSViewController {
     }
 
     func showStartPage() {
+        gallery.invalidate()
         closeCleanupForTransition()
         closePhotoSearchForTransition()
         exitCompare()
@@ -6489,6 +6594,7 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let valid = gallery.validate(menuItem, canEnter: canEnterGallery) { return valid }
         if menuItem.action == #selector(batchRename(_:)) { return canBatchRename }
         if menuItem.action == #selector(revealInFinder(_:)) { menuItem.title = L10n.t("menu.reveal", "在 Finder 中显示") }
         if menuItem.action == #selector(setWallpaper(_:)) { menuItem.title = L10n.t("menu.wallpaper", "设为桌面壁纸") }

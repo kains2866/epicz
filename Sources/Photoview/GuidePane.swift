@@ -124,6 +124,8 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         section(
             ShortcutAction.Group.browse.title, [t("sc.fixed", "⌘O"), t("set.trackpadNote", "双指左右滑翻页")],
             [.filmstrip, .info, .zoomEye, .histogram, .clipping, .focusPeaking, .afPoint])
+        section(t("menu.view", "显示") + " → " + ShortcutAction.thumbnailGallery.title,
+                ContextHelp.gallerySteps, [.thumbnailGallery])
         section(
             ShortcutAction.Group.pick.title,
             [

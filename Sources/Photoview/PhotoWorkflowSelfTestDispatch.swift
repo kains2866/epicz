@@ -15,6 +15,12 @@ extension AppDelegate {
     }
 
     func dispatchPhotoWorkflowSelfTest(buildMenu: () -> Void) -> Bool {
+        if let fixtures = photoWorkflowFixtures(for: "--thumbnail-gallery-test") {
+            Theme.apply()
+            buildMenu()
+            Task { @MainActor in exit(await ThumbnailGallerySelfTest.run(in: fixtures)) }
+            return true
+        }
         if let fixtures = photoWorkflowFixtures(for: "--cleanup-window-test") {
             Theme.apply()
             buildMenu()

@@ -1835,3 +1835,13 @@ Return  重新命名目前圖片
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";
 "live.exposure" = "曝光";
+
+/* Thumbnail gallery */
+"menu.thumbnailGallery" = "圖庫";
+"gallery.fit" = "完整顯示";
+"gallery.fill" = "填滿格子";
+"gallery.size" = "圖庫縮圖大小";
+"gallery.open" = "開啟單張照片";
+"guide.galleryLayout" = "「完整顯示」會顯示整張照片，「填滿格子」會裁去縮圖邊緣。";
+"guide.gallerySelect" = "按住 ⌘ 點選多張，按住 ⇧ 選取範圍。按 Esc 放棄這次選取並返回。";
+"guide.galleryOpen" = "按 ↩ 或將圖庫內的滑桿拖到最末端再放開，即可開啟焦點照片並保留選取範圍。";

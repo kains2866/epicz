@@ -1,0 +1,488 @@
+import AppKit
+
+enum GalleryPreferences {
+    private static let sizeKey = "thumbnailGallery.size"
+    private static let fillKey = "thumbnailGallery.fill"
+    static var fill: Bool {
+        get { UserDefaults.standard.bool(forKey: fillKey) }
+        set { UserDefaults.standard.set(newValue, forKey: fillKey) }
+    }
+    static var size: Double {
+        get {
+            let stored = UserDefaults.standard.object(forKey: sizeKey) as? Double ?? 0.25
+            return (0...1).contains(stored) ? stored : 0.25
+        }
+        set { if (0...1).contains(newValue) { UserDefaults.standard.set(newValue, forKey: sizeKey) } }
+    }
+    static var fitTitle: String { L10n.t("gallery.fit", "完整显示") }
+    static var fillTitle: String { L10n.t("gallery.fill", "铺满格子") }
+    static var sizeTitle: String { L10n.t("gallery.size", "图库缩略图大小") }
+    static var openTitle: String { L10n.t("gallery.open", "打开单图") }
+}
+
+private final class GalleryGrid: NSCollectionView {
+    weak var gallery: ThumbnailGalleryView?
+    override var acceptsFirstResponder: Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { return }
+        gallery?.click(path.item, flags: event.modifierFlags, double: event.clickCount == 2)
+    }
+    override func keyDown(with event: NSEvent) { gallery?.handle(event) }
+    override func selectAll(_ sender: Any?) { gallery?.selectAll(sender) }
+    override func magnify(with event: NSEvent) { gallery?.zoom(event, delta: event.magnification) }
+    override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) || gallery?.trackingZoom == true {
+            gallery?.zoom(event, delta: event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 300 : 12))
+        } else { super.scrollWheel(with: event) }
+    }
+}
+
+private final class GallerySlider: NSSlider {
+    weak var gallery: ThumbnailGalleryView?
+    private(set) var tracking = false
+    override func mouseDown(with event: NSEvent) {
+        tracking = true
+        gallery?.beginZoom(at: nil)
+        super.mouseDown(with: event)
+        tracking = false
+        gallery?.finishZoom()
+    }
+}
+
+@MainActor
+final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    struct Anchor { let index: Int; let fraction: CGFloat; let y: CGFloat }
+    private let grid = GalleryGrid()
+    private let scroll = NSScrollView()
+    private let flow = ThumbnailGalleryLayout()
+    private let bar = NSStackView()
+    private let counter = NSTextField(labelWithString: "")
+    private let slider = GallerySlider()
+    private let open = NSButton()
+    private let mode = NSSegmentedControl()
+    private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
+    private var settle: DispatchWorkItem?
+    private var reconciliation: Task<Void, Never>?
+    private var committing: Task<Void, Never>?
+    private(set) var librarySelection: LibraryFilmstripSelection?
+    private static let selectionBatchSize = 256
+    private var requests: ThumbnailGalleryRequests
+    private(set) var snapshot: GallerySnapshot
+    private(set) var selection: GallerySelection
+    private var current: Int
+    private var firstClick: (Int, GallerySelection)?
+    private var zoomAnchor: Anchor?
+    private var previousSize = GalleryPreferences.size
+    private var initialOffset: CGFloat?
+    private var viewportSize = CGSize.zero
+    private var suspended = false
+    private var fill = GalleryPreferences.fill
+    private let step = 0.1
+    private var endpoint: Double { 1 + step }
+    var trackingZoom: Bool { zoomAnchor != nil }
+    var onExit: ((Int?) -> Void)?
+    var onStrip: (() -> Void)?
+    var offset: CGFloat { scroll.contentView.bounds.minY }
+    var visibleIndices: [Int] { grid.indexPathsForVisibleItems().map(\.item) }
+    var columns: Int { flow.metrics?.columns ?? 1 }
+    override var isFlipped: Bool { true }
+
+    init(snapshot: GallerySnapshot, selection: GallerySelection, offset: CGFloat?) {
+        self.snapshot = snapshot
+        self.selection = selection
+        current = selection.focus
+        requests = ThumbnailGalleryRequests(snapshot)
+        initialOffset = offset
+        super.init(frame: .zero)
+        wantsLayer = true
+        setAccessibilityLabel(ShortcutAction.thumbnailGallery.title)
+        grid.gallery = self
+        grid.collectionViewLayout = flow
+        grid.register(ThumbnailGalleryItem.self, forItemWithIdentifier: ThumbnailGalleryItem.reuse)
+        grid.dataSource = self
+        grid.delegate = self
+        grid.isSelectable = false
+        grid.autoresizingMask = [.width]
+        grid.backgroundColors = [.windowBackgroundColor]
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = grid
+        addSubview(scroll)
+        addSubview(bar)
+        bar.spacing = 8
+        bar.alignment = .centerY
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        center.addObserver(self, selector: #selector(preferencesChanged), name: SettingsWindowController.didChange, object: nil)
+        center.addObserver(self, selector: #selector(updateHint), name: Shortcuts.didChange, object: nil)
+        center.addObserver(self, selector: #selector(windowResigned(_:)), name: NSWindow.didResignKeyNotification, object: nil)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        func button(_ symbol: String, _ title: String, _ action: Selector, control existing: NSButton? = nil) {
+            let control = existing ?? NSButton()
+            control.bezelStyle = .texturedRounded
+            control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            if control.image == nil { control.title = title }
+            control.target = self
+            control.action = action
+            control.toolTip = title
+            control.setAccessibilityLabel(title)
+            bar.addArrangedSubview(control)
+        }
+        button("rectangle", GalleryPreferences.openTitle, #selector(openFocused), control: open)
+        updateHint()
+        counter.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        counter.textColor = .secondaryLabelColor
+        bar.addArrangedSubview(counter)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        bar.addArrangedSubview(spacer)
+        mode.segmentCount = 2
+        mode.trackingMode = .selectOne
+        for (i, title) in [GalleryPreferences.fitTitle, GalleryPreferences.fillTitle].enumerated() {
+            if let icon = NSImage(systemSymbolName: i == 0 ? "rectangle.compress.vertical" : "rectangle.expand.vertical", accessibilityDescription: title) {
+                mode.setImage(icon, forSegment: i)
+            } else { mode.setLabel(title, forSegment: i) }
+            mode.setToolTip(title, forSegment: i)
+        }
+        mode.selectedSegment = fill ? 1 : 0
+        mode.target = self
+        mode.action = #selector(changeGalleryMode)
+        bar.addArrangedSubview(mode)
+        compactMode.addItems(withTitles: ["", GalleryPreferences.fitTitle, GalleryPreferences.fillTitle])
+        compactMode.imagePosition = .imageOnly
+        compactMode.target = self
+        compactMode.action = #selector(changeCompactMode)
+        compactMode.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        syncMode()
+        bar.addArrangedSubview(compactMode)
+        button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller))
+        slider.gallery = self
+        slider.maxValue = endpoint
+        slider.doubleValue = previousSize
+        slider.isContinuous = true
+        slider.target = self
+        slider.action = #selector(slid)
+        slider.setAccessibilityLabel(GalleryPreferences.sizeTitle)
+        slider.toolTip = GalleryPreferences.sizeTitle
+        bar.addArrangedSubview(slider)
+        slider.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button("plus.magnifyingglass", ShortcutAction.zoomIn.title, #selector(larger))
+        refresh()
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+    override var wantsUpdateLayer: Bool { true }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); scrolled() }
+
+    override func layout() {
+        super.layout()
+        let margin = GalleryMetrics.gap
+        let top = max(safeAreaInsets.top, window?.contentView === self ? 0 : window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0)
+        let height = max(open.fittingSize.height, mode.fittingSize.height) + 2 * margin
+        counter.isHidden = bounds.width < 520
+        mode.isHidden = bounds.width < 480
+        compactMode.isHidden = !mode.isHidden
+        bar.frame = CGRect(x: margin, y: top + margin, width: max(0, bounds.width - 2 * margin), height: height - 2 * margin)
+        let rect = CGRect(x: 0, y: top + height, width: bounds.width, height: max(0, bounds.height - height - top))
+        guard rect.size != viewportSize, rect.width > 0, rect.height > 0 else { return }
+        let first = viewportSize == .zero
+        let anchor = first ? nil : visibleAnchor(at: nil)
+        viewportSize = rect.size
+        scroll.frame = rect
+        scroll.layoutSubtreeIfNeeded()
+        applySize(anchor)
+        if first {
+            if let initialOffset { scrollTo(initialOffset) }
+            reveal(current, centered: true)
+            initialOffset = nil
+        }
+    }
+
+    func takeFocus() { window?.makeFirstResponder(grid) }
+
+    func suspend() {
+        committing?.cancel()
+        committing = nil
+        librarySelection = nil
+        reconciliation?.cancel()
+        reconciliation = nil
+        suspended = true
+        zoomAnchor = nil
+        firstClick = nil
+        settle?.cancel()
+        requests.cancelAll()
+        for case let item as ThumbnailGalleryItem in grid.visibleItems() { item.clear() }
+        grid.isHidden = true
+        bar.isHidden = true
+    }
+
+    func replace(_ next: GallerySnapshot, current: Int) {
+        suspend()
+        if case .photos = snapshot, selection.selected.count > Self.selectionBatchSize {
+            reconciliation = Task { [weak self, selection, snapshot] in
+                guard let updated = await selection.reconcileLibrary(from: snapshot, to: next, batchSize: Self.selectionBatchSize),
+                      !Task.isCancelled else { return }
+                self?.install(next, current: current, updated: updated)
+            }
+        } else if let updated = selection.reconciled(from: snapshot, to: next, members: Set(selection.selected.compactMap(snapshot.id))) {
+            install(next, current: current, updated: updated)
+        }
+    }
+
+    private func install(_ next: GallerySnapshot, current: Int, updated: GallerySelection) {
+        reconciliation = nil
+        snapshot = next
+        self.current = current
+        selection = updated
+        requests = ThumbnailGalleryRequests(next)
+        suspended = false
+        grid.isHidden = false
+        bar.isHidden = false
+        slider.doubleValue = GalleryPreferences.size
+        grid.reloadData()
+        applySize(nil)
+        reveal(selection.focus)
+        refresh()
+        takeFocus()
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { snapshot.count }
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
+        collectionView.makeItem(withIdentifier: ThumbnailGalleryItem.reuse, for: path)
+    }
+    func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath) {
+        guard !suspended, let cell = item as? ThumbnailGalleryItem else { return }
+        cell.bind(snapshot, at: path.item, current: current) { [weak self] in self?.commit(path.item) }
+        update(cell)
+        scrolled()
+    }
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath) {
+        (item as? ThumbnailGalleryItem)?.clear()
+    }
+
+    private func update(_ cell: ThumbnailGalleryItem) {
+        let i = cell.position
+        guard i >= 0 else { return }
+        cell.highlight(focused: i == (zoomAnchor?.index ?? selection.focus), selected: selection.selected.contains(i), fill: fill)
+    }
+    private func refresh() {
+        let opening = trackingZoom && slider.doubleValue >= endpoint
+        counter.stringValue = opening ? GalleryPreferences.openTitle : "\((zoomAnchor?.index ?? selection.focus) + 1) / \(snapshot.count)"
+        slider.setAccessibilityValueDescription(opening ? GalleryPreferences.openTitle : nil)
+        for case let cell as ThumbnailGalleryItem in grid.visibleItems() { update(cell) }
+    }
+    @objc private func scrolled() {
+        settle?.cancel()
+        guard !suspended else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.suspended, let edge = self.flow.metrics?.edge else { return }
+            let pixels = edge * (self.window?.backingScaleFactor ?? 1)
+            for case let item as ThumbnailGalleryItem in self.grid.visibleItems() {
+                item.load(using: self.requests, edge: pixels, fill: self.fill)
+            }
+        }
+        settle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
+
+    private func scrollTo(_ y: CGFloat) {
+        let limit = max(0, (flow.metrics?.height ?? 0) - scroll.contentSize.height)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: min(limit, max(0, y))))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+    private func reveal(_ index: Int, centered: Bool = false) {
+        guard let metrics = flow.metrics else { return }
+        let frame = metrics.frame(index)
+        let visible = scroll.contentView.bounds
+        if visible.contains(frame) { return }
+        if centered { scrollTo(frame.midY - visible.height / 2) }
+        else { scrollTo(frame.minY < visible.minY ? frame.minY : frame.maxY - visible.height) }
+    }
+    private func visibleAnchor(at point: CGPoint?) -> Anchor? {
+        guard let metrics = flow.metrics else { return nil }
+        let rect = scroll.contentView.bounds
+        let index: Int
+        if let point, let path = grid.indexPathForItem(at: point) { index = path.item }
+        else if metrics.frame(selection.focus).intersects(rect) { index = selection.focus }
+        else {
+            func distance(_ i: Int) -> CGFloat {
+                let f = metrics.frame(i); return hypot(f.midY - rect.midY, f.midX - rect.midX)
+            }
+            index = metrics.indices(in: rect).min { distance($0) < distance($1) } ?? selection.focus
+        }
+        let frame = metrics.frame(index)
+        let y = point.flatMap { frame.contains($0) ? $0.y : nil } ?? frame.midY
+        return Anchor(index: index, fraction: (y - frame.minY) / frame.height, y: y - offset)
+    }
+    private func applySize(_ anchor: Anchor?) {
+        let available = min(scroll.contentSize.width, scroll.contentSize.height - GalleryMetrics.captionHeight) - GalleryMetrics.gap * 2
+        guard available > 0 else { return }
+        let low = min(available, max(96, GalleryMetrics.captionHeight * 4))
+        flow.preferred = floor(low * pow(available / low, min(1, slider.doubleValue)))
+        grid.layoutSubtreeIfNeeded()
+        if let anchor, let frame = flow.metrics?.frame(anchor.index) {
+            scrollTo(frame.minY + anchor.fraction * frame.height - anchor.y)
+        }
+        refresh()
+        scrolled()
+    }
+
+    @objc private func updateHint() { open.toolTip = Shortcuts.tooltip(GalleryPreferences.openTitle, .thumbnailGallery) }
+    @objc private func preferencesChanged(_ note: Notification) {
+        guard ViewerSettingsChange.read(note) == .gallery, !trackingZoom else { return }
+        fill = GalleryPreferences.fill
+        syncMode()
+        slider.doubleValue = GalleryPreferences.size
+        applySize(visibleAnchor(at: nil))
+    }
+    private func syncMode() {
+        mode.selectedSegment = fill ? 1 : 0
+        compactMode.item(at: 0)?.image = mode.image(forSegment: mode.selectedSegment)
+        compactMode.toolTip = fill ? GalleryPreferences.fillTitle : GalleryPreferences.fitTitle
+        compactMode.setAccessibilityLabel(compactMode.toolTip)
+        compactMode.item(at: 1)?.state = fill ? .off : .on
+        compactMode.item(at: 2)?.state = fill ? .on : .off
+    }
+    @objc private func changeCompactMode() {
+        mode.selectedSegment = compactMode.indexOfSelectedItem - 1
+        changeGalleryMode()
+    }
+    @objc private func changeGalleryMode() {
+        GalleryPreferences.fill = mode.selectedSegment == 1
+        SettingsWindowController.notify(.gallery)
+        takeFocus()
+    }
+    @objc private func slid() {
+        if slider.tracking && !trackingZoom { slider.doubleValue = GalleryPreferences.size; return }
+        if !trackingZoom { beginZoom(at: nil) }
+        applySize(zoomAnchor)
+        if !slider.tracking { finishZoom() }
+    }
+    @objc func smaller() { adjust(-step) }
+    @objc func larger() { adjust(step) }
+    private func adjust(_ delta: Double) {
+        beginZoom(at: nil)
+        slider.doubleValue = delta > 0 && slider.doubleValue < 1 ? min(1, slider.doubleValue + delta) : slider.doubleValue + delta
+        applySize(zoomAnchor)
+        finishZoom()
+    }
+    func beginZoom(at point: CGPoint?) {
+        guard !trackingZoom, !suspended, committing == nil else { return }
+        previousSize = GalleryPreferences.size
+        zoomAnchor = visibleAnchor(at: point)
+    }
+    func zoom(_ event: NSEvent, delta: CGFloat) {
+        guard !suspended, event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.cancelled) { cancelZoom(); return }
+        if !trackingZoom {
+            // A refresh or cancellation invalidates the rest of that gesture, including its release.
+            guard event.phase.isEmpty || event.phase.contains(.began) else { return }
+            beginZoom(at: grid.convert(event.locationInWindow, from: nil))
+        }
+        guard trackingZoom else { return }
+        slider.doubleValue += delta
+        applySize(zoomAnchor)
+        if event.phase.isEmpty || event.phase.contains(.ended) { finishZoom() }
+    }
+    @objc private func windowResigned(_ note: Notification) {
+        if note.object as? NSWindow === window, trackingZoom { cancelZoom() }
+    }
+    private func cancelZoom() {
+        let anchor = zoomAnchor
+        zoomAnchor = nil
+        slider.doubleValue = previousSize
+        applySize(anchor)
+    }
+    func finishZoom() {
+        guard let anchor = zoomAnchor else { return }
+        zoomAnchor = nil
+        let open = slider.doubleValue >= endpoint
+        let value = min(1, slider.doubleValue)
+        slider.doubleValue = value
+        GalleryPreferences.size = open ? previousSize : value
+        SettingsWindowController.notify(.gallery)
+        if open { commit(anchor.index) } else { refresh() }
+    }
+
+    func click(_ index: Int, flags: NSEvent.ModifierFlags, double: Bool) {
+        guard !suspended, committing == nil, (0..<snapshot.count).contains(index) else { return }
+        if double {
+            if let (first, saved) = firstClick, first == index, saved.selected.contains(index) { selection = saved }
+            commit(index)
+        } else {
+            firstClick = (index, selection)
+            selection.pick(index, modifiers: flags)
+            refresh()
+        }
+    }
+    override func selectAll(_ sender: Any?) {
+        guard !suspended, committing == nil else { return }
+        selection.selectAll(count: snapshot.count)
+        refresh()
+    }
+    @objc func openFocused() { commit(selection.focus) }
+    private func commit(_ index: Int) {
+        guard !suspended, committing == nil, (0..<snapshot.count).contains(index) else { return }
+        let indices = selection.committed(to: index)
+        guard case .photos(let assets, _, _) = snapshot, indices.count > Self.selectionBatchSize else {
+            onExit?(index); return
+        }
+        committing = Task { [weak self] in
+            var prepared = LibraryFilmstripSelection()
+            for (offset, i) in indices.enumerated() {
+                guard !Task.isCancelled, self != nil else { return }
+                if offset.isMultiple(of: Self.selectionBatchSize) { await Task.yield() }
+                guard !Task.isCancelled else { return }
+                prepared.includeGalleryItem(i, id: assets.item(at: i).id, isAnchor: i == index)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.committing = nil
+            self.librarySelection = prepared
+            self.onExit?(index)
+            self.librarySelection = nil
+        }
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if trackingZoom { cancelZoom() } else { onExit?(nil) }
+    }
+    func handle(_ event: NSEvent) {
+        guard let combo = KeyCombo(event: event) else { return }
+        let action = Shortcuts.owner(of: combo)
+        if event.keyCode == 53 { cancelOperation(nil); return }
+        guard !suspended, committing == nil else { return }
+        let localKey = [36, 76, 48, 123, 124, 125, 126].contains(event.keyCode) && !combo.isMenuCombo
+        if let action, Shortcuts.isCustomized(action) || !localKey {
+            if event.isARepeat && !action.allowsViewerRepeat { return }
+            switch action {
+            case .thumbnailGallery: openFocused()
+            case .filmstrip: onStrip?()
+            case .zoomIn: larger()
+            case .zoomOut: smaller()
+            case .fullscreen: window?.toggleFullScreen(nil)
+            case .prev: move(-1, extending: false)
+            case .next: move(1, extending: false)
+            default: break
+            }
+            return
+        }
+        let extend = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        case 36, 76: if !event.isARepeat { openFocused() }
+        case 123: move(-1, extending: extend)
+        case 124: move(1, extending: extend)
+        case 125: move(columns, extending: extend)
+        case 126: move(-columns, extending: extend)
+        case 48: if extend { window?.selectPreviousKeyView(self) } else { window?.selectNextKeyView(self) }
+        default: break
+        }
+    }
+    private func move(_ delta: Int, extending: Bool) {
+        let index = max(0, min(snapshot.count - 1, selection.focus + delta))
+        selection.move(to: index, extending: extending)
+        reveal(index)
+        refresh()
+    }
+}
