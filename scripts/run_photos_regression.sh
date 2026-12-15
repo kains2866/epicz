@@ -13,6 +13,7 @@ suites=(
     photokit-protocol-core
     export-preset-core
     folder-cleanup
+    cleanup-core
     live-photo-core
     project-desk-test
     system-photo-library-test
@@ -62,6 +63,7 @@ standalone_suites=(
     photokit-protocol-core:PhotoKitProtocolCoreTests
     export-preset-core:EpiczExportPresetsCoreTests
     folder-cleanup:FolderCleanupTests
+    cleanup-core:CleanupCoreTests
     live-photo-core:LivePhotoTests
 )
 
