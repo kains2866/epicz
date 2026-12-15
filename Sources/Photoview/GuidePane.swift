@@ -74,6 +74,26 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         let photo = t("menu.photo", "照片") + " → "
         let file = t("menu.file", "文件") + " → "
         let delivery = file + t("pro.f.sendTo", "常用文件夹") + " → "
+        let tools = t("menu.tools", "工具") + " → "
+        let find = photo + t("photoSearch.field", "搜索照片") + " → " + EpiczPhotoSearchBar.submitHint
+        section(
+            "Finder · " + file + t("menu.open", "打开…"),
+            [
+                t("guide.folderStart", "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。"),
+                tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
+                find,
+                file + SinglePhotoExportPanel.copyTitle + " · " + t("wb.view.single", "单张"),
+                file + t("menu.exportFolder", "导出到文件夹…") + "  " + ViewerViewController.folderExportScope,
+                t("exp.f.copy", "复制（原文件留在这里）") + " / " + t("exp.f.move", "移动（从这里移走）"),
+            ])
+        section(
+            file + t("library.open", "打开系统照片图库"),
+            [
+                t("guide.libraryStart", "允许访问照片后，打开相簿，点选照片。"),
+                tools + t("menu.reviewQuality", "复查照片质量…"),
+                find, EpiczPhotoSearchBar.nextBatchHelp,
+                file + LibraryOriginalPanel.title,
+            ])
         #if !FLIPIC_PRO
             section(
                 t("menu.window", "窗口") + " → " + ShortcutAction.workbench.title,

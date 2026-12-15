@@ -1735,3 +1735,10 @@ Drop a folder or image to open";
 "guide.refresh" = "Refresh progress";
 "guide.desk" = "Use + to add folders. Double-click a project or click the pencil to change its group, color and status. Select photos and click Open. After rating or marking them, return and click ↻ to refresh progress.";
 "guide.pick" = "In the filmstrip, ⌘-click to add photos or ⇧-click for a range. Filter with the star button. Photos supports ratings. Marks and color tags are folder-only.";
+
+"exp.f.scope" = "With one photo selected, all visible photos are exported. Select multiple photos to export only those.";
+"exp.f.summaryVisible" = "Export all %d visible photos";
+"photoSearch.submitHint" = "Type a keyword and press Return";
+"photoSearch.nextBatchHelp" = "Results from the next batch replace the current results.";
+"guide.folderStart" = "Drag in a folder and browse with the arrow keys. Hold ⌘ and click thumbnails to select multiple photos.";
+"guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";

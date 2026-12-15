@@ -1740,3 +1740,10 @@ Esc  先关掉右上角的照片信息
 "guide.refresh" = "刷新进度";
 "guide.desk" = "点 + 添加文件夹。双击左侧项目或点铅笔修改分组、颜色和项目状态。选照片点「打开」，评星或标记后回到工作台点 ↻ 刷新进度。";
 "guide.pick" = "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。系统图库支持评星，标记和颜色标签仅用于文件夹。";
+
+"exp.f.scope" = "单选时导出当前显示的全部照片。多选时只导出所选照片。";
+"exp.f.summaryVisible" = "导出当前显示的全部 %d 张照片";
+"photoSearch.submitHint" = "输入关键词，按回车搜索";
+"photoSearch.nextBatchHelp" = "下一批的搜索结果会替换当前结果。";
+"guide.folderStart" = "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。";
+"guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";

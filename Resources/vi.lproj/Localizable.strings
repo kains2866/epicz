@@ -1723,3 +1723,10 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.refresh" = "Cập nhật tiến độ";
 "guide.desk" = "Bấm + để thêm thư mục. Bấm đúp dự án hoặc bấm bút chì để đổi nhóm, màu và trạng thái. Chọn ảnh và bấm Mở. Sau khi chấm sao hoặc đánh dấu, quay lại bấm ↻.";
 "guide.pick" = "Trên dải ảnh, giữ ⌘ để chọn thêm hoặc ⇧ để chọn một dải. Lọc bằng nút sao. Thư viện Ảnh hỗ trợ chấm sao. Dấu và nhãn màu chỉ dùng trong thư mục.";
+
+"exp.f.scope" = "Nếu chọn một ảnh, tất cả ảnh đang hiển thị sẽ được xuất. Nếu chọn nhiều ảnh, chỉ những ảnh đã chọn mới được xuất.";
+"exp.f.summaryVisible" = "Xuất tất cả %d ảnh đang hiển thị";
+"photoSearch.submitHint" = "Nhập từ khóa rồi nhấn Return";
+"photoSearch.nextBatchHelp" = "Kết quả tìm kiếm của nhóm tiếp theo sẽ thay thế kết quả hiện tại.";
+"guide.folderStart" = "Kéo thư mục vào cửa sổ và dùng các phím mũi tên để duyệt ảnh. Giữ ⌘ và bấm vào hình thu nhỏ để chọn nhiều ảnh.";
+"guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";

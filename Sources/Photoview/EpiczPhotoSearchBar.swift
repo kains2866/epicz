@@ -396,9 +396,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         let help = currentOCRHelp
         let name = (compactMode.accessibilityLabel() ?? "") + " · " + title
         compactMode.toolTip = [name, help].compactMap { $0 }.joined(separator: "\n")
-        searchField.toolTip = help
         modeControl.toolTip = help
-        for control in [searchField, modeControl, compactMode] as [NSControl] {
+        updateSearchHelp(ocrHelp: help)
+        for control in [modeControl, compactMode] as [NSControl] {
             control.setAccessibilityHelp(help)
         }
     }
@@ -413,7 +413,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         cancelButton.title = isNext ? nextBatchButton.title : stopTitle
         cancelButton.image = compactActions ? NSImage(systemSymbolName: isNext ? "forward.end" : "stop.fill", accessibilityDescription: nil) : nil
         cancelButton.imagePosition = compactActions ? .imageOnly : .noImage
-        cancelButton.toolTip = cancelButton.title
+        cancelButton.toolTip = isNext ? nextBatchButton.toolTip : stopTitle
+        cancelButton.setAccessibilityHelp(isNext ? Self.nextBatchHelp : nil)
         cancelButton.setAccessibilityLabel(cancelButton.title)
         cancelButton.identifier = isNext ? nextBatchButton.identifier : NSUserInterfaceItemIdentifier("photoSearch.stop")
         cancelButton.action = action
@@ -429,13 +430,22 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         if statusLabel.stringValue != text { statusLabel.stringValue = text }
     }
 
+    static var submitHint: String { L10n.t("photoSearch.submitHint", "输入关键词，按回车搜索") }
+    static var nextBatchHelp: String { L10n.t("photoSearch.nextBatchHelp", "下一批的搜索结果会替换当前结果。") }
+
+    private func updateSearchHelp(ocrHelp: String? = nil) {
+        let help = [Self.submitHint, ocrHelp].compactMap { $0 }.joined(separator: "\n")
+        searchField.toolTip = help
+        searchField.setAccessibilityHelp(help)
+    }
+
     private func configureControls() {
         let searchTitle = L10n.t("photoSearch.field", "搜索照片")
         searchField.cell = SearchFieldCell(textCell: "")
         searchField.isEditable = true
         searchField.isSelectable = true
         searchField.isBezeled = true
-        searchField.placeholderString = searchTitle
+        searchField.placeholderString = Self.submitHint
         searchField.setAccessibilityLabel(searchTitle)
         searchField.sendsWholeSearchString = true
         searchField.sendsSearchStringImmediately = false
@@ -458,6 +468,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
         modeControl.trackingMode = .selectOne
         modeControl.selectedSegment = 0
+        updateSearchHelp()
         modeControl.controlSize = .small
         modeControl.setAccessibilityLabel(L10n.t("photoSearch.mode", "搜索范围"))
         modeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -479,6 +490,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         cancelButton.action = #selector(cancelSearch)
 
         nextBatchButton.title = L10n.t("photoSearch.nextBatch", "搜索下一批")
+        nextBatchButton.toolTip = nextBatchButton.title + "\n" + Self.nextBatchHelp
+        nextBatchButton.setAccessibilityHelp(Self.nextBatchHelp)
         nextBatchButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.nextBatch")
         nextBatchButton.bezelStyle = .rounded
         nextBatchButton.controlSize = .small

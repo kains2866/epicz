@@ -1723,3 +1723,10 @@ Arrastra una carpeta o imagen para abrir";
 "guide.refresh" = "Actualizar progreso";
 "guide.desk" = "Añade carpetas con +. Haz doble clic en el proyecto o usa el lápiz para cambiar grupo, color y estado. Selecciona fotos y pulsa Abrir. Tras puntuarlas o marcarlas, vuelve y pulsa ↻.";
 "guide.pick" = "En la tira, ⌘-clic añade fotos y ⇧-clic selecciona un intervalo. Filtra con la estrella. Fotos admite puntuaciones. Las marcas y etiquetas de color solo se usan en carpetas.";
+
+"exp.f.scope" = "Si seleccionas una sola foto, se exportan todas las visibles. Si seleccionas varias, solo se exportan las seleccionadas.";
+"exp.f.summaryVisible" = "Exportar las %d fotos visibles";
+"photoSearch.submitHint" = "Escribe una palabra y pulsa Retorno";
+"photoSearch.nextBatchHelp" = "Los resultados del siguiente lote sustituyen a los actuales.";
+"guide.folderStart" = "Arrastra una carpeta y navega con las flechas. Mantén pulsada ⌘ y haz clic en las miniaturas para seleccionar varias fotos.";
+"guide.libraryStart" = "Permite el acceso a Fotos, abre un álbum y selecciona una foto.";

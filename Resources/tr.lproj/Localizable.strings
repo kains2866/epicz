@@ -1723,3 +1723,10 @@ Açmak için klasör veya resim sürükleyin";
 "guide.refresh" = "İlerlemeyi yenile";
 "guide.desk" = "+ ile klasör ekleyin. Grup, renk ve durum için projeye çift tıklayın veya kalemi kullanın. Fotoğrafları seçip Aç’a tıklayın. Puanlama veya işaretleme sonrası geri dönüp ↻ düğmesine basın.";
 "guide.pick" = "Şeritte ⌘ ile tıklayarak fotoğraf ekleyin, ⇧ ile aralık seçin. Yıldızla filtreleyin. Fotoğraflar puanları destekler. İşaret ve renk etiketleri yalnızca klasörler içindir.";
+
+"exp.f.scope" = "Tek bir fotoğraf seçildiğinde görünen tüm fotoğraflar dışa aktarılır. Birden fazla fotoğraf seçildiğinde yalnızca seçilenler dışa aktarılır.";
+"exp.f.summaryVisible" = "Görünen %d fotoğrafın tümünü dışa aktar";
+"photoSearch.submitHint" = "Sözcük yazıp Return tuşuna basın";
+"photoSearch.nextBatchHelp" = "Sonraki grubun arama sonuçları mevcut sonuçların yerini alır.";
+"guide.folderStart" = "Bir klasörü pencereye sürükleyin ve ok tuşlarıyla gezinin. Birden fazla fotoğraf seçmek için ⌘ tuşunu basılı tutarak küçük resimlere tıklayın.";
+"guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";
