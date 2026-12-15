@@ -23,21 +23,26 @@ enum Video {
     }
 
     private struct MetadataCache {
-        var values: [URL: Meta] = [:]
+        final class Entry {
+            let value: Meta
+            init(_ value: Meta) { self.value = value }
+        }
+        let values = NSCache<NSURL, Entry>()
+        init() { values.countLimit = 4000 }
         var generation: UInt64 = 0
     }
     private static let metas = OSAllocatedUnfairLock(initialState: MetadataCache())
     private static let readTimeout: TimeInterval = 30
 
     static func cachedMeta(_ url: URL) -> Meta? {
-        metas.withLock { $0.values[url] }
+        metas.withLock { $0.values.object(forKey: url as NSURL)?.value }
     }
 
     static func forget(_ url: URL) {
         guard isVideo(url) else { return }
         metas.withLock {
             $0.generation &+= 1
-            $0.values[url] = nil
+            $0.values.removeObject(forKey: url as NSURL)
         }
     }
 
@@ -86,7 +91,9 @@ enum Video {
                      duration: duration.seconds.isFinite ? duration.seconds : 0,
                      playable: assetPlayable && trackPlayable)
         guard !Task.isCancelled else { return nil }
-        metas.withLock { if $0.generation == generation { $0.values[url] = m } }
+        metas.withLock {
+            if $0.generation == generation { $0.values.setObject(MetadataCache.Entry(m), forKey: url as NSURL) }
+        }
         return m
     }
 
@@ -343,7 +350,7 @@ final class VideoPlayback {
         Self.playingLock.unlock()
     }
 
-    deinit { metadataTask?.cancel(); setPlayingFlag(false) }
+    deinit { releasePlayer() }
 
     var isActive: Bool { player != nil }
     private var metadataTask: Task<Void, Never>?
@@ -405,7 +412,8 @@ final class VideoPlayback {
         timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self] _ in
             self?.refresh()
         }
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main) { [weak self] _ in
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main) { [weak self, weak p] _ in
+            guard let p, self?.player === p else { return }
             self?.atEnd = true
             self?.refresh()
             self?.onActiveChange?()
@@ -418,7 +426,7 @@ final class VideoPlayback {
         }
     }
 
-    func clear(notify: Bool = true) {
+    private func releasePlayer() {
         metadataTask?.cancel()
         metadataTask = nil
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
@@ -429,7 +437,12 @@ final class VideoPlayback {
         lastBarState = nil
         setPlayingFlag(false)
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
+    }
+
+    func clear(notify: Bool = true) {
+        releasePlayer()
         metadataDuration = 0
         url = nil
         playWhenReady = false

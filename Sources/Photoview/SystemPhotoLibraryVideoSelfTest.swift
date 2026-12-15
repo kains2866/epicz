@@ -102,6 +102,16 @@ enum SystemPhotoLibraryVideoSelfTest {
         }
         defer { NSLog("LIBRARYVIDEO summary %d checks, %d failures", total, failures) }
         do {
+            let provider = VideoLibrary()
+            let clip = LibraryImageItem(id: "closing", pixelSize: CGSize(width: 320, height: 180),
+                                        modificationDate: nil, media: .video(duration: 8))
+            var playback: LibraryVideoPlayback? = LibraryVideoPlayback(source: provider, canvas: ZoomableImageView(), titleBar: NSView())
+            playback?.toggle(clip, fromTransport: true, isCurrent: { true })
+            playback = nil
+            check(provider.videoRequests.last.map { provider.cancelled.contains($0.token) } == true,
+                  "releasing playback cancels a pending Photos request without an explicit stop")
+        }
+        do {
             let url = fixtures.appendingPathComponent("slow.mov")
             let result = Video.blockingMeta(url, timeout: 0.01) { _ in
                 try? await Task.sleep(nanoseconds: 150_000_000)

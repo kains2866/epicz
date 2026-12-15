@@ -166,12 +166,47 @@ private final class AlbumMembershipRevision: NSObject {
     }
 }
 
-private final class PhotoKitMembershipAccess: NSObject, LibraryMembershipAccess, PHPhotoLibraryChangeObserver {
-    private let lock = NSLock()
-    private let watched = NSHashTable<AlbumMembershipRevision>.weakObjects()
-    private var receiptChanges: [PHChange]?
-    private static let receiptChangeLimit = 32
-    private var observing = false
+// Photos retains its observer. The undo receipt owns the registration separately
+// so dropping the receipt also unregisters the observer, even on a failed verification.
+private final class MembershipObservation {
+    private final class Observer: NSObject, PHPhotoLibraryChangeObserver {
+        private let lock = NSLock()
+        private var pending = [PHChange]()
+        private var revision: AlbumMembershipRevision?
+        private static let limit = 32
+
+        func photoLibraryDidChange(_ change: PHChange) {
+            let current = lock.withLock {
+                if revision == nil, pending.count < Self.limit { pending.append(change) }
+                return revision
+            }
+            current?.receive(change)
+        }
+
+        func watch(_ revision: AlbumMembershipRevision) -> Bool {
+            let changes = lock.withLock {
+                self.revision = revision
+                defer { pending.removeAll() }
+                return pending
+            }
+            guard changes.count < Self.limit else { return false }
+            changes.forEach(revision.receive)
+            return revision.isCurrent()
+        }
+    }
+
+    private let observer = Observer()
+    private let library = PHPhotoLibrary.shared()
+    init() { library.register(observer) }
+    deinit { library.unregisterChangeObserver(observer) }
+
+    func receipt(for revision: AlbumMembershipRevision) -> (() -> Bool)? {
+        guard observer.watch(revision) else { return nil }
+        return { [self] in withExtendedLifetime(self) { revision.isCurrent() } }
+    }
+}
+
+private final class PhotoKitMembershipAccess: NSObject, LibraryMembershipAccess {
 
     private struct Resolved {
         let state: LibraryMembershipState
@@ -185,10 +220,6 @@ private final class PhotoKitMembershipAccess: NSObject, LibraryMembershipAccess,
     func commit(_ plan: LibraryMembershipPlan, whileCurrent: @escaping () -> Bool) throws -> (() -> Bool)? {
         try checkPermission()
         let library = PHPhotoLibrary.shared()
-        if !observing {
-            library.register(self)
-            observing = true
-        }
         var validation = Result<PHFetchResult<PHAsset>, Error>.failure(LibraryMembershipError.transaction)
         do {
             try library.performChangesAndWait { [self] in
@@ -221,14 +252,7 @@ private final class PhotoKitMembershipAccess: NSObject, LibraryMembershipAccess,
 
     private func verifyReversal(for plan: LibraryMembershipPlan, before: PHFetchResult<PHAsset>) -> (() -> Bool)? {
         // Buffer notifications while taking and verifying the snapshot so the new watcher sees the full interval.
-        lock.lock()
-        receiptChanges = []
-        lock.unlock()
-        defer {
-            lock.lock()
-            receiptChanges = nil
-            lock.unlock()
-        }
+        let observation = MembershipObservation()
         guard let after = try? resolve(plan.reversal) else { return nil }
         let difference = PHFetchResultChangeDetails(from: before, to: after.members, changedObjects: [])
         let changed = plan.intent.action == .add ? difference.insertedObjects : difference.removedObjects
@@ -237,22 +261,7 @@ private final class PhotoKitMembershipAccess: NSObject, LibraryMembershipAccess,
               Set(changed.map(\.localIdentifier)) == Set(plan.delta.map(\.id)),
               after.state.targetPath == plan.intent.target.title, after.state.assets == plan.delta else { return nil }
 
-        let revision = AlbumMembershipRevision(after.members)
-        lock.lock()
-        let changes = receiptChanges ?? []
-        watched.add(revision)
-        lock.unlock()
-        guard changes.count < Self.receiptChangeLimit else { return nil }
-        changes.forEach(revision.receive)
-        return revision.isCurrent() ? revision.isCurrent : nil
-    }
-
-    func photoLibraryDidChange(_ changeInstance: PHChange) {
-        lock.lock()
-        if let count = receiptChanges?.count, count < Self.receiptChangeLimit { receiptChanges?.append(changeInstance) }
-        let revisions = watched.allObjects
-        lock.unlock()
-        for revision in revisions { revision.receive(changeInstance) }
+        return observation.receipt(for: AlbumMembershipRevision(after.members))
     }
 
     private func checkPermission() throws {

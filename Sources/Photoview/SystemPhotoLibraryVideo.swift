@@ -44,6 +44,16 @@ final class LibraryVideoPlayback {
     var onActivityChanged: (() -> Void)?
     var onPlayerKey: ((NSEvent) -> Bool)?
 
+    deinit {
+        // A final reference can be released off-main. Never enqueue a dying self.
+        let cleanup: @MainActor () -> Void = { [source, request, keyMonitor, playbackError, timeObserver, playerView] in
+            if let request { source.cancel(request) }
+            Self.detach(playerView, keyMonitor: keyMonitor, playbackError: playbackError, timeObserver: timeObserver, canvas: nil)
+        }
+        if Thread.isMainThread { MainActor.assumeIsolated { cleanup() } }
+        else { DispatchQueue.main.async { cleanup() } }
+    }
+
     init(source: SystemLibraryProviding, canvas: ZoomableImageView, titleBar: NSView) {
         self.titleBar = titleBar
         self.source = source
@@ -213,17 +223,24 @@ final class LibraryVideoPlayback {
             request = nil
             source.cancel(token)
         }
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
-        if let playbackError { NotificationCenter.default.removeObserver(playbackError) }
-        playbackError = nil
+        let view = playerView
+        playerView = nil
         observation = nil
         rateObservation = nil
+        Self.detach(view, keyMonitor: keyMonitor, playbackError: playbackError, timeObserver: timeObserver, canvas: canvas)
+        keyMonitor = nil
+        playbackError = nil
         posterPosition = 0
-        if let timeObserver { playerView?.player?.removeTimeObserver(timeObserver) }
         timeObserver = nil
-        if let view = playerView {
-            playerView = nil
+        if status != nil { status = nil }
+    }
+
+    private static func detach(_ view: LibraryVideoPlayerView?, keyMonitor: Any?, playbackError: NSObjectProtocol?,
+                               timeObserver: Any?, canvas: ZoomableImageView?) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let playbackError { NotificationCenter.default.removeObserver(playbackError) }
+        if let timeObserver { view?.player?.removeTimeObserver(timeObserver) }
+        if let view {
             if let window = view.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: view) {
                 window.makeFirstResponder(canvas)
             }
@@ -232,7 +249,6 @@ final class LibraryVideoPlayback {
             view.player = nil
             view.removeFromSuperview()
         }
-        if status != nil { status = nil }
     }
 }
 
