@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Darwin
@@ -82,6 +83,7 @@ package struct EpiczLUT: Sendable {
     package let domainMin: SIMD3<Float>
     package let domainMax: SIMD3<Float>
     private let cubeData: Data
+    package let sourceSHA256: String
 
     package static func parse(_ data: Data) throws -> Self {
         guard data.count <= maximumFileBytes else { throw EpiczLUTError.fileTooLarge(limit: maximumFileBytes) }
@@ -152,7 +154,8 @@ package struct EpiczLUT: Sendable {
             throw EpiczLUTError.sampleCount(expected: expectedCount, actual: entries.count / 4)
         }
         return Self(title: title, dimension: dimension, domainMin: low, domainMax: high,
-                    cubeData: entries.withUnsafeBytes { Data($0) })
+                    cubeData: entries.withUnsafeBytes { Data($0) },
+                    sourceSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
 
     private static func finite(_ value: Substring) -> Float? {
@@ -305,13 +308,14 @@ package struct EpiczLUTStore: Sendable {
         return Self(rootDirectory: appDirectory.appendingPathComponent("LUTs", isDirectory: true))
     }
 
-    package func importCube(from source: URL) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
+    package func importCube(from source: URL, validate: (Data) throws -> Void = { _ in }) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
         guard source.isFileURL, source.pathExtension.lowercased() == "cube" else {
             throw EpiczLUTError.invalidFile(source)
         }
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let data = try Self.read(source, limit: EpiczLUT.maximumFileBytes)
+        try validate(data)
         let lut = try EpiczLUT.parse(data)
         let title = lut.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let asset = EpiczLUTAsset(id: UUID(), name: title.flatMap { $0.isEmpty ? nil : $0 }
@@ -325,11 +329,14 @@ package struct EpiczLUTStore: Sendable {
     private static func filename(for asset: EpiczLUTAsset) -> String { "\(asset.id.uuidString).cube" }
 
     package func load(_ asset: EpiczLUTAsset) throws -> EpiczLUT {
+        try EpiczLUT.parse(cubeData(asset))
+    }
+
+    package func cubeData(_ asset: EpiczLUTAsset) throws -> Data {
         do {
             return try withCubes(create: false) { directory, url in
-                let data = try Self.read(url.appendingPathComponent(Self.filename(for: asset)), at: directory,
-                                         limit: EpiczLUT.maximumFileBytes)
-                return try EpiczLUT.parse(data)
+                try Self.read(url.appendingPathComponent(Self.filename(for: asset)), at: directory,
+                              limit: EpiczLUT.maximumFileBytes)
             }
         } catch EpiczLUTError.fileAccess(_, ENOENT) {
             throw EpiczLUTError.missingLUT(asset.id)

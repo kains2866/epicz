@@ -1,10 +1,4 @@
-// From the repository root:
-// swiftc -package-name Flipic -Xfrontend -enable-actor-data-race-checks \
-//   Sources/PhotoSearchIndexCore/PhotoSearchIndex.swift \
-//   Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndexApp,EpiczPhotoSearch,FileImageSource}.swift \
-//   Sources/PhotoKitProtocolCore/SystemPhotoLibraryResourceIdentity.swift \
-//   Sources/Photoview/SystemPhotoLibrary{Source,Membership,Search,Editing,Deletion}.swift \
-//   scripts/test_system_photo_library_editing.swift -o .build/edit-provider-test && .build/edit-provider-test
+#if DEBUG
 import AppKit
 @preconcurrency import Photos
 import ImageIO
@@ -23,6 +17,8 @@ private final class Input: PHContentEditingInput, @unchecked Sendable {
 }
 
 private final class Asset: PHAsset, @unchecked Sendable {
+    var adjusted = false
+    override var hasAdjustments: Bool { adjusted }
     var date: Date? = Date(timeIntervalSinceReferenceDate: 12)
     var editable = true
     var hiddenInLibrary = false
@@ -56,7 +52,7 @@ private final class Output: PHContentEditingOutput, @unchecked Sendable {
     override var defaultRenderedContentType: UTType? { .jpeg }
 }
 
-private final class FakeLibrary: LibraryEditingAccess, @unchecked Sendable {
+private final class EditingLibrary: LibraryEditingAccess, @unchecked Sendable {
     var status: PHAuthorizationStatus = .limited
     let asset = Asset()
     var visible = true
@@ -66,6 +62,20 @@ private final class FakeLibrary: LibraryEditingAccess, @unchecked Sendable {
     var input: Input!
     var beforeCommit: (@Sendable () -> Void)?
     var commits = 0
+    var creations = 0
+    var reversions = 0
+    func create(photo: Data, albumID: String?, asset: @escaping () throws -> PHAsset) throws -> String {
+        beforeCommit?()
+        let target = try asset()
+        precondition(target === self.asset && CGImageSourceCreateWithData(photo as CFData, nil) != nil)
+        creations += 1
+        return "created-\(creations)"
+    }
+    func revert(asset: @escaping () throws -> PHAsset) throws {
+        beforeCommit?()
+        _ = try asset()
+        reversions += 1
+    }
     func fetch(_ id: String) -> PHAsset? { visible && id == asset.localIdentifier ? asset : nil }
     func contains(_ asset: PHAsset, inAlbum id: String) -> Bool {
         asset === self.asset && id == "fixture-album" && inOriginalAlbum
@@ -84,13 +94,12 @@ private final class FakeLibrary: LibraryEditingAccess, @unchecked Sendable {
     }
 }
 
-@main
-private struct EditingTests {
-    @MainActor static func main() async throws {
+enum LibraryEditingProviderSelfTest {
+    @MainActor static func run() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let lib = FakeLibrary()
+        let lib = EditingLibrary()
         let url = directory.appendingPathComponent("input.png")
         lib.input = Input(url)
         lib.output.url = directory.appendingPathComponent("render.jpg")
@@ -113,9 +122,19 @@ private struct EditingTests {
                 _ = provider.prepare(item: selected ?? item, network: network, progress: { progress.append($0) }) { continuation.resume(returning: $0) }
             }
         }
+        func cropped(_ input: LibraryEditingInput) -> LibraryEditRecipe {
+            var recipe = input.recipe
+            recipe.crop = CGRect(x: 3.0/48, y: 4.0/96, width: 23.0/48, height: 31.0/96)
+            return recipe
+        }
         func save(_ input: LibraryEditingInput, edited: CGImage? = nil, albumID: String? = nil) async -> Result<Void, Error> {
             await withCheckedContinuation { continuation in
-                provider.save(input: input, image: edited ?? input.image, albumID: albumID) { continuation.resume(returning: $0) }
+                provider.save(input: input, image: edited ?? input.image, recipe: edited == nil ? input.recipe : cropped(input), albumID: albumID) { continuation.resume(returning: $0) }
+            }
+        }
+        func revert(_ item: LibraryImageItem) async -> Result<Void, Error> {
+            await withCheckedContinuation { continuation in
+                provider.revert(item: item, albumID: nil) { continuation.resume(returning: $0) }
             }
         }
         func expectFailure<T>(_ result: Result<T, Error>, _ expected: LibraryEditingError) {
@@ -170,8 +189,49 @@ private struct EditingTests {
         expectFailure(await save(prepared), .changed)
         lib.visible = true
         lib.asset.editable = false
-        expectFailure(await prepare(), .notEditable)
+        let copyOnly = try await prepare().get()
+        precondition(!copyOnly.canUpdate && copyOnly.canAdd)
+        let created: Result<String, Error> = await withCheckedContinuation { continuation in
+            provider.saveAsNew(input: copyOnly, image: copyOnly.image, recipe: copyOnly.recipe, albumID: nil) { continuation.resume(returning: $0) }
+        }
+        let copyID = try created.get()
+        precondition(copyID == "created-1" && lib.creations == 1 && lib.commits == 1)
         lib.asset.editable = true
+        expectFailure(await revert(item), .notEditable)
+        lib.asset.adjusted = true
+        let adjusted = LibraryImageItem(id: item.id, pixelSize: item.pixelSize, modificationDate: item.modificationDate, hasAdjustments: true)
+        // The first request must keep a current rendition. Only a matching second request may supply the base.
+        let originalRequest = lib.asset.onRequest
+        var rotation = prepared.recipe
+        rotation.turns = 1
+        let adjustment = try rotation.adjustment(fingerprint: LibraryEditRecipe.fingerprint(lib.input))
+        let flattened = Input(lib.output.url)
+        flattened.orientation = 1
+        lib.asset.onRequest = { options, callback in
+            guard options.canHandleAdjustmentData(adjustment) else { callback(flattened, [:]); return }
+            if options.isNetworkAccessAllowed { callback(lib.input, [:]) }
+            else { callback(nil, [PHContentEditingInputResultIsInCloudKey: true]) }
+        }
+        expectFailure(await prepare(adjusted), .cloud)
+        let resumed = try await prepare(adjusted, network: true).get()
+        precondition(resumed.recipe == rotation && !resumed.requiresConfirmation && resumed.canRevert)
+        lib.asset.onRequest = { options, callback in
+            _ = options.canHandleAdjustmentData(adjustment)
+            callback(flattened, [:])
+        }
+        let fallback = try await prepare(adjusted).get()
+        precondition(fallback.requiresConfirmation && fallback.recipe.turns == 0 && fallback.metadataURL == flattened.url)
+        lib.asset.onRequest = originalRequest
+        lib.beforeCommit = { lib.asset.adjusted = false }
+        expectFailure(await revert(adjusted), .changed)
+        lib.asset.adjusted = true
+        lib.beforeCommit = { lib.status = .denied }
+        expectFailure(await revert(adjusted), .permission)
+        lib.status = .authorized
+        lib.beforeCommit = nil
+        try await revert(adjusted).get()
+        precondition(lib.reversions == 1)
+        lib.asset.adjusted = false
         lib.status = .denied
         expectFailure(await prepare(), .permission)
         lib.status = .authorized
@@ -221,13 +281,13 @@ private struct EditingTests {
             var first: SystemPhotoLibraryEditing? = SystemPhotoLibraryEditing(access: lib)
             var second: SystemPhotoLibraryEditing? = SystemPhotoLibraryEditing(access: lib)
             var sawFirst = false
-            first!.save(input: prepared, image: crop, albumID: nil) { result in
+            first!.save(input: prepared, image: crop, recipe: cropped(prepared), albumID: nil) { result in
                 guard case .success = result else { fatalError("first queued save failed") }
                 precondition(SystemPhotoLibraryEditing.hasActiveSave)
                 sawFirst = true
             }
             precondition(SystemPhotoLibraryEditing.hasActiveSave)
-            second!.save(input: undatedInput, image: crop, albumID: nil) { result in
+            second!.save(input: undatedInput, image: crop, recipe: cropped(undatedInput), albumID: nil) { result in
                 expectFailure(result, .changed)
                 precondition(sawFirst && !SystemPhotoLibraryEditing.hasActiveSave)
                 finished.resume()
@@ -298,3 +358,4 @@ private struct EditingTests {
         print("PhotoKit editing tests passed")
     }
 }
+#endif

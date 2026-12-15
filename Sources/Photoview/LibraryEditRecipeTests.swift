@@ -64,13 +64,24 @@ enum LibraryEditRecipeTests {
                 guard (try? invalid.validateForSave(store: store)) == nil else { return false }
             }
             var invalid = recipe
+            var corner = recipe
+            corner.degrees = 45
+            corner.crop = CGRect(x: -0.08, y: 0.48, width: 0.05, height: 0.04)
+            try corner.validateForSave(store: store)
             invalid.degrees = .infinity
             guard (try? invalid.validateForSave(store: store)) == nil else { return false }
             let stored = root.appendingPathComponent("Cubes/\(asset.id.uuidString).cube")
             try (bytes + Data("# changed\n".utf8)).write(to: stored)
             guard LibraryEditRecipe.decode(data, store: store) == nil else { return false }
             try FileManager.default.removeItem(at: stored)
-            return LibraryEditRecipe.decode(data, store: store) == nil && (try? recipe.render(source: image, store: store)) == nil
+            guard LibraryEditRecipe.decode(data, store: store) == nil, (try? recipe.render(source: image, store: store)) == nil else { return false }
+            let suite = UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            guard (try? LibraryEditRecipe.relink(cube, digest: fingerprint, store: store, defaults: defaults)) == nil else { return false }
+            try LibraryEditRecipe.relink(cube, digest: recipe.lutSHA256!, store: store, defaults: defaults)
+            guard let linked = LibraryEditRecipe.verified(data, store: store, defaults: defaults) else { return false }
+            return try pixels(linked.recipe.render(source: image, store: store)) == pixels(first)
         } catch {
             print("LibraryEditRecipeTests: \(error)")
             return false

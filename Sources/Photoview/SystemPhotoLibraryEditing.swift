@@ -19,6 +19,7 @@ struct LibraryEditingInput {
     let metadataURL: URL?
     let recipe: LibraryEditRecipe
     let requiresConfirmation: Bool
+    let missingLUTDigest: String?
     let canRevert: Bool
     let canUpdate: Bool
     let canAdd: Bool
@@ -28,6 +29,7 @@ struct LibraryEditingInput {
          requiresConfirmation: Bool = false, canRevert: Bool = false, canUpdate: Bool = true, canAdd: Bool = true) {
         self.recipe = recipe ?? LibraryEditRecipe(image: image)
         self.requiresConfirmation = requiresConfirmation
+        missingLUTDigest = nil
         self.canRevert = canRevert
         self.canUpdate = canUpdate
         self.canAdd = canAdd
@@ -37,7 +39,8 @@ struct LibraryEditingInput {
     }
 
     fileprivate init(image: CGImage, item: LibraryImageItem, input: PHContentEditingInput,
-                     restored: LibraryEditRecipe?, canUpdate: Bool, canAdd: Bool) {
+                     restored: LibraryEditRecipe?, missingLUTDigest: String?, canUpdate: Bool, canAdd: Bool) {
+        self.missingLUTDigest = missingLUTDigest
         recipe = restored ?? LibraryEditRecipe(image: image)
         requiresConfirmation = item.hasAdjustments && restored == nil
         canRevert = canUpdate && item.hasAdjustments
@@ -252,6 +255,7 @@ enum EditRaster {
 
 @MainActor
 private final class PendingEdit {
+    var progress: ((Double) -> Void)?
     var cancelRequest: (() -> Void)?
     private var completion: ((Result<LibraryEditingInput, Error>) -> Void)?
     var active: Bool { completion != nil }
@@ -261,6 +265,7 @@ private final class PendingEdit {
     func finish(_ result: Result<LibraryEditingInput, Error>) {
         let callback = completion
         completion = nil
+        progress = nil
         cancelRequest = nil
         callback?(result)
     }
@@ -293,7 +298,8 @@ private final class PendingEdit {
             let verified = await Task.detached(priority: .userInitiated) { LibraryEditRecipe.verified(adjustment) }.value
             guard active else { return }
             guard let verified, verified.recipe.outputSize == item.pixelSize else {
-                load(current: input, item: item, access: access)
+                load(current: input, item: item, access: access,
+                     missingLUTDigest: verified == nil ? LibraryEditRecipe.parsed(adjustment)?.recipe.lutSHA256 : nil)
                 return
             }
             let options = PHContentEditingInputRequestOptions()
@@ -302,8 +308,22 @@ private final class PendingEdit {
                 other.formatIdentifier == adjustment.formatIdentifier && other.formatVersion == adjustment.formatVersion
                     && other.data == adjustment.data
             }
-            let id = asset.requestContentEditingInput(with: options) { @Sendable base, _ in
+            options.progressHandler = { @Sendable value, _ in
+                DispatchQueue.main.async { if self.active { self.progress?(value) } }
+            }
+            let id = asset.requestContentEditingInput(with: options) { @Sendable base, info in
                 DispatchQueue.main.async {
+                    guard self.active else { return }
+                    let error = info[PHContentEditingInputErrorKey] as? NSError
+                    if info[PHContentEditingInputCancelledKey] as? Bool == true {
+                        self.finish(.failure(CancellationError())); return
+                    }
+                    if base == nil && (info[PHContentEditingInputResultIsInCloudKey] as? Bool == true ||
+                        (error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue)) {
+                        self.finish(.failure(LibraryEditingError.cloud)); return
+                    }
+                    if let error { self.finish(.failure(error)); return }
+                    guard let base else { self.finish(.failure(LibraryEditingError.invalidInput)); return }
                     self.load(current: input, item: item, access: access, base: base, verified: verified)
                 }
             }
@@ -312,7 +332,7 @@ private final class PendingEdit {
     }
 
     private func load(current: PHContentEditingInput, item: LibraryImageItem, access: LibraryEditingAccess,
-                      base: PHContentEditingInput? = nil, verified: LibraryEditRecipe.Adjustment? = nil) {
+                      base: PHContentEditingInput? = nil, verified: LibraryEditRecipe.Adjustment? = nil, missingLUTDigest: String? = nil) {
         guard active else { return }
         cancelRequest = nil
         DispatchQueue.global(qos: .userInitiated).async {
@@ -326,7 +346,7 @@ private final class PendingEdit {
                 }
                 let asset = try access.editableAsset(item, updating: false)
                 return LibraryEditingInput(image: selected.image, item: item, input: selected.input, restored: selected.recipe,
-                                           canUpdate: asset.canPerform(.content), canAdd: access.canAdd)
+                                           missingLUTDigest: missingLUTDigest, canUpdate: asset.canPerform(.content), canAdd: access.canAdd)
             }
             DispatchQueue.main.async { self.finish(result) }
         }
@@ -363,6 +383,7 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
     func prepare(item: LibraryImageItem, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (Result<LibraryEditingInput, Error>) -> Void) -> () -> Void {
         let pending = PendingEdit(completion)
+        pending.progress = progress
         Task { [access] in
             guard pending.active else { return }
             do {

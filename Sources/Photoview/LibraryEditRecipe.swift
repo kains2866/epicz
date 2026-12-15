@@ -1,5 +1,4 @@
 import CryptoKit
-import Darwin
 import Foundation
 @preconcurrency import Photos
 
@@ -46,27 +45,15 @@ struct LibraryEditRecipe: Codable, Equatable {
                   !lut.assetName.hasPrefix("file:"), lutSHA256?.utf8.count == 64 else { throw LibraryEditingError.invalidInput }
         }
         if let crop, let pixelCrop {
-            guard crop.size.width > 0, crop.size.height > 0, crop.minX >= 0, crop.minY >= 0,
-                  crop.maxX <= 1 + CGFloat.ulpOfOne, crop.maxY <= 1 + CGFloat.ulpOfOne,
+            // Straightening can move a valid corner beyond the unrotated bounds.
+            guard crop.size.width > 0, crop.size.height > 0,
                   CropGeometry.contains(pixelCrop, image: turned, degrees: degrees) else { throw LibraryEditingError.invalidInput }
         }
     }
 
-    // EpiczLUTStore exposes a parsed cube only. Hash and parse the same bounded snapshot.
+    // Hash and parse the same bounded snapshot through the store's directory descriptors.
     private static func snapshot(_ ref: EpiczLUTReference, store: EpiczLUTStore?) throws -> Data {
-        let root = try (store ?? EpiczLUTStore.applicationSupport()).rootDirectory
-        let url = root.deletingLastPathComponent().resolvingSymlinksInPath()
-            .appendingPathComponent(root.lastPathComponent).appendingPathComponent("Cubes/\(ref.assetID.uuidString).cube")
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
-        guard fd >= 0 else { throw EpiczLUTError.missingLUT(ref.assetID) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? handle.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_size > 0, info.st_size <= EpiczLUT.maximumFileBytes,
-              let bytes = try handle.read(upToCount: EpiczLUT.maximumFileBytes + 1), bytes.count == info.st_size
-        else { throw EpiczLUTError.invalidFile(url) }
-        return bytes
+        try (store ?? EpiczLUTStore.applicationSupport()).cubeData(.init(id: ref.assetID, name: ref.assetName))
     }
 
     private static func hex(_ digest: SHA256.Digest) -> String {
@@ -89,16 +76,23 @@ struct LibraryEditRecipe: Codable, Equatable {
 
     func render(source: CGImage) throws -> CGImage { try render(source: source, store: nil) }
 
-    func render(source: CGImage, store: EpiczLUTStore?) throws -> CGImage {
+    func render(source: CGImage, store: EpiczLUTStore?, geometry: CGImage? = nil, resolved: EpiczLUT? = nil) throws -> CGImage {
         guard matches(source) else { throw LibraryEditingError.changed }
-        let filter = try resolvedLUT(store: store)
+        try validate()
+        let filter = try resolved ?? resolvedLUT(store: store)
         var image = source
-        if turns != 0 || degrees != 0 || crop != nil {
+        if let geometry {
+            guard outputSize == CGSize(width: geometry.width, height: geometry.height) else { throw LibraryEditingError.encoding }
+            image = geometry
+        } else if turns != 0 || degrees != 0 || crop != nil {
             guard let result = Straighten.render(source, quarterTurns: turns, degrees: degrees, crop: pixelCrop)
             else { throw LibraryEditingError.encoding }
             image = result
         }
-        if let filter, let lut { return try filter.render(image, intensity: lut.intensity) }
+        if let filter, let lut {
+            guard filter.sourceSHA256 == lutSHA256 else { throw EpiczLUTError.missingLUT(lut.assetID) }
+            return try filter.render(image, intensity: lut.intensity)
+        }
         return image
     }
 
@@ -130,14 +124,33 @@ struct LibraryEditRecipe: Codable, Equatable {
         return PHAdjustmentData(formatIdentifier: Self.identifier, formatVersion: "2", data: bytes)
     }
 
-    static func verified(_ data: PHAdjustmentData, store: EpiczLUTStore? = nil) -> Adjustment? {
+    static func parsed(_ data: PHAdjustmentData) -> Adjustment? {
         guard data.formatIdentifier == identifier, data.formatVersion == "2",
               let value = try? JSONDecoder().decode(Adjustment.self, from: data.data),
-              value.fingerprint.utf8.count == 64 else { return nil }
+              value.fingerprint.utf8.count == 64, (try? value.recipe.validate()) != nil else { return nil }
+        return value
+    }
+
+    static func relink(_ url: URL, digest: String, store: EpiczLUTStore, defaults: UserDefaults = .standard) throws {
+        let imported = try store.importCube(from: url) { bytes in
+            guard hex(SHA256.hash(data: bytes)) == digest else { throw LibraryEditingError.invalidInput }
+        }
+        defaults.set(imported.asset.id.uuidString, forKey: "photoLibrary.relinked." + digest)
+    }
+
+    static func verified(_ data: PHAdjustmentData, store: EpiczLUTStore? = nil, defaults: UserDefaults = .standard) -> Adjustment? {
+        guard let value = parsed(data) else { return nil }
         do {
             _ = try value.recipe.resolvedLUT(store: store)
             return value
-        } catch { return nil }
+        } catch {
+            var recipe = value.recipe
+            guard let ref = recipe.lut, let digest = recipe.lutSHA256,
+                  let alias = defaults.string(forKey: "photoLibrary.relinked." + digest), let id = UUID(uuidString: alias) else { return nil }
+            recipe.lut = .init(assetID: id, assetName: ref.assetName, intensity: ref.intensity)
+            guard (try? recipe.resolvedLUT(store: store)) != nil else { return nil }
+            return Adjustment(recipe: recipe, fingerprint: value.fingerprint)
+        }
     }
 
     static func decode(_ data: PHAdjustmentData) -> Self? { verified(data)?.recipe }
