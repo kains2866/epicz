@@ -1764,7 +1764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Include time spent queued before rendering and delivering results to the UI.
-        let writes = [ViewerViewController.rotationWrites, SystemPhotoLibraryEditing.writes,
+        let writes = [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes,
                       LibraryFilePromise.writes, Trash.writes]
         guard Straighten.hasActiveSave || writes.contains(where: { $0.wait(timeout: .now()) == .timedOut }) else {
             return resolveDraftBeforeQuit(sender) ? .terminateNow : .terminateCancel

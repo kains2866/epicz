@@ -5351,11 +5351,12 @@ final class ViewerViewController: NSViewController {
         if !holdForWindowExit({ [weak self] in self?.showStartPage() }) { showStartPage() }
     }
 
-    static let rotationWrites = DispatchGroup()
+    static let folderWrites = DispatchGroup()
 
     var protectsEditDraft: Bool {
         savingURL != nil || isStraightening || rotationPromptOpen ||
-            (imageView.hasPendingRotation && rotationJustSaved != folder.current?.url)
+            (imageView.hasPendingRotation && rotationJustSaved != folder.current?.url &&
+             (Straighten.remindUnsaved || autoSavesRotation || rotationAutoSaveFailed != nil))
     }
 
     func holdForWindowExit(_ proceed: @escaping () -> Void) -> Bool {
@@ -5933,7 +5934,7 @@ final class ViewerViewController: NSViewController {
             saveRotation(then: proceed)
             return true
         }
-        guard imageView.hasPendingRotation, Straighten.remindUnsaved, !rotationPromptOpen,
+        guard imageView.hasPendingRotation, Straighten.remindUnsaved || rotationAutoSaveFailed != nil, !rotationPromptOpen,
               let photo = folder.current?.url, let window = view.window, window.attachedSheet == nil else { return false }
         let generation = folderGeneration
         let source = rotationSource(for: photo)
@@ -6060,13 +6061,13 @@ final class ViewerViewController: NSViewController {
         let partners = (source == nil && overwrite && degrees == 0 && crop == nil)
             ? Straighten.pairedPartners(of: url, among: folder.allItems.map(\.url))
             : []
-        Self.rotationWrites.enter()
+        Self.folderWrites.enter()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             Straighten.profile?("at.2bgStart", 0)
             let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: maxLongEdge, pairedPartners: partners, source: source)
             Straighten.profile?("file.done", 0)
             DispatchQueue.main.async {
-                defer { ViewerViewController.rotationWrites.leave() }
+                defer { ViewerViewController.folderWrites.leave() }
                 guard let self else { return }
                 Straighten.profile?("at.3mainCb", 0)
                 defer { Straighten.profile?("at.4mainDone", 0) }
@@ -6204,7 +6205,9 @@ final class ViewerViewController: NSViewController {
     func runBatchRename(in directory: URL, operation: @escaping () -> BatchRenameEngine.Outcome) {
         isProcessing = true
         let generation = folderGeneration, selected = actionURLs, current = folder.current?.url
+        Self.folderWrites.enter()
         Task { @MainActor [weak self] in
+            defer { ViewerViewController.folderWrites.leave() }
             let result = await Task.detached(priority: .userInitiated) { operation() }.value
             if !result.undoGroups.isEmpty { Self.lastBatchRename = result.undoGroups }
             guard let self else { return }
