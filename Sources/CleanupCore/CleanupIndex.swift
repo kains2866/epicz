@@ -51,6 +51,7 @@ public actor CleanupIndex {
     private let now: @Sendable () -> Date
     private var sessions: [UUID: Session] = [:]
     private var database: CleanupIndexDatabase?
+    private var needsRebuild = false
     private var processLock: CleanupIndexLock?
 
     public init(root: URL?, retention: CleanupIndexRetention = .disabled,
@@ -80,7 +81,18 @@ public actor CleanupIndex {
         guard let root else { throw Failure.unavailable }
         try lock(root)
         do {
-            let db = try CleanupIndexDatabase(root)
+            if needsRebuild {
+                if FileManager.default.fileExists(atPath: root.path) { try trash(root) }
+                needsRebuild = false
+            }
+            let db: CleanupIndexDatabase
+            do {
+                db = try CleanupIndexDatabase(root)
+            } catch Failure.corrupt {
+                // Only replace a known-corrupt index, never a busy or read-only database.
+                try trash(root)
+                db = try CleanupIndexDatabase(root)
+            }
             database = db
             return db
         } catch {
@@ -123,6 +135,7 @@ public actor CleanupIndex {
         guard let root, FileManager.default.fileExists(atPath: root.path) else { return }
         try lock(root)
         try trash(root)
+        needsRebuild = false
     }
 
     public func begin(namespace: String, persistent: Bool = true) -> Ticket {
@@ -132,11 +145,13 @@ public actor CleanupIndex {
             do {
                 if let root { try lock(root) }
                 guard retention != .disabled else { throw Failure.unavailable }
-                let db = try open()
+                _ = try open()
                 let date = now()
-                try expire(db, for: retention, at: date)
-                try db.run("INSERT INTO sources VALUES (?,?) ON CONFLICT(source) DO UPDATE SET accessed=excluded.accessed",
-                           [.text(namespace), .time(date)])
+                try access { db in
+                    try expire(db, for: retention, at: date)
+                    try db.run("INSERT INTO sources VALUES (?,?) ON CONFLICT(source) DO UPDATE SET accessed=excluded.accessed",
+                               [.text(namespace), .time(date)])
+                }
                 enabled = true
             } catch { enabled = false }
         }
@@ -149,17 +164,76 @@ public actor CleanupIndex {
 
     public func load(id: String, version: String, ticket: Ticket) throws -> Data? {
         guard let session = sessions[ticket.id] else { throw Failure.invalidated }
+        if ticket.persistent {
+            return try access { db in
+                var data: Data?
+                try db.run("SELECT payload FROM assets WHERE source=? AND id=? AND version=?",
+                           [.text(ticket.namespace), .text(id), .text(version)]) { row in
+                    if let bytes = sqlite3_column_blob(row, 0) {
+                        data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+                    } else { data = Data() }
+                }
+                return data
+            }
+        }
         guard let cached = session.cache.object(forKey: id as NSString), cached.entry.version == version else { return nil }
         return cached.entry.data
     }
 
     public func checkpoint(scope: String, ticket: Ticket) throws -> Int? {
         guard let session = sessions[ticket.id] else { throw Failure.invalidated }
+        if ticket.persistent {
+            return try access { db in
+                var result: Int?
+                try db.run("SELECT progress FROM checkpoints WHERE source=? AND scope=?",
+                           [.text(ticket.namespace), .text(scope)]) { result = Int(sqlite3_column_int64($0, 0)) }
+                return result
+            }
+        }
         return session.checkpoints[scope]
+    }
+
+    private func access<T>(_ operation: (CleanupIndexDatabase) throws -> T) throws -> T {
+        guard let database else { throw Failure.invalidated }
+        do { return try operation(database) }
+        catch Failure.corrupt {
+            // Subsequent begin() will rebuild the index under the process lock.
+            self.database = nil
+            needsRebuild = true
+            sessions.removeAll()
+            throw Failure.corrupt
+        }
     }
 
     public func commit(_ entries: [Entry], scope: String, checkpoint: Int, ticket: Ticket) throws {
         guard let session = sessions[ticket.id] else { throw Failure.invalidated }
+        guard checkpoint >= 0 else { throw Failure.invalidBatch }
+        try Task.checkCancellation()
+        if ticket.persistent {
+            try access { db in
+                try db.transaction {
+                    let source = CleanupIndexDatabase.Value.text(ticket.namespace)
+                    let scopeKey = CleanupIndexDatabase.Value.text(scope)
+                    try db.run("UPDATE sources SET accessed=? WHERE source=?", [.time(now()), source])
+                    for entry in entries {
+                        try Task.checkCancellation()
+                        guard !entry.id.isEmpty else { throw Failure.invalidBatch }
+                        let id = CleanupIndexDatabase.Value.text(entry.id)
+                        let version = CleanupIndexDatabase.Value.text(entry.version)
+                        try db.run("""
+                            INSERT INTO assets VALUES (?,?,?,?) ON CONFLICT(source,id)
+                            DO UPDATE SET version=excluded.version, payload=excluded.payload
+                            WHERE version<>excluded.version OR payload<>excluded.payload
+                            """, [source, id, version, .bytes(entry.data)])
+                        try db.run("INSERT OR REPLACE INTO members VALUES (?,?,?,?)", [source, scopeKey, id, version])
+                    }
+                    try db.run("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?)", [source, scopeKey, .number(checkpoint)])
+                    try Task.checkCancellation()
+                }
+            }
+            return
+        }
+        guard entries.allSatisfy({ !$0.id.isEmpty }) else { throw Failure.invalidBatch }
         for entry in entries {
             session.cache.setObject(Cached(entry), forKey: entry.id as NSString, cost: entry.data.count)
         }
@@ -200,9 +274,33 @@ private final class CleanupIndexDatabase {
         try run("PRAGMA journal_mode=WAL")
         try run("PRAGMA foreign_keys=ON")
         try run("CREATE TABLE IF NOT EXISTS sources(source TEXT PRIMARY KEY, accessed REAL NOT NULL)")
+        let source = "source TEXT NOT NULL REFERENCES sources(source) ON DELETE CASCADE"
+        try run("""
+            CREATE TABLE IF NOT EXISTS assets(\(source), id TEXT NOT NULL, version TEXT NOT NULL,
+                payload BLOB NOT NULL, PRIMARY KEY(source,id)) WITHOUT ROWID
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS members(\(source), scope TEXT NOT NULL, id TEXT NOT NULL,
+                version TEXT NOT NULL, PRIMARY KEY(source,scope,id)) WITHOUT ROWID
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS checkpoints(\(source), scope TEXT NOT NULL,
+                progress INTEGER NOT NULL, PRIMARY KEY(source,scope)) WITHOUT ROWID
+            """)
     }
 
     deinit { sqlite3_close(db) }
+
+    func transaction(_ body: () throws -> Void) throws {
+        try run("BEGIN IMMEDIATE")
+        do {
+            try body()
+            try run("COMMIT")
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
+    }
 
     private func check(_ result: Int32) throws {
         switch result {
@@ -224,6 +322,10 @@ private final class CleanupIndexDatabase {
             case .time(let date): try check(sqlite3_bind_double(statement, i, date.timeIntervalSince1970))
             case .number(let n): try check(sqlite3_bind_int64(statement, i, Int64(n)))
             case .bytes(let data):
+                if data.isEmpty {
+                    try check(sqlite3_bind_zeroblob(statement, i, 0))
+                    continue
+                }
                 try data.withUnsafeBytes { buffer in
                     try check(sqlite3_bind_blob64(statement, i, buffer.baseAddress, UInt64(buffer.count), copy))
                 }
