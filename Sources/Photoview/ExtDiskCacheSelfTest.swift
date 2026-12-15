@@ -91,6 +91,16 @@ extension ViewerViewController {
         let jpg1 = photos.appendingPathComponent("01_blue.jpg")
         let pngAlpha = photos.appendingPathComponent("02_alpha.png")
         writeJPEG(jpg1, w: 2400, h: 1600, r: 0.12, g: 0.35, b: 0.82)
+        let stale = loader.fullImage(for: jpg1) {
+            let image = ImageLoader.decodedFull(url: jpg1)
+            loader.evictFromMemory(url: jpg1)
+            return image
+        }
+        check(stale != nil && loader.cachedFull(for: jpg1) == nil, "file invalidation rejects an in-flight full decode")
+        _ = loader.fullImage(for: jpg1) { loader.purge(); return stale }
+        check(loader.cachedFull(for: jpg1) == nil, "display purge rejects an in-flight full decode")
+        _ = loader.fullImage(for: jpg1)
+        check(loader.cachedFull(for: jpg1) != nil, "a fresh full decode can populate the cache")
         writeAlphaPNG(pngAlpha)
 
         // 1. 快盘不写外接盘缓存

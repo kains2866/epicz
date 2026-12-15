@@ -92,6 +92,9 @@ final class ImageLoader {
     }
 
     func purge() {
+        publicationLock.lock()
+        defer { publicationLock.unlock() }
+        invalidation &+= 1
         previewCache.removeAll()
         fullCache.removeAll()
         thumbCache.removeAll()
@@ -178,46 +181,50 @@ final class ImageLoader {
         infoCache.object(forKey: url as NSURL)?.info
     }
 
+    private func publishInfo(_ info: ImageInfo, for url: URL, generation: Int) {
+        publicationLock.withLock {
+            if generation == invalidation { infoCache.setObject(InfoBox(info), forKey: url as NSURL) }
+        }
+    }
+
     /// 只读文件头拿原图尺寸与动图标记，不解码像素；慢速外接盘优先从本机 SSD 缓存 20 字节头恢复，免去触碰外接盘
     func info(for url: URL) -> ImageInfo? {
         if let hit = infoCache.object(forKey: url as NSURL) { return hit.info }
+        let generation = cacheGeneration
         if Video.isVideo(url) {
-            let generation = cacheGeneration
             guard let m = Video.meta(url) else { return nil }
             let info = ImageInfo(pixelSize: m.size, isAnimated: false)
-            publicationLock.withLock {
-                if generation == invalidation { infoCache.setObject(InfoBox(info), forKey: url as NSURL) }
-            }
+            publishInfo(info, for: url, generation: generation)
             return info
         }
         if let cached = ExtDiskCache.shared.readInfo(for: url) {
-            infoCache.setObject(InfoBox(cached), forKey: url as NSURL)
+            publishInfo(cached, for: url, generation: generation)
             return cached
         }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return embeddedInfo(for: url)
+            return embeddedInfo(for: url, generation: generation)
         }
-        return info(for: url, source: src)
+        return info(for: url, source: src, generation: generation)
     }
 
     /// 系统读不出尺寸的 RAW：按内嵌 JPEG 预览的尺寸算
-    private func embeddedInfo(for url: URL) -> ImageInfo? {
+    private func embeddedInfo(for url: URL, generation: Int) -> ImageInfo? {
         guard CleanupUnit.isRaw(url), let f = EmbeddedPreview.locate(url) else { return nil }
         let info = ImageInfo(pixelSize: f.size, isAnimated: false)
-        infoCache.setObject(InfoBox(info), forKey: url as NSURL)
+        publishInfo(info, for: url, generation: generation)
         return info
     }
 
-    private func info(for url: URL, source src: CGImageSource) -> ImageInfo? {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return embeddedInfo(for: url) }
+    private func info(for url: URL, source src: CGImageSource, generation: Int) -> ImageInfo? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return embeddedInfo(for: url, generation: generation) }
         let w = props[kCGImagePropertyPixelWidth as String] as? Int ?? 0
         let h = props[kCGImagePropertyPixelHeight as String] as? Int ?? 0
-        if w == 0 || h == 0, let e = embeddedInfo(for: url) { return e }
+        if w == 0 || h == 0, let e = embeddedInfo(for: url, generation: generation) { return e }
         let orientation = props[kCGImagePropertyOrientation as String] as? Int ?? 1
         let swapped = (5...8).contains(orientation)
         let info = ImageInfo(pixelSize: swapped ? CGSize(width: h, height: w) : CGSize(width: w, height: h),
                              isAnimated: Self.isAnimated(source: src, props: props))
-        infoCache.setObject(InfoBox(info), forKey: url as NSURL)
+        publishInfo(info, for: url, generation: generation)
         return info
     }
 
@@ -235,9 +242,9 @@ final class ImageLoader {
         if let hit = cachedPreview(for: url, maxPixel: maxPixel, stamp: thumbnailStamp) { return hit }
         let generation = cacheGeneration
         let version = ExtDiskCache.shared.sourceVersion(for: url, stamp: thumbnailStamp)
-        if let version,
+        if !Self.hdrActive, let version,
            let disk = ExtDiskCache.shared.load(for: version, kind: .preview, minLongEdge: min(maxPixel, ExtDiskCache.maxPreviewEdge)) {
-            infoCache.setObject(InfoBox(disk.info), forKey: url as NSURL)
+            publishInfo(disk.info, for: url, generation: generation)
             let img = Self.displayReady(disk.image, transparent: false)
             let storedPx = max(CGFloat(max(img.width, img.height)), min(maxPixel, ExtDiskCache.maxPreviewEdge))
             publish(CGBox(image: img, px: storedPx, thumbnailStamp: thumbnailStamp),
@@ -253,7 +260,7 @@ final class ImageLoader {
                 ?? Self.renderThumbnail(url: url, maxPixel: maxPixel, hdr: Self.hdrActive)
         } else if let src = Self.imageSource(url: url) {
             // 非 RAW 一次顺序读完后，同一份 CGImageSource 同时解出尺寸信息与预览图，绝不再开第二次文件
-            if meta == nil { meta = info(for: url, source: src) }
+            if meta == nil { meta = info(for: url, source: src, generation: generation) }
             decoded = Self.renderThumbnail(source: src, maxPixel: maxPixel, hdr: Self.hdrActive)
         }
         guard let decoded else { return nil }
@@ -298,7 +305,7 @@ final class ImageLoader {
         let version = ExtDiskCache.shared.sourceVersion(for: url, stamp: thumbnailStamp)
         let raw = CleanupUnit.isRaw(url)
         let src = raw ? nil : Self.imageSource(url: url)
-        guard let info = cachedInfo(for: url) ?? src.flatMap({ info(for: url, source: $0) }) ?? info(for: url),
+        guard let info = cachedInfo(for: url) ?? src.flatMap({ info(for: url, source: $0, generation: generation) }) ?? info(for: url),
               !info.isAnimated else { return nil }
         let side = max(info.pixelSize.width, info.pixelSize.height)
         if side <= previewPixel * 1.6 {
@@ -417,10 +424,16 @@ final class ImageLoader {
 
     /// 全分辨率图（带 EXIF 方向校正），供放大查看；只在预览分辨率不够时才解码
     func fullImage(for url: URL) -> CGImage? {
+        fullImage(for: url) { Self.decodedFull(url: url, maxPixel: Self.displayMaxPixel, hdr: Self.hdrActive) }
+    }
+
+    func fullImage(for url: URL, decode: () -> CGImage?) -> CGImage? {
         if let hit = fullCache.object(url) { return hit.image }
-        guard let decoded = Self.decodedFull(url: url, maxPixel: Self.displayMaxPixel, hdr: Self.hdrActive) else { return nil }
+        let generation = cacheGeneration
+        guard let decoded = decode() else { return nil }
         let image = Self.displayReady(decoded)
-        fullCache.set(CGBox(image: image, px: CGFloat(max(image.width, image.height))), for: url, cost: pixelBytes(image))
+        publish(CGBox(image: image, px: CGFloat(max(image.width, image.height))),
+                for: url, to: fullCache, generation: generation)
         return image
     }
 
@@ -433,9 +446,18 @@ final class ImageLoader {
     }
 
     /// 系统和屏幕都支持时开关才生效：macOS 14 起 ImageIO 才能按 HDR 解码，屏幕要能把高光提到普通白以上
-    static var hdrSupported: Bool {
-        guard #available(macOS 14, *) else { return false }
-        return NSScreen.screens.contains { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 }
+    private static let displayLock = NSLock()
+    private static var supportsHDR = false
+    static var hdrSupported: Bool { displayLock.withLock { supportsHDR } }
+
+    @MainActor static func refreshHDRSupport() {
+        guard #available(macOS 14, *) else { return }
+        let supported = NSScreen.screens.contains { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 }
+        let changed = displayLock.withLock {
+            defer { supportsHDR = supported }
+            return supported != supportsHDR
+        }
+        if changed { shared.purge() }
     }
 
     static var hdrActive: Bool { hdrEnabled && hdrSupported }
@@ -582,7 +604,7 @@ final class ImageLoader {
             let version = slow ? ExtDiskCache.shared.sourceVersion(for: url, stamp: stamp) : nil
             if let version,
                let disk = ExtDiskCache.shared.load(for: version, kind: .thumb, minLongEdge: px) {
-                infoCache.setObject(InfoBox(disk.info), forKey: url as NSURL)
+                publishInfo(disk.info, for: url, generation: generation)
                 publish(CGBox(image: disk.image, px: px, thumbnailStamp: stamp),
                         for: url, to: thumbCache, generation: generation)
                 return disk.image
@@ -595,8 +617,9 @@ final class ImageLoader {
                 decoded = Self.rawEmbeddedPreview(url: url, maxPixel: px)
                     ?? Self.renderThumbnail(url: url, maxPixel: px, allowEmbedded: px <= 160 || slow)
                 if meta == nil, let f = EmbeddedPreview.locate(url) {
-                    meta = ImageInfo(pixelSize: f.size, isAnimated: false)
-                    infoCache.setObject(InfoBox(meta!), forKey: url as NSURL)
+                    let embedded = ImageInfo(pixelSize: f.size, isAnimated: false)
+                    meta = embedded
+                    publishInfo(embedded, for: url, generation: generation)
                 }
             } else {
                 let allowEmb = px <= 160 || (slow && px <= 220)
@@ -606,7 +629,7 @@ final class ImageLoader {
                    let head = DiskIO.readFileData(url, maxBytes: 128 << 10),
                    FormatMismatch.hasJPEGHeader(head),
                    let headSrc = CGImageSourceCreateWithData(head as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) {
-                    if meta == nil { meta = info(for: url, source: headSrc) }
+                    if meta == nil { meta = info(for: url, source: headSrc, generation: generation) }
                     let embOpts: [CFString: Any] = [
                         kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
                         kCGImageSourceCreateThumbnailWithTransform: true,
@@ -624,7 +647,7 @@ final class ImageLoader {
                         ? CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
                         : Self.imageSource(url: url)
                     if let src {
-                        if meta == nil { meta = info(for: url, source: src) }
+                        if meta == nil { meta = info(for: url, source: src, generation: generation) }
                         decoded = Self.renderThumbnail(source: src, maxPixel: px, allowEmbedded: allowEmb)
                     }
                 }
@@ -738,9 +761,9 @@ final class ImageLoader {
             previewCache.remove(url)
             thumbCache.remove(url)
             draftCache.remove(url)
+            fullCache.remove(url)
+            infoCache.removeObject(forKey: url as NSURL)
         }
-        fullCache.remove(url)
-        infoCache.removeObject(forKey: url as NSURL)
     }
 
     /// 滑动窗口淘汰用：只清预览/草图/全图，保留缩略图
@@ -806,23 +829,23 @@ final class KeyedCache {
     func remove(_ url: URL) {
         lock.lock()
         keys.remove(url)
-        lock.unlock()
         cache.removeObject(forKey: url as NSURL)
+        lock.unlock()
     }
 
     func removeAll() {
         lock.lock()
         keys.removeAll()
-        lock.unlock()
         cache.removeAllObjects()
+        lock.unlock()
     }
 
     func removeAll(except keep: Set<URL>) {
         lock.lock()
         let drop = keys.subtracting(keep)
         keys.formIntersection(keep)
-        lock.unlock()
         for url in drop { cache.removeObject(forKey: url as NSURL) }
+        lock.unlock()
     }
 }
 

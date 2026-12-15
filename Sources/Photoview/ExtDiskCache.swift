@@ -223,7 +223,7 @@ final class ExtDiskCache {
 
     func store(_ image: CGImage, origSize: CGSize, for version: SourceVersion, kind: Kind) {
         guard Self.enabled, !ImageLoader.hasAlphaChannel(image),
-              !(ImageLoader.isHDR(image) && ImageLoader.hdrActive), version.stillMatchesFile else { return }
+              !ImageLoader.isHDR(image), version.stillMatchesFile else { return }
         let key = version.key(for: kind)
 
         lock.lock()
