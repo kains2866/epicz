@@ -127,12 +127,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     let preferences: UserDefaults
     let source: SystemLibraryProviding
     let canvas = ZoomableImageView()
+    private let viewerLUT = ViewerLUTCoordinator()
     private var lutPreviewHUD: ViewerLUTPreviewHUD!
     private static let lutPreviewOffset: CGFloat = 48
     private lazy var lutPreviewTop = lutPreviewHUD.topAnchor.constraint(equalTo: overlayArea.topAnchor, constant: Self.lutPreviewOffset)
-    private let lutPreview = EpiczLUTRendering.Preview()
-    private var lutPanel: EpiczLUTPanel?
-    private var lutSelection: EpiczLUTPanel.Selection?
     private var lutPreviewFailure: (itemID: String, reason: String)?
     let inspect = ViewerInspectState()
     let strip = FilmstripView()
@@ -252,10 +250,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc private func settingsDidChange(_ note: Notification) {
-        switch note.userInfo?["what"] as? String {
-        case "fileName": refreshFilename()
-        case "toolbar": updateLayout()
-        case "thumbs":
+        switch ViewerSettingsChange.read(note) {
+        case .fileName: refreshFilename()
+        case .toolbar: updateLayout()
+        case .thumbs:
             let offset = strip.contentView.bounds.minX
             strip.cancelCentering()
             thumbnails.reloadThumbnails()
@@ -263,8 +261,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             strip.applyThumbSize()
             view.layoutSubtreeIfNeeded()
             strip.restoreViewport(offset, for: index)
-        case "rating": updateRatingBadge()
-        case "infoDock":
+        case .rating: updateRatingBadge()
+        case .infoDock:
             updateDetailsLayout()
             view.layoutSubtreeIfNeeded()
         default: break
@@ -442,7 +440,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // The saved-edit confirmation uses the first row of the overlay.
         lutPreviewHUD = canvas.installLUTPreviewHUD(showsSavedVersion: true) { [weak self] in
             guard let self, self.hasAccess() else { return }
-            self.lutPanel?.clearSelection()
+            self.viewerLUT.panel?.clearSelection()
             self.focusCanvas()
         }
         lutPreviewTop.isActive = true
@@ -632,7 +630,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let paused = status.awaitingAction
         stopLivePhoto()
         clearWritebackHint()
-        lutPanel?.close()
+        viewerLUT.panel?.close()
         filmstripMenuTarget = nil
         resetToolRequests()
         let sheet = LiveEditSheet(target: target) { [weak self] in
@@ -660,7 +658,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
         let canOpen = intent == .edit ? canEditSavedStill : canEditBrowseGeometry
         guard canOpen, let selected = displayedAsset, hasAccess() else { return }
-        if let reason = lutPanel?.exportBlockReason { flashMessage(reason); return }
+        if let reason = viewerLUT.panel?.exportBlockReason { flashMessage(reason); return }
         cancelCopyLookup()
         clearWritebackHint()
         stopSlideshow()
@@ -669,16 +667,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         closeReview()
         let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details, intent: intent)
         draft.exportDirectory = exportDirectory
-        draft.initialFilter = lutSelection
+        draft.initialFilter = viewerLUT.selection
         if leaveDecision != nil { draft.leaveDecision = { [weak self] in self?.leaveDecision?() ?? .continueEditing } }
         draft.copyInScope = !searchController.isMounted && !filterSelection.filter.isActive &&
             (albumID == nil || membershipAlbums.contains { $0.id == albumID && $0.membership.contains(.add) })
         editorHost.adopt(draft)
         updateBrowseBar()
-        lutPanel?.close()
-        lutPanel?.onChange = nil
-        lutPanel = nil
-        lutSelection = nil
+        viewerLUT.reset()
         clearLUTPreview()
         filmstripMenuTarget = nil
         showsInfo = false
@@ -1122,9 +1117,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         liveEditor?.draft.cancel()
         liveEditor = nil
         clearWritebackHint()
-        lutPanel?.close()
-        lutPanel = nil
-        lutSelection = nil
+        viewerLUT.reset()
         if isViewLoaded {
             finishTemporaryPreview()
             stopSlideshow()
@@ -1275,7 +1268,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(openCopyWith(_:)):
             return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(addBorder(_:)): return exportCommands(menuItem).isEnabled(.border)
-        case #selector(toggleLUTPanel(_:)): return editor?.canAdjust ?? (available && (canUseSavedStill || lutPanel?.window?.isVisible == true))
+        case #selector(toggleLUTPanel(_:)): return editor?.canAdjust ?? (available && (canUseSavedStill || viewerLUT.panel?.window?.isVisible == true))
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
         case #selector(shareLivePhoto(_:)): return canShareLive(menuItem)
         case #selector(copySelectedNames(_:)): return canStartBatch(menuItem, names: true) && copyItem != nil
@@ -2701,31 +2694,27 @@ extension SystemPhotoLibraryViewController {
     @objc func toggleLUTPanel(_ sender: Any?) {
         if let editor { editor.toggleFilters(); return }
         guard editor == nil, hasAccess(), let parent = view.window, parent.attachedSheet == nil else { return }
-        if let panel = lutPanel, panel.window?.isVisible == true {
-            panel.close()
-            return
-        }
+        if viewerLUT.closeIfVisible() { return }
         guard canUseSavedStill, matchesSelection(sender) else { return }
-        let panel = lutPanel ?? EpiczLUTPanel()
-        panel.canApplyToPhoto = canEditSavedStill
-        panel.onApplyToPhoto = { [weak self] in self?.openDraft(intent: .edit) }
-        panel.onChange = { [weak self] selection in
-            guard let self, self.hasAccess() else { return }
-            self.lutSelection = selection
-            self.refreshLUTPreview()
+        viewerLUT.show(in: parent, sender: sender) { panel in
+            panel.canApplyToPhoto = canEditSavedStill
+            panel.onApplyToPhoto = { [weak self] in self?.openDraft(intent: .edit) }
+            panel.onChange = { [weak self] selection in
+                guard let self, self.hasAccess() else { return }
+                self.viewerLUT.selection = selection
+                self.refreshLUTPreview()
+            }
+            panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
         }
-        panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
-        lutPanel = panel
-        panel.show(attachedTo: parent, sender: sender)
     }
 
     private func refreshLUTPreview() {
-        guard !suspendsOverlays, let original = canvas.unfilteredDisplayImage, let selection = lutSelection,
-              lutPanel?.exportBlockReason == nil, canUseSavedStill, let item = selected else {
+        guard !suspendsOverlays, let original = canvas.unfilteredDisplayImage, let selection = viewerLUT.selection,
+              viewerLUT.panel?.exportBlockReason == nil, canUseSavedStill, let item = selected else {
             clearLUTPreview()
             return
         }
-        lutPreview.request(image: original, selection: selection) { [weak self] result in
+        viewerLUT.preview.request(image: original, selection: selection) { [weak self] result in
             guard let self, self.hasAccess(), self.canUseSavedStill, self.selected == item,
                   self.canvas.unfilteredDisplayImage === original else { return }
             switch result {
@@ -2742,8 +2731,8 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func clearLUTPreview() {
-        lutPreview.cancel()
-        if lutSelection == nil { clearLUTPreviewFailure() }
+        viewerLUT.preview.cancel()
+        if viewerLUT.selection == nil { clearLUTPreviewFailure() }
         if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
     }
 
@@ -2893,7 +2882,7 @@ extension SystemPhotoLibraryViewController {
         guard allowsPhotoActions else { return }
         // The visible photo bar excludes comparison and review. Its four edit actions share one PhotoKit lookup.
         let editable = canEditBrowseGeometry
-        lutPanel?.canApplyToPhoto = editable
+        viewerLUT.panel?.canApplyToPhoto = editable
         for button in browseBar.browseButtons {
             switch button.action {
             case #selector(beginEdit): button.isEnabled = editable || liveTarget(nil) != nil
@@ -3037,8 +3026,8 @@ extension SystemPhotoLibraryViewController {
     @objc private func updateDetailsLayout() {
         guard let panel = detailsPanel else { return }
         // The floating search row spans the window. Keep its noninteractive area above the canvas for gestures.
-        let docked = !panel.isHidden && ViewerViewController.infoPanelDocked && !tools.corner.isFloatingSearchVisible
-            && view.bounds.width - InfoPanelView.width >= ViewerViewController.dockMinImageWidth
+        let docked = ViewerInfoPanelCoordinator.shouldDock(panel, width: view.bounds.width,
+                                                           obstructed: tools.corner.isFloatingSearchVisible)
         if panel.docked != docked {
             NSLayoutConstraint.deactivate(docked ? floatingDetailsConstraints : dockedDetailsConstraints)
             NSLayoutConstraint.activate(docked ? dockedDetailsConstraints : floatingDetailsConstraints)
@@ -3429,9 +3418,9 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func validatedExportLUT() throws -> EpiczLUTReference? {
-        if let reason = lutPanel?.exportBlockReason { throw LUTUnavailable(reason: reason) }
+        if let reason = viewerLUT.panel?.exportBlockReason { throw LUTUnavailable(reason: reason) }
         if let failure = lutPreviewFailure, failure.itemID == selected?.id { throw LUTUnavailable(reason: failure.reason) }
-        return lutSelection?.exportReference
+        return viewerLUT.selection?.exportReference
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {

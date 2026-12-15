@@ -381,10 +381,10 @@ extension ViewerViewController {
         at(0.2) { [self] in
             let before = folder.sortKey.rawValue
             UserDefaults.standard.set(SortKey.size.rawValue, forKey: "sortKey")
-            SettingsWindowController.notify("sort")
+            SettingsWindowController.notify(.sort)
             NSLog("SET 9-sort %d -> %d", before, folder.sortKey.rawValue)
             UserDefaults.standard.set(before, forKey: "sortKey")
-            SettingsWindowController.notify("sort")
+            SettingsWindowController.notify(.sort)
             Shortcuts.resetAll()
             press(34, "i"); NSLog("SET 10-after reset I opens info=%d", infoOpen())
             let edit = menuItem(#selector(openInEditor(_:)))
@@ -1326,13 +1326,13 @@ extension ViewerViewController {
         at(1.0) {
             NSLog("PNG 4b-filmstrip grid on: %@", strip())
             ZoomableImageView.showsTransparencyGrid = false
-            SettingsWindowController.notify("transparencyGrid")
+            SettingsWindowController.notify(.transparencyGrid)
         }
         at(0.5) {
             NSLog("PNG 5-grid off: grid=%d filmstrip: %@", self.imageView.debugTransparencyGrid ? 1 : 0, strip())
             self.captureWindow(to: "\(outDir)/5-grid-off.png", raw: true)
             ZoomableImageView.showsTransparencyGrid = true
-            SettingsWindowController.notify("transparencyGrid")
+            SettingsWindowController.notify(.transparencyGrid)
         }
         at(0.3) { self.imageView.debugToggle(at: CGPoint(x: self.imageView.bounds.width * 0.3, y: self.imageView.bounds.height * 0.3)) }
         at(1.2) { NSLog("PNG 6-zoomed grid=%d", self.imageView.debugTransparencyGrid ? 1 : 0); self.captureWindow(to: "\(outDir)/6-zoomed.png", raw: true) }
@@ -1722,12 +1722,12 @@ extension ViewerViewController {
                       NSWorkspace.shared.frontmostApplication?.localizedName ?? "-")
             }
         }
-        at(0.1) { NSApp.activate(ignoringOtherApps: true); self.view.window?.orderFrontRegardless(); ImageLoader.hdrEnabled = true; SettingsWindowController.notify("hdr") }
+        at(0.1) { NSApp.activate(ignoringOtherApps: true); self.view.window?.orderFrontRegardless(); ImageLoader.hdrEnabled = true; SettingsWindowController.notify(.hdr) }
         show("sdr.jpg", "on-baseline")
         at(5.0) { NSLog("HDR baseline after 5s screenHeadroomNow=%.2f", self.view.window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 0) }
         let hdrNames = names.filter { $0 != "sdr.jpg" }
         for n in hdrNames { show(n, "on") }
-        at(0.1) { ImageLoader.hdrEnabled = false; SettingsWindowController.notify("hdr") }
+        at(0.1) { ImageLoader.hdrEnabled = false; SettingsWindowController.notify(.hdr) }
         if let first = hdrNames.first { show(first, "off") }
         at(15.0) { NSLog("HDR off after 20s screenHeadroomNow=%.2f", self.view.window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 0) }
         at(0.3) {
@@ -1882,7 +1882,7 @@ extension ViewerViewController {
         func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
         at(0.2) { [self] in
             FolderModel.mergeRawJPEG = true
-            SettingsWindowController.notify("mergeRawJPEG")
+            SettingsWindowController.notify(.mergeRawJPEG)
             log("merge=\(FolderModel.mergeRawJPEG ? 1 : 0) hidden=[\(folder.hidden.map(\.lastPathComponent).sorted().joined(separator: ","))]")
             log("saved customShortcuts=\(savedShortcuts.map { "\($0.count) bytes" } ?? "none")")
             show("DSC_2042.jpg")
@@ -2236,7 +2236,7 @@ extension ViewerViewController {
         // 7. 关掉设置：不再自动分析；菜单命令照常可用（走 Vision）
         step(1.0) { [self] in
             TextRecognition.autoAnalyze = false
-            SettingsWindowController.notify("liveText")
+            SettingsWindowController.notify(.liveText)
             log("SETTING off visibleAfterOff=\(lt.debugVisible ? 1 : 0)")
             if let i = index(of: "02-screenshot.png") { goTo(i) }
         }
@@ -2248,7 +2248,7 @@ extension ViewerViewController {
         }
         step(3.0) {
             TextRecognition.autoAnalyze = true
-            SettingsWindowController.notify("liveText")
+            SettingsWindowController.notify(.liveText)
         }
         step(2.0) { log("SETTING on again: analyses \(countAtOff)→\(lt.analysisCount) visible=\(lt.debugVisible ? 1 : 0)") }
         // 8. 连翻：30ms 一张连翻 40 张，期间不应开始任何分析；停下来半秒后只分析停住的那一张
@@ -2499,7 +2499,7 @@ extension ViewerViewController {
         func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
         at(0.5) { state("0-default") }
         for size in [128.0, 48.0] {
-            at(0.2) { FilmstripView.thumbSize = size; SettingsWindowController.notify("thumbs") }
+            at(0.2) { FilmstripView.thumbSize = size; SettingsWindowController.notify(.thumbs) }
             at(1.5) { state("size \(Int(size))"); self.captureWindow(to: "\(outDir)/thumb-\(Int(size)).png", raw: true) }
         }
         at(0.3) {

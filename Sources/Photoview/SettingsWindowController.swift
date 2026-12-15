@@ -231,8 +231,8 @@ final class SettingsWindowController: NSWindowController {
     }
     #endif
 
-    static func notify(_ what: String) {
-        NotificationCenter.default.post(name: didChange, object: nil, userInfo: ["what": what])
+    static func notify(_ what: ViewerSettingsChange) {
+        NotificationCenter.default.post(name: didChange, object: nil, userInfo: ["what": what.rawValue])
     }
 }
 
@@ -1059,7 +1059,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
             UserDefaults.standard.set(descending.state == .on, forKey: "sortReversed")
         }
         descending.isEnabled = tag != -1
-        SettingsWindowController.notify("sort")
+        SettingsWindowController.notify(.sort)
     }
 
     @objc private func autoUpdateChanged() { UpdateChecker.autoCheck = autoUpdate.state == .on }
@@ -1280,8 +1280,8 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         fade.state = ZoomableImageView.fadeTransition ? .on : .off
         wrap.state = ViewerViewController.wrapAround ? .on : .off
         mergeRawJPEG.state = FolderModel.mergeRawJPEG ? .on : .off
-        let sec = UserDefaults.standard.integer(forKey: "slideshowInterval")
-        intervalPopup.selectItem(withTag: ViewerViewController.slideshowIntervals.contains(sec) ? sec : 3)
+        let sec = ViewerPeekSlideshowCoordinator.interval(in: .standard)
+        intervalPopup.selectItem(withTag: sec)
         escCloses.state = ViewerViewController.escCloses ? .on : .off
         ratingBadge.state = ViewerViewController.showRatingBadge ? .on : .off
         if let item = toolbarPopup.itemArray.first(where: { ($0.representedObject as? String) == ViewerViewController.toolbarMode.rawValue }) {
@@ -1318,17 +1318,17 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
 
     @objc private func infoDockChanged() {
         ViewerViewController.infoPanelDocked = infoDockCheck.state == .on
-        SettingsWindowController.notify("infoDock")
+        SettingsWindowController.notify(.infoDock)
     }
 
     @objc private func mergeRawJPEGChanged() {
         FolderModel.mergeRawJPEG = mergeRawJPEG.state == .on
-        SettingsWindowController.notify("mergeRawJPEG")
+        SettingsWindowController.notify(.mergeRawJPEG)
     }
 
     @objc private func fitFillChanged() {
         ZoomableImageView.fillMode = fitFillPopup.indexOfSelectedItem
-        SettingsWindowController.notify("fitFills")
+        SettingsWindowController.notify(.fitFills)
     }
 
     @objc private func infoMapChanged() {
@@ -1342,29 +1342,29 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
 
     @objc private func rotSaveChanged() {
         Straighten.saveTarget = Straighten.Target(rawValue: rotSavePopup.selectedItem?.representedObject as? String ?? "") ?? .ask
-        SettingsWindowController.notify("rotation")
+        SettingsWindowController.notify(.rotation)
     }
 
     @objc private func rotRemindChanged() {
         Straighten.remindUnsaved = rotRemind.state == .on
-        SettingsWindowController.notify("rotation")
+        SettingsWindowController.notify(.rotation)
     }
 
     @objc private func liveTextChanged() {
         TextRecognition.autoAnalyze = liveText.state == .on
-        SettingsWindowController.notify("liveText")
+        SettingsWindowController.notify(.liveText)
     }
 
     @objc private func intervalChanged() {
-        UserDefaults.standard.set(intervalPopup.selectedTag(), forKey: "slideshowInterval")
-        SettingsWindowController.notify("slideshow")
+        UserDefaults.standard.set(intervalPopup.selectedTag(), forKey: ViewerPeekSlideshowCoordinator.intervalKey)
+        SettingsWindowController.notify(.slideshow)
     }
 
     @objc private func fadeChanged() { ZoomableImageView.fadeTransition = fade.state == .on }
     @objc private func wrapChanged() { ViewerViewController.wrapAround = wrap.state == .on }
     @objc private func hdrChanged() {
         ImageLoader.hdrEnabled = hdr.state == .on
-        SettingsWindowController.notify("hdr")
+        SettingsWindowController.notify(.hdr)
     }
 
     @objc private func extCacheChanged() { ExtDiskCache.enabled = extCacheCheck.state == .on }
@@ -1404,39 +1404,39 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
 
     @objc private func thumbSizeChanged() {
         FilmstripView.thumbSize = CGFloat(thumbPopup.selectedTag())
-        SettingsWindowController.notify("thumbs")
+        SettingsWindowController.notify(.thumbs)
     }
 
     @objc private func backdropChanged() {
         ZoomableImageView.backdropStyle = ZoomableImageView.BackdropStyle(rawValue: backdropPopup.selectedTag()) ?? .photo
-        SettingsWindowController.notify("backdrop")
+        SettingsWindowController.notify(.backdrop)
     }
 
     @objc private func recentsChanged() { Recents.enabled = recentsCheck.state == .on }
 
     @objc private func transparencyChanged() {
         ZoomableImageView.showsTransparencyGrid = transparencyCheck.state == .on
-        SettingsWindowController.notify("transparencyGrid")
+        SettingsWindowController.notify(.transparencyGrid)
     }
 
     @objc private func fileNameChanged() {
         ViewerViewController.showFileName = fileNameCheck.state == .on
-        SettingsWindowController.notify("fileName")
+        SettingsWindowController.notify(.fileName)
     }
 
     @objc private func videosChanged() {
         Video.enabled = videosCheck.state == .on
-        SettingsWindowController.notify("videos")
+        SettingsWindowController.notify(.videos)
     }
 
     @objc private func toolbarChanged() {
         ViewerViewController.toolbarMode = ViewerViewController.ToolbarMode(rawValue: toolbarPopup.selectedItem?.representedObject as? String ?? "") ?? .edges
-        SettingsWindowController.notify("toolbar")
+        SettingsWindowController.notify(.toolbar)
     }
 
     @objc private func ratingBadgeChanged() {
         ViewerViewController.showRatingBadge = ratingBadge.state == .on
-        SettingsWindowController.notify("rating")
+        SettingsWindowController.notify(.rating)
     }
 
     @objc private func escChanged() { ViewerViewController.escCloses = escCloses.state == .on }

@@ -292,10 +292,10 @@ extension ViewerViewController {
         at(0.5) { shot("tags-viewer-field-custom") }
         // 其他缩略图大小
         for size: CGFloat in [48, 96] {
-            at(0.2) { FilmstripView.thumbSize = size; SettingsWindowController.notify("thumbs") }
+            at(0.2) { FilmstripView.thumbSize = size; SettingsWindowController.notify(.thumbs) }
             at(0.8) { shot("tags-filmstrip-\(Int(size))") }
         }
-        at(0.2) { if let s = savedThumb { UserDefaults.standard.set(s, forKey: "thumbSize") } else { UserDefaults.standard.removeObject(forKey: "thumbSize") }; SettingsWindowController.notify("thumbs"); goName("bright.jpg") }
+        at(0.2) { if let s = savedThumb { UserDefaults.standard.set(s, forKey: "thumbSize") } else { UserDefaults.standard.removeObject(forKey: "thumbSize") }; SettingsWindowController.notify(.thumbs); goName("bright.jpg") }
 
         // 按键 6 7 8 9：设置、再按去掉
         at(0.6) {

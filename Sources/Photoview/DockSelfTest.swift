@@ -55,7 +55,7 @@ extension ViewerViewController {
             }
             check(imageView.isFit, "\(tag): fill counts as fit")
         }
-        func notify(_ what: String) { SettingsWindowController.notify(what) }
+        func notify(_ what: ViewerSettingsChange) { SettingsWindowController.notify(what) }
 
         var steps: [(Double, () -> Void)] = []
         var t = 2.5
@@ -86,7 +86,7 @@ extension ViewerViewController {
         }
         at(0.2) {
             ViewerViewController.infoPanelDocked = false
-            notify("infoDock")
+            notify(.infoDock)
         }
         at(1.0) {
             self.pokeControls()
@@ -99,10 +99,10 @@ extension ViewerViewController {
         }
         at(0.2) {
             ViewerViewController.infoPanelDocked = true
-            notify("infoDock")
+            notify(.infoDock)
             self.toggleInfoPanel(nil)
             ZoomableImageView.fitFills = true
-            notify("fitFills")
+            notify(.fitFills)
         }
         at(1.0) {
             self.pokeControls()
@@ -139,7 +139,7 @@ extension ViewerViewController {
         }
         at(0.2) {
             ZoomableImageView.fitFills = false
-            notify("fitFills")
+            notify(.fitFills)
             self.navigateBackward(nil)
         }
         at(2.0) { self.toggleCompare(nil) }

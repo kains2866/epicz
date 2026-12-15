@@ -323,10 +323,10 @@ enum SystemPhotoLibraryPicksSelfTest {
         try revealActions()
         viewer.toggleInfoPanel(nil)
         ViewerViewController.showRatingBadge = false
-        SettingsWindowController.notify("rating")
+        SettingsWindowController.notify(.rating)
         try expect(!showsStars(5), "the bottom rating badge follows the shared setting")
         ViewerViewController.showRatingBadge = true
-        SettingsWindowController.notify("rating")
+        SettingsWindowController.notify(.rating)
         viewer.navigateForward(nil)
         try expect(!showsStars(5), "an unrated asset clears the preceding rating")
     }

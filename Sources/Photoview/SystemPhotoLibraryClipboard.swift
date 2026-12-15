@@ -41,7 +41,7 @@ final class LibraryPhotoClipboard: NSObject {
     }
 
     @objc private func settingsChanged(_ note: Notification) {
-        guard note.userInfo?["what"] as? String == "liveText" else { return }
+        guard ViewerSettingsChange.read(note) == .liveText else { return }
         deferredAnalysis = TextRecognition.autoAnalyze && !canAnalyze()
         scheduleAnalysis()
     }

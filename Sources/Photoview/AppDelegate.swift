@@ -370,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             at(1.5) { report("3-open several at once (expect 2 + rest)") }
             at(0.2) { self.controllers.first?.window?.performClose(nil) }
             at(0.6) { report("4-closed one (expect one fewer)") }
-            at(0.2) { FilmstripView.thumbSize = 96; SettingsWindowController.notify("thumbs") }
+            at(0.2) { FilmstripView.thumbSize = 96; SettingsWindowController.notify(.thumbs) }
             at(0.8) {
                 let heights = self.controllers.compactMap { ($0.contentViewController as? ViewerViewController)?.debugFilmstripHeight }
                 NSLog("MULTI 5-thumb size 96 in every window: heights=%@", heights.map { "\(Int($0))" }.joined(separator: ","))

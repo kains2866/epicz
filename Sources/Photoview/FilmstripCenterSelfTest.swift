@@ -210,7 +210,7 @@ enum FilmstripCenterSelfTest {
         strip.window?.appearance = NSAppearance(named: .darkAqua)
         func changeSize(_ size: CGFloat) {
             FilmstripView.thumbSize = size
-            SettingsWindowController.notify("thumbs")
+            SettingsWindowController.notify(.thumbs)
         }
         defer {
             strip.window?.appearance = originalAppearance

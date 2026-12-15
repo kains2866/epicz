@@ -77,7 +77,7 @@ extension ViewerViewController {
         }
         func mode(_ m: ToolbarMode) {
             ViewerViewController.toolbarMode = m
-            SettingsWindowController.notify("toolbar")
+            SettingsWindowController.notify(.toolbar)
         }
 
         var steps: [(Double, () -> Void)] = []

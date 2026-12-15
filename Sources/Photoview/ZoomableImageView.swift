@@ -376,7 +376,7 @@ final class ZoomableImageView: NSView {
     var debugTransparencyGrid: Bool { imageLayer.backgroundColor != nil }
 
     @objc private func settingsDidChange(_ n: Notification) {
-        if n.userInfo?["what"] as? String == "transparencyGrid" { updateTransparencyGrid() }
+        if ViewerSettingsChange.read(n) == .transparencyGrid { updateTransparencyGrid() }
     }
 
     /// 设置 › 通用 › 背景，默认照片色磨砂

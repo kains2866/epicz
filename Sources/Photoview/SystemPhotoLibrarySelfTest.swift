@@ -599,7 +599,7 @@ enum SystemPhotoLibrarySelfTest {
         }
         func setDocking(_ enabled: Bool) {
             ViewerViewController.infoPanelDocked = enabled
-            SettingsWindowController.notify("infoDock")
+            SettingsWindowController.notify(.infoDock)
             root.layoutSubtreeIfNeeded()
         }
         func near(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) < 1 }
@@ -811,10 +811,10 @@ enum SystemPhotoLibrarySelfTest {
         } catch { check(false, "the star menu test could not focus the Photos fixture") }
         source.supportsNativeRatings = false
         preferences.set(false, forKey: "showFileName")
-        SettingsWindowController.notify("fileName")
+        SettingsWindowController.notify(.fileName)
         check(filename?.isHiddenOrHasHiddenAncestor == true, "changing Show Filename hides the title immediately")
         preferences.set(true, forKey: "showFileName")
-        SettingsWindowController.notify("fileName")
+        SettingsWindowController.notify(.fileName)
         let earlierName = source.filenameRequests.last?.1
         let requestsBeforePaging = source.filenameRequests.count
         for _ in 0..<12 { viewer.navigateForward(nil) }

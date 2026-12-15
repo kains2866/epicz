@@ -303,12 +303,12 @@ enum SystemPhotoLibraryVideoSelfTest {
                 check(paging?.isHiddenOrHasHiddenAncestor == false && paging?.isEnabled == true,
                       "Photos video poster can page to the next asset")
                 ViewerViewController.toolbarMode = .never
-                SettingsWindowController.notify("toolbar")
+                SettingsWindowController.notify(.toolbar)
                 hoverTransport(in: library)
                 guard let bar = find(VideoBar.self, in: library.view) else { check(false, "never mode reveals the Photos video transport at the bottom"); return }
                 check(library.tools.search.isHiddenOrHasHiddenAncestor, "never mode reveals the transport without the Photos corner buttons")
                 ViewerViewController.toolbarMode = .edges
-                SettingsWindowController.notify("toolbar")
+                SettingsWindowController.notify(.toolbar)
                 guard let scrub = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.position" }),
                       let volume = find(NSSlider.self, in: bar, where: { $0.identifier?.rawValue == "video.volume" }) else { check(false, "transport has position and volume sliders"); return }
                 for hidden in [false, true] {

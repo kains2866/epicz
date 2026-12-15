@@ -103,7 +103,7 @@ extension SystemPhotoLibraryViewController {
         let anchor = ViewerViewController.peekKeepsPosition ? window.frame : peek.frame
         let center = NSPoint(x: anchor.midX, y: anchor.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? window.screen ?? NSScreen.main else { return }
-        ViewerViewController.fitPreviewWindow(window, pixels: canvas.pixelSize, anchor: anchor, screen: screen, animate: false)
+        ViewerPeekSlideshowCoordinator.fitPreviewWindow(window, pixels: canvas.pixelSize, anchor: anchor, screen: screen, animate: false)
         view.layoutSubtreeIfNeeded()
         canvas.fit()
     }
@@ -177,8 +177,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private var slideshowInterval: Int {
-        let interval = preferences.integer(forKey: "slideshowInterval")
-        return ViewerViewController.slideshowIntervals.contains(interval) ? interval : 3
+        ViewerPeekSlideshowCoordinator.interval(in: preferences)
     }
 
     private func flashSlideshowHint(_ hint: SlideshowHint) {

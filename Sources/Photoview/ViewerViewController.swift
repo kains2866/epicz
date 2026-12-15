@@ -5,13 +5,12 @@ import UniformTypeIdentifiers
 
 final class ViewerViewController: NSViewController {
 
-    let folder = FolderModel(photoSearchIndex: .shared)
+    private let session = FolderSessionController()
+    var folder: FolderModel { session.folder }
     let loader = ImageLoader.shared
 
     let imageView = ZoomableImageView()
-    private var lutPanel: EpiczLUTPanel?
-    private let lutPreview = EpiczLUTRendering.Preview()
-    private var lutSelection: EpiczLUTPanel.Selection?
+    private let viewerLUT = ViewerLUTCoordinator()
     private var lutSourceURL: URL?
     private var lutSourceRevision = UUID()
     let filmstrip = FilmstripView()
@@ -261,25 +260,14 @@ final class ViewerViewController: NSViewController {
     /// 已经开始分析的是第几次换图（generation）：预览换成原图时不再分析一遍
     private var liveTextGen = -1
 
-    /// 当前图解码：最多 2 路并行（新图预览 + 旧图全分辨率不互相堵）；翻页即取消过期任务
-    let decodeQueue = ViewerViewController.makeQueue("decode", width: 2, qos: .userInitiated)
-    /// 预取串行：后台一次只解一张，不与前台抢 CPU 和内存带宽
-    private let prefetchQueue = ViewerViewController.makeQueue("prefetch", width: 1, qos: .utility)
-    /// 草图：三路并行（JPEG 按 1/4 解码大多走硬件解码器，占 CPU 不多），不和清晰图、预取抢
-    private let draftQueue = ViewerViewController.makeQueue("draft", width: 3, qos: .userInitiated)
-    private let thumbQueue = ViewerViewController.makeQueue("thumb", width: 2, qos: .utility)
+    var decodeQueue: OperationQueue { session.decodeQueue }
+    private var prefetchQueue: OperationQueue { session.prefetchQueue }
+    private var draftQueue: OperationQueue { session.draftQueue }
+    private var thumbQueue: OperationQueue { session.thumbQueue }
     var debugThumbOpCount: Int { thumbQueue.operations.filter { !$0.isCancelled }.count }
     #if DEBUG
     var debugRequestThumb: ((URL, @escaping (CGImage?) -> Void) -> Void)?
     #endif
-
-    private static func makeQueue(_ name: String, width: Int, qos: QualityOfService) -> OperationQueue {
-        let q = OperationQueue()
-        q.name = "flipic.\(name)"
-        q.maxConcurrentOperationCount = width
-        q.qualityOfService = qos
-        return q
-    }
 
     /// 缓存策略：缩略图预热限 100 张；预览窗口随浏览方向滑动；窗口外显式淘汰。
     /// 全分辨率图只在放大到预览不够清晰时才解码（ImageLoader 里只留 2 张）
@@ -741,26 +729,7 @@ final class ViewerViewController: NSViewController {
               !window.styleMask.contains(.fullScreen),
               let screen = window.screen ?? NSScreen.main else { return }
         let anchor = keepingCurrent ? window.frame : saved.frame
-        Self.fitPreviewWindow(window, pixels: imageView.pixelSize, anchor: anchor, screen: screen, animate: true)
-    }
-
-    static func fitPreviewWindow(_ window: NSWindow, pixels px: CGSize, anchor: NSRect, screen: NSScreen, animate: Bool) {
-        guard px.width > 0, px.height > 0 else { return }
-        let visible = screen.visibleFrame
-        var w = px.width / screen.backingScaleFactor
-        var h = px.height / screen.backingScaleFactor
-        let k = min(1, visible.width * 0.9 / w, visible.height * 0.9 / h)
-        w *= k; h *= k
-        let minSide: CGFloat = 360
-        if max(w, h) < minSide {
-            let g = minSide / max(w, h)
-            w *= g; h *= g
-        }
-        var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: w, height: h))
-        frame.origin = CGPoint(x: anchor.midX - frame.width / 2, y: anchor.midY - frame.height / 2)
-        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
-        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
-        window.setFrame(frame, display: true, animate: animate)
+        ViewerPeekSlideshowCoordinator.fitPreviewWindow(window, pixels: imageView.pixelSize, anchor: anchor, screen: screen, animate: true)
     }
 
     // MARK: - 顶部：左上文件名、右上置顶和分享
@@ -1394,10 +1363,7 @@ final class ViewerViewController: NSViewController {
         #endif
         prefetchedURLs.removeAll()
         generation += 1
-        decodeQueue.cancelAllOperations()
-        prefetchQueue.cancelAllOperations()
-        draftQueue.cancelAllOperations()
-        thumbQueue.cancelAllOperations()
+        session.cancelRendering()
         endRapidPaging()
         #if FLIPIC_PRO
         filmDisplay.reset()
@@ -1413,9 +1379,7 @@ final class ViewerViewController: NSViewController {
         let slow = Volumes.isSlowStorage(url)
         currentFolderSlow = slow
         // 外接慢速机械盘最怕多线程抢磁头寻道：切单通道顺序读反而快 2–4 倍；内置 SSD 照旧并发拉满
-        decodeQueue.maxConcurrentOperationCount = slow ? 1 : 2
-        draftQueue.maxConcurrentOperationCount = slow ? 1 : 3
-        thumbQueue.maxConcurrentOperationCount = slow ? 1 : 2
+        session.configure(slow: slow)
         // 外接慢盘双击单张图时，在列目录之前就先把这张图投进高优先级单车道，目录列完时图已在缓存里或快解好了
         if !isDir.boolValue, slow {
             let target = url.standardizedFileURL
@@ -2070,35 +2034,31 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc func toggleLUTPanel(_ sender: Any?) {
-        if let panel = lutPanel, panel.window?.isVisible == true {
-            panel.close()
-            return
-        }
+        if viewerLUT.closeIfVisible() { return }
         guard canUseLUTPanel, let parent = view.window, parent.attachedSheet == nil else { return }
-        let panel = lutPanel ?? EpiczLUTPanel()
-        panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
-        panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
-        lutPanel = panel
-        panel.show(attachedTo: parent, sender: sender)
+        viewerLUT.show(in: parent, sender: sender) { panel in
+            panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
+            panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
+        }
     }
 
     private func closeLUTPreview() {
-        if let lutPanel { lutPanel.clearSelection() } else { setViewerLUT(nil) }
+        if let panel = viewerLUT.panel { panel.clearSelection() } else { setViewerLUT(nil) }
         view.window?.makeFirstResponder(imageView)
     }
 
     @discardableResult
     func setViewerLUT(_ selection: EpiczLUTPanel.Selection?) -> Task<Void, Never>? {
-        lutSelection = selection
+        viewerLUT.selection = selection
         return refreshLUTPreview()
     }
 
     private var activeExportLUT: EpiczLUTReference? {
-        mainViewerActive ? lutSelection?.exportReference : nil
+        mainViewerActive ? viewerLUT.selection?.exportReference : nil
     }
 
     private func clearLUTPreview() {
-        lutPreview.cancel()
+        viewerLUT.preview.cancel()
         if let source = imageView.unfilteredDisplayImage { imageView.setLUTPreview(nil, for: source) }
     }
 
@@ -2110,7 +2070,7 @@ final class ViewerViewController: NSViewController {
 
     @discardableResult
     private func refreshLUTPreview() -> Task<Void, Never>? {
-        guard let selection = lutSelection, lutPanel?.exportBlockReason == nil,
+        guard let selection = viewerLUT.selection, viewerLUT.panel?.exportBlockReason == nil,
               let url = lutSourceURL, folder.current?.url == url, canUseLUTPanel,
               loader.cachedInfo(for: url)?.isAnimated != true, !imageView.isShowingDraft,
               let source = imageView.unfilteredDisplayImage else {
@@ -2122,7 +2082,7 @@ final class ViewerViewController: NSViewController {
                                                   degrees: cropping ? 0 : imageView.fineDegrees,
                                                   crop: cropping ? nil : imageView.cropSpec,
                                                   displayLongEdge: max(source.width, source.height))
-        return lutPreview.request(source: input, selection: selection) { [weak self] result in
+        return viewerLUT.preview.request(source: input, selection: selection) { [weak self] result in
             guard let self, self.lutSourceURL == url, self.folder.current?.url == url,
                   self.lutSourceRevision == input.revision, self.canUseLUTPanel,
                   self.imageView.unfilteredDisplayImage === source else { return }
@@ -2247,7 +2207,7 @@ final class ViewerViewController: NSViewController {
 
     @objc func toggleRawJPEGMerge(_ sender: Any?) {
         FolderModel.mergeRawJPEG.toggle()
-        SettingsWindowController.notify("mergeRawJPEG")
+        SettingsWindowController.notify(.mergeRawJPEG)
     }
 
     private var canSwitchRawJPEG: Bool {
@@ -2696,8 +2656,7 @@ final class ViewerViewController: NSViewController {
 
     func leaveForLibrary() {
         setViewerLUT(nil)
-        lutPanel?.close()
-        lutPanel = nil
+        viewerLUT.reset()
         #if !FLIPIC_PRO
         beforeAfterComparison.close()
         #endif
@@ -2903,18 +2862,17 @@ final class ViewerViewController: NSViewController {
 
     /// 照片信息贴在窗口右边、照片让到左边，不挡住照片。默认开；关掉就是原来浮在右上角的卡片
     static var infoPanelDocked: Bool {
-        get { UserDefaults.standard.object(forKey: "infoPanelDocked") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "infoPanelDocked") }
+        get { ViewerInfoPanelCoordinator.infoPanelDocked }
+        set { ViewerInfoPanelCoordinator.infoPanelDocked = newValue }
     }
-    /// 贴边后照片区至少留这么宽，窗口再窄就还是浮在照片上
-    static let dockMinImageWidth: CGFloat = 360
+    static let dockMinImageWidth = ViewerInfoPanelCoordinator.dockMinImageWidth
 
     /// 面板开关、窗口大小、幻灯片、设置变了都来对一遍：该贴边就让照片区让出面板的宽度，照片重新放进剩下的地方
     /// （适应窗口时重新适应，放大时 ZoomableImageView 自己保持画面中心看的还是同一处）
     func updateInfoDock(layoutNow: Bool = true) {
         guard imageTrailing != nil else { return }
-        let want = Self.infoPanelDocked && !exifPanel.isHidden && !filmstripFloating && peekSaved == nil
-            && view.bounds.width - InfoPanelView.width >= Self.dockMinImageWidth
+        let want = ViewerInfoPanelCoordinator.shouldDock(exifPanel, width: view.bounds.width,
+                                                         obstructed: filmstripFloating || isPeeking)
         guard want != infoDocked else { return }
         infoDocked = want
         NSLayoutConstraint.deactivate(want ? infoFloatingConstraints : infoDockedConstraints)
@@ -2943,7 +2901,7 @@ final class ViewerViewController: NSViewController {
 
     static func toggleToolbarSetting() {
         showToolbar.toggle()
-        SettingsWindowController.notify("toolbar")
+        SettingsWindowController.notify(.toolbar)
     }
 
     /// 到头了：照片朝按的方向挪一点再弹回来，并提示已是第一张 / 最后一张
@@ -3032,22 +2990,22 @@ final class ViewerViewController: NSViewController {
     }
 
     @objc private func settingsDidChange(_ note: Notification) {
-        switch note.userInfo?["what"] as? String {
-        case "mergeRawJPEG":
+        switch ViewerSettingsChange.read(note) {
+        case .mergeRawJPEG:
             refreshRawJPEGList()
-        case "sort":
+        case .sort:
             folder.refreshFinderSort()
             applySort()
             loadCaptureDatesIfNeeded()
-        case "slideshow":
+        case .slideshow:
             if slideshowTimer != nil { scheduleSlideshowTimer() }
-        case "rating":
+        case .rating:
             updateRatingLabel()
-        case "infoDock":
+        case .infoDock:
             updateInfoDock()
-        case "fitFills":
+        case .fitFills:
             if imageView.isFit { imageView.fit() }
-        case "toolbar":
+        case .toolbar:
             let hideTools = !Self.showToolbar || folder.current == nil
             toolbarView.isHidden = hideTools || video.isActive || !bottomShown
             toolbarView.alphaValue = toolbarView.isHidden ? 0 : 1
@@ -3060,16 +3018,16 @@ final class ViewerViewController: NSViewController {
             #endif
             placeFileName()
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
-        case "videos":
+        case .videos:
             // 重新列一遍文件夹；正在看的视频被关掉了就回到文件夹开头
             guard let dir = folder.folderURL else { break }
             let cur = folder.current?.url
             open(url: cur.map { Video.isVideo($0) && !Video.enabled ? dir : $0 } ?? dir)
-        case "fileName":
+        case .fileName:
             fileNameBar.isHidden = !Self.showFileName || folder.current == nil
             view.needsLayout = true
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
-        case "thumbs":
+        case .thumbs:
             // 缩略图大小变了：格子、栏高一起改，按新尺寸重新取缩略图
             filmstrip.applyThumbSize()
             if filmstripHeight.constant > 0 { filmstripHeight.constant = FilmstripView.stripHeight }
@@ -3077,19 +3035,19 @@ final class ViewerViewController: NSViewController {
             filmstrip.collectionView.reloadData()
             syncFilmstripSelection()
             if imageView.isFit { imageView.fit() }
-        case "backdrop":
+        case .backdrop:
             applyBackdropStyle()
-        case "transparencyGrid":
+        case .transparencyGrid:
             // 缩略图栏里带透明的格子跟着换底（大图由 ZoomableImageView 自己接）
             filmstrip.collectionView.reloadData()
             syncFilmstripSelection()
-        case "liveText":
+        case .liveText:
             scheduleLiveText(restart: true)
-        case "hdr":
+        case .hdr:
             // 解码方式变了，缓存里的图作废，当前这张重新解码
             loader.purge()
             showImage(resetToFit: false)
-        case "rotation":
+        case .rotation:
             // 设置里改了「保存修改」（例如切到覆盖原图）：当前已旋转的照片立刻按新设置生效
             rotationAutoSaveFailed = nil
             updateRotationBar()
@@ -3488,7 +3446,7 @@ final class ViewerViewController: NSViewController {
         refreshDefaultPrompt()
     }
 
-    static let slideshowIntervals = [1, 2, 3, 5, 10]
+    static let slideshowIntervals = ViewerPeekSlideshowCoordinator.intervals
     static let slideshowFadeDurations: [Double] = [0.5, 1, 1.5, 2, 3]
 
     /// 幻灯片切换时渐变：和手动翻页的「翻页渐变」分开，默认开，默认 1 秒
@@ -3509,11 +3467,8 @@ final class ViewerViewController: NSViewController {
 
     /// 每张停留秒数，跨启动记住，默认 3 秒
     private var slideshowInterval: Int {
-        get {
-            let v = UserDefaults.standard.integer(forKey: "slideshowInterval")
-            return Self.slideshowIntervals.contains(v) ? v : 3
-        }
-        set { UserDefaults.standard.set(newValue, forKey: "slideshowInterval") }
+        get { ViewerPeekSlideshowCoordinator.interval(in: .standard) }
+        set { UserDefaults.standard.set(newValue, forKey: ViewerPeekSlideshowCoordinator.intervalKey) }
     }
 
     private func scheduleSlideshowTimer() {
@@ -3627,7 +3582,7 @@ final class ViewerViewController: NSViewController {
     func stopFolderSession() {
         guard isViewLoaded else { return }
         NotificationCenter.default.removeObserver(self, name: Recents.didChange, object: nil)
-        [decodeQueue, prefetchQueue, draftQueue, thumbQueue].forEach { $0.cancelAllOperations() }
+        session.cancelRendering()
         filmstrip.tearDown()
         video.clear(notify: false)
         liveTextWork?.cancel()
@@ -3644,9 +3599,7 @@ final class ViewerViewController: NSViewController {
         endRapidPaging()
         imageView.stopAnimation()
         clearLUTPreview()
-        lutSelection = nil
-        lutPanel?.close()
-        lutPanel = nil
+        viewerLUT.reset()
         closePhotoSearchForTransition()
         folder.closePhotoSearchIndexSource()
         stopSlideshow()
@@ -5418,10 +5371,7 @@ final class ViewerViewController: NSViewController {
         imageView.endPeek()
         folderGeneration += 1
         generation += 1
-        decodeQueue.cancelAllOperations()
-        prefetchQueue.cancelAllOperations()
-        draftQueue.cancelAllOperations()
-        thumbQueue.cancelAllOperations()
+        session.cancelRendering()
         endRapidPaging()
         folder.clear()
         folderWatcher.stop()
@@ -5752,7 +5702,7 @@ final class ViewerViewController: NSViewController {
         let targets = exportableTargets()
         guard exportCommands(targetCount: targets.count).isEnabled(mode), let sourceURL = targets.first,
               let window = view.window else { return }
-        if mainViewerActive, let reason = lutPanel?.exportBlockReason {
+        if mainViewerActive, let reason = viewerLUT.panel?.exportBlockReason {
             flash(reason, seconds: 4)
             return
         }
@@ -6007,7 +5957,7 @@ final class ViewerViewController: NSViewController {
             }
             if a.suppressionButton?.state == .on {
                 Straighten.remindUnsaved = false
-                SettingsWindowController.notify("rotation")
+                SettingsWindowController.notify(.rotation)
             }
             switch r {
             case .alertFirstButtonReturn:
@@ -6089,7 +6039,7 @@ final class ViewerViewController: NSViewController {
                 size.remember()
                 if a.suppressionButton?.state == .on {
                     Straighten.saveTarget = overwrite ? .overwrite : .copy
-                    SettingsWindowController.notify("rotation")
+                    SettingsWindowController.notify(.rotation)
                 }
                 go(overwrite, size.shrinkEdge)
             }
@@ -6613,7 +6563,7 @@ extension ViewerViewController: NSMenuItemValidation {
             return exportCommands(targetCount: exportableTargetCount()).validate(menuItem, mode: mode)
         }
         if menuItem.action == #selector(toggleLUTPanel(_:)) {
-            return lutPanel?.window?.isVisible == true || canUseLUTPanel
+            return viewerLUT.panel?.window?.isVisible == true || canUseLUTPanel
         }
         if menuItem.action == #selector(batchConvert(_:)) {
             return !batchTargets().urls.isEmpty && !isProcessing
