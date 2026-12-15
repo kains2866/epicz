@@ -1,0 +1,181 @@
+import CleanupCore
+import Foundation
+import Vision
+
+struct CleanupFeatures: Codable, Sendable {
+    var metrics: CleanupMetrics
+    var signature: CleanupVisualSignature?
+    var exposure: Double? = nil
+
+    // Both analyses consume the same upright rendition on the generic executor.
+    nonisolated static func analyze(_ image: CGImage) async -> CleanupFeatures {
+        autoreleasepool {
+            CleanupFeatures(metrics: CleanupScanner.analyze(image), signature: CleanupVisualSignature(image: image),
+                            exposure: unclippedFraction(image))
+        }
+    }
+
+    // A weak tie-breaker after eye state and sharpness, not a target brightness.
+    private static func unclippedFraction(_ image: CGImage) -> Double? {
+        let side = 64
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let values = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: side * side)
+        let clipped = withExtendedLifetime(context) { values.reduce(0) { $0 + ($1 < 4 || $1 > 251 ? 1 : 0) } }
+        return 1 - Double(clipped) / Double(values.count)
+    }
+}
+
+struct CleanupMatch: Sendable {
+    let a: String
+    let b: String
+    let evidence: CleanupVisualEvidence?
+    let keeper: String
+}
+
+actor CleanupVisualEngine {
+    private let search = CleanupVisualSearch()
+    private let bursts = CleanupBurst()
+    private var frames: [String: CleanupBurst.Frame] = [:]
+    private var portraits: [String: CleanupMetrics] = [:]
+    private let prints = CleanupPrintArchive()
+    private var representatives: [String: String] = [:]
+    private var digests: [String: String] = [:]
+
+    func insert(id: String, features: CleanupFeatures, date: Date?, pixels: CGSize, digest: String?,
+                image: @escaping @MainActor (String, Int) async -> CGImage?) async -> [CleanupMatch] {
+        guard !Task.isCancelled else { return [] }
+        if let digest { markVerified(id: id, digest: digest) }
+        guard isRepresentative(id), frames[id] == nil else { return [] }
+
+        // Publish to both indexes before the first suspension. Concurrent inserts
+        // can see this frame, but only the later insert can emit their pair.
+        let metrics = features.metrics
+        let hits = (features.signature.map { search.insert($0, id: id) } ?? []).filter(isRepresentative)
+        register(id: id, features: features, pixels: pixels)
+        let nearby = bursts.insert(id: id, capturedAt: date, visualCandidates: hits,
+                                   isDuplicate: { !self.isRepresentative($0) }, isSimilar: { _ in true })
+        // Identical timestamps are common after imports. Bound Vision work even
+        // then, while keeping global hash hits eligible regardless of date.
+        let candidates = Set(hits).union(nearby.suffix(32))
+        let distances = prints.distances(from: metrics, to: candidates)
+        prints.append(metrics, id: id)
+
+        let visual = shortlist(hits, distances: distances)
+        let threshold: Float = metrics.printRevision == 1 ? 12 : 0.42
+        let burst = nearby.filter { distances[$0, default: .infinity] <= threshold }
+            .sorted { distances[$0, default: .infinity] < distances[$1, default: .infinity] }.prefix(4)
+        let pairs = visual + burst.filter { !visual.contains($0) }
+        guard !pairs.isEmpty, !Task.isCancelled else { return [] }
+        let current = await image(id, 512)
+        var matches = [CleanupMatch]()
+        for other in pairs {
+            guard !Task.isCancelled else { return [] }
+            var evidence: CleanupVisualEvidence?
+            if let current, let previous = await image(other, 512) {
+                guard !Task.isCancelled else { return [] }
+                evidence = autoreleasepool { CleanupVisualVerification.verify(previous, current) }
+            }
+            guard evidence != nil || burst.contains(other) else { continue }
+            let keeper = await keeperForPair(other, id, burst: evidence == nil)
+            matches.append(CleanupMatch(a: other, b: id, evidence: evidence, keeper: keeper))
+        }
+        // A digest may have arrived while the provider was loading renditions.
+        guard !Task.isCancelled, isRepresentative(id) else { return [] }
+        return matches.filter { isRepresentative($0.a) }
+    }
+
+    func markVerified(id: String, digest: String) {
+        guard !digest.isEmpty else { return }
+        digests[id] = digest
+        // A verified but unreadable photo must not suppress the first usable copy.
+        if frames[id] != nil, representatives[digest] == nil { representatives[digest] = id }
+    }
+
+    private func isRepresentative(_ id: String) -> Bool {
+        guard let digest = digests[id] else { return true }
+        return representatives[digest] == nil || representatives[digest] == id
+    }
+
+    private func register(id: String, features: CleanupFeatures, pixels: CGSize) {
+        let metrics = features.metrics
+        let area = pixels.width * pixels.height
+        let count = area > 0 && area < CGFloat(Int.max) ? Int(area) : 0
+        let sharpness = metrics.faceSharpness.map { $0 * 4 } ?? metrics.sharpness
+        frames[id] = CleanupBurst.Frame(id: id, closedEyes: !metrics.closedFaces.isEmpty,
+                                        sharpness: Double(sharpness), exposure: features.exposure ?? 0, effectivePixels: count)
+        if let digest = digests[id] { representatives[digest] = id }
+        if metrics.faceCount > 0 {
+            var portrait = metrics
+            portrait.featurePrint = nil
+            portraits[id] = portrait
+        }
+    }
+
+    private func keeperForPair(_ a: String, _ b: String, burst: Bool) async -> String {
+        guard let first = frames[a], let second = frames[b] else { return a }
+        var eyes = [String: Bool]()
+        if burst, let left = portraits[a], let right = portraits[b] {
+            eyes = await MainActor.run {
+                guard let judge = CleanupResult.burstClosedEyes else { return [:] }
+                // The hook uses URLs as keys. Asset identifiers need not be paths.
+                let x = URL(fileURLWithPath: "/first"), y = URL(fileURLWithPath: "/second")
+                let closed = judge([[(x, left), (y, right)]])
+                return [a: !(closed[x] ?? left.closedFaces).isEmpty, b: !(closed[y] ?? right.closedFaces).isEmpty]
+            }
+        }
+        return CleanupBurst.recommend([first, second]) { _ in eyes }.first?.id ?? a
+    }
+
+    // Keep the strongest hash hits even when Vision ranks a rotated or cropped
+    // image poorly. Break equal distances by the original retrieval order.
+    private func shortlist(_ hits: [String], distances: [String: Float]) -> [String] {
+        let ranked = hits.dropFirst(2).sorted { distances[$0, default: .infinity] < distances[$1, default: .infinity] }
+        return Array(hits.prefix(2)) + ranked.prefix(4)
+    }
+}
+
+/// Owned exclusively by one scan actor. tmpfile unlinks the archive immediately,
+/// so even an interrupted scan leaves no named feature prints behind.
+private final class CleanupPrintArchive {
+    private let file = tmpfile()
+    private var entries: [String: (offset: off_t, length: Int, revision: Int)] = [:]
+
+    deinit {
+        if let file { fclose(file) }
+    }
+
+    func append(_ metrics: CleanupMetrics, id: String) {
+        guard let file, let data = metrics.featurePrint, !data.isEmpty,
+              fseeko(file, 0, SEEK_END) == 0 else { return }
+        let offset = ftello(file)
+        guard offset >= 0, data.withUnsafeBytes({ fwrite($0.baseAddress, 1, $0.count, file) }) == data.count else { return }
+        entries[id] = (offset, data.count, metrics.printRevision)
+    }
+
+    func distances(from metrics: CleanupMetrics, to candidates: Set<String>) -> [String: Float] {
+        guard !candidates.isEmpty, let file, let data = metrics.featurePrint,
+              let current = Self.decode(data) else { return [:] }
+        var result = [String: Float]()
+        for id in candidates {
+            if Task.isCancelled { break }
+            guard let entry = entries[id], entry.revision == metrics.printRevision,
+                  fseeko(file, entry.offset, SEEK_SET) == 0 else { continue }
+            autoreleasepool {
+                var bytes = Data(count: entry.length)
+                var distance = Float.infinity
+                guard bytes.withUnsafeMutableBytes({ fread($0.baseAddress, 1, $0.count, file) }) == entry.length,
+                      let other = Self.decode(bytes), (try? current.computeDistance(&distance, to: other)) != nil,
+                      distance.isFinite else { return }
+                result[id] = distance
+            }
+        }
+        return result
+    }
+
+    private static func decode(_ data: Data) -> VNFeaturePrintObservation? {
+        try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: data)
+    }
+}
