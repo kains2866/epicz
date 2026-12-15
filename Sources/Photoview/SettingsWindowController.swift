@@ -450,6 +450,18 @@ private final class SettingsRoot: NSViewController {
         }
         let same = Set(titleY.map { Int(($0 * 10).rounded()) }).count <= 1
         if !same { fails += 1 }
+        if let window = view.window, let original = buttons.first(where: { $0.isSelected }),
+           let other = buttons.first(where: { !$0.isSelected }) {
+            for (button, code, character) in [(other, UInt16(49), " "), (original, UInt16(36), "\r")] {
+                guard window.makeFirstResponder(button), window.firstResponder === button,
+                      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                  timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                  characters: character, charactersIgnoringModifiers: character,
+                                                  isARepeat: false, keyCode: code) else { fails += 1; continue }
+                button.keyDown(with: event)
+                if !button.isSelected || window.firstResponder !== button { fails += 1 }
+            }
+        } else { fails += 1 }
         lines.append("SETTAB summary tabs=\(buttons.count) titleMinYSame=\(same) fails=\(fails) \(fails == 0 ? "ok" : "FAIL")")
         return lines.joined(separator: "\n")
     }
@@ -540,7 +552,7 @@ private final class FlippedDocView: NSView {
 /// 分页按钮：图标在上、文字在下，选中时垫一块浅色圆角底，悬停略亮（同看图工具条）
 /// 内容自己排：图标放在固定高度的格子里居中，各页标题才在同一条线上
 private final class SettingsTabButton: NSButton {
-    var isSelected = false { didSet { restyle() } }
+    var isSelected = false { didSet { setAccessibilitySelected(isSelected); restyle() } }
     private var hovering = false { didSet { restyle() } }
     private var trackingArea: NSTrackingArea?
     let iconView = NSImageView()
@@ -598,7 +610,20 @@ private final class SettingsTabButton: NSButton {
         super.hitTest(point) == nil ? nil : self
     }
 
-    override var acceptsFirstResponder: Bool { false }
+    override var acceptsFirstResponder: Bool { isEnabled }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if !event.isARepeat { performClick(nil) }
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     private func restyle() {
         let color: NSColor = isSelected ? .labelColor : .secondaryLabelColor
