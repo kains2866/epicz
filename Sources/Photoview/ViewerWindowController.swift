@@ -173,6 +173,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private func display(_ controller: NSViewController) {
+        viewerVC?.stopFolderSession()
         window?.appearance = controller is SystemPhotoLibraryViewController ? nil : NSAppearance(named: .darkAqua)
         let frame = window?.frame
         contentViewController = controller

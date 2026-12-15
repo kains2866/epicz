@@ -1121,9 +1121,12 @@ final class ViewerViewController: NSViewController {
         emptyState.setCustomSpacing(24, after: starts)
         view.addSubview(emptyState)
         refreshRecentList()
-        NotificationCenter.default.addObserver(forName: Recents.didChange, object: nil, queue: .main) { [weak self] _ in
-            self?.refreshRecentList()
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(recentsChanged(_:)),
+                                               name: Recents.didChange, object: nil)
+    }
+
+    @objc private func recentsChanged(_ note: Notification) {
+        refreshRecentList()
     }
 
 
@@ -3609,6 +3612,17 @@ final class ViewerViewController: NSViewController {
 
     @objc private func windowWillClose(_ note: Notification) {
         guard (note.object as? NSWindow) === view.window else { return }
+        stopFolderSession()
+    }
+
+    func stopFolderSession() {
+        guard isViewLoaded else { return }
+        NotificationCenter.default.removeObserver(self, name: Recents.didChange, object: nil)
+        [decodeQueue, prefetchQueue, draftQueue, thumbQueue].forEach { $0.cancelAllOperations() }
+        video.clear(notify: false)
+        liveTextWork?.cancel()
+        rotationAutoSave?.cancel()
+        pendingRemovalCheck?.cancel()
         liveShare?.cancel()
         #if !FLIPIC_PRO
         eyeZoom.reset()
