@@ -39,11 +39,17 @@ struct CleanupRow {
         var rows = [CleanupRow]()
         switch section {
         case .duplicate:
+            let decided = Set(decisions.history.lazy.filter { $0.keys.count == 2 }.flatMap(\.keys))
             for (digest, ids) in run.session.duplicates.sorted(by: { $0.key < $1.key }) {
                 // All members have the same digest. Separate already decided
                 // pairs when a later batch introduces a new member.
                 let available = ids.compactMap { photos[$0]?.key }.filter { !decisions.isStaged($0) }
                 guard available.count > 1 else { continue }
+                if decided.isDisjoint(with: available) {
+                    rows.append(CleanupRow(id: digest, ids: available.map(\.id), title: section.title,
+                        keeper: available.first(where: decisions.isLocked)?.id ?? available[0].id))
+                    continue
+                }
                 var groups = [[CleanupKey]]()
                 for key in available {
                     if let index = groups.firstIndex(where: { group in
@@ -52,7 +58,7 @@ struct CleanupRow {
                 }
                 for (i, group) in groups.enumerated() {
                     if group.count > 1 {
-                        rows.append(CleanupRow(id: digest + group[0].id, ids: group.map(\.id), title: section.title,
+                        rows.append(CleanupRow(id: i == 0 ? digest : digest + group[0].id, ids: group.map(\.id), title: section.title,
                                                keeper: group.first(where: decisions.isLocked)?.id ?? group[0].id))
                     }
                     for prior in groups.prefix(i) {
@@ -73,8 +79,10 @@ struct CleanupRow {
                     if evidence.transformed { labels.append(cleanupText("transform")) }
                     if evidence.compressed { labels.append(cleanupText("compression")) }
                 }
-                rows.append(CleanupRow(id: section.rawValue + a.id + "/" + b.id, ids: [a.id, b.id],
-                                       title: labels.joined(separator: " · "), keeper: match.keeper, crop: match.evidence?.crop))
+                let reversed = match.evidence?.crop != nil && match.evidence?.cropInFirst == false
+                let keeper = [a, b].first { decisions.isLocked($0.key) || decisions.isKept($0.key) }?.id ?? match.keeper
+                rows.append(CleanupRow(id: section.rawValue + a.id + "/" + b.id, ids: reversed ? [b.id, a.id] : [a.id, b.id],
+                                       title: labels.joined(separator: " · "), keeper: keeper, crop: match.evidence?.crop))
             }
         case .quality, .pending, .locked:
             for id in run.order {

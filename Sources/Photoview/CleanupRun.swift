@@ -67,7 +67,7 @@ import PhotoKitProtocolCore
         case let .folder(folder):
             let units = folder.cleanupUnits()
             total = units.count
-            for item in folder.items where Video.isVideo(item.url) { session.skipVideo() }
+            var videos = Set(folder.items.map(\.url).filter(Video.isVideo))
             let known = folder.knownPhotoFiles
             let inventory = await Task.detached { CleanupFolderResources.Inventory(knownPhotoFiles: known) }.value
             for unit in units {
@@ -80,8 +80,10 @@ import PhotoKitProtocolCore
                     continue
                 }
                 guard photos[photo.id] == nil else { total -= 1; continue }
+                videos.subtract(photo.file?.urls ?? [])
                 await process(photo, candidate: photo.file?.candidate)
             }
+            for _ in videos { session.skipVideo() }
         case let .photos(provider, assets, _, _, _):
             var items = [LibraryImageItem]()
             for i in 0..<assets.count {
@@ -110,7 +112,7 @@ import PhotoKitProtocolCore
         guard await ready(), photos[original.id] == nil else { return }
         var photo = original
         let id = photo.id
-        let version = "v1-\(CleanupScanner.printRevision)-" + photo.key.version
+        let version = "v1-\(CleanupScanner.metricsVersion)-\(CleanupScanner.printRevision)-" + photo.key.version
         var features: CleanupFeatures?
         if let ticket, let data = try? await index.load(id: id, version: version, ticket: ticket) {
             features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data)
@@ -144,7 +146,8 @@ import PhotoKitProtocolCore
         }
         if let features {
             let edges = await engine.insert(id: id, features: features, date: photo.date, pixels: photo.pixels,
-                                            digest: photos[id]?.digest) { [weak self] id, size in
+                                            digest: photos[id]?.digest, favorite: photo.asset?.isFavorite ?? false,
+                                            rating: photo.asset?.nativeRating ?? 0) { [weak self] id, size in
                 guard let self, await self.ready() else { return nil }
                 return await self.photos[id]?.image(size, provider: self.source.provider)
             }

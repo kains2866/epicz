@@ -44,7 +44,7 @@ actor CleanupVisualEngine {
     private var representatives: [String: String] = [:]
     private var digests: [String: String] = [:]
 
-    func insert(id: String, features: CleanupFeatures, date: Date?, pixels: CGSize, digest: String?,
+    func insert(id: String, features: CleanupFeatures, date: Date?, pixels: CGSize, digest: String?, favorite: Bool, rating: Int,
                 image: @escaping @MainActor (String, Int) async -> CGImage?) async -> [CleanupMatch] {
         guard !Task.isCancelled else { return [] }
         if let digest { markVerified(id: id, digest: digest) }
@@ -54,7 +54,7 @@ actor CleanupVisualEngine {
         // can see this frame, but only the later insert can emit their pair.
         let metrics = features.metrics
         let hits = (features.signature.map { search.insert($0, id: id) } ?? []).filter(isRepresentative)
-        register(id: id, features: features, pixels: pixels)
+        register(id: id, features: features, pixels: pixels, favorite: favorite, rating: rating)
         let nearby = bursts.insert(id: id, capturedAt: date, visualCandidates: hits,
                                    isDuplicate: { !self.isRepresentative($0) }, isSimilar: { _ in true })
         // Identical timestamps are common after imports. Bound Vision work even
@@ -99,13 +99,14 @@ actor CleanupVisualEngine {
         return representatives[digest] == nil || representatives[digest] == id
     }
 
-    private func register(id: String, features: CleanupFeatures, pixels: CGSize) {
+    private func register(id: String, features: CleanupFeatures, pixels: CGSize, favorite: Bool, rating: Int) {
         let metrics = features.metrics
         let area = pixels.width * pixels.height
         let count = area > 0 && area < CGFloat(Int.max) ? Int(area) : 0
         let sharpness = metrics.faceSharpness.map { $0 * 4 } ?? metrics.sharpness
         frames[id] = CleanupBurst.Frame(id: id, closedEyes: !metrics.closedFaces.isEmpty,
-                                        sharpness: Double(sharpness), exposure: features.exposure ?? 0, effectivePixels: count)
+                                        sharpness: Double(sharpness), exposure: features.exposure ?? 0, effectivePixels: count,
+                                        favorite: favorite, rating: rating)
         if let digest = digests[id] { representatives[digest] = id }
         if metrics.faceCount > 0 {
             var portrait = metrics
