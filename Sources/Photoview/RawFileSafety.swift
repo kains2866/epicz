@@ -61,8 +61,12 @@ enum RawFileSafety {
         init?(at url: URL, directory: Bool = false) {
             var info = stat()
             guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else { return nil }
+            self.init(info, volumeUUID: Self.volumeID(at: url))
+        }
+
+        init(_ info: stat, volumeUUID: String?) {
             device = info.st_dev
-            volumeUUID = Self.volumeID(at: url)
+            self.volumeUUID = volumeUUID
             inode = info.st_ino
             birthSeconds = info.st_birthtimespec.tv_sec
             birthNanoseconds = info.st_birthtimespec.tv_nsec
