@@ -36,6 +36,15 @@ package struct LibraryResourceIdentity: Hashable, Sendable {
         lhs.resources == rhs.resources
     }
 
+    package var stableDigest: String {
+        var hash = SHA256()
+        for resource in resources.keys.sorted(by: { $0.key < $1.key }) {
+            let key = resource.key
+            hash.update(data: Data("\(resources[resource, default: 0]):\(key.utf8.count):\(key)".utf8))
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     package func hash(into hasher: inout Hasher) {
         for fingerprint in resources.keys.sorted(by: { $0.key < $1.key }) {
             hasher.combine(fingerprint)

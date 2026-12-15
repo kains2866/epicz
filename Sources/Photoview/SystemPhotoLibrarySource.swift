@@ -180,6 +180,7 @@ protocol SystemLibraryProviding: AnyObject {
     /// be read locally. The default reports no name.
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
+    func reviewCandidate(for item: LibraryImageItem) async -> String?
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
     /// Changed IDs for incremental updates without removals. Nil requires immediate invalidation.
     func observe(_ changed: @escaping (Set<String>?) -> Void)
@@ -211,6 +212,7 @@ extension SystemLibraryProviding {
     func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
         filename(for: item, completion: completion)
     }
+    func reviewCandidate(for item: LibraryImageItem) async -> String? { nil }
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
     var canEditAlbumMembership: Bool { false }
@@ -750,6 +752,26 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             DispatchQueue.main.async { completion(metadata) }
         }
         queue.addOperation(operation)
+    }
+
+    /// Metadata only. The scanner can refine this bucket with a preview fingerprint
+    /// before requesting any original bytes through reviewIdentity.
+    func reviewCandidate(for item: LibraryImageItem) async -> String? {
+        guard !Task.isCancelled else { return nil }
+        let candidate: String? = await withCheckedContinuation { continuation in
+            analysisQueue.addOperation { [access] in
+                guard let asset = currentAsset(for: item, using: access), asset.mediaType == .image else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let resources = PHAssetResource.assetResources(for: asset).map {
+                    "\($0.type.rawValue):\($0.uniformTypeIdentifier)"
+                }.sorted()
+                let dimensions = "\(asset.pixelWidth)x\(asset.pixelHeight):\(asset.mediaSubtypes.rawValue)"
+                continuation.resume(returning: resources.isEmpty ? nil : ([dimensions] + resources).joined(separator: "|"))
+            }
+        }
+        return Task.isCancelled ? nil : candidate
     }
 
     /// Exact-duplicate identity for the read-only quality review. The whole
