@@ -32,6 +32,14 @@ Press `⇧F` to preview a LUT across photos. Browsing and saving a filter preset
 
 If a LUT is missing, relink a `.cube` file with identical contents. For older edits, other apps’ adjustments or an unmatched base, you can start from the saved rendition. Saving may make the earlier settings unavailable. Share and Copy use the saved version. Live Photos have their own editor.
 
+## Review photos in Cleanup (v1.1)
+
+Press `⇧⌘K` in a Finder folder or the System Photo Library. In Photos, choose **Current scope** or **Entire library**. Use **Verify all resources** to check for exact duplicates. Check the counts for skipped videos and unavailable resources before treating the scan as complete.
+
+Open a group and select two photos to compare. **Visual duplicates** may include crops, color adjustments or re-encoded copies. **Photo quality** flags issues such as blur and closed eyes. Keep the selected photo, keep both versions or mark a pair **Not similar**. Use **Later** to revisit a group or **Review history** to undo a decision.
+
+**Add to pending deletion** only queues photos. Preview the list before confirming. If photos have changed, rescan first. In Finder folders, deleted files go to Trash. In Photos, **Remove from this album only** keeps the photos in your library. **Delete from entire library** also deletes them from synced devices. To recover them, open **Recently Deleted** in Photos.
+
 ## Photo workflows
 
 Search for features, menu items and keys in **Settings → User Guide** or open the guide from the start screen. Hover over **?** in the upper right for current shortcuts, or click it for the guide and shortcut settings. With controls hidden, use **Help → Available actions**. Press `⌘/` to review and customize shortcuts.
