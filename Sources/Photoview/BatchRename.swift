@@ -79,8 +79,8 @@ enum BatchRenameEngine {
                 case "camera": out += m.camera
                 case "focal": out += m.focal
                 case "name": out += stem
-                case "seq": out += String(format: "%03d", max(0, seq))
-                case "seq4": out += String(format: "%04d", max(0, seq))
+                case "seq": out += String(format: "%03ld", max(0, seq))
+                case "seq4": out += String(format: "%04ld", max(0, seq))
                 default: out += "{" + after[after.startIndex..<close] + "}"
                 }
                 rest = after[after.index(after: close)...]
@@ -95,7 +95,7 @@ enum BatchRenameEngine {
             .replacingOccurrences(of: #"_{2,}"#, with: "_", options: .regularExpression)
             .replacingOccurrences(of: #"-{2,}"#, with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-_ ."))
-        return sanitized.isEmpty ? String(format: "%03d", max(0, seq)) : sanitized
+        return sanitized.isEmpty ? String(format: "%03ld", max(0, seq)) : sanitized
     }
 
     typealias Group = [RawFileSafety.FileMove]
