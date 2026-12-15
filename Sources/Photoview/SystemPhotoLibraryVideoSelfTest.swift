@@ -101,6 +101,23 @@ enum SystemPhotoLibraryVideoSelfTest {
             if !condition() { failures += 1; NSLog("LIBRARYVIDEO FAIL %@", reason) }
         }
         defer { NSLog("LIBRARYVIDEO summary %d checks, %d failures", total, failures) }
+        do {
+            let url = fixtures.appendingPathComponent("reopen.mov")
+            var requests: [CheckedContinuation<Video.Meta?, Never>] = []
+            var messages = 0
+            let playback = VideoPlayback(imageView: ZoomableImageView()) { _ in
+                await withCheckedContinuation { requests.append($0) }
+            }
+            playback.onMessage = { _ in messages += 1 }
+            playback.show(url)
+            check(wait { requests.count == 1 }, "first metadata request started")
+            playback.clear()
+            playback.show(url)
+            check(wait { requests.count == 2 }, "reopened the same video while loading")
+            for request in requests { request.resume(returning: nil) }
+            check(wait { playback.unplayable } && messages == 1, "only the current opening may report a video failure")
+            playback.clear()
+        }
         func wait(_ condition: () -> Bool) -> Bool {
             let deadline = Date(timeIntervalSinceNow: 5)
             while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }

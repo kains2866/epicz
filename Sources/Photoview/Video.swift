@@ -287,7 +287,10 @@ final class VideoPlayback {
         set { UserDefaults.standard.set(newValue, forKey: "videoMuted") }
     }
 
-    init(imageView: ZoomableImageView) {
+    private let loadMetadata: @MainActor (URL) async -> Video.Meta?
+
+    init(imageView: ZoomableImageView, loadMetadata: @escaping @MainActor (URL) async -> Video.Meta? = { await Video.meta($0) }) {
+        self.loadMetadata = loadMetadata
         self.imageView = imageView
         bar.focusFallback = imageView
         bar.isHidden = true
@@ -318,9 +321,10 @@ final class VideoPlayback {
         Self.playingLock.unlock()
     }
 
-    deinit { setPlayingFlag(false) }
+    deinit { metadataTask?.cancel(); setPlayingFlag(false) }
 
     var isActive: Bool { player != nil }
+    private var metadataTask: Task<Void, Never>?
     var isPlaying: Bool { (player?.rate ?? 0) != 0 }
 
     /// 换到 url：是视频就挂上播放器，不是就拆掉
@@ -334,8 +338,11 @@ final class VideoPlayback {
         guard let url = next else { return }
         self.url = url
         let slow = Volumes.isSlowStorage(url)
-        Task { @MainActor [weak self] in
-            let meta = await Video.meta(url)
+        metadataTask = Task { @MainActor [weak self, loadMetadata] in
+            guard !Task.isCancelled else { return }
+            let meta = await loadMetadata(url)
+            guard !Task.isCancelled else { return }
+            self?.metadataTask = nil
             self?.attach(url, meta: meta, slowStorage: slow)
         }
     }
@@ -390,6 +397,8 @@ final class VideoPlayback {
     }
 
     func clear(notify: Bool = true) {
+        metadataTask?.cancel()
+        metadataTask = nil
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         timeObserver = nil
@@ -430,7 +439,7 @@ final class VideoPlayback {
         onActiveChange?()
     }
 
-    func pause() { player?.pause(); refresh(); onActiveChange?() }
+    func pause() { playWhenReady = false; player?.pause(); refresh(); onActiveChange?() }
 
     /// 播放器暂停加载时可能还没有时长，先用后台已读到的文件时长。
     private var duration: Double {
