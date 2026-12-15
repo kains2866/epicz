@@ -1633,6 +1633,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.unsaved" = "Ungesicherte Änderungen";
 "photoLibrary.edit.writtenBack" = "Gesichert";
 "photoLibrary.edit.exportDraft" = "In Datei exportieren…";
+"photoLibrary.edit.apply" = "Auf aktuelles Foto anwenden";
 "photoLibrary.edit.create" = "Als neues Foto sichern";
 "photoLibrary.edit.revert" = "Original wiederherstellen";
 "photoLibrary.edit.updateTip" = "Aktualisiere dieses Foto. Das Original lässt sich wiederherstellen.";

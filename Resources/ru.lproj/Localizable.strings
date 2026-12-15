@@ -1633,6 +1633,7 @@ Return  Переименовать текущее изображение
 "photoLibrary.edit.unsaved" = "Несохранённые правки";
 "photoLibrary.edit.writtenBack" = "Сохранено";
 "photoLibrary.edit.exportDraft" = "Экспортировать в файл…";
+"photoLibrary.edit.apply" = "Применить к текущему фото";
 "photoLibrary.edit.create" = "Сохранить как новое фото";
 "photoLibrary.edit.revert" = "Вернуть оригинал";
 "photoLibrary.edit.updateTip" = "Обновите фото. Оригинал можно будет восстановить.";

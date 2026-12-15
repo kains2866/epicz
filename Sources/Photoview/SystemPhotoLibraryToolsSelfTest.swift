@@ -101,7 +101,13 @@ enum SystemPhotoLibraryToolsSelfTest {
             completion(.success(LibraryEditingInput(image: image)))
             return {}
         }
-        func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
+        func saveAsNew(input: LibraryEditingInput, image: CGImage, recipe: LibraryEditRecipe, albumID: String?, completion: @escaping (Result<String, Error>) -> Void) {
+            completion(.failure(LibraryEditingError.notEditable))
+        }
+        func revert(item: LibraryImageItem, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
+            completion(.failure(LibraryEditingError.notEditable))
+        }
+        func save(input: LibraryEditingInput, image: CGImage, recipe: LibraryEditRecipe, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
             finishSave = completion
         }
     }

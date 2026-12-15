@@ -1633,6 +1633,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.unsaved" = "Chỉnh sửa chưa lưu";
 "photoLibrary.edit.writtenBack" = "Đã lưu";
 "photoLibrary.edit.exportDraft" = "Xuất ra tệp…";
+"photoLibrary.edit.apply" = "Áp dụng cho ảnh hiện tại";
 "photoLibrary.edit.create" = "Lưu thành ảnh mới";
 "photoLibrary.edit.revert" = "Khôi phục ảnh gốc";
 "photoLibrary.edit.updateTip" = "Cập nhật ảnh này. Bạn có thể khôi phục ảnh gốc.";

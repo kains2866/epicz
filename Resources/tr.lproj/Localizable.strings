@@ -1633,6 +1633,7 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.unsaved" = "Kaydedilmemiş Düzenlemeler";
 "photoLibrary.edit.writtenBack" = "Kaydedildi";
 "photoLibrary.edit.exportDraft" = "Dosyaya Aktar…";
+"photoLibrary.edit.apply" = "Geçerli Fotoğrafa Uygula";
 "photoLibrary.edit.create" = "Yeni Fotoğraf Olarak Kaydet";
 "photoLibrary.edit.revert" = "Özgün Haline Döndür";
 "photoLibrary.edit.updateTip" = "Bu fotoğrafı güncelleyin. Özgün haline dönebilirsiniz.";

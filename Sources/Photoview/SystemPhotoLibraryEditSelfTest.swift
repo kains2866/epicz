@@ -16,15 +16,158 @@ enum SystemPhotoLibraryEditSelfTest {
             return { self.cancellations += 1 }
         }
 
-        func save(input: LibraryEditingInput, image: CGImage, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
+        var recipes: [LibraryEditRecipe] = []
+        var creations: [(Result<String, Error>) -> Void] = []
+        var copiedRecipe: LibraryEditRecipe?
+        var reversions = 0
+        func saveAsNew(input: LibraryEditingInput, image: CGImage, recipe: LibraryEditRecipe, albumID: String?, completion: @escaping (Result<String, Error>) -> Void) {
+            copiedRecipe = recipe
+            creations.append(completion)
+        }
+        func revert(item: LibraryImageItem, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
+            reversions += 1
+            completion(.success(()))
+        }
+        func save(input: LibraryEditingInput, image: CGImage, recipe: LibraryEditRecipe, albumID: String?, completion: @escaping (Result<Void, Error>) -> Void) {
+            recipes.append(recipe)
             saves.append((input, image, albumID, completion))
         }
+    }
+
+    private static func filterDraft(_ image: CGImage) -> Bool {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".cube")
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            try ("LUT_3D_SIZE 17\n" + String(repeating: "1 0 0\n", count: 4913)).write(to: file, atomically: true, encoding: .utf8)
+            let imported = try EpiczLUTStore.applicationSupport().importCube(from: file)
+            let selection = EpiczLUTPanel.Selection(asset: imported.asset, lut: imported.lut, intensity: 0.4)
+            let provider = Editor()
+            let draft = SystemPhotoLibraryEditView(item: FakeAssets(count: 1).item(at: 0), albumID: nil,
+                provider: provider, details: DraftDetails(), intent: .crop)
+            defer { draft.stop() }
+            draft.checkAccess = { true }
+            draft.canWriteContent = { true }
+            draft.initialFilter = selection
+            draft.prepare()
+            provider.prepares.last?.finish(.success(.init(image: image)))
+            guard !draft.canSaveDraft else { return false }
+            draft.cancelOperation(nil)
+            let deadline = Date().addingTimeInterval(5)
+            while !draft.canSaveDraft && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+            draft.saveEdit()
+            draft.saveEdit()
+            guard provider.recipes.count == 1, provider.recipes.first?.lut?.intensity == 0.4,
+                  provider.saves.first?.image !== image else { return false }
+            provider.saves.first?.finish(.failure(LibraryEditingError.encoding))
+            draft.canWriteContent = { false }
+            guard !draft.canSaveDraft, draft.canCreateDraft else { return false }
+            draft.confirmation = { _ in true }
+            draft.saveAsNew()
+            draft.saveAsNew()
+            guard provider.creations.count == 1 && provider.saves.count == 1 else { return false }
+            guard editJourney(image, selection: selection) else { return false }
+            if ProcessInfo.processInfo.environment["EPICZ_EDIT_PROFILE"] == "1" {
+                guard let space = CGColorSpace(name: CGColorSpace.displayP3),
+                      let context = CGContext(data: nil, width: 4096, height: 3072, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 4096, height: 3072))
+                guard let large = context.makeImage() else { return false }
+                return editJourney(large, selection: selection)
+            }
+            return true
+        } catch { NSLog("LIBRARYEDITTEST %@", error.localizedDescription); return false }
+    }
+
+    private static func editJourney(_ image: CGImage, selection: EpiczLUTPanel.Selection) -> Bool {
+        let source = FakeLibrary(), provider = Editor()
+        let viewer = SystemPhotoLibraryViewController(source: source, editing: provider, details: DraftDetails())
+        let window = NSWindow(contentViewController: viewer)
+        defer { viewer.stop(); window.orderOut(nil) }
+        let original = FakeAssets(count: 2)
+        source.loads.last?.finish([], original)
+        source.mainRequest?.finish(.image(image, final: true))
+        func editor() -> SystemPhotoLibraryEditView? {
+            viewer.view.subviews.compactMap { $0 as? SystemPhotoLibraryEditView }.first
+        }
+        func wait(_ ready: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(5)
+            repeat {
+                if ready() { return true }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            } while Date() < end
+            return false
+        }
+        func panel() -> EpiczLUTPanel? {
+            window.childWindows?.compactMap { $0.windowController as? EpiczLUTPanel }.first { $0.window?.isVisible == true }
+        }
+        viewer.toggleLUTPanel(nil)
+        guard let look = panel() else { return false }
+        look.showSelection(selection)
+        viewer.openDraft(intent: .crop)
+        provider.prepares.last?.finish(.success(.init(image: image)))
+        guard let first = editor(), first.initialFilter?.intensity == 0.4, !first.canSaveDraft else { return false }
+        first.cancelOperation(nil)
+        first.turnRight()
+        guard wait({ first.canSaveDraft }) else { return false }
+        first.saveEdit()
+        guard let recipe = provider.recipes.first, recipe.turns == 1, recipe.lut?.intensity == 0.4 else { return false }
+        provider.saves.first?.finish(.success(()))
+        source.loads.last?.finish([], original)
+        guard viewer.displayedAsset?.id == "0" else { return false }
+        viewer.beginEdit()
+        provider.prepares.last?.finish(.success(.init(image: image, recipe: recipe, canRevert: true)))
+        guard let reopened = editor(), wait({ reopened.toggleFilters(); return panel() != nil }),
+              let controls = panel(), !reopened.canSaveDraft else { return false }
+        let start = CFAbsoluteTimeGetCurrent()
+        for step in (20...60).reversed() {
+            controls.showSelection(.init(asset: selection.asset, lut: selection.lut, intensity: Double(step) / 100))
+        }
+        let submitted = CFAbsoluteTimeGetCurrent()
+        guard wait({ reopened.canCreateDraft }) else { return false }
+        NSLog("LIBRARYEDITTEST %dx%d 41 strength updates %.1f ms, final frame %.1f ms", image.width, image.height,
+              (submitted - start) * 1000, (CFAbsoluteTimeGetCurrent() - start) * 1000)
+        reopened.confirmation = { _ in true }
+        reopened.saveAsNew()
+        guard provider.creations.count == 1, provider.copiedRecipe?.lut?.intensity == 0.2,
+              provider.copiedRecipe?.turns == 1 else { return false }
+        provider.creations[0](.success("2"))
+        let copies = FakeAssets(count: 3)
+        source.loads.last?.finish([], original)
+        guard viewer.displayedAsset?.id == "0", provider.creations.count == 1 else { return false }
+        // A Photos change arrives before the delayed lookup. It must select B, not merely report success.
+        viewer.revalidateSnapshot()
+        source.loads.last?.finish([], copies)
+        guard viewer.displayedAsset?.id == "2", provider.saves.count == 1 else { return false }
+        viewer.browseRotateRight()
+        provider.prepares.last?.finish(.success(.init(image: image)))
+        guard let copy = editor(), copy.item.id == "2", !copy.canRevert else { return false }
+        copy.leaveDecision = { .save }
+        viewer.select(1)
+        guard provider.saves.count == 2, viewer.isEditingLibraryPhoto else { return false }
+        provider.saves[1].finish(.failure(LibraryEditingError.encoding))
+        guard editor() === copy, copy.canSaveDraft else { return false }
+        viewer.select(1)
+        guard provider.saves.count == 3 else { return false }
+        provider.saves[2].finish(.success(()))
+        source.loads.last?.finish([], copies)
+        guard viewer.displayedAsset?.id == "1" else { return false }
+        viewer.select(2)
+        viewer.beginEdit()
+        provider.prepares.last?.finish(.success(.init(image: image, canRevert: true)))
+        guard let savedCopy = editor(), savedCopy.canRevert else { return false }
+        savedCopy.confirmation = { _ in false }
+        savedCopy.revertOriginal()
+        guard provider.reversions == 0 else { return false }
+        savedCopy.confirmation = { _ in true }
+        savedCopy.revertOriginal()
+        return provider.reversions == 1 && !viewer.isEditingLibraryPhoto && provider.creations.count == 1
     }
 
     static func run(captures: URL? = nil) -> Int32 {
         let source = FakeLibrary()
         let editor = Editor()
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editor)
+        viewer.leaveDecision = { .discard }
         let host = ViewerWindowController()
         guard let window = host.window else { return 1 }
         window.contentViewController = viewer
@@ -74,6 +217,8 @@ enum SystemPhotoLibraryEditSelfTest {
         context.fill(CGRect(x: 48, y: 0, width: 48, height: 64))
         guard let image = context.makeImage() else { return failures + 1 }
         let input = LibraryEditingInput(image: image)
+        check(LibraryEditRecipeTests.run(), "versioned adjustment round trip")
+        check(filterDraft(image), "filter-only save, crop rollback, duplicate submission and copy")
         let browseCanvas = canvas()
         let strip = visible(FilmstripView.self, in: root) { _ in true }
         let assets = FakeAssets(count: 3, liveIDs: ["0"])
@@ -321,7 +466,9 @@ enum SystemPhotoLibraryEditSelfTest {
             }
             window.setContentSize(NSSize(width: 640, height: 420))
             press("rot.bar.cancel")
+            viewer.leaveDecision = { .continueEditing }
             nativeSelect(2)
+            viewer.leaveDecision = { .discard }
             check(collection.selectionIndexPaths == [IndexPath(item: 1, section: 0)] && canvas()?.rotationTurns == 1,
                   "native selection restores the highlight while a dirty draft is locked")
             press("alert.cancel")
@@ -411,9 +558,11 @@ enum SystemPhotoLibraryEditSelfTest {
         let close = NSMenuItem(title: "", action: #selector(viewer.closePhotosOrWindow(_:)), keyEquivalent: "w")
         var closes = 0
         viewer.onClose = { closes += 1 }
+        viewer.leaveDecision = { .continueEditing }
         viewer.closePhotosOrWindow(nil)
-        check(!viewer.validateMenuItem(close) && closes == 0 &&
-              window.standardWindowButton(.closeButton)?.isEnabled == false, "dirty draft blocks menu and native close")
+        check(viewer.validateMenuItem(close) && closes == 0 && viewer.protectsEditDraft &&
+              window.standardWindowButton(.closeButton)?.isEnabled == true, "declining close preserves the draft")
+        viewer.leaveDecision = { .discard }
         press("alert.cancel")
         check(window.standardWindowButton(.closeButton)?.isEnabled == true, "cancel restores native close")
         source.loads.last?.finish([], assets)
@@ -446,8 +595,10 @@ enum SystemPhotoLibraryEditSelfTest {
         check(button("photoLibrary.edit.save")?.isEnabled == false && !showsText(unsavedTitle), "pristine draft cannot save and has no unsaved status")
         press("menu.rotateCCW")
         check(showsText(unsavedTitle), "rotated draft exposes the unsaved status")
+        viewer.leaveDecision = { .continueEditing }
         viewer.goLast(nil)
         viewer.navigateBackward(nil)
+        viewer.leaveDecision = { .discard }
         var hostActions = 0
         viewer.onOpen = { hostActions += 1 }
         viewer.onClose = { hostActions += 1 }
@@ -470,7 +621,7 @@ enum SystemPhotoLibraryEditSelfTest {
                 window.appearance = NSAppearance(named: appearance)
                 root.layoutSubtreeIfNeeded()
                 var frames: [NSRect] = []
-                for key in ["menu.rotateCW", "menu.rotateCCW", "split.mode.crop", "alert.cancel", "photoLibrary.edit.save", "photoLibrary.edit.exportDraft"] {
+                for key in ["menu.rotateCW", "menu.rotateCCW", "split.mode.crop", "lut.panel.title", "photoLibrary.edit.revert", "alert.cancel", "photoLibrary.edit.create", "photoLibrary.edit.save", "photoLibrary.edit.exportDraft"] {
                     guard let b = button(key), let parent = b.superview else { check(false, key); continue }
                     let frame = b.convert(b.bounds, to: root)
                     // AppKit includes extra outer padding in some native button frames.
@@ -559,7 +710,7 @@ enum SystemPhotoLibraryEditSelfTest {
         let writeError = CocoaError(.fileWriteUnknown)
         first.finish(.failure(writeError))
         check(button("photoLibrary.edit.save")?.isEnabled == true && button("alert.cancel")?.isEnabled == true &&
-              !viewer.validateMenuItem(close) && window.standardWindowButton(.closeButton)?.isEnabled == false &&
+              viewer.validateMenuItem(close) && window.standardWindowButton(.closeButton)?.isEnabled == true &&
               canvas()?.unfilteredDisplayImage === output,
               "failed save keeps edited pixels for retry")
         check(showsText(unsavedTitle) && showsText(L10n.f("msg.rotFailed", "保存失败： %@", writeError.localizedDescription)) &&
@@ -717,6 +868,7 @@ enum SystemPhotoLibraryEditSelfTest {
         let editing = Editor()
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editing,
                                                       details: SystemPhotoLibraryToolsSelfTest.Details())
+        viewer.leaveDecision = { .discard }
         let host = ViewerWindowController()
         guard let window = host.window else { return 1 }
         window.contentViewController = viewer
@@ -967,6 +1119,7 @@ enum SystemPhotoLibraryEditSelfTest {
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
         defer { preferences.removePersistentDomain(forName: suite) }
         let viewer = SystemPhotoLibraryViewController(source: source, editing: editing, details: details, preferences: preferences)
+        viewer.leaveDecision = { .discard }
         let host = ViewerWindowController()
         guard let window = host.window else { return 1 }
         window.contentViewController = viewer

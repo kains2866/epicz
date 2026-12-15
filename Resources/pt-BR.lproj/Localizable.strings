@@ -1633,6 +1633,7 @@ Arraste uma pasta ou imagem para abrir";
 "photoLibrary.edit.unsaved" = "Edições não salvas";
 "photoLibrary.edit.writtenBack" = "Salvo";
 "photoLibrary.edit.exportDraft" = "Exportar para arquivo…";
+"photoLibrary.edit.apply" = "Aplicar à foto atual";
 "photoLibrary.edit.create" = "Salvar como nova foto";
 "photoLibrary.edit.revert" = "Reverter ao original";
 "photoLibrary.edit.updateTip" = "Atualize esta foto. Você poderá reverter ao original.";

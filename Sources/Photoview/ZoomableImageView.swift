@@ -212,6 +212,28 @@ final class ZoomableImageView: NSView {
     /// 当前显示图的旋转状态（导出时保持所见即所得）
     var rotationTurns: Int { quarterTurns }
 
+    func restoreGeometry(_ recipe: LibraryEditRecipe) {
+        guard let baseImage else { return }
+        quarterTurns = recipe.turns
+        fineDegrees = recipe.degrees
+        let q = turnedSize
+        crop = recipe.crop.map { rect in
+            CropGeometry.Crop(rect: rect.applying(.init(scaleX: q.width, y: q.height))
+                .offsetBy(dx: -q.width / 2, dy: -q.height / 2))
+        }
+        set(image: baseImage, logicalSize: logicalSize, resetToFit: true, isNew: false)
+    }
+
+    func recordGeometry(in recipe: inout LibraryEditRecipe) {
+        recipe.turns = quarterTurns
+        recipe.degrees = fineDegrees
+        let q = turnedSize
+        recipe.crop = crop.map {
+            CropGeometry.pixelRect($0, image: q, degrees: fineDegrees)
+                .applying(.init(scaleX: 1 / q.width, y: 1 / q.height))
+        }
+    }
+
     var displayedScale: CGFloat { scale }
     /// 测试用：图像当前位置
     var debugOrigin: CGPoint { origin }

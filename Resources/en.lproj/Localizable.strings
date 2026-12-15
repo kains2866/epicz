@@ -1645,6 +1645,7 @@ Drop a folder or image to open";
 "photoLibrary.edit.unsaved" = "Unsaved Edits";
 "photoLibrary.edit.writtenBack" = "Saved";
 "photoLibrary.edit.exportDraft" = "Export to File…";
+"photoLibrary.edit.apply" = "Apply to Current Photo";
 "photoLibrary.edit.create" = "Save as New Photo";
 "photoLibrary.edit.revert" = "Revert to Original";
 "photoLibrary.edit.updateTip" = "Update this photo. You can revert to the original.";

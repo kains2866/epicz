@@ -1650,6 +1650,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.unsaved" = "未保存的编辑";
 "photoLibrary.edit.writtenBack" = "已保存";
 "photoLibrary.edit.exportDraft" = "导出到文件…";
+"photoLibrary.edit.apply" = "应用到当前照片";
 "photoLibrary.edit.create" = "另存为新照片";
 "photoLibrary.edit.revert" = "恢复图库原片";
 "photoLibrary.edit.updateTip" = "更新当前照片，可恢复原片";

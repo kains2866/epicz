@@ -1633,6 +1633,7 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.edit.unsaved" = "Modifiche non salvate";
 "photoLibrary.edit.writtenBack" = "Salvato";
 "photoLibrary.edit.exportDraft" = "Esporta su file…";
+"photoLibrary.edit.apply" = "Applica alla foto attuale";
 "photoLibrary.edit.create" = "Salva come nuova foto";
 "photoLibrary.edit.revert" = "Ripristina originale";
 "photoLibrary.edit.updateTip" = "Aggiorna questa foto. Potrai ripristinare l’originale.";

@@ -1633,6 +1633,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.unsaved" = "未保存の編集";
 "photoLibrary.edit.writtenBack" = "保存しました";
 "photoLibrary.edit.exportDraft" = "ファイルに書き出す…";
+"photoLibrary.edit.apply" = "現在の写真に適用";
 "photoLibrary.edit.create" = "新しい写真として保存";
 "photoLibrary.edit.revert" = "オリジナルに戻す";
 "photoLibrary.edit.updateTip" = "この写真を更新します。元に戻せます。";

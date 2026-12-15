@@ -17,7 +17,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if let draft = editorHost.current {
             guard draft.canAdjust else { return .edit([]) }
             if !draft.canStartCrop { return .crop }
-            var actions: [ShortcutAction] = [.rotateCW, .rotateCCW, .straighten]
+            var actions: [ShortcutAction] = [.rotateCW, .rotateCCW, .straighten, .lutPanel]
             if draft.canSaveDraft { actions.append(.saveRotation) }
             if draft.canSubmitDraft { actions.append(.exportAs) }
             return .edit(actions)
@@ -29,6 +29,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if selected.isVideo { return .video(library: true) }
         var actions: [ShortcutAction] = []
         if livePhotoAvailable { actions.append(.playLive) }
+        if canUseSavedStill { actions.append(.lutPanel) }
+        if exportCommands(nil).isEnabled(.export) { actions.append(.exportAs) }
         if canZoomToEye { actions.append(.zoomEye) }
         func available(_ action: Selector) -> Bool {
             validateComparison(NSMenuItem(title: "", action: action, keyEquivalent: "")) == true
@@ -106,6 +108,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var detailsAboveBar: NSLayoutConstraint?
     private lazy var editorHost = LibraryEditHost(browser: browser)
     private var editor: SystemPhotoLibraryEditView? { editorHost.current }
+    var leaveDecision: (() -> SystemPhotoLibraryEditView.LeaveDecision)?
+    private var pendingEditTarget: String?
+    private var createdPhotoID: String?
+    private var locatingCopy = 0
+
+    private func cancelCopyLookup() {
+        guard locatingCopy > 0 else { return }
+        createdPhotoID = nil
+        locatingCopy = 0
+    }
     private let writebackHint = ViewerMessageHUD(interactive: false)
     private var writebackAssetID: String?
     private var hideWritebackHint: DispatchWorkItem?
@@ -647,6 +659,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     func openDraft(intent: SystemPhotoLibraryEditView.Intent) {
         let canOpen = intent == .edit ? canEditSavedStill : canEditBrowseGeometry
         guard canOpen, let selected = displayedAsset, hasAccess() else { return }
+        if let reason = lutPanel?.exportBlockReason { flashMessage(reason); return }
+        cancelCopyLookup()
         clearWritebackHint()
         stopSlideshow()
         endComparison(resume: false)
@@ -654,9 +668,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         closeReview()
         let draft = SystemPhotoLibraryEditView(item: selected, albumID: albumID, provider: editing, details: details, intent: intent)
         draft.exportDirectory = exportDirectory
+        draft.initialFilter = lutSelection
+        if leaveDecision != nil { draft.leaveDecision = { [weak self] in self?.leaveDecision?() ?? .continueEditing } }
+        draft.copyInScope = !searchController.isMounted && !filterSelection.filter.isActive &&
+            (albumID == nil || membershipAlbums.contains { $0.id == albumID && $0.membership.contains(.add) })
         editorHost.adopt(draft)
         updateBrowseBar()
         lutPanel?.close()
+        lutPanel?.onChange = nil
+        lutPanel = nil
+        lutSelection = nil
+        clearLUTPreview()
         filmstripMenuTarget = nil
         showsInfo = false
         resetToolRequests()
@@ -664,13 +686,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.canWriteContent = { [weak self] in self?.source.canPerform(.content, on: [selected]) == true }
         let paused = status.awaitingAction
         let viewport = canvas.imageViewport
-        draft.onFinish = { [weak self] writtenBack in
+        draft.onFinish = { [weak self, weak draft] outcome in
             guard let self else { return }
+            self.pendingEditTarget = draft?.navigationID
             self.dismissEdit()
             if self.searchController.isMounted {
                 self.pendingSearchViewport = SearchViewport(item: selected, state: viewport, member: nil, paused: paused)
             }
-            if writtenBack { self.showWritebackHint(for: selected.id) }
+            switch outcome {
+            case .saved: self.showWritebackHint(for: selected.id)
+            case .reverted: self.flashMessage(L10n.t("photoLibrary.edit.reverted", "已恢复图库原片"))
+            case .created(let id):
+                self.createdPhotoID = id
+                self.locatingCopy = self.pendingEditTarget == nil && self.albumID == nil && draft?.copyInScope == true ? 1 : 0
+                if self.pendingEditTarget == nil { self.pendingEditTarget = id }
+            case .discarded: break
+            }
             self.refreshScope(restoring: (selected.id, paused))
         }
         cancelImage()
@@ -1118,7 +1149,19 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     @objc func openFolderPanel(_ sender: Any?) { if editor == nil { onOpen?() } }
 
-    @objc func closePhotosOrWindow(_ sender: Any?) { if !protectsEditDraft { onClose?() } }
+    func allowWindowClose() -> Bool {
+        guard let editor, editor.protectsDraft else { return !protectsEditDraft }
+        editor.requestLeave { [weak self] in self?.view.window?.close() }
+        return false
+    }
+
+    @objc func closePhotosOrWindow(_ sender: Any?) {
+        if let editor { editor.requestLeave { [weak self] in self?.onClose?() } }
+        else if !protectsEditDraft { onClose?() }
+    }
+
+    @objc func createEditedPhoto(_ sender: Any?) { if editCommandsAvailable { editor?.saveAsNew() } }
+    @objc func revertEditedPhoto(_ sender: Any?) { if editCommandsAvailable { editor?.revertOriginal() } }
 
     func acceptsContext(_ sender: Any?) -> Bool {
         guard let target = (sender as? NSMenuItem)?.representedObject as? LibraryContextTarget else { return true }
@@ -1187,6 +1230,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(straighten(_:)):
             return editCommandsAvailable && (editor?.canStartCrop ?? canEditBrowseGeometry)
         case #selector(saveRotation(_:)): return editCommandsAvailable && editor?.canSaveDraft == true
+        case #selector(createEditedPhoto(_:)): return editCommandsAvailable && editor?.canCreateDraft == true
+        case #selector(revertEditedPhoto(_:)): return editCommandsAvailable && editor?.canRevert == true
         case #selector(addPhotosToAlbum(_:)), #selector(removePhotosFromAlbum(_:)), #selector(reverseAlbumMembership(_:)):
             return canChangeMembership(menuItem.action, sender: menuItem)
         case #selector(setSortKey(_:)):
@@ -1207,7 +1252,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomFit(_:)), #selector(zoomActual(_:)):
             return canZoom
         case #selector(navigateBackward(_:)), #selector(navigateForward(_:)), #selector(goFirst(_:)), #selector(goLast(_:)):
-            return displayedAsset != nil || editor?.canLeavePreparation == true
+            return displayedAsset != nil || editor?.canLeavePreparation == true || editor?.canStartCrop == true
         case #selector(togglePinned(_:)):
             menuItem.state = view.window?.level == .floating ? .on : .off
             return available && view.window != nil
@@ -1217,7 +1262,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         case #selector(openCopyWith(_:)):
             return acceptsOpenWith(menuItem) && available && savedPhotoTarget(menuItem) != nil && !exportBusy && batch == nil && !shareBusy && !originals.isBusy
         case #selector(addBorder(_:)): return exportCommands(menuItem).isEnabled(.border)
-        case #selector(toggleLUTPanel(_:)): return available && (canUseSavedStill || lutPanel?.window?.isVisible == true)
+        case #selector(toggleLUTPanel(_:)): return editor?.canAdjust ?? (available && (canUseSavedStill || lutPanel?.window?.isVisible == true))
         case #selector(shareCurrent(_:)): return canStartBatch(menuItem)
         case #selector(shareLivePhoto(_:)): return canShareLive(menuItem)
         case #selector(copySelectedNames(_:)): return canStartBatch(menuItem, names: true) && copyItem != nil
@@ -1255,7 +1300,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return libraryToolsAvailable
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
-            return onClose != nil && !protectsEditDraft
+            return onClose != nil && liveEditor == nil && editor?.busy != true
         case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
         case #selector(toggleToolbar(_:)):
             menuItem.state = ViewerViewController.showToolbar ? .on : .off
@@ -1419,6 +1464,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc private func changeAlbum(_ sender: NSPopUpButton) {
         let next = sender.selectedItem?.representedObject as? String
         guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
+        cancelCopyLookup()
         clearWritebackHint()
         stopSlideshow()
         albumID = next
@@ -1570,7 +1616,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.validatingSelection = false
             self.membershipSnapshotReady = true
         }
+        // An observer snapshot may arrive between lookup attempts. Keep resolving the same ID.
+        let targetID = locatingCopy > 0 ? createdPhotoID : pendingEditTarget
+        let requested = targetID.flatMap { snapshot.index(of: $0) }
         let id = self.restoreSelection?.item.id ?? self.selected?.id
+        pendingEditTarget = nil
         let previousIndex = self.restoreSelection?.index ?? self.index
         if snapshot.count < 2 { self.stopSlideshow() }
         if snapshot.count == 0 {
@@ -1589,9 +1639,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.filmstripMenuTarget = nil
             }
             let previewIndex = self.restoredPeekZoom.flatMap { snapshot.index(of: $0.id) }
-            let next = previewIndex ?? id.flatMap(snapshot.index(of:))
+            let next = requested ?? previewIndex ?? id.flatMap(snapshot.index(of:))
                 ?? self.selection.nearest(to: previousIndex) ?? min(previousIndex, snapshot.count - 1)
-            if self.selection.members.isEmpty || (previewIndex != nil && self.selection.members[next] == nil) {
+            if self.selection.members.isEmpty || ((requested != nil || previewIndex != nil) && self.selection.members[next] == nil) {
                 _ = self.selection.pick(next, modifiers: [], displayed: next, in: snapshot)
             }
             // Preserve manual scrolling and a held click when refresh keeps the same selection in place.
@@ -1618,9 +1668,49 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.updateSlideshow()
         }
         if !preservingSearch { self.setSearchScope(self.assets) }
+        if let createdPhotoID {
+            if snapshot.index(of: createdPhotoID) == nil && locatingCopy > 0 && locatingCopy < 4 {
+                locatingCopy += 1
+                let attempt = locatingCopy
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35 * Double(attempt)) { [weak self] in
+                    guard let self, self.createdPhotoID == createdPhotoID, self.locatingCopy == attempt,
+                          !self.stopped, self.editor == nil, self.albumID == nil else { return }
+                    self.revalidateSnapshot()
+                }
+                return
+            }
+            self.createdPhotoID = nil
+            let wasLocating = locatingCopy > 0
+            locatingCopy = 0
+            let message = L10n.t("photoLibrary.edit.created", "已另存为新照片")
+            if snapshot.index(of: createdPhotoID) != nil { flashMessage(message) }
+            else if wasLocating { flashMessage(L10n.t("photoLibrary.edit.notVisible", "新照片已保存，但暂时无法在图库中找到。")) }
+            else if let window = view.window {
+                let alert = NSAlert()
+                alert.messageText = message
+                alert.informativeText = L10n.t("photoLibrary.edit.savedLocation", "新照片已存入系统图库，当前列表中未显示。")
+                alert.addButton(withTitle: L10n.t("photoLibrary.edit.reveal", "在图库中查看"))
+                alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+                alert.beginSheetModal(for: window) { [weak self] response in
+                    guard response == .alertFirstButtonReturn, let self, self.hasAccess() else { return }
+                    self.searchController.close()
+                    self.albumID = nil
+                    self.preferences.removeObject(forKey: Self.recentAlbumKey)
+                    self.filterSelection = LibraryPickFilterSelection()
+                    self.createdPhotoID = createdPhotoID
+                    self.locatingCopy = 1
+                    self.refreshScope()
+                }
+            }
+        }
     }
 
     private func selectDuringEdit(_ next: Int, selection updated: LibraryFilmstripSelection, in assets: LibraryAssets) {
+        if let editor, editor.canAdjust, assets.item(at: next) != editor.item {
+            syncStripHighlight()
+            editor.requestLeave(target: assets.item(at: next).id)
+            return
+        }
         guard editor?.canLeavePreparation == true, assets.item(at: next) != editor?.item, hasAccess() else {
             // AppKit updates its highlight before calling the native selection delegate.
             syncStripHighlight()
@@ -1635,6 +1725,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     func select(_ clicked: Int, modifiers: NSEvent.ModifierFlags = [], paging: Bool = true) {
         guard let assets, (0..<assets.count).contains(clicked), !validatingSelection else { return }
+        cancelCopyLookup()
         if editor != nil {
             var updated = selection
             let next = updated.pick(clicked, modifiers: modifiers, displayed: index, in: assets)
@@ -1799,7 +1890,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func navigate(_ delta: Int, bounce: Bool) {
-        guard selectionAvailable || editor?.canLeavePreparation == true, let assets, delta != 0 else { return }
+        guard selectionAvailable || editor?.canLeavePreparation == true || editor?.canStartCrop == true, let assets, delta != 0 else { return }
+        cancelCopyLookup()
         if comparison?.grid != nil { navigateComparison(delta, in: assets); return }
         let wasComparing = comparison != nil
         let showsPagingHint = canUsePagingControls
@@ -1811,6 +1903,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             let next = FilmstripSelectionRules.next(in: picked, displayed: current, delta: delta,
                                                     wrap: ViewerViewController.wrapAround)
             if let next {
+                if let editor, editor.canStartCrop {
+                    if next != index { editor.requestLeave(target: assets.item(at: next).id) }
+                    return
+                }
                 if editor?.canLeavePreparation == true {
                     guard next != index, hasAccess() else { return }
                     dismissEdit()
@@ -2473,7 +2569,7 @@ extension SystemPhotoLibraryViewController {
     private var canEditSavedStill: Bool {
         guard canUseSavedStill, let selected, !selected.isLivePhoto, !isPeeking, view.window?.attachedSheet == nil,
               !membershipCommands.isBusy, deletionOperation == nil, !exportBusy, batch == nil, !shareBusy, !originals.isBusy else { return false }
-        return source.canPerform(.content, on: [selected])
+        return source.canPerform(.content, on: [selected]) || source.canCreateStill
     }
 
     private var canEditBrowseGeometry: Bool {
@@ -2575,6 +2671,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func toggleLUTPanel(_ sender: Any?) {
+        if let editor { editor.toggleFilters(); return }
         guard editor == nil, hasAccess(), let parent = view.window, parent.attachedSheet == nil else { return }
         if let panel = lutPanel, panel.window?.isVisible == true {
             panel.close()
@@ -2582,6 +2679,8 @@ extension SystemPhotoLibraryViewController {
         }
         guard canUseSavedStill, matchesSelection(sender) else { return }
         let panel = lutPanel ?? EpiczLUTPanel()
+        panel.canApplyToPhoto = canEditSavedStill
+        panel.onApplyToPhoto = { [weak self] in self?.openDraft(intent: .edit) }
         panel.onChange = { [weak self] selection in
             guard let self, self.hasAccess() else { return }
             self.lutSelection = selection
@@ -2766,6 +2865,7 @@ extension SystemPhotoLibraryViewController {
         guard allowsPhotoActions else { return }
         // The visible photo bar excludes comparison and review. Its four edit actions share one PhotoKit lookup.
         let editable = canEditBrowseGeometry
+        lutPanel?.canApplyToPhoto = editable
         for button in browseBar.browseButtons {
             switch button.action {
             case #selector(beginEdit): button.isEnabled = editable || liveTarget(nil) != nil
@@ -3637,10 +3737,11 @@ extension SystemPhotoLibraryViewController {
         guard libraryToolsAvailable else { return false }
         switch action {
         case .rate0, .rate1, .rate2, .rate3, .rate4, .rate5:
+            if let reason = ratingUnavailableReason(for: NSMenuItem()) { flashMessage(reason); return true }
             applyRating(action.stars ?? 0)
             return true
         case .mark, .tagRed, .tagYellow, .tagGreen, .tagBlue:
-            // Consume folder-only shortcuts while Photos owns the canvas.
+            flashMessage(LibraryPickMenu.folderOnly)
             return true
         case .markedOnly:
             setPickFilter(filterMenuItem(tag: LibraryPickFilterTag.picked))

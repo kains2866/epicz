@@ -1638,6 +1638,7 @@ Return  重新命名目前圖片
 "photoLibrary.edit.unsaved" = "未儲存的編輯";
 "photoLibrary.edit.writtenBack" = "已儲存";
 "photoLibrary.edit.exportDraft" = "輸出至檔案…";
+"photoLibrary.edit.apply" = "套用至目前照片";
 "photoLibrary.edit.create" = "另存為新照片";
 "photoLibrary.edit.revert" = "回復圖庫原始照片";
 "photoLibrary.edit.updateTip" = "更新目前照片，仍可回復原始照片";

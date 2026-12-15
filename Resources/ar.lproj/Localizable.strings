@@ -1633,6 +1633,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.unsaved" = "تعديلات غير محفوظة";
 "photoLibrary.edit.writtenBack" = "تم الحفظ";
 "photoLibrary.edit.exportDraft" = "تصدير إلى ملف…";
+"photoLibrary.edit.apply" = "تطبيق على الصورة الحالية";
 "photoLibrary.edit.create" = "حفظ كصورة جديدة";
 "photoLibrary.edit.revert" = "استعادة الأصل";
 "photoLibrary.edit.updateTip" = "حدّث هذه الصورة. يمكنك استعادة الأصل لاحقًا.";
