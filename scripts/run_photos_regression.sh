@@ -41,6 +41,7 @@ suites=(
     epicz-search-chrome-test
     epicz-search-index-settings-test
     filmstrip-center-test
+    thumbnail-gallery-test
 )
 usage() {
     cat <<'HELP'
@@ -282,6 +283,8 @@ run_suite() {
     fi
     mkdir -p "$fixtures" "$home/Library/Preferences" "$home/tmp" || return
     case "$suite" in
+        thumbnail-gallery-test)
+            copy_media "$fixtures" pair.dng LIVE_0001.jpg LIVE_0001.mov independent-video.mp4 || return ;;
         system-photo-library-test|system-photo-library-viewer-test)
             copy_media "$fixtures" pair.dng LIVE_0001.jpg LIVE_0001.mov || return ;;
         system-photo-library-live-test)
@@ -292,6 +295,9 @@ run_suite() {
     unset FLIPIC_LIBRARY_SEARCH_LAYOUT_ONLY FLIPIC_LIBRARY_SEARCH_SCREENSHOTS EPICZ_LUT_SCREENSHOTS
     export FLIPIC_QUIET_TEST=1 CFFIXED_USER_HOME="$home" TMPDIR="$home/tmp"
     run_app "--$suite" "$fixtures" -appLanguage en -AppleLanguages '(en)' || return
+    if [[ "$suite" == thumbnail-gallery-test ]]; then
+        grep -Eq 'GALLERY summary checks=[1-9][0-9]* failures=0 skipped=0' "$log" || return 1
+    fi
     if [[ "$suite" == system-photo-library-handoff-test ]]; then
         run_app --system-photo-library-handoff-readback "$fixtures"
     fi
