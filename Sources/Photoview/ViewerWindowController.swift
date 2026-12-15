@@ -70,7 +70,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     /// 贴合照片比例的预览也不记（进入预览前的大小在那之前已经记过了）
     @objc private func rememberFrame(_ note: Notification) {
         guard let w = window, w.isVisible, !inFullScreenTransition, !w.styleMask.contains(.fullScreen), !w.isMiniaturized,
-              viewerVC?.isPeeking != true, libraryVC?.isPeeking != true else { return }
+              (contentViewController as? ViewerCommandHandling)?.isPeeking != true else { return }
         w.saveFrame(usingName: Self.frameName)
     }
 

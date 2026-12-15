@@ -2,7 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 最近一个在前面的看图窗口（测试入口和只需要一个窗口的地方用它）
-    var windowController: ViewerWindowController!
+    var windowController: ViewerWindowController?
     /// 所有打开着的看图窗口；关掉的从这里移除
     private var controllers: [ViewerWindowController] = []
 
@@ -31,11 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController
     }
 
-    @objc func setRatingMenu(_ sender: NSMenuItem) {
+    @MainActor @objc func setRatingMenu(_ sender: NSMenuItem) {
         guard sender.target === self else { return }
-        if let viewer = keyPhotosViewer { viewer.setLibraryRatingMenu(sender) }
-        else if let folder = NSApp.keyWindow?.contentViewController as? ViewerViewController,
-                folder.validateMenuItem(sender) { folder.setRatingMenu(sender) }
+        (NSApp.keyWindow?.contentViewController as? ViewerCommandHandling)?.applyRatingCommand(sender)
     }
 
     @objc func toggleFavoriteMenu(_ sender: NSMenuItem) { keyPhotosViewer?.toggleFavoriteMenu(sender) }
@@ -89,9 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.openSystemPhotoLibrary(sender)
     }
 
-    /// 「关于」窗口挂在看图界面上；一个看图窗口都没有时借一个不显示的
-    private lazy var aboutHost = ViewerViewController()
-    @objc func showAbout(_ sender: Any?) { (activeViewer ?? aboutHost).showAbout(sender) }
+    @MainActor @objc func showAbout(_ sender: Any?) { AboutWindowController.shared.present() }
+
     /// 启动完成前从访达打开的文件（选中几张一起打开时有好几个），启动完一起打开
     private var pendingURLs: [URL] = []
     private var launched = false
@@ -223,9 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let file = CommandLine.arguments[i + 1]
             buildMenu()
             windowController = ViewerWindowController()
-            windowController.showWindow(nil)
-            let vc = windowController.contentViewController as? ViewerViewController
-            windowController.open(URL(fileURLWithPath: file))
+            windowController?.showWindow(nil)
+            let vc = windowController?.contentViewController as? ViewerViewController
+            windowController?.open(URL(fileURLWithPath: file))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 NSLog("PEEKOPEN setting=%d after open: %@", ViewerViewController.openInPeek ? 1 : 0, vc?.debugPeekState ?? "-")
                 if CommandLine.arguments.contains("--press-next") {
@@ -243,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if CommandLine.arguments.contains("--press-esc") {
                     vc?.debugPressEsc()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                        NSLog("PEEKOPEN after Esc: windowVisible=%d", self.windowController.window?.isVisible == true ? 1 : 0)
+                        NSLog("PEEKOPEN after Esc: windowVisible=%d", self.windowController?.window?.isVisible == true ? 1 : 0)
                         NSApp.terminate(nil)
                     }
                     return
@@ -384,9 +381,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // --listtest <文件>：打开一个文件，列出同文件夹里能翻到的图片，逐张确认解码出画面
             buildMenu()
             windowController = ViewerWindowController()
-            windowController.showWindow(nil)
-            windowController.open(URL(fileURLWithPath: CommandLine.arguments[i + 1]))
-            let vc = windowController.contentViewController as? ViewerViewController
+            windowController?.showWindow(nil)
+            windowController?.open(URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+            let vc = windowController?.contentViewController as? ViewerViewController
             vc?.runListTest()
             return true
         }
@@ -1746,19 +1743,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
         for window in app.windows {
             let retry = { DispatchQueue.main.async { app.terminate(nil) } }
-            if let library = window.contentViewController as? SystemPhotoLibraryViewController,
-               library.protectsEditDraft {
-                window.makeKeyAndOrderFront(nil)
-                DispatchQueue.main.async { [weak self, weak library] in
-                    guard self != nil else { return }
-                    library?.requestQuit(retry)
-                }
-                return false
+            guard let viewer = window.contentViewController as? ViewerCommandHandling,
+                  viewer.protectsEditDraft else { continue }
+            window.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.async { [weak self, weak viewer] in
+                guard self != nil else { return }
+                viewer?.requestQuit(retry)
             }
-            if let folder = window.contentViewController as? ViewerViewController, folder.protectsEditDraft {
-                window.makeKeyAndOrderFront(nil)
-                if folder.holdForWindowExit(retry) { return false }
-            }
+            return false
         }
         return true
     }
