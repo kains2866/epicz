@@ -1344,8 +1344,15 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
     private let invert = NSButton(checkboxWithTitle: L10n.t("wheel.invert", "反转缩放方向"), target: nil, action: nil)
     private let invertNav = NSButton(checkboxWithTitle: L10n.t("wheel.invertNav", "反转翻页方向"), target: nil, action: nil)
     private let wheelNote = note("")
+    private let mouseWheelAction = NSSegmentedControl(labels: [L10n.t("wheel.navigate", "切换上一张 / 下一张"),
+                                                              L10n.t("wheel.zoom", "缩放图片")],
+                                                     trackingMode: .selectOne, target: nil, action: nil)
+    private let commandWheelAction = note("")
 
     override func loadView() {
+        mouseWheelAction.target = self
+        mouseWheelAction.action = #selector(mouseWheelChanged)
+        mouseWheelAction.setAccessibilityLabel(L10n.t("set.mouseWheel", "鼠标滚轮："))
         for b in [wheelZoom, wheelNav] { b.target = self; b.action = #selector(wheelChanged(_:)) }
         invert.target = self; invert.action = #selector(invertChanged)
         invertNav.target = self; invertNav.action = #selector(invertNavChanged)
@@ -1354,8 +1361,8 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
         radios.alignment = .leading
         radios.spacing = 6
         let g = grid([
-            [label(L10n.t("set.mouseWheel", "鼠标滚轮：")), note(L10n.t("wheel.navigate", "切换上一张 / 下一张"))],
-            [label(L10n.t("set.commandMouseWheel", "⌘ + 鼠标滚轮：")), note(L10n.t("wheel.zoom", "缩放图片"))],
+            [label(L10n.t("set.mouseWheel", "鼠标滚轮：")), mouseWheelAction],
+            [label(L10n.t("set.commandMouseWheel", "⌘ + 鼠标滚轮：")), commandWheelAction],
             [label(L10n.t("set.wheel", "触控板双指上下：")), radios],
             spacerRow(wheelNote),
             [label(L10n.t("set.navDirection", "翻页方向：")), invertNav],
@@ -1376,6 +1383,9 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
     }
 
     func reload() {
+        let mouseZooms = ZoomableImageView.mouseWheelZooms
+        mouseWheelAction.selectedSegment = mouseZooms ? 1 : 0
+        commandWheelAction.stringValue = mouseZooms ? L10n.t("wheel.navigate", "切换上一张 / 下一张") : L10n.t("wheel.zoom", "缩放图片")
         let nav = ZoomableImageView.wheelNavigates
         wheelZoom.state = nav ? .off : .on
         wheelNav.state = nav ? .on : .off
@@ -1383,6 +1393,11 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
         invertNav.state = ZoomableImageView.wheelNavInverted ? .on : .off
         wheelNote.stringValue = nav ? L10n.t("wheel.navigate.on", "按住 ⌘ 并用双指上下滑动即可缩放。")
                                     : L10n.t("wheel.zoom.on", "按住 ⌘ 并用双指滑动即可平移。")
+    }
+
+    @objc private func mouseWheelChanged() {
+        ZoomableImageView.mouseWheelZooms = mouseWheelAction.selectedSegment == 1
+        reload()
     }
 
     @objc private func wheelChanged(_ sender: NSButton) {
