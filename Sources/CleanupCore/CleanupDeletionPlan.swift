@@ -132,7 +132,10 @@ public struct CleanupDeletionPlan: Sendable {
         items = ordered.filter { selected.contains($0.key) }
         retained = Set(input.map(\.key)).subtracting(selected).subtracting(existing)
         requiresConfirmation = selected.contains { key in
-            memberships[key]?.contains { remaining[$0] == 0 } == true
+            // A draft can be reopened after its reference disappeared, or in
+            // a narrower album. Never infer a surviving copy from that draft.
+            guard let groups = memberships[key] else { return mode == .review }
+            return groups.contains { remaining[$0] == 0 }
         }
 
         var links = Set<CleanupKey>()

@@ -7,6 +7,14 @@ final class CleanupDeletionPlanTests: XCTestCase {
     private let c = CleanupKey(id: "C", version: "1")
     private var items: [CleanupDeletionItem] { [a, b, c].map { CleanupDeletionItem(key: $0) } }
 
+    @MainActor func testResumedDraftWithoutItsReferenceRequiresNewConfirmation() throws {
+        let model = try CleanupDecisions(directory: nil)
+        let draft = CleanupDeletionPlan(items: items, groups: [[a, b]], requested: [b], decisions: model)
+        try draft.stage(in: model)
+        let narrower = CleanupDeletionPlan(items: [.init(key: b)], groups: [], requested: [b], decisions: model, mode: .review)
+        XCTAssertThrowsError(try narrower.validate(in: model))
+    }
+
     @MainActor func testOverlappingGroupsAndExistingDraftNeverAutoEmpty() throws {
         let model = try CleanupDecisions(directory: nil)
         let groups: [Set<CleanupKey>] = [[a, b], [b, c]]
