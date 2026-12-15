@@ -300,19 +300,51 @@ extension ViewerViewController {
             let replaced = cleanupDir.appendingPathComponent("replaced.jpg")
             let safe = cleanupDir.appendingPathComponent("safe.jpg")
             for file in [replaced, safe] { try data.write(to: file) }
-            let cleanup = CleanupController(folderURL: cleanupDir, units: CleanupUnit.make(from: [replaced, safe].map { ImageItem(url: $0) }),
+            let cleanupPhotos = CleanupUnit.make(from: [replaced, safe].map { ImageItem(url: $0) })
+            var overlapping = CleanupResult()
+            overlapping.groups[.duplicate] = [CleanupGroup(units: cleanupPhotos)]
+            overlapping.groups[.blurry] = [CleanupGroup(units: [cleanupPhotos[1]])]
+            let counts = CleanupController.categoryCounts(overlapping, checked: [safe, replaced])
+            check(counts == [.duplicate: 2, .blurry: 1, .similar: 0, .closedEyes: 0],
+                  "cleanup counts every checked category while retaining two unique photos")
+            let cleanup = CleanupController(folderURL: cleanupDir, units: cleanupPhotos,
                                             knownPhotoFiles: [replaced, safe]) { _ in }
-            _ = cleanup.view
+            let cleanupWindow = NSWindow(contentViewController: cleanup)
+            cleanupWindow.setContentSize(NSSize(width: 960, height: 600))
+            cleanupWindow.orderFront(nil)
+            defer { cleanupWindow.orderOut(nil) }
             let backup = cleanupDir.appendingPathComponent("backup.jpg")
             try fm.moveItem(at: replaced, to: backup)
             try data.write(to: replaced)
             cleanup.debugCheck(replaced)
             cleanup.debugCheck(safe)
-            let status = cleanup.debugStatus
-            cleanup.debugTrash()
-            let cleanupDone = await waitFor { !fm.fileExists(atPath: safe.path) && cleanup.debugStatus != status }
+            cleanup.trashCurrent(nil)
+            if let sheet = cleanupWindow.attachedSheet {
+                cleanupWindow.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+                _ = await waitFor { cleanupWindow.attachedSheet == nil }
+            } else { check(false, "cleanup presents a confirmation sheet") }
+            check(fm.fileExists(atPath: safe.path) && !cleanup.canUndo, "cancelling cleanup keeps files and undo history intact")
+            func confirmationButton(_ view: NSView?) -> NSButton? {
+                guard let view else { return nil }
+                if view.identifier?.rawValue == "cleanup.confirmTrash" { return view as? NSButton }
+                for child in view.subviews {
+                    if let button = confirmationButton(child) { return button }
+                }
+                return nil
+            }
+            cleanup.trashCurrent(nil)
+            let ready = await waitFor { confirmationButton(cleanupWindow.attachedSheet?.contentView)?.isEnabled == true }
+            check(ready && fm.fileExists(atPath: safe.path), "cleanup waits for review before moving files")
+            confirmationButton(cleanupWindow.attachedSheet?.contentView)?.performClick(nil)
+            let cleanupDone = await waitFor { !fm.fileExists(atPath: safe.path) && cleanup.canUndo }
             check(cleanupDone && (try? Data(contentsOf: replaced)) == data,
                   "cleanup retains a same-path replacement and trashes a verified selection")
+            if let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .capsLock],
+                                           timestamp: 0, windowNumber: cleanupWindow.windowNumber, context: nil,
+                                           characters: "Z", charactersIgnoringModifiers: "Z", isARepeat: false, keyCode: 6) {
+                _ = cleanup.grid.performKeyEquivalent(with: undo)
+            }
+            check(!cleanup.canUndo && (try? Data(contentsOf: safe)) == data, "Command-Z with Caps Lock restores the verified photo")
             cleanup.finish(nil)
 
             try sidecarText.write(to: sidecar, atomically: true, encoding: .utf8)

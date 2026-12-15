@@ -11,6 +11,8 @@ final class CleanupController: NSViewController {
     private let scannedFiles: [URL: [URL]]
     private var scannedIdentities: [URL: RawFileSafety.FileIdentity]
     private var isTrashing = false
+    private var isReviewing = false
+    private var previewMetadata: [URL: String] = [:]
 
     private var result = CleanupResult()
     private var category: CleanupCategory = .similar
@@ -334,7 +336,7 @@ final class CleanupController: NSViewController {
             : L10n.f("cleanup.selected", "已选 %d 张 · %@", sel.count, size)
         trashButton.title = sel.isEmpty ? L10n.t("cleanup.trash", "移到废纸篓")
             : L10n.f("cleanup.trashN", "移到废纸篓 (%d)", sel.count)
-        trashButton.isEnabled = !sel.isEmpty
+        trashButton.isEnabled = !sel.isEmpty && !isReviewing && !isTrashing
     }
 
     // MARK: - 勾选
@@ -377,7 +379,7 @@ final class CleanupController: NSViewController {
         }
     }
 
-    private func updatePreview() {
+    private func updatePreviewCaption() {
         guard let u = focusedUnit, let m = Optional(scanner.metrics[u.primary]) else { return }
         var reasons: [String] = []
         if result.keepers.contains(u.primary) { reasons.append(L10n.t("cleanup.keep", "推荐保留")) }
@@ -385,7 +387,23 @@ final class CleanupController: NSViewController {
         if let m, CleanupResult.isBlurry(m) { reasons.append(CleanupCategory.blurry.title) }
         let state = isChecked(u.primary) ? L10n.t("cleanup.state.checked", "已勾选，回车取消")
             : L10n.t("cleanup.state.unchecked", "未勾选，回车勾选")
-        preview.caption = ([u.primary.lastPathComponent] + reasons + [state]).joined(separator: "  ·  ")
+        let names = previewMetadata[u.primary] ?? u.allURLs.map(\.lastPathComponent).joined(separator: " + ")
+        preview.caption = ([names] + reasons + [state]).joined(separator: "  ·  ")
+        if previewMetadata[u.primary] == nil {
+            thumbQueue.addOperation { [weak self] in
+                let text = u.allURLs.map(Self.reviewLine).joined(separator: " + ")
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.previewMetadata[u.primary] = text
+                    if self.focusedUnit?.primary == u.primary, !self.preview.isHidden { self.updatePreviewCaption() }
+                }
+            }
+        }
+    }
+
+    private func updatePreview() {
+        guard let u = focusedUnit else { return }
+        updatePreviewCaption()
         preview.faces = category == .closedEyes ? (result.closedFaces[u.primary] ?? []) : []
         let url = u.primary
         if let hit = ImageLoader.shared.cachedPreview(for: url, maxPixel: 2048) {
@@ -407,18 +425,86 @@ final class CleanupController: NSViewController {
     /// 菜单「移到废纸篓」（⌘⌫）在清理模式里作用于全部勾选项
     @objc func trashCurrent(_ sender: Any?) { trashChecked(sender) }
 
+    nonisolated private static func reviewLine(_ url: URL) -> String {
+        let mark = Marks.isMarked(url) ? L10n.t("ui.marked", "已标记") : L10n.t("wb.unmarked", "未标记")
+        return "\(Rating.stars(Rating.read(url)))  \(mark)  \(url.lastPathComponent.debugDescription)"
+    }
+
+    static func categoryCounts(_ result: CleanupResult, checked: Set<URL>) -> [CleanupCategory: Int] {
+        var counts: [CleanupCategory: Int] = [:]
+        for category in CleanupCategory.allCases {
+            let members = Set((result.groups[category] ?? []).flatMap { $0.units.map(\.primary) })
+            counts[category] = members.intersection(checked).count
+        }
+        return counts
+    }
+
     @objc private func trashChecked(_ sender: Any?) {
         let sel = checkedUnits
+        guard !sel.isEmpty, !isTrashing, !isReviewing, let window = view.window else { return }
+        let checked = Set(sel.map(\.primary))
+        let counts = Self.categoryCounts(result, checked: checked)
+        isReviewing = true
+        updateStatus()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.f("cleanup.confirmAll", "将勾选的 %d 张照片移到废纸篓？", checked.count)
+        let scope = L10n.t("cleanup.scope", "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。")
+        alert.informativeText = ([scope] + CleanupCategory.allCases.map { "\($0.title) · \(counts[$0, default: 0])" }).joined(separator: "\n")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 220))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        text.isEditable = false
+        text.isVerticallyResizable = true
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.textContainerInset = NSSize(width: 6, height: 6)
+        text.string = L10n.t("cleanup.waiting", "正在检查…")
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: L10n.t("alert.cancel", "取消")).keyEquivalent = "\r"
+        let confirm = alert.addButton(withTitle: L10n.t("cleanup.trash", "移到废纸篓"))
+        confirm.identifier = NSUserInterfaceItemIdentifier("cleanup.confirmTrash")
+        confirm.hasDestructiveAction = true
+        confirm.isEnabled = false
+        let review = Task.detached(priority: .userInitiated) {
+            var lines: [String] = []
+            for unit in sel {
+                if Task.isCancelled { return "" }
+                lines.append(unit.allURLs.map(Self.reviewLine).joined(separator: " + "))
+            }
+            return lines.joined(separator: "\n")
+        }
+        Task { [weak self] in
+            let lines = await review.value
+            guard !review.isCancelled, self?.isReviewing == true else { return }
+            text.string = lines
+            confirm.isEnabled = true
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            review.cancel()
+            guard let self else { return }
+            self.isReviewing = false
+            self.updateStatus()
+            guard response == .alertSecondButtonReturn, confirm.isEnabled else { return }
+            self.trashConfirmed(sel)
+        }
+    }
+
+    private func trashConfirmed(_ sel: [CleanupUnit]) {
         guard !sel.isEmpty, !isTrashing else { return }
         let selections = sel.map {
             Array(Set((scannedFiles[$0.primary] ?? []) + ViewerViewController.trashFiles(for: $0.allURLs)))
         }
         let urls = selections.flatMap { $0 }
         isTrashing = true
+        trashButton.isEnabled = false
         if Trash.usesLocalCopy(urls) { statusLabel.stringValue = L10n.t("trash.copying", "正在复制到本机废纸篓…") }
         Trash.trash(urls, known: knownPhotoFiles, expected: scannedIdentities, units: selections) { [weak self] out in
             guard let self else { return }
             self.isTrashing = false
+            self.updateStatus()
             guard !out.moved.isEmpty else {
                 self.statusLabel.stringValue = Trash.summary(out, count: 0)
                 return
@@ -436,8 +522,10 @@ final class CleanupController: NSViewController {
         }
     }
 
-    private func undo() {
-        guard !isTrashing, var record = undoStack.last else { return }
+    var canUndo: Bool { !isTrashing && !isReviewing && !undoStack.isEmpty }
+
+    func undo() {
+        guard canUndo, var record = undoStack.last else { return }
         let out = Trash.restore(record.moved, identities: record.trashedIdentities, originalVolumeUUIDs: record.originalVolumeUUIDs)
         let restored = out.restored
         undoStack.removeLast()
@@ -459,6 +547,7 @@ final class CleanupController: NSViewController {
     }
 
     @objc func finish(_ sender: Any?) {
+        guard !isTrashing, !isReviewing else { return }
         scanner.cancel()
         thumbQueue.cancelAllOperations()
         onExit(changed)
@@ -466,12 +555,13 @@ final class CleanupController: NSViewController {
 
     // MARK: - 自测用
 
+    #if DEBUG
     func debugSelect(_ c: CleanupCategory) { select(category: c) }
     func debugFocusFirst() {
         if !sections.isEmpty { grid.selectionIndexPaths = [IndexPath(item: 0, section: 0)] }
     }
     func debugTogglePreview() { togglePreview() }
-    func debugTrash() { trashChecked(nil) }
+    func debugTrash() { trashConfirmed(checkedUnits) }
     func debugUndo() { undo() }
     func debugCheck(_ url: URL) { setChecked(url, true) }
     var debugStatus: String { statusLabel.stringValue }
@@ -479,6 +569,7 @@ final class CleanupController: NSViewController {
         let cats = CleanupCategory.allCases.map { "\($0)=\(result.count($0))" }.joined(separator: " ")
         return "units=\(units.count) checked=\(checkedUnits.count) \(cats) undo=\(undoStack.count)"
     }
+    #endif
 }
 
 // MARK: - 网格数据源
@@ -639,9 +730,8 @@ final class CleanupGridView: NSCollectionView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // 主菜单没有「编辑」菜单，⌘Z 在这里接
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers == "z" {
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "z" {
             onUndo?()
             return true
         }
@@ -826,7 +916,7 @@ final class CleanupPreviewView: NSView {
     var faces: [CGRect] = [] { didSet { needsLayout = true } }
     var caption: String {
         get { captionLabel.stringValue }
-        set { captionLabel.stringValue = newValue }
+        set { captionLabel.stringValue = newValue; captionLabel.toolTip = newValue }
     }
 
     override init(frame: NSRect) {
@@ -841,11 +931,13 @@ final class CleanupPreviewView: NSView {
         faceLayer.lineWidth = 2
         layer?.addSublayer(faceLayer)
         captionLabel.font = .systemFont(ofSize: 12)
-        captionLabel.textColor = .secondaryLabelColor
+        captionLabel.textColor = .white
+        captionLabel.lineBreakMode = .byTruncatingMiddle
         captionLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(captionLabel)
         NSLayoutConstraint.activate([
             captionLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            captionLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
             captionLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18),
         ])
     }
