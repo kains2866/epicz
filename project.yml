@@ -5,9 +5,29 @@ options:
     macOS: "13.0"
   createIntermediateGroups: true
 targets:
+  CleanupCore:
+    type: library.static
+    platform: macOS
+    sources: [Sources/CleanupCore]
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
+  CleanupCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/CleanupCoreTests]
+    dependencies:
+      - target: CleanupCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
   Flipic:
     type: application
     platform: macOS
+    dependencies:
+      - target: CleanupCore
     sources:
       - path: Sources/Photoview
       - path: Sources/EpiczLUTCore

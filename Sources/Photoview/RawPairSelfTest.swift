@@ -5,7 +5,7 @@ enum RawPairSelfTest {
     static let bundlePrefix = "io.github.kains2866.epicz.rawpair-test."
     static let requestedFixtures: URL? = {
         let args = CommandLine.arguments
-        guard let index = args.firstIndex(of: "--rawpairtest") else { return nil }
+        guard let index = args.firstIndex(where: { $0 == "--rawpairtest" || $0 == "--cleanup-mutation-test" }) else { return nil }
         guard args.indices.contains(index + 1), let fixtures = isolatedFixtures(at: args[index + 1]) else {
             fputs("RAWPAIR refused: requires quiet mode, a unique test bundle ID, and fixtures inside an isolated temporary app home.\n", stderr)
             exit(2)

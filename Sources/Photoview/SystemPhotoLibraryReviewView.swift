@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 @MainActor
@@ -14,15 +15,12 @@ final class SystemPhotoLibraryReviewView: NSStackView {
     private let results = NSPopUpButton()
     private let noteLabel = NSTextField(wrappingLabelWithString: "")
     private let choices = NSStackView()
-    private let scopeTotal: Int
     private var report = LibraryCleanupScan.Results()
-    private var limitNote: String?
     private var lastUpdate = Date.distantPast
 
     private static let categoryOrder: [CleanupCategory] = [.duplicate, .similar, .closedEyes, .blurry]
 
     init(scopeTitle: String, total: Int) {
-        scopeTotal = total
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("photoLibrary.review")
         orientation = .vertical
@@ -93,7 +91,7 @@ final class SystemPhotoLibraryReviewView: NSStackView {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12).isActive = true
         }
         spinner.startAnimation(nil)
-        update(.init(total: min(total, LibraryCleanupScan.windowLimit)))
+        update(.init(total: total))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -110,14 +108,13 @@ final class SystemPhotoLibraryReviewView: NSStackView {
         progressLabel.toolTip = progressLabel.stringValue
     }
 
-    func finish(_ report: LibraryCleanupScan.Results, limitedTo limit: Int) {
+    func finish(_ report: LibraryCleanupScan.Results) {
         spinner.stopAnimation(nil)
         spinner.isHidden = true
         cancelButton.isHidden = true
         self.report = report
         progressLabel.stringValue = Self.text(report.progress)
         progressLabel.toolTip = progressLabel.stringValue
-        limitNote = scopeTotal > limit ? L10n.f("photoLibrary.review.limit", "仅检查了前 %d 张", limit) : nil
         choices.isHidden = false
         categories.isHidden = false
         if let first = Self.categoryOrder.first(where: { !(report.groups[$0] ?? []).isEmpty }) {
@@ -181,7 +178,7 @@ final class SystemPhotoLibraryReviewView: NSStackView {
         results.menu = menu
         results.isHidden = groups.isEmpty
         let empty = category == .similar ? L10n.t("photoLibrary.review.noSimilar", "没有发现相似照片") : category.emptyText
-        noteLabel.stringValue = [groups.isEmpty ? empty : nil, limitNote].compactMap { $0 }.joined(separator: " · ")
+        noteLabel.stringValue = groups.isEmpty ? empty : ""
         noteLabel.isHidden = noteLabel.stringValue.isEmpty
     }
 
@@ -200,3 +197,4 @@ final class SystemPhotoLibraryReviewView: NSStackView {
     var debugNoteText: String { noteLabel.stringValue }
     #endif
 }
+#endif

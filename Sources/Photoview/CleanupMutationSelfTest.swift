@@ -1,0 +1,247 @@
+import Foundation
+import Photos
+
+enum CleanupMutationSelfTest {
+    private enum Failure: Error { case check(Int) }
+
+    private static func check(_ condition: Bool, line: Int = #line) throws {
+        if !condition { throw Failure.check(line) }
+    }
+
+    @MainActor
+    static func run(in fixtures: URL) async -> Int32 {
+        guard let root = RawPairSelfTest.requestedFixtures,
+              RawPairSelfTest.canonical(fixtures.path) == root else { return 2 }
+        do {
+            try await testFiles(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            try await testGroups(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            try await testLibrary()
+            try check(!CleanupMutation.busy && !Trash.busy)
+            print("CleanupMutation PASS")
+            return 0
+        } catch {
+            print("CleanupMutation FAIL \(error)")
+            return 1
+        }
+    }
+
+    @MainActor
+    private static func testFiles(in directory: URL) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        func write(_ name: String) throws -> URL {
+            let url = directory.appendingPathComponent(name)
+            try Data(name.utf8).write(to: url, options: .withoutOverwriting)
+            return url
+        }
+        let a = try write("a.jpg"), b = try write("b.jpg"), c = try write("c.jpg")
+        let raw = try write("raw.jpg"), side = try write("side.jpg")
+        let link = directory.appendingPathComponent("kept.jpg")
+        try fm.linkItem(at: a, to: link)
+        let known = [a, b, c, raw, side, link]
+        let expected = RawFileSafety.FileIdentity.snapshot(known)
+        try Data("replacement".utf8).write(to: c, options: .atomic)
+        _ = try write("raw.dng")
+        _ = try write("side.xmp")
+        let mutation = CleanupMutation()
+        let files = ["a": [a], "b": [b], "c": [c], "raw": [raw], "side": [side]]
+        let result: (Set<String>, String?) = await withCheckedContinuation { continuation in
+            mutation.trash(files, known: known, expected: expected) { continuation.resume(returning: ($0, $1)) }
+        }
+        try check(result.0 == ["a", "b"] && result.1 != nil && mutation.canUndo)
+        try check([c, raw, side, link].allSatisfy { fm.fileExists(atPath: $0.path) })
+        try check(!fm.fileExists(atPath: a.path) && !fm.fileExists(atPath: b.path))
+        try Data("occupied".utf8).write(to: b, options: .withoutOverwriting)
+        let message: String? = await withCheckedContinuation { continuation in
+            mutation.undo { continuation.resume(returning: $0) }
+        }
+        try check(message != nil && mutation.canUndo && fm.fileExists(atPath: a.path))
+        try check(try Data(contentsOf: b) == Data("occupied".utf8))
+        try fm.moveItem(at: b, to: directory.appendingPathComponent("occupied"))
+        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
+        try check(!mutation.canUndo && !mutation.isBusy)
+        try check(try Data(contentsOf: b) == Data("b.jpg".utf8))
+        try check(try Data(contentsOf: link) == Data("a.jpg".utf8))
+
+        let photo = try write("clip.jpg"), movie = try write("clip.mov")
+        let partial: Set<String> = await withCheckedContinuation { continuation in
+            mutation.trash(["clip": [photo, movie]], known: [photo, movie],
+                           expected: RawFileSafety.FileIdentity.snapshot([photo])) { ids, _ in
+                continuation.resume(returning: ids)
+            }
+        }
+        try check(partial.isEmpty && !mutation.canUndo && [photo, movie].allSatisfy { fm.fileExists(atPath: $0.path) })
+        let unrelated: Set<String> = await withCheckedContinuation { continuation in
+            mutation.trash(["clip": [photo, movie]], known: [photo, movie],
+                           expected: RawFileSafety.FileIdentity.snapshot([photo, movie])) { ids, _ in
+                continuation.resume(returning: ids)
+            }
+        }
+        try check(unrelated.isEmpty && !mutation.canUndo && [photo, movie].allSatisfy { fm.fileExists(atPath: $0.path) })
+
+        let original = try write("restore-\(UUID().uuidString).jpg")
+        let moved: Set<String> = await withCheckedContinuation { continuation in
+            mutation.trash(["restore": [original]], known: [original],
+                           expected: RawFileSafety.FileIdentity.snapshot([original])) { ids, _ in
+                continuation.resume(returning: ids)
+            }
+        }
+        try check(moved == ["restore"] && mutation.canUndo)
+        let root = directory.deletingLastPathComponent()
+        let destinations = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .map { $0.appendingPathComponent(original.lastPathComponent) }
+            .filter { fm.fileExists(atPath: $0.path) }
+        guard destinations.count == 1, let destination = destinations.first,
+              RawPairSelfTest.contains(destination.resolvingSymlinksInPath(), in: root) else { throw Failure.check(#line) }
+        try Data("changed".utf8).write(to: destination, options: .atomic)
+        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
+        try check(mutation.canUndo && !fm.fileExists(atPath: original.path))
+        try check(try Data(contentsOf: destination) == Data("changed".utf8))
+    }
+
+    @MainActor
+    private static func testGroups(in directory: URL) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        func write(_ name: String) throws -> URL {
+            let url = directory.appendingPathComponent(name)
+            try Data(name.utf8).write(to: url, options: .withoutOverwriting)
+            return url
+        }
+        func group(_ stem: String) throws -> [URL] {
+            try ["jpg", "dng", "xmp"].map { try write("\(stem).\($0)") }
+        }
+        let valid = try group("valid")
+        let unchanged: Trash.Outcome = await withCheckedContinuation { continuation in
+            Trash.trash(valid, known: valid, expected: RawFileSafety.FileIdentity.snapshot(valid), units: [valid]) {
+                continuation.resume(returning: $0)
+            }
+        }
+        try check(unchanged.moved.isEmpty && unchanged.failed.count == valid.count)
+
+        let changed = try group("changed"), omitted = try group("omitted"), ambiguous = try group("ambiguous")
+        let mismatch = try group("mismatch"), missing = try group("missing")
+        let other = try write("other.xmp")
+        let pair = [try write("pair.jpg"), try write("pair.dng")]
+        let added = [try write("added.jpg"), try write("added.dng")]
+        let single = [try write("single.jpg"), try write("single.xmp")]
+        let shared = [try write("shared.jpg"), try write("shared.jpeg"), try write("shared.xmp")]
+        let linked = [try write("linked.jpg"), directory.appendingPathComponent("linked.xmp")]
+        try fm.createSymbolicLink(at: linked[1], withDestinationURL: other)
+        let known = [valid, changed, omitted, ambiguous, mismatch, missing, pair, added, single, shared, linked, [other]].flatMap { $0 }
+        var expected = RawFileSafety.FileIdentity.snapshot(known)
+        expected[missing[2]] = nil
+        try Data("new".utf8).write(to: changed[2], options: .atomic)
+        let newSidecar = try write("added.xmp")
+        let secondRaw = try write("ambiguous.nef")
+        let mutation = CleanupMutation()
+        let groups = ["valid": valid, "changed": changed, "omitted": Array(omitted.prefix(2)),
+                      "ambiguous": ambiguous, "mismatch": Array(mismatch.prefix(2)) + [other],
+                      "missing": missing, "pair": pair, "added": added, "single": single, "shared": shared, "linked": linked]
+        let result: (Set<String>, String?) = await withCheckedContinuation { continuation in
+            mutation.trash(groups, known: known, expected: expected) { continuation.resume(returning: ($0, $1)) }
+        }
+        try check(result.0 == ["valid", "pair", "single"] && result.1 != nil && mutation.canUndo)
+        let moved = Set(valid + pair + single)
+        try check((known + [newSidecar, secondRaw]).allSatisfy { fm.fileExists(atPath: $0.path) != moved.contains($0) })
+        let collision = try write("valid.xmp")
+        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
+        try check(mutation.canUndo && valid.prefix(2).allSatisfy { !fm.fileExists(atPath: $0.path) })
+        try fm.moveItem(at: collision, to: directory.appendingPathComponent("collision"))
+        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
+        try check(!mutation.canUndo)
+        for url in moved { try check(try Data(contentsOf: url) == Data(url.lastPathComponent.utf8)) }
+
+        // Force the second native move to fail after a successful first move.
+        let locked = try group("locked")
+        try fm.setAttributes([.immutable: true], ofItemAtPath: locked[1].path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: locked[1].path) }
+        let rejected: Set<String> = await withCheckedContinuation { continuation in
+            mutation.trash(["locked": locked], known: locked, expected: RawFileSafety.FileIdentity.snapshot(locked)) { ids, _ in
+                continuation.resume(returning: ids)
+            }
+        }
+        try check(rejected.isEmpty && !mutation.canUndo && locked.allSatisfy { fm.fileExists(atPath: $0.path) })
+    }
+
+    @MainActor
+    private static func testLibrary() async throws {
+        let source = Source()
+        let mutation = CleanupMutation()
+        let item = LibraryImageItem(id: "photo", pixelSize: .zero, modificationDate: nil)
+        let album = LibraryAlbum(id: "album", title: "Test", membership: .remove)
+        var results: [(Set<String>, String?)] = []
+        func submit(_ selection: [LibraryImageItem], current: Bool = true) {
+            mutation.delete(selection, source: source, removingFrom: nil, whileCurrent: { current }) {
+                results.append(($0, $1))
+            }
+        }
+        source.permission = .denied
+        submit([item])
+        source.permission = .allowed
+        submit([item], current: false)
+        submit([item, LibraryImageItem(id: item.id, pixelSize: .zero, modificationDate: .now)])
+        try check(source.requests.isEmpty && results.count == 3 && results.allSatisfy { $0.0.isEmpty && $0.1 != nil })
+        submit([item, item])
+        submit([item])
+        try check(source.requests.count == 1 && source.requests[0].0 == [item] && results.count == 4)
+        try check(mutation.isBusy && CleanupMutation.busy && !mutation.canUndo)
+        source.requests[0].1(.failure(.cancelled))
+        try check(results.count == 5 && results.last?.0 == [] && results.last?.1 == nil && !CleanupMutation.busy)
+        submit([item])
+        source.requests[0].1(.success(()))
+        try check(results.count == 5 && mutation.isBusy && source.requests.count == 2)
+        source.requests[1].1(.success(()))
+        try check(results.count == 6 && results.last?.0 == [item.id] && !mutation.isBusy)
+
+        func remove(current: @escaping () -> Bool) async -> Set<String> {
+            await withCheckedContinuation { continuation in
+                mutation.delete([item], source: source, removingFrom: album, whileCurrent: current) { ids, _ in
+                    continuation.resume(returning: ids)
+                }
+            }
+        }
+        var checks = 0
+        let stale = await remove { checks += 1; return checks <= 2 }
+        try check(stale.isEmpty && source.albumWrites == 0 && !CleanupMutation.busy)
+        let removed = await remove { true }
+        try check(removed == [item.id] && source.albumWrites == 1 && source.requests.count == 2)
+    }
+
+    private final class Source: SystemLibraryProviding, LibraryDeletionProviding, LibraryMembershipAccess {
+        var permission = LibraryPermission.allowed
+        var deletionProvider: LibraryDeletionProviding? { self }
+        var membershipProvider: SystemPhotoLibraryMembership? { SystemPhotoLibraryMembership(access: self) }
+        var canEditAlbumMembership: Bool { permission == .allowed }
+        var requests: [([LibraryImageItem], (Result<Void, LibraryDeletionError>) -> Void)] = []
+        var albumWrites = 0
+
+        func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
+            requests.append((items, completion))
+        }
+
+        func inspect(_ intent: LibraryMembershipIntent) throws -> LibraryMembershipState {
+            guard intent.sourceAlbumID == "album", intent.target.id == "album", intent.action == .remove else {
+                throw LibraryMembershipError.stale
+            }
+            return LibraryMembershipState(targetPath: "Test", capabilities: .remove, assets: intent.selection,
+                                          targetMembers: ["photo"], sourceContainsSelection: true)
+        }
+
+        func commit(_ plan: LibraryMembershipPlan, whileCurrent: @escaping () -> Bool) throws -> (() -> Bool)? {
+            guard whileCurrent() else { throw LibraryMembershipError.stale }
+            albumWrites += 1
+            return nil
+        }
+
+        func isCurrent(_ item: LibraryImageItem) -> Bool { true }
+        func authorize(_ completion: @escaping (LibraryPermission) -> Void) { completion(permission) }
+        func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {}
+        func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                     resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                     completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 { 0 }
+        func cancel(_ request: Int32) {}
+        func observe(_ changed: @escaping (Set<String>?) -> Void) {}
+        func stop() {}
+    }
+}

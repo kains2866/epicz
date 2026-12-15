@@ -293,6 +293,46 @@ enum RawFileSafety {
         }
     }
 
+    /// Only a reviewed, restorable unit can replace the usual single-file linked-file veto.
+    /// Re-list before each move, subtracting just the files verified at their Trash destinations.
+    static func cleanupGroupBlock(_ unit: [URL], known: [URL], expected: [URL: FileIdentity],
+                                  moved: [URL: URL], identities: [URL: FileIdentity]) -> String? {
+        guard let first = unit.first, isRestorableGroup(unit),
+              Set(unit.map(GroupKey.init)).count == 1 else { return linkedMessage }
+        let names = Set(unit.map(\.lastPathComponent))
+        guard names.count == unit.count, known.allSatisfy({ names.contains($0.lastPathComponent) }) else {
+            return linkedMessage
+        }
+        guard let inventory = Directory(at: parent(of: first)) else { return unverifiedMessage }
+        let remaining = unit.filter { moved[$0] == nil }
+        let siblings = inventory.members(of: first)
+        guard siblings.count == remaining.count,
+              Set(siblings.map(\.lastPathComponent)) == Set(remaining.map(\.lastPathComponent)) else {
+            return linkedMessage
+        }
+        if remaining.count == unit.count, let sidecar = unit.first(where: isSidecar) {
+            guard let owner = unit.first(where: CleanupUnit.isRaw) ?? unit.first(where: {
+                ImageLoader.isSupportedExtension($0.lastPathComponent)
+            }), inventory.sidecar(for: owner)?.lastPathComponent == sidecar.lastPathComponent else {
+                return linkedMessage
+            }
+        }
+        var seen: [FileIdentity] = []
+        for file in unit {
+            guard let original = expected[file], !seen.contains(where: { original.isSameFile(as: $0) }) else {
+                return unverifiedMessage
+            }
+            seen.append(original)
+            if let destination = moved[file] {
+                guard pathStatus(file) == .vacant, identities[file]?.stillMatches(destination) == true,
+                      original.volumeUUID == FileIdentity.volumeID(at: parent(of: file)) else {
+                    return unverifiedMessage
+                }
+            } else if FileIdentity(at: file) != original { return unverifiedMessage }
+        }
+        return nil
+    }
+
     static func destructiveBlock(for urls: [URL], known: [URL] = [], leaveSidecars: Bool = false,
                                  standaloneOnly: Bool = false) -> String? {
         let groups = Dictionary(grouping: Set(urls), by: parent)
@@ -365,12 +405,12 @@ enum RawFileSafety {
         let sidecars = files.filter(isSidecar)
         guard files.count == photos.count + movies.count + sidecars.count,
               sidecars.count <= 1, movies.count <= 1,
-              movies.isEmpty || photos.contains(where: { jpegExtensions.contains($0.pathExtension.lowercased()) })
+              movies.isEmpty || photos.contains(where: { ["heic", "heif", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) })
         else { return false }
         if photos.contains(where: CleanupUnit.isRaw), photos.count > 1 {
             return uniquePair(in: photos) != nil && photos.count == 2
         }
-        return photos.count == 1 && sidecars.count == 1
+        return photos.count == 1 && (sidecars.count == 1 || movies.count == 1)
     }
 
     static func restoreGroupNeedsCompleteRecord(_ originals: [URL]) -> Bool {

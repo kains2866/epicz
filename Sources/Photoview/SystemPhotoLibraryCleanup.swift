@@ -23,13 +23,11 @@ typealias LibraryPrintDistance = @Sendable (Data, Data) -> Float?
 
 /// Read-only review of an explicit asset subset. Reports exact duplicate
 /// groups (resource-group identity), bursts, similar neighbor pairs, closed-eye and
-/// blurry candidates with the folder cleanup thresholds. Only the first
-/// `windowLimit` assets are inspected so memory and pair comparisons stay
-/// bounded; progress streams per asset and a cancelled or superseded scan
+/// blurry candidates with the folder cleanup thresholds. Progress streams
+/// per asset over the full scope and a cancelled or superseded scan
 /// never reports. Nothing here writes, rates, moves or downloads anything.
 @MainActor
 final class LibraryCleanupScan {
-    nonisolated static let windowLimit = 2000
     /// Scope-order fallback for comparisons without a capture date.
     nonisolated static let neighborWindow = 8
 
@@ -58,19 +56,18 @@ final class LibraryCleanupScan {
     deinit { active?.cancel() }
 
     func run(
-        items: [LibraryImageItem], limit: Int = LibraryCleanupScan.windowLimit,
+        items: [LibraryImageItem],
         sample: @escaping LibraryQualitySampler, identity: @escaping LibraryIdentityResolver,
         distance: LibraryPrintDistance? = nil,
         onUpdate: @escaping @MainActor (Event) -> Void
     ) {
         cancel()
-        let window = Array(items.prefix(max(0, limit)))
         active = Task(priority: .utility) {
             var results = Results()
-            results.progress.total = window.count
+            results.progress.total = items.count
             var exact: [LibraryResourceIdentity: [LibraryImageItem]] = [:]
             var frames: [Frame] = []
-            for (offset, item) in window.enumerated() {
+            for (offset, item) in items.enumerated() {
                 guard !Task.isCancelled else { return }
                 let analysis = await sample(item)
                 guard !Task.isCancelled else { return }
@@ -93,7 +90,7 @@ final class LibraryCleanupScan {
                 }
                 onUpdate(.progress(results.progress))
             }
-            let order = Dictionary(uniqueKeysWithValues: window.enumerated().map { ($1.id, $0) })
+            let order = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
             results.positions = order
             results.groups[.duplicate] = exact.values.filter { $0.count > 1 }.sorted {
                 order[$0[0].id, default: 0] < order[$1[0].id, default: 0]
