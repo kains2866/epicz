@@ -19,6 +19,7 @@ check_plist() {
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" io.github.kains2866.epicz "$plist identifier"
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$plist")" epicz "$plist name"
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$plist")" epicz "$plist display name"
+    expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$plist")" epicz "$plist icon"
     expect "$(plutil -extract CFBundleURLTypes raw -expect array -o - "$plist")" 1 "$plist URL type count"
     expect "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw -expect array -o - "$plist")" 1 "$plist URL scheme count"
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleURLTypes:0:CFBundleURLSchemes:0' "$plist")" epicz "$plist URL scheme"
@@ -32,5 +33,6 @@ for app in "$@"; do
     executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
     test -x "$app/Contents/MacOS/$executable"
     cmp LICENSE "$app/Contents/Resources/LICENSE"
+    cmp Resources/epicz.icns "$app/Contents/Resources/epicz.icns"
 done
 printf 'epicz application identity checks passed\n'

@@ -24,7 +24,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Flipic</string>
 	<key>CFBundleIconFile</key>
-	<string>Flipic</string>
+	<string>epicz</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.kains2866.epicz</string>
 	<key>CFBundleName</key>

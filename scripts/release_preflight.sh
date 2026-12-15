@@ -45,9 +45,9 @@ bin_dir=$(swift build "${release_args[@]}" --show-bin-path)
 
 xcrun lipo "$bin_dir/Flipic" -verify_arch arm64
 xcrun lipo "$bin_dir/Flipic" -verify_arch x86_64
-test -s Resources/Flipic.icns
+test -s Resources/epicz.icns
 bash scripts/assemble_app_bundle.sh "$bin_dir/Flipic" "$APP"
-cmp Resources/Flipic.icns "$APP/Contents/Resources/Flipic.icns"
+cmp Resources/epicz.icns "$APP/Contents/Resources/epicz.icns"
 strip -x "$APP/Contents/MacOS/Flipic"
 bash scripts/test_app_identity.sh "$APP"
 bash scripts/test_content_labels.sh "$APP"
