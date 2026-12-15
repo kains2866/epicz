@@ -73,12 +73,12 @@ enum Marks {
     /// resourceValues 会缓存，写完要用新的 URL 对象读回来确认
     private static func fresh(_ url: URL) -> URL { URL(fileURLWithPath: url.path) }
 
-    /// 颜色标签（Tags.swift）读写同一个属性，所以不是 private
+    /// Best-effort display only. Mutations must start with verifiedTags.
     static func readTags(_ url: URL) -> [String] {
         verifiedTags(url, options: 0) ?? []
     }
 
-    /// Only ENOATTR proves absence. Cleanup must distinguish an unreadable tag list.
+    /// Only ENOATTR proves absence. Match the read options to the eventual write.
     static func verifiedTags(_ url: URL, options: Int32 = XATTR_NOFOLLOW) -> [String]? {
         let size = getxattr(url.path, attr, nil, 0, 0, options)
         guard size > 0 else { return size < 0 && errno == ENOATTR ? [] : nil }

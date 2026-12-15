@@ -107,6 +107,18 @@ enum TagSelfTest {
             check(rawTags(a) == rawTags(b) && rawTags(a) != nil, "colour \(c.index): same xattr as system-written tag \(rawTags(a) ?? [])")
         }
 
+        let malformed = copy(src, to: work, as: "malformed.jpg")
+        let attr = "com.apple.metadata:_kMDItemUserTags"
+        for bytes in [Data(), Data("broken plist".utf8), Data("<plist><dict/></plist>".utf8)] {
+            let written = bytes.withUnsafeBytes { setxattr(malformed.path, attr, $0.baseAddress, bytes.count, 0, 0) }
+            check(written == 0 && !FinderTags.set(.red, on: true, for: malformed)
+                  && !FinderTags.set(.red, on: false, for: malformed) && !FinderTags.clearColors(for: malformed),
+                  "reject unreadable Finder tags (\(bytes.count) bytes)")
+            var result = Data(count: bytes.count)
+            let count = result.withUnsafeMutableBytes { getxattr(malformed.path, attr, $0.baseAddress, bytes.count, 0, 0) }
+            check(count == bytes.count && result == bytes, "preserve malformed attribute verbatim")
+        }
+
         // 3. 保留别的标签；标记和颜色互不混淆
         let keep = copy(src, to: work, as: "keep.jpg")
         _ = Marks.writeTags(["Work\n5", "\(Marks.tagName)\n2", "OK to publish", "待修\n0"], to: keep)

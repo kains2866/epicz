@@ -164,7 +164,7 @@ enum FinderTags {
     /// 给文件加上或去掉一种颜色标签，保留其他所有标签（包括挑片标记和自己建的）；成功返回 true
     @discardableResult
     static func set(_ color: TagColor, on: Bool, for url: URL) -> Bool {
-        var tags = Marks.readTags(url)
+        guard var tags = Marks.verifiedTags(url, options: 0) else { return false }
         let before = tags
         tags.removeAll { isColorEntry($0, color) }
         if on { tags.append("\(writeNames[color] ?? color.title)\n\(color.index)") }
@@ -175,7 +175,7 @@ enum FinderTags {
     /// 去掉全部颜色标签，其他标签不动
     @discardableResult
     static func clearColors(for url: URL) -> Bool {
-        var tags = Marks.readTags(url)
+        guard var tags = Marks.verifiedTags(url, options: 0) else { return false }
         let before = tags
         tags.removeAll { isColorEntry($0, nil) }
         if tags != before, !Marks.writeTags(tags, to: url) { return false }
