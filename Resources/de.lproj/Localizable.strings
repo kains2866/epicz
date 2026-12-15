@@ -339,6 +339,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "update.errSignature" = "Der Download hat die Signatur- oder Beglaubigungsprüfung nicht bestanden; es wurde nichts installiert.";
 "update.errNotNewer" = "Die geladene Version ist nicht neuer als diese.";
 "update.errInstall" = "Ersetzen der alten Version fehlgeschlagen: %@";
+"update.errRollback" = "Die vorherige Version konnte nicht wiederhergestellt werden. Sie finden sie unter %@.";
 "set.openPeek" = "Beim Öffnen eines Fotos:";
 "set.openPeekCheck" = "Fenster ans Foto anpassen";
 "set.openPeekNote" = "Doppelklicken Sie im Finder auf ein Foto, nimmt das Fenster die Form des Fotos an; %1$@ oder Esc für das normale Fenster. Ordner öffnen weiterhin das normale Fenster.";

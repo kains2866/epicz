@@ -339,6 +339,7 @@ Arrastra una carpeta o imagen para abrir";
 "update.errSignature" = "La descarga no superó la comprobación de firma o notarización; no se instaló nada.";
 "update.errNotNewer" = "La versión descargada no es más reciente.";
 "update.errInstall" = "Error al reemplazar la versión anterior: %@";
+"update.errRollback" = "No se pudo restaurar la versión anterior. Puedes recuperarla desde %@.";
 "set.openPeek" = "Al abrir una foto:";
 "set.openPeekCheck" = "Ajustar la ventana a la foto";
 "set.openPeekNote" = "Al hacer doble clic en una foto en el Finder, la ventana toma la forma de la foto; pulsa %1$@ o Esc para la ventana normal. Las carpetas se abren en la ventana normal.";

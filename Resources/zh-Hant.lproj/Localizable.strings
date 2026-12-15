@@ -339,6 +339,7 @@ Return  重新命名目前圖片
 "update.errSignature" = "下載的安裝包簽名或公證驗證沒有通過，已停止安裝。";
 "update.errNotNewer" = "下載的安裝包不比目前的版本新。";
 "update.errInstall" = "取代舊版本時出錯：%@";
+"update.errRollback" = "無法回復舊版本。你可以從以下位置取回：%@";
 "set.openPeek" = "打開照片時：";
 "set.openPeekCheck" = "視窗貼合照片比例";
 "set.openPeekNote" = "從 Finder 按兩下照片打開時，視窗直接收成照片的比例；按%1$@或 Esc 回到一般視窗。打開資料夾時還是一般視窗。";

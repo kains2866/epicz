@@ -351,6 +351,7 @@ Esc  先关掉右上角的照片信息
 "update.errSignature" = "下载的安装包签名或公证校验没有通过，已经停止安装。";
 "update.errNotNewer" = "下载的安装包不比现在的版本新。";
 "update.errInstall" = "替换旧版本时出错：%@";
+"update.errRollback" = "未能恢复旧版本。你可以从以下位置取回它：%@";
 "set.openPeek" = "打开照片时：";
 "set.openPeekCheck" = "窗口贴合照片比例";
 "set.openPeekNote" = "从访达双击照片打开时，窗口直接收成照片的比例；按%1$@或 Esc 回到普通窗口。打开文件夹时还是普通窗口。";

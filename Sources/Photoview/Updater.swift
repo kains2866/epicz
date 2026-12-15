@@ -9,6 +9,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
     enum Failure: Error {
         case notSigned, translocated, notWritable(String), download(String), mount, signature, notNewer, install(String)
+        case rollback(URL)
 
         var message: String {
             switch self {
@@ -20,6 +21,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
             case .signature: return L10n.t("update.errSignature", "下载的安装包签名或公证校验没有通过，已经停止安装。")
             case .notNewer: return L10n.t("update.errNotNewer", "下载的安装包不比现在的版本新。")
             case .install(let why): return L10n.f("update.errInstall", "替换旧版本时出错：%@", why)
+            case .rollback(let backup): return L10n.f("update.errRollback", "未能恢复旧版本。你可以从以下位置取回它：%@", backup.path)
             }
         }
     }
@@ -63,11 +65,16 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
     // MARK: - 下载
 
     private func startDownload(_ url: URL) {
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(AppInfo.dataFolderName, isDirectory: true)
             .appendingPathComponent("Update", isDirectory: true)
-        try? FileManager.default.removeItem(at: dir)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir: URL
+        do {
+            dir = try Self.newAttempt(in: root)
+        } catch {
+            fail(.download(error.localizedDescription))
+            return
+        }
         workDir = dir
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
@@ -78,11 +85,12 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard downloadTask === task else { return }
         window?.progress(done: totalBytesWritten, total: totalBytesExpectedToWrite)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let dir = workDir else { return }
+        guard downloadTask === task, let dir = workDir else { return }
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             fail(.download("HTTP \(http.statusCode)"))
             return
@@ -94,6 +102,8 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
             fail(.download(error.localizedDescription))
             return
         }
+        task = nil
+        window?.endDownload()
         window?.status(L10n.t("update.verifying", "正在校验签名和公证…"))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = self?.verifyAndInstall(dmg: dmg, in: dir) ?? .failure(.install("-"))
@@ -102,12 +112,13 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, (error as NSError).code != NSURLErrorCancelled else { return }
+        guard task === self.task, let error, (error as NSError).code != NSURLErrorCancelled else { return }
         fail(.download(error.localizedDescription))
     }
 
     private func cancel() {
-        task?.cancel()
+        guard let task else { return }
+        task.cancel()
         cleanup()
     }
 
@@ -142,15 +153,19 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
         DispatchQueue.main.async { [weak self] in self?.window?.status(L10n.t("update.installing", "正在安装…")) }
         // 保留当前 App 路径，以便 Dock 和 Finder 的引用继续使用同一个位置。
-        let current = Bundle.main.bundleURL
+        return Self.replace(current: Bundle.main.bundleURL, staged: staged, in: dir)
+    }
+
+    static func replace(current: URL, staged: URL, in dir: URL,
+                        move: (URL, URL) throws -> Void = FileManager.default.moveItem(at:to:)) -> Result<URL, Failure> {
         let backup = dir.appendingPathComponent("Previous.app")
         do {
-            try? FileManager.default.removeItem(at: backup)
-            try FileManager.default.moveItem(at: current, to: backup)
+            try move(current, backup)
             do {
-                try FileManager.default.moveItem(at: staged, to: current)
+                try move(staged, current)
             } catch {
-                try? FileManager.default.moveItem(at: backup, to: current)   // 放回旧版本
+                do { try move(backup, current) }
+                catch { return .failure(.rollback(backup)) }
                 throw error
             }
         } catch {
@@ -177,11 +192,15 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
     /// 等自己退出后再打开新版本，并清掉下载的安装包和挪走的旧版本
     private func relaunch(_ app: URL) {
         let pid = ProcessInfo.processInfo.processIdentifier
-        let script = "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$1\"; /bin/rm -rf \"$2\""
+        let script = "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$1\" && /bin/rm -rf \"$2\""
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", script, "sh", app.path, workDir?.path ?? "/nonexistent-flipic-update"]
-        try? p.run()
+        do { try p.run() }
+        catch {
+            fail(.install(error.localizedDescription))
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { NSApp.terminate(nil) }
     }
 
@@ -206,7 +225,29 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         window?.close()
         window = nil
         release = nil
-        if !keepFiles, let dir = workDir { try? FileManager.default.removeItem(at: dir) }
+        if !keepFiles, let dir = workDir { Self.cleanFailedAttempt(dir) }
+        workDir = nil
+    }
+
+    static func newAttempt(in root: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // A terminated downloader can leave a full disk image behind. A live process
+        // owns its attempts. Recovery copies are retained even after their owner exits.
+        for previous in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            let parts = previous.lastPathComponent.split(separator: "_", maxSplits: 1)
+            guard parts.count == 2, UUID(uuidString: String(parts[1])) != nil,
+                  let owner = pid_t(parts[0]), owner > 0, kill(owner, 0) == -1, errno == ESRCH else { continue }
+            cleanFailedAttempt(previous)
+        }
+        let dir = root.appendingPathComponent("\(getpid())_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        return dir
+    }
+
+    static func cleanFailedAttempt(_ dir: URL) {
+        // Only remove the attempt when absence of the recovery copy is confirmed.
+        guard case .vacant = RawFileSafety.pathStatus(dir.appendingPathComponent("Previous.app")) else { return }
+        try? FileManager.default.removeItem(at: dir)
     }
 
     // MARK: - 签名
@@ -250,6 +291,7 @@ final class UpdateProgressWindow: NSWindow {
     private let bar = NSProgressIndicator()
     private let label = NSTextField(labelWithString: "")
     private let onCancel: () -> Void
+    private let cancel = NSButton(title: L10n.t("update.cancel", "取消"), target: nil, action: nil)
 
     init(version: String, onCancel: @escaping () -> Void) {
         self.onCancel = onCancel
@@ -269,7 +311,6 @@ final class UpdateProgressWindow: NSWindow {
         label.font = .systemFont(ofSize: 12)
         label.textColor = .secondaryLabelColor
         label.stringValue = L10n.t("update.starting", "正在连接…")
-        let cancel = NSButton(title: L10n.t("update.cancel", "取消"), target: nil, action: nil)
         cancel.bezelStyle = .rounded
         let row = NSStackView(views: [label, cancel])
         row.distribution = .fill
@@ -296,6 +337,8 @@ final class UpdateProgressWindow: NSWindow {
     }
 
     func show() { makeKeyAndOrderFront(nil) }
+
+    func endDownload() { cancel.isEnabled = false }
 
     @objc private func cancelClicked() { onCancel() }
 
