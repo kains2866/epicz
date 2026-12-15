@@ -10,10 +10,12 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
     private var assets: LibraryAssets?
     private var picks = LibraryPicksState()
     private var viewportBeforeValidation: CGFloat?
+    private var pendingChanges: Set<String>?
     private static let identifier = NSUserInterfaceItemIdentifier("LibraryThumbnail")
 
     private final class Thumbnail {
         var request: Int32?
+        var receivedImage = false
     }
     private var pending: [ObjectIdentifier: Thumbnail] = [:]
 
@@ -28,8 +30,36 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         collection.delegate = self
     }
 
+    @MainActor
+    func beginValidation(changedIDs: Set<String>?, at index: Int) {
+        guard let changedIDs, assets != nil, source.permission == .allowed else {
+            replace(with: nil, preservingViewportAt: index)
+            return
+        }
+        strip.collectionView.invalidatePendingDrag(keepingPlainClickAt: index)
+        pendingChanges = (pendingChanges ?? []).union(changedIDs)
+    }
+
     @MainActor @discardableResult
     func replace(with assets: LibraryAssets?, preservingViewportAt index: Int? = nil) -> Bool {
+        let changes = pendingChanges
+        pendingChanges = nil
+        if let changes, let old = self.assets, let assets, old.count == assets.count {
+            self.assets = assets
+            let collection = strip.collectionView
+            collection.invalidatePendingDrag(keepingPlainClickAt: index)
+            for case let cell as FilmstripItem in collection.visibleItems() {
+                let i = cell.itemIndex
+                guard (0..<assets.count).contains(i) else { continue }
+                let item = assets.item(at: i)
+                let previous = old.item(at: i)
+                guard changes.contains(item.id) || previous != item else { continue }
+                // Keep the same asset's pixels until its replacement arrives, never across a reorder.
+                if previous.id != item.id { cell.setThumbnail(nil) }
+                requestThumbnail(for: cell, asset: item, index: i)
+            }
+            return index != nil
+        }
         if index != nil, self.assets != nil {
             viewportBeforeValidation = strip.contentView.bounds.minX
         } else if index == nil {
@@ -105,17 +135,21 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             DispatchQueue.main.async { [weak self] in self?.onPermissionChanged?() }
             return
         }
+        requestThumbnail(for: cell, asset: assets.item(at: path.item), index: path.item)
+    }
+
+    @MainActor
+    private func requestThumbnail(for cell: FilmstripItem, asset: LibraryImageItem, index: Int) {
         let key = ObjectIdentifier(cell)
         cancelThumbnail(key)
         let thumbnail = Thumbnail()
         pending[key] = thumbnail
         let size = FilmstripView.thumbPixel
-        let asset = assets.item(at: path.item)
         applyPicks(to: cell, id: asset.id)
         cell.setDuration(asset.videoDuration)
         thumbnail.request = source.request(item: asset, size: CGSize(width: size, height: size),
                                            network: false, progress: { _ in }) { [weak self, weak cell] result in
-            guard let self, self.pending[key] === thumbnail, let cell, cell.itemIndex == path.item else { return }
+            guard let self, self.pending[key] === thumbnail, let cell, cell.itemIndex == index else { return }
             guard self.source.permission == .allowed else {
                 self.pending.removeValue(forKey: key)
                 self.onPermissionChanged?()
@@ -123,7 +157,10 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             }
             if case let .image(image, final) = result, !asset.isVideo || self.source.isCurrent(asset) {
                 cell.setThumbnail(image)
+                thumbnail.receivedImage = true
                 if !final { return }
+            } else if !thumbnail.receivedImage {
+                cell.setThumbnail(nil)
             }
             self.pending.removeValue(forKey: key)
         }

@@ -855,6 +855,33 @@ enum SystemPhotoLibrarySelfTest {
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )?.makeImage() else { return failures + 1 }
         let cv = strip.collectionView
+        if let visible = cv.visibleItems().compactMap({ $0 as? FilmstripItem }).first {
+            let id = String(visible.itemIndex)
+            visible.setThumbnail(pixel)
+            source.changedThumbnailIDs = ["9999"]
+            source.changed?()
+            check(visible.thumbnailImage != nil && cv.numberOfItems(inSection: 0) == 10_000,
+                  "an offscreen edit keeps visible thumbnails during validation")
+            let before = source.requests.count
+            source.loads.last?.finish(albums, FakeAssets(count: 10_000))
+            check(visible.thumbnailImage != nil && !source.requests.dropFirst(before).contains { $0.size.width == FilmstripView.thumbPixel },
+                  "unchanged visible thumbnails survive refresh without new requests")
+            source.changedThumbnailIDs = [id]
+            source.changed?()
+            let edited = source.requests.count
+            source.loads.last?.finish(albums, FakeAssets(count: 10_000))
+            let editedRequests = source.requests.dropFirst(edited).filter { $0.size.width == FilmstripView.thumbPixel }
+            check(editedRequests.map(\.asset) == [id] && visible.thumbnailImage != nil,
+                  "only the edited visible thumbnail is requested again")
+            editedRequests.first?.finish(.failure)
+            check(visible.thumbnailImage == nil, "a failed replacement cannot leave stale pixels")
+            visible.setThumbnail(pixel)
+            source.changedThumbnailIDs = nil
+            source.changed?()
+            check(cv.numberOfItems(inSection: 0) == 0, "unconfirmed access clears the filmstrip immediately")
+            source.loads.last?.finish(albums, FakeAssets(count: 10_000))
+            root.layoutSubtreeIfNeeded()
+        } else { check(false, "missing visible thumbnail for background refresh") }
         func click(_ index: Int, _ modifiers: NSEvent.ModifierFlags, betweenEvents: () -> Void = {}) {
             let path = IndexPath(item: index, section: 0)
             guard let frame = cv.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame else {
@@ -1331,6 +1358,7 @@ final class FakeAssets: LibraryAssets {
 }
 
 class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
+    var changedThumbnailIDs: Set<String>?
     var pairAccess: LibraryOriginalAccess?
     struct LiveRequest {
         let token: Int32
@@ -1394,7 +1422,7 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     }
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) { completion(nil) }
     func cancel(_ request: Int32) { cancelled.insert(request) }
-    func observe(_ changed: @escaping () -> Void) { self.changed = changed }
+    func observe(_ changed: @escaping (Set<String>?) -> Void) { self.changed = { [weak self] in changed(self?.changedThumbnailIDs) } }
     func stop() { stops += 1; changed = nil }
     var readOnly: [PHAssetEditOperation: Set<String>] = [:]
     func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {

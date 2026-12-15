@@ -180,7 +180,8 @@ protocol SystemLibraryProviding: AnyObject {
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
-    func observe(_ changed: @escaping () -> Void)
+    /// Changed IDs for incremental updates without removals. Nil requires immediate invalidation.
+    func observe(_ changed: @escaping (Set<String>?) -> Void)
     func stop()
     /// Production-only PhotoKit writes; tests must inject synthetic results instead.
     func setFavorites(_ favorite: Bool, items: [LibraryImageItem], completion: @escaping (Bool) -> Void)
@@ -534,11 +535,11 @@ private func currentAsset(for item: LibraryImageItem, using access: PhotoKitAcce
 }
 
 private final class LibraryChangeObserver: NSObject, PHPhotoLibraryChangeObserver {
-    let changed: () -> Void
-    init(_ changed: @escaping () -> Void) { self.changed = changed }
+    let changed: (PHChange) -> Void
+    init(_ changed: @escaping (PHChange) -> Void) { self.changed = changed }
 
     func photoLibraryDidChange(_ changeInstance: PHChange) {
-        DispatchQueue.main.async { [weak self] in self?.changed() }
+        DispatchQueue.main.async { [weak self] in self?.changed(changeInstance) }
     }
 }
 
@@ -585,7 +586,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var nextID: Int32 = 0
     private var generation: UInt = 0
     private var observer: LibraryChangeObserver?
-    private var changed: (() -> Void)?
+    private var changed: ((Set<String>?) -> Void)?
+    private var observedSnapshot: PhotoSnapshot?
     private let photoSearchIndex: PhotoSearchIndex?
     private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
@@ -699,6 +701,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
+                self.observedSnapshot = snapshot
                 if !hasAccess {
                     self.invalidateCachedNames()
                 } else if sort.key == .name, self.nameCacheGeneration == nameCacheGeneration {
@@ -1026,18 +1029,31 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         }
     }
 
-    func observe(_ changed: @escaping () -> Void) {
+    func observe(_ changed: @escaping (Set<String>?) -> Void) {
         self.changed = changed
         registerObserverIfNeeded(permission)
     }
 
     private func registerObserverIfNeeded(_ permission: LibraryPermission) {
         guard changed != nil, observer == nil, permission == .allowed else { return }
-        let observer = LibraryChangeObserver { [weak self, generation] in
+        let observer = LibraryChangeObserver { [weak self, generation] change in
             guard let self, self.generation == generation else { return }
-            self.invalidateCachedNames()
             self.refreshSearchIndexSource(synchronizeChanges: true)
-            self.changed?()
+            var changedIDs: Set<String>?
+            if self.access.status == .authorized, let snapshot = self.observedSnapshot, let result = snapshot.result {
+                let details = change.changeDetails(for: result)
+                if details == nil && self.loadOperation == nil && !snapshot.collections.contains(where: { change.changeDetails(for: $0) != nil }) {
+                    return
+                }
+                if let details, details.hasIncrementalChanges, details.removedIndexes?.isEmpty != false {
+                    changedIDs = Set(details.changedObjects.map(\.localIdentifier))
+                } else if details == nil && self.loadOperation == nil {
+                    // Only the album menu changed.
+                    changedIDs = []
+                }
+            }
+            self.invalidateCachedNames()
+            self.changed?(changedIDs)
         }
         self.observer = observer
         access.register(observer)
@@ -1083,6 +1099,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         loadOperation = nil
         for id in requests.keys { cancel(id) }
         changed = nil
+        observedSnapshot = nil
         if let observer { access.unregister(observer) }
         observer = nil
     }

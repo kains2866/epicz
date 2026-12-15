@@ -554,7 +554,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             NotificationCenter.default.addObserver(self, selector: #selector(albumMembershipChanged(_:)),
                                                    name: SystemPhotoLibraryMembership.didChange, object: provider)
         }
-        source.observe { [weak self] in self?.revalidateSnapshot() }
+        source.observe { [weak self] ids in self?.revalidateSnapshot(changedIDs: ids) }
         reload()
     }
 
@@ -1018,7 +1018,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         revalidateSnapshot()
     }
 
-    func revalidateSnapshot() {
+    func revalidateSnapshot(changedIDs: Set<String>? = nil) {
         if checkLiveEditor() { return }
         comparison?.view.isHidden = true
         validatingSelection = true
@@ -1026,7 +1026,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         photoExport?.setSuspended(true)
         slideshow.cancelDeadline()
         filmstripMenuTarget = nil
-        thumbnails.replace(with: nil, preservingViewportAt: index)
+        thumbnails.beginValidation(changedIDs: changedIDs, at: index)
         // A presented share already holds URLs. Close the picker while the accessible scope is unknown.
         if batch?.validatingHandoff == true { batch?.stop() }
         if shareBusy { cancelSharing() }
