@@ -2,6 +2,14 @@ import AppKit
 import QuartzCore
 import CoreImage
 
+extension NSEvent {
+    /// Drop queued wheel ticks before they can start more work on a busy main thread.
+    /// Preserve gesture phases so AppKit sees the start and end of trackpad scrolling.
+    var isBackloggedWheelTick: Bool {
+        phase.isEmpty && momentumPhase.isEmpty && timestamp > 0 && ProcessInfo.processInfo.systemUptime - timestamp > 0.15
+    }
+}
+
 /// 以 CALayer 承载 CGImage 的可缩放平移视图。
 /// scale 是「每个原图像素对应多少屏幕点」，origin 是图像左上角在视图（翻转坐标系）里的位置。
 /// 坐标按原图逻辑尺寸计算，图层里放的可以是降采样预览：换成全分辨率图时画面不跳、比例不变。
@@ -1265,6 +1273,7 @@ final class ZoomableImageView: NSView {
 
     /// 触控板捏合：magnification 是相对上一事件的增量，(1 + delta) 乘当前缩放即严格跟手
     override func magnify(with event: NSEvent) {
+        wheelPaging.interrupt()
         if isCropping { return }
         let phase = event.phase
         if phase == .ended || phase == .cancelled {
@@ -1319,9 +1328,32 @@ final class ZoomableImageView: NSView {
     }
     private var wheelAccum: CGFloat = 0
     private var wheelFlippedInGesture = false
-    private var lastWheelFlip = Date.distantPast
+    /// A free-spinning wheel can keep sending ordinary ticks after another device takes over.
+    /// Only suppress the interrupted direction, until the ticks stop or the user reverses.
+    private struct WheelPaging {
+        private var lastTick = -TimeInterval.infinity
+        private var lastPage = -TimeInterval.infinity
+        private var direction = 0
+        private var interrupted = false
+
+        mutating func interrupt() { interrupted = true }
+
+        mutating func accepts(_ delta: Int, at time: TimeInterval) -> Bool {
+            guard time >= lastTick else { return false }
+            let reversed = direction != delta
+            if reversed || time - lastTick >= 0.18 { interrupted = false }
+            lastTick = time
+            guard !interrupted, reversed || time - lastPage >= 0.06 else { return false }
+            direction = delta
+            lastPage = time
+            return true
+        }
+    }
+    private var wheelPaging = WheelPaging()
 
     override func scrollWheel(with event: NSEvent) {
+        if event.isBackloggedWheelTick { return }
+        if event.hasPreciseScrollingDeltas && event.phase.contains(.began) { wheelPaging.interrupt() }
         onActivity?()
         // 裁剪时不缩放、不平移、不翻页
         if isCropping { return }
@@ -1459,13 +1491,10 @@ final class ZoomableImageView: NSView {
             guard abs(wheelAccum) >= 30 else { return }
             dy = wheelAccum
             wheelFlippedInGesture = true
+            onNavigate?(dy < 0 ? 1 : -1)
         } else {
-            // 滚轮一格一张；无极滚轮甩快了也限速，避免一下飞过几十张
-            guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
+            pageByMouseWheel(dy, event)
         }
-        lastWheelFlip = Date()
-        let navigate = gesture ? onNavigate : (onMouseWheelNavigate ?? onNavigate)
-        navigate?(dy < 0 ? 1 : -1)
     }
 
     /// 鼠标横向滚轮一格一张，限速同纵向滚轮；往左滚（deltaX 为负）= 下一张
@@ -1473,14 +1502,20 @@ final class ZoomableImageView: NSView {
         var dx = event.scrollingDeltaX
         if event.isDirectionInvertedFromDevice { dx = -dx }
         if Self.wheelNavInverted { dx = -dx }
-        guard dx != 0 else { return }
-        guard Date().timeIntervalSince(lastWheelFlip) > 0.06 else { return }
-        lastWheelFlip = Date()
-        (onMouseWheelNavigate ?? onNavigate)?(dx < 0 ? 1 : -1)
+        pageByMouseWheel(dx, event)
+    }
+
+    private func pageByMouseWheel(_ distance: CGFloat, _ event: NSEvent) {
+        guard distance != 0, event.momentumPhase.isEmpty else { return }
+        let delta = distance < 0 ? 1 : -1
+        let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
+        guard wheelPaging.accepts(delta, at: time) else { return }
+        (onMouseWheelNavigate ?? onNavigate)?(delta)
     }
 
     /// 鼠标侧键：后退（3）= 上一张，前进（4）= 下一张
     override func otherMouseDown(with event: NSEvent) {
+        wheelPaging.interrupt()
         onActivity?()
         guard !isCropping else { super.otherMouseDown(with: event); return }
         switch event.buttonNumber {
@@ -1491,6 +1526,7 @@ final class ZoomableImageView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        wheelPaging.interrupt()
         onMouseDown?()
         mouseMovedSinceDown = false
         if event.clickCount >= 2 { pendingSingleClick?.cancel(); pendingSingleClick = nil }
@@ -1709,6 +1745,7 @@ final class ZoomableImageView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        wheelPaging.interrupt()
         onActivity?()
         if onKeyIntercept?(event) == true { return }
         if let action = Shortcuts.action(for: event), action != .comparePane || onComparePane != nil {

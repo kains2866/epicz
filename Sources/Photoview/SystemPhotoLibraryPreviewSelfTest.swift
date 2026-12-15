@@ -86,6 +86,59 @@ enum SystemPhotoLibraryPreviewSelfTest {
             if let button = view as? NSButton, button.title == L10n.t("alert.cancel", "取消") { return button }
             return view.subviews.lazy.compactMap { cancelButton(in: $0) }.first
         }
+        // A busy PhotoKit request can leave wheel events queued after the user has stopped.
+        do {
+            let keys = ["wheelNavInverted", "mouseWheelZooms", "wheelNavigates", "hWheelNavigates"]
+            let values = keys.map { defaults.object(forKey: $0) }
+            defer { for (key, value) in zip(keys, values) { defaults.set(value, forKey: key) } }
+            ZoomableImageView.wheelNavInverted = false
+            ZoomableImageView.mouseWheelZooms = false
+            ZoomableImageView.wheelNavigates = true
+            ZoomableImageView.hWheelNavigates = true
+            func scroll(_ dy: Int32, x: Int32 = 0, age: Double = 0, phase: Int64 = 0, momentum: Int64 = 0) {
+                let precise = phase != 0
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line,
+                                       wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0) else { return }
+                cg.flags = []
+                cg.timestamp = UInt64((ProcessInfo.processInfo.systemUptime - age) * 1e9)
+                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+                cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+                if let event = NSEvent(cgEvent: cg) { canvas.scrollWheel(with: event) }
+            }
+            finish()
+            let original = source.mainRequest?.token
+            scroll(-1, age: 0.65)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.075))
+            scroll(0, x: -1, age: 0.5)
+            check(source.mainRequest?.token == original, "queued vertical and horizontal events cannot start new photo requests")
+            viewer.goFirst(nil)
+            finish()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(-1)
+            check(viewer.displayedAsset?.id == "1", "a fresh wheel step pages immediately")
+            scroll(1)
+            check(viewer.displayedAsset?.id == "0", "reversing the wheel takes priority over the same-direction throttle")
+            viewer.goFirst(nil)
+            finish()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(0, x: -1, momentum: 2)
+            check(viewer.displayedAsset?.id == "0", "horizontal mouse momentum cannot page")
+            viewer.goFirst(nil)
+            finish()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(-1)
+            scroll(1, phase: 1)
+            scroll(50, phase: 2)
+            scroll(0, phase: 4)
+            check(viewer.displayedAsset?.id == "0", "a fresh trackpad gesture takes over from the wheel")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            scroll(-1)
+            check(viewer.displayedAsset?.id == "0", "the interrupted wheel stream cannot reclaim control")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            scroll(-1)
+            check(viewer.displayedAsset?.id == "1", "the wheel works again after a pause")
+            viewer.goFirst(nil)
+        }
         // PhotoKit can complete later with a draft, a cloud result, or a failure.
         do {
             let fadeKey = "fadeTransition"

@@ -92,6 +92,11 @@ enum FilmstripCenterSelfTest {
             let before = strip.debugScrollX
             if useWheel, let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -2, wheel2: 0, wheel3: 0),
                let wheel = NSEvent(cgEvent: cg) {
+                if let queued = cg.copy() {
+                    queued.timestamp = UInt64((ProcessInfo.processInfo.systemUptime - 0.5) * 1e9)
+                    if let stale = NSEvent(cgEvent: queued) { strip.scrollWheel(with: stale) }
+                }
+                check(strip.debugScrollX == before, "a queued wheel tick cannot move the strip after input stops")
                 strip.scrollWheel(with: wheel)
             } else if let bar = strip.subviews.compactMap({ $0 as? FilmstripScrollBar }).first {
                 let p = bar.convert(NSPoint(x: bar.bounds.width * 0.8, y: bar.bounds.midY), to: nil)

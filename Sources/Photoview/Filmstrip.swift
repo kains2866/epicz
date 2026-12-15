@@ -208,6 +208,7 @@ final class FilmstripView: NSScrollView {
     /// 悬停在底部缩略图栏上滚动：一律只自由横向滚动缩略图条，不切换上方大图，点到某张时再切。
     /// 触控板左右滑走系统原生（带惯性与回弹）；上下滑与普通鼠标上下/左右滚轮换算为横向滚动，一甩就能滚到末尾跳过大量照片
     override func scrollWheel(with event: NSEvent) {
+        guard !event.isBackloggedWheelTick else { return }
         cancelCentering()
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
