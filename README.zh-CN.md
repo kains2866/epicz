@@ -6,7 +6,7 @@
 
 [English](README.md) · 简体中文
 
-epicz 是一款原生 macOS 看图软件，可以浏览、挑选和导出 Finder 文件夹与 Mac 系统照片图库里的照片。
+epicz 是一款原生 macOS 看图与选片工具。直接打开 Finder 文件夹或系统照片图库，检查对焦、对比连拍，再把选中的照片按预设导出。
 
 [下载 epicz 1.0.73](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.73/epicz-1.0.73-universal-development.dmg) · [发布说明](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.73) · [提交问题](https://github.com/kains2866/epicz/issues)
 
@@ -16,7 +16,13 @@ epicz 是一款原生 macOS 看图软件，可以浏览、挑选和导出 Finder
 
 1.0.73 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动时 macOS 提示无法验证开发者，先尝试打开一次，再前往「系统设置 → 隐私与安全性」点按「仍要打开」并确认。[Apple 安装说明](https://support.apple.com/zh-cn/102445)
 
-把照片或文件夹拖进窗口，或使用「文件 → 打开」，即可开始浏览。也可以在设置里将 epicz 设为常见图片格式的默认看图软件。要浏览「照片」里的相簿，请在启动页或「文件」菜单中选择「打开系统照片图库」。
+## 从一组连拍里选出成片
+
+1. **打开照片**。把文件夹拖进窗口，或在启动页选择「打开系统照片图库」。用左右方向键翻页，按 `P` 标记想保留的照片。
+2. **比较细节**。在缩略图栏选中 2–9 张，按 `⌥C` 并排查看。按 `⇧L` 同步缩放和移动，按 `Esc` 返回单张，再按 `E` 检查人眼对焦。
+3. **交付成片**。按 `B` 对照原片与修图结果。选好照片后，打开「文件 → 导出预设…」，确认尺寸、水印和输出目录。
+
+按 `⌘/` 查看或自定义快捷键。也可以在设置中将 epicz 设为常见图片格式的默认看图软件。
 
 ## 编辑系统图库中的静态照片
 
@@ -33,6 +39,8 @@ epicz 是一款原生 macOS 看图软件，可以浏览、挑选和导出 Finder
 若 LUT 缺失，可重新关联内容完全相同的 `.cube` 文件。旧版、其他应用或基图不匹配的编辑可从已保存的成片重新开始，保存后可能无法再调整旧参数。图库中的分享与拷贝使用已保存版本。实况照片有独立的编辑入口。
 
 ## 照片工作流
+
+<details><summary>展开 19 项操作指南</summary>
 
 从开始页或「设置 → 使用指南」搜索功能名、菜单或键位。看图时，将指针移到右上角的问号上可查看当前按键，点按可打开指南或快捷键设置。隐藏工具条后也可以选「帮助 → 当前操作」。按 `⌘/` 查看和修改快捷键。
 
@@ -61,6 +69,8 @@ epicz 是一款原生 macOS 看图软件，可以浏览、挑选和导出 Finder
 - **挑片和质检。** 支持星级评分、颜色标签和 `P` 键标记。清理模式（`⇧⌘K`）可检查重复、连拍相似、闭眼或模糊的照片。按 `I` 查看照片信息。
 - **自定义快捷键。** 在「设置 → 快捷键」中改键；合并显示和导出预设也可以单独绑定。主图和胶片条的右键菜单可进入照片工作流。
 - **切换界面语言。** 在「设置 → 通用」选择「跟随系统」或 14 种界面语言之一，退出并重新打开 epicz 后生效。
+
+</details>
 
 ## 数据与隐私
 
@@ -102,6 +112,6 @@ bash scripts/test_app_identity.sh build/epicz.app
 
 ## 鸣谢
 
-感谢原作者 **xmasdong** 开发 [Flipic Lens](https://github.com/xmasdong/flipic) 并开放源码，为 epicz 提供了基础。沿用的图标以 Wikimedia Commons 上一张采用 CC0 授权的阳朔山形照片为参考。
+感谢 **xmasdong** 开源 [Flipic Lens](https://github.com/xmasdong/flipic)。epicz 在该项目基础上独立维护。[图标源文件](scripts/icon/epicz.svg) 将小写字母 e 融入日落时的海浪。在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
 
 epicz 按 [MIT 许可证](LICENSE) 分发。仓库和构建出的应用均保留原版权声明与许可证。

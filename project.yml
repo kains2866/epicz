@@ -18,7 +18,7 @@ targets:
       - path: Sources/PhotoKitProtocolCore
       - path: LICENSE
         buildPhase: resources
-      - path: Resources/Flipic.icns
+      - path: Resources/epicz.icns
         buildPhase: resources
       - path: Resources/ContentLabels.json
         buildPhase: resources

@@ -6,7 +6,7 @@ root=$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)epicz-release-test.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 mkdir "$root"/{scripts,Resources,bin}
 cp scripts/{release_preflight,build_devid}.sh "$root/scripts/"
-cp Resources/{Info.plist,Flipic.icns} "$root/Resources/"
+cp Resources/{Info.plist,epicz.icns} "$root/Resources/"
 cd "$root"
 export PATH="$root/bin:$PATH"
 app=$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' Resources/Info.plist).app
@@ -28,7 +28,7 @@ chmod +x bin/*
 cat > scripts/assemble_app_bundle.sh <<'EOF'
 mkdir -p "$2/Contents/Resources"
 cp Resources/Info.plist "$2/Contents/"
-cp Resources/Flipic.icns "$2/Contents/Resources/"
+cp Resources/epicz.icns "$2/Contents/Resources/"
 EOF
 echo 'echo identity' > scripts/test_app_identity.sh
 echo 'exit "${FAIL_CHECK:-0}"' > scripts/test_content_labels.sh
@@ -53,7 +53,7 @@ for attempt in 1 2; do
     bash scripts/release_preflight.sh "$out"
     test -f "$out/unrelated"
     test ! -e "$out/$app/previous"
-    test -f "$out/$app/Contents/Resources/Flipic.icns"
+    test -f "$out/$app/Contents/Resources/epicz.icns"
 done
 status=0
 IDENTITY=test KEY_ID=test ISSUER=test bash scripts/build_devid.sh || status=$?

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="case" x2="0" y2="1">
+      <stop stop-color="#424495"/><stop offset=".24" stop-color="#bf83bc"/><stop offset=".47" stop-color="#ffb485"/><stop offset=".62" stop-color="#ffe3a8"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".6"/><stop offset=".5" stop-color="#ffffff" stop-opacity=".1"/><stop offset="1" stop-color="#060e1e" stop-opacity=".4"/>
+    </linearGradient>
+    <linearGradient id="sea" x1=".1" y1=".18" x2=".55" y2="1">
+      <stop stop-color="#80deef"/><stop offset=".37" stop-color="#3a90cb"/><stop offset="1" stop-color="#17285e"/>
+    </linearGradient>
+    <radialGradient id="light"><stop stop-color="#fff8bf"/><stop offset="1" stop-color="#ffc084" stop-opacity="0"/></radialGradient>
+    <linearGradient id="foam" x2=".2" y2="1"><stop stop-color="#fff9e2"/><stop offset=".6" stop-color="#fffbec"/><stop offset="1" stop-color="#82d9ff"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <path id="tile" d="M388 102H636Q802 102 862 162T922 388V636Q922 802 862 862T636 922H388Q222 922 162 862T102 636V388Q102 222 162 162T388 102Z"/>
+  </defs>
+  <use href="#tile" transform="translate(0 18)" opacity=".32" filter="url(#shadow)"/>
+  <clipPath id="frame"><use href="#tile"/></clipPath>
+  <g clip-path="url(#frame)">
+    <use href="#tile" fill="url(#case)"/>
+    <circle cx="731" cy="313" r="310" fill="url(#light)"/>
+    <circle cx="731" cy="313" r="91" fill="#fff9d9"/>
+    <path fill="#db8494" d="M90 532Q310 545 527 504T960 352V700H90Z"/>
+    <path fill="#98689c" d="M80 395Q289 475 496 535Q778 520 940 411V700H80Z"/>
+    <path fill="#514e90" d="M80 476Q372 569 608 566Q806 541 942 488V700H80Z"/>
+    <path fill="url(#sea)" d="M80 564H950V960H80Z"/>
+    <path fill="#ffdda6" d="M579 565H803L706 576L764 581L633 592L682 582L634 578L704 572Z"/>
+    <path fill="#19326c" d="M60 780Q154 760 244 566C325 381 456 286 582 352C688 407 650 562 448 607Q638 756 941 538V955H60Z"/>
+    <path fill="url(#foam)" fill-rule="evenodd" d="M80 752C249 700 213 308 489 308C683 308 713 587 386 605C471 731 771 669 950 523C778 761 460 851 308 654Q227 757 80 752ZM366 538C544 517 608 391 496 391C425 391 379 464 366 538Z"/>
+    <path fill="#55c6e4" d="M366 538Q395 390 496 391Q400 370 354 540ZM376 605C478 769 805 670 950 523C770 674 475 717 386 605Z"/>
+    <path fill="#101f50" d="M84 858C379 652 521 992 964 616V954H84Z"/>
+    <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="14"/>
+  </g>
+</svg>

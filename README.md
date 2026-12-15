@@ -6,7 +6,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-epicz is a native macOS photo viewer for browsing, culling, and exporting photos from Finder folders and your Mac’s System Photo Library.
+epicz is a native macOS photo viewer for reviewing and selecting photos. Open a Finder folder or your System Photo Library, check focus, compare frames, and export your picks with a saved preset.
 
 [Download epicz 1.0.73](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.73/epicz-1.0.73-universal-development.dmg) · [Release notes](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.73) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
@@ -16,7 +16,13 @@ The universal DMG supports Apple silicon and Intel Macs running macOS 13 or late
 
 Version 1.0.73 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
 
-To browse, drag a photo or folder onto the window or use **File → Open**. Settings can also make epicz your default viewer for common image formats. Choose **Open System Photo Library** on the start screen or in the **File** menu to browse Photos albums.
+## Pick a frame from a burst
+
+1. **Browse.** Drag a folder onto the window or choose **Open System Photo Library** on the start screen. Step through the photos with the arrow keys and press `P` to mark a pick.
+2. **Check focus.** Select 2–9 frames in the filmstrip and press `⌥C` to compare them. Use `⇧L` to sync zoom and pan. Press `Esc` to return to a single photo, then `E` to zoom in on the eyes.
+3. **Deliver.** Press `B` to compare an edit with the original. Select your photos, choose **File → Export Presets…**, and confirm the dimensions, watermark, and destination.
+
+Press `⌘/` to view or customize shortcuts. In Settings, you can also make epicz the default viewer for common image formats.
 
 ## Edit a still image in Photos
 
@@ -33,6 +39,8 @@ Press `⇧F` to preview a LUT across photos. Browsing and saving a filter preset
 If a LUT is missing, relink a `.cube` file with identical contents. For older edits, other apps’ adjustments or an unmatched base, you can start from the saved rendition. Saving may make the earlier settings unavailable. Share and Copy use the saved version. Live Photos have their own editor.
 
 ## Photo workflows
+
+<details><summary>Show all 19 workflows</summary>
 
 Search for features, menu items and keys in **Settings → User Guide** or open the guide from the start screen. Hover over **?** in the upper right for current shortcuts, or click it for the guide and shortcut settings. With controls hidden, use **Help → Available actions**. Press `⌘/` to review and customize shortcuts.
 
@@ -61,6 +69,8 @@ Search for features, menu items and keys in **Settings → User Guide** or open 
 - **Cull and review.** Rate photos, apply color tags, mark picks with `P`, or use Cleanup Mode (`⇧⌘K`) to review duplicates, similar shots, closed eyes, and blur. Press `I` for photo information.
 - **Customize controls.** Edit bindings in **Settings → Shortcuts**. RAW/JPEG grouping and Export Presets can each be assigned a shortcut. Photo actions are also available from the main image and filmstrip context menus.
 - **Change language.** Choose System Default or one of 14 interface languages in **Settings → General**. Quit and reopen epicz to apply the choice.
+
+</details>
 
 ## Data and privacy
 
@@ -102,6 +112,6 @@ The `packaging` suite runs `scripts/release_preflight.sh` to build and inspect t
 
 ## Acknowledgments
 
-Thanks to **xmasdong**, the original author of [Flipic Lens](https://github.com/xmasdong/flipic), for the viewer and its open-source foundation. The inherited icon was developed from a CC0 Yangshuo skyline reference photo from Wikimedia Commons.
+epicz is independently maintained and builds on [Flipic Lens](https://github.com/xmasdong/flipic) by **xmasdong**. The [epicz icon](scripts/icon/epicz.svg) traces a lowercase e in a wave at sunset. Run `uv run scripts/icon/make_icon.py` on macOS to regenerate the app and documentation icons.
 
 epicz is distributed under the [MIT License](LICENSE). The original copyright notice and license are included in the repository and the built application.

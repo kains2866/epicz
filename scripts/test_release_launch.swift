@@ -8,7 +8,7 @@ try fm.createDirectory(at: home.appendingPathComponent("Library/Preferences"), w
 let temp = home.appendingPathComponent("tmp", isDirectory: true)
 try fm.createDirectory(at: temp, withIntermediateDirectories: true)
 let sample = home.appendingPathComponent("launch sample.tiff")
-let icon = app.appendingPathComponent("Contents/Resources/Flipic.icns")
+let icon = app.appendingPathComponent("Contents/Resources/epicz.icns")
 guard let data = NSImage(contentsOf: icon)?.tiffRepresentation else { fatalError("Missing app icon") }
 try data.write(to: sample)
 
