@@ -170,7 +170,7 @@ final class LibrarySearchController {
         } else if let coverage {
             updateCoverage(coverage)
         }
-        bar.showNextBatch(progress == nil && !wasStopped && start + Self.indexLimit < scopeTotal)
+        bar.showNextBatch(progress == nil && !wasStopped && start + Self.indexLimit < scopeTotal, for: currentQuery?.text)
         return visible
     }
 
@@ -289,7 +289,7 @@ final class LibrarySearchController {
             endProgress()
             publish(includeEmpty: true, counts: counts) { .finished(matches: $0) }
             if requestID == id {
-                bar.showNextBatch(batchStart + Self.indexLimit < scopeTotal)
+                bar.showNextBatch(batchStart + Self.indexLimit < scopeTotal, for: currentQuery?.text)
                 if matches.isEmpty { onNoResults() }
             }
         }

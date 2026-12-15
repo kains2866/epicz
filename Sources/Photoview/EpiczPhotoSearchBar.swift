@@ -58,7 +58,14 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     var onCancel: (() -> Void)?
     var onNextBatch: (() -> Void)?
 
-    func showNextBatch(_ visible: Bool) {
+    private var nextBatchQuery: String?
+    private var canAdvanceBatch: Bool {
+        !status.isSearching && !nextBatchButton.isHidden && !isComposing &&
+            (nextBatchQuery == nil || nextBatchQuery == query.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func showNextBatch(_ visible: Bool, for text: String? = nil) {
+        nextBatchQuery = visible ? text : nil
         nextBatchButton.isHidden = !visible
         if onLibraryExit != nil { updateLibraryAction() }
     }
@@ -319,6 +326,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     func controlTextDidChange(_ notification: Notification) {
         if !query.isEmpty { hadQuery = true }
         else if onLibraryExit != nil && hadQuery && !isComposing { clearSearch() }
+        if nextBatchQuery != nil { updateLibraryAction() }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -404,7 +412,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     }
 
     private func updateLibraryAction() {
-        let isNext = !status.isSearching && !nextBatchButton.isHidden
+        let isNext = canAdvanceBatch
         let action = isNext ? #selector(searchNextBatch) : #selector(cancelSearch)
         let visible = status.isSearching || isNext
         if window?.firstResponder === cancelButton && (!visible || cancelButton.action != action) {
@@ -500,7 +508,10 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         nextBatchButton.isHidden = true
     }
 
-    @objc private func searchNextBatch() { onNextBatch?() }
+    @objc private func searchNextBatch() {
+        guard canAdvanceBatch else { return }
+        onNextBatch?()
+    }
 
     private func configureLayout() {
         Theme.paint(self, background: .windowBackgroundColor, border: Theme.overlay(0.16))

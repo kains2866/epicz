@@ -1141,6 +1141,17 @@ enum SystemPhotoLibrarySearchSelfTest {
         let assets = FakeAssets(count: 2_001, offset: 10_000)
         source.loads.last?.finish([], assets)
         viewer.showLibraryPhotoSearch(nil)
+        func find<T: NSView>(_ type: T.Type, _ view: NSView) -> T? {
+            (view as? T) ?? view.subviews.lazy.compactMap { find(type, $0) }.first
+        }
+        guard let bar = find(EpiczPhotoSearchBar.self, root), let field = find(NSSearchField.self, bar) else {
+            check(false, "missing library search field"); return
+        }
+        func edit(_ query: String) {
+            bar.restoreQuery(query, mode: .text)
+            bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        }
+        edit("IMG_0012000")
         viewer.searchController.submit(query: "IMG_0012000", mode: .text)
         await eventually {
             if case .finished = viewer.searchController.status { return true }
@@ -1154,6 +1165,10 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(next?.isHiddenOrHasHiddenAncestor == false && viewer.displayedAsset == nil,
               "a completed first batch with no matches offers to search the rest of the album")
         guard let next else { return }
+        edit("different query")
+        check(next.isHiddenOrHasHiddenAncestor, "editing the query withdraws the previous batch action")
+        edit("  IMG_0012000  ")
+        check(!next.isHiddenOrHasHiddenAncestor, "restoring the original query makes the next batch available again")
         _ = next.sendAction(next.action, to: next.target)
         await eventually { viewer.displayedAsset?.id == "12000" }
         check(viewer.displayedAsset?.id == "12000" && viewer.orderedSelectionIDs == ["12000"],
