@@ -1518,6 +1518,9 @@ Return  إعادة تسمية الصورة الحالية
 "lut.panel.import" = "استيراد ملف ‎.cube…";
 "lut.panel.save" = "حفظ الإعداد المسبق";
 "lut.panel.rename" = "إعادة تسمية";
+"lut.panel.confirmDelete" = "هل تريد حذف الإعداد المسبق «%@»؟";
+"lut.panel.choose" = "اختر جدول LUT أو استورده أولاً.";
+"lut.panel.needStill" = "أكمل العملية الحالية واختر صورة ثابتة قابلة للتحرير.";
 "lut.panel.delete" = "حذف الإعداد المسبق";
 "lut.panel.title" = "مرشّحات LUT";
 "lut.panel.source" = "المرشّح";

@@ -1523,6 +1523,9 @@ Return  重新命名目前圖片
 "lut.panel.import" = "匯入 .cube…";
 "lut.panel.save" = "儲存預設";
 "lut.panel.rename" = "重新命名";
+"lut.panel.confirmDelete" = "刪除預設「%@」？";
+"lut.panel.choose" = "請先選擇或匯入 LUT。";
+"lut.panel.needStill" = "請先完成目前的操作，再選擇一張可編輯的靜態照片。";
 "lut.panel.delete" = "刪除預設";
 "lut.panel.title" = "LUT 濾鏡";
 "lut.panel.source" = "濾鏡";

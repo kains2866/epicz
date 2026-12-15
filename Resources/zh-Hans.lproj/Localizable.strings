@@ -1535,6 +1535,9 @@ Esc  先关掉右上角的照片信息
 "lut.panel.import" = "导入 .cube…";
 "lut.panel.save" = "保存预设";
 "lut.panel.rename" = "重命名";
+"lut.panel.confirmDelete" = "删除预设“%@”？";
+"lut.panel.choose" = "请先选择或导入 LUT。";
+"lut.panel.needStill" = "请先完成当前操作，再选择一张可编辑的静态照片。";
 "lut.panel.delete" = "删除预设";
 "lut.panel.title" = "LUT 滤镜";
 "lut.panel.source" = "滤镜";

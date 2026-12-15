@@ -1518,6 +1518,9 @@ Return  Переименовать текущее изображение
 "lut.panel.import" = "Импортировать .cube…";
 "lut.panel.save" = "Сохранить пресет";
 "lut.panel.rename" = "Переименовать";
+"lut.panel.confirmDelete" = "Удалить пресет «%@»?";
+"lut.panel.choose" = "Сначала выберите или импортируйте LUT.";
+"lut.panel.needStill" = "Завершите текущую операцию и выберите статичное фото, которое можно редактировать.";
 "lut.panel.delete" = "Удалить пресет";
 "lut.panel.title" = "Фильтры LUT";
 "lut.panel.source" = "Фильтр";

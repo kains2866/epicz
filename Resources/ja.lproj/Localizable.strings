@@ -1518,6 +1518,9 @@ Return  表示中の画像を名称変更
 "lut.panel.import" = ".cube を読み込む…";
 "lut.panel.save" = "プリセットを保存";
 "lut.panel.rename" = "名称変更";
+"lut.panel.confirmDelete" = "プリセット「%@」を削除しますか？";
+"lut.panel.choose" = "先に LUT を選択または読み込んでください。";
+"lut.panel.needStill" = "現在の操作を完了し、編集可能な静止画を選択してください。";
 "lut.panel.delete" = "プリセットを削除";
 "lut.panel.title" = "LUT フィルタ";
 "lut.panel.source" = "フィルタ";

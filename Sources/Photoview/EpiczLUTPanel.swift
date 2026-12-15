@@ -6,8 +6,8 @@ final class EpiczLUTPanel: NSWindowController {
     private final class FilterWindow: NSWindow {
         override func sendEvent(_ event: NSEvent) {
             guard attachedSheet == nil, let combo = KeyCombo(event: event),
-                  Shortcuts.owner(of: combo) == .lutPanel,
-                  combo.isMenuCombo || !(firstResponder is NSText) else {
+                  (combo.keyCode == 53 && combo.modifiers.isEmpty) ||
+                    (Shortcuts.owner(of: combo) == .lutPanel && (combo.isMenuCombo || !(firstResponder is NSText))) else {
                 super.sendEvent(event)
                 return
             }
@@ -50,7 +50,7 @@ final class EpiczLUTPanel: NSWindowController {
     private lazy var applyPhoto = NSButton(title: L10n.t("photoLibrary.edit.apply", "应用到当前照片"), target: self, action: #selector(applyToPhoto))
 
     @objc private func applyToPhoto() {
-        guard activeSelection != nil, exportBlockReason == nil else { return }
+        guard canApplyToPhoto, activeSelection != nil, exportBlockReason == nil else { return }
         onApplyToPhoto?()
     }
 
@@ -261,6 +261,11 @@ final class EpiczLUTPanel: NSWindowController {
         importButton.isEnabled = !isUpdatingLibrary
         slider.isEnabled = hasConfirmedSelection
         applyPhoto.isEnabled = hasConfirmedSelection && canApplyToPhoto
+        if !hasConfirmedSelection {
+            applyPhoto.toolTip = exportBlockReason ?? L10n.t("lut.panel.choose", "请先选择或导入 LUT。")
+        } else {
+            applyPhoto.toolTip = canApplyToPhoto ? nil : L10n.t("lut.panel.needStill", "请先完成当前操作，再选择一张可编辑的静态照片。")
+        }
         presetName.isEnabled = canEdit
         saveButton.isEnabled = canEdit
         if case .preset = activeChoice {
@@ -470,8 +475,17 @@ final class EpiczLUTPanel: NSWindowController {
     }
 
     @objc private func deletePreset() {
-        guard case .preset(let id) = activeChoice else { return }
-        editPreset(.delete(id))
+        guard let window, window.attachedSheet == nil, deleteButton.isEnabled,
+              case .preset(let id) = activeChoice, let preset = presets.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.f("lut.panel.confirmDelete", "删除预设“%@”？", preset.name)
+        let cancel = alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        cancel.keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: deleteButton.title).hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn, let self, self.activeChoice == .preset(id) else { return }
+            self.editPreset(.delete(id))
+        }
     }
 
     private func editPreset(_ edit: PresetEdit) {

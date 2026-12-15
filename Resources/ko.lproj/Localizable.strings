@@ -1518,6 +1518,9 @@ Return  현재 이미지 이름 변경
 "lut.panel.import" = ".cube 가져오기…";
 "lut.panel.save" = "프리셋 저장";
 "lut.panel.rename" = "이름 변경";
+"lut.panel.confirmDelete" = "‘%@’ 프리셋을 삭제하시겠습니까?";
+"lut.panel.choose" = "먼저 LUT를 선택하거나 가져오세요.";
+"lut.panel.needStill" = "현재 작업을 완료하고 편집 가능한 정지 사진을 선택하세요.";
 "lut.panel.delete" = "프리셋 삭제";
 "lut.panel.title" = "LUT 필터";
 "lut.panel.source" = "필터";
