@@ -23,6 +23,7 @@ enum FilmstripCenterSelfTest {
         defer { folderWindow.orderOut(nil) }
         let dir = fixtures.appendingPathComponent("folder-\(UUID().uuidString)")
         ViewerViewController.makeThumbMenuPhotos(workDir: dir.path)
+        exerciseLiveChanges(in: dir, check: check)
         folder.open(url: dir.appendingPathComponent("photos"))
         if folder.filmstripHeight.constant == 0 { folder.toggleFilmstrip(nil) }
         folder.view.layoutSubtreeIfNeeded()
@@ -237,6 +238,47 @@ enum FilmstripCenterSelfTest {
               "reopening a hidden Photos strip uses the updated dimensions")
         check(photos.displayedAsset?.id == "8" && collection.selectionIndexPaths == selectedPaths,
               "changing size while hidden preserves the displayed photo and multiselection")
+    }
+
+    private static func exerciseLiveChanges(in dir: URL, check: (Bool, String) -> Void) {
+        let fm = FileManager.default, enabled = Video.enabled
+        defer { Video.enabled = enabled }
+        do {
+            for (ext, movieFirst) in [("JPEG", true), ("jpg", false), ("HeIc", true)] {
+                Video.enabled = true
+                let root = dir.appendingPathComponent(ext, isDirectory: true)
+                try fm.createDirectory(at: root, withIntermediateDirectories: true)
+                let movie = root.appendingPathComponent("Live.MoV"), still = root.appendingPathComponent("live." + ext)
+                let other = root.appendingPathComponent("other.mov"), bytes = Data([1, 2, 3])
+                try bytes.write(to: other)
+                let model = FolderModel()
+                _ = model.open(url: root)
+                func compare() {
+                    _ = model.syncWithDisk(removing: true)
+                    let fresh = FolderModel()
+                    _ = fresh.open(url: root)
+                    check(model.items.map(\.url) == fresh.items.map(\.url), "live pairing must match a fresh open (\(ext))")
+                }
+                for url in movieFirst ? [movie, still] : [still, movie] {
+                    try bytes.write(to: url)
+                    compare()
+                }
+                try fm.removeItem(at: still)
+                check(model.syncWithDisk(removing: false).missing == [still], "delay missing still removal")
+                compare()
+                Video.enabled = false
+                compare()
+                Video.enabled = true
+                compare()
+                let moved = dir.appendingPathComponent("offline-" + ext)
+                try fm.moveItem(at: root, to: moved)
+                check(model.syncWithDisk(removing: true).missing.isEmpty && model.count == 2, "listing failure retains movies")
+                try fm.moveItem(at: moved, to: root)
+                let files = try fm.contentsOfDirectory(atPath: root.path)
+                let intact = try [movie, other].allSatisfy { try Data(contentsOf: $0) == bytes }
+                check(files.count == 2 && intact, "both movies untouched")
+            }
+        } catch { check(false, "Live fixture failed \(error)") }
     }
 
     private static func exerciseEditor(in dir: URL, check: (Bool, String) -> Void) {
