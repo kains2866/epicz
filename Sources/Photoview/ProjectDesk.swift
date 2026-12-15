@@ -110,7 +110,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
     @objc private func refresh() {
         do {
             let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            let file = root.appendingPathComponent(Bundle.main.bundleIdentifier ?? "epicz").appendingPathComponent("projects.json")
+            let file = root.appendingPathComponent(AppInfo.dataFolderName).appendingPathComponent("projects.json")
             catalog = try ProjectCatalog(file: file)
             reload(preferred: current?.id)
         } catch {
