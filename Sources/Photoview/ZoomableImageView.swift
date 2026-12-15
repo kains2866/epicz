@@ -22,6 +22,8 @@ final class ZoomableImageView: NSView {
     var onLast: (() -> Void)?
     var onToggleInfo: (() -> Void)?
     var onToggleFilmstrip: (() -> Void)?
+    var onToggleGallery: (() -> Void)?
+    var galleryInputEnded = false
     var onToggleFullscreen: (() -> Void)?
     var onTrash: (() -> Void)?
     var onEscape: (() -> Void)?
@@ -1352,6 +1354,10 @@ final class ZoomableImageView: NSView {
     private var wheelPaging = WheelPaging()
 
     override func scrollWheel(with event: NSEvent) {
+        if galleryInputEnded {
+            if !event.momentumPhase.isEmpty || event.phase.contains(.ended) { return }
+            galleryInputEnded = false
+        }
         if event.isBackloggedWheelTick { return }
         if event.hasPreciseScrollingDeltas && event.phase.contains(.began) { wheelPaging.interrupt() }
         onActivity?()
@@ -1745,6 +1751,10 @@ final class ZoomableImageView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if galleryInputEnded {
+            if event.isARepeat { return }
+            galleryInputEnded = false
+        }
         wheelPaging.interrupt()
         if event.isARepeat, event.keyCode == 53 || Shortcuts.action(for: event)?.allowsViewerRepeat == false { return }
         onActivity?()
@@ -1802,6 +1812,7 @@ final class ZoomableImageView: NSView {
         case .fullscreen: onToggleFullscreen?()
         case .info: onToggleInfo?()
         case .filmstrip: onToggleFilmstrip?()
+        case .thumbnailGallery: onToggleGallery?()
         case .lutPanel, .zoomEye:
             if !event.isARepeat { onCommand?(action) }
         case .slideshow: onSlideshow?()

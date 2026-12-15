@@ -69,7 +69,8 @@ final class ViewerActionBar: NSVisualEffectView {
                     Action("fit", "arrow.down.right.and.arrow.up.left", L10n.t("menu.fit", "适应窗口"), #selector(Viewer.zoomFit(_:))),
                     Action("actualSize", "1.magnifyingglass", L10n.t("menu.actualSize", "实际大小"), #selector(Viewer.zoomActual(_:)))]
         let presentation = [Action("slideshow", "play.fill", ShortcutAction.slideshow.title, #selector(Viewer.toggleSlideshow(_:))),
-                            Action("strip", "photo.on.rectangle", L10n.t("menu.filmstrip", "缩略图栏"), #selector(Viewer.toggleFilmstrip(_:)))]
+                            Action("strip", "photo.on.rectangle", L10n.t("menu.filmstrip", "缩略图栏"), #selector(Viewer.toggleFilmstrip(_:))),
+                            Action("gallery", "square.grid.2x2", ShortcutAction.thumbnailGallery.title, #selector(Viewer.toggleThumbnailGallery(_:)))]
         let export = Action("export", "square.and.arrow.down", SinglePhotoExportPanel.copyTitle, #selector(Viewer.exportAs(_:)))
         for (index, group) in [zoom, geometry, presentation, [export] + sourceActions].enumerated() {
             if index > 0 { addGroupSpace() }
@@ -154,6 +155,7 @@ final class ViewerControlVisibility {
     private let targets: (Zone) -> [NSView]
     private let requiredZones: () -> Set<Zone>
     private let keepsHoveredControls: () -> Bool
+    private let livePointer: () -> CGPoint?
     private let targetFrame: @MainActor (NSView) -> NSRect
     private let onChange: (Set<Zone>, Set<Zone>) -> Void
     private(set) var shownZones = Set<Zone>()
@@ -163,7 +165,9 @@ final class ViewerControlVisibility {
 
     init(targets: @escaping (Zone) -> [NSView], requiredZones: @escaping () -> Set<Zone> = { [] },
          keepsHoveredControls: @escaping () -> Bool = { true }, availableZones: @escaping () -> Set<Zone> = { Set(Zone.allCases) },
+         livePointer: @escaping () -> CGPoint? = { nil },
          targetFrame: @escaping @MainActor (NSView) -> NSRect = { $0.frame }, onChange: @escaping (Set<Zone>, Set<Zone>) -> Void) {
+        self.livePointer = livePointer
         self.availableZones = availableZones
         self.targets = targets
         self.requiredZones = requiredZones
@@ -265,7 +269,7 @@ final class ViewerControlVisibility {
                 self.timers[zone] = nil
                 // Button tracking can run this timer without another mouseMoved event.
                 // Recheck the current frames in case paging moves a control away.
-                if let point = self.lastPointer, self.keepsHoveredControls(), self.isOverControl(zone, at: point) {
+                if let point = self.lastPointer, self.keepsHoveredControls(), self.isOverControl(zone, at: self.livePointer() ?? point) {
                     self.scheduleHide(zone, after: 1)
                     return
                 }

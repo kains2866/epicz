@@ -1,7 +1,8 @@
 import AppKit
 import Photos
 
-final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValidation {
+final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValidation, GalleryHost {
+    let gallery = ThumbnailGalleryCoordinator()
     var onOpen: (() -> Void)?
     var onClose: (() -> Void)?
     var onAccessLost: ((LibraryPermission) -> Void)?
@@ -96,6 +97,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         targets: { [weak self] in self?.browseHoverTargets($0) ?? [] },
         requiredZones: { [weak self] in self?.showsSearchChrome == true ? [.top] : [] },
         availableZones: { [weak self] in self?.browseZones ?? [] },
+        livePointer: { [weak self] in
+            guard let view = self?.browser, let window = view.window, window.isKeyWindow else { return nil }
+            return view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        },
         targetFrame: { [weak self] in $0.convert($0.bounds, to: self?.browser) }
     ) { [weak self] _, _ in
         self?.syncBrowseVisibility(animated: true)
@@ -610,6 +615,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func focusCanvas() {
+        if let panel = gallery.panel { panel.takeFocus(); return }
         if let comparison { comparison.focus(); return }
         if let editor { editor.focus() } else { view.window?.makeFirstResponder(canvas) }
     }
@@ -744,6 +750,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         canvas.onFirst = { [weak self] in self?.goFirst(nil) }
         canvas.onLast = { [weak self] in self?.goLast(nil) }
         canvas.onToggleFilmstrip = { [weak self] in self?.toggleFilmstrip(nil) }
+        canvas.onToggleGallery = { [weak self] in self?.toggleThumbnailGallery(nil) }
         canvas.onToggleFullscreen = { [weak self] in self?.view.window?.toggleFullScreen(nil) }
         clipboard.configure()
         canvas.onMouseDown = { [weak self] in
@@ -778,7 +785,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, KeyCombo(event: event)?.isMenuCombo == false else { return false }
             if self.handleVideoKey(event) { return true }
             switch Shortcuts.action(for: event) {
-            case .prev, .next, .first, .last, .info, .filmstrip, .fullscreen, .pinWindow, .zoomEye, .cleanup:
+            case .prev, .next, .first, .last, .info, .filmstrip, .thumbnailGallery, .fullscreen, .pinWindow, .zoomEye, .cleanup:
                 self.canvas.keyDown(with: event)
                 return true
             default: return false
@@ -834,7 +841,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case .focusPeaking: self?.toggleFocusPeaking(nil); return true
             case .afPoint: self?.toggleAFPoint(nil); return true
             case .zoomEye, .cleanup: return false
-            case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .fullscreen, .info, .pinWindow, .share,
+            case .prev, .next, .first, .last, .zoomIn, .zoomOut, .zoomAtPointer, .actualSize, .filmstrip, .thumbnailGallery, .fullscreen, .info, .pinWindow, .share,
                  .exportAs, .exportWatermarked, .exportPresets, .border, .lutPanel, .copyText, .photoSearch,
                  .edit, .reveal, .wallpaper, .peek, .slideshow, .switchPair:
                 return false
@@ -1120,6 +1127,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func stop() {
+        gallery.invalidate()
         guard !stopped else { return }
         eyeZoom.reset()
         stopped = true
@@ -1227,6 +1235,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let valid = gallery.validate(menuItem, canEnter: canEnterGallery) { return valid }
         guard acceptsContext(menuItem) else { return false }
         if let valid = validateComparison(menuItem) { return valid }
         let available = libraryToolsAvailable
@@ -1515,6 +1524,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func clearSnapshot(rememberSelection: Bool = false, preservingComparison: Bool = false,
                                preservingSearch: Bool = false, preservingViewportAt viewportIndex: Int? = nil) {
+        gallery.invalidate()
         if !preservingComparison { endComparison(resume: false) }
         mediaScopeReady = false
         stopLivePhoto()
@@ -1566,6 +1576,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func reload(preservingSearch: Bool = false) {
+        gallery.panel?.suspend()
         guard hasAccess() else { return }
         // Limited access can change the accessible assets without changing permission.
         endPageFade()
@@ -1700,7 +1711,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.mediaScopeReady = true
             self.validatingSelection = false
             self.display(next, in: snapshot, preservingOriginals: originalIsCurrent, refreshed: refreshed,
-                         revealInStrip: !restoredViewport)
+                         localOnly: gallery.active, revealInStrip: !restoredViewport)
+            gallery.panel?.replace(.photos(snapshot, source, picksStore.state()), current: next)
             if originalIsCurrent { self.originals.resumeConfirmedExport() }
             self.reconcileComparison(in: snapshot)
             if wasValidating {
@@ -1800,6 +1812,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     @objc override func selectAll(_ sender: Any?) {
+        if let panel = gallery.panel { panel.selectAll(sender); return }
         guard canSelectAll, let assets else { return }
         if let text = view.window?.firstResponder as? NSText { text.selectAll(sender); return }
         if let text = clipboard.liveText, text.hasTextSelection, let view = text.selectionView {
@@ -1825,7 +1838,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true,
                          preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false,
-                         revealInStrip: Bool = true, paging: Bool = false) {
+                         revealInStrip: Bool = true, paging: Bool = false, fromGallery: Bool = false) {
         if !paging { endPageFade() }
         clearPagingHint()
         let item = assets.item(at: next)
@@ -1884,7 +1897,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
         }
         if !sameVersion {
-            if !item.isVideo && !isPeeking && !slideshow.active && preferences.bool(forKey: Self.pagingZoomKey) {
+            if !fromGallery && !item.isVideo && !isPeeking && !slideshow.active && preferences.bool(forKey: Self.pagingZoomKey) {
                 if canvas.debugHasImage { pendingZoom = canvas.viewState }
             } else { pendingZoom = nil }
             pageFadeSource = nil
@@ -1895,6 +1908,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         restoredPeekZoom = nil
         position.stringValue = preview.position(next, of: assets.count)
+        if fromGallery {
+            pendingZoom = nil
+            returningViewport = nil
+            pendingSearchViewport = nil
+            if sameVersion, !item.isVideo { canvas.fit() }
+        }
         if selectionChanged { syncSelection() } else { updateToolButtons() }
         if revealInStrip { strip.scrollTo(index: next) }
         // Reordering the same version must preserve its request and any pending user action.
@@ -2200,8 +2219,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
     @objc func goFirst(_ sender: Any?) { select(0) }
     @objc func goLast(_ sender: Any?) { select((assets?.count ?? 0) - 1) }
-    @objc func zoomIn(_ sender: Any?) { zoomTarget?.zoomIn() }
-    @objc func zoomOut(_ sender: Any?) { zoomTarget?.zoomOut() }
+    @objc func zoomIn(_ sender: Any?) { if let panel = gallery.panel { panel.larger() } else { zoomTarget?.zoomIn() } }
+    @objc func zoomOut(_ sender: Any?) { if let panel = gallery.panel { panel.smaller() } else { zoomTarget?.zoomOut() } }
     @objc func zoomFit(_ sender: Any?) { zoomTarget?.fit(animate: true) }
     @objc func zoomActual(_ sender: Any?) { zoomTarget?.actualSize() }
 
@@ -2219,7 +2238,46 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return self.hasAccess() && self.canZoomToEye && self.displayedAsset == item && self.preview.member == member
         }, missing: { [weak self] in self?.flashMessage(L10n.t("msg.noFace", "未能定位双眼")) })
     }
+    private var canEnterGallery: Bool {
+        selectionAvailable && mediaScopeReady && !scopeLoadPending && selected != nil && !isPeeking &&
+        comparison == nil && reviewView == nil && !slideshow.active && !exportBusy && !shareBusy &&
+        batch == nil && !originals.isBusy && view.window != nil && view.window?.attachedSheet == nil
+    }
+
+    @objc func toggleThumbnailGallery(_ sender: Any?) {
+        if let panel = gallery.panel { panel.openFocused(); return }
+        guard canEnterGallery, let assets, let original = selected, source.isCurrent(original) else { return }
+        let playing = video.isPlaying
+        stopMotion()
+        strip.cancelCentering()
+        controlVisibility.setVisible(false)
+        let state = GallerySelection(current: index, selected: IndexSet(selection.members.keys))
+        gallery.present(in: view, canvas: canvas, snapshot: .photos(assets, source, picksStore.state()), selection: state,
+                        toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
+            guard let self else { return }
+            if let target {
+                guard self.canEnterGallery, let current = self.assets,
+                      panel.snapshot.matches(target, in: .photos(current, self.source, self.picksStore.state()), at: target),
+                      self.source.isCurrent(current.item(at: target)) else { self.revalidateSnapshot(); return }
+                var next = LibraryFilmstripSelection()
+                let paths = Set(panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) })
+                guard next.adopt(paths, preferred: target, displayed: self.index, in: current) == target else { return }
+                self.gallery.dismiss(canvas: self.canvas, target: target, current: nil)
+                self.selection = next
+                self.filmstripMenuTarget = nil
+                self.display(target, in: current, fromGallery: true)
+            } else {
+                self.gallery.dismiss(canvas: self.canvas, target: nil, current: original == self.selected ? .asset(original.id) : nil)
+                if playing && original == self.selected && self.canEnterGallery { self.toggleVideoPlayback(nil) }
+            }
+            self.canvas.galleryInputEnded = true
+            self.updateBrowseBar()
+        }
+        updateBrowseBar()
+    }
+
     @objc func toggleFilmstrip(_ sender: Any?) {
+        if let panel = gallery.panel { panel.onStrip?(); return }
         guard browseToolsAvailable else { return }
         stripVisible.toggle()
         updateLayout()
@@ -2747,7 +2805,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private var canTrackBrowseControls: Bool {
-        browseToolsAvailable && !suspendsOverlays && !slideshow.active
+        !gallery.active && browseToolsAvailable && !suspendsOverlays && !slideshow.active
     }
 
     private var canUsePagingControls: Bool {
@@ -2808,6 +2866,7 @@ extension SystemPhotoLibraryViewController {
             case #selector(browseRotateRight): action = .rotateCW
             case #selector(browseCrop): action = .straighten
             case #selector(toggleFilmstrip(_:)): action = .filmstrip
+            case #selector(toggleThumbnailGallery(_:)): action = .thumbnailGallery
             case #selector(zoomFit(_:)):
                 button.toolTip = L10n.t("tip.fit", "适应窗口（0 / 双击）")
                 continue
@@ -2896,6 +2955,7 @@ extension SystemPhotoLibraryViewController {
             case #selector(toggleFilmstrip(_:)):
                 button.state = stripVisible ? .on : .off
                 button.isEnabled = browseToolsAvailable
+            case #selector(toggleThumbnailGallery(_:)): button.isEnabled = canEnterGallery
             default: button.isEnabled = canZoom
             }
         }

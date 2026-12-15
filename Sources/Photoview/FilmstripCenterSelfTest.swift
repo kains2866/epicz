@@ -283,6 +283,15 @@ enum FilmstripCenterSelfTest {
         arrow.setFrameOrigin(NSPoint(x: 12, y: 300))
         spin(1.2)
         check(visibility.shownZones == [.top], "relayout releases the stationary hover and preserves search")
+        for mode in [ViewerViewController.ToolbarMode.mouseMove, .edges] {
+            ViewerViewController.toolbarMode = mode
+            let tracking = ViewerControlVisibility(targets: { $0 == .left ? [arrow] : [] },
+                                                   livePointer: { CGPoint(x: 360, y: 240) }) { _, _ in }
+            tracking.pointerMoved(to: CGPoint(x: 34, y: 328), in: folder.view.bounds)
+            tracking.scheduleHide(.left, after: 0.01)
+            spin(0.1)
+            check(!tracking.shownZones.contains(.left), "\(mode) releases hover after dragging away without mouseMoved")
+        }
     }
 
     private static func exerciseThumbSettings(_ photos: SystemPhotoLibraryViewController, source: FakeLibrary,

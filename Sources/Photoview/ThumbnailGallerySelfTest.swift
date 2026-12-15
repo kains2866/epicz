@@ -31,11 +31,18 @@ enum ThumbnailGallerySelfTest {
         let queue = OperationQueue()
         let files = (0...4).map { ImageItem(url: fixtures.appendingPathComponent(String($0))) }
         selection.selectAll(count: 4)
-        let next = selection.reconciled(from: .folder(Array(files.prefix(4)), queue),
-                                        to: .folder([files[4], files[3], files[1]], queue))
+        let old = GallerySnapshot.folder(Array(files.prefix(4)), queue)
+        let members = Set(selection.selected.compactMap(old.id))
+        let next = selection.reconciled(from: old, to: .folder([files[4], files[3], files[1]], queue), members: members)
         check(next?.focus == 1 && next?.selected == [1, 2], "select all excludes inserts after reorder")
+        let replaced = selection.reconciled(from: old, to: .folder([files[4]], queue), members: members)
+        check(replaced?.selected.isEmpty == true, "replacement has focus but is not selected")
         let source = FakeLibrary()
         let assets = FakeAssets(count: 10000)
+        selection.selectAll(count: assets.count)
+        let updated = await selection.reconcileLibrary(from: .photos(FakeAssets(count: 10000), source, .init()),
+                                                      to: .photos(FakeAssets(count: 10000, offset: 2), source, .init()), batchSize: 128)
+        check(updated?.selected == IndexSet(integersIn: 0..<9998), "large selection resolves against the new projection")
         let pool = ThumbnailGalleryRequests(.photos(assets, source, LibraryPicksState()))
         var callbacks = 0
         let subscriptions = (0..<100).map { index in
@@ -55,8 +62,104 @@ enum ThumbnailGallerySelfTest {
         pool.cancelAll()
         source.requests.last?.finish(.failure)
         check(pool.inFlight == 0 && callbacks == 1 && source.cancelled.count == active, "no stale delivery")
+        await exerciseViewers(in: fixtures, check: check)
         NSLog("GALLERY summary checks=%d failures=%d skipped=0", checks, failures)
         return failures == 0 ? 0 : 1
+    }
+
+    private static func exerciseViewers(in fixtures: URL, check: (Bool, String) -> Void) async {
+        func host(_ viewer: NSViewController) -> NSWindow {
+            let window = NSWindow(contentViewController: viewer)
+            window.setContentSize(NSSize(width: 840, height: 580))
+            window.alphaValue = 0
+            window.orderBack(nil)
+            viewer.view.layoutSubtreeIfNeeded()
+            return window
+        }
+        func capture(_ panel: ThumbnailGalleryView, named name: String) {
+            guard let rep = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) else { return }
+            panel.cacheDisplay(in: panel.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: fixtures.appendingPathComponent(name + ".png"))
+        }
+        func waitForCells(_ panel: ThumbnailGalleryView) async {
+            for _ in 0..<60 {
+                if !panel.visibleIndices.isEmpty { break }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            check(!panel.visibleIndices.isEmpty, "collection shows cells")
+        }
+        let action = #selector(ViewerViewController.toggleThumbnailGallery(_:))
+        let item = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first { $0.action == action }
+        check(item?.keyEquivalent.lowercased() == "t" && item?.keyEquivalentModifierMask == [.command, .shift], "menu default binding")
+        let folder = ViewerViewController()
+        let window = host(folder)
+        defer { folder.stopFolderSession(); window.orderOut(nil) }
+        let dir = fixtures.appendingPathComponent("gallery")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for i in 0..<40 {
+                try FileManager.default.copyItem(at: fixtures.appendingPathComponent("LIVE_0001.jpg"),
+                                                 to: dir.appendingPathComponent("Frame-\(i).jpg"))
+            }
+            try FileManager.default.copyItem(at: fixtures.appendingPathComponent("LIVE_0001.jpg"), to: fixtures.appendingPathComponent("pair.jpg"))
+        } catch { check(false, "prepare fixture: \(error)"); return }
+        folder.open(url: dir)
+        folder.goTo(18)
+        if !folder.filmstrip.isHidden { folder.toggleFilmstrip(nil) }
+        folder.toggleThumbnailGallery(nil)
+        guard let grid = folder.gallery.panel else { check(false, "folder enters gallery"); return }
+        await waitForCells(grid)
+        check(grid.visibleIndices.contains(18), "current frame visible on entry")
+        grid.click(19, flags: .command, double: false)
+        check(folder.folder.index == 18 && grid.selection.selected == [18, 19], "temporary selection")
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        capture(grid, named: "gallery-fit")
+        GalleryPreferences.fill = true
+        SettingsWindowController.notify(.gallery)
+        window.setContentSize(NSSize(width: 440, height: 500))
+        window.appearance = NSAppearance(named: .darkAqua)
+        folder.view.layoutSubtreeIfNeeded()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        capture(grid, named: "gallery-fill")
+        check(folder.gallery.active && grid.visibleIndices.contains(19), "resize retains focus")
+        grid.click(19, flags: [], double: false)
+        grid.click(19, flags: [], double: true)
+        check(!folder.gallery.active && folder.folder.index == 19 && folder.stripPicked.count == 2, "open group")
+        check(folder.filmstrip.isHidden, "hidden strip stays hidden")
+        folder.toggleThumbnailGallery(nil)
+        folder.gallery.panel?.selectAll(nil)
+        folder.gallery.panel?.cancelOperation(nil)
+        check(!folder.gallery.active && folder.stripPicked.count == 2, "escape discards all")
+        folder.toggleThumbnailGallery(nil)
+        folder.gallery.panel?.click(20, flags: [], double: false)
+        GalleryPreferences.size = 1
+        SettingsWindowController.notify(.gallery)
+        check(folder.gallery.active, "restored maximum grid size never commits")
+        folder.zoomIn(nil)
+        check(!folder.gallery.active && folder.folder.index == 20, "maximum zoom opens selected photo")
+
+        let source = FakeLibrary()
+        let photos = SystemPhotoLibraryViewController(source: source)
+        let libraryWindow = host(photos)
+        defer { photos.stop(); libraryWindow.orderOut(nil) }
+        source.loads.last?.finish([], FakeAssets(count: 10000))
+        photos.view.layoutSubtreeIfNeeded()
+        let boundary = source.requests.count
+        photos.toggleThumbnailGallery(nil)
+        guard let panel = photos.gallery.panel else { check(false, "Photos enters gallery"); return }
+        await waitForCells(panel)
+        panel.click(1, flags: .command, double: false)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        check(source.requests.count > boundary && source.requests.dropFirst(boundary).allSatisfy { !$0.network }, "Photos only requests local previews")
+        panel.openFocused()
+        check(!photos.gallery.active && photos.displayedAsset?.id == "1" && photos.orderedSelectionIDs == ["0", "1"], "Photos group commit")
+        photos.toggleThumbnailGallery(nil)
+        source.changed?()
+        source.loads.last?.finish([], FakeAssets(count: 20, offset: 1))
+        check(photos.gallery.panel?.selection.focus == 0, "Photos refresh by id")
+        source.permission = .denied
+        source.changed?()
+        check(!photos.gallery.active, "permission loss clears gallery")
     }
 }
 #endif

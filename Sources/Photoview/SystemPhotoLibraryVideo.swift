@@ -18,6 +18,7 @@ final class LibraryVideoPlayback {
     private var playbackError: NSObjectProtocol?
     private var keyMonitor: Any?
     private var playerView: LibraryVideoPlayerView?
+    var isPlaying: Bool { (playerView?.player?.rate ?? 0) != 0 }
     private(set) var status: LibraryImageStatus? {
         didSet {
             let showedStatusAction = bar.showsStatusAction
