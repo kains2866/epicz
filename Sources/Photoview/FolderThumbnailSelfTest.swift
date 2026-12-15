@@ -1,7 +1,87 @@
 #if DEBUG
 import AppKit
+import Photos
+
+private final class SynchronousThumbnailLibrary: FakeLibrary {
+    var earlyResult: LibraryImageResult?
+    override func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                          resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                          completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
+        let id = super.request(item: item, size: size, version: version, resize: resize, network: network,
+                               progress: progress, completion: completion)
+        if let earlyResult {
+            staleAssetIDs.insert(item.id)
+            completion(earlyResult, nil)
+        }
+        return id
+    }
+}
 
 extension FilmstripCenterSelfTest {
+    private static func exerciseThumbnailOrdering(url: URL, fixtures: URL, check: (Bool, String) -> Void) {
+        func image(_ edge: Int) -> CGImage {
+            CGContext(data: nil, width: edge, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        }
+        let small = image(128), large = image(512)
+        let source = SynchronousThumbnailLibrary()
+        let pool = ThumbnailGalleryRequests(.photos(FakeAssets(count: 2), source, LibraryPicksState()))
+        var callbacks = 0
+        let key = ThumbnailGalleryRequests.Key(index: 0, pixels: 512)
+        _ = pool.request(key) { _ in callbacks += 1 }
+        let first = source.requests[0]
+        source.staleAssetIDs.insert(first.asset)
+        first.finish(.image(small, final: false))
+        check(source.cancelled == [first.token] && pool.inFlight == 0 && callbacks == 1,
+              "invalid degraded callback cancels the native request")
+        source.staleAssetIDs.removeAll()
+        source.earlyResult = .image(small, final: false)
+        _ = pool.request(key) { _ in callbacks += 1 }
+        check(source.cancelled == [first.token, source.requests[1].token] && pool.inFlight == 0 && callbacks == 2,
+              "synchronous invalidation cancels the ID returned afterwards")
+        source.earlyResult = nil
+        source.staleAssetIDs.removeAll()
+        _ = pool.request(key) { _ in callbacks += 1 }
+        first.finish(.image(large, final: true))
+        check(callbacks == 2 && pool.inFlight == 1, "late final cannot finish a replacement ticket")
+        source.requests[2].finish(.image(large, final: true))
+        check(callbacks == 3 && pool.inFlight == 0 && source.cancelled.count == 2, "normal final releases without cancellation")
+
+        let original = CGSize(width: 4096, height: 128)
+        let diskHit = CGBox(image: large, px: 0, original: original)
+        let attempted = CGBox(image: small, px: 640, original: original)
+        check(diskHit.satisfiesThumbnail(512) && !diskHit.satisfiesThumbnail(513), "disk hit retains actual pixels")
+        check(!CGBox(image: small, px: 0, original: original).satisfiesThumbnail(160), "undersized draft misses")
+        for order in [[attempted, diskHit], [diskHit, attempted]] {
+            let memory = KeyedCache()
+            for box in order { memory.set(box, for: url, cost: 1, preferLarger: true) }
+            let hit = memory.object(url)
+            check(hit?.image === large && hit?.satisfiesThumbnail(640) == true && hit?.satisfiesThumbnail(641) == false,
+                  "retain best pixels and attempted tier in either completion order")
+        }
+        guard let volume = Volumes.cachedInfo(for: url), let stamp = FolderWatcher.stamp(of: url) else {
+            check(false, "missing disk fixture version"); return
+        }
+        let version = ExtDiskCache.SourceVersion(url: url, volume: volume, stamp: stamp)
+        let disk = ExtDiskCache(directory: fixtures.appendingPathComponent(UUID().uuidString))
+        disk.debugWhileWritesSuspended {
+            for candidate in [small, large, image(3000), image(4000), small] {
+                disk.store(candidate, origSize: original, for: version, kind: .thumb)
+            }
+        }
+        disk.debugFlushWrites()
+        let cap = ExtDiskCache.maxPreviewEdge
+        check(disk.debugScheduledWrites == 1 && disk.debugWrites == 1 &&
+              disk.load(for: version, kind: .thumb, minLongEdge: cap)?.encodedLongEdge == Int(cap),
+              "one queued writer takes the best capped candidate")
+        disk.store(image(3500), origSize: original, for: version, kind: .thumb)
+        disk.store(small, origSize: original, for: version, kind: .thumb)
+        disk.debugFlushWrites()
+        check(disk.debugWrites == 1 && disk.load(for: version, kind: .thumb, minLongEdge: cap + 1) == nil,
+              "late smaller and equal capped images cannot replace or overstate disk pixels")
+    }
+
     static func exerciseFolderThumbnails(in fixtures: URL, host: (NSViewController) -> NSWindow,
                                          check: (Bool, String) -> Void) {
         let viewer = ViewerViewController()
@@ -213,6 +293,9 @@ extension FilmstripCenterSelfTest {
                   "cached pixels carry the version used to decode them")
             check(loader.cachedThumb(for: url, stamp: after) == nil, "replacement misses the old memory thumbnail")
             let fresh = loader.thumb(for: url, stamp: after)
+            check(loader.cachedThumb(for: url, stamp: after, minimum: 1024) === fresh && fresh != nil,
+                  "full-size tiny original satisfies larger tiers")
+            exerciseThumbnailOrdering(url: url, fixtures: fixtures, check: check)
             if let original, let fresh {
                 let cache = KeyedCache()
                 cache.set(CGBox(image: fresh, px: 128, thumbnailStamp: after), for: url, cost: 4)

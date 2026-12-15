@@ -6,6 +6,7 @@ final class ThumbnailGalleryRequests {
     struct Key: Hashable { let index: Int; let pixels: CGFloat }
     private final class Ticket {
         var cancel: (() -> Void)?
+        var cancellationRequested = false
         var timeout: DispatchWorkItem?
         var subscribers = [UUID: (CGImage?) -> Void]()
     }
@@ -46,7 +47,10 @@ final class ThumbnailGalleryRequests {
         active.remove(key)
         pending.removeAll { $0 == key }
         ticket.timeout?.cancel()
-        if cancel { ticket.cancel?() }
+        if cancel {
+            ticket.cancellationRequested = true
+            ticket.cancel?()
+        }
         pump()
     }
 
@@ -92,8 +96,14 @@ final class ThumbnailGalleryRequests {
                 ticket.timeout = timeout
                 DispatchQueue.main.asyncAfter(deadline: .now() + URLSessionConfiguration.default.timeoutIntervalForRequest, execute: timeout)
                 let size = CGSize(width: key.pixels, height: key.pixels)
-                let request = source.request(item: asset, size: size, network: false, progress: { _ in }) { [weak source, weak ticket] result in
-                    guard ticket != nil, let source, source.permission == .allowed, source.isCurrent(asset) else {
+                let request = source.request(item: asset, size: size, network: false, progress: { _ in }) { [weak self, weak source, weak ticket] result in
+                    guard let self, let ticket, self.tickets[key] === ticket else { return }
+                    guard let source, source.permission == .allowed, source.isCurrent(asset) else {
+                        if case .image(_, final: false) = result {
+                            self.end(key, ticket, cancel: true)
+                            for receive in ticket.subscribers.values { receive(nil) }
+                            return
+                        }
                         deliver(nil, true); return
                     }
                     switch result {
@@ -101,7 +111,9 @@ final class ThumbnailGalleryRequests {
                     case .cloud, .failure: deliver(nil, true)
                     }
                 }
-                ticket.cancel = { [weak source] in source?.cancel(request) }
+                // PhotoKit may deliver a degraded image before returning the request ID.
+                if ticket.cancellationRequested { source.cancel(request) }
+                else { ticket.cancel = { [weak source] in source?.cancel(request) } }
             }
         }
     }
