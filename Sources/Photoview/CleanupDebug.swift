@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Vision
 
@@ -59,3 +60,4 @@ enum CleanupDebug {
         scanner.start()
     }
 }
+#endif

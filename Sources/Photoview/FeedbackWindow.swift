@@ -33,8 +33,10 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
     private let cancelButton = NSButton()
     private let copyButton = NSButton()
     private var sending = false
+    #if DEBUG
     /// 测试用：每次发送结束回调（成功与否、给用户看的说明、服务器原始回应）
     var onResultForTest: ((Bool, String, String) -> Void)?
+    #endif
 
     private init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 470),
@@ -252,7 +254,11 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         URLSession(configuration: config).dataTask(with: request) { data, response, error in
             let http = response as? HTTPURLResponse
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            #if DEBUG
             let raw = "HTTP \(http?.statusCode ?? 0) " + (data.flatMap { String(data: $0, encoding: .utf8) } ?? (error.map { "\($0)" } ?? ""))
+            #else
+            let raw = ""
+            #endif
             // 只有服务器明确回了 ok:true 和编号才算发出去
             let ok = error == nil && http?.statusCode == 200 && json?["ok"] as? Bool == true && json?["id"] != nil
             DispatchQueue.main.async { self.finish(ok: ok, http: http, json: json, error: error, raw: raw) }
@@ -275,7 +281,9 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             setStatus(text, error: true, offerCopy: true)
         }
         updateState()
+        #if DEBUG
         onResultForTest?(ok, text, raw)
+        #endif
     }
 
     /// 没发出去的原因，用用户看得懂的话说
@@ -301,6 +309,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
 
     // MARK: - 测试
 
+    #if DEBUG
     /// --feedbacktest <截图文件夹>：截空窗口、填好的窗口，向 FLIPIC_FEEDBACK_URL 发一条，
     /// 再向连不上的地址发一条看失败提示。草稿用单独的 key，不动用户自己的
     func runTest(outDir: String, then done: @escaping () -> Void) {
@@ -369,4 +378,5 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             }
         }
     }
+    #endif
 }

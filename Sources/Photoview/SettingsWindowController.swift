@@ -45,6 +45,7 @@ final class SettingsWindowController: NSWindowController {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    #if DEBUG
     /// 测试用：在快捷键页找到某一项的录制按钮
     func debugRecorder(for action: ShortcutAction) -> ShortcutRecorder? {
         func find(_ v: NSView) -> ShortcutRecorder? {
@@ -74,7 +75,6 @@ final class SettingsWindowController: NSWindowController {
         (debugRecorder(for: action)?.superview as? NSStackView)?.arrangedSubviews.lazy.compactMap { $0 as? ShortcutClearButton }.first
     }
 
-    #if DEBUG
     func checkSearchIndexRetentionControl() -> Bool {
         root.select(0)
         window?.layoutIfNeeded()
@@ -95,7 +95,6 @@ final class SettingsWindowController: NSWindowController {
             && popup.itemTitles == titles && popup.isEnabled && popup.itemArray.allSatisfy(\.isEnabled)
             && frame.width >= 40 && content.bounds.contains(frame) && labelFits
     }
-    #endif
 
     /// --settingspanes <输出文件夹>：依次打开每一页并截图，看分页后每页的内容和长度
     func debugShotAllPanes(outDir: String) {
@@ -120,7 +119,6 @@ final class SettingsWindowController: NSWindowController {
     /// --settingstabtest <输出文件夹>：选中鼠标页截图，并量每个分页按钮里图标和标题的位置
     func debugTabTest(outDir: String) {
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-        #if DEBUG
         if ProcessInfo.processInfo.environment["SETTAB_LAYOUT"] == "1", let w = window {
             show(.general)
             DispatchQueue.main.async { [self] in
@@ -181,7 +179,6 @@ final class SettingsWindowController: NSWindowController {
             }
             return
         }
-        #endif
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         let mouse = root.panes.firstIndex { $0.id == .mouse } ?? 0
@@ -232,6 +229,7 @@ final class SettingsWindowController: NSWindowController {
         }
         return window?.contentView.flatMap(find) ?? ""
     }
+    #endif
 
     static func notify(_ what: String) {
         NotificationCenter.default.post(name: didChange, object: nil, userInfo: ["what": what])
@@ -283,14 +281,18 @@ enum DefaultViewer {
     /// 设为默认成功、或在别处改过后发出：设置页刷新，看图窗口收起底部的提示条
     static let didChange = Notification.Name("FlipicDefaultViewerDidChange")
 
+    #if DEBUG
     /// 自测用：替换「这个格式是不是 Flipic 打开」的判断、「是不是在临时位置」和真正的设置动作，测试时不碰系统默认
     static var isFlipicOverride: ((UTType) -> Bool)?
     static var temporaryLocationOverride: Bool?
     static var makeOverride: (() -> MakeResult)?
+    #endif
 
     /// 按 bundle id 比：同一个 App 装了几份时，系统打开的可能是另一份
     static func isFlipic(_ type: UTType) -> Bool {
+        #if DEBUG
         if let o = isFlipicOverride { return o(type) }
+        #endif
         guard let url = NSWorkspace.shared.urlForApplication(toOpen: type) else { return false }
         return Bundle(url: url)?.bundleIdentifier == Bundle.main.bundleIdentifier
     }
@@ -312,7 +314,9 @@ enum DefaultViewer {
 
     /// 当前是否正从 DMG / 只读磁盘映像或 AppTranslocation 临时路径运行
     static var isInTemporaryLocation: Bool {
+        #if DEBUG
         if let o = temporaryLocationOverride { return o }
+        #endif
         let url = Bundle.main.bundleURL
         return Volumes.isReadOnlyOrRemovable(url) || url.path.contains("/AppTranslocation/")
     }
@@ -322,11 +326,13 @@ enum DefaultViewer {
     }
 
     static func makeWithResult(_ done: @escaping (MakeResult) -> Void) {
+        #if DEBUG
         if let o = makeOverride {
             let r = o()
             DispatchQueue.main.async { done(r) }
             return
         }
+        #endif
         let group = DispatchGroup()
         let lock = NSLock()
         var succeeded = 0
@@ -420,6 +426,7 @@ private final class SettingsRoot: NSViewController {
         view = v
     }
 
+    #if DEBUG
     /// 测试用：每个分页按钮的图标、标题位置（相对按钮，原点在左上）
     func debugTabReport() -> String {
         var lines: [String] = []
@@ -446,6 +453,7 @@ private final class SettingsRoot: NSViewController {
         lines.append("SETTAB summary tabs=\(buttons.count) titleMinYSame=\(same) fails=\(fails) \(fails == 0 ? "ok" : "FAIL")")
         return lines.joined(separator: "\n")
     }
+    #endif
 
     @objc private func tabClicked(_ sender: NSButton) { select(sender.tag) }
 

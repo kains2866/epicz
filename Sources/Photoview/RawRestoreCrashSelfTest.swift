@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Darwin
 
@@ -220,3 +221,4 @@ extension RawPairSelfTest {
         TrashLedger.save(nil)
     }
 }
+#endif

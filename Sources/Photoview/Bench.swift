@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Darwin
 
@@ -196,3 +197,13 @@ enum BenchProbe {
         }
     }
 }
+#else
+// Keep hot-path probes inert without evaluating log messages or tracking images.
+enum BenchProbe {
+    static let traceNav = false
+    static var fullWidth: Int { get { 0 } set {} }
+    static func log(_ what: @autoclosure () -> String) {}
+    static func adopted() {}
+    static func sharpShown() {}
+}
+#endif

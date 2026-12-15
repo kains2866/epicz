@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ObjectiveC
 
@@ -35,3 +36,6 @@ extension NSApplication {
     @objc fileprivate func quiet_activate(ignoringOtherApps flag: Bool) {}
     @objc fileprivate func quiet_activateNow() {}
 }
+#else
+enum QuietTest { static let on = false }
+#endif

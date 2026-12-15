@@ -256,6 +256,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         return map
     }
 
+    #if DEBUG
     /// 截图自测：`--trashbrowseshot <png>`，开窗、扫完、把窗口本身画成 PNG 再退出
     func debugShot(to path: String) {
         show()
@@ -285,6 +286,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
             exit(0)
         }
     }
+    #endif
 
     // MARK: - 表格
 

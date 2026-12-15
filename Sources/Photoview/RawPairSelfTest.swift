@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import Darwin
 
@@ -794,3 +795,14 @@ extension ViewerViewController {
         return finish()
     }
 }
+#else
+import Foundation
+
+// Shared trash and journal paths never redirect files or inject crashes in Release.
+enum RawPairSelfTest {
+    static var requestedFixtures: URL? { nil }
+    static func contains(_ child: URL, in parent: URL) -> Bool { false }
+    static func trashFixture(_ file: URL, within fixtures: URL) -> URL? { nil }
+    static func restoreCheckpoint(_ phase: String, sourceDirectory: URL? = nil, destination: URL? = nil) {}
+}
+#endif
