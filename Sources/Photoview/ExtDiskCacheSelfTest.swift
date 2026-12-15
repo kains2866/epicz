@@ -18,7 +18,7 @@ extension ViewerViewController {
     func runExtCacheTest(outDir: String) {
         let lang = Bundle.main.preferredLocalizations.first ?? "?"
         let fm = FileManager.default
-        let root = URL(fileURLWithPath: outDir).appendingPathComponent("extcache-\(lang)")
+        let root = URL(fileURLWithPath: outDir).standardizedFileURL.appendingPathComponent("extcache-\(lang)")
         let shots = URL(fileURLWithPath: outDir).appendingPathComponent("shots-\(lang)")
         try? fm.removeItem(at: root)
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -127,6 +127,98 @@ extension ViewerViewController {
         if let p = cachedPrev {
             let c = centerRGB(p)
             check(c.2 > c.0 + 80, "cached preview preserves true blue color rgb=\(c)")
+        }
+
+        if let image = firstThumb {
+            let cache = ExtDiskCache(directory: root.appendingPathComponent("versions"))
+            let kinds: [ExtDiskCache.Kind] = [.preview, .thumb]
+            func register(_ seconds: Double, in target: ExtDiskCache) {
+                do {
+                    try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: jpg1.path)
+                    target.register(stamps: [(jpg1, FolderWatcher.stamp(of: jpg1))])
+                } catch { check(false, "set fixture modification time: \(error)") }
+            }
+            func storeBoth(_ version: ExtDiskCache.SourceVersion?, width: Int) {
+                guard let version else { check(false, "capture source version"); return }
+                for kind in kinds {
+                    cache.store(image, origSize: CGSize(width: width, height: 1600), for: version, kind: kind)
+                }
+                cache.debugFlushWrites()
+            }
+            register(12345.1, in: cache)
+            let original = cache.sourceVersion(for: jpg1)
+            storeBoth(original, width: 2400)
+            register(12345.1, in: cache)
+            for kind in kinds {
+                check(cache.load(for: jpg1, kind: kind, minLongEdge: 10) != nil, "unchanged \(kind) hits")
+            }
+            register(12345.4, in: cache)
+            for kind in kinds {
+                check(cache.load(for: jpg1, kind: kind, minLongEdge: 10) == nil, "subsecond edit invalidates \(kind)")
+            }
+            check(cache.readInfo(for: jpg1) == nil, "subsecond edit invalidates cached dimensions")
+            storeBoth(cache.sourceVersion(for: jpg1), width: 3200)
+            let writes = cache.debugWrites
+            storeBoth(original, width: 2400)   // source changed between lookup and decode completion
+            check(cache.debugWrites == writes, "late decode cannot publish under an obsolete stamp")
+            let reopened = ExtDiskCache(directory: cache.directory)
+            register(12345.4, in: reopened)
+            for kind in kinds {
+                let hit = reopened.load(for: jpg1, kind: kind, minLongEdge: 10)
+                check(hit?.info.pixelSize.width == 3200, "rewritten \(kind) survives late write and reopen")
+            }
+
+            let replacement = photos.appendingPathComponent("replacement.jpg")
+            let coarseDate = Date(timeIntervalSince1970: 1_700_000_000)
+            do {
+                try Data([1, 2, 3]).write(to: replacement)
+                try fm.setAttributes([.modificationDate: coarseDate], ofItemAtPath: replacement.path)
+                let folder = FolderModel()
+                check(folder.open(url: replacement), "open folder with replacement fixture")
+                cache.register(items: folder.allItems)
+                storeBoth(cache.sourceVersion(for: replacement), width: 800)
+                let cold = ExtDiskCache(directory: cache.directory)
+                check(cold.readInfo(for: replacement)?.pixelSize.width == 800, "enumeration and on-demand stamps agree")
+                try Data([4, 5, 6]).write(to: replacement, options: .atomic)
+                try fm.setAttributes([.modificationDate: coarseDate], ofItemAtPath: replacement.path)
+                if #available(macOS 13.3, *), Volumes.cachedInfo(for: replacement)?.persistentIDs == true {
+                    cache.forgetRegistration(for: replacement)
+                    check(cache.readInfo(for: replacement) == nil, "direct reopen reads current stamp before folder enumeration")
+                    check(folder.takeModifiedOutside().replaced.contains(replacement), "watcher detects same-size same-time replacement")
+                    cache.register(items: folder.allItems)
+                    for kind in kinds {
+                        check(cache.load(for: replacement, kind: kind, minLongEdge: 10) == nil &&
+                              cold.load(for: replacement, kind: kind, minLongEdge: 10) == nil,
+                              "file identity invalidates registered and on-demand \(kind)")
+                    }
+                }
+            } catch { check(false, "replacement fixture: \(error)") }
+
+            if var volume = Volumes.cachedInfo(for: jpg1), let stamp = FolderWatcher.stamp(of: jpg1) {
+                volume.caseSensitive = true
+                func mounted(_ name: String) -> ExtDiskCache.SourceVersion {
+                    let url = volume.root.appendingPathComponent(name)
+                    return ExtDiskCache.SourceVersion(url: url, volume: volume, stamp: stamp)
+                }
+                volume.root = URL(fileURLWithPath: "/Volumes/Card")
+                let beforeRemount = mounted("A.jpg")
+                volume.root = URL(fileURLWithPath: "/Volumes/Card 1")
+                for kind in kinds {
+                    check(mounted("A.jpg").key(for: kind) == beforeRemount.key(for: kind), "remounted volume reuses \(kind)")
+                    check(mounted("a.jpg").key(for: kind) != beforeRemount.key(for: kind), "case-sensitive paths keep distinct \(kind)")
+                }
+                volume.caseSensitive = false
+                check(mounted("B.jpg").key(for: .preview) == mounted("b.jpg").key(for: .preview),
+                      "case-insensitive aliases share preview")
+                volume.uuid = nil
+                let firstCard = mounted("b.jpg").key(for: .preview)
+                if let other = Volumes.info(for: jpg1) {
+                    volume = other
+                    volume.uuid = nil
+                    volume.caseSensitive = false
+                    check(mounted("b.jpg").key(for: .preview) != firstCard, "UUID-less mounts with identical labels stay distinct")
+                }
+            } else { check(false, "read remount fixture metadata") }
         }
 
         // 5K 大窗测试：从 1600px 换到 5K 窗口 (3200px) 会自动升级缓存；更大尺寸 3600px 原图封顶存 2560px，二次 3200px 直接命中

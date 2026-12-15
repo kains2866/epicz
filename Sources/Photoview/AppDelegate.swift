@@ -120,6 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Finder URLs stay queued until crash recovery and the first window are ready.
         CrashReporter.checkOnLaunch()
         newViewerWindow()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: nil) { note in
+            if let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Volumes.forgetMount(at: url) }
+        }
         ExtDiskCache.shared.scheduleStartupTrim()
         NSApp.activate(ignoringOtherApps: true)
         #if DEBUG

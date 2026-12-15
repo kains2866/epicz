@@ -218,9 +218,9 @@ final class ImageLoader {
     /// 适配窗口用的快速预览图；慢速外接盘优先命中本机 SSD 持久缓存（0 外接盘 I/O），未命中时单次顺序读同时复用 info + 缩略图并异步回写本机 SSD
     func preview(for url: URL, maxPixel: CGFloat) -> CGImage? {
         if let hit = cachedPreview(for: url, maxPixel: maxPixel) { return hit }
-        let slow = Volumes.isSlowStorage(url)
-        if slow, !Video.isVideo(url),
-           let disk = ExtDiskCache.shared.load(for: url, kind: .preview, minLongEdge: min(maxPixel, ExtDiskCache.maxPreviewEdge)) {
+        let version = ExtDiskCache.shared.sourceVersion(for: url)
+        if let version,
+           let disk = ExtDiskCache.shared.load(for: version, kind: .preview, minLongEdge: min(maxPixel, ExtDiskCache.maxPreviewEdge)) {
             infoCache.setObject(InfoBox(disk.info), forKey: url as NSURL)
             let img = Self.displayReady(disk.image, transparent: false)
             let storedPx = max(CGFloat(max(img.width, img.height)), min(maxPixel, ExtDiskCache.maxPreviewEdge))
@@ -241,12 +241,12 @@ final class ImageLoader {
             decoded = Self.renderThumbnail(source: src, maxPixel: maxPixel, hdr: Self.hdrActive)
         }
         guard let decoded else { return nil }
-        if cachedThumb(for: url) == nil { storeThumb(downscaling: decoded, for: url) }
-        if slow, !Video.isVideo(url) {
+        if cachedThumb(for: url) == nil { storeThumb(downscaling: decoded, for: url, version: version) }
+        if let version {
             let finalMeta = meta ?? cachedInfo(for: url) ?? info(for: url)
             if finalMeta?.isAnimated != true {
                 let orig = finalMeta?.pixelSize ?? CGSize(width: decoded.width, height: decoded.height)
-                ExtDiskCache.shared.store(decoded, origSize: orig, for: url, kind: .preview)
+                ExtDiskCache.shared.store(decoded, origSize: orig, for: version, kind: .preview)
             }
         }
         let img = Self.displayReady(decoded)
@@ -276,6 +276,7 @@ final class ImageLoader {
         // 视频只取一帧，没有更快的草图
         if Video.isVideo(url) { return preview(for: url, maxPixel: previewPixel).map { ($0, true) } }
         // 非 RAW 整个文件读一次，读文件头和解码共用，不再为文件头单独开一次文件
+        let version = ExtDiskCache.shared.sourceVersion(for: url)
         let raw = CleanupUnit.isRaw(url)
         let src = raw ? nil : Self.imageSource(url: url)
         guard let info = cachedInfo(for: url) ?? src.flatMap({ info(for: url, source: $0) }) ?? info(for: url),
@@ -290,13 +291,13 @@ final class ImageLoader {
             ?? Self.rawEmbeddedPreview(url: url, maxPixel: px)
         guard let decoded else { return nil }
         // 顺手给胶片条出一张缩略图，省得它再把整张原图解一遍
-        if cachedThumb(for: url) == nil { storeThumb(downscaling: decoded, for: url) }
+        if cachedThumb(for: url) == nil { storeThumb(downscaling: decoded, for: url, version: version) }
         let img = Self.displayReady(decoded)
         draftCache.set(CGBox(image: img, px: CGFloat(max(img.width, img.height))), for: url, cost: pixelBytes(img))
         return (img, false)
     }
 
-    private func storeThumb(downscaling src: CGImage, for url: URL) {
+    private func storeThumb(downscaling src: CGImage, for url: URL, version: ExtDiskCache.SourceVersion?) {
         let px = FilmstripView.thumbPixel
         let k = min(1, px / CGFloat(max(src.width, src.height)))
         let w = max(1, Int((CGFloat(src.width) * k).rounded())), h = max(1, Int((CGFloat(src.height) * k).rounded()))
@@ -310,9 +311,9 @@ final class ImageLoader {
         ctx.draw(src, in: CGRect(x: 0, y: 0, width: w, height: h))
         guard let img = ctx.makeImage() else { return }
         thumbCache.set(CGBox(image: img, px: px), for: url, cost: pixelBytes(img))
-        if opaque, Volumes.isSlowStorage(url), !Video.isVideo(url) {
+        if opaque, let version {
             let orig = cachedInfo(for: url)?.pixelSize ?? CGSize(width: src.width, height: src.height)
-            ExtDiskCache.shared.store(img, origSize: orig, for: url, kind: .thumb)
+            ExtDiskCache.shared.store(img, origSize: orig, for: version, kind: .thumb)
         }
     }
 
@@ -554,8 +555,9 @@ final class ImageLoader {
         if let hit = thumbCache.object(url), hit.px >= px { return hit.image }
         return autoreleasepool {
             let slow = Volumes.isSlowStorage(url)
-            if slow, !Video.isVideo(url),
-               let disk = ExtDiskCache.shared.load(for: url, kind: .thumb, minLongEdge: px) {
+            let version = slow ? ExtDiskCache.shared.sourceVersion(for: url) : nil
+            if let version,
+               let disk = ExtDiskCache.shared.load(for: version, kind: .thumb, minLongEdge: px) {
                 infoCache.setObject(InfoBox(disk.info), forKey: url as NSURL)
                 thumbCache.set(CGBox(image: disk.image, px: px), for: url, cost: pixelBytes(disk.image))
                 return disk.image
@@ -604,9 +606,9 @@ final class ImageLoader {
             }
             guard let img = decoded else { return nil }
             let finalMeta = meta ?? cachedInfo(for: url) ?? info(for: url)
-            if slow, !Video.isVideo(url), finalMeta?.isAnimated != true {
+            if let version, finalMeta?.isAnimated != true {
                 let orig = finalMeta?.pixelSize ?? CGSize(width: img.width, height: img.height)
-                ExtDiskCache.shared.store(img, origSize: orig, for: url, kind: .thumb)
+                ExtDiskCache.shared.store(img, origSize: orig, for: version, kind: .thumb)
             }
             thumbCache.set(CGBox(image: img, px: px), for: url, cost: pixelBytes(img))
             return img

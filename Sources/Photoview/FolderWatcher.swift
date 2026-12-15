@@ -60,14 +60,33 @@ final class FolderWatcher {
     struct Stamp: Equatable {
         let modified: Date
         let size: Int
-        let fileID: NSObject?
+        let fileID: UInt64?
+
+        static let resourceKeys: [URLResourceKey] = {
+            var keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+            if #available(macOS 13.3, *) { keys.append(.fileIdentifierKey) }
+            return keys
+        }()
+
+        init?(modified: Date?, size: Int, fileID: UInt64?) {
+            guard let modified else { return nil }
+            self.modified = modified
+            self.size = size
+            self.fileID = fileID
+        }
+
+        static func fileID(in values: URLResourceValues?, at url: URL) -> UInt64? {
+            if #available(macOS 13.3, *) { return values?.fileIdentifier }
+            var info = stat()
+            return stat(url.path, &info) == 0 ? info.st_ino : nil
+        }
     }
 
     /// 读磁盘上的修改时间和大小；新建 URL 读，免得拿到 URL 自己缓存的旧值
     static func stamp(of url: URL) -> Stamp? {
-        let v = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey])
-        guard let m = v?.contentModificationDate else { return nil }
-        return Stamp(modified: m, size: v?.fileSize ?? 0, fileID: v?.fileResourceIdentifier as? NSObject)
+        guard let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: Set(Stamp.resourceKeys)),
+              let size = values.fileSize else { return nil }
+        return Stamp(modified: values.contentModificationDate, size: size, fileID: Stamp.fileID(in: values, at: url))
     }
 
     static func noteOwnWrite(_ url: URL) {
