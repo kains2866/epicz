@@ -121,8 +121,10 @@ enum CropGeometry {
         return CGSize(width: a * c + b * s, height: a * s + b * c)
     }
 
+    private static let containmentTolerance: CGFloat = 1e-4
+
     /// 裁剪框是不是整个落在转过的照片里
-    static func contains(_ crop: Crop, image: CGSize, degrees: Double, tolerance: CGFloat = 1e-4) -> Bool {
+    static func contains(_ crop: Crop, image: CGSize, degrees: Double, tolerance: CGFloat = containmentTolerance) -> Bool {
         let ci = toImage(crop.center, degrees: degrees)
         let e = halfExtent(crop.size, degrees: degrees)
         return abs(ci.x) + e.width <= image.width / 2 + tolerance && abs(ci.y) + e.height <= image.height / 2 + tolerance
@@ -222,9 +224,9 @@ enum CropGeometry {
 
     private static let pixelSnap: CGFloat = 1e-3
 
-    // Each snapped edge can move by pixelSnap. Rotating the corner back projects
-    // at most the diagonal of those two errors onto either image axis.
-    static var pixelTolerance: CGFloat { hypot(pixelSnap, pixelSnap) }
+    // A resize can already use the containment tolerance before snapping adds
+    // up to the diagonal of the two edge errors along either image axis.
+    static var pixelTolerance: CGFloat { containmentTolerance + hypot(pixelSnap, pixelSnap) }
 
     /// 落到整像素上的输出框（左上原点，照片左上角是 0,0）。
     /// 没拉直：宽高各自取整（正好 2000 宽的框不会因为压在半个像素上变成 1999），位置就近取整、夹在照片里。
