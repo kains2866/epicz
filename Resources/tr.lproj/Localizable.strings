@@ -533,6 +533,7 @@ Açmak için klasör veya resim sürükleyin";
 "tip.share" = "Paylaş";
 "menu.share" = "Paylaş…";
 "menu.copyImage" = "Görseli Kopyala";
+"menu.copySelectedImages" = "Seçili Görselleri Kopyala (%d)";
 "menu.pin" = "Pencereyi üstte tut";
 "msg.pinned" = "Pencere diğer uygulamaların üstünde kalır";
 "msg.unpinned" = "Artık üstte değil";

@@ -533,6 +533,7 @@ Arraste uma pasta ou imagem para abrir";
 "tip.share" = "Compartilhar";
 "menu.share" = "Compartilhar…";
 "menu.copyImage" = "Copiar imagem";
+"menu.copySelectedImages" = "Copiar imagens selecionadas (%d)";
 "menu.pin" = "Manter janela no topo";
 "msg.pinned" = "A janela fica acima de outros apps";
 "msg.unpinned" = "Não está mais no topo";

@@ -533,6 +533,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "tip.share" = "Teilen";
 "menu.share" = "Teilen …";
 "menu.copyImage" = "Bild kopieren";
+"menu.copySelectedImages" = "Ausgewählte Bilder kopieren (%d)";
 "menu.pin" = "Fenster im Vordergrund halten";
 "msg.pinned" = "Fenster bleibt über anderen Apps";
 "msg.unpinned" = "Nicht mehr im Vordergrund";

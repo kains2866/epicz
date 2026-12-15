@@ -533,6 +533,7 @@ Trascina una cartella o un'immagine per aprire";
 "tip.share" = "Condividi";
 "menu.share" = "Condividi…";
 "menu.copyImage" = "Copia immagine";
+"menu.copySelectedImages" = "Copia immagini selezionate (%d)";
 "menu.pin" = "Tieni la finestra in primo piano";
 "msg.pinned" = "La finestra resta sopra le altre app";
 "msg.unpinned" = "Non più in primo piano";

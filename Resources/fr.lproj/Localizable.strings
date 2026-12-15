@@ -533,6 +533,7 @@ Déposez un dossier ou une image pour ouvrir";
 "tip.share" = "Partager";
 "menu.share" = "Partager…";
 "menu.copyImage" = "Copier l’image";
+"menu.copySelectedImages" = "Copier les images sélectionnées (%d)";
 "menu.pin" = "Garder la fenêtre au premier plan";
 "msg.pinned" = "La fenêtre reste au-dessus des autres apps";
 "msg.unpinned" = "Fenêtre plus au premier plan";

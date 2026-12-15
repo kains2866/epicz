@@ -533,6 +533,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "tip.share" = "Chia sẻ";
 "menu.share" = "Chia sẻ…";
 "menu.copyImage" = "Sao chép ảnh";
+"menu.copySelectedImages" = "Sao chép ảnh đã chọn (%d ảnh)";
 "menu.pin" = "Giữ cửa sổ trên cùng";
 "msg.pinned" = "Cửa sổ luôn nổi trên ứng dụng khác";
 "msg.unpinned" = "Đã thôi giữ trên cùng";

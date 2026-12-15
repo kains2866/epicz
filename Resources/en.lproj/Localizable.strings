@@ -545,6 +545,7 @@ Drop a folder or image to open";
 "tip.share" = "Share";
 "menu.share" = "Share…";
 "menu.copyImage" = "Copy Image";
+"menu.copySelectedImages" = "Copy Selected Images (%d)";
 "menu.pin" = "Keep Window on Top";
 "msg.pinned" = "Window stays on top of other apps";
 "msg.unpinned" = "No longer on top";

@@ -533,6 +533,7 @@ Return  表示中の画像を名称変更
 "tip.share" = "共有";
 "menu.share" = "共有…";
 "menu.copyImage" = "画像をコピー";
+"menu.copySelectedImages" = "選択した画像をコピー（全%d枚）";
 "menu.pin" = "ウインドウを常に手前に表示";
 "msg.pinned" = "ウインドウをほかのアプリより手前に表示します";
 "msg.unpinned" = "手前に表示をやめました";

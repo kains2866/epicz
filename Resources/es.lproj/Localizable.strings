@@ -533,6 +533,7 @@ Arrastra una carpeta o imagen para abrir";
 "tip.share" = "Compartir";
 "menu.share" = "Compartir…";
 "menu.copyImage" = "Copiar imagen";
+"menu.copySelectedImages" = "Copiar imágenes seleccionadas (%d)";
 "menu.pin" = "Mantener ventana encima";
 "msg.pinned" = "La ventana queda encima de otras apps";
 "msg.unpinned" = "Ya no se mantiene encima";

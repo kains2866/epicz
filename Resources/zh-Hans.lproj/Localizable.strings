@@ -545,6 +545,7 @@ Esc  先关掉右上角的照片信息
 "tip.share" = "分享";
 "menu.share" = "分享…";
 "menu.copyImage" = "复制图片";
+"menu.copySelectedImages" = "复制所选图片（共 %d 张）";
 "menu.pin" = "窗口置顶";
 "msg.pinned" = "窗口已置顶，会浮在其他软件上面";
 "msg.unpinned" = "已取消置顶";
