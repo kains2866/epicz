@@ -75,6 +75,7 @@ enum ContextHelp {
         case .empty: return ["⌘O   " + L10n.t("menu.open", "打开…")] + Self.keys([.workbench])
         case .search:
             return [
+                "↩   " + L10n.t("photoSearch.field", "搜索照片"),
                 "⌘A   " + L10n.t("menu.selectAll", "全选"),
                 "Esc   " + L10n.t("photoSearch.stop", "停止搜索") + " / " + L10n.t("photoSearch.exit", "退出搜索"),
             ]
@@ -96,7 +97,17 @@ enum ContextHelp {
                 L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°"), "↩   " + L10n.t("rot.bar.done", "完成"),
                 "Esc   " + L10n.t("alert.cancel", "取消"),
             ]
-        case .edit(let actions): return Self.keys(actions)
+        case .edit(let actions):
+            return actions.compactMap { action in
+                guard let key = Shortcuts.combo(for: action) else { return nil }
+                let title: String
+                switch action {
+                case .saveRotation: title = SystemPhotoLibraryEditView.saveTitle
+                case .exportAs: title = SystemPhotoLibraryEditView.exportTitle
+                default: title = action.title
+                }
+                return key.display + "   " + title
+            }
         case .video(let library):
             return (library ? ["↩   " + ShortcutAction.playVideo.title] + Self.keys([.playVideo]) : [Self.transport])
                 + Self.keys([.prev, .next, .info, .filmstrip])

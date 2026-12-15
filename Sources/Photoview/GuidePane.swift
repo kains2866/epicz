@@ -90,6 +90,12 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             file + t("library.open", "打开系统照片图库"),
             [
                 t("guide.libraryStart", "允许访问照片后，打开相簿，点选照片。"),
+                t("menu.view", "显示") + " → " + t("lut.panel.title", "LUT 滤镜") + " → " + t("photoLibrary.edit.apply", "应用到当前照片"),
+                "✎ " + t("menu.edit", "编辑") + " → " + t("split.mode.crop", "裁剪") + " / " + ShortcutAction.straighten.title,
+                SystemPhotoLibraryEditView.saveTitle + " · " + t("photoLibrary.edit.updateTip", "更新当前照片，可恢复原片"),
+                SystemPhotoLibraryEditView.createTitle + " · " + t("photoLibrary.edit.createTip", "在图库新增一张，保留当前版本"),
+                file + SystemPhotoLibraryEditView.exportTitle,
+                SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
                 tools + t("menu.reviewQuality", "复查照片质量…"),
                 find, EpiczPhotoSearchBar.nextBatchHelp,
                 file + LibraryOriginalPanel.title,

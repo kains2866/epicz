@@ -16,7 +16,21 @@ The universal DMG supports Apple silicon and Intel Macs running macOS 13 or late
 
 Version 1.0.72 is signed with an Apple Development certificate and has no Apple notarization ticket. If macOS blocks the first launch because it cannot verify the developer, attempt to open epicz once, then confirm **Open Anyway** in **System Settings → Privacy & Security**. [Apple's installation guidance](https://support.apple.com/en-us/102445)
 
-To browse, drag a photo or folder onto the window or use **File → Open**. Settings can also make epicz your default viewer for common image formats. Choose **File → Open System Photo Library** to browse Photos albums.
+To browse, drag a photo or folder onto the window or use **File → Open**. Settings can also make epicz your default viewer for common image formats. Choose **Open System Photo Library** on the start screen or in the **File** menu to browse Photos albums.
+
+## Edit a still image in Photos
+
+Press `⇧F` to preview a LUT across photos. Browsing and saving a filter preset leave Photos untouched. Apply the filter to the current photo or start rotating or cropping to carry the look and its strength into the editor. Straighten inside Crop. Canceling a crop keeps your earlier changes.
+
+| Action | Result |
+| --- | --- |
+| Save | Updates the current photo. Reopen to adjust the settings when epicz can verify the base image and LUT. |
+| Save as New Photo | Keeps the source intact. After confirmation, the rendered look becomes the new original. Earlier adjustments cannot be undone individually. Writable regular albums also receive the copy. |
+| Export to File… | Writes the current result to disk and keeps the draft open without changing Photos. |
+| Discard Changes | Returns to the last saved version. |
+| Revert to Original | After confirmation, removes all saved edits, including those made by other apps. |
+
+If a LUT is missing, relink a `.cube` file with identical contents. For older edits, other apps’ adjustments or an unmatched base, you can start from the saved rendition. Saving may make the earlier settings unavailable. Share and Copy use the saved version. Live Photos have their own editor.
 
 ## Photo workflows
 

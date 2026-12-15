@@ -78,7 +78,8 @@ final class ViewerViewController: NSViewController {
         if canOpenBeforeAfterComparison { actions.append(.beforeAfter) }
         #endif
         let multiple = filmstrip.collectionView.selectionIndexPaths.count >= 2
-        if multiple { actions += [.edit, .exportAs] }
+        if multiple { actions.append(.edit) }
+        if exportCommands(targetCount: exportableTargetCount()).isEnabled(.export) { actions.append(.exportAs) }
         return .browse(actions, multiple: multiple, canRate: !isProcessing)
     }
     private var infoPanelObservation: NSKeyValueObservation?
