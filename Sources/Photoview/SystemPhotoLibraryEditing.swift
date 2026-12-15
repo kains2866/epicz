@@ -135,7 +135,9 @@ struct SystemEditingAccess: LibraryEditingAccess {
                 let request = PHAssetCreationRequest.forAsset()
                 request.creationDate = source.creationDate
                 request.location = source.location
-                request.addResource(with: .photo, data: photo, options: nil)
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = EditRaster.jpegFilename(LibraryPhotoFilename.original(for: source))
+                request.addResource(with: .photo, data: photo, options: options)
                 guard let placeholder = request.placeholderForCreatedAsset else { throw LibraryEditingError.encoding }
                 identifier = placeholder.localIdentifier
                 membership?.addAssets([placeholder] as NSArray)
@@ -226,15 +228,21 @@ enum EditRaster {
         return result
     }
 
-    static func flatPhoto(_ image: CGImage) throws -> Data {
+    static func jpegFilename(_ original: String?) -> String? {
+        guard let original else { return nil }
+        let stem = ((original as NSString).lastPathComponent as NSString).deletingPathExtension
+        return stem.isEmpty ? nil : stem + ".jpg"
+    }
+
+    static func flatPhoto(_ image: CGImage, metadataURL: URL? = nil) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw LibraryEditingError.encoding }
-        try encode(image, to: destination)
+        try encode(image, metadataURL: metadataURL, to: destination)
         return data as Data
     }
 
-    static func write(_ image: CGImage, to output: PHContentEditingOutput) throws {
+    static func write(_ image: CGImage, metadataURL: URL?, to output: PHContentEditingOutput) throws {
         let type: UTType
         if #available(macOS 14, *) {
             type = output.defaultRenderedContentType ?? .jpeg
@@ -243,12 +251,20 @@ enum EditRaster {
         }
         guard let destination = CGImageDestinationCreateWithURL(output.renderedContentURL as CFURL,
                 type.identifier as CFString, 1, nil) else { throw LibraryEditingError.encoding }
-        try encode(image, to: destination)
+        try encode(image, metadataURL: metadataURL, to: destination)
     }
 
-    private static func encode(_ image: CGImage, to destination: CGImageDestination) throws {
+    private static func encode(_ image: CGImage, metadataURL: URL?, to destination: CGImageDestination) throws {
         let options: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 1.0]
-        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        let metadata = try metadataURL.flatMap { metadataURL in
+            guard let source = CGImageSourceCreateWithURL(metadataURL as CFURL, nil) else { throw LibraryEditingError.invalidInput }
+            return ImageExporter.fixedMetadata(from: source, width: image.width, height: image.height)
+        }
+        if let metadata {
+            CGImageDestinationAddImageAndMetadata(destination, image, metadata, options as CFDictionary)
+        } else {
+            CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        }
         guard CGImageDestinationFinalize(destination) else { throw LibraryEditingError.encoding }
     }
 }
@@ -429,7 +445,7 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
             let adjustment = try recipe.adjustment(fingerprint: LibraryEditRecipe.fingerprint(source.input))
             let output = access.makeOutput(for: source.input)
             output.adjustmentData = adjustment
-            try EditRaster.write(image, to: output)
+            try EditRaster.write(image, metadataURL: input.metadataURL, to: output)
             try access.commit(output) { try access.editableAsset(source.item, albumID: albumID) }
         }, completion: completion)
     }
@@ -443,7 +459,7 @@ final class SystemPhotoLibraryEditing: LibraryEditingProviding {
             guard recipe.matches(input.image), recipe.outputSize == CGSize(width: image.width, height: image.height)
             else { throw LibraryEditingError.invalidInput }
             try recipe.validateForSave()
-            let photo = try EditRaster.flatPhoto(image)
+            let photo = try EditRaster.flatPhoto(image, metadataURL: input.metadataURL)
             return try access.create(photo: photo, albumID: albumID) {
                 guard access.canAdd else { throw LibraryEditingError.permission }
                 return try access.editableAsset(source.item, albumID: albumID, updating: false)
