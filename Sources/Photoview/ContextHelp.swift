@@ -1,5 +1,81 @@
 import AppKit
 
+/// Keep shortcuts as selectable, searchable text, including user-assigned combinations.
+final class HelpLayoutManager: NSLayoutManager {
+    private static let key = NSAttributedString.Key("epicz.helpKey")
+    private static let fixedKeys = try! NSRegularExpression(pattern: #"Esc\b|[⌃⌥⇧⌘]+(?:[A-Za-z0-9=\-←→/](?:–9)?)?|↩|(?<=↩ / )X"#)
+
+    override func drawBackground(forGlyphRange range: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage, let container = textContainers.first else { return }
+        storage.enumerateAttribute(Self.key, in: characterRange(forGlyphRange: range, actualGlyphRange: nil)) { value, chars, _ in
+            guard value != nil else { return }
+            let glyphs = self.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+            var rect = self.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+            rect = rect.insetBy(dx: -1, dy: -1).integral
+            let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            Theme.overlay(0.11).setFill()
+            path.fill()
+            Theme.overlay(0.22).setStroke()
+            path.lineWidth = 0.75
+            path.stroke()
+        }
+        super.drawBackground(forGlyphRange: range, at: origin)
+    }
+
+    static func line(_ string: String, shortcut: Bool = false, indent: CGFloat = 0) -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent
+        style.lineSpacing = 4
+        style.paragraphSpacing = 7
+        let result = NSMutableAttributedString(string: string + "\n", attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor,
+        ])
+        func cap(_ range: NSRange) {
+            let name = (string as NSString).substring(with: range).replacingOccurrences(of: " ", with: "\u{a0}")
+            result.replaceCharacters(in: range, with: "\u{a0}" + name + "\u{a0}")
+            result.addAttributes([key: true, .font: NSFont.systemFont(ofSize: 12, weight: .semibold)],
+                                 range: NSRange(location: range.location, length: range.length + 2))
+        }
+        if shortcut, let split = string.range(of: "   ") {
+            let names = string[..<split.lowerBound].components(separatedBy: "  ")
+            let width = names.reduce(CGFloat.zero) { total, name in
+                total + (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 16
+            }
+            style.headIndent = indent + min(176, max(68, ceil(width)))
+            style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
+            result.replaceCharacters(in: NSRange(split, in: string), with: "\t")
+            var end = string[..<split.lowerBound].utf16.count
+            for name in names.reversed() {
+                end -= name.utf16.count
+                cap(NSRange(location: end, length: name.utf16.count))
+                end -= 2
+            }
+        } else {
+            // Fixed shortcuts embedded in localized instructions.
+            for match in fixedKeys.matches(in: string, range: NSRange(string.startIndex..., in: string)).reversed() {
+                cap(match.range)
+            }
+        }
+        result.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: result.length))
+        return result
+    }
+
+    @MainActor static func menuView(_ lines: [String]) -> NSView {
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 330, height: 1))
+        text.textContainer?.replaceLayoutManager(HelpLayoutManager())
+        text.isEditable = false
+        text.isSelectable = false
+        text.drawsBackground = false
+        text.textContainerInset = NSSize(width: 12, height: 10)
+        for row in lines {
+            text.textStorage?.append(line(row, shortcut: row != ContextHelp.cleanupKeys))
+        }
+        text.sizeToFit()
+        return text
+    }
+}
+
 enum ContextHelp {
     case empty, desk, search
     case slideshow(library: Bool)
@@ -32,7 +108,7 @@ enum ContextHelp {
 
     static var selectionKey: String? {
         guard let key = comparisonKey(0) else { return nil }
-        return key.display + "  " + L10n.t("guide.selection", "对比所选照片")
+        return key.display + "   " + L10n.t("guide.selection", "对比所选照片")
     }
 
     static var grids: String {
@@ -143,14 +219,7 @@ extension AppDelegate {
         menu.autoenablesItems = false
         let lines = context.lines
         if !lines.isEmpty {
-            let label = NSTextField(wrappingLabelWithString: lines.joined(separator: "\n"))
-            label.font = .menuFont(ofSize: 13)
-            label.preferredMaxLayoutWidth = 310
-            label.setFrameSize(label.fittingSize)
-            let box = NSView(frame: NSRect(x: 0, y: 0, width: label.frame.width + 32, height: label.frame.height + 16))
-            label.setFrameOrigin(NSPoint(x: 16, y: 8))
-            box.addSubview(label)
-            menu.addItem(withTitle: ContextHelp.title, action: nil, keyEquivalent: "").view = box
+            menu.addItem(withTitle: ContextHelp.title, action: nil, keyEquivalent: "").view = HelpLayoutManager.menuView(lines)
             menu.addItem(.separator())
         }
         #if !FLIPIC_PRO

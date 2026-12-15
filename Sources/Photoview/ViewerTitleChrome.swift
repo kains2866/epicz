@@ -114,7 +114,8 @@ final class ViewerCornerBar: NSVisualEffectView {
         let shareItem = control("square.and.arrow.up", L10n.t("tip.share", "分享"), "menu.share", #selector(ViewerViewController.shareCurrent(_:)))
         let help = control("questionmark.circle", ContextHelp.title, "guide.context", #selector(AppDelegate.showContextHelp(_:)))
         help.1.target = NSApp.delegate
-        help.1.hoverTip = { [weak target] in ContextHelp.current(target).tooltip }
+        help.1.toolTip = nil
+        help.1.hoverHelp = { [weak target] in ContextHelp.current(target) }
         (sort, info, pin, share) = (sortItem.1, infoItem.1, pinItem.1, shareItem.1)
         super.init(frame: .zero)
         material = .hudWindow
