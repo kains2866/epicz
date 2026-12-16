@@ -11,10 +11,12 @@ import Foundation
     private var scanning = false
     private var rescan = false
     var removalCandidates = Set<URL>()
+    var awaitingRemovalConfirmation = Set<URL>()
     var pendingScanRetry: DispatchWorkItem?
     var pendingRemovalCheck: DispatchWorkItem?
 
     func resetScans() {
+        awaitingRemovalConfirmation.removeAll()
         pendingRemovalCheck?.cancel()
         pendingScanRetry?.cancel()
         removalCandidates.removeAll()

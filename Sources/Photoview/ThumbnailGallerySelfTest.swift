@@ -60,10 +60,31 @@ enum ThumbnailGallerySelfTest {
         check(large.selection.focus == 2 && large.selection.selected == IndexSet(integersIn: 1...50000),
               "latest projection wins and excludes new item")
         NSLog("GALLERY 50k submit=%.3f ms latest installation=%.3f ms", (submitted-start)*1000, (CACurrentMediaTime()-submitted)*1000)
+        let expand = CACurrentMediaTime()
+        let paths = Set(large.selection.committed(to: 2).map { IndexPath(item: $0, section: 0) })
+        NSLog("GALLERY 50k expand paths=%.3f ms", (CACurrentMediaTime()-expand)*1000)
+        check(paths.count == 50000 && !paths.contains(IndexPath(item: 0, section: 0)), "viewer batch excludes inserted file")
         large.replace(.folder(reversed, queue), current: 0)
         large.suspend()
         await Task.yield()
         check(large.snapshot.count == 50001, "suspend invalidates pending refresh")
+        let zoom = ThumbnailGalleryView(snapshot: .folder(many, queue), selection: .init(current: 1, selected: []), offset: nil)
+        zoom.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
+        zoom.layoutSubtreeIfNeeded()
+        var opened: Int?
+        zoom.onExit = { opened = $0 }
+        let savedSize = GalleryPreferences.size
+        GalleryPreferences.size = 1
+        SettingsWindowController.notify(.gallery)
+        zoom.beginZoom(at: nil)
+        zoom.replace(.folder(reversed, queue), current: 0)
+        zoom.larger()
+        zoom.replace(.folder([files[0]] + many, queue), current: 2)
+        for _ in 0..<500 where opened == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(opened == 2, "second refresh preserves validated endpoint intent")
+        zoom.suspend()
+        GalleryPreferences.size = savedSize
+        SettingsWindowController.notify(.gallery)
         let source = FakeLibrary()
         let assets = FakeAssets(count: 10000)
         selection.selectAll(count: assets.count)
@@ -103,6 +124,14 @@ enum ThumbnailGallerySelfTest {
         check(source.requests.count == before + 2 && pool.inFlight == 1, "same-size retry survives stale failure")
         tile.clear()
         check(pool.inFlight == 0, "reuse cancels retry")
+        let key = ThumbnailGalleryRequests.Key(index: 0, pixels: 160)
+        var cancelRetry: (() -> Void)?
+        let cancelOriginal = pool.request(key) { _ in cancelRetry = pool.request(key) { _ in } }
+        source.requests.last?.finish(.failure)
+        check(pool.inFlight == 1 && cancelRetry != nil, "synchronous retry starts a new ticket")
+        cancelOriginal()
+        cancelRetry?()
+        check(pool.inFlight == 0, "shared retry cancellation releases the slot")
         let timeoutPool = ThumbnailGalleryRequests(.photos(assets, source, .init()), timeoutInterval: 0.01)
         tile.bind(.photos(assets, source, .init()), at: 0, current: 0, activate: {})
         tile.load(using: timeoutPool, edge: 160, fill: false)
@@ -262,6 +291,13 @@ enum ThumbnailGallerySelfTest {
                 panel.openFocused()
                 check(!folder.gallery.active && !folder.stripPicked.contains(target) && folder.folder.index == 21,
                       "viewer excludes replacement from batch")
+                folder.toggleThumbnailGallery(nil)
+                let missing = folder.folder.items[21].url
+                try FileManager.default.moveItem(at: missing, to: fixtures.appendingPathComponent("missing.jpg"))
+                folder.folderDidChange()
+                folder.gallery.panel?.openFocused()
+                check(folder.gallery.active, "missing target cannot open during removal confirmation")
+                folder.gallery.panel?.cancelOperation(nil)
             } catch { check(false, "atomic overwrite fixture: \(error)") }
         } else { check(false, "enter gallery for replacement") }
 

@@ -1835,6 +1835,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        if changes.sidecars != nil { session.awaitingRemovalConfirmation = changes.missing }
         defer {
             if gallery.active && (!changes.stamps.isEmpty || !changes.added.isEmpty || !changes.folded.isEmpty ||
                                   !changes.missing.isDisjoint(with: confirmed)) { refreshGallery() }
@@ -2964,7 +2965,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 let live = GallerySnapshot.folder(self.folder.items, self.thumbQueue)
                 let members = panel.selection.committed(to: target)
                 guard self.canEnterGallery, panel.snapshot.count == live.count,
-                      members.allSatisfy({ panel.snapshot.matches($0, in: live, at: $0) }),
+                      members.allSatisfy({ panel.snapshot.matches($0, in: live, at: $0) &&
+                          !self.session.awaitingRemovalConfirmation.contains(self.folder.items[$0].url) }),
                       panel.selection.anchor.map({ panel.snapshot.matches($0, in: live, at: $0) }) ?? true
                 else { self.refreshGallery(); return }
             }

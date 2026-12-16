@@ -74,6 +74,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private var firstClick: (Int, GallerySelection)?
     private var zoomAnchor: Anchor?
     private var pendingFolder: (GallerySnapshot, Int)?
+    private var pendingOpen: Anchor?
     private var revision = 0
     private var previousSize = GalleryPreferences.size
     private var initialOffset: CGFloat?
@@ -208,6 +209,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     func suspend() {
         revision &+= 1
         pendingFolder = nil
+        pendingOpen = nil
         committing?.cancel()
         committing = nil
         librarySelection = nil
@@ -228,13 +230,14 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             pendingFolder = (next, current)
             return
         }
-        replaceNow(next, current: current)
+        replaceNow(next, current: current, anchor: pendingOpen, open: pendingOpen != nil)
     }
 
     private func replaceNow(_ next: GallerySnapshot, current: Int, anchor: Anchor? = nil, open: Bool = false) {
         suspend()
         let token = revision
         if case .folder(let old, _) = snapshot, case .folder(let files, _) = next {
+            if open { pendingOpen = anchor }
             let compute = { @Sendable [selection] () -> (GallerySelection, Int?)? in
                 guard let updated = selection.reconcileFolder(from: old, to: files) else { return nil }
                 let index = anchor.flatMap { point -> Int? in
@@ -246,8 +249,10 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             let apply = { [weak self] (result: (GallerySelection, Int?)?) in
                 guard let self, self.revision == token, let (updated, index) = result else { return }
                 let mapped = anchor.flatMap { a in index.map { Anchor(index: $0, fraction: a.fraction, y: a.y) } }
+                let shouldOpen = self.pendingOpen != nil
+                self.pendingOpen = nil
                 self.install(next, current: current, updated: updated, anchor: mapped)
-                if open, let index { self.commit(index) }
+                if shouldOpen, let index { self.commit(index) }
             }
             if max(old.count, files.count) <= Self.selectionBatchSize { apply(compute()); return }
             let worker = Task.detached(priority: .userInitiated, operation: compute)
@@ -422,7 +427,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         if event.phase.isEmpty || event.phase.contains(.ended) { finishZoom() }
     }
     @objc private func windowResigned(_ note: Notification) {
-        if note.object as? NSWindow === window, trackingZoom { cancelZoom() }
+        guard note.object as? NSWindow === window else { return }
+        pendingOpen = nil
+        if trackingZoom { cancelZoom() }
     }
     private func cancelZoom() {
         let anchor = zoomAnchor
