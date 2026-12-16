@@ -330,10 +330,12 @@ extension ViewerViewController {
         check(missingExifExpand == "Screenshot_0012", "batchRename missing EXIF collapses cleanly -> '\(missingExifExpand)'")
 
         // BatchRenameAccessory UI & preset switching + screenshot
-        let sampleItems = [
-            ImageItem(url: br1, modified: Date(), fileSize: 100),
-            ImageItem(url: br2, modified: Date(), fileSize: 100),
-        ]
+        func fixture(_ url: URL) -> ImageItem {
+            let stamp = FolderWatcher.stamp(of: url)
+            return ImageItem(url: url, modified: stamp?.modified, fileSize: stamp?.size ?? 0,
+                             fileID: stamp?.fileID, changed: stamp?.changed)
+        }
+        let sampleItems = [fixture(br1), fixture(br2)]
         let acc = BatchRenameAccessory(items: sampleItems, folderName: "Trip",
                                        sampleMetas: sampleItems.map { BatchRenameEngine.readMeta(url: $0.url) })
         acc.presetPopup.selectItem(at: 2)   // {date}_{time}_{camera}_{seq}
@@ -379,14 +381,14 @@ extension ViewerViewController {
         check(retry.renamed == 1 && retry.undoGroups.isEmpty && fm.fileExists(atPath: br1.path)
               && fm.fileExists(atPath: br1Xmp.path) && (try? Data(contentsOf: movie)) == Data("movie".utf8),
               "retry restores photo, MOV and XMP (\(retry.blockedReason ?? "ok"))")
-        let again = BatchRenameEngine.execute(items: [sampleItems[1]], template: "changed", startSeq: 1)
+        let again = BatchRenameEngine.execute(items: [fixture(br2)], template: "changed", startSeq: 1)
         let replaced = brDir.appendingPathComponent("changed-001.png")
         try? collision.write(to: replaced, options: .atomic)
         check(BatchRenameEngine.undo(again.undoGroups).failed == 1 && !fm.fileExists(atPath: br2.path)
               && (try? Data(contentsOf: replaced)) == collision, "undo refuses a replaced file")
         let raw = brDir.appendingPathComponent("DSC001.dng")
         try? Data("raw".utf8).write(to: raw)
-        let linked = BatchRenameEngine.execute(items: [sampleItems[0]], template: "linked", startSeq: 1)
+        let linked = BatchRenameEngine.execute(items: [fixture(br1)], template: "linked", startSeq: 1)
         check(linked.failed == 1 && linked.undoGroups.isEmpty && [raw, br1, br1Xmp, movie].allSatisfy {
             fm.fileExists(atPath: $0.path)
         }, "linked RAW, JPEG, XMP and MOV remain intact")
@@ -502,7 +504,7 @@ extension ViewerViewController {
             filmstrip.collectionView.selectionIndexPaths = [IndexPath(item: 0, section: 0), IndexPath(item: 2, section: 0)]
             let targets = batchRenameItems, untouched = folder.items[1].url
             check(targets.map(\.url) == [folder.items[0].url, folder.items[2].url], "rename follows filmstrip selection order")
-            runBatchRename(in: selectionDir) {
+            runBatchRename(in: selectionDir.standardizedFileURL) {
                 guard !Thread.isMainThread else { return BatchRenameEngine.Outcome() }
                 return BatchRenameEngine.execute(items: targets, template: "selected", startSeq: 1)
             }
@@ -523,7 +525,7 @@ extension ViewerViewController {
         }
         print("INSPECT summary [\(lang)] checks=\(checks) failures=\(failures)")
         fflush(stdout)
-        NSApp.terminate(nil)
+        exit(failures == 0 ? 0 : 1)
     }
 }
 #endif
