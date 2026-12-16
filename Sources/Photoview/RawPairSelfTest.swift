@@ -707,6 +707,25 @@ extension ViewerViewController {
                   "move export rejects a file replaced while its operation is queued")
             opened.debugExportTarget = nil
 
+            let rejectedMovie = queued.deletingPathExtension().appendingPathExtension("mov")
+            try data.write(to: rejectedMovie)
+            opened.open(url: queued)
+            opened.debugStopFolderWatcher()
+            let single = opened.batchRenameItems, reviewed = BatchRenameEngine.review(single)
+            try Data([1, 2, 3]).write(to: rejectedMovie, options: .atomic)
+            opened.runBatchRename(in: review.standardizedFileURL) {
+                BatchRenameEngine.execute(items: single, template: "blocked", startSeq: 1, reviewed: reviewed)
+            }
+            let failedRename = await waitFor { !opened.isProcessing }
+            opened.trashCurrent(nil)
+            let refused = await waitFor { !opened.isProcessing }
+            check(failedRename && refused && opened.actionURLs.isEmpty && RawFileSafety.pathExists(queued)
+                  && (try? Data(contentsOf: rejectedMovie)) == Data([1, 2, 3]) && Self.lastTrash == nil,
+                  "all rejected rename groups require reselection before Trash")
+            if Self.lastTrash != nil { opened.undo(nil) }
+            opened.filmstripClicked(0, [])
+            check(opened.actionURLs == [queued], "explicit reselection enables the current photo")
+
             let renameDir = review.appendingPathComponent("rename", isDirectory: true)
             try fm.createDirectory(at: renameDir, withIntermediateDirectories: false)
             let lockedPhoto = renameDir.appendingPathComponent("locked.jpg")

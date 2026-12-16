@@ -347,6 +347,7 @@ enum ThumbnailGallerySelfTest {
             folder.toggleThumbnailGallery(nil)
             guard let group = folder.gallery.panel else { check(false, "enter gallery for in-place edit"); return }
             group.click(2, flags: .command, double: false)
+            group.click(3, flags: .command, double: false)
             group.openFocused()
             let edit = folder.folder.items[1].url
             do {
@@ -354,6 +355,8 @@ enum ThumbnailGallerySelfTest {
                 try handle.seekToEnd()
                 try handle.write(contentsOf: Data([1]))
                 try handle.close()
+                folder.filmstripClicked(3, .command)
+                check(folder.stripPicked.count == 2, "deselecting a third item keeps the original pair")
                 if notify { NotificationCenter.default.post(name: .init("FlipicPhotosOverwritten"), object: [edit]) }
                 else { folder.folderDidChange() }
                 check(folder.actionURLs == [folder.folder.items[2].url], "published in-place edit leaves the gallery batch, notification=\(notify)")

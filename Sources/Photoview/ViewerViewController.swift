@@ -401,9 +401,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             if self.exifPanel.isHidden, self.closeContentSearchOnEscape() { return }
             #endif
             if self.filmstrip.collectionView.selectionIndexPaths.count > 1 {
-                self.keepStripSelection = false
-                self.syncFilmstripSelection()
-                self.updateRatingLabel()
+                self.collapseFilmstripSelection()
             } else if !self.exifPanel.isHidden {
                 self.hideExifPanel()   // 右上角的照片信息面板开着时，Esc 先关它
             } else {
@@ -460,9 +458,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         filmstrip.collectionView.onClick = { [weak self] i, mods in self?.filmstripClicked(i, mods) }
         filmstrip.collectionView.onBlankClick = { [weak self] in
             guard let self, self.filmstrip.collectionView.selectionIndexPaths.count > 1 else { return }
-            self.keepStripSelection = false
-            self.syncFilmstripSelection()
-            self.updateRatingLabel()
+            self.collapseFilmstripSelection()
         }
         filmstrip.collectionView.dragURLs = { [weak self] i in self?.filmstripDragURLs(from: i) ?? [] }
         filmstrip.collectionView.onContextMenu = { [weak self] i in self?.filmstripContextMenu(for: i) }
@@ -1224,11 +1220,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
                                  generation: photoSearchGeneration, indexSource: folder.photoSearchIndexSource)
     }
 
-    private func closePhotoSearchForTransition() {
+    private func closePhotoSearchForTransition(keeping current: URL? = nil) {
         deferredPhotoSearchResults = nil
         guard let controller = photoSearchController else { return }
         if let selection = photoSearchSelection {
-            folder.setPhotoSearchMatches(nil, keeping: selection.current)
+            folder.setPhotoSearchMatches(nil, keeping: current ?? selection.current)
             photoSearchSelection = nil
         }
         controller.close()
@@ -1351,6 +1347,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func selectFilmstripItems(_ idx: [Int]) {
+        resetSelectionReview()
         if !idx.contains(folder.index), let i = idx.first { goTo(i) }
         keepStripSelection = true
         filmstrip.collectionView.selectionIndexPaths = Set(idx.map { IndexPath(item: $0, section: 0) })
@@ -2189,7 +2186,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         #if FLIPIC_PRO
         rememberZoomForPaging()
         #endif
+        let before = folder.index
         folder.go(delta)
+        if folder.index != before { resetSelectionReview() }
         showImage(resetToFit: false)
     }
 
@@ -2588,11 +2587,20 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var selectionRevision = 0
     private var reviewedVersions: [URL: FolderWatcher.Stamp] = [:]
     private var reviewedGroups = BatchRenameEngine.Review()
+    private var needsReselection = false
 
     private func resetSelectionReview() {
         selectionRevision &+= 1
+        needsReselection = false
         reviewedVersions.removeAll()
         reviewedGroups.removeAll()
+    }
+
+    private func collapseFilmstripSelection() {
+        selectionRevision &+= 1
+        keepStripSelection = false
+        syncFilmstripSelection()
+        updateRatingLabel()
     }
 
     // A scan or another window can publish an in-place edit without changing the inode.
@@ -2601,12 +2609,18 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard !reviewedVersions.isEmpty else { return }
         let invalid = changes.filter { reviewedVersions[$0] != nil }
         guard !invalid.isEmpty else { return }
-        photoSearchSelection?.picked.removeAll { invalid.contains($0) }
+        if var saved = photoSearchSelection {
+            saved.picked.removeAll { invalid.contains($0) }
+            if let current = saved.current, invalid.contains(current) { saved.current = saved.picked.first }
+            photoSearchSelection = saved
+        }
         let items = folder.items
         if let anchor = stripAnchor, items.indices.contains(anchor), invalid.contains(items[anchor].url) { stripAnchor = nil }
         let cv = filmstrip.collectionView
         let survivors = cv.selectionIndexPaths.filter { items.indices.contains($0.item) && !invalid.contains(items[$0.item].url) }
         guard survivors.count != cv.selectionIndexPaths.count else { return }
+        selectionRevision &+= 1
+        needsReselection = survivors.isEmpty
         if let first = survivors.min(), let current = folder.current, invalid.contains(current.url) {
             folder.jump(to: first.item)
             showImage(resetToFit: true)
@@ -2626,6 +2640,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 多选时是选中的那些，否则是当前这张
     var actionURLs: [URL] {
+        guard !needsReselection else { return [] }
         let picked = stripPicked
         if !picked.isEmpty { return picked }
         return folder.current.map { [$0.url] } ?? []
@@ -2638,12 +2653,27 @@ final class ViewerViewController: NSViewController, GalleryHost {
             compareShow(i)
             return
         }
-        resetSelectionReview()
         let cv = filmstrip.collectionView
         var sel: [Int: IndexPath] = [:]
         for path in cv.selectionIndexPaths where folder.items.indices.contains(path.item) { sel[path.item] = path }
+        let previous = sel
         let change = FilmstripSelectionRules.click(i, modifiers: cleanup == nil ? mods : [], selected: &sel,
                                                    anchor: stripAnchor, displayed: folder.index) { IndexPath(item: $0, section: 0) }
+        if !reviewedVersions.isEmpty, !mods.intersection([.command, .control, .shift]).isEmpty {
+            selectionRevision &+= 1
+            needsReselection = false
+            let items = folder.items
+            for index in previous.keys where sel[index] == nil {
+                let url = items[index].url
+                reviewedVersions[url] = nil
+                reviewedGroups[url] = nil
+            }
+            for index in sel.keys where previous[index] == nil {
+                let item = items[index]
+                reviewedVersions[item.url] = item.thumbnailStamp
+                reviewedGroups[item.url] = nil
+            }
+        } else { resetSelectionReview() }
         let show = change.display
         stripAnchor = change.anchor
         keepStripSelection = sel.count > 1
@@ -2756,6 +2786,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     @objc func trashCurrent(_ sender: Any?) {
         guard !isProcessing, cleanup == nil else { return }
+        guard !needsReselection else { flash(RawFileSafety.unverifiedMessage); return }
         let picked = stripPicked
         exitCompare()
         guard let item = folder.current else { return }
@@ -3073,6 +3104,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 let paths = panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) }
                 self.resetSelectionReview()
                 let items = self.folder.items
+                self.reviewedVersions.reserveCapacity(paths.count)
                 for path in paths { self.reviewedVersions[items[path.item].url] = items[path.item].thumbnailStamp }
                 self.filmstrip.collectionView.selectionIndexPaths = Set(paths)
                 self.stripAnchor = anchor ?? target
@@ -4642,6 +4674,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 把当前显示的照片（筛选中就是筛出来的那些）复制或移动到一个文件夹
     @objc func exportToFolder(_ sender: Any?) {
         guard folder.count > 0, !isProcessing, let source = folder.current?.url.deletingLastPathComponent() else { return }
+        guard !needsReselection else { flash(RawFileSafety.unverifiedMessage); return }
         let picked = stripPicked
         exitCompare()
         let shown = picked.isEmpty ? folder.items.map(\.url) : picked
@@ -5821,6 +5854,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 把当前照片改名（不含扩展名）；同名的实况 MOV、星级 .xmp 跟着改
     func renameCurrent(to input: String, expected: [URL: RawFileSafety.FileIdentity]? = nil) {
         guard let item = folder.current, !isProcessing else { return }
+        guard !needsReselection else { flash(RawFileSafety.unverifiedMessage); return }
         let ext = item.url.pathExtension
         let base = item.url.deletingPathExtension().lastPathComponent
         let newName = input.trimmingCharacters(in: .whitespaces)
@@ -6492,7 +6526,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
             defer { self.isProcessing = false }
             self.reportBatchRename(result)
             guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
-            self.closePhotoSearchForTransition()
+            if self.photoSearchSelection != nil {
+                // Keep the displayed match and any selection made during the operation.
+                // The search indices refer to a different projection of the folder.
+                let displayed = self.folder.current?.url, picked = self.stripPicked
+                self.closePhotoSearchForTransition(keeping: displayed)
+                self.reloadPhotoSearchProjection(previous: displayed, picked: picked)
+            } else { self.closePhotoSearchForTransition() }
             let items = self.folder.allItems, revision = self.folder.membershipRevision
             let (changes, verified) = await Task.detached(priority: .userInitiated) {
                 let changes = FolderModel.scan(folderURL: directory, knownItems: items)
@@ -6512,9 +6552,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 return
             }
             self.session.invalidateScan()
-            let restoreSelection = self.selectionRevision == selectionToken && self.folder.current?.url == current
+            let focus = self.folder.current?.url
+            let unchanged = self.selectionRevision == selectionToken && focus == current
+            let requested = unchanged ? selected : self.actionURLs
             self.applyFolderScan(changes, confirmed: Set(result.newNameMap.keys))
-            guard restoreSelection else { return }
+            // A later collapse can still follow its renamed photo. An unrelated new
+            // selection is already reconciled by applyFolderScan and wins outright.
+            guard !requested.isEmpty, unchanged || Set(requested).isSubset(of: Set(selected)) else { return }
             let visible = self.folder.items
             let positions = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element.url, $0.offset) })
             func mapped(_ url: URL) -> Int? {
@@ -6523,14 +6567,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 return index
             }
             self.resetSelectionReview()
-            let survivors = selected.compactMap { url -> Int? in
+            let survivors = requested.compactMap { url -> Int? in
                 guard let index = mapped(url) else { return nil }
                 let item = visible[index]
                 self.reviewedVersions[item.url] = item.thumbnailStamp
                 self.reviewedGroups[item.url] = result.selectionGroups[url]
                 return index
             }
-            if let index = current.flatMap(mapped) ?? survivors.first, index != self.folder.index {
+            self.needsReselection = survivors.isEmpty && result.failed > 0
+            if let index = focus.flatMap(mapped) ?? survivors.first, index != self.folder.index {
                 self.folder.jump(to: index)
                 self.showImage(resetToFit: true)
             }

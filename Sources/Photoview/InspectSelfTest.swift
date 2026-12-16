@@ -561,6 +561,34 @@ extension ViewerViewController {
                     filmstripClicked(1, [])
                     waitForRename()
                     check(folder.current?.url == later && actionURLs == [later], "rename completion preserves a newer user selection")
+                    for escape in [false, true] {
+                        filmstripClicked(0, [])
+                        filmstripClicked(1, .command)
+                        let batch = batchRenameItems, name = escape ? "escape" : "blank"
+                        runBatchRename(in: selectionDir.standardizedFileURL) {
+                            BatchRenameEngine.execute(items: batch, template: name, startSeq: 1)
+                        }
+                        if escape { imageView.onEscape?() } else { filmstrip.collectionView.onBlankClick?() }
+                        waitForRename()
+                        check(stripPicked.isEmpty && folder.current?.url.lastPathComponent == "\(name)-002.jpg",
+                              "\(name) collapses selection while rename runs and follows the current photo")
+                    }
+                    filmstripClicked(0, [])
+                    let hits = Set(folder.items.suffix(2).map(\.url))
+                    let engine = EpiczPhotoSearch(analyzer: { url, _ in .init(text: hits.contains(url) ? "match" : "other") })
+                    let search = mountPhotoSearch(engine: engine)
+                    search?.submit(query: "match", mode: .text)
+                    let deadline = Date().addingTimeInterval(4)
+                    while folder.count != 2 && Date() < deadline { pump() }
+                    check(folder.count == 2 && folder.current.map { hits.contains($0.url) } == true, "search picks a different current photo")
+                    let matches = batchRenameItems
+                    runBatchRename(in: selectionDir.standardizedFileURL) {
+                        BatchRenameEngine.execute(items: matches, template: "search", startSeq: 1)
+                    }
+                    waitForRename()
+                    let match = selectionDir.appendingPathComponent("search-001.jpg").standardizedFileURL
+                    check(folder.count == 3 && folder.current?.url == match && actionURLs == [match],
+                          "closing search for rename follows the displayed match")
                 } else { check(false, "capture mixed rename versions") }
             }
         }
