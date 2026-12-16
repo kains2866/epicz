@@ -363,6 +363,36 @@ final class FolderModel {
         return (urls + urls.compactMap(pairPartner)).filter { seen.insert($0).inserted }
     }
 
+    /// Rebuild a private snapshot so a retry cannot change the viewer's selection or pairing.
+    func cleanupSnapshot() -> () -> FolderModel? {
+        let directory = folderURL, matches = photoSearchMatches, activeFilter = filter
+        return {
+            guard let directory else { return nil }
+            let scan = Self.scan(folderURL: directory, knownItems: [])
+            guard !scan.listingFailed else { return nil }
+            let fresh = FolderModel()
+            fresh.folderURL = directory
+            fresh.recordSidecars(scan.sidecars ?? [])
+            var items = scan.added
+            switch activeFilter {
+            case .minRating, .colorTag:
+                fresh.updateKnownPairs(items)
+                for i in items.indices {
+                    let url = items[i].url
+                    let info = Rating.readBoth(url, hasSidecar: fresh.allowsSidecar(for: url) && fresh.hasSidecar(for: url),
+                                               sidecar: fresh.xmpFiles[Rating.sidecarStem(for: url)])
+                    items[i].rating = info.rating
+                    if let label = info.label { items[i].tagColors = items[i].tagColors.with(label, on: true) }
+                }
+            default: break
+            }
+            fresh.filter = activeFilter
+            fresh.photoSearchMatches = matches
+            fresh.rebuildPairs(items, keeping: nil)
+            return fresh
+        }
+    }
+
     func cleanupUnits() -> [CleanupUnit] {
         let byURL = Dictionary(uniqueKeysWithValues: allItems.filter { knownPairs[$0.url] != nil }.map { ($0.url, $0) })
         var seen = Set<URL>()

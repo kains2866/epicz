@@ -21,6 +21,8 @@ private final class CleanupPanel: NSWindow {
     private let initial: CleanupSource
     private var onClose: ((Bool) -> Void)?
     private var loader: SystemLibraryProviding?
+    var librarySort = LibrarySortOrder()
+    var filterLibrary: ((LibraryAssets) -> LibraryAssets)?
     private var generation = UUID()
     private var refreshQueued = false
     private let scope = NSPopUpButton()
@@ -204,7 +206,18 @@ private final class CleanupPanel: NSWindow {
             }
             return true
         }
-        restart()
+        begin(initial)
+    }
+
+    private func stopLoader() {
+        loader?.stop()
+        loader = nil
+    }
+
+    private func loadFailed() {
+        stale = true
+        status.stringValue = cleanupText("error")
+        controls()
     }
 
     @objc func restart() {
@@ -212,27 +225,53 @@ private final class CleanupPanel: NSWindow {
         generation = UUID()
         let token = generation
         run?.cancel(); run = nil
-        loader = nil
+        stopLoader()
         stale = false
         focused = nil; current = nil; selected.removeAll(); rows = []
         comparison.clear(); gallery.clear()
         notice.stringValue = ""
         status.stringValue = L10n.t("cleanup.waiting", "正在检查…")
         controls()
-        if scope.indexOfSelectedItem == 1, let provider = initial.provider {
-            let reader = (provider as? SystemPhotoLibrarySource)?.cleanupLoader() ?? provider
-            loader = reader
-            reader.load(albumID: nil) { [weak self] _, assets in
-                guard let self, self.generation == token else { return }
-                self.begin(.photos(provider, assets, cleanupText("library"), nil, false))
+        switch initial {
+        case .folder(let folder):
+            let read = folder.cleanupSnapshot()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let fresh = read()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == token else { return }
+                    guard let fresh else { self.loadFailed(); return }
+                    self.begin(.folder(fresh))
+                }
             }
-        } else { begin(initial) }
+        case let .photos(provider, previous, title, album, search):
+            let entire = scope.indexOfSelectedItem == 1
+            let albumID = entire ? nil : album?.id
+            // Only the private reader belongs to this panel. Never stop the viewer's provider.
+            loader = (provider as? SystemPhotoLibrarySource)?.cleanupLoader()
+            let reader = loader ?? provider
+            reader.load(albumID: albumID, sort: librarySort) { [weak self] albums, assets in
+                guard let self, self.generation == token else { return }
+                let currentAlbum = albums.first { $0.id == albumID }
+                guard provider.permission == .allowed, albumID == nil || currentAlbum != nil else {
+                    self.loadFailed(); return
+                }
+                if entire { self.begin(.photos(provider, assets, cleanupText("library"), nil, false)); return }
+                var visible = self.filterLibrary?(assets) ?? assets
+                if search {
+                    let ids = (0..<previous.count).map { previous.item(at: $0).id }
+                    let positions = visible.positions(of: ids)
+                    let items = Dictionary(uniqueKeysWithValues: positions.map { ($0.value, visible.item(at: $0.key)) })
+                    visible = LibrarySearchFilter(ids.compactMap { items[$0] })
+                }
+                self.begin(.photos(provider, visible, title, currentAlbum, search))
+            }
+        }
     }
 
     private func begin(_ source: CleanupSource) {
         do {
             if decisions == nil { decisions = try CleanupReviewState.store(persistent: source.namespace != nil) }
-        } catch { status.stringValue = cleanupText("error"); return }
+        } catch { loadFailed(); return }
         if source.namespace == nil { notice.stringValue = cleanupText("readOnly") }
         let scan = CleanupRun(source, full: full)
         let started = Date()
@@ -344,10 +383,10 @@ private final class CleanupPanel: NSWindow {
         for button in [back, previous, next] { button.isHidden = !inGroup }
         empty.isHidden = !rows.isEmpty || inGroup
         empty.stringValue = isScanFinished ? cleanupText("empty") : L10n.t("cleanup.waiting", "正在检查…")
-        pause.title = cleanupText(isScanFinished ? "retry" : run?.paused == true ? "resume" : "pause")
+        pause.title = cleanupText(isScanFinished || stale ? "retry" : run?.paused == true ? "resume" : "pause")
         pause.setAccessibilityLabel(pause.title)
         let idle = !checking && !mutation.isBusy
-        pause.isEnabled = idle
+        pause.isEnabled = idle && (run != nil || stale)
         scope.isEnabled = idle && initial.canExpand
         sectionButton.isEnabled = idle
         primary.title = section == .pending ? (initial.provider == nil ? L10n.t("cleanup.trash", "移到废纸篓") : cleanupText("delete"))
@@ -364,6 +403,8 @@ private final class CleanupPanel: NSWindow {
         }
     }
     func invalidate() {
+        generation = UUID()
+        stopLoader()
         run?.cancel(); stale = true; notice.stringValue = cleanupText("changed"); controls()
     }
     private var detached = false
@@ -381,7 +422,7 @@ private final class CleanupPanel: NSWindow {
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {
-        generation = UUID(); run?.cancel(); loader = nil
+        generation = UUID(); run?.cancel(); stopLoader()
         NotificationCenter.default.removeObserver(self)
         (window as? CleanupPanel)?.handleKey = nil
         comparison.clear(); gallery.clear()

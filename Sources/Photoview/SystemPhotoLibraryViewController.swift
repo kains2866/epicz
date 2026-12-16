@@ -2198,6 +2198,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if changed { self.revalidateSnapshot() }
             self.focusCanvas()
         }
+        controller.librarySort = sort
+        controller.filterLibrary = { [weak self] assets in self?.visible(from: assets) ?? LibrarySearchFilter([]) }
         session = controller
         reviewView = controller
         controller.present()

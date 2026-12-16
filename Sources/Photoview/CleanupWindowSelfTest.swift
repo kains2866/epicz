@@ -40,6 +40,15 @@ import PhotoKitProtocolCore
         check(review.run?.session.checked == 3 && review.run?.session.skippedVideos == 1, "folder skips standalone video")
         check(review.rows.count == 1 && review.rows.first?.ids.count == 3, "all three resources grouped")
         check(!source.requests.isEmpty && source.requests.allSatisfy { !$0.network }, "Photos is local only")
+        photos.restart()
+        photos.restart()
+        let updated = Date()
+        source.loads.last?.finish([], FakeAssets(count: 2, offset: 1, modificationDate: updated))
+        source.loads.first?.finish([], FakeAssets(count: 2))
+        if case let .photos(_, fresh, _, _, _) = photos.run?.source {
+            check(fresh.count == 1 && fresh.item(at: 0).id == "1" && fresh.item(at: 0).modificationDate == updated,
+                  "retry refreshes surviving search members and rejects late loads")
+        } else { check(false, "retry obtains a Photos snapshot") }
         photos.finish(nil)
         source.requests.first?.finish(.cloud)
         check(photos.run?.stopped == true && closed == 1, "closing cancels reads and rejects late results")
@@ -68,6 +77,17 @@ import PhotoKitProtocolCore
         }
         review.invalidate()
         check(!review.canDelete, "stale review cannot delete")
+        let removed = fixtures.appendingPathComponent("image-2.png")
+        do { try FileManager.default.removeItem(at: removed) } catch { return 1 }
+        review.full = true
+        review.restart()
+        let retryDeadline = Date().addingTimeInterval(15)
+        while !review.isScanFinished && Date() < retryDeadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        if case let .folder(fresh) = review.run?.source {
+            check(!fresh.knownPhotoFiles.contains(removed) && fresh.items.contains { $0.url.lastPathComponent == "grid-640.png" },
+                  "verify all refreshes directory membership without changing the viewer snapshot")
+        } else { check(false, "retry obtains a folder snapshot") }
+        do { try data.write(to: removed) } catch { return 1 }
         parent.close()
         check(closed == 2 && original == folder.current?.url, "parent closure restores source")
         let index = CleanupIndex(root: fixtures.appendingPathComponent("index"), retention: .forever)
