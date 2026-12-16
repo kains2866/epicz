@@ -1837,6 +1837,7 @@ Return  현재 이미지 이름 변경
 "gallery.fill" = "채우기";
 "gallery.size" = "갤러리 축소판 크기";
 "gallery.open" = "사진 한 장 열기";
+"gallery.focus" = "%d번째 항목에 초점이 있음";
 "guide.galleryLayout" = "맞추기는 사진 전체를 표시합니다. 채우기는 축소판 가장자리를 잘라 각 칸을 채웁니다.";
 "guide.gallerySelect" = "⌘ 키를 누른 채 클릭하면 여러 장을, ⇧ 키를 누른 채 클릭하면 범위를 선택합니다. Esc 키를 누르면 선택 변경을 취소하고 돌아갑니다.";
 "guide.galleryOpen" = "↩ 키를 누르거나 갤러리 슬라이더를 끝까지 끌었다 놓으면 선택을 유지한 채 초점이 있는 사진이 열립니다.";

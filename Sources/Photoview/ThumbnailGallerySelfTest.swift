@@ -50,6 +50,12 @@ enum ThumbnailGallerySelfTest {
         let queue = OperationQueue()
         let unknown = GallerySnapshot.folder(changed, queue)
         check(!unknown.matches(0, in: unknown, at: 0), "commit rejects a pair of unknown versions")
+        let filtered = ThumbnailGalleryView(snapshot: .folder(old, queue), selection: selection, offset: nil)
+        filtered.replace(.folder([files[4], files[1]], queue), current: 1)
+        check(hasCount(filtered, 1, 2), "filtered folder counts surviving members and visible items")
+        filtered.replace(.folder([files[4]], queue), current: 0)
+        check(hasCount(filtered, 0, 1), "a fallback focus does not count as a selection")
+        filtered.suspend()
         let large = ThumbnailGalleryView(snapshot: .folder(many, queue), selection: .init(current: 1, selected: []), offset: nil)
         let reversed = Array(many.reversed())
         large.selectAll(nil)
@@ -170,6 +176,20 @@ enum ThumbnailGallerySelfTest {
         return failures == 0 ? 0 : 1
     }
 
+    private static func hasCount(_ panel: ThumbnailGalleryView, _ selected: Int, _ total: Int) -> Bool {
+        let expected = L10n.f("mm.selectedCount", "已选 %1$d / %2$d 张", selected, total)
+        let focus = panel.selection.focus + 1
+        let text = selected == 1 ? L10n.f("photoLibrary.position", "%d / %d", focus, total) : expected
+        let controls = panel.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+        let label = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == text }
+        guard let label, label.isAccessibilityElement(), label.accessibilityValueDescription() == expected,
+              label.accessibilityLabel() == L10n.f("gallery.focus", "焦点在第 %d 项", focus) else { return false }
+        guard panel.window != nil else { return true }
+        panel.layoutSubtreeIfNeeded()
+        guard let slider = controls.compactMap({ $0 as? NSSlider }).first, slider.window != nil, slider.bounds.width >= 64 else { return false }
+        return !label.isHiddenOrHasHiddenAncestor && label.window != nil && label.bounds.width >= floor(label.intrinsicContentSize.width)
+    }
+
     private static func exerciseViewers(in fixtures: URL, check: (Bool, String) -> Void) async {
         func host(_ viewer: NSViewController) -> NSWindow {
             let window = NSWindow(contentViewController: viewer)
@@ -220,6 +240,9 @@ enum ThumbnailGallerySelfTest {
             Shortcuts.set(ShortcutAction.info.defaultCombo, for: .info)
             check(Shortcuts.owner(of: combo) == .thumbnailGallery, "default owner restored")
         }
+        // The fixture clicks adjacent cells even if a previous run ended at maximum zoom.
+        GalleryPreferences.size = 0.25
+        GalleryPreferences.fill = false
         let folder = ViewerViewController()
         let window = host(folder)
         window.appearance = NSAppearance(named: .aqua)
@@ -260,6 +283,16 @@ enum ThumbnailGallerySelfTest {
         guard let grid = folder.gallery.panel else { check(false, "folder enters gallery"); return }
         await waitForCells(grid)
         check(grid.visibleIndices.contains(18), "current frame visible on entry")
+        check(hasCount(grid, 1, 40), "initial folder count is independent of position")
+        if let extend = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+                                        windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
+                                        charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124) {
+            window.firstResponder?.keyDown(with: extend)
+        }
+        check(hasCount(grid, 2, 40), "Shift-Right updates the accessible range count")
+        grid.click(18, flags: .command, double: false)
+        check(hasCount(grid, 1, 40), "Command-click removes a member without losing position")
+        grid.click(18, flags: [], double: false)
         check(!folder.validateMenuItem(NSMenuItem(title: "", action: #selector(folder.trashCurrent(_:)), keyEquivalent: "")),
               "hidden folder commands disabled")
         click(19, in: window, flags: .command, clicks: 1)
@@ -289,6 +322,16 @@ enum ThumbnailGallerySelfTest {
         check(folder.gallery.panel === grid && grid.selection.selected == [18, 19], "failed source switch preserves the session")
         try? await Task.sleep(nanoseconds: 350_000_000)
         capture(grid, named: "gallery-fit")
+        for width in [440, 720, 1260] {
+            window.setContentSize(NSSize(width: width, height: 500))
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                folder.view.layoutSubtreeIfNeeded()
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                check(hasCount(grid, 2, 40), "selection count fits at \(width) pt in \(appearance.rawValue)")
+                capture(grid, named: "gallery-\(width)-\(appearance.rawValue)")
+            }
+        }
         GalleryPreferences.fill = true
         SettingsWindowController.notify(.gallery)
         window.setContentSize(NSSize(width: 440, height: 500))
@@ -296,6 +339,7 @@ enum ThumbnailGallerySelfTest {
         folder.view.layoutSubtreeIfNeeded()
         try? await Task.sleep(nanoseconds: 250_000_000)
         capture(grid, named: "gallery-fill")
+        check(hasCount(grid, 2, 40), "narrow gallery retains the full selection count")
         check(folder.gallery.active && grid.visibleIndices.contains(19), "resize retains focus")
         click(19, in: window, flags: [], clicks: 1)
         click(19, in: window, flags: [], clicks: 2)
@@ -319,7 +363,7 @@ enum ThumbnailGallerySelfTest {
             do {
                 try Data(contentsOf: folder.folder.items[22].url).write(to: target, options: .atomic)
                 folder.folderDidChange()
-                check(panel.selection.selected == [21], "atomic overwrite drops nonfocused member")
+                check(panel.selection.selected == [21] && hasCount(panel, 1, 40), "atomic overwrite drops nonfocused member and updates count")
                 panel.openFocused()
                 check(!folder.gallery.active && !folder.stripPicked.contains(target) && folder.folder.index == 21,
                       "viewer excludes replacement from batch")
@@ -378,6 +422,7 @@ enum ThumbnailGallerySelfTest {
         folder.toggleThumbnailGallery(nil)
         if let pending = folder.gallery.panel {
             pending.selectAll(nil)
+            check(hasCount(pending, 50000, 50000), "narrow window fits a five-digit select-all count")
             pending.openFocused()
             let task = pending.debugCommit
             check(folder.gallery.active && task != nil, "large folder commit returns before changing the viewer")
@@ -445,6 +490,7 @@ enum ThumbnailGallerySelfTest {
         guard let panel = photos.gallery.panel else { check(false, "Photos enters gallery"); return }
         await waitForCells(panel)
         panel.click(1, flags: .command, double: false)
+        check(hasCount(panel, 2, 10000), "Photos counts the Command-click selection")
         try? await Task.sleep(nanoseconds: 150_000_000)
         check(source.requests.count > boundary && source.requests.dropFirst(boundary).allSatisfy { !$0.network }, "Photos only requests local previews")
         check(!photos.canDeleteFromPhotosLibrary(nil), "Photos deletion blocked during gallery")
@@ -473,6 +519,7 @@ enum ThumbnailGallerySelfTest {
         source.loads.last?.finish([], FakeAssets(count: 20, offset: 1))
         check(photos.gallery.panel?.trackingZoom == false, "replacement invalidates pending zoom")
         check(photos.gallery.panel?.selection.focus == 0, "Photos refresh by id")
+        check(photos.gallery.panel.map { hasCount($0, 1, 20) } == true, "Photos refresh changes both selected and total counts")
         source.permission = .denied
         source.changed?()
         check(!photos.gallery.active, "permission loss clears gallery")

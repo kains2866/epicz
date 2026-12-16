@@ -1842,6 +1842,7 @@ Return  重新命名目前圖片
 "gallery.fill" = "填滿格子";
 "gallery.size" = "圖庫縮圖大小";
 "gallery.open" = "開啟單張照片";
+"gallery.focus" = "焦點在第 %d 項";
 "guide.galleryLayout" = "「完整顯示」會顯示整張照片，「填滿格子」會裁去縮圖邊緣。";
 "guide.gallerySelect" = "按住 ⌘ 點選多張，按住 ⇧ 選取範圍。按 Esc 放棄這次選取並返回。";
 "guide.galleryOpen" = "按 ↩ 或將圖庫內的滑桿拖到最末端再放開，即可開啟焦點照片並保留選取範圍。";

@@ -175,7 +175,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         button("rectangle", GalleryPreferences.openTitle, #selector(openFocused), control: open)
         updateHint()
         counter.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-        counter.textColor = .secondaryLabelColor
+        counter.setAccessibilityElement(true)
         bar.addArrangedSubview(counter)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -209,7 +209,10 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         slider.setAccessibilityLabel(GalleryPreferences.sizeTitle)
         slider.toolTip = GalleryPreferences.sizeTitle
         bar.addArrangedSubview(slider)
-        slider.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        // Let the spacer shrink before the slider, and the slider before the count.
+        let preferredWidth = slider.widthAnchor.constraint(equalToConstant: 180)
+        preferredWidth.priority = .defaultHigh - 1
+        preferredWidth.isActive = true
         slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button("plus.magnifyingglass", ShortcutAction.zoomIn.title, #selector(larger))
         refresh()
@@ -225,7 +228,6 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         let margin = GalleryMetrics.gap
         let top = max(safeAreaInsets.top, window?.contentView === self ? 0 : window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 0)
         let height = max(open.fittingSize.height, mode.fittingSize.height) + 2 * margin
-        counter.isHidden = bounds.width < 520
         mode.isHidden = bounds.width < 480
         compactMode.isHidden = !mode.isHidden
         bar.frame = CGRect(x: margin, y: top + margin, width: max(0, bounds.width - 2 * margin), height: height - 2 * margin)
@@ -356,7 +358,20 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
     private func refresh() {
         let opening = trackingZoom && slider.doubleValue >= endpoint
-        counter.stringValue = opening ? GalleryPreferences.openTitle : "\((zoomAnchor?.index ?? selection.focus) + 1) / \(snapshot.count)"
+        let index = zoomAnchor?.index ?? selection.focus
+        let summary = L10n.f("mm.selectedCount", "已选 %1$d / %2$d 张", selection.selected.count, snapshot.count)
+        let focus = L10n.f("gallery.focus", "焦点在第 %d 项", index + 1)
+        let single = selection.selected.count == 1 && selection.selected.contains(index)
+        let position = L10n.f("photoLibrary.position", "%d / %d", index + 1, snapshot.count)
+        let text = opening ? GalleryPreferences.openTitle : (single ? position : summary)
+        let description = focus + " · " + summary
+        if counter.toolTip != description || counter.stringValue != text {
+            counter.stringValue = text
+            counter.toolTip = description
+            counter.setAccessibilityLabel(focus)
+            counter.setAccessibilityValueDescription(summary)
+            NSAccessibility.post(element: counter, notification: .valueChanged)
+        }
         slider.setAccessibilityValueDescription(opening ? GalleryPreferences.openTitle : nil)
         for case let cell as ThumbnailGalleryItem in grid.visibleItems() { update(cell) }
     }

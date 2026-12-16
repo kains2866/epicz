@@ -1837,6 +1837,7 @@ Arraste uma pasta ou imagem para abrir";
 "gallery.fill" = "Preencher";
 "gallery.size" = "Tamanho das miniaturas da galeria";
 "gallery.open" = "Abrir uma única foto";
+"gallery.focus" = "Foco no item %d";
 "guide.galleryLayout" = "Ajustar mostra a foto inteira. Preencher corta as bordas da miniatura para preencher a célula.";
 "guide.gallerySelect" = "Clique com ⌘ para selecionar várias fotos ou com ⇧ para selecionar um intervalo. Pressione Esc para voltar e desfazer as alterações na seleção.";
 "guide.galleryOpen" = "Pressione ↩ ou solte o controle deslizante da galeria no fim do percurso para abrir a foto em foco e manter a seleção.";

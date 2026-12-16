@@ -1837,6 +1837,7 @@ Arrastra una carpeta o imagen para abrir";
 "gallery.fill" = "Rellenar";
 "gallery.size" = "Tamaño de miniaturas de la galería";
 "gallery.open" = "Abrir una sola foto";
+"gallery.focus" = "Foco en el elemento %d";
 "guide.galleryLayout" = "Ajustar muestra la foto completa. Rellenar recorta los bordes de la miniatura para cubrir la celda.";
 "guide.gallerySelect" = "Haz clic con ⌘ para seleccionar varias fotos o con ⇧ para seleccionar un intervalo. Pulsa Esc para volver y descartar los cambios de selección.";
 "guide.galleryOpen" = "Pulsa ↩ o suelta el regulador de la galería en el extremo final para abrir la foto activa y conservar la selección.";
