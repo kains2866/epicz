@@ -39,6 +39,7 @@ enum SystemPhotoLibrarySearchSelfTest {
 
     private final class SearchToolbarTestWindow: NSWindow {
         private(set) var keyLoopUpdates = 0
+        var transitionWidths: [CGFloat] = []
 
         override func recalculateKeyViewLoop() {
             super.recalculateKeyViewLoop()
@@ -380,20 +381,30 @@ enum SystemPhotoLibrarySearchSelfTest {
         window.orderBack(nil)
         root.layoutSubtreeIfNeeded()
         let fixed = trailingControls.map(rect)
-        let restingWidth = rect(viewer.tools.corner).width
-        var widths: [CGFloat] = []
+        let corner = viewer.tools.corner
+        let restingWidth = rect(corner).width
+        let expandedWidth = wideToolbar.width
+        // A single run loop turn can span the whole animation. Observe actual frame changes
+        // and use the fully open toolbar measured at the same window size above as the endpoint.
+        corner.postsFrameChangedNotifications = true
         var collisions = false
         var moved = false
         var fieldInsets: [CGFloat] = []
         var fieldFollowsEdge = true
         var editorKeptFocus = true
         var buttonsKeptHits = true
-        func sampleTransition() {
-            let end = Date(timeIntervalSinceNow: EpiczPhotoSearchBar.transitionDuration + 0.15)
-            repeat {
+        func sampleTransition(to target: CGFloat, start: () -> Void) -> [CGFloat] {
+            window.transitionWidths.removeAll()
+            let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification,
+                                                                   object: corner, queue: .main) { _ in
+                window.transitionWidths.append(corner.frame.width)
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            start()
+            let deadline = CACurrentMediaTime() + 2
+            while true {
                 root.layoutSubtreeIfNeeded()
-                let surface = rect(viewer.tools.corner)
-                widths.append(surface.width)
+                let surface = rect(corner)
                 if viewer.searchIsMounted {
                     let rtl = root.userInterfaceLayoutDirection == .rightToLeft
                     let fieldRect = rect(field)
@@ -410,12 +421,16 @@ enum SystemPhotoLibrarySearchSelfTest {
                     let hit = root.superview?.hitTest(NSPoint(x: frame.midX, y: frame.midY))
                     return hit === button || hit?.isDescendant(of: button) == true
                 }
+                if surface.width == target || CACurrentMediaTime() >= deadline {
+                    return window.transitionWidths + [surface.width]
+                }
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.008))
-            } while Date() < end
+            }
         }
         let search = viewer.tools.search
-        check(search.sendAction(search.action, to: search.target), "the magnifier opens the animated search row")
-        sampleTransition()
+        let openingWidths = sampleTransition(to: expandedWidth) {
+            check(search.sendAction(search.action, to: search.target), "the magnifier opens the animated search row")
+        }
         check(fieldFollowsEdge && editorKeptFocus && fieldInsets.allSatisfy { abs($0 - (fieldInsets.last ?? 0)) <= 1 },
               "the focused field follows the moving leading edge throughout opening (insets=\(fieldInsets), visible=\(fieldFollowsEdge), focus=\(editorKeptFocus))")
         segmented.selectedSegment = 1
@@ -424,17 +439,13 @@ enum SystemPhotoLibrarySearchSelfTest {
         let transition = activeScope?.layer?.animation(forKey: kCATransition)
         check(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? transition == nil : transition?.duration == EpiczPhotoSearchBar.transitionDuration,
               "switching search scope uses the toolbar transition and honors Reduce Motion")
-        let expandedWidth = rect(viewer.tools.corner).width
-        let openingWidths = widths
-        widths.removeAll()
-        viewer.searchController.close()
-        sampleTransition()
-        check(!moved && !collisions && buttonsKeptHits && expandedWidth > restingWidth && widths.last == restingWidth,
+        let closingWidths = sampleTransition(to: restingWidth) { viewer.searchController.close() }
+        check(!moved && !collisions && buttonsKeptHits && expandedWidth > restingWidth,
               "both transitions keep metadata clear and all targets fixed and clickable (moved=\(moved), collisions=\(collisions), hits=\(buttonsKeptHits))")
-        for samples in [openingWidths, widths] {
+        for (samples, target) in [(openingWidths, expandedWidth), (closingWidths, restingWidth)] {
             let intermediate = samples.contains { restingWidth < $0 && $0 < expandedWidth }
-            check(intermediate != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                  "the live transition animates between bounded widths and honors Reduce Motion (\(samples))")
+            check(samples.last == target && intermediate != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                  "the live transition reaches \(target) and honors Reduce Motion (\(samples))")
         }
         window.setContentSize(NSSize(width: 640, height: 420))
         root.layoutSubtreeIfNeeded()
