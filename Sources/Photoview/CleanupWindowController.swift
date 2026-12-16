@@ -244,7 +244,7 @@ private final class CleanupPanel: NSWindow {
         switch initial {
         case .folder(let folder):
             let read = folder.cleanupSnapshot()
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let fresh = read()
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.generation == token else { return }

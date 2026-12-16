@@ -138,7 +138,7 @@ extension ViewerViewController {
         let urls = folder.withHiddenPartners(selection)
         let review = transferReview(urls)
         isProcessing = true
-        ratingQueue.async { [weak self] in
+        ratingQueue.async { [weak self, weak window] in
             let reviewed = review().identities
             let expected = Self.deliverySnapshot(urls)
             let extras = CopySidecars.find(urls)

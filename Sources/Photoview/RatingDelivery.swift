@@ -74,7 +74,7 @@ extension ViewerViewController {
         guard canCopyToFavorite, let window = view.window, let directory = folder.folderURL else { return }
         let generation = folderGeneration, files = visibleRatingFiles
         isProcessing = true
-        ratingQueue.async { [weak self] in
+        ratingQueue.async { [weak self, weak window] in
             let result = Result { try RatingDelivery.prepare(files, in: directory) }
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self else { return }
