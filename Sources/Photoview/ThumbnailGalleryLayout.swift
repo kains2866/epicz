@@ -3,6 +3,7 @@ import AppKit
 struct GalleryMetrics {
     static let gap: CGFloat = 12
     static let captionHeight: CGFloat = ceil(NSFont.smallSystemFontSize * 2)
+    let width: CGFloat
     let columns: Int
     let count: Int
     let edge: CGFloat
@@ -14,6 +15,7 @@ struct GalleryMetrics {
         let gap = Self.gap
         guard count > 0, width.isFinite, width > gap * 2, preferred.isFinite, preferred >= 1,
               let capacity = Int(exactly: floor((width - gap) / (preferred + gap))) else { return nil }
+        self.width = width
         columns = min(count, max(1, capacity))
         self.count = count
         edge = min(preferred, width - gap * 2)
@@ -55,7 +57,8 @@ final class ThumbnailGalleryLayout: NSCollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
-        collectionView?.bounds.width != newBounds.width
+        // AppKit can already have resized the collection when it asks about the new bounds.
+        metrics?.width != newBounds.width
     }
 
     override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {

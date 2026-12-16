@@ -420,6 +420,15 @@ enum ThumbnailGallerySelfTest {
                 folder.view.layoutSubtreeIfNeeded()
                 try? await Task.sleep(nanoseconds: 90_000_000)
                 check(hasCount(grid, 2, 40), "selection count fits at \(width) pt in \(appearance.rawValue)")
+                if let scroll = grid.subviews.compactMap({ $0 as? NSScrollView }).first,
+                   let collection = scroll.documentView as? NSCollectionView,
+                   let cell = collection.item(at: IndexPath(item: 19, section: 0))?.view {
+                    let gap = GalleryMetrics.gap
+                    let columns = Set(collection.visibleItems().map { $0.view.frame.minX })
+                    let expected = Int((scroll.contentSize.width - gap) / (cell.frame.width + gap))
+                    check(columns.count == expected && grid.columns == expected && grid.visibleIndices.contains(19),
+                          "resize to \(width) pt keeps focus visible and uses \(expected) columns (clip \(scroll.contentSize.width), grid \(collection.bounds.width), layout \(grid.columns), visible \(columns.count))")
+                } else { check(false, "focused cell remains visible at \(width) pt") }
                 capture(grid, named: "gallery-\(width)-\(appearance.rawValue)")
             }
         }
