@@ -10,7 +10,7 @@ English · [简体中文](README.zh-CN.md)
 
 When two portraits look equally sharp at first glance, put them side by side and zoom in on the same detail. Once the edits come back, slide a divider across the original and the finished image to see what changed.
 
-[Download 1.0.74 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.74/epicz-1.0.74-universal-development.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.74) · [Report an issue](https://github.com/kains2866/epicz/issues)
+[Download 1.0.74 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.74/epicz-1.0.74.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.74) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
 ## Open your first folder or album
 

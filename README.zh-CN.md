@@ -10,7 +10,7 @@
 
 一组连拍里，可以把几张相近的画面并排放大，看清哪一张对焦最准。等修好的照片回来，再把原片和成片叠在一起，拖动分割线看差别。
 
-[下载 macOS 版 1.0.74](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.74/epicz-1.0.74-universal-development.dmg) · [查看版本说明和校验值](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.74) · [反馈问题](https://github.com/kains2866/epicz/issues)
+[下载 macOS 版 1.0.74](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.74/epicz-1.0.74.dmg) · [查看版本说明和校验值](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.74) · [反馈问题](https://github.com/kains2866/epicz/issues)
 
 ## 第一次打开
 
