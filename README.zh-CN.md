@@ -10,13 +10,13 @@
 
 一组连拍里，可以把几张相近的画面并排放大，看清哪一张对焦最准。等修好的照片回来，再把原片和成片叠在一起，拖动分割线看差别。
 
-[下载 macOS 版 1.0.73](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.73/epicz-1.0.73-universal-development.dmg) · [查看版本说明和校验值](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.73) · [反馈问题](https://github.com/kains2866/epicz/issues)
+[下载 macOS 版 1.0.74](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.74/epicz-1.0.74-universal-development.dmg) · [查看版本说明和校验值](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.74) · [反馈问题](https://github.com/kains2866/epicz/issues)
 
 ## 第一次打开
 
 支持 macOS 13 及以上版本，Apple 芯片和 Intel 机型使用同一个安装包。打开 DMG，把 **epicz** 拖进「应用程序」。
 
-1.0.73 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动被系统拦截，请先核实下载来源，再到「系统设置 → 隐私与安全性」选择「仍要打开」。[Apple 的说明](https://support.apple.com/zh-cn/102445)
+1.0.74 使用 Apple Development 证书签名，尚未经过 Apple 公证。如果首次启动被系统拦截，请先核实下载来源，再到「系统设置 → 隐私与安全性」选择「仍要打开」。[Apple 的说明](https://support.apple.com/zh-cn/102445)
 
 把一张照片或整个文件夹拖进窗口，按 `←`、`→` 翻页。鼠标滚轮默认翻页，按住 `⌘` 滚动可以缩放。想从相簿开始，在启动页选择「打开系统照片图库」。
 
@@ -73,7 +73,7 @@
 
 epicz 调用 Apple Vision 在本机识别画面和文字，无需上传照片。为方便下次搜索，本地索引会保存识别出的文字和分类，不保存照片像素、搜索词或搜索历史。
 
-索引默认从上次打开相应文件夹或图库起保留 30 天。在「设置 → 通用 → 搜索索引保留」中选择「不存储索引」，已有索引会移到废纸篓。1.0.73 未预设更新检查、反馈或崩溃报告服务器。
+索引默认从上次打开相应文件夹或图库起保留 30 天。在「设置 → 通用 → 搜索索引保留」中选择「不存储索引」，已有索引会移到废纸篓。1.0.74 未预设更新检查、反馈或崩溃报告服务器。
 
 ## 开发与验证
 
