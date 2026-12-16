@@ -78,10 +78,10 @@ final class CleanupMutation {
     }
 
     func undo(completion: @escaping (String?) -> Void) {
-        guard canUndo, let record = history.last, let token = begin() else {
-            completion(nil)
-            return
-        }
+        guard canUndo, let record = history.last else { return completion(nil) }
+        do { try ViewerViewController.prepareTrashRestore() }
+        catch { return completion(error.localizedDescription) }
+        guard let token = begin() else { return completion(nil) }
         Trash.writes.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Trash.restore(record.moved, identities: record.trashedIdentities,

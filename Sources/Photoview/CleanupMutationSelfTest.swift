@@ -219,6 +219,19 @@ enum CleanupMutationSelfTest {
             .init(url: entries[original]!, date: Date(), place: "test", original: original)
         }
         defer { Viewer.lastTrash = nil }
+        let previous = try entries(["reused.jpg"])
+        let original = directory.appendingPathComponent("reused.jpg")
+        let source = previous[original]!
+        save(previous)
+        let saved = try Data(contentsOf: TrashLedger.fileURL)
+        let other = bin.appendingPathComponent("reused 2.jpg")
+        for path in [other, source] {
+            try Data("different photo".utf8).write(to: path, options: .atomic)
+            try TrashLedger.reconcileRestore(originals: [original], sources: [path],
+                identities: RawFileSafety.FileIdentity.snapshot([path]), committed: false, recovering: true)
+            try check(try Data(contentsOf: TrashLedger.fileURL) == saved)
+        }
+        Viewer.lastTrash = nil
         let unrecorded = try entries(["orphan.jpg", "orphan.mov"])
         let rows = unrecorded.values.map { Browser.Found(url: $0, date: Date(), place: "test", original: nil) }
         try check(Browser.moveBack([rows[0]], to: custom) == 0 && unrecorded.values.allSatisfy(RawFileSafety.pathExists))

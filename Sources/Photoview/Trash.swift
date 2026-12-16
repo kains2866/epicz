@@ -565,20 +565,17 @@ enum TrashLedger {
         var changed = false
         for (original, source) in zip(originals, sources) {
             if let previous = moved[original] {
-                if previous.standardizedFileURL.path != source.standardizedFileURL.path {
-                    if committed { continue }
-                    throw RawRestoreJournal.recoveryError()
-                }
+                // Cleanup owns its own undo history. A previous deletion can share
+                // the original path without belonging to this journal transaction.
+                guard previous.standardizedFileURL.path == source.standardizedFileURL.path else { continue }
+                if let recorded = stamps?[original] ?? rollbacks[original], let expected = identities[source],
+                   !recorded.isSameFile(as: expected) { continue }
                 if committed {
-                    if let recorded = stamps?[original] ?? rollbacks[original], let expected = identities[source],
-                       !recorded.isSameFile(as: expected) { continue }
                     moved.removeValue(forKey: original)
                     stamps?.removeValue(forKey: original)
                     volumes.removeValue(forKey: original)
                     changed = true
                 } else if let identity = identities[source] {
-                    guard (stamps?[original] ?? rollbacks[original]).map({ $0.isSameFile(as: identity) }) != false
-                    else { throw RawRestoreJournal.recoveryError() }
                     if stamps != nil { stamps?[original] = identity }
                     else { rollbacks[original] = identity }
                     changed = true
