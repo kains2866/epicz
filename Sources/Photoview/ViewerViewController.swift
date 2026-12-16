@@ -2694,6 +2694,24 @@ final class ViewerViewController: NSViewController, GalleryHost {
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
+    // The model is the version the user saw. A pending scan may already have read a
+    // replacement at the very same path. Only promote matching versions to write receipts.
+    private static func reviewFiles(_ urls: [URL], in items: [ImageItem])
+        -> (companions: [URL: [URL]], identities: [URL: RawFileSafety.FileIdentity]) {
+        let selected = Set(urls)
+        let companions = Dictionary(uniqueKeysWithValues: selected.map { ($0, Self.companions(of: $0)) })
+        var identities = RawFileSafety.FileIdentity.snapshot(urls + companions.values.flatMap { $0 })
+        var unchecked = selected
+        for item in items where unchecked.remove(item.url) != nil {
+            guard let stamp = item.thumbnailStamp, stamp == FolderWatcher.stamp(of: item.url) else {
+                identities[item.url] = nil
+                continue
+            }
+        }
+        for url in unchecked { identities[url] = nil }
+        return (companions, identities)
+    }
+
     @objc func trashCurrent(_ sender: Any?) {
         guard !isProcessing, cleanup == nil else { return }
         let picked = stripPicked
@@ -2701,26 +2719,32 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard let item = folder.current else { return }
         let photos = folder.withHiddenPartners(picked.isEmpty ? [item.url] : picked)
         let known = folder.knownPhotoFiles
-        let units = photos.map { Self.trashFiles(for: [$0]) }
-        let expected = RawFileSafety.FileIdentity.snapshot(units.flatMap { $0 })
+        let reviewed = folder.allItems
         let restorePhoto = picked.isEmpty ? item.url : nil
         let folderGen = folderGeneration
         isProcessing = true
-        ratingQueue.async { [weak self] in
-            DispatchQueue.main.async {
-                self?.trashSelection(photos, selectedUnits: units, expected: expected, known: known,
-                                     restorePhoto: restorePhoto, folderGen: folderGen)
+        let queue = ratingQueue
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let review = Self.reviewFiles(photos, in: reviewed)
+            queue.async { [weak self] in
+                let units = photos.map { photo in
+                    let files = [photo] + (review.companions[photo] ?? [])
+                    return files + Self.companions(of: photo).filter { !files.contains($0) }
+                }
+                DispatchQueue.main.async {
+                    self?.trashSelection(photos, selectedUnits: units, expected: review.identities, known: known,
+                                         restorePhoto: restorePhoto, folderGen: folderGen)
+                }
             }
         }
     }
 
     func trashSelection(_ photos: [URL], selectedUnits: [[URL]], expected: [URL: RawFileSafety.FileIdentity],
                         known: [URL], restorePhoto: URL?, folderGen: Int, standaloneOnly: Bool = false) {
-        let units = standaloneOnly ? selectedUnits : zip(photos, selectedUnits).map { photo, selected in
-            selected + Self.trashFiles(for: [photo]).filter { !selected.contains($0) }
-        }
+        guard folderGeneration == folderGen else { isProcessing = false; return }
+        let units = selectedUnits
         let urls = units.flatMap { $0 }
-        if !standaloneOnly && Trash.usesLocalCopy(urls) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
+        if !standaloneOnly && Trash.usesLocalCopy(Array(photos.prefix(1))) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
         Trash.trash(urls, known: known, expected: expected, units: units, standaloneOnly: standaloneOnly) { [weak self] out in
             var out = out
             if !out.moved.isEmpty {
@@ -2982,14 +3006,19 @@ final class ViewerViewController: NSViewController, GalleryHost {
         gallery.present(in: view, canvas: imageView, snapshot: .folder(folder.items, thumbQueue), selection: selection,
                         toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
             guard let self else { return }
+            var anchor = panel.selection.anchor
             if let target {
-                let live = GallerySnapshot.folder(self.folder.items, self.thumbQueue)
+                let files = self.folder.items, snapshot = panel.snapshot
+                let live = GallerySnapshot.folder(files, self.thumbQueue)
+                let missing = self.session.awaitingRemovalConfirmation
                 let members = panel.selection.committed(to: target)
+                func valid(_ index: Int) -> Bool {
+                    snapshot.matches(index, in: live, at: index) && !missing.contains(files[index].url)
+                }
                 guard self.canEnterGallery, panel.snapshot.count == live.count,
-                      members.allSatisfy({ panel.snapshot.matches($0, in: live, at: $0) &&
-                          !self.session.awaitingRemovalConfirmation.contains(self.folder.items[$0].url) }),
-                      panel.selection.anchor.map({ panel.snapshot.matches($0, in: live, at: $0) }) ?? true
+                      members.allSatisfy(valid)
                 else { self.refreshGallery(); return }
+                if let start = anchor, !valid(start) { anchor = nil }
             }
             let same = original?.url == self.folder.current?.url && original?.thumbnailStamp == self.folder.current?.thumbnailStamp
             self.gallery.dismiss(canvas: self.imageView, target: target, current: same ? original.map { .file($0.url) } : nil)
@@ -2997,7 +3026,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             if let target {
                 let paths = panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) }
                 self.filmstrip.collectionView.selectionIndexPaths = Set(paths)
-                self.stripAnchor = panel.selection.anchor ?? target
+                self.stripAnchor = anchor ?? target
                 let previous = self.keepStripSelection
                 self.keepStripSelection = true
                 defer { self.keepStripSelection = previous }
@@ -4567,8 +4596,22 @@ final class ViewerViewController: NSViewController, GalleryHost {
         exitCompare()
         let shown = picked.isEmpty ? folder.items.map(\.url) : picked
         let urls = folder.withHiddenPartners(shown)
-        let selectedCompanions = Dictionary(uniqueKeysWithValues: Set(urls).map { ($0, Self.companions(of: $0)) })
-        let expected = RawFileSafety.FileIdentity.snapshot(urls + selectedCompanions.values.flatMap { $0 })
+        let items = folder.allItems, generation = folderGeneration
+        isProcessing = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let review = Self.reviewFiles(urls, in: items)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isProcessing = false
+                guard self.folderGeneration == generation, self.stripPicked == picked else { return }
+                self.confirmFolderExport(urls, from: source, picked: picked,
+                                         expected: review.identities, selectedCompanions: review.companions)
+            }
+        }
+    }
+
+    private func confirmFolderExport(_ urls: [URL], from source: URL, picked: [URL],
+                                     expected: [URL: RawFileSafety.FileIdentity], selectedCompanions: [URL: [URL]]) {
         let known = folder.knownPhotoFiles
         let folderGen = folderGeneration
         if let target = debugExportTarget {
@@ -4598,7 +4641,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         panel.isAccessoryViewDisclosed = true
         guard let window = view.window else { return }
         panel.beginSheetModal(for: window) { [weak self] resp in
-            guard let self, resp == .OK, let target = panel.url else { return }
+            guard let self, resp == .OK, let target = panel.url, self.folderGeneration == folderGen,
+                  self.stripPicked == picked, !self.isProcessing else { return }
             Self.exportFolderMoves = move.state == .on
             self.runFolderExport(urls, to: target, from: source, move: move.state == .on,
                                  known: known, expected: expected, selectedCompanions: selectedCompanions, folderGen: folderGen)

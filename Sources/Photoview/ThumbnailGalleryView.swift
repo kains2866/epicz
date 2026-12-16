@@ -64,6 +64,10 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
     private var settle: DispatchWorkItem?
     private var reconciliation: Task<Void, Never>?
+    #if DEBUG
+    var debugBeforeInstall: (() async -> Void)?
+    var debugReconciliation: Task<Void, Never>? { reconciliation }
+    #endif
     private var committing: Task<Void, Never>?
     private(set) var librarySelection: LibraryFilmstripSelection?
     private static let selectionBatchSize = 256
@@ -256,8 +260,14 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             }
             if max(old.count, files.count) <= Self.selectionBatchSize { apply(compute()); return }
             let worker = Task.detached(priority: .userInitiated, operation: compute)
+            #if DEBUG
+            let beforeInstall = debugBeforeInstall
+            #endif
             reconciliation = Task {
                 let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                #if DEBUG
+                await beforeInstall?()
+                #endif
                 if !Task.isCancelled { apply(result) }
             }
         } else if selection.selected.count > Self.selectionBatchSize {
@@ -403,6 +413,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     @objc func smaller() { adjust(-step) }
     @objc func larger() { adjust(step) }
     private func adjust(_ delta: Double) {
+        guard !trackingZoom, !suspended, committing == nil else { return }
         beginZoom(at: nil)
         slider.doubleValue = delta > 0 && slider.doubleValue < 1 ? min(1, slider.doubleValue + delta) : slider.doubleValue + delta
         applySize(zoomAnchor)
@@ -421,10 +432,13 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             guard event.phase.isEmpty || event.phase.contains(.began) else { return }
             beginZoom(at: grid.convert(event.locationInWindow, from: nil))
         }
+        updateZoom(by: delta)
+        if event.phase.isEmpty || event.phase.contains(.ended) { finishZoom() }
+    }
+    func updateZoom(by delta: CGFloat) {
         guard trackingZoom else { return }
         slider.doubleValue += delta
         applySize(zoomAnchor)
-        if event.phase.isEmpty || event.phase.contains(.ended) { finishZoom() }
     }
     @objc private func windowResigned(_ note: Notification) {
         guard note.object as? NSWindow === window else { return }
@@ -468,7 +482,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
     @objc func openFocused() { commit(selection.focus) }
     private func commit(_ index: Int) {
-        guard !suspended, pendingFolder == nil, committing == nil, (0..<snapshot.count).contains(index) else { return }
+        guard !suspended, !trackingZoom, pendingFolder == nil, committing == nil, (0..<snapshot.count).contains(index) else { return }
         let indices = selection.committed(to: index)
         guard case .photos(let assets, _, _) = snapshot, indices.count > Self.selectionBatchSize else {
             onExit?(index); return

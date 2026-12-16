@@ -112,8 +112,6 @@ enum Trash {
         }
         writes.enter()
         var out = Outcome()
-        out.volumeName = files.lazy.compactMap(volumeName(of:)).first
-        out.usedLocalTrash = !standaloneOnly && copyExternal && files.contains { externalVolume(of: $0) != nil }
         #if DEBUG
         let testRoot = RawPairSelfTest.requestedFixtures ?? (QuietTest.on ? TrashSelfTest.directory : nil)
         #else
@@ -123,8 +121,9 @@ enum Trash {
         // 以实际落点为准：复制成功进了 ~/.Trash 的才算「本机废纸篓」，
         // 复制不成退回盘上废纸篓的那些不能被说成本机废纸篓
         let localRoot = localTrashFolder.standardizedFileURL.path
-        let copyLocally = out.usedLocalTrash
         DispatchQueue.global(qos: .userInitiated).async {
+            out.volumeName = files.lazy.compactMap(volumeName(of:)).first
+            let copyLocally = !standaloneOnly && copyExternal && out.volumeName != nil
             let knownGroups = Dictionary(grouping: known + files, by: RawFileSafety.GroupKey.init)
             var blocked = Set<URL>()
             var reviewed: [URL: [URL]] = [:]

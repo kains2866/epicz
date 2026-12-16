@@ -48,25 +48,37 @@ enum ThumbnailGallerySelfTest {
         let many = (0..<50000).map { ImageItem(url: fixtures.appendingPathComponent("large-\($0)"),
                                                 modified: files[0].modified, fileID: UInt64($0 + 1)) }
         let queue = OperationQueue()
+        let unknown = GallerySnapshot.folder(changed, queue)
+        check(!unknown.matches(0, in: unknown, at: 0), "commit rejects a pair of unknown versions")
         let large = ThumbnailGalleryView(snapshot: .folder(many, queue), selection: .init(current: 1, selected: []), offset: nil)
         let reversed = Array(many.reversed())
         large.selectAll(nil)
+        var release: CheckedContinuation<Void, Never>?
+        large.debugBeforeInstall = { await withCheckedContinuation { release = $0 } }
         let start = CACurrentMediaTime()
         large.replace(.folder(reversed, queue), current: 0)
         let submitted = CACurrentMediaTime()
+        let stale = large.debugReconciliation
+        for _ in 0..<500 where release == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(release != nil, "old projection computed and paused before installation")
+        large.debugBeforeInstall = nil
+        let latest = CACurrentMediaTime()
         large.replace(.folder([files[0]] + many, queue), current: 2)
         check(large.selection.focus == 1, "large refresh returns before installing selection")
-        for _ in 0..<500 where large.snapshot.count == many.count { try? await Task.sleep(nanoseconds: 10_000_000) }
+        await large.debugReconciliation?.value
+        release?.resume()
+        await stale?.value
         check(large.selection.focus == 2 && large.selection.selected == IndexSet(integersIn: 1...50000),
               "latest projection wins and excludes new item")
-        NSLog("GALLERY 50k submit=%.3f ms latest installation=%.3f ms", (submitted-start)*1000, (CACurrentMediaTime()-submitted)*1000)
+        NSLog("GALLERY 50k submit=%.3f ms latest installation=%.3f ms", (submitted-start)*1000, (CACurrentMediaTime()-latest)*1000)
         let expand = CACurrentMediaTime()
         let paths = Set(large.selection.committed(to: 2).map { IndexPath(item: $0, section: 0) })
         NSLog("GALLERY 50k expand paths=%.3f ms", (CACurrentMediaTime()-expand)*1000)
         check(paths.count == 50000 && !paths.contains(IndexPath(item: 0, section: 0)), "viewer batch excludes inserted file")
         large.replace(.folder(reversed, queue), current: 0)
+        let cancelled = large.debugReconciliation
         large.suspend()
-        await Task.yield()
+        await cancelled?.value
         check(large.snapshot.count == 50001, "suspend invalidates pending refresh")
         let zoom = ThumbnailGalleryView(snapshot: .folder(many, queue), selection: .init(current: 1, selected: []), offset: nil)
         zoom.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
@@ -78,7 +90,12 @@ enum ThumbnailGallerySelfTest {
         SettingsWindowController.notify(.gallery)
         zoom.beginZoom(at: nil)
         zoom.replace(.folder(reversed, queue), current: 0)
+        zoom.updateZoom(by: 0.2)
         zoom.larger()
+        zoom.smaller()
+        zoom.openFocused()
+        check(zoom.trackingZoom && opened == nil, "keyboard zoom cannot release the active gesture")
+        zoom.finishZoom()
         zoom.replace(.folder([files[0]] + many, queue), current: 2)
         for _ in 0..<500 where opened == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
         check(opened == 2, "second refresh preserves validated endpoint intent")
@@ -243,6 +260,8 @@ enum ThumbnailGallerySelfTest {
         check(folder.folder.index == 18 && grid.selection.selected == [18, 19], "temporary selection")
         grid.beginZoom(at: nil)
         folder.folderDidChange()
+        folder.zoomIn(nil)
+        folder.zoomOut(nil)
         check(grid.trackingZoom, "unchanged rescan preserves zoom")
         grid.finishZoom()
         grid.beginZoom(at: nil)
@@ -253,6 +272,13 @@ enum ThumbnailGallerySelfTest {
         check(grid.trackingZoom && folder.gallery.active, "pending zoom cannot commit a stale position")
         grid.finishZoom()
         check(grid.selection.selected == [18, 19] && !grid.trackingZoom, "zoom release applies latest snapshot")
+        grid.beginZoom(at: nil)
+        grid.updateZoom(by: 2)
+        grid.replace(.folder(Array(originals.reversed()), queue), current: 21)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        grid.finishZoom()
+        check(!grid.trackingZoom && folder.gallery.active && grid.selection.focus == 20, "focus loss applies refresh and cancels endpoint")
+        grid.replace(.folder(originals, queue), current: 18)
         folder.open(url: fixtures.appendingPathComponent("missing-folder"))
         check(folder.gallery.panel === grid && grid.selection.selected == [18, 19], "failed source switch preserves the session")
         try? await Task.sleep(nanoseconds: 350_000_000)
@@ -298,8 +324,40 @@ enum ThumbnailGallerySelfTest {
                 folder.gallery.panel?.openFocused()
                 check(folder.gallery.active, "missing target cannot open during removal confirmation")
                 folder.gallery.panel?.cancelOperation(nil)
+                folder.toggleThumbnailGallery(nil)
+                if let gallery = folder.gallery.panel {
+                    gallery.click(22, flags: [], double: false)
+                    gallery.click(21, flags: .command, double: false)
+                    gallery.click(21, flags: .command, double: false)
+                    check(gallery.selection.anchor == 21 && gallery.selection.selected == [22], "independent Shift anchor")
+                    gallery.openFocused()
+                    check(!folder.gallery.active, "valid selection opens without the missing anchor")
+                    if !folder.gallery.active {
+                        folder.filmstripClicked(23, .shift)
+                        check(!folder.actionURLs.contains(missing), "Shift cannot extend from a pending removal")
+                    } else { gallery.cancelOperation(nil) }
+                } else { check(false, "gallery available to verify Shift anchor") }
             } catch { check(false, "atomic overwrite fixture: \(error)") }
         } else { check(false, "enter gallery for replacement") }
+
+        folder.debugStopFolderWatcher()
+        folder.open(url: dir)
+        folder.debugStopFolderWatcher()
+        let needed = 50000 - folder.folder.count
+        let synthetic = (0..<needed).map { ImageItem(url: dir.appendingPathComponent("zz-\($0).jpg"),
+                                                    modified: Date(timeIntervalSince1970: 1), fileID: UInt64($0 + 1)) }
+        folder.folder.applyMembership(.init(added: synthetic), removing: [])
+        folder.filmstrip.collectionView.reloadData()
+        folder.toggleThumbnailGallery(nil)
+        if let bulk = folder.gallery.panel {
+            bulk.selectAll(nil)
+            let start = CACurrentMediaTime()
+            bulk.openFocused()
+            let elapsed = (CACurrentMediaTime() - start) * 1000
+            check(!folder.gallery.active && folder.filmstrip.collectionView.selectionIndexPaths.count == 50000,
+                  "window commits all 50k selections to the filmstrip")
+            NSLog("GALLERY 50k window commit=%.3f ms", elapsed)
+        } else { check(false, "enter 50k gallery in viewer window") }
 
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)

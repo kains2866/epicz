@@ -427,6 +427,34 @@ extension ViewerViewController {
                 if fm.fileExists(atPath: movedFile.path) { try fm.moveItem(at: movedFile, to: file) }
             }
             opened.debugExportTarget = nil
+
+            let pending = dir.appendingPathComponent("pending", isDirectory: true)
+            try fm.createDirectory(at: pending, withIntermediateDirectories: false)
+            let victim = pending.appendingPathComponent("victim.jpg"), survivor = pending.appendingPathComponent("survivor.jpg")
+            for file in [victim, survivor] { try data.write(to: file) }
+            opened.open(url: victim)
+            opened.debugStopFolderWatcher()
+            opened.toggleThumbnailGallery(nil)
+            guard let gallery = opened.gallery.panel, let other = opened.folder.index(of: survivor) else {
+                check(false, "gallery available for paused scan"); return finish()
+            }
+            gallery.click(other, flags: .command, double: false)
+            try data.write(to: victim, options: .atomic)
+            let replacement = RawFileSafety.FileIdentity(at: victim)
+            let scanned = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+            opened.debugAfterFolderScan = { scanned.signal(); _ = release.wait(timeout: .now() + 15) }
+            opened.requestFolderScan()
+            let waiting = await waitFor { scanned.wait(timeout: .now()) == .success }
+            opened.debugAfterFolderScan = nil
+            gallery.openFocused()
+            check(waiting && opened.debugScanningFolder && opened.actionURLs.count == 2, "scan paused before gallery selection is published")
+            opened.trashCurrent(nil)
+            let completed = await waitFor { !opened.isProcessing }
+            check(completed && opened.debugScanningFolder && replacement?.stillMatches(victim) == true
+                  && Self.lastTrash?.moved[victim] == nil, "Trash cannot adopt a replacement before scan publication")
+            release.signal()
+            _ = await waitFor { !opened.debugScanningFolder }
+            if Self.lastTrash != nil { opened.undo(nil) }
             opened.open(url: raw)
             await withCheckedContinuation { continuation in
                 opened.applyRatingFilter(4) { continuation.resume() }

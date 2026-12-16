@@ -41,7 +41,8 @@ enum GallerySnapshot {
         guard (0..<count).contains(index), (0..<other.count).contains(target) else { return false }
         switch (self, other) {
         case let (.folder(a, _), .folder(b, _)):
-            return a[index].url == b[target].url && a[index].thumbnailStamp == b[target].thumbnailStamp
+            guard let stamp = a[index].thumbnailStamp else { return false }
+            return a[index].url == b[target].url && stamp == b[target].thumbnailStamp
         case let (.photos(a, _, _), .photos(b, _, _)): return a.item(at: index) == b.item(at: target)
         default: return false
         }
