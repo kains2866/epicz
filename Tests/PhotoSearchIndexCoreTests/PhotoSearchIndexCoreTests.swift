@@ -311,6 +311,16 @@ final class PhotoSearchIndexCoreTests: XCTestCase {
         await ownerScan.remember(.init(text: "owner result"), asset: "a", version: "1")
         let secondary = PhotoSearchIndex(root: root, retention: .sevenDays, now: { clock.now },
                                          requireProcessLock: true, trash: moveToTrash)
+        // open() schedules recordOpen at utility priority. Keep the lock until that
+        // task releases the secondary, before the earlier directory teardown runs.
+        addTeardownBlock { [owner, weak secondary] in
+            defer { withExtendedLifetime(owner) {} }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while secondary != nil && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertNil(secondary, "secondary startup must finish before releasing the owner")
+        }
         let secondaryWindow = secondary.open(source)
         let secondaryRequest = try XCTUnwrap(secondaryWindow.beginScan())
         let secondaryScan = await secondaryRequest.prepared()
