@@ -5,6 +5,9 @@ private final class GalleryTile: NSView {
     let caption = NSTextField(labelWithString: "")
     let dots = TagDotsView()
     let check = NSImageView()
+    let status = NSImageView()
+    let retry = NSButton()
+    private lazy var retryTitleWidth = retry.fittingSize.width
     var activate: (() -> Void)?
     override var isFlipped: Bool { true }
     override func accessibilityPerformPress() -> Bool { activate?(); return activate != nil }
@@ -18,6 +21,16 @@ private final class GalleryTile: NSView {
         caption.frame = CGRect(x: 0, y: side + 2, width: side, height: GalleryMetrics.captionHeight - 2)
         dots.frame = CGRect(origin: CGPoint(x: 6, y: side - dots.intrinsicContentSize.height - 6), size: dots.intrinsicContentSize)
         check.frame = CGRect(x: side - 26, y: 6, width: 20, height: 20)
+        guard !status.isHidden else { return }
+        let overlay = photo.contents != nil
+        let y = overlay ? side - 32 : (side - 26) / 2 - (retry.isHidden ? 0 : 14)
+        status.frame = CGRect(x: overlay ? 6 : (side - 26) / 2, y: y, width: 26, height: 26)
+        guard !retry.isHidden else { return }
+        let available = side - (overlay ? 42 : 12)
+        retry.imagePosition = retryTitleWidth > available ? .imageOnly : .noImage
+        let size = retry.fittingSize
+        retry.frame = CGRect(origin: CGPoint(x: overlay ? side - size.width - 6 : (side - size.width) / 2,
+                                            y: overlay ? status.frame.midY - size.height / 2 : status.frame.maxY + 4), size: size)
     }
 }
 
@@ -29,6 +42,8 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     private var dimensions = CGSize.zero
     private var requested: CGFloat = 0
     private var image: CGImage?
+    private var retryPreview: (() -> Bool)?
+    private var isVideo = false
     private(set) var position = -1
 
     override func loadView() {
@@ -48,7 +63,18 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         tile.check.wantsLayer = true
         tile.check.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
         tile.check.layer?.cornerRadius = 10
-        for subview in [tile.caption, tile.dots, tile.check] as [NSView] { tile.addSubview(subview) }
+        tile.status.wantsLayer = true
+        tile.status.layer?.cornerRadius = 13
+        tile.status.setAccessibilityElement(false)
+        tile.retry.bezelStyle = .rounded
+        tile.retry.controlSize = .small
+        tile.retry.title = L10n.t("photoLibrary.retry", "重试")
+        tile.retry.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        tile.retry.imagePosition = .noImage
+        tile.retry.setAccessibilityLabel(tile.retry.title)
+        tile.retry.target = self
+        tile.retry.action = #selector(retry)
+        for subview in [tile.caption, tile.dots, tile.check, tile.status, tile.retry] as [NSView] { tile.addSubview(subview) }
         tile.setAccessibilityElement(true)
         tile.setAccessibilityRole(.button)
     }
@@ -64,12 +90,14 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
             let file = files[index]
             title = file.url.lastPathComponent
             marked = file.marked
-            duration = Video.isVideo(file.url) ? Video.cachedMeta(file.url)?.duration : nil
+            isVideo = Video.isVideo(file.url)
+            duration = isVideo ? Video.cachedMeta(file.url)?.duration : nil
             dimensions = file.pixelSize ?? .zero
             tile.dots.colors = file.tagColors.colors
             if let hit = ImageLoader.shared.cachedThumb(for: file.url, stamp: file.thumbnailStamp, minimum: 0) { show(hit) }
         case .photos(let assets, _, let picks):
             let asset = assets.item(at: index)
+            isVideo = asset.isVideo
             title = String(index + 1)
             marked = picks.isPicked(asset.id)
             duration = asset.videoDuration
@@ -78,9 +106,7 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         }
         let label = (current == index ? "●  " : "") + (marked ? "✓  " : "") + title + (duration.map { "  " + Video.timeText($0) } ?? "")
         tile.caption.stringValue = label
-        tile.toolTip = title
-        tile.setAccessibilityLabel(label)
-        tile.needsLayout = true
+        showLoading()
     }
 
     func highlight(focused: Bool, selected: Bool, fill: Bool) {
@@ -102,24 +128,71 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         unsubscribe?()
         let token = UUID()
         binding = token
-        unsubscribe = pool.request(.init(index: position, pixels: pixels)) { [weak self, weak pool] preview in
+        showLoading()
+        unsubscribe = pool.request(.init(index: position, pixels: pixels)) { [weak self, weak pool] result in
             guard let self, self.binding == token else { return }
-            guard let preview else {
+            switch result {
+            case .invalidated:
                 self.binding = nil
-                self.requested = 0
+                self.image = nil
+                self.tile.photo.contents = nil
+                self.status("exclamationmark.triangle", L10n.t("gallery.previewFailed", "无法载入预览。"))
                 return
-            }
-            self.show(preview)
-            if self.dimensions == .zero {
+            case .cloud, .failure:
+                // Invalidate any queued fill upgrade and tie the action to this exact failure.
+                let failure = UUID()
+                self.binding = failure
+                self.requested = 0
+                let retry = { [weak self, weak pool] () -> Bool in
+                    guard let self, let pool, self.binding == failure else { return false }
+                    self.load(using: pool, edge: edge, fill: fill)
+                    return true
+                }
+                if case .cloud = result {
+                    let message = self.isVideo ? L10n.t("photoLibrary.videoCloud", "此视频储存在 iCloud 中。")
+                                               : L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")
+                    self.status("icloud", message, retry: retry)
+                } else {
+                    self.status("exclamationmark.triangle", L10n.t("gallery.previewFailed", "无法载入预览。"), retry: retry)
+                }
+                return
+            case let .image(preview, final):
+                self.show(preview)
+                if final { self.status(nil, nil) } else { self.showLoading() }
+                guard self.dimensions == .zero else { return }
                 self.dimensions = CGSize(width: preview.width, height: preview.height)
-                if fill {
-                    DispatchQueue.main.async { [weak self, weak pool] in
-                        guard let self, let pool, self.binding == token else { return }
-                        self.load(using: pool, edge: edge, fill: fill)
-                    }
+            }
+            if fill {
+                DispatchQueue.main.async { [weak self, weak pool] in
+                    guard let self, let pool, self.binding == token else { return }
+                    self.load(using: pool, edge: edge, fill: fill)
                 }
             }
         }
+    }
+
+    @objc func retry() {
+        if retryPreview?() == true, let collectionView { view.window?.makeFirstResponder(collectionView) }
+    }
+
+    private func showLoading() {
+        status("clock", L10n.t("photoLibrary.loading", "正在载入…"))
+    }
+
+    private func status(_ symbol: String?, _ message: String?, retry: (() -> Bool)? = nil) {
+        retryPreview = retry
+        let label = tile.caption.stringValue + (message.map { " · " + $0 } ?? "")
+        tile.toolTip = label
+        tile.setAccessibilityLabel(label)
+        tile.status.isHidden = symbol == nil
+        tile.status.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        tile.status.contentTintColor = image == nil ? .secondaryLabelColor : .white
+        tile.status.layer?.backgroundColor = image == nil ? nil : NSColor.black.withAlphaComponent(0.65).cgColor
+        tile.retry.isHidden = retry == nil
+        tile.retry.toolTip = message.map { $0 + " · " + tile.retry.title }
+        tile.retry.bezelColor = image == nil ? nil : .darkGray
+        tile.setAccessibilityCustomActions(retry.map { [NSAccessibilityCustomAction(name: tile.retry.title, handler: $0)] })
+        tile.needsLayout = true
     }
 
     private func show(_ preview: CGImage) {
@@ -137,6 +210,11 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         image = nil
         tile.photo.contents = nil
         tile.caption.stringValue = ""
+        retryPreview = nil
+        tile.setAccessibilityCustomActions(nil)
+        tile.status.isHidden = true
+        tile.retry.isHidden = true
+        tile.retry.toolTip = nil
         tile.toolTip = nil
         tile.setAccessibilityLabel(nil)
         tile.activate = nil

@@ -1838,6 +1838,7 @@ Déposez un dossier ou une image pour ouvrir";
 "gallery.size" = "Taille des vignettes de la galerie";
 "gallery.open" = "Ouvrir une seule photo";
 "gallery.focus" = "Focus sur l’élément %d";
+"gallery.previewFailed" = "Impossible de charger l’aperçu.";
 "guide.galleryLayout" = "« Ajuster » affiche la photo entière. « Remplir » rogne les bords de la vignette pour remplir la case.";
 "guide.gallerySelect" = "Utilisez ⌘-clic pour sélectionner plusieurs photos ou ⇧-clic pour une plage. Esc rétablit la sélection précédente et revient à la vue initiale.";
 "guide.galleryOpen" = "Appuyez sur ↩ ou relâchez le curseur de la galerie en fin de course pour ouvrir la photo active en conservant la sélection.";

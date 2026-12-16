@@ -24,6 +24,8 @@ Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel t
 
 Choose **View → Thumbnail Gallery** (`⇧⌘T` by default) in a folder or album. **Fit** shows the whole photo. **Fill** crops thumbnail edges to fill each cell. Command-click individual photos or Shift-click a range. Press `Return` or release the gallery slider at the far end to open the focused photo and keep your selection. Press `Esc` to return with your previous selection. Under **Settings → Viewing**, the gallery size slider stops at the largest grid size.
 
+When you select multiple items, the gallery shows how many are selected out of the current results. A clock indicates a pending preview, a cloud indicates an iCloud item, and a warning triangle indicates that the preview failed. Click **Retry** or press `Space` on the focused thumbnail to check again locally. Open the item in single view to request a download.
+
 1. **Make a first pass.** Press `P` on frames worth another look. Use stars or color labels to sort your picks and `I` to check camera settings. If the shoot spans several folders, open Workbench with `⌥⌘B` to track progress in each one.
 2. **Compare the close calls.** Select 2–9 frames in the filmstrip and press `⌥C`. Press `⇧L` to pan and zoom the panes together. Return to a single portrait with `Esc`, then press `E` to inspect the eyes. Press `E` again to restore your view.
 3. **Check the files behind each frame.** If you shot both formats, turn on **Photo → Merge JPG and RAW**. A unique pair in the same folder occupies one spot in the filmstrip. Press `V` to switch between the two files. Both stay on disk.

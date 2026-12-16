@@ -166,14 +166,86 @@ enum ThumbnailGallerySelfTest {
         tile.load(using: timeoutPool, edge: 160, fill: false)
         let timedOut = source.requests.last
         try? await Task.sleep(nanoseconds: 60_000_000)
-        check(timeoutPool.inFlight == 0, "timeout releases slot")
+        check(timeoutPool.inFlight == 0 && tile.view.accessibilityCustomActions()?.count == 1, "timeout releases slot and offers retry")
         tile.load(using: timeoutPool, edge: 160, fill: false)
         timedOut?.finish(.failure)
         check(timeoutPool.inFlight == 1, "late completion cannot end timeout retry")
         tile.clear()
+        await exercisePreviewStates(in: fixtures, check: check)
         await exerciseViewers(in: fixtures, check: check)
         NSLog("GALLERY summary checks=%d failures=%d skipped=0", checks, failures)
         return failures == 0 ? 0 : 1
+    }
+
+    private static func exercisePreviewStates(in fixtures: URL, check: (Bool, String) -> Void) async {
+        guard let image = NSImage(contentsOf: fixtures.appendingPathComponent("LIVE_0001.jpg"))?
+            .cgImage(forProposedRect: nil, context: nil, hints: nil) else { check(false, "preview fixture"); return }
+        let source = SynchronousThumbnailLibrary(), assets = FakeAssets(count: 2)
+        let snapshot = GallerySnapshot.photos(assets, source, .init())
+        let pool = ThumbnailGalleryRequests(snapshot)
+        let tile = ThumbnailGalleryItem(), twin = ThumbnailGalleryItem()
+        func hasPreview() -> Bool { tile.view.layer?.sublayers?.contains { $0.contents as AnyObject? === image } == true }
+        func retry() -> NSAccessibilityCustomAction? { tile.view.accessibilityCustomActions()?.first }
+        let title = L10n.t("photoLibrary.retry", "重试")
+        let loading = L10n.t("photoLibrary.loading", "正在载入…")
+        let cloud = L10n.t("photoLibrary.cloud", "此照片储存在 iCloud 中。")
+        for item in [tile, twin] {
+            _ = item.view
+            item.bind(snapshot, at: 0, current: 0, activate: {})
+            item.load(using: pool, edge: 140, fill: false)
+        }
+        check(source.requests.count == 1 && tile.view.accessibilityLabel()?.contains(loading) == true && retry() == nil,
+              "shared pending request exposes loading without retry")
+        let old = source.requests.first
+        old?.finish(.image(image, final: false))
+        check(hasPreview() && pool.inFlight == 1 && tile.view.accessibilityLabel()?.contains(loading) == true,
+              "a degraded preview remains pending")
+        old?.finish(.cloud)
+        let action = retry()
+        check(hasPreview() && tile.view.accessibilityLabel()?.contains(cloud) == true && action?.name == title &&
+              twin.view.accessibilityLabel()?.contains(cloud) == true, "both subscribers retain the preview and distinguish iCloud")
+        let started = action?.handler?()
+        check(started == true && action?.handler?() == false && hasPreview() && retry() == nil &&
+              source.requests.count == 2 && !source.requests.contains(where: \.network) && twin.view.accessibilityLabel()?.contains(cloud) == true,
+              "accessible retry is local, single-use and scoped to one tile")
+        old?.finish(.failure)
+        source.requests.last?.finish(.failure)
+        let unavailable = L10n.t("gallery.previewFailed", "无法载入预览。")
+        check(hasPreview() && tile.view.accessibilityLabel()?.contains(unavailable) == true && retry()?.name == title,
+              "failure preserves the existing preview and offers a new retry")
+        let button = tile.view.subviews.compactMap { $0 as? NSButton }.first { !$0.isHidden }
+        button?.performClick(nil)
+        check(source.requests.count == 3 && pool.inFlight == 1, "retry button requests the same photo")
+        source.requests.last?.finish(.image(image, final: true))
+        check(hasPreview() && retry() == nil && button?.isHidden == true && tile.view.accessibilityLabel()?.contains(unavailable) == false,
+              "final preview clears the retry controls")
+        tile.load(using: pool, edge: 320, fill: false)
+        source.permission = .denied
+        source.requests.last?.finish(.image(image, final: false))
+        check(!hasPreview() && pool.inFlight == 0 && retry() == nil, "permission loss removes pixels and retry")
+        source.permission = .allowed
+        source.earlyResult = .failure
+        tile.bind(snapshot, at: 1, current: 0, activate: {})
+        tile.load(using: pool, edge: 128, fill: false)
+        source.earlyResult = nil
+        check(pool.inFlight == 0 && retry()?.handler?() == true && pool.inFlight == 1,
+              "synchronous failure leaves a usable retry after the request ID arrives")
+        tile.clear()
+        check(pool.inFlight == 0 && source.requests.last.map { source.cancelled.contains($0.token) } == true,
+              "reuse cancels the replacement request after synchronous failure")
+        let stale = twin.view.accessibilityCustomActions()?.first
+        let folder = GallerySnapshot.folder([ImageItem(url: fixtures.appendingPathComponent("missing.jpg"))], OperationQueue())
+        twin.bind(folder, at: 0, current: 0, activate: {})
+        check(stale?.handler?() == false && twin.view.accessibilityCustomActions()?.isEmpty != false &&
+              twin.view.accessibilityLabel()?.contains(cloud) == false, "a reused tile rejects the old source's retry action")
+        let local = ThumbnailGalleryRequests(folder)
+        twin.load(using: local, edge: 128, fill: false)
+        for _ in 0..<200 where local.inFlight > 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(twin.view.accessibilityLabel()?.contains(unavailable) == true && twin.view.accessibilityCustomActions()?.first?.handler?() == true &&
+              local.inFlight == 1, "folder decode failures can retry the bound file")
+        tile.clear()
+        twin.clear()
+        check(local.inFlight == 0, "clearing a folder tile cancels its retry")
     }
 
     private static func hasCount(_ panel: ThumbnailGalleryView, _ selected: Int, _ total: Int) -> Bool {
@@ -475,6 +547,8 @@ enum ThumbnailGallerySelfTest {
                   "switching directories cancels a pending commit without transferring selection")
         } else { check(false, "enter 50k gallery in viewer window") }
 
+        GalleryPreferences.size = 0.25
+        GalleryPreferences.fill = false
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)
         let owner = ViewerWindowController()
@@ -483,6 +557,7 @@ enum ThumbnailGallerySelfTest {
         libraryWindow.alphaValue = 0
         libraryWindow.orderBack(nil)
         defer { photos.stop(); owner.close() }
+        libraryWindow.setContentSize(NSSize(width: 720, height: 440))
         source.loads.last?.finish([], FakeAssets(count: 10000))
         photos.view.layoutSubtreeIfNeeded()
         let boundary = source.requests.count
@@ -493,6 +568,50 @@ enum ThumbnailGallerySelfTest {
         check(hasCount(panel, 2, 10000), "Photos counts the Command-click selection")
         try? await Task.sleep(nanoseconds: 150_000_000)
         check(source.requests.count > boundary && source.requests.dropFirst(boundary).allSatisfy { !$0.network }, "Photos only requests local previews")
+        if let collection = libraryWindow.firstResponder as? NSCollectionView,
+           let draft = NSImage(contentsOf: dir.appendingPathComponent("Frame-0.jpg"))?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            // Drain the bounded pool in request order, leaving one pending and three retry states.
+            var cursor = boundary
+            while cursor < source.requests.count {
+                let request = source.requests[cursor]
+                cursor += 1
+                switch request.asset {
+                case "0": request.finish(.image(draft, final: false)); request.finish(.cloud)
+                case "1": request.finish(.failure)
+                case "2": request.finish(.cloud)
+                case "3": break
+                default: request.finish(.image(draft, final: true))
+                }
+            }
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                libraryWindow.appearance = NSAppearance(named: appearance)
+                photos.view.layoutSubtreeIfNeeded()
+                capture(panel, named: "gallery-status-\(appearance.rawValue)")
+            }
+            let before = source.requests.count
+            if let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: libraryWindow.windowNumber, context: nil, characters: " ",
+                                           charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49) {
+                Shortcuts.set(KeyCombo(keyCode: 49, chars: " "), for: .info)
+                collection.keyDown(with: space)
+                check(source.requests.count == before, "a custom Space binding takes precedence over retry")
+                Shortcuts.set(ShortcutAction.info.defaultCombo, for: .info)
+                collection.keyDown(with: space)
+                collection.keyDown(with: space)
+            }
+            check(source.requests.count == before + 1 && source.requests.last?.asset == "1" && source.requests.last?.network == false,
+                  "Space retries the focused preview once")
+            source.requests.last?.finish(.image(draft, final: true))
+            let cloud = collection.item(at: IndexPath(item: 2, section: 0))?.view
+            if let button = cloud?.subviews.compactMap({ $0 as? NSButton }).first(where: { !$0.isHidden }) {
+                let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: panel.superview)
+                check(panel.hitTest(point) === button, "retry button receives mouse clicks")
+                button.performClick(nil)
+            } else { check(false, "cloud tile exposes retry") }
+            check(source.requests.count == before + 2 && source.requests.last?.asset == "2" && source.requests.last?.network == false &&
+                  panel.selection.selected == [0, 1] && panel.selection.focus == 1 && libraryWindow.firstResponder === collection,
+                  "retrying another cell preserves focus, selection and local-only access")
+        } else { check(false, "preview keyboard and pointer fixture") }
         check(!photos.canDeleteFromPhotosLibrary(nil), "Photos deletion blocked during gallery")
         let empty = fixtures.appendingPathComponent("empty-gallery-source")
         do { try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true) }

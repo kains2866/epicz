@@ -4,11 +4,16 @@ import AppKit
 @MainActor
 final class ThumbnailGalleryRequests {
     struct Key: Hashable { let index: Int; let pixels: CGFloat }
+    enum Preview {
+        case image(CGImage, final: Bool), cloud, failure
+        // Access or asset identity changed. Even a previously delivered draft must go.
+        case invalidated
+    }
     private final class Ticket {
         var cancel: (() -> Void)?
         var cancellationRequested = false
         var timeout: DispatchWorkItem?
-        var subscribers = [UUID: (CGImage?) -> Void]()
+        var subscribers = [UUID: (Preview) -> Void]()
     }
     private let snapshot: GallerySnapshot
     private let timeoutInterval: TimeInterval
@@ -24,7 +29,7 @@ final class ThumbnailGalleryRequests {
         self.timeoutInterval = timeoutInterval
     }
 
-    func request(_ key: Key, receive: @escaping (CGImage?) -> Void) -> () -> Void {
+    func request(_ key: Key, receive: @escaping (Preview) -> Void) -> () -> Void {
         let id = UUID()
         let ticket = tickets[key] ?? Ticket()
         ticket.subscribers[id] = receive
@@ -66,37 +71,41 @@ final class ThumbnailGalleryRequests {
             let key = pending.removeFirst()
             guard let ticket = tickets[key] else { continue }
             active.insert(key)
-            let deliver: (CGImage?, Bool) -> Void = { [weak self, weak ticket] image, final in
+            let deliver: (Preview) -> Void = { [weak self, weak ticket] result in
                 guard let self, let ticket, self.tickets[key] === ticket else { return }
-                if final { self.end(key, ticket, cancel: false) }
-                for receive in ticket.subscribers.values { receive(image) }
+                switch result {
+                case .image(_, final: false): break
+                default: self.end(key, ticket, cancel: false)
+                }
+                for receive in ticket.subscribers.values { receive(result) }
             }
-            guard (0..<snapshot.count).contains(key.index) else { deliver(nil, true); continue }
+            guard (0..<snapshot.count).contains(key.index) else { deliver(.invalidated); continue }
             switch snapshot {
             case .folder(let files, let queue):
                 let file = files[key.index]
                 let loader = ImageLoader.shared
                 if let hit = loader.cachedThumb(for: file.url, stamp: file.thumbnailStamp, minimum: key.pixels) {
-                    deliver(hit, true); continue
+                    deliver(.image(hit, final: true)); continue
                 }
                 let op = BlockOperation()
                 op.addExecutionBlock { [weak op] in
                     guard op?.isCancelled == false else { return }
                     let result = loader.thumb(for: file.url, targetPixel: key.pixels, stamp: file.thumbnailStamp)
-                    DispatchQueue.main.async { deliver(result, true) }
+                    DispatchQueue.main.async { deliver(result.map { .image($0, final: true) } ?? .failure) }
                 }
                 ticket.cancel = { op.cancel() }
                 op.completionBlock = { [weak op] in
-                    if op?.isCancelled == true { DispatchQueue.main.async { deliver(nil, true) } }
+                    if op?.isCancelled == true { DispatchQueue.main.async { deliver(.failure) } }
                 }
                 queue.addOperation(op)
             case .photos(let assets, let source, _):
-                guard source.permission == .allowed else { deliver(nil, true); continue }
+                guard source.permission == .allowed else { deliver(.invalidated); continue }
                 let asset = assets.item(at: key.index)
-                let timeout = DispatchWorkItem { [weak self, weak ticket] in
+                let timeout = DispatchWorkItem { [weak self, weak ticket, weak source] in
                     guard let self, let ticket, self.tickets[key] === ticket else { return }
                     self.end(key, ticket, cancel: true)
-                    for receive in ticket.subscribers.values { receive(nil) }
+                    let valid = source?.permission == .allowed && source?.isCurrent(asset) == true
+                    for receive in ticket.subscribers.values { receive(valid ? .failure : .invalidated) }
                 }
                 ticket.timeout = timeout
                 DispatchQueue.main.asyncAfter(deadline: .now() + timeoutInterval, execute: timeout)
@@ -106,14 +115,15 @@ final class ThumbnailGalleryRequests {
                     guard let source, source.permission == .allowed, source.isCurrent(asset) else {
                         if case .image(_, final: false) = result {
                             self.end(key, ticket, cancel: true)
-                            for receive in ticket.subscribers.values { receive(nil) }
+                            for receive in ticket.subscribers.values { receive(.invalidated) }
                             return
                         }
-                        deliver(nil, true); return
+                        deliver(.invalidated); return
                     }
                     switch result {
-                    case let .image(image, final): deliver(image, final)
-                    case .cloud, .failure: deliver(nil, true)
+                    case let .image(image, final): deliver(.image(image, final: final))
+                    case .cloud: deliver(.cloud)
+                    case .failure: deliver(.failure)
                     }
                 }
                 // PhotoKit may deliver a degraded image before returning the request ID.

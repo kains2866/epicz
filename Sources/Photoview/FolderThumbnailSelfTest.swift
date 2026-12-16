@@ -2,7 +2,7 @@
 import AppKit
 import Photos
 
-private final class SynchronousThumbnailLibrary: FakeLibrary {
+final class SynchronousThumbnailLibrary: FakeLibrary {
     var earlyResult: LibraryImageResult?
     override func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                           resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
@@ -10,7 +10,7 @@ private final class SynchronousThumbnailLibrary: FakeLibrary {
         let id = super.request(item: item, size: size, version: version, resize: resize, network: network,
                                progress: progress, completion: completion)
         if let earlyResult {
-            staleAssetIDs.insert(item.id)
+            if case .image = earlyResult { staleAssetIDs.insert(item.id) }
             completion(earlyResult, nil)
         }
         return id

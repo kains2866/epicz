@@ -578,9 +578,17 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
     func handle(_ event: NSEvent) {
         guard let combo = KeyCombo(event: event) else { return }
-        let action = Shortcuts.owner(of: combo)
+        let space = combo.keyCode == 49 && combo.modifiers.isEmpty
+        // The viewer's default Space preview is unavailable in the gallery.
+        let action = Shortcuts.owner(of: combo, excluding: space ? .peek : nil)
         if event.keyCode == 53 { cancelOperation(nil); return }
         guard !suspended, committing == nil else { return }
+        if space, action == nil {
+            guard !event.isARepeat, !trackingZoom else { return }
+            let path = IndexPath(item: selection.focus, section: 0)
+            (grid.item(at: path) as? ThumbnailGalleryItem)?.retry()
+            return
+        }
         let localKey = [36, 76, 48, 123, 124, 125, 126].contains(event.keyCode) && !combo.isMenuCombo
         if let action, Shortcuts.isCustomized(action) || !localKey {
             if event.isARepeat && !action.allowsViewerRepeat { return }

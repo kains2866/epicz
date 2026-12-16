@@ -1838,6 +1838,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "gallery.size" = "Cỡ hình thu nhỏ trong thư viện";
 "gallery.open" = "Mở một ảnh";
 "gallery.focus" = "Tiêu điểm ở mục %d";
+"gallery.previewFailed" = "Không thể tải bản xem trước.";
 "guide.galleryLayout" = "Vừa khung hiển thị toàn bộ ảnh. Lấp đầy cắt các cạnh của hình thu nhỏ để phủ kín ô.";
 "guide.gallerySelect" = "Giữ ⌘ và bấm để chọn nhiều ảnh hoặc giữ ⇧ và bấm để chọn một dải ảnh. Nhấn Esc để quay lại và hủy thay đổi vùng chọn.";
 "guide.galleryOpen" = "Nhấn ↩ hoặc kéo thanh trượt trong thư viện đến cuối rồi thả để mở ảnh đang được đặt tiêu điểm và giữ nguyên vùng chọn.";

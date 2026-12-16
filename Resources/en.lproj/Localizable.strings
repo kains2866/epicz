@@ -1850,6 +1850,7 @@ Drop a folder or image to open";
 "gallery.size" = "Gallery thumbnail size";
 "gallery.open" = "Open Single Photo";
 "gallery.focus" = "Focus on item %d";
+"gallery.previewFailed" = "Couldn’t load the preview.";
 "guide.galleryLayout" = "Fit shows the entire photo. Fill crops the thumbnail edges to fill each cell.";
 "guide.gallerySelect" = "⌘-click to select multiple photos or ⇧-click to select a range. Press Esc to return and discard selection changes.";
 "guide.galleryOpen" = "Press ↩ or release the gallery slider at the far end to open the focused photo and keep the selection.";
