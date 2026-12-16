@@ -202,8 +202,7 @@ final class ViewerControlVisibility {
         return result
     }
 
-    func pointerMoved(to point: CGPoint, in area: NSRect) {
-        let buttons = NSEvent.pressedMouseButtons
+    func pointerMoved(to point: CGPoint, in area: NSRect, buttons: Int) {
         guard buttons == 0 else {
             trace("move ignored point=\(point) pressed=\(buttons)")
             return

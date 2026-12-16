@@ -222,17 +222,10 @@ enum FilmstripCenterSelfTest {
             guard let viewer = viewers.first(where: { $0.view.window === window }) else { return }
             let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
             let context = "\(scenario) \(type(of: viewer)) window=\(window.windowNumber) key=\(window.isKeyWindow) " +
-                "responder=\(responder) pressed=\(NSEvent.pressedMouseButtons) mouse=\(window.mouseLocationOutsideOfEventStream)"
+                "responder=\(responder) physicalButtons=\(NSEvent.pressedMouseButtons) mouse=\(window.mouseLocationOutsideOfEventStream)"
             NSLog("FILMSTRIPCENTER toolbar +%.3f %@ %@", ProcessInfo.processInfo.systemUptime - start, context, event)
         }
         ViewerControlVisibility.debugTrace = trace
-        func waitForRelease() {
-            // The production hover handler ignores moves during a physical drag.
-            guard NSEvent.pressedMouseButtons != 0 else { return }
-            NSLog("FILMSTRIPCENTER toolbar %@ waiting for pressed buttons=%lu", scenario, NSEvent.pressedMouseButtons)
-            let deadline = ProcessInfo.processInfo.systemUptime + 1
-            while NSEvent.pressedMouseButtons != 0 && ProcessInfo.processInfo.systemUptime < deadline { spin(0.01) }
-        }
         func position(_ viewer: NSViewController) -> Int {
             viewer === folder ? folder.folder.index : Int(photos.displayedAsset?.id ?? "") ?? -1
         }
@@ -259,13 +252,14 @@ enum FilmstripCenterSelfTest {
                 let initial = action == backward ? 4 : 0
                 if position(folder) != initial { folder.goTo(initial) }
                 if position(photos) != initial { photos.select(initial) }
-                waitForRelease()
                 let controls = viewers.compactMap { viewer -> NSButton? in
                     viewer.view.layoutSubtreeIfNeeded()
                     guard let button = buttons(viewer.view).first(where: { $0.action == action }) else { return nil }
                     let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view)
                     if let window = button.window { trace(window, "move to=\(point) index=\(position(viewer))") }
-                    if viewer === folder { folder.pointerMoved(to: point) } else { photos.moveBrowsePointer(to: point) }
+                    // The synthetic pointer has its own button state, independent of physical drags.
+                    if viewer === folder { folder.pointerMoved(to: point, buttons: 0) }
+                    else { photos.moveBrowsePointer(to: point, buttons: 0) }
                     return button
                 }
                 guard controls.count == 2 else { check(false, "missing \(action) controls"); continue }
@@ -304,9 +298,8 @@ enum FilmstripCenterSelfTest {
             if mode == .mouseMove {
                 for viewer in viewers { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: viewer.view.window) }
             } else {
-                waitForRelease()
-                folder.pointerMoved(to: NSPoint(x: 360, y: 240))
-                photos.moveBrowsePointer(to: NSPoint(x: 360, y: 240))
+                folder.pointerMoved(to: NSPoint(x: 360, y: 240), buttons: 0)
+                photos.moveBrowsePointer(to: NSPoint(x: 360, y: 240), buttons: 0)
             }
             spin(1.6)
             folder.navigateForward(nil)
@@ -322,7 +315,9 @@ enum FilmstripCenterSelfTest {
         let arrow = NSView(frame: NSRect(x: 12, y: 200, width: 44, height: 56))
         let visibility = ViewerControlVisibility(targets: { $0 == .left ? [arrow] : [] },
                                                  requiredZones: { [.top] }) { _, _ in }
-        visibility.pointerMoved(to: CGPoint(x: 34, y: 228), in: folder.view.bounds)
+        visibility.pointerMoved(to: CGPoint(x: 34, y: 228), in: folder.view.bounds, buttons: 1)
+        check(!visibility.shownZones.contains(.left), "a drag does not reveal the paging control")
+        visibility.pointerMoved(to: CGPoint(x: 34, y: 228), in: folder.view.bounds, buttons: 0)
         visibility.scheduleHide(.left, after: 0.01)
         spin(0.1)
         check(visibility.shownZones == [.left, .top], "hover and required search survive a hide deadline")
@@ -333,7 +328,7 @@ enum FilmstripCenterSelfTest {
             ViewerViewController.toolbarMode = mode
             let tracking = ViewerControlVisibility(targets: { $0 == .left ? [arrow] : [] },
                                                    livePointer: { CGPoint(x: 360, y: 240) }) { _, _ in }
-            tracking.pointerMoved(to: CGPoint(x: 34, y: 328), in: folder.view.bounds)
+            tracking.pointerMoved(to: CGPoint(x: 34, y: 328), in: folder.view.bounds, buttons: 0)
             tracking.scheduleHide(.left, after: 0.01)
             spin(0.1)
             check(!tracking.shownZones.contains(.left), "\(mode) releases hover after dragging away without mouseMoved")

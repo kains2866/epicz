@@ -624,10 +624,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var bottomShown: Bool { shownZones.contains(.bottom) }
 
     /// 鼠标在窗口里移动（p 是 view 坐标）。滚轮、触控板轻扫、按键都不走这里
-    func pointerMoved(to p: CGPoint) {
+    func pointerMoved(to p: CGPoint, buttons: Int = NSEvent.pressedMouseButtons) {
         guard !gallery.active else { return }
         guard peekSaved == nil, compareView == nil, folder.current != nil else { return }
-        controlVisibility.pointerMoved(to: p, in: imageView.frame)
+        controlVisibility.pointerMoved(to: p, in: imageView.frame, buttons: buttons)
     }
 
     /// 全部控件出来，3 秒后收起。自测截图前用它

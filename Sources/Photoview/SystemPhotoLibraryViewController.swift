@@ -2852,9 +2852,9 @@ extension SystemPhotoLibraryViewController {
         }
     }
 
-    func moveBrowsePointer(to point: CGPoint) {
+    func moveBrowsePointer(to point: CGPoint, buttons: Int = NSEvent.pressedMouseButtons) {
         guard canTrackBrowseControls else { updateBrowseBar(); return }
-        controlVisibility.pointerMoved(to: browser.convert(point, from: view), in: canvas.frame)
+        controlVisibility.pointerMoved(to: browser.convert(point, from: view), in: canvas.frame, buttons: buttons)
     }
 
     func exitBrowsePointer() { controlVisibility.pointerExited() }
