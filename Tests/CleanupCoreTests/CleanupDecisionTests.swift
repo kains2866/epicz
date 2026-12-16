@@ -49,6 +49,23 @@ final class CleanupDecisionTests: XCTestCase {
         XCTAssertFalse(model.isStaged(a))
     }
 
+    @MainActor func testConflictWithPartOfBatchInvalidatesDependentUndoSteps() throws {
+        let first = try CleanupDecisions(directory: nil)
+        let second = first.makeSession()
+        let c = CleanupKey(id: "library/C", version: "1")
+        try first.setSeen(true, for: c)
+        try first.setStaged(true, for: [a])
+        try first.setLocked(true, for: [a, b])
+        try second.setLocked(false, for: b)
+        try first.undo()
+        XCTAssertFalse(first.isSeen(c))
+        XCTAssertTrue(first.isLocked(a))
+        XCTAssertFalse(first.isLocked(b))
+        XCTAssertTrue(first.staged.isEmpty)
+        XCTAssertFalse(first.canUndo)
+        XCTAssertTrue(second.canDelete)
+    }
+
     @MainActor func testResetUnopenableStoreRequiresExclusiveOwnership() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let path = directory.appendingPathComponent("decisions.sqlite")

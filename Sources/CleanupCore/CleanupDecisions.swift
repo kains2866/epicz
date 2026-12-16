@@ -255,6 +255,19 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         }
     }
 
+    private func invalidateUndo(touching ids: Set<String>) {
+        // A discarded batch cannot put its other members back either. Older
+        // steps that depend on those receipts would replay against missing rows.
+        var affected = ids
+        var remaining = [Change]()
+        for step in undoStack.reversed() {
+            let members = step.ids
+            if members.isDisjoint(with: affected) { remaining.append(step) }
+            else { affected.formUnion(members) }
+        }
+        undoStack = remaining.reversed()
+    }
+
     private func commit(_ change: Change, undoing: Bool = false, deleted: Set<String> = []) throws {
         guard !deleted.isEmpty || !change.remove.isEmpty || !change.add.isEmpty else { return }
         guard change.add.allSatisfy(\.valid) else { throw CleanupReviewError.invalidDecision }
@@ -271,7 +284,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         for record in change.add { apply(record, adding: true) }
         let touched = deleted.isEmpty ? change.ids : deleted
         for session in state.sessions where session !== self || !deleted.isEmpty {
-            session.undoStack.removeAll { !$0.ids.isDisjoint(with: touched) }
+            session.invalidateUndo(touching: touched)
         }
         guard deleted.isEmpty else { return }
         if undoing { undoStack.removeLast() }
