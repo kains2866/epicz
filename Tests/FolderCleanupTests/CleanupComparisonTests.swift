@@ -1,8 +1,34 @@
 import AppKit
 import XCTest
+@testable import CleanupCore
 @testable import Flipic
 
 final class CleanupComparisonTests: XCTestCase {
+    @MainActor func testReviewGroupsOnlyDirectlyVerifiedPairsAndPreservesCropDirection() throws {
+        let decisions = try CleanupDecisions(directory: nil)
+        let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C", "D"].map { id in
+            (id, CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,
+                              name: id, pixels: .zero, date: nil))
+        })
+        func match(_ a: String, _ b: String, crop: CGRect? = nil) -> CleanupMatch {
+            let evidence = CleanupVisualEvidence(crop: crop, cropInFirst: false, quarterTurns: 0, mirrored: false,
+                colorShift: false, compressed: true, coverage: 1, structuralSimilarity: 1, normalizedError: 0, meanColorOffset: 0)
+            return CleanupMatch(a: a, b: b, evidence: evidence, keeper: a)
+        }
+        let crop = CGRect(x: 0.1, y: 0.2, width: 0.6, height: 0.5)
+        let matches = [match("A", "B"), match("B", "C"), match("C", "A"), match("C", "D", crop: crop)]
+        try decisions.setLocked(true, for: photos["B"]!.key)
+        func rows() -> [CleanupRow] {
+            CleanupReviewState.matchRows(.visual, matches: matches, photos: photos, decisions: decisions)
+        }
+        XCTAssertEqual(rows().count, 2)
+        XCTAssertEqual(rows().first { Set($0.ids) == ["A", "B", "C"] }?.keeper, "B")
+        XCTAssertEqual(rows().first { $0.ids == ["D", "C"] }?.crop, crop)
+        try decisions.setDecision(.later, between: photos["A"]!.key, and: photos["C"]!.key)
+        XCTAssertEqual(rows().count, 3)
+        XCTAssertFalse(rows().contains { $0.ids.contains("A") && $0.ids.contains("C") })
+    }
+
     @MainActor private func photo(_ width: Int = 800) throws -> CGImage {
         try XCTUnwrap(CGContext(data: nil, width: width, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())

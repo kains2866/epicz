@@ -78,21 +78,7 @@ struct CleanupRow {
                 }
             }
         case .visual, .similar:
-            for match in run.matches where (match.evidence == nil) == (section == .similar) {
-                guard let a = photos[match.a], let b = photos[match.b], a.digest == nil || a.digest != b.digest,
-                      decisions.isPending(a.key, b.key) else { continue }
-                var labels = [section.title]
-                if let evidence = match.evidence {
-                    if evidence.crop != nil { labels.append(cleanupText("crop")) }
-                    if evidence.colorShift { labels.append(cleanupText("color")) }
-                    if evidence.transformed { labels.append(cleanupText("transform")) }
-                    if evidence.compressed { labels.append(cleanupText("compression")) }
-                }
-                let reversed = match.evidence?.crop != nil && match.evidence?.cropInFirst == false
-                let keeper = [a, b].first { decisions.isLocked($0.key) || decisions.isKept($0.key) }?.id ?? match.keeper
-                rows.append(CleanupRow(id: section.rawValue + a.id + "/" + b.id, ids: reversed ? [b.id, a.id] : [a.id, b.id],
-                                       title: labels.joined(separator: " · "), keeper: keeper, crop: match.evidence?.crop))
-            }
+            return matchRows(section, matches: run.matches, photos: photos, decisions: decisions)
         case .quality, .pending, .locked:
             for id in run.order {
                 guard let photo = photos[id] else { continue }
@@ -111,5 +97,42 @@ struct CleanupRow {
             }
         }
         return rows
+    }
+
+    static func matchRows(_ section: CleanupSection, matches: [CleanupMatch], photos: [String: CleanupPhoto],
+                          decisions: CleanupDecisions) -> [CleanupRow] {
+        var pairs = [Set<String>: CleanupMatch]()
+        var groups = [[String]]()
+        var edges = [(String, String)]()
+        for match in matches where (match.evidence == nil) == (section == .similar) {
+            guard let a = photos[match.a], let b = photos[match.b], a.digest == nil || a.digest != b.digest,
+                  decisions.isPending(a.key, b.key) else { continue }
+            pairs[[a.id, b.id]] = match
+            // Crop coordinates are specific to one ordered pair. Keep its wider frame pinned.
+            if let evidence = match.evidence, evidence.crop == nil { edges.append((a.id, b.id)) }
+            else if match.evidence?.cropInFirst == false { groups.append([b.id, a.id]) }
+            else { groups.append([a.id, b.id]) }
+        }
+        groups += CleanupVisualGroups.groups(edges)
+        return groups.map { ids in
+            var votes = [String: Int]()
+            var evidence = [CleanupVisualEvidence]()
+            for (i, id) in ids.enumerated() {
+                for other in ids.prefix(i) {
+                    guard let match = pairs[[id, other]] else { continue }
+                    votes[match.keeper, default: 0] += 1
+                    if let proof = match.evidence { evidence.append(proof) }
+                }
+            }
+            var labels = [section.title]
+            if evidence.contains(where: { $0.crop != nil }) { labels.append(cleanupText("crop")) }
+            if evidence.contains(where: \.colorShift) { labels.append(cleanupText("color")) }
+            if evidence.contains(where: \.transformed) { labels.append(cleanupText("transform")) }
+            if evidence.contains(where: \.compressed) { labels.append(cleanupText("compression")) }
+            let protected = ids.compactMap { photos[$0]?.key }.first { decisions.isLocked($0) || decisions.isKept($0) }
+            let keeper = protected?.id ?? ids.max { votes[$0, default: 0] < votes[$1, default: 0] }
+            return CleanupRow(id: section.rawValue + ids.joined(separator: "\0"), ids: ids,
+                              title: labels.joined(separator: " · "), keeper: keeper, crop: evidence.first?.crop)
+        }
     }
 }
