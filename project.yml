@@ -33,13 +33,10 @@ targets:
   PhotoKitProtocolCore:
     templates: [Core]
   CleanupCore:
-    type: library.static
-    platform: macOS
-    sources: [Sources/CleanupCore]
+    templates: [Core]
     settings:
       base:
         DEFINES_MODULE: YES
-        OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
   CleanupCoreTests:
     type: bundle.unit-test
     platform: macOS
@@ -49,7 +46,6 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        OTHER_SWIFT_FLAGS: "$(inherited) -package-name Flipic"
   Flipic:
     type: application
     platform: macOS

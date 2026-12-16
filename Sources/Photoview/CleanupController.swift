@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 
 /// 清理模式：盖在看图界面上的整窗视图。左侧四个分类，右侧网格，底部移到废纸篓。
@@ -982,3 +983,4 @@ final class CleanupPreviewView: NSView {
 
     override func mouseDown(with event: NSEvent) {}
 }
+#endif

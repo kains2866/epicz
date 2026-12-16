@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import Vision
 
@@ -187,3 +188,4 @@ final class LibraryCleanupScan {
         return (groups, keepers)
     }
 }
+#endif
