@@ -135,12 +135,13 @@ enum SystemPhotoLibraryPreviewSelfTest {
             ZoomableImageView.mouseWheelZooms = false
             ZoomableImageView.wheelNavigates = true
             ZoomableImageView.hWheelNavigates = true
-            func scroll(_ dy: Int32, x: Int32 = 0, age: Double = 0, phase: Int64 = 0, momentum: Int64 = 0) {
+            func scroll(_ dy: Int32, x: Int32 = 0, age: Double = 0, phase: Int64 = 0, momentum: Int64 = 0,
+                        at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
                 let precise = phase != 0
                 guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line,
                                        wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0) else { return }
                 cg.flags = []
-                cg.timestamp = UInt64((ProcessInfo.processInfo.systemUptime - age) * 1e9)
+                cg.timestamp = UInt64((time - age) * 1e9)
                 cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
                 cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
                 if let event = NSEvent(cgEvent: cg) { canvas.scrollWheel(with: event) }
@@ -166,16 +167,17 @@ enum SystemPhotoLibraryPreviewSelfTest {
             viewer.goFirst(nil)
             finish()
             RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            scroll(-1)
-            scroll(1, phase: 1)
-            scroll(50, phase: 2)
-            scroll(0, phase: 4)
+            // Specify input intervals directly. A busy run loop may take longer
+            // than the wheel's 180 ms interruption window to service an 80 ms timer.
+            let start = ProcessInfo.processInfo.systemUptime
+            scroll(-1, at: start)
+            scroll(1, phase: 1, at: start + 0.01)
+            scroll(50, phase: 2, at: start + 0.02)
+            scroll(0, phase: 4, at: start + 0.03)
             check(viewer.displayedAsset?.id == "0", "a fresh trackpad gesture takes over from the wheel")
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            scroll(-1)
+            scroll(-1, at: start + 0.08)
             check(viewer.displayedAsset?.id == "0", "the interrupted wheel stream cannot reclaim control")
-            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-            scroll(-1)
+            scroll(-1, at: start + 0.33)
             check(viewer.displayedAsset?.id == "1", "the wheel works again after a pause")
             viewer.goFirst(nil)
         }
