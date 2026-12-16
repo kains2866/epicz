@@ -413,6 +413,20 @@ extension ViewerViewController {
             let png = url("pair.png")
             let pngResult = Self.transfer([png], to: pngOnly, move: false)
             check(pngResult.files == [png], "export of a same-stem PNG leaves the pair's XMP alone")
+            let copySource = pngOnly.appendingPathComponent("snapshot.nef")
+            let copySide = pngOnly.appendingPathComponent("snapshot.xmp")
+            try data.write(to: copySource)
+            try Data(sidecarText.utf8).write(to: copySide)
+            let copyReceipt = Self.deliverySnapshot([copySource])!
+            try Data("new sidecar".utf8).write(to: copySide, options: .atomic)
+            check(Self.transfer([copySource], to: copy, move: false, expected: copyReceipt).files.isEmpty,
+                  "default copy rejects a replaced XMP before writing any group member")
+            try fm.removeItem(at: copySide)
+            check(Self.transfer([copySource], to: copy, move: false, expected: copyReceipt).files.isEmpty,
+                  "default copy rejects a missing reviewed XMP")
+            try data.write(to: copySource, options: .atomic)
+            check(Self.transfer([copySource], to: copy, move: false, expected: copyReceipt).files.isEmpty,
+                  "default copy rejects a replaced original")
 
             let move = dir.appendingPathComponent("move", isDirectory: true)
             opened.debugExportTarget = move
@@ -722,6 +736,10 @@ extension ViewerViewController {
             check(failedRename && refused && opened.actionURLs.isEmpty && RawFileSafety.pathExists(queued)
                   && (try? Data(contentsOf: rejectedMovie)) == Data([1, 2, 3]) && Self.lastTrash == nil,
                   "all rejected rename groups require reselection before Trash")
+            opened.syncFilmstripSelection()
+            check(opened.exportableTargets().isEmpty && !opened.canCopyToFavorite &&
+                  opened.filmstrip.collectionView.selectionIndexPaths.isEmpty,
+                  "refresh cannot restore an invalid selection for export or delivery")
             if Self.lastTrash != nil { opened.undo(nil) }
             opened.filmstripClicked(0, [])
             check(opened.actionURLs == [queued], "explicit reselection enables the current photo")

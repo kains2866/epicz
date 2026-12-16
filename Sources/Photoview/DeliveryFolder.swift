@@ -128,7 +128,7 @@ extension ViewerViewController {
     }
 
     var canCopyToFavorite: Bool {
-        mainViewerActive && cleanup == nil && folder.current != nil && !isProcessing && view.window?.attachedSheet == nil
+        mainViewerActive && cleanup == nil && folder.current != nil && !needsReselection && !isProcessing && view.window?.attachedSheet == nil
     }
 
     @objc func copyToFavorite(_ sender: NSMenuItem) {
@@ -136,15 +136,17 @@ extension ViewerViewController {
               let window = view.window, let source = folder.current?.url.deletingLastPathComponent() else { return }
         let selection = actionURLs, generation = folderGeneration
         let urls = folder.withHiddenPartners(selection)
+        let review = transferReview(urls)
         isProcessing = true
         ratingQueue.async { [weak self] in
+            let reviewed = review().identities
             let expected = Self.deliverySnapshot(urls)
             let extras = CopySidecars.find(urls)
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self else { return }
                 self.isProcessing = false
                 guard let window, self.view.window === window, self.canCopyToFavorite else { return }
-                guard let expected, self.folderGeneration == generation, self.actionURLs == selection,
+                guard let expected, expected == reviewed, self.folderGeneration == generation, self.actionURLs == selection,
                       self.folder.withHiddenPartners(selection) == urls else {
                     self.flash(RawFileSafety.unverifiedMessage); return
                 }

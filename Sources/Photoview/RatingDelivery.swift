@@ -105,7 +105,9 @@ extension ViewerViewController {
     private func copyRatingBatches(_ batches: [RatingDelivery.Batch]) {
         isProcessing = true
         flash(L10n.t("pro.splitting", "正在分文件夹…"))
+        Self.folderWrites.enter()
         ratingQueue.async { [weak self] in
+            defer { ViewerViewController.folderWrites.leave() }
             let messages = batches.map { batch -> String in
                 do {
                     let failed = try batch.copy()
