@@ -455,6 +455,17 @@ extension ViewerViewController {
             release.signal()
             _ = await waitFor { !opened.debugScanningFolder }
             if Self.lastTrash != nil { opened.undo(nil) }
+            opened.open(url: survivor)
+            opened.debugStopFolderWatcher()
+            opened.folder.setMarked(true, url: survivor)
+            let filteredTarget = pending.appendingPathComponent("export", isDirectory: true)
+            opened.debugExportTarget = filteredTarget
+            opened.exportToFolder(nil)
+            opened.toggleMarkedOnly(nil)
+            let scopeChecked = await waitFor { !opened.isProcessing }
+            check(scopeChecked && opened.folder.count == 1 && [survivor, victim].allSatisfy(RawFileSafety.pathExists)
+                  && !RawFileSafety.pathExists(filteredTarget), "changing the visible scope cancels pending move export")
+            opened.debugExportTarget = nil
             opened.open(url: raw)
             await withCheckedContinuation { continuation in
                 opened.applyRatingFilter(4) { continuation.resume() }
@@ -786,6 +797,19 @@ extension ViewerViewController {
                 let crossDir = mounted.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 let crossSource = review.appendingPathComponent("cross-trash", isDirectory: true)
                 for folder in [crossDir, crossSource] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+                if try crossDir.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == true {
+                    let caseDir = mounted.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    try fm.createDirectory(at: caseDir, withIntermediateDirectories: false)
+                    let still = caseDir.appendingPathComponent("LIVE.heic")
+                    try data.write(to: still)
+                    let pair = Dictionary(uniqueKeysWithValues: ["live.jpg", "live.mov"].map {
+                        (caseDir.appendingPathComponent($0), crossSource.appendingPathComponent($0))
+                    })
+                    for file in pair.values { try data.write(to: file) }
+                    let restored = Trash.restore(pair, identities: pair.compactMapValues { RawFileSafety.FileIdentity(at: $0) })
+                    check(restored.restored == Set(pair.keys) && LivePhoto.movie(for: still) == nil &&
+                          (try? Data(contentsOf: still)) == data, "case-sensitive restore preserves a differently cased still")
+                }
                 let crossRecord = Dictionary(uniqueKeysWithValues: legacyNames.map {
                     (crossDir.appendingPathComponent($0), crossSource.appendingPathComponent($0))
                 })

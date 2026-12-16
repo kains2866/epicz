@@ -142,7 +142,7 @@ enum BatchRenameEngine {
     #endif
     struct Outcome {
         var newNameMap: [URL: String] = [:]
-        var selectionIdentities: [URL: RawFileSafety.FileIdentity] = [:]
+        var selectionGroups = Review()
         var renamed: Int { newNameMap.count }
         var undoGroups: [Group] = []
         var blockedReason: String?
@@ -156,19 +156,22 @@ enum BatchRenameEngine {
         }
     }
 
-    static func undo(_ groups: [Group]) -> Outcome {
+    static func undo(_ groups: [Group], migrateMark: (URL, URL) -> Bool = CardMarks.rename(from:to:)) -> Outcome {
         var result = Outcome()
         for group in groups.reversed() {
             guard let main = group.first else { continue }
             do {
                 let reversed = try ViewerViewController.renamePhoto(from: main.destination, to: main.source,
-                                                                   known: [], reversing: group)
+                                                                   known: [], reversing: group, migrateMark: migrateMark)
                 result.newNameMap[main.destination] = main.source.lastPathComponent
-                result.selectionIdentities[main.destination] = reversed.first?.identity
+                result.selectionGroups[main.destination] = Dictionary(uniqueKeysWithValues: reversed.map { ($0.destination, $0.identity) })
             } catch {
-                result.selectionIdentities[main.destination] = main.identity
                 result.reject(error)
-                result.undoGroups.append(group)
+                let rolledBack = (error as? RawFileSafety.MoveError)?.rolledBack ?? [:]
+                result.undoGroups.append(group.map { member in
+                    guard let identity = rolledBack[member.destination], member.identity.isSameFile(as: identity) else { return member }
+                    return .init(source: member.source, destination: member.destination, identity: identity)
+                })
             }
         }
         result.undoGroups.reverse()
@@ -184,7 +187,6 @@ enum BatchRenameEngine {
         var reserved = Set<String>()
         var seq = min(Int(Int32.max), max(0, startSeq))
         for item in items {
-            result.selectionIdentities[item.url] = reviewed[item.url]?[item.url]
             let folderURL = item.url.deletingLastPathComponent()
             let ext = item.url.pathExtension
             if ext.lowercased() == "mov", let group = knownGroups[RawFileSafety.GroupKey(item.url)],
@@ -210,6 +212,8 @@ enum BatchRenameEngine {
                 let dest = folderURL.appendingPathComponent(candidate)
                 reserved.insert(candidate.lowercased())
                 planned.append((item.url, dest))
+            } else {
+                result.selectionGroups[item.url] = reviewed[item.url]
             }
             seq += 1
         }
@@ -220,7 +224,7 @@ enum BatchRenameEngine {
                 let group = try ViewerViewController.renamePhoto(from: source, to: destination, known: related, expected: expected)
                 result.undoGroups.append(group)
                 result.newNameMap[source] = destination.lastPathComponent
-                result.selectionIdentities[source] = group.first?.identity
+                result.selectionGroups[source] = Dictionary(uniqueKeysWithValues: group.map { ($0.destination, $0.identity) })
             } catch {
                 result.reject(error)
             }

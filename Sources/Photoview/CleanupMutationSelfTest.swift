@@ -183,6 +183,15 @@ enum CleanupMutationSelfTest {
         try check((try? ViewerViewController.renamePhoto(from: clip, to: destinationMovie, known: [clip, still],
                                                          expected: RawFileSafety.FileIdentity.snapshot([clip]))) == nil)
         try check(RawFileSafety.pathExists(clip) && !RawFileSafety.pathExists(destinationMovie))
+        let liveGroup = try ["trip.jpg", "trip.mov", "trip.srt"].map(write)
+        let group = BatchRenameEngine.execute(items: [ImageItem(url: liveGroup[0])], template: "travel", startSeq: 1)
+        try check(group.renamed == 1 && liveGroup.allSatisfy { !RawFileSafety.pathExists($0) })
+        let rollback = BatchRenameEngine.undo(group.undoGroups, migrateMark: { _, _ in false })
+        try check(rollback.failed == 1 && rollback.undoGroups.count == 1 && liveGroup.allSatisfy { !RawFileSafety.pathExists($0) })
+        try check(BatchRenameEngine.undo(rollback.undoGroups).renamed == 1 && liveGroup.allSatisfy(RawFileSafety.pathExists))
+        _ = try write("trip.heic")
+        let ambiguous = BatchRenameEngine.execute(items: [ImageItem(url: liveGroup[0])], template: "travel", startSeq: 1)
+        try check(ambiguous.failed == 1 && liveGroup.allSatisfy(RawFileSafety.pathExists))
     }
 
     @MainActor

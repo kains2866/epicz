@@ -340,9 +340,25 @@ enum ThumbnailGallerySelfTest {
             } catch { check(false, "atomic overwrite fixture: \(error)") }
         } else { check(false, "enter gallery for replacement") }
 
-        folder.debugStopFolderWatcher()
         folder.open(url: dir)
         folder.debugStopFolderWatcher()
+        for notify in [false, true] {
+            folder.goTo(1)
+            folder.toggleThumbnailGallery(nil)
+            guard let group = folder.gallery.panel else { check(false, "enter gallery for in-place edit"); return }
+            group.click(2, flags: .command, double: false)
+            group.openFocused()
+            let edit = folder.folder.items[1].url
+            do {
+                let handle = try FileHandle(forWritingTo: edit)
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data([1]))
+                try handle.close()
+                if notify { NotificationCenter.default.post(name: .init("FlipicPhotosOverwritten"), object: [edit]) }
+                else { folder.folderDidChange() }
+                check(folder.actionURLs == [folder.folder.items[2].url], "published in-place edit leaves the gallery batch, notification=\(notify)")
+            } catch { check(false, "in-place edit: \(error)") }
+        }
         let needed = 50000 - folder.folder.count
         let synthetic = (0..<needed).map { ImageItem(url: dir.appendingPathComponent("zz-\($0).jpg"),
                                                     modified: Date(timeIntervalSince1970: 1), fileID: UInt64($0 + 1)) }

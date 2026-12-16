@@ -215,6 +215,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var fullRequested = false
     private(set) var folderGeneration = 0 {
         didSet {
+            resetSelectionReview()
             session.resetScans()
             warmup?.cancel()
             warmup = nil
@@ -1276,6 +1277,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard !changed.isEmpty else { return }
         // 更新各窗口中原图和配对文件的版本，再让可见格子查缓存，避免迟到的旧解码重新命中。
         folder.noteOwnWrites(Array(changed))
+        discardChangedSelection(changed)
         refreshGallery()
         prefetchedURLs.subtract(changed)
         loadVisibleFilmstripThumbs()
@@ -1851,6 +1853,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             for url in changes.replacements.keys { ratingCache[url] = nil }
         }
         folder.applyStamps(changes.stamps, replacements: changes.replacements)
+        if !changes.stamps.isEmpty { discardChangedSelection(Set(changes.stamps.keys)) }
         if !changes.stamps.isEmpty {
             ExtDiskCache.shared.register(stamps: changes.stamps.map { ($0.key, $0.value) }, volumeKey: changes.volume?.previewCacheKey)
         }
@@ -2221,6 +2224,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     func goTo(_ index: Int) {
         if index != folder.index, holdForUnsavedRotation({ [weak self] in self?.goTo(index) }) { return }
+        resetSelectionReview()
         lastNavDirection = index >= folder.index ? 1 : -1
         showFirstAfterResort = false
         notePagingStep()
@@ -2581,6 +2585,35 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// ⇧ 点击从这张开始选一段；没有就从当前照片开始
     private var stripAnchor: Int?
+    private var selectionRevision = 0
+    private var reviewedVersions: [URL: FolderWatcher.Stamp] = [:]
+    private var reviewedGroups = BatchRenameEngine.Review()
+
+    private func resetSelectionReview() {
+        selectionRevision &+= 1
+        reviewedVersions.removeAll()
+        reviewedGroups.removeAll()
+    }
+
+    // A scan or another window can publish an in-place edit without changing the inode.
+    // Never transfer the previous gallery selection to that new version.
+    private func discardChangedSelection(_ changes: Set<URL>) {
+        guard !reviewedVersions.isEmpty else { return }
+        let invalid = changes.filter { reviewedVersions[$0] != nil }
+        guard !invalid.isEmpty else { return }
+        photoSearchSelection?.picked.removeAll { invalid.contains($0) }
+        let items = folder.items
+        if let anchor = stripAnchor, items.indices.contains(anchor), invalid.contains(items[anchor].url) { stripAnchor = nil }
+        let cv = filmstrip.collectionView
+        let survivors = cv.selectionIndexPaths.filter { items.indices.contains($0.item) && !invalid.contains(items[$0.item].url) }
+        guard survivors.count != cv.selectionIndexPaths.count else { return }
+        if let first = survivors.min(), let current = folder.current, invalid.contains(current.url) {
+            folder.jump(to: first.item)
+            showImage(resetToFit: true)
+        }
+        cv.selectionIndexPaths = survivors
+        refreshExportControl()
+    }
     /// 多选里换着看某一张时，showImage 不把多选收成一张
     private var keepStripSelection = false
 
@@ -2605,6 +2638,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             compareShow(i)
             return
         }
+        resetSelectionReview()
         let cv = filmstrip.collectionView
         var sel: [Int: IndexPath] = [:]
         for path in cv.selectionIndexPaths where folder.items.indices.contains(path.item) { sel[path.item] = path }
@@ -2652,6 +2686,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             return
         }
         guard cleanup == nil, compareView == nil, folder.count > 0 else { return }
+        resetSelectionReview()
         let cv = filmstrip.collectionView
         if cv.numberOfItems(inSection: 0) != folder.count { cv.reloadData() }
         let all = Set((0..<folder.count).map { IndexPath(item: $0, section: 0) })
@@ -2696,16 +2731,23 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     // The model is the version the user saw. A pending scan may already have read a
     // replacement at the very same path. Only promote matching versions to write receipts.
-    private static func reviewFiles(_ urls: [URL], in items: [ImageItem])
+    private static func reviewFiles(_ urls: [URL], in items: [ImageItem], versions: [URL: FolderWatcher.Stamp],
+                                    groups: BatchRenameEngine.Review)
         -> (companions: [URL: [URL]], identities: [URL: RawFileSafety.FileIdentity]) {
         let selected = Set(urls)
         let companions = Dictionary(uniqueKeysWithValues: selected.map { ($0, Self.companions(of: $0)) })
         var identities = RawFileSafety.FileIdentity.snapshot(urls + companions.values.flatMap { $0 })
         var unchecked = selected
         for item in items where unchecked.remove(item.url) != nil {
-            guard let stamp = item.thumbnailStamp, stamp == FolderWatcher.stamp(of: item.url) else {
+            let url = item.url
+            guard let stamp = versions[url] ?? item.thumbnailStamp, stamp == FolderWatcher.stamp(of: url) else {
                 identities[item.url] = nil
                 continue
+            }
+            if let group = groups[url] {
+                let files = Set([url] + (companions[url] ?? []))
+                if files != Set(group.keys.filter { !RawFileSafety.isSidecar($0) }) ||
+                    !group.allSatisfy({ $0.value.stillMatches($0.key) }) { identities[url] = nil }
             }
         }
         for url in unchecked { identities[url] = nil }
@@ -2719,13 +2761,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard let item = folder.current else { return }
         let photos = folder.withHiddenPartners(picked.isEmpty ? [item.url] : picked)
         let known = folder.knownPhotoFiles
-        let reviewed = folder.allItems
+        let reviewed = folder.allItems, versions = reviewedVersions, groups = reviewedGroups
         let restorePhoto = picked.isEmpty ? item.url : nil
         let folderGen = folderGeneration
         isProcessing = true
         let queue = ratingQueue
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let review = Self.reviewFiles(photos, in: reviewed)
+            let review = Self.reviewFiles(photos, in: reviewed, versions: versions, groups: groups)
             queue.async { [weak self] in
                 let units = photos.map { photo in
                     let files = [photo] + (review.companions[photo] ?? [])
@@ -3029,6 +3071,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
             self.imageView.endGalleryInput()
             if let target {
                 let paths = panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) }
+                self.resetSelectionReview()
+                let items = self.folder.items
+                for path in paths { self.reviewedVersions[items[path.item].url] = items[path.item].thumbnailStamp }
                 self.filmstrip.collectionView.selectionIndexPaths = Set(paths)
                 self.stripAnchor = anchor ?? target
                 let previous = self.keepStripSelection
@@ -4411,6 +4456,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 筛选条件变了：重建缩略图栏、显示符合条件的那张，顶部计数跟着变
     func filterDidChange() {
+        selectionRevision &+= 1
         defer { refreshGallery() }
         refreshPhotoSearchScope(invalidate: true)
         prefetchedURLs.removeAll()
@@ -4600,21 +4646,32 @@ final class ViewerViewController: NSViewController, GalleryHost {
         exitCompare()
         let shown = picked.isEmpty ? folder.items.map(\.url) : picked
         let urls = folder.withHiddenPartners(shown)
-        let items = folder.allItems, generation = folderGeneration
+        let items = folder.allItems, visible = folder.items, generation = folderGeneration
+        let versions = reviewedVersions, groups = reviewedGroups, revision = selectionRevision
+        let summary = picked.isEmpty ? exportSummary(count: shown.count) + "\n" + Self.folderExportScope
+            : L10n.f("exp.f.summaryPicked", "导出选中的 %d 张照片", picked.count)
+        let stillCurrent = { [weak self] in
+            guard let self, self.folderGeneration == generation, self.selectionRevision == revision,
+                  self.stripPicked == picked, self.folder.withHiddenPartners(shown) == urls else { return false }
+            let current = self.folder.items
+            return visible.count == current.count && zip(visible, current).allSatisfy {
+                $0.url == $1.url && $0.thumbnailStamp == $1.thumbnailStamp
+            }
+        }
         isProcessing = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let review = Self.reviewFiles(urls, in: items)
+            let review = Self.reviewFiles(urls, in: items, versions: versions, groups: groups)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isProcessing = false
-                guard self.folderGeneration == generation, self.stripPicked == picked else { return }
-                self.confirmFolderExport(urls, from: source, picked: picked,
+                guard stillCurrent() else { self.flash(RawFileSafety.unverifiedMessage); return }
+                self.confirmFolderExport(urls, from: source, summary: summary, stillCurrent: stillCurrent,
                                          expected: review.identities, selectedCompanions: review.companions)
             }
         }
     }
 
-    private func confirmFolderExport(_ urls: [URL], from source: URL, picked: [URL],
+    private func confirmFolderExport(_ urls: [URL], from source: URL, summary: String, stillCurrent: @escaping () -> Bool,
                                      expected: [URL: RawFileSafety.FileIdentity], selectedCompanions: [URL: [URL]]) {
         let known = folder.knownPhotoFiles
         let folderGen = folderGeneration
@@ -4629,8 +4686,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = L10n.t("exp.f.prompt", "导出到这里")
-        panel.message = picked.isEmpty ? exportSummary(count: folder.items.count) + "\n" + Self.folderExportScope
-            : L10n.f("exp.f.summaryPicked", "导出选中的 %d 张照片", picked.count)
+        panel.message = summary
         let copy = NSButton(radioButtonWithTitle: L10n.t("exp.f.copy", "复制（原文件留在这里）"), target: nil, action: nil)
         let move = NSButton(radioButtonWithTitle: L10n.t("exp.f.move", "移动（从这里移走）"), target: nil, action: nil)
         copy.state = Self.exportFolderMoves ? .off : .on
@@ -4645,8 +4701,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         panel.isAccessoryViewDisclosed = true
         guard let window = view.window else { return }
         panel.beginSheetModal(for: window) { [weak self] resp in
-            guard let self, resp == .OK, let target = panel.url, self.folderGeneration == folderGen,
-                  self.stripPicked == picked, !self.isProcessing else { return }
+            guard let self, resp == .OK, let target = panel.url else { return }
+            guard stillCurrent(), !self.isProcessing else { self.flash(RawFileSafety.unverifiedMessage); return }
             Self.exportFolderMoves = move.state == .on
             self.runFolderExport(urls, to: target, from: source, move: move.state == .on,
                                  known: known, expected: expected, selectedCompanions: selectedCompanions, folderGen: folderGen)
@@ -4680,7 +4736,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 跟照片绑在一起的文件：实况照片的同名 .MOV，视频的低清代理 / 遥测字幕 / 缩略图 / 元数据（见 VideoCompanions），加上 Pro 里设的附属文件
     static func companions(of url: URL) -> [URL] {
         var out: [URL] = []
-        if let mov = LivePhoto.movie(for: url) { out.append(mov) }
+        if let mov = LivePhoto.movie(for: url) {
+            out.append(mov)
+            out.append(contentsOf: VideoCompanions.files(of: mov))
+        }
         for f in VideoCompanions.files(of: url) where !out.contains(f) { out.append(f) }
         for f in linkedFiles?(url) ?? [] where !out.contains(f) { out.append(f) }
         return out
@@ -4693,7 +4752,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 主文件 main 换成名字 newStem（不带扩展名）时，同组的文件 f 该叫什么：视频附属文件按相机的命名规则（GoPro 的 GL…、索尼的 …M01），其余同名换扩展名
     static func companionName(_ f: URL, main: URL, newStem: String) -> String {
-        if Video.isVideo(main), f != main,
+        if f != main,
            let n = VideoCompanions.renamed(f.lastPathComponent, oldStem: main.deletingPathExtension().lastPathComponent, newStem: newStem) {
             return n
         }
@@ -4762,9 +4821,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 return RawFileSafety.FileMove(source: move.source, destination: original.source, identity: move.identity)
             }
         }
+        let sources = Set(members.map(\.source))
         guard RawFileSafety.parent(of: source) == RawFileSafety.parent(of: destination),
+              sources.count == members.count,
               Set(members.map(\.destination)).count == members.count,
-              !directory.changesPairing(adding: members.map(\.destination), removing: Set(members.map(\.source))) else {
+              !directory.changesPairing(adding: members.map(\.source), removing: sources),
+              !directory.changesPairing(adding: members.map(\.destination), removing: sources) else {
             throw RawFileSafety.safetyError(RawFileSafety.linkedMessage)
         }
         // A stationary camera proxy participates in review and undo, but never in rename(2).
@@ -6420,6 +6482,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     func runBatchRename(in directory: URL, operation: @escaping () -> BatchRenameEngine.Outcome) {
         isProcessing = true
         let generation = folderGeneration, selected = actionURLs, current = folder.current?.url
+        let selectionToken = selectionRevision
         Self.folderWrites.enter()
         Task { @MainActor [weak self] in
             defer { ViewerViewController.folderWrites.leave() }
@@ -6436,8 +6499,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 var verified: [URL: (URL, FolderWatcher.Stamp)] = [:]
                 for url in selected {
                     let target = result.newNameMap[url].map { directory.appendingPathComponent($0) } ?? url
-                    guard let expected = result.selectionIdentities[url], let stamp = FolderWatcher.stamp(of: target),
-                          expected.stillMatches(target) else { continue }
+                    guard let expected = result.selectionGroups[url], expected[target] != nil,
+                          let stamp = FolderWatcher.stamp(of: target),
+                          expected.allSatisfy({ $0.value.stillMatches($0.key) }) else { continue }
                     verified[url] = (target, stamp)
                 }
                 return (changes, verified)
@@ -6448,7 +6512,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 return
             }
             self.session.invalidateScan()
+            let restoreSelection = self.selectionRevision == selectionToken && self.folder.current?.url == current
             self.applyFolderScan(changes, confirmed: Set(result.newNameMap.keys))
+            guard restoreSelection else { return }
             let visible = self.folder.items
             let positions = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element.url, $0.offset) })
             func mapped(_ url: URL) -> Int? {
@@ -6456,7 +6522,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
                       visible[index].thumbnailStamp == stamp else { return nil }
                 return index
             }
-            let survivors = selected.compactMap(mapped)
+            self.resetSelectionReview()
+            let survivors = selected.compactMap { url -> Int? in
+                guard let index = mapped(url) else { return nil }
+                let item = visible[index]
+                self.reviewedVersions[item.url] = item.thumbnailStamp
+                self.reviewedGroups[item.url] = result.selectionGroups[url]
+                return index
+            }
             if let index = current.flatMap(mapped) ?? survivors.first, index != self.folder.index {
                 self.folder.jump(to: index)
                 self.showImage(resetToFit: true)

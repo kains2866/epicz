@@ -540,6 +540,27 @@ extension ViewerViewController {
                     waitForRename()
                     check(folder.current?.url == pair[0].url && stripPicked.isEmpty && actionURLs == [pair[0].url]
                           && fm.fileExists(atPath: rejected.path), "undo excludes the rejected replacement")
+                    let movie = rejected.deletingPathExtension().appendingPathExtension("mov")
+                    try? Data([1]).write(to: movie)
+                    filmstripClicked(0, [])
+                    filmstripClicked(2, .command)
+                    let linked = batchRenameItems, linkedReview = BatchRenameEngine.review(linked)
+                    try? Data([2]).write(to: movie, options: .atomic)
+                    runBatchRename(in: selectionDir.standardizedFileURL) {
+                        BatchRenameEngine.execute(items: linked, template: "verified", startSeq: 1, reviewed: linkedReview)
+                    }
+                    waitForRename()
+                    check(folder.current?.url == renamed && actionURLs == [renamed] && (try? Data(contentsOf: movie)) == Data([2]),
+                          "a failed group with a replaced MOV leaves the selection")
+                    undo(nil)
+                    waitForRename()
+                    let later = folder.items[1].url, first = batchRenameItems
+                    runBatchRename(in: selectionDir.standardizedFileURL) {
+                        BatchRenameEngine.execute(items: first, template: "later", startSeq: 1)
+                    }
+                    filmstripClicked(1, [])
+                    waitForRename()
+                    check(folder.current?.url == later && actionURLs == [later], "rename completion preserves a newer user selection")
                 } else { check(false, "capture mixed rename versions") }
             }
         }
