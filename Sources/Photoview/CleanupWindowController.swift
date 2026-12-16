@@ -194,7 +194,11 @@ private final class CleanupPanel: NSWindow {
         changeSection()
     }
 
+    private(set) var minimizedAt: TimeInterval = 0
+    func windowDidMiniaturize(_ notification: Notification) { minimizedAt = ProcessInfo.processInfo.systemUptime }
+
     func present() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         guard let panel = window as? CleanupPanel, panel.handleKey == nil else { return }
         panel.handleKey = { [weak self] event in

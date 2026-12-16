@@ -1809,8 +1809,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.keyWindow?.performClose(nil)
     }
 
-    /// 留在后台时点 Dock 图标：没有窗口就开一个
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let review = sender.windows.compactMap({ $0.windowController as? CleanupWindowController })
+            .filter({ $0.window?.isMiniaturized == true }).max(by: { $0.minimizedAt < $1.minimizedAt }) {
+            review.present()
+            return false
+        }
         if !flag { newViewerWindow().openFolderPanel() }
         return true
     }
