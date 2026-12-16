@@ -1,10 +1,5 @@
-// From the repository root:
-// swiftc -package-name Flipic -Xfrontend -enable-actor-data-race-checks \
-//   Sources/PhotoSearchIndexCore/PhotoSearchIndex.swift \
-//   Sources/Photoview/{AppInfo,L10n,QuietTest,PhotoSearchIndexApp,EpiczPhotoSearch,FileImageSource}.swift \
-//   Sources/PhotoKitProtocolCore/SystemPhotoLibraryResourceIdentity.swift \
-//   Sources/Photoview/SystemPhotoLibrary{Source,Membership,Deletion,Search}.swift \
-//   scripts/test_system_photo_library_source.swift -o .build/library-provider-test
+// bash scripts/test_system_photo_library_source.sh [local-video-file]
+@testable import Flipic
 import AppKit
 import AVFoundation
 import Photos
@@ -276,10 +271,19 @@ private struct ProviderTests {
         precondition(photos.filenameReads == albumOrder.count + 1, "only the edited asset needs a resource lookup")
 
         var changes = 0
-        source.observe { changes += 1 }
+        source.observe { ids in precondition(ids == nil); changes += 1 }
         photos.filenames[0] = "IMG_0.JPG"
+        // An empty change has no matching fetch details under full access.
+        photos.observer?.photoLibraryDidChange(PHChange())
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        wait { drained }
+        precondition(changes == 0, "unrelated changes should not invalidate the album")
+        // Limited access requires revalidation even without incremental fetch details.
+        photos.status = .limited
         photos.observer?.photoLibraryDidChange(PHChange())
         wait { changes == 1 }
+        photos.status = .authorized
         check(load(LibrarySortOrder(key: .name)), [0, 3, 1, 7, 2, 4])
         precondition(photos.filenameReads == 2 * albumOrder.count + 1)
         source.stop()
@@ -423,7 +427,7 @@ private struct ProviderTests {
             source.stop()
             try? FileManager.default.removeItem(at: folder)
         }
-        source.observe {}
+        source.observe { _ in }
         guard let lease = source.searchIndexSourceForScan(), let scan = lease.beginScan() else {
             preconditionFailure("missing synthetic search index source")
         }
@@ -678,7 +682,7 @@ private struct ProviderTests {
         let source: SystemLibraryProviding = SystemPhotoLibrarySource(access: photos)
         photos.status = .notDetermined
         var changes = 0
-        source.observe { changes += 100 }
+        source.observe { _ in changes += 100 }
         precondition(photos.registrations == 0)
         for (status, expected): (PHAuthorizationStatus, LibraryPermission) in [
             (.authorized, .allowed), (.limited, .allowed), (.denied, .denied),
@@ -735,7 +739,7 @@ private struct ProviderTests {
         photos.status = .authorized
 
         precondition(photos.registrations == 1)
-        source.observe { precondition(Thread.isMainThread); changes += 1 }
+        source.observe { _ in precondition(Thread.isMainThread); changes += 1 }
         precondition(photos.registrations == 1)
         photos.observer?.photoLibraryDidChange(PHChange())
         precondition(changes == 0)
