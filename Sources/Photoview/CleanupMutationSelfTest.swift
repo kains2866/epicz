@@ -108,7 +108,10 @@ enum CleanupMutationSelfTest {
         let holding = directory.appendingPathComponent("holding", isDirectory: true)
         try fm.createDirectory(at: holding, withIntermediateDirectories: false)
         let live = [try write("live.jpg"), try write("live.mov")]
-        let independent = try write("independent.jpg")
+        let otherCase = directory.appendingPathComponent("LIVE.heic")
+        try check(RawFileSafety.restoreGroup(for: live[0], among: live + [otherCase]) == live)
+        try check(RawFileSafety.restoreGroup(for: otherCase, among: live + [otherCase]) == [otherCase])
+        let independent = try write("live.png")
         var entries = [URL: URL]()
         for file in live + [independent] {
             let staged = holding.appendingPathComponent(file.lastPathComponent)
@@ -119,6 +122,9 @@ enum CleanupMutationSelfTest {
         let occupied = try write("live.mov")
         // requestedFixtures already verifies the canonical ledger and journal paths.
         try check(!fm.fileExists(atPath: TrashLedger.fileURL.path))
+        let stale = TrashBrowserWindowController.Found(url: entries[live[0]]!, date: Date(), place: "", original: live[0])
+        try check(TrashBrowserWindowController.moveBackToOriginals([stale]) == 0)
+        try check(!fm.fileExists(atPath: live[0].path))
         ViewerViewController.lastTrash = .init(moved: entries, photo: independent, trashedIdentities: identities)
         let outcome = try ViewerViewController.restoreRecentTrash()?.1
         try check(outcome?.restored == [independent] && !fm.fileExists(atPath: live[0].path))

@@ -427,6 +427,17 @@ enum RawFileSafety {
             if !isRelated(original, to: originals) { return [original] }
             return originals.filter { isRelated($0, to: originals) }
         }
+        if !originals.contains(where: isSidecar) {
+            let live = originals.filter { ["jpg", "jpeg", "heic", "heif", "mov"].contains($0.pathExtension.lowercased()) }
+            guard live.contains(original) else { return [original] }
+            // A case-sensitive volume may have a second still whose name differs only in case.
+            // Keep ambiguous legacy pairs together so isRestorableGroup can reject them safely.
+            let movies = live.filter { $0.pathExtension.lowercased() == "mov" }
+            guard movies.count == 1, let movie = movies.first else { return live }
+            let exact = live.filter { exactStem($0) == exactStem(movie) }
+            guard exact.count > 1 else { return live }
+            return exact.contains(original) ? exact : [original]
+        }
         return originals
     }
 

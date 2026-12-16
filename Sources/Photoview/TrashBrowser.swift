@@ -456,7 +456,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
 
     private static func restoreItems(_ items: [Found], to directory: URL?, report: ((String) -> Void)?) -> Int {
         let record = ViewerViewController.lastTrash
-        var moved = record?.moved ?? [:]
+        let moved = record?.moved ?? [:]
         var expected = record?.trashedIdentities ?? moved.compactMapValues { RawFileSafety.FileIdentity(at: $0) }
         let recordedIdentities = expected
         var selected = Set<URL>()
@@ -464,14 +464,13 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         for item in items {
             guard let original = item.original else { continue }
             guard let identity = item.identity,
-                  moved[original].map({ $0.standardizedFileURL == item.url.standardizedFileURL }) ?? true,
-                  expected[original].map({ $0.matchesSnapshot(identity) }) ?? (moved[original] == nil) else {
+                  moved[original]?.standardizedFileURL == item.url.standardizedFileURL,
+                  expected[original]?.matchesSnapshot(identity) == true else {
                 report?(RawFileSafety.unverifiedMessage)
                 expected[original] = nil
                 continue
             }
             expected[original] = identity
-            moved[original] = item.url
             selected.insert(original)
             photos.insert(original)
             for (_, companion) in videoCompanions(of: item) { selected.insert(companion) }

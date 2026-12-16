@@ -119,8 +119,8 @@ enum TrashSelfTest {
             print("trashtest 8-restore-original: trash-failed")
             return
         }
-        let found = TrashBrowserWindowController.Found(url: trashed, date: Date(), place: "test", original: src)
-        let done = TrashBrowserWindowController.moveBackToOriginals([found])
+        let identities = [src: trashed].compactMapValues { RawFileSafety.FileIdentity(at: $0) }
+        let done = Trash.restore([src: trashed], identities: identities).restored.count
         let home = fm.fileExists(atPath: src.path)
         print("trashtest 8-restore-original: moved=\(done) back=\(home ? 1 : 0)")
         try? fm.removeItem(at: src)
