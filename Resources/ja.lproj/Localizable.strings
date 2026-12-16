@@ -167,6 +167,9 @@ Return  表示中の画像を名称変更
 "cleanup.ui.locked" = "ロック中";
 "cleanup.ui.lock" = "ロック";
 "cleanup.ui.unlock" = "ロック解除";
+"cleanup.ui.paused" = "一時停止中";
+"cleanup.ui.stopped" = "停止しました";
+"cleanup.ui.reused" = "%d 枚を再利用";
 "cleanup.ui.pause" = "一時停止";
 "cleanup.ui.resume" = "再開";
 "cleanup.ui.retry" = "再スキャン";
@@ -191,7 +194,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.delete" = "ライブラリ全体から削除";
 "cleanup.ui.warning" = "「写真」と同期中のデバイスから削除されます。「写真」の「最近削除した項目」で復元できます。";
 "cleanup.ui.hardlink" = "ハードリンク";
-"cleanup.ui.progress" = "検証済み %d · スキップしたビデオ %d · 利用不可 %d";
+"cleanup.ui.progress" = "オリジナルを検証済み %d · スキップしたビデオ %d · 利用不可 %d";
 "cleanup.ui.crop" = "トリミング済み";
 "cleanup.ui.color" = "色調整済み";
 "cleanup.ui.transform" = "変形済み";

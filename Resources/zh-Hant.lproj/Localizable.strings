@@ -167,6 +167,9 @@ Return  重新命名目前圖片
 "cleanup.ui.locked" = "已鎖定";
 "cleanup.ui.lock" = "鎖定";
 "cleanup.ui.unlock" = "解鎖";
+"cleanup.ui.paused" = "已暫停";
+"cleanup.ui.stopped" = "已停止";
+"cleanup.ui.reused" = "已重用 %d 張";
 "cleanup.ui.pause" = "暫停";
 "cleanup.ui.resume" = "繼續";
 "cleanup.ui.retry" = "重新掃描";
@@ -191,7 +194,7 @@ Return  重新命名目前圖片
 "cleanup.ui.delete" = "從整個圖庫刪除";
 "cleanup.ui.warning" = "將從「照片」和同步裝置刪除。可在「照片」的「最近刪除」中復原。";
 "cleanup.ui.hardlink" = "硬式連結";
-"cleanup.ui.progress" = "已驗證 %d · 略過影片 %d · 無法使用 %d";
+"cleanup.ui.progress" = "已核對原始檔 %d · 略過影片 %d · 無法使用 %d";
 "cleanup.ui.crop" = "已裁切";
 "cleanup.ui.color" = "已調色";
 "cleanup.ui.transform" = "已變形";

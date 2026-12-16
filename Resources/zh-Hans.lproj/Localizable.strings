@@ -179,6 +179,9 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.locked" = "已锁定";
 "cleanup.ui.lock" = "锁定";
 "cleanup.ui.unlock" = "解锁";
+"cleanup.ui.paused" = "已暂停";
+"cleanup.ui.stopped" = "已停止";
+"cleanup.ui.reused" = "已复用 %d 张";
 "cleanup.ui.pause" = "暂停";
 "cleanup.ui.resume" = "继续";
 "cleanup.ui.retry" = "重新扫描";
@@ -203,7 +206,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.delete" = "从整个图库删除";
 "cleanup.ui.warning" = "将从「照片」及同步设备删除。可在「照片」的「最近删除」中恢复。";
 "cleanup.ui.hardlink" = "硬链接";
-"cleanup.ui.progress" = "已验证 %d · 跳过视频 %d · 不可用 %d";
+"cleanup.ui.progress" = "已核对原件 %d · 跳过视频 %d · 不可用 %d";
 "cleanup.ui.crop" = "已裁剪";
 "cleanup.ui.color" = "已调色";
 "cleanup.ui.transform" = "已变换";

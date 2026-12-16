@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import CleanupCore
 @testable import Flipic
 
 final class FolderCleanupTests: XCTestCase {
@@ -26,6 +27,41 @@ final class FolderCleanupTests: XCTestCase {
 
     private func scope(_ urls: [URL], picked: Set<URL> = []) -> FolderCleanup.Scope {
         .init(directory: root, generation: 1, visible: urls, known: urls, picked: picked)
+    }
+
+    @MainActor func testCloseBeforeFirstBatchReusesCompletedPhotosAndChecksReplacements() async throws {
+        let originals = try [photo("a"), photo("b"), photo("c")]
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        let index = CleanupIndex(root: root.appendingPathComponent("index"), retention: .forever)
+        let first = CleanupRun(.folder(folder), full: false, index: index)
+        first.update = { [weak first] _ in
+            if first?.session.checked == 1 { first?.cancel() }
+        }
+        first.start()
+        for _ in 0..<500 where !first.stopped && !first.finished { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(first.stopped)
+        XCTAssertEqual(first.analyzed, 1)
+
+        func rescan() async throws -> CleanupRun {
+            let scan = CleanupRun(.folder(folder), full: false, index: index)
+            scan.start()
+            for _ in 0..<500 where !scan.finished { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(scan.finished)
+            XCTAssertFalse(scan.indexFailed)
+            return scan
+        }
+        let resumed = try await rescan()
+        XCTAssertEqual(resumed.analyzed, 2, "closing the window must save the partial batch")
+        XCTAssertEqual(resumed.session.duplicates.values.first?.count, 3)
+        let replaced = try XCTUnwrap(first.photos.values.first?.unit?.primary)
+        XCTAssertTrue(originals.contains(replaced))
+        try FileManager.default.removeItem(at: replaced)
+        _ = try photo(replaced.deletingPathExtension().lastPathComponent, stars: 3)
+        XCTAssertTrue(folder.open(url: root))
+        let changed = try await rescan()
+        XCTAssertEqual(changed.analyzed, 1)
+        XCTAssertEqual(changed.session.duplicates.values.first?.count, 2)
     }
 
     func testOnlyEpiczTagsDrivePicksAndCleanup() throws {

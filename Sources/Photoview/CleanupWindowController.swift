@@ -27,11 +27,13 @@ private final class CleanupPanel: NSWindow {
 @MainActor final class CleanupWindowController: NSWindowController, NSWindowDelegate {
     private weak var parent: NSWindow?
     private let initial: CleanupSource
+    private var libraryReview: CleanupLibraryReview?
     private var onClose: ((Bool) -> Void)?
     private var loader: SystemLibraryProviding?
     var librarySort = LibrarySortOrder()
     var filterLibrary: ((LibraryAssets) -> LibraryAssets)?
     private var generation = UUID()
+    private var resumedPhotos = 0
     private var refreshQueued = false
     private let scope = NSPopUpButton()
     private let sectionButton = NSPopUpButton()
@@ -67,6 +69,11 @@ private final class CleanupPanel: NSWindow {
     var debugSummary: String { "\(debugScopeText) \(debugProgressText) \(rows.count)" }
     var debugScopeText: String { scope.title }
     var debugProgressText: String { status.stringValue }
+
+    convenience init(parent: NSWindow, library: CleanupLibraryReview, onClose: @escaping (Bool) -> Void) {
+        self.init(parent: parent, source: library.source, onClose: onClose)
+        libraryReview = library
+    }
 
     init(parent: NSWindow, source: CleanupSource, onClose: @escaping (Bool) -> Void) {
         self.parent = parent
@@ -235,6 +242,7 @@ private final class CleanupPanel: NSWindow {
 
     @objc func restart() {
         guard !mutation.isBusy, !checking else { return }
+        libraryReview = nil
         generation = UUID()
         let token = generation
         run?.cancel(); run = nil
@@ -289,29 +297,50 @@ private final class CleanupPanel: NSWindow {
             }
         } catch { loadFailed(error.localizedDescription); return }
         if namespace == nil { notice.stringValue = cleanupText("readOnly") }
-        let scan = CleanupRun(source, full: full)
-        let started = Date()
+        let resumed = libraryReview?.take()
+        let scan = resumed ?? CleanupRun(source, full: full, index: libraryReview?.index)
+        resumedPhotos = resumed.map { $0.completed - $0.reused } ?? 0
         run = scan
         scan.update = { [weak self, weak scan] batch in
             guard let self, let scan, self.run === scan else { return }
-            self.progress.maxValue = Double(max(1, scan.total))
-            self.progress.doubleValue = Double(scan.session.checked)
-            self.progress.isHidden = scan.finished
-            let checked = scan.finished ? L10n.f("cleanup.scanned", "已检查 %d 张，用时 %d 秒", scan.session.checked, Int(Date().timeIntervalSince(started)))
-                : L10n.f("cleanup.scanning", "正在检查 %d / %d", scan.session.checked, scan.total)
-            self.status.stringValue = checked + "   " +
-                L10n.f("cleanup.ui.progress", "已验证 %d · 跳过视频 %d · 不可用 %d", scan.session.verified, scan.session.skippedVideos, scan.missing.count) +
-                " · " + cleanupText("unverified") + " \(scan.session.checked - scan.session.verified)"
-            if scan.indexFailed { self.notice.stringValue = L10n.t("set.cleanupIndex.failed", "") }
-            self.scope.selectedItem?.title = "\(source.title) (\(scan.total))"
-            self.status.toolTip = self.status.stringValue
+            self.updateProgress(scan)
             if batch {
-                if self.focused != nil { self.notice.stringValue = cleanupText("updates") }
+                if self.focused != nil { self.notice.stringValue = cleanupText("updates"); self.controls() }
                 else { self.refresh() }
             }
         }
-        refresh()
-        scan.start()
+        if resumed != nil {
+            scan.update?(true)
+        } else {
+            status.stringValue = L10n.t("cleanup.waiting", "正在检查…")
+            refresh()
+            scan.start()
+        }
+    }
+
+    private func updateProgress(_ scan: CleanupRun) {
+        let count = scan.completed
+        progress.maxValue = Double(max(1, scan.total))
+        progress.doubleValue = Double(count)
+        if progress.isHidden != isScanFinished {
+            progress.isHidden = isScanFinished
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
+        var parts = [String]()
+        if scan.stopped || (scan.paused && !scan.finished) {
+            parts.append(cleanupText(scan.stopped ? "stopped" : "paused") + " \(count) / \(scan.total)")
+        } else if scan.finished {
+            parts.append(L10n.f("cleanup.scanned", "已检查 %d 张，用时 %d 秒", count, scan.elapsedSeconds))
+        } else {
+            parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
+        }
+        let reused = min(count, scan.reused + resumedPhotos)
+        if reused > 0 { parts.append(L10n.f("cleanup.ui.reused", "已复用 %d 张", reused)) }
+        parts.append(L10n.f("cleanup.ui.progress", "已核对原件 %d · 跳过视频 %d · 不可用 %d", scan.verified, scan.session.skippedVideos, scan.unavailable))
+        status.stringValue = parts.joined(separator: " · ")
+        status.toolTip = status.stringValue + "\n" + cleanupText("unverified") + " \(count - scan.verified)"
+        if scan.indexFailed { notice.stringValue = L10n.t("set.cleanupIndex.failed", "") }
+        scope.selectedItem?.title = "\(scan.source.title) (\(scan.total))"
     }
 
     @objc private func decisionsChanged(_ notification: Notification) {
@@ -323,6 +352,7 @@ private final class CleanupPanel: NSWindow {
     @objc private func togglePause() {
         guard let run, !isScanFinished else { restart(); return }
         run.paused.toggle()
+        updateProgress(run)
         controls()
     }
     @objc private func changeSection() {
@@ -438,7 +468,10 @@ private final class CleanupPanel: NSWindow {
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {
-        generation = UUID(); run?.cancel(); stopLoader()
+        generation = UUID()
+        if let libraryReview, let run, !stale, !detached, !changed { libraryReview.suspend(run) }
+        else { run?.cancel() }
+        stopLoader()
         NotificationCenter.default.removeObserver(self)
         (window as? CleanupPanel)?.handleKey = nil
         comparison.clear(); gallery.clear()

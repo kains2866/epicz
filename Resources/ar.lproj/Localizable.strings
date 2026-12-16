@@ -167,6 +167,9 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.locked" = "مقفلة";
 "cleanup.ui.lock" = "قفل";
 "cleanup.ui.unlock" = "فتح القفل";
+"cleanup.ui.paused" = "متوقف مؤقتًا";
+"cleanup.ui.stopped" = "متوقف";
+"cleanup.ui.reused" = "أعيد استخدام %d";
 "cleanup.ui.pause" = "إيقاف مؤقت";
 "cleanup.ui.resume" = "استئناف";
 "cleanup.ui.retry" = "إعادة الفحص";
@@ -191,7 +194,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.delete" = "حذف من المكتبة بأكملها";
 "cleanup.ui.warning" = "تُحذف الصور من تطبيق «الصور» والأجهزة المتزامنة. يمكنك استعادتها من «المحذوفة مؤخرًا» في «الصور».";
 "cleanup.ui.hardlink" = "رابط ثابت";
-"cleanup.ui.progress" = "تم التحقق %d · فيديوهات تم تخطيها %d · غير متاح %d";
+"cleanup.ui.progress" = "تم التحقق من الأصول %d · فيديوهات تم تخطيها %d · غير متاح %d";
 "cleanup.ui.crop" = "مقتصة";
 "cleanup.ui.color" = "تم ضبط الألوان";
 "cleanup.ui.transform" = "تم تحويلها";

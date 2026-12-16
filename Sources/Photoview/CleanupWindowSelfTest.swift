@@ -58,6 +58,47 @@ import PhotoKitProtocolCore
         photos.finish(nil)
         source.requests.first?.finish(.cloud)
         check(photos.run?.stopped == true && closed == 1, "closing cancels reads and rejects late results")
+        let library = SearchFakeLibrary()
+        library.cleanupNamespace = "fixture"
+        library.identity = { _ in LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: SHA256.hash(data: data))]) }
+        let snapshot = FakeAssets(count: 41_097, modificationDate: Date(timeIntervalSince1970: 42))
+        let photoIndex = CleanupIndex(root: fixtures.appendingPathComponent("photo-index"), retention: .forever)
+        let libraryReview = CleanupLibraryReview(source: .photos(library, snapshot, "Photos", nil, false), index: photoIndex)
+        var initial: CleanupWindowController? = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        let released = { [weak initial] in initial == nil }
+        initial?.present()
+        let image = LibraryImageResult.image(bitmap.cgImage!, final: true)
+        while library.requests.isEmpty && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        library.requests.first?.finish(image)
+        while library.requests.count < 2 && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        initial?.finish(nil)
+        initial = nil
+        library.requests.last?.finish(image)
+        await Task.yield()
+        check(released() && library.requests.count == 2, "red close releases the controller and stops new requests")
+        let reopened = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        reopened.present()
+        check(reopened.run?.session.checked == 1 && reopened.debugProgressText.contains("41097") &&
+              reopened.debugProgressText.contains(L10n.f("cleanup.ui.reused", "已复用 %d 张", 1)), "restore progress immediately")
+        func analysisRequests() -> [String] { library.requests.filter { $0.size.width == CleanupScanner.analysisMaxPixel }.map(\.asset) }
+        while analysisRequests().count < 3 && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(snapshot.reads == snapshot.count && analysisRequests() == ["0", "1", "2"],
+              "a stable library continues without rereading its prefix")
+        reopened.run?.paused = true
+        reopened.finish(nil)
+        let paused = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        paused.present()
+        check(paused.run === reopened.run && paused.run?.paused == true && paused.debugProgressText.contains(cleanupText("paused")),
+              "a user-paused scan remains paused when reopened")
+        paused.finish(nil)
+        CleanupStorage.indexRevision = UUID()
+        check(libraryReview.take() == nil && paused.run?.stopped == true, "clearing the index rejects the suspended snapshot")
+        let fresh = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        fresh.present()
+        check(fresh.run !== paused.run && fresh.run?.session.checked == 0, "rebuild after clearing the index")
+        fresh.finish(nil)
+        libraryReview.discard()
+        check(fresh.run?.stopped == true, "leaving the scope cancels the scan")
         guard let window = review.window else { return 1 }
         func key(_ code: UInt16, _ characters: String) {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

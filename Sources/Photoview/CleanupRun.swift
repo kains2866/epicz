@@ -4,6 +4,52 @@ import CleanupCore
 import PhotoKitProtocolCore
 #endif
 
+/// Owned by one viewer snapshot. Only the original scope can resume directly.
+/// A new snapshot rebuilds groups from versioned entries, never from a count.
+@MainActor final class CleanupLibraryReview {
+    let source: CleanupSource
+    let index: CleanupIndex?
+    private var saved: CleanupRun?
+    private var manuallyPaused = false
+    private var expiry: Task<Void, Never>?
+    var canResume: Bool { saved?.canResume == true }
+
+    init(source: CleanupSource, index: CleanupIndex? = nil) {
+        self.source = source
+        self.index = index
+    }
+
+    func suspend(_ run: CleanupRun) {
+        guard run.canResume else { run.cancel(); return }
+        run.update = nil
+        manuallyPaused = run.paused
+        if !run.finished { run.paused = true }
+        saved = run
+        // Bound the lifetime of the large in-memory visual search tables.
+        expiry = Task { [weak self, weak run] in
+            do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
+            run?.cancel()
+            self?.saved = nil
+        }
+    }
+
+    func take() -> CleanupRun? {
+        expiry?.cancel()
+        expiry = nil
+        defer { saved = nil }
+        guard let saved, saved.canResume else { saved?.cancel(); return nil }
+        saved.paused = manuallyPaused && !saved.finished
+        return saved
+    }
+
+    func discard() {
+        expiry?.cancel()
+        expiry = nil
+        saved?.cancel()
+        saved = nil
+    }
+}
+
 @MainActor final class CleanupRun {
     let source: CleanupSource
     let namespace: String?
@@ -16,14 +62,32 @@ import PhotoKitProtocolCore
     private(set) var missing = Set<String>()
     private(set) var finished = false
     private(set) var stopped = false
-    var paused = false { didSet { updateActivity() } }
+    private var pauseWaiter: CheckedContinuation<Void, Never>?
+    var paused = false {
+        didSet {
+            if paused { saveCompleted() } else { wake() }
+            updateActivity()
+        }
+    }
+    private func wake() {
+        pauseWaiter?.resume()
+        pauseWaiter = nil
+    }
     private var activity: NSObjectProtocol?
+    private var activeSince: TimeInterval?
+    private var elapsed: TimeInterval = 0
+    var elapsedSeconds: Int {
+        Int(elapsed + (activeSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0))
+    }
 
     private func updateActivity() {
         if paused || stopped || finished || task == nil {
+            if let activeSince { elapsed += ProcessInfo.processInfo.systemUptime - activeSince }
+            activeSince = nil
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
             activity = nil
         } else if activity == nil {
+            activeSince = ProcessInfo.processInfo.systemUptime
             activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                            reason: "Review local photos for cleanup")
         }
@@ -32,12 +96,23 @@ import PhotoKitProtocolCore
     private var task: Task<Void, Never>?
     private var lastUpdate = Date.distantPast
     private var pending = [CleanupIndex.Entry]()
+    // A candidate can be in the session while its original or comparisons are still pending.
+    private(set) var completed = 0
+    private(set) var verified = 0
+    private(set) var unavailable = 0
+    private var saving: Task<Void, Never>?
     private let full: Bool
     private var ticket: CleanupIndex.Ticket?
     private let index: CleanupIndex
     private let persist: Bool
+    private let indexRevision = CleanupStorage.indexRevision
+    private var persistentIndex = false
+    var canResume: Bool {
+        persistentIndex && !indexFailed && indexRevision == CleanupStorage.indexRevision && valid
+    }
     private(set) var indexFailed = false
     private(set) var analyzed = 0
+    private(set) var reused = 0
     private var scope: String { source.title + (source.album?.id ?? "") + ":\(total)" }
     private var accessible: Bool { !stopped && (source.provider?.permission ?? .allowed) == .allowed }
     var valid: Bool { accessible && source.namespace == namespace }
@@ -53,7 +128,9 @@ import PhotoKitProtocolCore
     }
 
     func cancel() {
+        saveCompleted()
         stopped = true
+        wake()
         updateActivity()
         task?.cancel()
         update = nil
@@ -64,11 +141,14 @@ import PhotoKitProtocolCore
             defer { task = nil; updateActivity() }
             let lease = await index.begin(namespace: namespace ?? UUID().uuidString, persistent: persist)
             ticket = lease
+            persistentIndex = lease.persistent
             indexFailed = lease.unavailable
             await enumerate()
             if valid && !Task.isCancelled {
-                if !session.batchComplete { await flush() }
-                guard valid && !Task.isCancelled else { await index.end(lease); ticket = nil; return }
+                saveCompleted()
+            }
+            await saving?.value
+            if valid && !Task.isCancelled {
                 finished = true
                 update?(true)
             }
@@ -79,7 +159,9 @@ import PhotoKitProtocolCore
     }
 
     private func ready() async -> Bool {
-        while paused && accessible && !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+        while paused && accessible && !Task.isCancelled {
+            await withCheckedContinuation { pauseWaiter = $0 }
+        }
         return accessible && !Task.isCancelled
     }
 
@@ -116,6 +198,7 @@ import PhotoKitProtocolCore
             for item in items {
                 guard await ready() else { return }
                 let bucket = await provider.reviewCandidate(for: item)
+                guard await ready() else { return }
                 let stamp = item.modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? UUID().uuidString
                 let version = "\(stamp)/\(item.pixelSize)/\(item.hasAdjustments)/\(item.isLivePhoto)/\(bucket ?? "?")"
                 let key = CleanupKey(id: (namespace ?? "session") + ":" + item.id, version: version)
@@ -138,7 +221,9 @@ import PhotoKitProtocolCore
         if let ticket, let data = try? await index.load(id: id, version: version, ticket: ticket) {
             features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data)
         }
-        if features == nil, let image = await photo.image(Int(CleanupScanner.analysisMaxPixel), provider: source.provider) {
+        let cacheHit = features != nil
+        if features == nil, await ready(), let image = await photo.image(Int(CleanupScanner.analysisMaxPixel), provider: source.provider) {
+            guard await ready() else { return }
             analyzed += 1
             features = await CleanupFeatures.analyze(image)
         }
@@ -155,6 +240,7 @@ import PhotoKitProtocolCore
         if photo.asset != nil, let candidate, let preview = features?.signature?.previewKey {
             bucket = candidate + "|" + preview
         }
+        var entries = [CleanupIndex.Entry]()
         for target in session.append(id: id, candidate: bucket) {
             guard await ready(), let prior = photos[target] else { return }
             let digest: String?
@@ -164,8 +250,9 @@ import PhotoKitProtocolCore
                cached.count == 64, let saved = String(data: cached, encoding: .utf8), saved.allSatisfy(\.isHexDigit) {
                 digest = saved
             } else if let asset = prior.asset, let provider = source.provider {
+                guard await ready() else { return }
                 digest = await provider.reviewIdentity(for: asset)?.stableDigest
-                if let digest { pending.append(.init(id: hashID, version: prior.key.version, data: Data(digest.utf8))) }
+                if let digest { entries.append(.init(id: hashID, version: prior.key.version, data: Data(digest.utf8))) }
             } else { digest = await prior.fileDigest() }
             guard await ready() else { return }
             session.verify(id: target, digest: digest)
@@ -184,14 +271,23 @@ import PhotoKitProtocolCore
             matches += edges
             features.comparisons = await engine.takeComparisons()
             if let data = try? PropertyListEncoder().encode(features) {
-                pending.append(.init(id: id, version: version, data: data))
+                entries.append(.init(id: id, version: version, data: data))
             }
         }
+        guard await ready() else { return }
+        if cacheHit { reused += 1 }
+        pending += entries
         await publish()
     }
 
     private func publish() async {
-        if session.batchComplete { await flush() }
+        completed = session.checked
+        verified = session.verified
+        unavailable = missing.count
+        if session.batchComplete || (ticket?.persistent == true && pending.count >= 64) {
+            saveCompleted()
+            await saving?.value
+        }
         if session.batchComplete || Date().timeIntervalSince(lastUpdate) > 0.25 {
             guard valid else { cancel(); return }
             lastUpdate = Date()
@@ -199,12 +295,17 @@ import PhotoKitProtocolCore
         }
     }
 
-    private func flush() async {
-        guard let ticket, valid else { return }
-        // Replay always checks each key and version. An old cursor alone cannot
-        // prove that an album still has the same members in the same order.
-        do { try await index.commit(pending, scope: scope, checkpoint: session.checked, ticket: ticket) }
-        catch { indexFailed = true }
+    // A cancellation can arrive between appending a candidate and finishing its
+    // comparisons. Only commit complete entries, outside the cancelled scan task.
+    private func saveCompleted() {
+        guard let ticket, !pending.isEmpty, valid else { return }
+        let entries = pending, checkpoint = completed, scope = self.scope
         pending.removeAll(keepingCapacity: true)
+        let previous = saving
+        saving = Task { [weak self, index] in
+            await previous?.value
+            do { try await index.commit(entries, scope: scope, checkpoint: checkpoint, ticket: ticket) }
+            catch { self?.indexFailed = true }
+        }
     }
 }

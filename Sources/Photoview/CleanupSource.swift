@@ -12,7 +12,7 @@ func cleanupText(_ key: String) -> String { L10n.t("cleanup.ui." + key, key) }
         switch self {
         case .folder: return "files"
         case let .photos(provider, _, _, _, _):
-            return (provider as? SystemPhotoLibrarySource)?.cleanupNamespace.map { "photos:\($0)" }
+            return provider.cleanupNamespace.map { "photos:\($0)" }
         }
     }
     var title: String {
