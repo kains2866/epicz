@@ -424,9 +424,11 @@ extension ViewerViewController {
             try fm.removeItem(at: copySide)
             check(Self.transfer([copySource], to: copy, move: false, expected: copyReceipt).files.isEmpty,
                   "default copy rejects a missing reviewed XMP")
+            let originalOnly = Self.deliverySnapshot([copySource])!
             try data.write(to: copySource, options: .atomic)
-            check(Self.transfer([copySource], to: copy, move: false, expected: copyReceipt).files.isEmpty,
-                  "default copy rejects a replaced original")
+            let replacedCopy = Self.transfer([copySource], to: copy, move: false, expected: originalOnly)
+            check(replacedCopy.files.isEmpty && replacedCopy.failed == 1 && replacedCopy.blockedReason != nil,
+                  "default copy rejects a replaced original even without a sidecar")
 
             let move = dir.appendingPathComponent("move", isDirectory: true)
             opened.debugExportTarget = move
@@ -462,6 +464,10 @@ extension ViewerViewController {
             opened.debugAfterFolderScan = nil
             gallery.openFocused()
             check(waiting && opened.debugScanningFolder && opened.actionURLs.count == 2, "scan paused before gallery selection is published")
+            let deliveryReview = opened.transferReview(opened.actionURLs)().identities
+            check(deliveryReview[victim] == nil && deliveryReview[survivor]?.stillMatches(survivor) == true &&
+                  Self.deliverySnapshot(opened.actionURLs) != deliveryReview,
+                  "favorite-folder copy cannot adopt a replacement before scan publication")
             opened.trashCurrent(nil)
             let completed = await waitFor { !opened.isProcessing }
             check(completed && opened.debugScanningFolder && replacement?.stillMatches(victim) == true
