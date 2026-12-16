@@ -726,6 +726,38 @@ extension ViewerViewController {
             opened.filmstripClicked(0, [])
             check(opened.actionURLs == [queued], "explicit reselection enables the current photo")
 
+            let unrelated = review.appendingPathComponent("unrelated.jpg")
+            try data.write(to: unrelated)
+            opened.folderDidChange()
+            for reselect in [false, true] {
+                opened.open(url: queued)
+                opened.debugStopFolderWatcher()
+                let targets = opened.batchRenameItems, frozen = BatchRenameEngine.review(targets)
+                try Data([4, 5, 6]).write(to: rejectedMovie, options: .atomic)
+                var interrupted = false
+                opened.debugBeforeRenameScanApply = {
+                    let revision = opened.folder.membershipRevision
+                    NotificationCenter.default.post(name: .init("FlipicPhotosOverwritten"), object: [unrelated])
+                    interrupted = opened.folder.membershipRevision != revision
+                    if reselect, let index = opened.folder.index(of: unrelated) { opened.filmstripClicked(index, []) }
+                }
+                opened.runBatchRename(in: review.standardizedFileURL) {
+                    BatchRenameEngine.execute(items: targets, template: "blocked", startSeq: 1, reviewed: frozen)
+                }
+                let finished = await waitFor { !opened.isProcessing && !opened.debugScanningFolder }
+                opened.debugBeforeRenameScanApply = nil
+                if reselect {
+                    check(finished && interrupted && opened.actionURLs == [unrelated], "stale rename scan respects a later selection")
+                } else {
+                    opened.trashCurrent(nil)
+                    let settled = await waitFor { !opened.isProcessing }
+                    check(finished && interrupted && settled && opened.actionURLs.isEmpty && RawFileSafety.pathExists(queued)
+                          && (try? Data(contentsOf: rejectedMovie)) == Data([4, 5, 6]) && Self.lastTrash == nil,
+                          "a superseded scan cannot reselect a rejected rename group for Trash")
+                    if Self.lastTrash != nil { opened.undo(nil) }
+                }
+            }
+
             let renameDir = review.appendingPathComponent("rename", isDirectory: true)
             try fm.createDirectory(at: renameDir, withIntermediateDirectories: false)
             let lockedPhoto = renameDir.appendingPathComponent("locked.jpg")

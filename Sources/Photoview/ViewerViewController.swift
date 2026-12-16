@@ -1761,6 +1761,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     #if DEBUG
     var debugBeforeFolderScan: (() -> Void)?
     var debugAfterFolderScan: (() -> Void)?
+    var debugBeforeRenameScanApply: (() -> Void)?
     private var debugWorkers = 0
     var debugScanningFolder: Bool { debugWorkers > 0 }
     private(set) var debugScanApplyMS = 0.0
@@ -1931,7 +1932,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             updateHUD()
         }
         let cv = filmstrip.collectionView
-        cv.selectionIndexPaths = selection.isEmpty && folder.current != nil ? [IndexPath(item: folder.index, section: 0)] : selection
+        cv.selectionIndexPaths = selection.isEmpty && folder.current != nil && !needsReselection
+            ? [IndexPath(item: folder.index, section: 0)] : selection
         stripAnchor = anchor.flatMap { invalid.contains($0) ? nil : folder.index(of: $0) }
         if let (url, offset) = viewport, let index = folder.index(of: url), !invalid.contains(url) {
             cv.layoutSubtreeIfNeeded()
@@ -2607,7 +2609,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     // Never transfer the previous gallery selection to that new version.
     private func discardChangedSelection(_ changes: Set<URL>) {
         guard !reviewedVersions.isEmpty else { return }
-        let invalid = changes.filter { reviewedVersions[$0] != nil }
+        discardSelection(changes.filter { reviewedVersions[$0] != nil })
+    }
+
+    private func discardSelection(_ invalid: Set<URL>) {
         guard !invalid.isEmpty else { return }
         if var saved = photoSearchSelection {
             saved.picked.removeAll { invalid.contains($0) }
@@ -2618,10 +2623,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if let anchor = stripAnchor, items.indices.contains(anchor), invalid.contains(items[anchor].url) { stripAnchor = nil }
         let cv = filmstrip.collectionView
         let survivors = cv.selectionIndexPaths.filter { items.indices.contains($0.item) && !invalid.contains(items[$0.item].url) }
-        guard survivors.count != cv.selectionIndexPaths.count else { return }
+        let lostFocus = folder.current.map { invalid.contains($0.url) } == true
+        guard lostFocus || survivors.count != cv.selectionIndexPaths.count else { return }
         selectionRevision &+= 1
         needsReselection = survivors.isEmpty
-        if let first = survivors.min(), let current = folder.current, invalid.contains(current.url) {
+        if let first = survivors.min(), lostFocus {
             folder.jump(to: first.item)
             showImage(resetToFit: true)
         }
@@ -6546,8 +6552,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 }
                 return (changes, verified)
             }.value
+            #if DEBUG
+            self.debugBeforeRenameScanApply?()
+            #endif
             guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
+            let affected = result.rejected.union(result.selectionGroups.keys)
             guard revision == self.folder.membershipRevision, !changes.listingFailed else {
+                // A superseding scan can refresh the folder, but cannot verify a
+                // rename result. Keep unrelated selections and drop the old inputs.
+                self.discardSelection(affected)
                 self.requestFolderScan()
                 return
             }
@@ -6555,10 +6568,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
             let focus = self.folder.current?.url
             let unchanged = self.selectionRevision == selectionToken && focus == current
             let requested = unchanged ? selected : self.actionURLs
+            let reconcile = !requested.isEmpty && !affected.isDisjoint(with: requested) &&
+                (unchanged || Set(requested).isSubset(of: Set(selected)))
+            if !reconcile { self.discardSelection(affected) }
             self.applyFolderScan(changes, confirmed: Set(result.newNameMap.keys))
             // A later collapse can still follow its renamed photo. An unrelated new
             // selection is already reconciled by applyFolderScan and wins outright.
-            guard !requested.isEmpty, unchanged || Set(requested).isSubset(of: Set(selected)) else { return }
+            guard reconcile else { return }
             let visible = self.folder.items
             let positions = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element.url, $0.offset) })
             func mapped(_ url: URL) -> Int? {
@@ -6574,7 +6590,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 self.reviewedGroups[item.url] = result.selectionGroups[url]
                 return index
             }
-            self.needsReselection = survivors.isEmpty && result.failed > 0
+            self.needsReselection = survivors.isEmpty
             if let index = focus.flatMap(mapped) ?? survivors.first, index != self.folder.index {
                 self.folder.jump(to: index)
                 self.showImage(resetToFit: true)

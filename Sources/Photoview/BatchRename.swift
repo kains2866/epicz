@@ -146,10 +146,11 @@ enum BatchRenameEngine {
         var renamed: Int { newNameMap.count }
         var undoGroups: [Group] = []
         var blockedReason: String?
-        var failed = 0
+        private(set) var rejected: Set<URL> = []
+        var failed: Int { rejected.count }
 
-        mutating func reject(_ error: Error) {
-            failed += 1
+        mutating func reject(_ url: URL, because error: Error) {
+            rejected.insert(url)
             if blockedReason == nil || (error as? RawFileSafety.MoveError)?.remaining.isEmpty == false {
                 blockedReason = error.localizedDescription
             }
@@ -166,7 +167,7 @@ enum BatchRenameEngine {
                 result.newNameMap[main.destination] = main.source.lastPathComponent
                 result.selectionGroups[main.destination] = Dictionary(uniqueKeysWithValues: reversed.map { ($0.destination, $0.identity) })
             } catch {
-                result.reject(error)
+                result.reject(main.destination, because: error)
                 let rolledBack = (error as? RawFileSafety.MoveError)?.rolledBack ?? [:]
                 result.undoGroups.append(group.map { member in
                     guard let identity = rolledBack[member.destination], member.identity.isSameFile(as: identity) else { return member }
@@ -212,8 +213,10 @@ enum BatchRenameEngine {
                 let dest = folderURL.appendingPathComponent(candidate)
                 reserved.insert(candidate.lowercased())
                 planned.append((item.url, dest))
+            } else if let group = reviewed[item.url] {
+                result.selectionGroups[item.url] = group
             } else {
-                result.selectionGroups[item.url] = reviewed[item.url]
+                result.reject(item.url, because: RawFileSafety.safetyError(RawFileSafety.unverifiedMessage))
             }
             seq += 1
         }
@@ -226,7 +229,7 @@ enum BatchRenameEngine {
                 result.newNameMap[source] = destination.lastPathComponent
                 result.selectionGroups[source] = Dictionary(uniqueKeysWithValues: group.map { ($0.destination, $0.identity) })
             } catch {
-                result.reject(error)
+                result.reject(source, because: error)
             }
         }
         return result
