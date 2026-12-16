@@ -15,6 +15,7 @@ enum CleanupMutationSelfTest {
               RawPairSelfTest.canonical(fixtures.path) == root else { return 2 }
         do {
             try await testFiles(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            try await testRestore(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
             try await testGroups(in: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
             try await testLibrary()
             try check(!CleanupMutation.busy && !Trash.busy)
@@ -109,8 +110,12 @@ enum CleanupMutationSelfTest {
         try fm.createDirectory(at: holding, withIntermediateDirectories: false)
         let live = [try write("live.jpg"), try write("live.mov")]
         let otherCase = directory.appendingPathComponent("LIVE.heic")
-        try check(RawFileSafety.restoreGroup(for: live[0], among: live + [otherCase]) == live)
-        try check(RawFileSafety.restoreGroup(for: otherCase, among: live + [otherCase]) == [otherCase])
+        let aliases = RawFileSafety.groupMembers(in: live + [otherCase])
+        if try directory.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == true {
+            try check(Set(aliases[live[0]] ?? []) == Set(live) && aliases[otherCase] == [otherCase])
+        } else {
+            try check(aliases[otherCase]?.count == 3 && !RawFileSafety.isRestorableGroup(live + [otherCase]))
+        }
         let independent = try write("live.png")
         var entries = [URL: URL]()
         for file in live + [independent] {
@@ -155,6 +160,100 @@ enum CleanupMutationSelfTest {
         try check([edit, attach, addedMovie].allSatisfy { fm.fileExists(atPath: $0.path) })
         try check(BatchRenameEngine.undo(rename.undoGroups).renamed == 1)
         try check(try Data(contentsOf: peer) == Data("peer.jpg".utf8))
+    }
+
+    @MainActor
+    private static func testRestore(in directory: URL) async throws {
+        typealias Viewer = ViewerViewController
+        typealias Browser = TrashBrowserWindowController
+        let fm = FileManager.default
+        let bin = directory.appendingPathComponent("bin"), custom = directory.appendingPathComponent("custom")
+        for folder in [bin, custom] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func entries(_ names: [String]) throws -> [URL: URL] {
+            var result: [URL: URL] = [:]
+            for name in names {
+                let source = bin.appendingPathComponent(name)
+                try Data(name.utf8).write(to: source, options: .withoutOverwriting)
+                result[directory.appendingPathComponent(name)] = source
+            }
+            return result
+        }
+        func save(_ entries: [URL: URL], legacy: Bool = false) {
+            Viewer.lastTrash = .init(moved: entries, photo: nil, trashedIdentities: legacy ? nil :
+                entries.compactMapValues { RawFileSafety.FileIdentity(at: $0) })
+            Viewer.reloadTrashRecord()
+        }
+        func found(_ original: URL, _ entries: [URL: URL]) -> Browser.Found {
+            .init(url: entries[original]!, date: Date(), place: "test", original: original)
+        }
+        defer { Viewer.lastTrash = nil }
+        for mode in ["occupied", "missing", "changed"] {
+            let mixed = try entries(["\(mode).dng", "\(mode).heic", "\(mode).mov"])
+            let movie = directory.appendingPathComponent("\(mode).mov")
+            let raw = directory.appendingPathComponent("\(mode).dng")
+            save(mixed)
+            if mode == "occupied" { try Data().write(to: movie) }
+            else if mode == "missing" { try fm.moveItem(at: mixed[movie]!, to: bin.appendingPathComponent("held")) }
+            else { try Data().write(to: mixed[movie]!, options: .atomic) }
+            try check(try Viewer.restoreRecentTrash()?.1.restored == [raw])
+            Viewer.reloadTrashRecord()
+            try check(Viewer.lastTrash?.moved.count == 2)
+            if mode == "occupied" {
+                try fm.removeItem(at: movie)
+                try check(try Viewer.restoreRecentTrash()?.1.restored.count == 2)
+            }
+        }
+        for mode in ["original", "custom", "retry"] {
+            let pair = try entries(["\(mode).jpg", "\(mode).mov"])
+            let jpg = directory.appendingPathComponent("\(mode).jpg"), movie = directory.appendingPathComponent("\(mode).mov")
+            save(pair, legacy: true)
+            let choice = found(jpg, pair), held = bin.appendingPathComponent("\(mode).held")
+            try fm.moveItem(at: pair[movie]!, to: held)
+            if mode != "retry" { try Data().write(to: pair[movie]!) }
+            try check((mode == "custom" ? Browser.moveBack([choice], to: custom) : Browser.moveBackToOriginals([choice])) == 0)
+            try check(RawFileSafety.pathExists(pair[jpg]!) && TrashLedger.load()?.trashedIdentities == nil)
+            if mode == "retry" {
+                try fm.moveItem(at: held, to: pair[movie]!)
+                Viewer.reloadTrashRecord()
+                try check(Browser.moveBackToOriginals([found(jpg, pair)]) == 1)
+                try check(RawFileSafety.pathExists(movie) && Viewer.lastTrash == nil)
+            } else { try check(try Data(contentsOf: pair[movie]!).isEmpty) }
+        }
+        let video = try entries(["GX010321.MP4", "GX010321.SRT", "GL010321.LRV"])
+        let main = directory.appendingPathComponent("GX010321.MP4")
+        save(video)
+        try Data().write(to: main)
+        try check(Browser.moveBackToOriginals([found(main, video)]) == 0)
+        try check(video.values.allSatisfy(RawFileSafety.pathExists) && Viewer.lastTrash?.moved == video)
+        try fm.removeItem(at: main)
+        try check(Browser.moveBackToOriginals([found(main, video)]) == 1 && video.keys.allSatisfy(RawFileSafety.pathExists))
+
+        let still = directory.appendingPathComponent("Case.heic"), movie = directory.appendingPathComponent("case.mov")
+        try Data().write(to: still); try Data().write(to: movie)
+        if LivePhoto.movie(for: still) == movie {
+            let files = Viewer.trashFiles(for: [still])
+            let deleted: Trash.Outcome = await withCheckedContinuation { continuation in
+                Trash.trash(files, expected: RawFileSafety.FileIdentity.snapshot(files), units: [files]) { continuation.resume(returning: $0) }
+            }
+            try check(deleted.moved.count == 2)
+            Viewer.lastTrash = .init(moved: deleted.moved, photo: still, trashedIdentities: deleted.trashedIdentities)
+            Viewer.reloadTrashRecord()
+            try check(try Viewer.restoreRecentTrash()?.1.restored == [still, movie])
+        }
+
+        let partial = try entries(["free.jpg", "blocked.jpg"])
+        try Data().write(to: directory.appendingPathComponent("blocked.jpg"))
+        save(partial)
+        let ledger = TrashLedger.fileURL, backup = bin.appendingPathComponent("ledger")
+        try fm.moveItem(at: ledger, to: backup)
+        try fm.createDirectory(at: ledger, withIntermediateDirectories: false)
+        try Data().write(to: ledger.appendingPathComponent("occupied"))
+        try check(try Viewer.restoreRecentTrash()?.1.restored.count == 1)
+        try fm.moveItem(at: ledger, to: bin.appendingPathComponent("fault"))
+        try fm.moveItem(at: backup, to: ledger)
+        try check(try Viewer.restoreRecentTrash()?.1.restored.isEmpty == true)
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: ledger)) as? [String: Any]
+        try check((json?["pairs"] as? [[String]])?.count == 1)
     }
 
     @MainActor

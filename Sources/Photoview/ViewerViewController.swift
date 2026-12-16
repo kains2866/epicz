@@ -2722,10 +2722,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let urls = units.flatMap { $0 }
         if !standaloneOnly && Trash.usesLocalCopy(urls) { flash(L10n.t("trash.copying", "正在复制到本机废纸篓…"), seconds: 600) }
         Trash.trash(urls, known: known, expected: expected, units: units, standaloneOnly: standaloneOnly) { [weak self] out in
+            var out = out
             if !out.moved.isEmpty {
                 Self.lastTrash = TrashRecord(moved: out.moved, photo: restorePhoto,
                                              trashedIdentities: out.trashedIdentities,
-                                             originalVolumeUUIDs: out.originalVolumeUUIDs)
+                                              originalVolumeUUIDs: out.originalVolumeUUIDs)
+                if let error = Self.trashWriteError {
+                    out.blockedReason = [out.blockedReason, error.localizedDescription].compactMap { $0 }.joined(separator: " · ")
+                }
             }
             guard let self else { return }
             self.isProcessing = false
@@ -2778,6 +2782,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private static var storedTrash: TrashRecord?
+    private static var trashWriteError: Error?
+
+    // Keep the real post-move state available for undo even when the receipt cannot be saved.
+    private static func persistTrash() {
+        do {
+            try TrashLedger.persist(storedTrash)
+            trashWriteError = nil
+        } catch { trashWriteError = error }
+    }
 
     /// 最近一次删除。单张删除和 Pro 的批量删除共用这一份，新的删除覆盖旧的；所有看图窗口共用。
     /// 同时存一份到磁盘：退出重开、装上更新以后，「放回」和「在 Finder 中显示」还能用
@@ -2786,17 +2799,24 @@ final class ViewerViewController: NSViewController, GalleryHost {
         set {
             storedTrash = newValue
             if newValue != nil { lastBatchRename = [] }
-            TrashLedger.save(newValue)
+            persistTrash()
         }
     }
 
-    static var canRestoreTrash: Bool { lastTrash != nil || RawRestoreJournal.hasPending }
+    static var canRestoreTrash: Bool { lastTrash != nil || trashWriteError != nil || RawRestoreJournal.hasPending }
 
-    static func reloadTrashRecord() { storedTrash = TrashLedger.load() }
+    static func reloadTrashRecord() {
+        guard trashWriteError == nil else { return }
+        storedTrash = TrashLedger.load()
+    }
 
     static func prepareTrashRestore() throws {
         guard !Trash.busy, !CleanupMutation.busy, folderWrites.wait(timeout: .now()) == .success else {
             throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+        }
+        if trashWriteError != nil {
+            persistTrash()
+            if let trashWriteError { throw trashWriteError }
         }
         if RawRestoreJournal.hasPending {
             try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
@@ -2811,7 +2831,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             : TrashRecord(moved: pending, photo: rec.photo.flatMap { pending[$0] != nil ? $0 : nil },
                           trashedIdentities: out.identities?.filter { pending[$0.key] != nil },
                           originalVolumeUUIDs: rec.originalVolumeUUIDs)
-        try TrashLedger.persist(storedTrash)
+        persistTrash()
+        if let trashWriteError { throw trashWriteError }
     }
 
     static func restoreRecentTrash() throws -> (TrashRecord, Trash.RestoreOutcome)? {

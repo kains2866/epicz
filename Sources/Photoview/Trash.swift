@@ -272,6 +272,7 @@ enum Trash {
 
     static func restore(_ moved: [URL: URL], identities: [URL: RawFileSafety.FileIdentity]?,
                         originalVolumeUUIDs: [URL: String] = [:],
+                        reviewed: [URL: RawFileSafety.FileIdentity]? = nil,
                         selected: Set<URL>? = nil, to directory: URL? = nil) -> RestoreOutcome {
         var out = RestoreOutcome(identities: identities)
         if RawRestoreJournal.hasPending {
@@ -282,9 +283,9 @@ enum Trash {
         let reusedSources = Dictionary(grouping: Array(moved.values)) { $0.resolvingSymlinksInPath().standardizedFileURL.path }
         var attempted = Set<URL>()
         for original in moved.keys.sorted(by: { $0.path < $1.path }) where selected?.contains(original) ?? true {
-            let group = RawFileSafety.restoreGroup(for: original, among: groups[original] ?? [original])
-                .sorted { $0.path < $1.path }
             guard !attempted.contains(original) else { continue }
+            guard !RawRestoreJournal.hasPending else { break }
+            let group = (groups[original] ?? [original]).sorted { $0.path < $1.path }
             attempted.formUnion(group)
             let destinations: [URL]
             if let directory {
@@ -292,10 +293,11 @@ enum Trash {
                     out.blockedReason = out.blockedReason ?? RawFileSafety.linkedMessage
                     continue
                 }
+                let main = group.first(where: Video.isVideo) ?? original
                 guard let inventory = RawFileSafety.Directory(at: directory),
-                      let available = inventory.availableDestinations(in: directory, base: RawFileSafety.exactStem(original),
+                      let available = inventory.availableDestinations(in: directory, base: RawFileSafety.exactStem(main),
                         names: { stem in
-                            group.map { file in file.pathExtension.isEmpty ? stem : "\(stem).\(file.pathExtension)" }
+                            group.map { ViewerViewController.companionName($0, main: main, newStem: stem) }
                         })
                 else {
                     out.blockedReason = out.blockedReason ?? RawFileSafety.unverifiedMessage
@@ -318,7 +320,8 @@ enum Trash {
                    }) { return nil }
                 guard reusedSources[sourcePath.path]?.count == 1,
                       let current = RawFileSafety.FileIdentity(at: source),
-                      identities.map({ $0[original]?.matchesSnapshot(current) == true }) ?? true
+                      identities.map({ $0[original]?.matchesSnapshot(current) == true }) ?? true,
+                      reviewed.map({ $0[original]?.matchesSnapshot(current) == true }) ?? true
                 else { return nil }
                 return RawFileSafety.FileMove(source: source, destination: destination, identity: current)
             }
@@ -351,9 +354,6 @@ enum Trash {
                 if let failure = error as? RawFileSafety.MoveError {
                     let stranded = Set(failure.remaining.map(\.source))
                     if plan.contains(where: { stranded.contains($0.source) }) {
-                        if out.identities == nil {
-                            out.identities = moved.compactMapValues { RawFileSafety.FileIdentity(at: $0) }
-                        }
                         for (original, planned) in zip(group, plan) where stranded.contains(planned.source) {
                             out.identities?[original] = planned.identity
                         }
@@ -596,7 +596,10 @@ enum TrashLedger {
     static func persist(_ rec: ViewerViewController.TrashRecord?) throws {
         let fm = FileManager.default
         guard let rec, !rec.moved.isEmpty else {
-            if RawFileSafety.pathExists(fileURL) { try fm.removeItem(at: fileURL) }
+            if RawFileSafety.pathExists(fileURL) {
+                guard RawFileSafety.FileIdentity(at: fileURL) != nil else { throw CocoaError(.fileWriteNoPermission) }
+                try fm.removeItem(at: fileURL)
+            }
             return
         }
         var pairs: [[String]] = rec.moved.map { [$0.key.path, $0.value.path] }
@@ -639,7 +642,7 @@ enum TrashLedger {
             let original = URL(fileURLWithPath: pair[0])
             let trashed = URL(fileURLWithPath: pair[1])
             if recovering || fm.fileExists(atPath: trashed.path) || !volumeRootExists(of: trashed)
-                || RawFileSafety.restoreGroupNeedsCompleteRecord(groups[original] ?? []) {
+                || (groups[original]?.count ?? 0) > 1 {
                 moved[original] = trashed
             }
             // 盘在、文件不在：废纸篓已经清空，丢掉这条

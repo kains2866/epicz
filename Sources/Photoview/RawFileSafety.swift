@@ -386,6 +386,7 @@ enum RawFileSafety {
         if statuses.contains(.unverified) { return unverifiedMessage }
         guard let first = originals.first, let inventory = Directory(at: parent(of: first)) else { return unverifiedMessage }
         if !isRestorableGroup(originals) { return linkedMessage }
+        if inventory.changesPairing(adding: originals) { return linkedMessage }
         for original in originals {
             if inventory.members(of: original).contains(where: {
                 $0.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
@@ -397,15 +398,31 @@ enum RawFileSafety {
     }
 
     static func isRestorableGroup(_ files: [URL]) -> Bool {
-        guard files.count > 1 else { return files.first.map { !isSidecar($0) } ?? false }
-        guard Set(files.map(exactStem)).count == 1,
-              Set(files.map { $0.pathExtension.lowercased() }).count == files.count else { return false }
+        guard files.count > 1 else {
+            return files.first.map { !isSidecar($0) && VideoCompanions.possibleOwners(of: $0).isEmpty } ?? false
+        }
+        let videoExtras = files.filter { !VideoCompanions.possibleOwners(of: $0).isEmpty }
+        if !videoExtras.isEmpty {
+            let videos = files.filter(Video.isVideo)
+            guard videos.count == 1, let video = videos.first,
+                  Set(VideoCompanions.match(video: video.lastPathComponent, among: files.map(\.lastPathComponent)))
+                    == Set(videoExtras.map(\.lastPathComponent)) else { return false }
+            return isRestorableGroup(files.filter { !videoExtras.contains($0) })
+        }
+        guard Set(files.map { $0.pathExtension.lowercased() }).count == files.count else { return false }
+        if Set(files.map(exactStem)).count != 1 {
+            // Only Live Photo lookup accepts a case alias. RAW and XMP retain their exact spelling rules.
+            guard let movie = files.first(where: isLiveMovie), Set(files.map(stem)).count == 1,
+                  Set(files.filter { $0 != movie }.map(exactStem)).count == 1,
+                  (try? parent(of: movie).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+                    .volumeSupportsCaseSensitiveNames == false else { return false }
+        }
         let photos = files.filter { ImageLoader.isSupportedExtension($0.lastPathComponent) }
         let movies = files.filter { $0.pathExtension.lowercased() == "mov" }
         let sidecars = files.filter(isSidecar)
         guard files.count == photos.count + movies.count + sidecars.count,
               sidecars.count <= 1, movies.count <= 1,
-              movies.isEmpty || photos.contains(where: { ["heic", "heif", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) })
+              movies.isEmpty || photos.filter(isLiveStill).count == 1
         else { return false }
         if photos.contains(where: CleanupUnit.isRaw), photos.count > 1 {
             return uniquePair(in: photos) != nil && photos.count == 2
@@ -413,41 +430,70 @@ enum RawFileSafety {
         return photos.count == 1 && (sidecars.count == 1 || movies.count == 1)
     }
 
-    static func restoreGroupNeedsCompleteRecord(_ originals: [URL]) -> Bool {
-        guard originals.count > 1 else { return false }
-        if originals.contains(where: { CleanupUnit.isRaw($0) || isSidecar($0) }) { return true }
-        return originals.contains { $0.pathExtension.lowercased() == "mov" } && originals.contains {
-            ["heic", "heif", "jpg", "jpeg"].contains($0.pathExtension.lowercased())
-        }
+    fileprivate static func isLiveMovie(_ url: URL) -> Bool { url.pathExtension.lowercased() == "mov" }
+    fileprivate static func isLiveStill(_ url: URL) -> Bool {
+        ["heic", "heif", "jpg", "jpeg"].contains(url.pathExtension.lowercased())
     }
 
-    static func restoreGroup(for original: URL, among originals: [URL]) -> [URL] {
-        guard restoreGroupNeedsCompleteRecord(originals) else { return [original] }
-        if originals.contains(where: CleanupUnit.isRaw) {
-            if !isRelated(original, to: originals) { return [original] }
-            return originals.filter { isRelated($0, to: originals) }
-        }
-        if !originals.contains(where: isSidecar) {
-            let live = originals.filter { ["jpg", "jpeg", "heic", "heif", "mov"].contains($0.pathExtension.lowercased()) }
-            guard live.contains(original) else { return [original] }
-            // A case-sensitive volume may have a second still whose name differs only in case.
-            // Keep ambiguous legacy pairs together so isRestorableGroup can reject them safely.
-            let movies = live.filter { $0.pathExtension.lowercased() == "mov" }
-            guard movies.count == 1, let movie = movies.first else { return live }
-            let exact = live.filter { exactStem($0) == exactStem(movie) }
-            guard exact.count > 1 else { return live }
-            return exact.contains(original) ? exact : [original]
-        }
-        return originals
-    }
-
+    // Construct disjoint sets before selecting a row. An ambiguous owner joins the set so
+    // validation rejects the whole operation, even when just one member was selected.
     static func groupMembers(in urls: [URL]) -> [URL: [URL]] {
-        var result: [URL: [URL]] = [:]
-        for group in Dictionary(grouping: urls, by: GroupKey.init).values {
-            for url in group {
-                result[url] = group
+        var edges: [URL: [URL]] = [:]
+        func join(_ members: [URL]) {
+            guard let head = members.first else { return }
+            for other in members.dropFirst() {
+                edges[head, default: []].append(other)
+                edges[other, default: []].append(head)
             }
         }
+        for files in Dictionary(grouping: urls, by: parent).values {
+            let stems = Dictionary(grouping: files, by: stem)
+            for siblings in stems.values where siblings.count > 1 {
+                if siblings.contains(where: CleanupUnit.isRaw) {
+                    join(siblings.filter(isRawGroupMember))
+                } else if siblings.contains(where: isSidecar) {
+                    join(siblings.filter { isSidecar($0) || ImageLoader.isSupportedExtension($0.lastPathComponent) })
+                }
+                let stills = siblings.filter(isLiveStill)
+                for movie in siblings where isLiveMovie(movie) && !stills.isEmpty {
+                    let exact = stills.filter { exactStem($0) == exactStem(movie) }
+                    let sensitive = (try? parent(of: movie).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames
+                    join([movie] + (sensitive == true && !exact.isEmpty ? exact : stills))
+                }
+            }
+            for file in files {
+                let owners = VideoCompanions.possibleOwners(of: file)
+                if !owners.isEmpty { join([file] + owners.flatMap { stems[$0] ?? [] }.filter(Video.isVideo)) }
+            }
+        }
+        var result: [URL: [URL]] = [:]
+        for seed in urls where result[seed] == nil {
+            var group = [seed], seen: Set<URL> = [seed], cursor = 0
+            while cursor < group.count {
+                for peer in edges[group[cursor]] ?? [] where seen.insert(peer).inserted { group.append(peer) }
+                cursor += 1
+            }
+            for file in group { result[file] = group }
+        }
         return result
+    }
+}
+
+extension RawFileSafety.Directory {
+    /// Neither direction may acquire an unrelated still, video, or camera companion.
+    func changesPairing(adding files: [URL], removing sources: Set<URL> = []) -> Bool {
+        for file in files {
+            let existing = members(of: file).filter { !sources.contains($0) }
+            if RawFileSafety.isLiveMovie(file) && existing.contains(where: RawFileSafety.isLiveStill) { return true }
+            if RawFileSafety.isLiveStill(file) && existing.contains(where: RawFileSafety.isLiveMovie) { return true }
+            if Video.isVideo(file), self.files.contains(where: {
+                !sources.contains($0) && VideoCompanions.possibleOwners(of: $0).contains(RawFileSafety.stem(file))
+            }) { return true }
+            let owners = VideoCompanions.possibleOwners(of: file)
+            if !owners.isEmpty, self.files.contains(where: {
+                !sources.contains($0) && Video.isVideo($0) && owners.contains(RawFileSafety.stem($0))
+            }) { return true }
+        }
+        return false
     }
 }

@@ -59,6 +59,13 @@ enum VideoCompanions {
         }
     }
 
+    static func possibleOwners(of file: URL) -> Set<String> {
+        let ext = file.pathExtension.lowercased()
+        return Set(rules.filter { $0.ext == ext }.flatMap {
+            ownerStems(ofCompanionStem: file.deletingPathExtension().lastPathComponent, naming: $0.naming)
+        })
+    }
+
     /// 视频 video 的附属文件（真实文件名）。不是视频时返回空。会列一次目录，别在每帧都调
     static func files(of video: URL) -> [URL] {
         guard Video.isVideo(video) else { return [] }

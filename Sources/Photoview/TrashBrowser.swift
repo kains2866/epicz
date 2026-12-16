@@ -7,6 +7,19 @@ import AppKit
 final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     static let shared = TrashBrowserWindowController()
 
+    // One read per ledger entry, including hidden companions and rows outside the display limit.
+    struct Scan {
+        let groups: [URL: [URL]]
+        let snapshots: [URL: RawFileSafety.FileIdentity]
+
+        init(originals: [URL: URL]) {
+            groups = RawFileSafety.groupMembers(in: Array(originals.values))
+            var identities: [URL: RawFileSafety.FileIdentity] = [:]
+            for (source, original) in originals { identities[original] = RawFileSafety.FileIdentity(at: source) }
+            snapshots = identities
+        }
+    }
+
     struct Found {
         let url: URL
         let date: Date
@@ -15,13 +28,25 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         /// 记录里能查到的原位置（自己删的、还没重启过）
         let original: URL?
         let identity: RawFileSafety.FileIdentity?
+        let reviewed: [URL: RawFileSafety.FileIdentity]
 
-        init(url: URL, date: Date, place: String, original: URL?) {
+        @MainActor init(url: URL, date: Date, place: String, original: URL?) {
+            self.init(url: url, date: date, place: place, original: original,
+                      scan: Scan(originals: TrashBrowserWindowController.originalMap()))
+        }
+
+        init(url: URL, date: Date, place: String, original: URL?, scan: Scan) {
             self.url = url
             self.date = date
             self.place = place
             self.original = original
             identity = RawFileSafety.FileIdentity(at: url)
+            var members: [URL: RawFileSafety.FileIdentity] = [:]
+            if let original, let group = scan.groups[original] {
+                for member in group { members[member] = scan.snapshots[member] }
+                if members.count != group.count { members.removeAll() }
+            }
+            reviewed = members
         }
     }
 
@@ -189,6 +214,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     static func scan(days: Int, limit: Int, originals: [URL: URL] = originalMap()) -> [Found] {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(days) * 86400)
+        let snapshot = Scan(originals: originals)
         var out: [Found] = []
         var seen = Set<URL>()
 
@@ -197,7 +223,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
             guard ImageLoader.isSupportedExtension(url.lastPathComponent) || Video.isVideo(url) else { return }
             guard let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
                   v.isRegularFile == true, let date = v.contentModificationDate, date > cutoff else { return }
-            out.append(Found(url: url, date: date, place: place, original: original))
+            out.append(Found(url: url, date: date, place: place, original: original, scan: snapshot))
         }
 
         // 1. 自己删的：记录里有原位置，能直接「放回原处」
@@ -457,34 +483,34 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     private static func restoreItems(_ items: [Found], to directory: URL?, report: ((String) -> Void)?) -> Int {
         let record = ViewerViewController.lastTrash
         let moved = record?.moved ?? [:]
-        var expected = record?.trashedIdentities ?? moved.compactMapValues { RawFileSafety.FileIdentity(at: $0) }
-        let recordedIdentities = expected
+        let groups = RawFileSafety.groupMembers(in: Array(moved.keys))
+        var expected: [URL: RawFileSafety.FileIdentity] = [:]
+        var invalid = Set<URL>()
         var selected = Set<URL>()
-        var photos = Set<URL>()
         for item in items {
             guard let original = item.original else { continue }
+            let group = groups[original] ?? []
             guard let identity = item.identity,
                   moved[original]?.standardizedFileURL == item.url.standardizedFileURL,
-                  expected[original]?.matchesSnapshot(identity) == true else {
+                  item.reviewed[original] == identity, Set(group) == Set(item.reviewed.keys),
+                  item.reviewed.allSatisfy({ expected[$0.key] == nil || expected[$0.key] == $0.value }) else {
                 report?(RawFileSafety.unverifiedMessage)
-                expected[original] = nil
+                invalid.formUnion(group)
                 continue
             }
-            expected[original] = identity
+            expected.merge(item.reviewed) { old, _ in old }
             selected.insert(original)
-            photos.insert(original)
-            for (_, companion) in videoCompanions(of: item) { selected.insert(companion) }
         }
-        let result = Trash.restore(moved, identities: expected,
-                                   originalVolumeUUIDs: record?.originalVolumeUUIDs ?? [:], selected: selected, to: directory)
+        selected.subtract(invalid)
+        let result = Trash.restore(moved, identities: record?.trashedIdentities,
+                                   originalVolumeUUIDs: record?.originalVolumeUUIDs ?? [:], reviewed: expected,
+                                   selected: selected, to: directory)
         if let reason = result.blockedReason { report?(reason) }
         if let record {
-            var ledgerResult = result
-            ledgerResult.identities = recordedIdentities.merging(result.identities ?? [:]) { _, updated in updated }
-            do { try ViewerViewController.retainPendingTrash(record, after: ledgerResult) }
+            do { try ViewerViewController.retainPendingTrash(record, after: result) }
             catch { report?(error.localizedDescription) }
         }
-        return photos.intersection(result.restored).count
+        return selected.intersection(result.restored).count
     }
 
     /// 和这段视频一起删掉的 .LRF / .SRT / .THM / .LRV / .XML（废纸篓里的位置 → 原位置），从「最近一次删除」的记录里找；
