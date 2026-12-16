@@ -64,6 +64,38 @@ private final class Collections: PHFetchResult<PHCollection>, @unchecked Sendabl
     override func object(at index: Int) -> PHCollection { items[index] }
 }
 
+// PHChange's generic Swift overlay forwards to this Objective-C method. Supply
+// details only for the watched fetch, leaving classification to the real observer.
+private final class FetchChange: PHChange, @unchecked Sendable {
+    private final class Details: PHFetchResultChangeDetails<PHObject>, @unchecked Sendable {
+        var incremental = true
+        var removed: IndexSet?
+        var edited: [PHObject] = []
+        var inserted: [PHObject] = []
+        override var hasIncrementalChanges: Bool { incremental }
+        override var removedIndexes: IndexSet? { removed }
+        override var changedObjects: [PHObject] { edited }
+        override var insertedObjects: [PHObject] { inserted }
+    }
+
+    private let fetch: AnyObject
+    private let details = Details()
+
+    init(_ fetch: AnyObject, edited: [PHObject] = [], inserted: [PHObject] = [],
+         removed: IndexSet? = nil, incremental: Bool = true) {
+        self.fetch = fetch
+        details.edited = edited
+        details.inserted = inserted
+        details.removed = removed
+        details.incremental = incremental
+        super.init()
+    }
+
+    override func __changeDetails(for object: PHFetchResult<AnyObject>) -> PHFetchResultChangeDetails<PHObject>? {
+        object === fetch ? details : nil
+    }
+}
+
 private final class FakePhotos: PhotoKitAccess, @unchecked Sendable {
     var status: PHAuthorizationStatus = .authorized
     var searchLibraryIdentifier: String?
@@ -417,6 +449,43 @@ private struct ProviderTests {
         precondition(foregroundStarted, "search indexing occupied both browsing slots")
     }
 
+    static func testChangedIDs() {
+        let photos = FakePhotos()
+        let source = SystemPhotoLibrarySource(access: photos)
+        defer { source.stop() }
+        var callbacks: [Set<String>?] = []
+        source.observe { ids in
+            precondition(Thread.isMainThread)
+            callbacks.append(ids)
+        }
+        var loaded = false
+        source.load(albumID: "two") { _, _ in loaded = true }
+        wait { loaded }
+        guard let observer = photos.observer, let albums = photos.folderFetch else {
+            preconditionFailure("missing observer or nested album fetch")
+        }
+        func expect(_ change: PHChange, _ expected: [Set<String>?], line: UInt = #line) {
+            callbacks.removeAll()
+            observer.photoLibraryDidChange(change)
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            wait { drained }
+            precondition(callbacks == expected, "change at line \(line): expected \(expected), got \(callbacks)")
+        }
+        let edits = FetchChange(photos.assets, edited: [Asset(7), Asset(3), Asset(7)], inserted: [Asset(10_001)], removed: [])
+        expect(edits, [["asset-3", "asset-7"]])
+        expect(FetchChange(photos.assets, inserted: [Asset(10_001)]), [[]])
+        expect(FetchChange(albums, edited: [Album("two")]), [[]])
+        expect(FetchChange(photos.dateAssets, edited: [Asset(3)]), [])
+        expect(FetchChange(photos.assets, edited: [Asset(3)], removed: IndexSet(integer: 0)), [nil])
+        expect(FetchChange(photos.assets, incremental: false), [nil])
+        photos.status = .limited
+        expect(edits, [nil])
+        photos.status = .denied
+        expect(edits, [nil])
+        print("PhotoKit observer changed-ID checks passed")
+    }
+
     static func testPhotosChangeObservation() {
         let photos = FakePhotos()
         photos.searchLibraryIdentifier = "synthetic library"
@@ -675,6 +744,7 @@ private struct ProviderTests {
         testSorting()
         testForegroundWhileChangingSort()
         testForegroundDuringSearchIndexing()
+        testChangedIDs()
         testPhotosChangeObservation()
         testLiveRequests()
         if let path = CommandLine.arguments.dropFirst().first { testVideoRequests(file: URL(fileURLWithPath: path)) }
