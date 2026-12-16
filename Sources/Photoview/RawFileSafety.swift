@@ -482,16 +482,19 @@ enum RawFileSafety {
 extension RawFileSafety.Directory {
     /// Neither direction may acquire an unrelated still, video, or camera companion.
     func changesPairing(adding files: [URL], removing sources: Set<URL> = []) -> Bool {
+        // The inventory was enumerated through the resolved parent. Compare directory entries
+        // by their literal names so aliases of that parent do not introduce a second owner.
+        let removed = Set(sources.map(\.lastPathComponent))
         for file in files {
-            let existing = members(of: file).filter { !sources.contains($0) }
+            let existing = members(of: file).filter { !removed.contains($0.lastPathComponent) }
             if RawFileSafety.isLiveMovie(file) && existing.contains(where: RawFileSafety.isLiveStill) { return true }
             if RawFileSafety.isLiveStill(file) && existing.contains(where: RawFileSafety.isLiveMovie) { return true }
             if Video.isVideo(file), self.files.contains(where: {
-                !sources.contains($0) && VideoCompanions.possibleOwners(of: $0).contains(RawFileSafety.stem(file))
+                !removed.contains($0.lastPathComponent) && VideoCompanions.possibleOwners(of: $0).contains(RawFileSafety.stem(file))
             }) { return true }
             let owners = VideoCompanions.possibleOwners(of: file)
             if !owners.isEmpty, self.files.contains(where: {
-                !sources.contains($0) && Video.isVideo($0) && owners.contains(RawFileSafety.stem($0))
+                !removed.contains($0.lastPathComponent) && Video.isVideo($0) && owners.contains(RawFileSafety.stem($0))
             }) { return true }
         }
         return false

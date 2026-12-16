@@ -4652,17 +4652,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return f.pathExtension.isEmpty ? newStem : newStem + "." + f.pathExtension
     }
 
-    static func companionRenames(of old: URL, to new: URL, sidecar: URL?) throws -> [RawFileSafety.FileMove] {
+    static func companionRenames(of old: URL, to new: URL, sidecar: URL?, includingUnchanged: Bool = false) throws -> [RawFileSafety.FileMove] {
         var files = companions(of: old).filter { !RawFileSafety.isSidecar($0) }
-        if let sidecar, sidecarExists(sidecar), RawFileSafety.exactStem(old) != RawFileSafety.exactStem(new) {
+        if let sidecar, sidecarExists(sidecar), includingUnchanged || RawFileSafety.exactStem(old) != RawFileSafety.exactStem(new) {
             files.append(sidecar)
         }
         let base = new.deletingPathExtension()
         var moves: [RawFileSafety.FileMove] = []
         for f in files {
             let dest = base.deletingLastPathComponent().appendingPathComponent(companionName(f, main: old, newStem: base.lastPathComponent))
-            guard dest.path != f.path else { continue }
-            guard !RawFileSafety.pathExists(dest), let identity = RawFileSafety.FileIdentity(at: f) else {
+            if dest.path == f.path && !includingUnchanged { continue }
+            guard dest.path == f.path || !RawFileSafety.pathExists(dest), let identity = RawFileSafety.FileIdentity(at: f) else {
                 throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
             }
             moves.append(RawFileSafety.FileMove(source: f, destination: dest, identity: identity))
@@ -4688,37 +4688,55 @@ final class ViewerViewController: NSViewController, GalleryHost {
            directory.members(of: source).contains(where: { LivePhoto.movie(for: $0) != nil }) {
             throw RawFileSafety.safetyError(RawFileSafety.linkedMessage)
         }
-        let companions = try companionRenames(of: source, to: destination, sidecar: directory.sidecar(for: source))
-        var moves = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
+        let companions = try companionRenames(of: source, to: destination, sidecar: directory.sidecar(for: source),
+                                                includingUnchanged: true)
+        var members = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
         if let expected {
-            guard expected.count == moves.count,
-                  moves.allSatisfy({ expected[$0.source]?.matchesSnapshot($0.identity) == true }) else {
+            guard expected.count == members.count,
+                  members.allSatisfy({ expected[$0.source]?.matchesSnapshot($0.identity) == true }) else {
                 throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
             }
         }
         if let previous {
             // Never adopt a newly attached companion or rename a replacement at the same path.
-            guard moves.count == previous.count else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
-            moves = try moves.map { move in
+            guard members.count == previous.count else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
+            members = try members.map { move in
                 guard let original = previous.first(where: {
                     $0.destination.lastPathComponent == move.source.lastPathComponent &&
                     RawFileSafety.parent(of: $0.destination) == RawFileSafety.parent(of: move.source)
-                }), original.identity.isSameFile(as: move.identity),
+                }), original.identity.matchesSnapshot(move.identity),
                    RawFileSafety.parent(of: original.source) == RawFileSafety.parent(of: move.destination) else {
                     throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
                 }
-                guard !RawFileSafety.pathExists(original.source) else {
+                guard original.source == move.source || !RawFileSafety.pathExists(original.source) else {
                     throw RawFileSafety.safetyError(RawFileSafety.restoreCollisionMessage)
                 }
                 return RawFileSafety.FileMove(source: move.source, destination: original.source, identity: move.identity)
             }
         }
+        guard RawFileSafety.parent(of: source) == RawFileSafety.parent(of: destination),
+              Set(members.map(\.destination)).count == members.count,
+              !directory.changesPairing(adding: members.map(\.destination), removing: Set(members.map(\.source))) else {
+            throw RawFileSafety.safetyError(RawFileSafety.linkedMessage)
+        }
+        // A stationary camera proxy participates in review and undo, but never in rename(2).
+        let moves = members.filter { $0.source != $0.destination }
+        var receipt = [RawFileSafety.FileMove]()
         try RawFileSafety.moveTogether(moves) { count in
-            if count == moves.count, !migrateMark(source, destination) {
+            guard count == moves.count else { return }
+            receipt = try members.map { member in
+                guard let stamp = RawFileSafety.FileIdentity(at: member.destination),
+                      member.identity.isSameFile(as: stamp),
+                      member.source != member.destination || member.identity.matchesSnapshot(stamp) else {
+                    throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                }
+                return .init(source: member.source, destination: member.destination, identity: stamp)
+            }
+            if !migrateMark(source, destination) {
                 throw RawFileSafety.safetyError(L10n.f("msg.markFailed", "标记没能写入：%@", source.lastPathComponent))
             }
         }
-        return moves
+        return receipt
     }
 
     private typealias TransferGroup = (base: String, main: URL, files: [URL])
@@ -6313,7 +6331,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard canBatchRename, let directory = folder.folderURL else { return }
         let items = batchRenameItems
         guard !items.isEmpty else { return }
-        let generation = folderGeneration
+        let generation = folderGeneration, focused = folder.current?.url
         isProcessing = true
         Task { @MainActor [weak self] in
             let (reviewed, metas) = await Task.detached(priority: .userInitiated) {
@@ -6321,12 +6339,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
             }.value
             guard let self else { return }
             self.isProcessing = false
-            guard self.folderGeneration == generation, self.actionURLs == items.map(\.url) else { return }
+            guard self.folderGeneration == generation, self.folder.current?.url == focused,
+                  self.actionURLs == items.map(\.url) else { return }
             self.confirmBatchRename(items, in: directory, metas: metas, reviewed: reviewed)
         }
     }
 
     private func confirmBatchRename(_ items: [ImageItem], in directory: URL, metas: [BatchRenameEngine.Meta], reviewed: BatchRenameEngine.Review) {
+        let focused = folder.current?.url, generation = folderGeneration
         let alert = NSAlert()
         alert.messageText = L10n.t("br.title", "批量重命名")
         alert.informativeText = L10n.f("msg.picked", "已选中 %d 张", items.count)
@@ -6341,7 +6361,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             flash(L10n.t("msg.prefixEmpty", "前缀不能为空"))
             return
         }
-        guard folder.folderURL == directory, actionURLs == items.map(\.url), !isProcessing else { return }
+        guard folderGeneration == generation, folder.current?.url == focused, folder.folderURL == directory,
+              actionURLs == items.map(\.url), !isProcessing else { return }
         let start = acc.startNumber, known = folder.knownPhotoFiles
         runBatchRename(in: directory) {
             BatchRenameEngine.execute(items: items, template: tpl, startSeq: start, known: known, reviewed: reviewed)
@@ -6362,8 +6383,16 @@ final class ViewerViewController: NSViewController, GalleryHost {
             guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
             self.closePhotoSearchForTransition()
             let items = self.folder.allItems, revision = self.folder.membershipRevision
-            let changes = await Task.detached(priority: .userInitiated) {
-                FolderModel.scan(folderURL: directory, knownItems: items)
+            let (changes, verified) = await Task.detached(priority: .userInitiated) {
+                let changes = FolderModel.scan(folderURL: directory, knownItems: items)
+                var verified: [URL: (URL, FolderWatcher.Stamp)] = [:]
+                for url in selected {
+                    let target = result.newNameMap[url].map { directory.appendingPathComponent($0) } ?? url
+                    guard let expected = result.selectionIdentities[url], let stamp = FolderWatcher.stamp(of: target),
+                          expected.stillMatches(target) else { continue }
+                    verified[url] = (target, stamp)
+                }
+                return (changes, verified)
             }.value
             guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
             guard revision == self.folder.membershipRevision, !changes.listingFailed else {
@@ -6372,15 +6401,21 @@ final class ViewerViewController: NSViewController, GalleryHost {
             }
             self.session.invalidateScan()
             self.applyFolderScan(changes, confirmed: Set(result.newNameMap.keys))
-            func mapped(_ url: URL) -> URL {
-                result.newNameMap[url].map { directory.appendingPathComponent($0) } ?? url
+            let visible = self.folder.items
+            let positions = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element.url, $0.offset) })
+            func mapped(_ url: URL) -> Int? {
+                guard let (target, stamp) = verified[url], let index = positions[target],
+                      visible[index].thumbnailStamp == stamp else { return nil }
+                return index
             }
-            if let current, let index = self.folder.index(of: mapped(current)), index != self.folder.index {
+            let survivors = selected.compactMap(mapped)
+            if let index = current.flatMap(mapped) ?? survivors.first, index != self.folder.index {
                 self.folder.jump(to: index)
                 self.showImage(resetToFit: true)
             }
-            let paths = self.selectionPaths(for: Set(selected.map(mapped)))
-            if !paths.isEmpty { self.filmstrip.collectionView.selectionIndexPaths = paths }
+            self.stripAnchor = nil
+            self.filmstrip.collectionView.selectionIndexPaths = Set(survivors.map { IndexPath(item: $0, section: 0) })
+            self.refreshExportControl()
         }
     }
 

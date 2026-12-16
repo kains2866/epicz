@@ -142,6 +142,7 @@ enum BatchRenameEngine {
     #endif
     struct Outcome {
         var newNameMap: [URL: String] = [:]
+        var selectionIdentities: [URL: RawFileSafety.FileIdentity] = [:]
         var renamed: Int { newNameMap.count }
         var undoGroups: [Group] = []
         var blockedReason: String?
@@ -160,10 +161,12 @@ enum BatchRenameEngine {
         for group in groups.reversed() {
             guard let main = group.first else { continue }
             do {
-                _ = try ViewerViewController.renamePhoto(from: main.destination, to: main.source,
-                                                        known: [], reversing: group)
+                let reversed = try ViewerViewController.renamePhoto(from: main.destination, to: main.source,
+                                                                   known: [], reversing: group)
                 result.newNameMap[main.destination] = main.source.lastPathComponent
+                result.selectionIdentities[main.destination] = reversed.first?.identity
             } catch {
+                result.selectionIdentities[main.destination] = main.identity
                 result.reject(error)
                 result.undoGroups.append(group)
             }
@@ -181,6 +184,7 @@ enum BatchRenameEngine {
         var reserved = Set<String>()
         var seq = min(Int(Int32.max), max(0, startSeq))
         for item in items {
+            result.selectionIdentities[item.url] = reviewed[item.url]?[item.url]
             let folderURL = item.url.deletingLastPathComponent()
             let ext = item.url.pathExtension
             if ext.lowercased() == "mov", let group = knownGroups[RawFileSafety.GroupKey(item.url)],
@@ -216,6 +220,7 @@ enum BatchRenameEngine {
                 let group = try ViewerViewController.renamePhoto(from: source, to: destination, known: related, expected: expected)
                 result.undoGroups.append(group)
                 result.newNameMap[source] = destination.lastPathComponent
+                result.selectionIdentities[source] = group.first?.identity
             } catch {
                 result.reject(error)
             }

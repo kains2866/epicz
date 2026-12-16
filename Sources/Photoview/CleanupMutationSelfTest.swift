@@ -160,6 +160,29 @@ enum CleanupMutationSelfTest {
         try check([edit, attach, addedMovie].allSatisfy { fm.fileExists(atPath: $0.path) })
         try check(BatchRenameEngine.undo(rename.undoGroups).renamed == 1)
         try check(try Data(contentsOf: peer) == Data("peer.jpg".utf8))
+
+        let camera = try write("GX010123.MP4"), proxy = try write("GL010123.LRV")
+        let newVideo = directory.appendingPathComponent("GH010123.MP4")
+        let expectedCamera = RawFileSafety.FileIdentity.snapshot([camera, proxy])
+        let cameraGroup = try ViewerViewController.renamePhoto(from: camera, to: newVideo, known: [camera], expected: expectedCamera)
+        try check(expectedCamera[proxy]?.stillMatches(proxy) == true && RawFileSafety.pathExists(newVideo))
+        try check(BatchRenameEngine.undo([cameraGroup]).renamed == 1 && RawFileSafety.pathExists(camera))
+        let current = RawFileSafety.FileIdentity.snapshot([camera, proxy])
+        try fm.moveItem(at: proxy, to: holding.appendingPathComponent(proxy.lastPathComponent))
+        try check((try? ViewerViewController.renamePhoto(from: camera, to: newVideo, known: [camera], expected: current)) == nil)
+        try Data().write(to: proxy, options: .atomic)
+        try check((try? ViewerViewController.renamePhoto(from: camera, to: newVideo, known: [camera], expected: current)) == nil)
+        let onlyVideo = RawFileSafety.FileIdentity.snapshot([camera])
+        try check((try? ViewerViewController.renamePhoto(from: camera, to: newVideo, known: [camera], expected: onlyVideo)) == nil)
+        let secondGroup = try ViewerViewController.renamePhoto(from: camera, to: newVideo, known: [camera],
+                                                               expected: RawFileSafety.FileIdentity.snapshot([camera, proxy]))
+        try Data().write(to: proxy, options: .atomic)
+        try check(BatchRenameEngine.undo([secondGroup]).failed == 1 && RawFileSafety.pathExists(newVideo))
+        let clip = try write("loose.mov"), still = try write("target.heic")
+        let destinationMovie = directory.appendingPathComponent("target.mov")
+        try check((try? ViewerViewController.renamePhoto(from: clip, to: destinationMovie, known: [clip, still],
+                                                         expected: RawFileSafety.FileIdentity.snapshot([clip]))) == nil)
+        try check(RawFileSafety.pathExists(clip) && !RawFileSafety.pathExists(destinationMovie))
     }
 
     @MainActor

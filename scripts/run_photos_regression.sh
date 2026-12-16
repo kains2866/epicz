@@ -17,6 +17,8 @@ suites=(
     cleanup-window-test
     cleanup-mutation-test
     trashtest
+    rawpairtest
+    inspecttest
     live-photo-core
     project-desk-test
     system-photo-library-test

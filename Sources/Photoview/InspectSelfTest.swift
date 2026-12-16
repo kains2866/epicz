@@ -521,6 +521,26 @@ extension ViewerViewController {
                 waitForRename()
                 check(originals.allSatisfy { fm.fileExists(atPath: $0.path) } && stripPicked == targets.map(\.url),
                       "viewer undo restores names and selection")
+                debugStopFolderWatcher()
+                filmstripClicked(0, [])
+                filmstripClicked(2, .command)
+                let pair = batchRenameItems
+                let review = BatchRenameEngine.review(pair)
+                if pair.count == 2, review.count == 2 {
+                    let rejected = pair[1].url
+                    try? Data(contentsOf: sceneURL).write(to: rejected, options: .atomic)
+                    runBatchRename(in: selectionDir.standardizedFileURL) {
+                        BatchRenameEngine.execute(items: pair, template: "verified", startSeq: 1, reviewed: review)
+                    }
+                    waitForRename()
+                    let renamed = selectionDir.appendingPathComponent("verified-001.jpg").standardizedFileURL
+                    check(folder.current?.url == renamed && stripPicked.isEmpty && actionURLs == [renamed],
+                          "partial rename selects only the verified survivor")
+                    undo(nil)
+                    waitForRename()
+                    check(folder.current?.url == pair[0].url && stripPicked.isEmpty && actionURLs == [pair[0].url]
+                          && fm.fileExists(atPath: rejected.path), "undo excludes the rejected replacement")
+                } else { check(false, "capture mixed rename versions") }
             }
         }
         print("INSPECT summary [\(lang)] checks=\(checks) failures=\(failures)")
