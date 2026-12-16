@@ -4648,6 +4648,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     static func renamePhoto(from source: URL, to destination: URL, known: [URL],
+                            expected: [URL: RawFileSafety.FileIdentity]? = nil,
                             reversing previous: [RawFileSafety.FileMove]? = nil,
                             migrateMark: (URL, URL) -> Bool = CardMarks.rename(from:to:)) throws -> [RawFileSafety.FileMove] {
         if LivePhoto.movie(for: destination) != nil, RawFileSafety.GroupKey(source) != RawFileSafety.GroupKey(destination) {
@@ -4666,6 +4667,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         let companions = try companionRenames(of: source, to: destination, sidecar: directory.sidecar(for: source))
         var moves = [RawFileSafety.FileMove(source: source, destination: destination, identity: identity)] + companions
+        if let expected {
+            guard expected.count == moves.count,
+                  moves.allSatisfy({ expected[$0.source]?.matchesSnapshot($0.identity) == true }) else {
+                throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+            }
+        }
         if let previous {
             // Never adopt a newly attached companion or rename a replacement at the same path.
             guard moves.count == previous.count else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
@@ -5639,6 +5646,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
             flash(reason, seconds: 5)
             return
         }
+        guard let expected = BatchRenameEngine.review([item])[item.url] else {
+            flash(RawFileSafety.unverifiedMessage, seconds: 5); return
+        }
         let ext = item.url.pathExtension
         let base = item.url.deletingPathExtension().lastPathComponent
         let alert = NSAlert()
@@ -5653,11 +5663,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         alert.addButton(withTitle: L10n.t("alert.renameButton", "重命名"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        renameCurrent(to: field.stringValue)
+        guard folder.current?.url == item.url else { flash(RawFileSafety.unverifiedMessage, seconds: 5); return }
+        renameCurrent(to: field.stringValue, expected: expected)
     }
 
     /// 把当前照片改名（不含扩展名）；同名的实况 MOV、星级 .xmp 跟着改
-    func renameCurrent(to input: String) {
+    func renameCurrent(to input: String, expected: [URL: RawFileSafety.FileIdentity]? = nil) {
         guard let item = folder.current, !isProcessing else { return }
         let ext = item.url.pathExtension
         let base = item.url.deletingPathExtension().lastPathComponent
@@ -5687,13 +5698,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let renamedFiles: [URL]
         do {
             let dest = folderURL.appendingPathComponent(candidate)
-            renamedFiles = try Self.renamePhoto(from: item.url, to: dest, known: folder.knownPhotoFiles).map(\.destination)
+            guard let versions = expected ?? BatchRenameEngine.review([item])[item.url] else {
+                throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+            }
+            renamedFiles = try Self.renamePhoto(from: item.url, to: dest, known: folder.knownPhotoFiles, expected: versions).map(\.destination)
         } catch {
             if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty { folderDidChange(removing: true) }
             flash(L10n.f("msg.renameFailed", "重命名失败： %@", error.localizedDescription), seconds: 5)
             return
         }
         folder.renameCurrent(to: candidate)
+        folder.noteOwnWrites(renamedFiles)
         refreshPhotoSearchScope()
         loader.evict(url: folderURL.appendingPathComponent(candidate))  // 无害；确保旧键不残留
         updateHUD()
@@ -6278,17 +6293,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let generation = folderGeneration
         isProcessing = true
         Task { @MainActor [weak self] in
-            let metas = await Task.detached(priority: .userInitiated) {
-                items.prefix(3).map { BatchRenameEngine.readMeta(url: $0.url, fallbackDate: $0.modified) }
+            let (reviewed, metas) = await Task.detached(priority: .userInitiated) {
+                (BatchRenameEngine.review(items), items.prefix(3).map { BatchRenameEngine.readMeta(url: $0.url, fallbackDate: $0.modified) })
             }.value
             guard let self else { return }
             self.isProcessing = false
             guard self.folderGeneration == generation, self.actionURLs == items.map(\.url) else { return }
-            self.confirmBatchRename(items, in: directory, metas: metas)
+            self.confirmBatchRename(items, in: directory, metas: metas, reviewed: reviewed)
         }
     }
 
-    private func confirmBatchRename(_ items: [ImageItem], in directory: URL, metas: [BatchRenameEngine.Meta]) {
+    private func confirmBatchRename(_ items: [ImageItem], in directory: URL, metas: [BatchRenameEngine.Meta], reviewed: BatchRenameEngine.Review) {
         let alert = NSAlert()
         alert.messageText = L10n.t("br.title", "批量重命名")
         alert.informativeText = L10n.f("msg.picked", "已选中 %d 张", items.count)
@@ -6306,7 +6321,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard folder.folderURL == directory, actionURLs == items.map(\.url), !isProcessing else { return }
         let start = acc.startNumber, known = folder.knownPhotoFiles
         runBatchRename(in: directory) {
-            BatchRenameEngine.execute(items: items, template: tpl, startSeq: start, known: known)
+            BatchRenameEngine.execute(items: items, template: tpl, startSeq: start, known: known, reviewed: reviewed)
         }
     }
 

@@ -127,6 +127,28 @@ enum CleanupMutationSelfTest {
         try fm.moveItem(at: occupied, to: directory.appendingPathComponent("occupied.mov"))
         try check(try ViewerViewController.restoreRecentTrash()?.1.restored == Set(live))
         try check(ViewerViewController.lastTrash == nil && !fm.fileExists(atPath: TrashLedger.fileURL.path))
+
+        let reviewed = try write("reviewed.jpg"), peer = try write("peer.jpg")
+        let edit = try write("edit.jpg"), sidecar = try write("edit.xmp")
+        let attach = try write("attach.jpg")
+        let items = try [peer, reviewed, edit, attach].map { url -> ImageItem in
+            guard let stamp = FolderWatcher.stamp(of: url) else { throw Failure.check(#line) }
+            return ImageItem(url: url, modified: stamp.modified, fileSize: stamp.size,
+                             fileID: stamp.fileID, changed: stamp.changed)
+        }
+        let versions = BatchRenameEngine.review(items)
+        try check(versions.count == 4)
+        try check(versions[edit]?.values.contains(where: { $0.stillMatches(sidecar) }) == true)
+        try Data("replacement".utf8).write(to: reviewed, options: .atomic)
+        try Data("changed".utf8).write(to: sidecar, options: .atomic)
+        let addedMovie = try write("attach.mov")
+        let rename = BatchRenameEngine.execute(items: items, template: "review", startSeq: 1, reviewed: versions)
+        try check(rename.failed == 3 && rename.renamed == 1 && rename.newNameMap[peer] != nil)
+        try check(try Data(contentsOf: reviewed) == Data("replacement".utf8))
+        try check(try Data(contentsOf: sidecar) == Data("changed".utf8))
+        try check([edit, attach, addedMovie].allSatisfy { fm.fileExists(atPath: $0.path) })
+        try check(BatchRenameEngine.undo(rename.undoGroups).renamed == 1)
+        try check(try Data(contentsOf: peer) == Data("peer.jpg".utf8))
     }
 
     @MainActor

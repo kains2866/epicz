@@ -99,6 +99,47 @@ enum BatchRenameEngine {
     }
 
     typealias Group = [RawFileSafety.FileMove]
+    typealias Review = [URL: [URL: RawFileSafety.FileIdentity]]
+
+    // Freeze the eligible companion set before the dialog. The move plan is checked again at execution.
+    static func review(_ items: [ImageItem]) -> Review {
+        var result = Review()
+        let selected = Set(items.map(\.url))
+        for (parent, group) in Dictionary(grouping: items, by: { RawFileSafety.parent(of: $0.url) }) {
+            guard let directory = RawFileSafety.Directory(at: parent) else { continue }
+            for item in group {
+                let url = item.url
+                var files = ViewerViewController.companions(of: url).filter { !RawFileSafety.isSidecar($0) }
+                if let side = directory.sidecar(for: url), RawFileSafety.pathExists(side) { files.append(side) }
+                let identities = RawFileSafety.FileIdentity.snapshot([url] + files)
+                guard identities.count == files.count + 1, let stamp = item.thumbnailStamp,
+                      stamp == FolderWatcher.stamp(of: url) else { continue }
+                result[url] = identities
+            }
+        }
+        // A selected MOV must agree with the snapshot of its owning still.
+        for (owner, members) in result {
+            for (file, identity) in members where file != owner && selected.contains(file) {
+                if result[file]?[file]?.matchesSnapshot(identity) != true { result[owner] = nil }
+            }
+        }
+        return result
+    }
+
+    #if DEBUG
+    // Older self-tests construct items with URLs alone. Read real fixture versions before planning.
+    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = []) -> Outcome {
+        var fixtures = items
+        for i in fixtures.indices where fixtures[i].thumbnailStamp == nil {
+            guard let stamp = FolderWatcher.stamp(of: fixtures[i].url) else { continue }
+            fixtures[i].modified = stamp.modified
+            fixtures[i].fileSize = stamp.size
+            fixtures[i].fileID = stamp.fileID
+            fixtures[i].changed = stamp.changed
+        }
+        return execute(items: fixtures, template: template, startSeq: startSeq, known: known, reviewed: review(fixtures))
+    }
+    #endif
     struct Outcome {
         var newNameMap: [URL: String] = [:]
         var renamed: Int { newNameMap.count }
@@ -131,7 +172,7 @@ enum BatchRenameEngine {
         return result
     }
 
-    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = []) -> Outcome {
+    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = [], reviewed: Review) -> Outcome {
         var result = Outcome()
         let fm = FileManager.default
         let knownGroups = Dictionary(grouping: known + items.map(\.url), by: RawFileSafety.GroupKey.init)
@@ -171,7 +212,8 @@ enum BatchRenameEngine {
         for (source, destination) in planned {
             let related = knownGroups[RawFileSafety.GroupKey(source)] ?? []
             do {
-                let group = try ViewerViewController.renamePhoto(from: source, to: destination, known: related)
+                guard let expected = reviewed[source] else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
+                let group = try ViewerViewController.renamePhoto(from: source, to: destination, known: related, expected: expected)
                 result.undoGroups.append(group)
                 result.newNameMap[source] = destination.lastPathComponent
             } catch {
