@@ -163,6 +163,18 @@ final class ViewerControlVisibility {
     private var lastPointer: CGPoint?
     private var lastPointerZones = Set<Zone>()
 
+    #if DEBUG
+    static var debugTrace: ((NSWindow, String) -> Void)?
+    #endif
+
+    private func trace(_ event: @autoclosure () -> String) {
+        #if DEBUG
+        guard let report = Self.debugTrace, let window = targets(.left).first?.window else { return }
+        let zones = shownZones.map { String(describing: $0) }.sorted()
+        report(window, "\(event()) pointer=\(String(describing: lastPointer)) shown=\(zones)")
+        #endif
+    }
+
     init(targets: @escaping (Zone) -> [NSView], requiredZones: @escaping () -> Set<Zone> = { [] },
          keepsHoveredControls: @escaping () -> Bool = { true }, availableZones: @escaping () -> Set<Zone> = { Set(Zone.allCases) },
          livePointer: @escaping () -> CGPoint? = { nil },
@@ -191,8 +203,13 @@ final class ViewerControlVisibility {
     }
 
     func pointerMoved(to point: CGPoint, in area: NSRect) {
-        guard NSEvent.pressedMouseButtons == 0 else { return }
+        let buttons = NSEvent.pressedMouseButtons
+        guard buttons == 0 else {
+            trace("move ignored point=\(point) pressed=\(buttons)")
+            return
+        }
         lastPointer = point
+        trace("move accepted area=\(area)")
         if ViewerViewController.toolbarMode == .mouseMove {
             lastPointerZones = []
             showTemporarily()
@@ -211,10 +228,12 @@ final class ViewerControlVisibility {
     @objc private func windowResignedKey(_ notification: Notification) {
         guard lastPointer != nil, let window = notification.object as? NSWindow,
               shownZones.contains(where: { targets($0).contains { $0.window === window } }) else { return }
+        trace("resigned key")
         pointerExited()
     }
 
     func pointerExited() {
+        trace("exit")
         lastPointer = nil
         lastPointerZones = []
         for zone in shownZones { scheduleHide(zone, after: 1) }
@@ -263,15 +282,23 @@ final class ViewerControlVisibility {
 
     func scheduleHide(_ zone: Zone, after seconds: TimeInterval) {
         cancelHide(zone)
+        trace("schedule hide zone=\(zone) delay=\(seconds)")
         let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self, self.timers[zone] === timer else { return }
                 self.timers[zone] = nil
                 // Button tracking can run this timer without another mouseMoved event.
                 // Recheck the current frames in case paging moves a control away.
-                if let point = self.lastPointer, self.keepsHoveredControls(), self.isOverControl(zone, at: self.livePointer() ?? point) {
-                    self.scheduleHide(zone, after: 1)
-                    return
+                if let point = self.lastPointer, self.keepsHoveredControls() {
+                    let live = self.livePointer()
+                    let hovered = self.isOverControl(zone, at: live ?? point)
+                    self.trace("hide timer zone=\(zone) live=\(String(describing: live)) hovered=\(hovered)")
+                    if hovered {
+                        self.scheduleHide(zone, after: 1)
+                        return
+                    }
+                } else {
+                    self.trace("hide timer zone=\(zone) hover unavailable")
                 }
                 self.setZones(self.shownZones.subtracting([zone]))
             }

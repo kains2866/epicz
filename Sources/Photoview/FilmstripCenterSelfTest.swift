@@ -212,7 +212,30 @@ enum FilmstripCenterSelfTest {
             return view.subviews.flatMap(buttons)
         }
         let viewers: [NSViewController] = [folder, photos]
-        let actions = [#selector(folder.navigateForward(_:)), #selector(folder.navigateBackward(_:)), #selector(folder.zoomFit(_:))]
+        let forward = #selector(folder.navigateForward(_:)), backward = #selector(folder.navigateBackward(_:))
+        let actions = [forward, backward, #selector(folder.zoomFit(_:))]
+        let previousTrace = ViewerControlVisibility.debugTrace
+        defer { ViewerControlVisibility.debugTrace = previousTrace }
+        let start = ProcessInfo.processInfo.systemUptime
+        var scenario = ""
+        func trace(_ window: NSWindow, _ event: String) {
+            guard let viewer = viewers.first(where: { $0.view.window === window }) else { return }
+            let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+            let context = "\(scenario) \(type(of: viewer)) window=\(window.windowNumber) key=\(window.isKeyWindow) " +
+                "responder=\(responder) pressed=\(NSEvent.pressedMouseButtons) mouse=\(window.mouseLocationOutsideOfEventStream)"
+            NSLog("FILMSTRIPCENTER toolbar +%.3f %@ %@", ProcessInfo.processInfo.systemUptime - start, context, event)
+        }
+        ViewerControlVisibility.debugTrace = trace
+        func waitForRelease() {
+            // The production hover handler ignores moves during a physical drag.
+            guard NSEvent.pressedMouseButtons != 0 else { return }
+            NSLog("FILMSTRIPCENTER toolbar %@ waiting for pressed buttons=%lu", scenario, NSEvent.pressedMouseButtons)
+            let deadline = ProcessInfo.processInfo.systemUptime + 1
+            while NSEvent.pressedMouseButtons != 0 && ProcessInfo.processInfo.systemUptime < deadline { spin(0.01) }
+        }
+        func position(_ viewer: NSViewController) -> Int {
+            viewer === folder ? folder.folder.index : Int(photos.displayedAsset?.id ?? "") ?? -1
+        }
         func press(_ button: NSButton) {
             let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
             guard let window = button.window,
@@ -231,10 +254,17 @@ enum FilmstripCenterSelfTest {
         for mode in [ViewerViewController.ToolbarMode.mouseMove, .edges] {
             ViewerViewController.toolbarMode = mode
             for action in actions {
+                scenario = "\(mode) \(action)"
+                // A missed forward click must not leave the backward test at the first item.
+                let initial = action == backward ? 4 : 0
+                if position(folder) != initial { folder.goTo(initial) }
+                if position(photos) != initial { photos.select(initial) }
+                waitForRelease()
                 let controls = viewers.compactMap { viewer -> NSButton? in
                     viewer.view.layoutSubtreeIfNeeded()
                     guard let button = buttons(viewer.view).first(where: { $0.action == action }) else { return nil }
                     let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view)
+                    if let window = button.window { trace(window, "move to=\(point) index=\(position(viewer))") }
                     if viewer === folder { folder.pointerMoved(to: point) } else { photos.moveBrowsePointer(to: point) }
                     return button
                 }
@@ -246,19 +276,35 @@ enum FilmstripCenterSelfTest {
                 }
                 for (viewer, button) in zip(viewers, controls) {
                     let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: viewer.view.superview)
-                    check(viewer.view.hitTest(point) === button && !button.isHiddenOrHasHiddenAncestor,
+                    let hit = viewer.view.hitTest(point)
+                    let before = position(viewer)
+                    if let window = button.window {
+                        let target = hit.map { String(describing: type(of: $0)) } ?? "nil"
+                        let selector = (hit as? NSControl)?.action.map(NSStringFromSelector) ?? "nil"
+                        trace(window, "click point=\(point) hit=\(target) action=\(selector) matches=\(hit === button) " +
+                              "hidden=\(button.isHiddenOrHasHiddenAncestor) enabled=\(button.isEnabled) index=\(before)")
+                    }
+                    check(hit === button && !button.isHiddenOrHasHiddenAncestor,
                           "\(type(of: viewer)) \(mode) keeps \(action) clickable beyond the hide deadline")
                     let others = buttons(viewer.view).filter { $0 !== button && $0.action.map(actions.contains) == true }
                     check(others.allSatisfy(\.isHiddenOrHasHiddenAncestor), "\(type(of: viewer)) \(mode) hides unrelated controls")
                     press(button)
+                    let after = position(viewer)
+                    if let window = button.window { trace(window, "release index=\(after)") }
+                    if action == forward || action == backward {
+                        let delta = action == forward ? 1 : -1
+                        check(after == before + delta, "\(type(of: viewer)) \(scenario) must page once (\(before) to \(after))")
+                    }
                 }
-                let expected = action == actions.first ? 4 : 0
+                let expected = action == forward ? 4 : 0
                 check(folder.folder.index == expected && photos.displayedAsset?.id == String(expected),
                       "\(mode) delivers the click after the deadline for \(action)")
             }
+            scenario = "\(mode) departure"
             if mode == .mouseMove {
                 for viewer in viewers { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: viewer.view.window) }
             } else {
+                waitForRelease()
                 folder.pointerMoved(to: NSPoint(x: 360, y: 240))
                 photos.moveBrowsePointer(to: NSPoint(x: 360, y: 240))
             }
