@@ -53,11 +53,35 @@ enum CleanupMutationSelfTest {
         try check(result.0 == ["a", "b"] && result.1 != nil && mutation.canUndo)
         try check([c, raw, side, link].allSatisfy { fm.fileExists(atPath: $0.path) })
         try check(!fm.fileExists(atPath: a.path) && !fm.fileExists(atPath: b.path))
+        let journal = RawRestoreJournal.fileURL
+        try fm.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("unreadable journal".utf8).write(to: journal, options: .withoutOverwriting)
+        let blocked: String? = await withCheckedContinuation { continuation in
+            mutation.undo { continuation.resume(returning: $0) }
+        }
+        try check(blocked != nil && mutation.canUndo && !mutation.isBusy && RawRestoreJournal.hasPending)
+        try check(!fm.fileExists(atPath: a.path) && !fm.fileExists(atPath: b.path))
+        try fm.removeItem(at: journal)
+        // Interrupt a separate restore. Undo must reconcile it before taking its own write lock.
+        let sourceDir = directory.appendingPathComponent("interrupted"), targetDir = directory.appendingPathComponent("restore")
+        for url in [sourceDir, targetDir] { try fm.createDirectory(at: url, withIntermediateDirectories: false) }
+        let names = ["case.jpg", "case.nef", "case.xmp"]
+        for name in names { try Data(name.utf8).write(to: sourceDir.appendingPathComponent(name)) }
+        let child = Process()
+        child.executableURL = Bundle.main.executableURL
+        child.arguments = ["--rawpairtest", directory.path, "--rawpair-restore-child", "stamped-same-first", sourceDir.path, targetDir.path]
+        try child.run()
+        child.waitUntilExit()
+        try check(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL && RawRestoreJournal.hasPending)
         try Data("occupied".utf8).write(to: b, options: .withoutOverwriting)
         let message: String? = await withCheckedContinuation { continuation in
             mutation.undo { continuation.resume(returning: $0) }
         }
         try check(message != nil && mutation.canUndo && fm.fileExists(atPath: a.path))
+        try check(!RawRestoreJournal.hasPending && ViewerViewController.lastTrash?.moved.count == names.count && names.allSatisfy {
+            (try? Data(contentsOf: sourceDir.appendingPathComponent($0))) == Data($0.utf8)
+        })
+        ViewerViewController.lastTrash = nil
         try check(try Data(contentsOf: b) == Data("occupied".utf8))
         try fm.moveItem(at: b, to: directory.appendingPathComponent("occupied"))
         await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
@@ -227,8 +251,12 @@ enum CleanupMutationSelfTest {
         let other = bin.appendingPathComponent("reused 2.jpg")
         for path in [other, source] {
             try Data("different photo".utf8).write(to: path, options: .atomic)
+            guard let identity = RawFileSafety.FileIdentity(at: path) else { throw Failure.check(#line) }
+            let move = RawFileSafety.FileMove(source: path, destination: original, identity: identity)
+            let members = try TrashLedger.restoreMembers(originals: [original], moves: [move])
+            try check(members.isEmpty)
             try TrashLedger.reconcileRestore(originals: [original], sources: [path],
-                identities: RawFileSafety.FileIdentity.snapshot([path]), committed: false, recovering: true)
+                identities: [path: identity], committed: false, recovering: true, originalMoves: [move], ledgerMembers: members)
             try check(try Data(contentsOf: TrashLedger.fileURL) == saved)
         }
         Viewer.lastTrash = nil

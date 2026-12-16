@@ -58,7 +58,15 @@ extension RawPairSelfTest {
         if stamped { restoreMode = String(arguments[index + 1].dropFirst("stamped-".count)) }
         let record = ViewerViewController.TrashRecord(moved: pairs, photo: nil,
             trashedIdentities: stamped ? pairs.compactMapValues { RawFileSafety.FileIdentity(at: $0) } : nil)
-        TrashLedger.save(record)
+        if restoreMode == "unrelated-ledger" {
+            // Cleanup is undoing a newer deletion at the same original paths.
+            // The main window's previous receipt must survive the interruption intact.
+            let other = source.appendingPathComponent("earlier.jpg")
+            let original = destination.appendingPathComponent(restoreNames[0])
+            do { try Data("earlier".utf8).write(to: other, options: .withoutOverwriting) }
+            catch { exit(3) }
+            TrashLedger.save(.init(moved: [original: other], photo: original))
+        } else { TrashLedger.save(record) }
         let result = Trash.restore(pairs, identities: record.trashedIdentities)
         if let reason = result.blockedReason { fputs("\(reason)\n", stderr) }
         let pending = pairs.filter { !result.restored.contains($0.key) }
@@ -70,7 +78,7 @@ extension RawPairSelfTest {
         if restoreMode == "last-link-race", phase == "before-backup-removal", let destination {
             if unlink(destination.path) != 0 && errno != ENOENT { exit(3) }
         }
-        if restoreMode == phase || (["holding-conflict", "ledger-conflict"].contains(restoreMode) && phase == "partial-holding")
+        if restoreMode == phase || (["holding-conflict", "ledger-conflict", "unrelated-ledger"].contains(restoreMode) && phase == "partial-holding")
             || (restoreMode == "final-target-moved" && phase == "finished-source-cleanup") {
             kill(getpid(), SIGKILL)
         }
@@ -86,7 +94,7 @@ extension RawPairSelfTest {
     static func testInterruptedRestore(in fixtures: URL, volume: URL, check: (Bool, String) -> Void) throws {
         let fm = FileManager.default
         guard let executable = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
-        for phase in ["partial-holding", "holding-conflict", "ledger-conflict", "before-copy", "unrecorded-copy", "mid-copy", "partial-publish",
+        for phase in ["partial-holding", "holding-conflict", "ledger-conflict", "unrelated-ledger", "before-copy", "unrecorded-copy", "mid-copy", "partial-publish",
                       "committed", "partial-cleanup", "finished-source-cleanup", "final-target-moved",
                       "cleanup-failure", "missing-target", "missing-target-after-cleanup", "retiring-target", "last-link-race"] {
             let caseID = UUID().uuidString
@@ -128,6 +136,16 @@ extension RawPairSelfTest {
                       && held.contains { (try? Data(contentsOf: $0)) == Data(restoreNames[0].utf8) },
                       "recovery leaves an unrelated file and its held original untouched when the Trash pathname is occupied")
                 try fm.moveItem(at: original, to: fixtures.appendingPathComponent(UUID().uuidString))
+            }
+            if phase == "unrelated-ledger" {
+                let saved = try Data(contentsOf: TrashLedger.fileURL)
+                let restarted = try child("recover")
+                check(restarted.terminationStatus == 0 && !RawRestoreJournal.hasPending &&
+                      (try? Data(contentsOf: TrashLedger.fileURL)) == saved &&
+                      (try? fm.contentsOfDirectory(atPath: destination.path).isEmpty) == true && restoreNames.allSatisfy {
+                    (try? Data(contentsOf: source.appendingPathComponent($0))) == Data($0.utf8)
+                }, "interrupted cleanup rolls back without merging the group into an unrelated ledger")
+                continue
             }
             if phase == "ledger-conflict" {
                 let original = destination.appendingPathComponent(restoreNames[0])

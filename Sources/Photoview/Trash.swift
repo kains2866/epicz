@@ -551,9 +551,24 @@ enum TrashLedger {
         try? persist(rec)
     }
 
+    // Snapshot membership before any rename. Cleanup has a separate undo stack,
+    // while a replacement of a participating receipt during recovery is a conflict.
+    static func restoreMembers(originals: [URL], moves: [RawFileSafety.FileMove]) throws -> Set<URL> {
+        guard let record = load() else {
+            guard !RawFileSafety.pathExists(fileURL) else { throw RawRestoreJournal.recoveryError() }
+            return Set(originals) // A crash can leave this group without any other receipt.
+        }
+        return Set(zip(originals, moves).compactMap { original, move in
+            guard record.moved[original]?.standardizedFileURL.path == move.source.standardizedFileURL.path else { return nil }
+            let stamp = record.trashedIdentities?[original] ?? record.rollbackIdentities[original]
+            return stamp?.isSameFile(as: move.identity) == false ? nil : original
+        })
+    }
+
     static func reconcileRestore(originals: [URL], sources: [URL], identities: [URL: RawFileSafety.FileIdentity],
                                  originalVolumeUUIDs: [URL: String] = [:],
                                  committed: Bool, recovering: Bool, originalMoves: [RawFileSafety.FileMove] = [],
+                                 ledgerMembers: Set<URL>? = nil,
                                  legacyReceipts: [URL: RawFileSafety.FileIdentity]? = nil) throws {
         let record = load()
         if record == nil, RawFileSafety.pathExists(fileURL) { throw RawRestoreJournal.recoveryError() }
@@ -564,12 +579,14 @@ enum TrashLedger {
         var volumes = record?.originalVolumeUUIDs ?? [:]
         var changed = false
         for (original, source) in zip(originals, sources) {
+            if let ledgerMembers, !ledgerMembers.contains(original) { continue }
             if let previous = moved[original] {
-                // Cleanup owns its own undo history. A previous deletion can share
-                // the original path without belonging to this journal transaction.
-                guard previous.standardizedFileURL.path == source.standardizedFileURL.path else { continue }
-                if let recorded = stamps?[original] ?? rollbacks[original], let expected = identities[source],
-                   !recorded.isSameFile(as: expected) { continue }
+                let recorded = stamps?[original] ?? rollbacks[original]
+                let matches = (identities[source] ?? initial[source]).map { recorded?.isSameFile(as: $0) != false }
+                guard previous.standardizedFileURL.path == source.standardizedFileURL.path, matches != false else {
+                    if !committed && ledgerMembers != nil { throw RawRestoreJournal.recoveryError() }
+                    continue
+                }
                 if committed {
                     moved.removeValue(forKey: original)
                     stamps?.removeValue(forKey: original)

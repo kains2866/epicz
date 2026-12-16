@@ -22,6 +22,7 @@ enum RawRestoreJournal {
         // Keyed by original path for the ledger, by Trash path for the journal.
         // A non-nil legacy table means that only these members had trusted receipts.
         var legacyReceipts: [URL: Identity]?
+        var ledgerMembers: Set<URL>?
         var movedReceipts: [URL: Identity]?
         var rollbackReceipts: [URL: Identity]?
 
@@ -52,7 +53,9 @@ enum RawRestoreJournal {
             }
             var record = Record(originals: originals, moves: moves, holding: holding, staging: staging,
                                 originalVolumeUUIDs: originalVolumeUUIDs.isEmpty ? nil : originalVolumeUUIDs,
-                                legacyReceipts: legacyReceipts, movedReceipts: [:])
+                                legacyReceipts: legacyReceipts,
+                                ledgerMembers: try TrashLedger.restoreMembers(originals: originals, moves: moves),
+                                movedReceipts: [:])
             try validateTestPaths(record)
             // Rename changes ctime. Save the resulting snapshot before any long-running
             // copy or interruption, so a restart can distinguish an edit from that rename.
@@ -227,7 +230,7 @@ enum RawRestoreJournal {
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: stamps, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
                                          committed: committed, recovering: recovering, originalMoves: record.moves,
-                                         legacyReceipts: record.legacyReceipts)
+                                         ledgerMembers: record.ledgerMembers, legacyReceipts: record.legacyReceipts)
         try FileManager.default.removeItem(at: fileURL)
         return stamps
     }
@@ -336,7 +339,7 @@ enum RawRestoreJournal {
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: restored, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
                                          committed: false, recovering: recovering, originalMoves: record.moves,
-                                         legacyReceipts: record.legacyReceipts)
+                                         ledgerMembers: record.ledgerMembers, legacyReceipts: record.legacyReceipts)
         if preserve {
             let archive = fileURL.deletingLastPathComponent().appendingPathComponent("raw-restore-preserved-\(UUID().uuidString).json")
             try RawFileSafety.renameExclusively(fileURL, to: archive)
@@ -457,7 +460,7 @@ enum RawRestoreJournal {
         try removeStaging(record, allowCopies: false)
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: Dictionary(uniqueKeysWithValues: record.moves.map { ($0.source, $0.identity) }),
-                                         committed: true, recovering: true)
+                                         committed: true, recovering: true, ledgerMembers: record.ledgerMembers)
         try FileManager.default.removeItem(at: fileURL)
     }
 
