@@ -28,15 +28,42 @@ enum ThumbnailGallerySelfTest {
         check(selection.selected == IndexSet(integersIn: 1...3), "range selection")
         selection.pick(2, modifiers: .command)
         check(selection.committed(to: 3) == [1, 3] && selection.committed(to: 2) == [2], "open inside/outside group")
-        let queue = OperationQueue()
-        let files = (0...4).map { ImageItem(url: fixtures.appendingPathComponent(String($0))) }
+        let files = (0...4).map { ImageItem(url: fixtures.appendingPathComponent(String($0)),
+                                            modified: Date(timeIntervalSince1970: 100), fileID: UInt64($0 + 1)) }
         selection.selectAll(count: 4)
-        let old = GallerySnapshot.folder(Array(files.prefix(4)), queue)
-        let members = Set(selection.selected.compactMap(old.id))
-        let next = selection.reconciled(from: old, to: .folder([files[4], files[3], files[1]], queue), members: members)
+        let old = Array(files.prefix(4))
+        let next = selection.reconcileFolder(from: old, to: [files[4], files[3], files[1]])
         check(next?.focus == 1 && next?.selected == [1, 2], "select all excludes inserts after reorder")
-        let replaced = selection.reconciled(from: old, to: .folder([files[4]], queue), members: members)
+        let replaced = selection.reconcileFolder(from: old, to: [files[4]])
         check(replaced?.selected.isEmpty == true, "replacement has focus but is not selected")
+        var changed = files
+        changed[3].fileID = 42
+        changed[2].changed = Date()
+        changed[0].modified = nil
+        let survivors = selection.reconcileFolder(from: old, to: changed)
+        check(survivors?.selected == [1] && survivors?.focus == 1 && survivors?.anchor == nil,
+              "replacement, in-place edit and missing version lose membership and anchor")
+        check(selection.reconcileFolder(from: changed, to: changed)?.selected.contains(0) == false,
+              "two absent stamps do not prove identity")
+        let many = (0..<50000).map { ImageItem(url: fixtures.appendingPathComponent("large-\($0)"),
+                                                modified: files[0].modified, fileID: UInt64($0 + 1)) }
+        let queue = OperationQueue()
+        let large = ThumbnailGalleryView(snapshot: .folder(many, queue), selection: .init(current: 1, selected: []), offset: nil)
+        let reversed = Array(many.reversed())
+        large.selectAll(nil)
+        let start = CACurrentMediaTime()
+        large.replace(.folder(reversed, queue), current: 0)
+        let submitted = CACurrentMediaTime()
+        large.replace(.folder([files[0]] + many, queue), current: 2)
+        check(large.selection.focus == 1, "large refresh returns before installing selection")
+        for _ in 0..<500 where large.snapshot.count == many.count { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(large.selection.focus == 2 && large.selection.selected == IndexSet(integersIn: 1...50000),
+              "latest projection wins and excludes new item")
+        NSLog("GALLERY 50k submit=%.3f ms latest installation=%.3f ms", (submitted-start)*1000, (CACurrentMediaTime()-submitted)*1000)
+        large.replace(.folder(reversed, queue), current: 0)
+        large.suspend()
+        await Task.yield()
+        check(large.snapshot.count == 50001, "suspend invalidates pending refresh")
         let source = FakeLibrary()
         let assets = FakeAssets(count: 10000)
         selection.selectAll(count: assets.count)
@@ -62,6 +89,30 @@ enum ThumbnailGallerySelfTest {
         pool.cancelAll()
         source.requests.last?.finish(.failure)
         check(pool.inFlight == 0 && callbacks == 1 && source.cancelled.count == active, "no stale delivery")
+        let tile = ThumbnailGalleryItem()
+        _ = tile.view
+        tile.bind(.photos(assets, source, .init()), at: 0, current: 0, activate: {})
+        let before = source.requests.count
+        tile.load(using: pool, edge: 160, fill: false)
+        tile.load(using: pool, edge: 160, fill: false)
+        check(source.requests.count == before + 1, "same-size load coalesces while active")
+        let failed = source.requests.last
+        failed?.finish(.failure)
+        tile.load(using: pool, edge: 160, fill: false)
+        failed?.finish(.failure)
+        check(source.requests.count == before + 2 && pool.inFlight == 1, "same-size retry survives stale failure")
+        tile.clear()
+        check(pool.inFlight == 0, "reuse cancels retry")
+        let timeoutPool = ThumbnailGalleryRequests(.photos(assets, source, .init()), timeoutInterval: 0.01)
+        tile.bind(.photos(assets, source, .init()), at: 0, current: 0, activate: {})
+        tile.load(using: timeoutPool, edge: 160, fill: false)
+        let timedOut = source.requests.last
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        check(timeoutPool.inFlight == 0, "timeout releases slot")
+        tile.load(using: timeoutPool, edge: 160, fill: false)
+        timedOut?.finish(.failure)
+        check(timeoutPool.inFlight == 1, "late completion cannot end timeout retry")
+        tile.clear()
         await exerciseViewers(in: fixtures, check: check)
         NSLog("GALLERY summary checks=%d failures=%d skipped=0", checks, failures)
         return failures == 0 ? 0 : 1
@@ -161,6 +212,18 @@ enum ThumbnailGallerySelfTest {
               "hidden folder commands disabled")
         click(19, in: window, flags: .command, clicks: 1)
         check(folder.folder.index == 18 && grid.selection.selected == [18, 19], "temporary selection")
+        grid.beginZoom(at: nil)
+        folder.folderDidChange()
+        check(grid.trackingZoom, "unchanged rescan preserves zoom")
+        grid.finishZoom()
+        grid.beginZoom(at: nil)
+        guard case .folder(let originals, let queue) = grid.snapshot else { check(false, "folder snapshot"); return }
+        grid.replace(.folder(Array(originals.reversed()), queue), current: 21)
+        grid.replace(.folder(originals, queue), current: 18)
+        grid.openFocused()
+        check(grid.trackingZoom && folder.gallery.active, "pending zoom cannot commit a stale position")
+        grid.finishZoom()
+        check(grid.selection.selected == [18, 19] && !grid.trackingZoom, "zoom release applies latest snapshot")
         folder.open(url: fixtures.appendingPathComponent("missing-folder"))
         check(folder.gallery.panel === grid && grid.selection.selected == [18, 19], "failed source switch preserves the session")
         try? await Task.sleep(nanoseconds: 350_000_000)
@@ -188,6 +251,19 @@ enum ThumbnailGallerySelfTest {
         check(folder.gallery.active, "restored maximum grid size never commits")
         folder.zoomIn(nil)
         check(!folder.gallery.active && folder.folder.index == 20, "maximum zoom opens selected photo")
+        folder.toggleThumbnailGallery(nil)
+        if let panel = folder.gallery.panel {
+            panel.click(21, flags: .command, double: false)
+            let target = folder.folder.items[20].url
+            do {
+                try Data(contentsOf: folder.folder.items[22].url).write(to: target, options: .atomic)
+                folder.folderDidChange()
+                check(panel.selection.selected == [21], "atomic overwrite drops nonfocused member")
+                panel.openFocused()
+                check(!folder.gallery.active && !folder.stripPicked.contains(target) && folder.folder.index == 21,
+                      "viewer excludes replacement from batch")
+            } catch { check(false, "atomic overwrite fixture: \(error)") }
+        } else { check(false, "enter gallery for replacement") }
 
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)

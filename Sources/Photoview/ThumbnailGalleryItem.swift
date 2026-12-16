@@ -103,7 +103,12 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         let token = UUID()
         binding = token
         unsubscribe = pool.request(.init(index: position, pixels: pixels)) { [weak self, weak pool] preview in
-            guard let self, self.binding == token, let preview else { return }
+            guard let self, self.binding == token else { return }
+            guard let preview else {
+                self.binding = nil
+                self.requested = 0
+                return
+            }
             self.show(preview)
             if self.dimensions == .zero {
                 self.dimensions = CGSize(width: preview.width, height: preview.height)

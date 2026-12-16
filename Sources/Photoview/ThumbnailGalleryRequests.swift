@@ -11,6 +11,7 @@ final class ThumbnailGalleryRequests {
         var subscribers = [UUID: (CGImage?) -> Void]()
     }
     private let snapshot: GallerySnapshot
+    private let timeoutInterval: TimeInterval
     private var tickets = [Key: Ticket]()
     private var pending = [Key]()
     private var active = Set<Key>()
@@ -18,7 +19,10 @@ final class ThumbnailGalleryRequests {
     private var pumping = false
     var inFlight: Int { active.count }
 
-    init(_ snapshot: GallerySnapshot) { self.snapshot = snapshot }
+    init(_ snapshot: GallerySnapshot, timeoutInterval: TimeInterval = URLSessionConfiguration.default.timeoutIntervalForRequest) {
+        self.snapshot = snapshot
+        self.timeoutInterval = timeoutInterval
+    }
 
     func request(_ key: Key, receive: @escaping (CGImage?) -> Void) -> () -> Void {
         let id = UUID()
@@ -64,8 +68,8 @@ final class ThumbnailGalleryRequests {
             active.insert(key)
             let deliver: (CGImage?, Bool) -> Void = { [weak self, weak ticket] image, final in
                 guard let self, let ticket, self.tickets[key] === ticket else { return }
-                for receive in ticket.subscribers.values { receive(image) }
                 if final { self.end(key, ticket, cancel: false) }
+                for receive in ticket.subscribers.values { receive(image) }
             }
             guard (0..<snapshot.count).contains(key.index) else { deliver(nil, true); continue }
             switch snapshot {
@@ -92,9 +96,10 @@ final class ThumbnailGalleryRequests {
                 let timeout = DispatchWorkItem { [weak self, weak ticket] in
                     guard let self, let ticket, self.tickets[key] === ticket else { return }
                     self.end(key, ticket, cancel: true)
+                    for receive in ticket.subscribers.values { receive(nil) }
                 }
                 ticket.timeout = timeout
-                DispatchQueue.main.asyncAfter(deadline: .now() + URLSessionConfiguration.default.timeoutIntervalForRequest, execute: timeout)
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeoutInterval, execute: timeout)
                 let size = CGSize(width: key.pixels, height: key.pixels)
                 let request = source.request(item: asset, size: size, network: false, progress: { _ in }) { [weak self, weak source, weak ticket] result in
                     guard let self, let ticket, self.tickets[key] === ticket else { return }

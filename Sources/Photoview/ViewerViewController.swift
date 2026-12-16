@@ -1276,6 +1276,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard !changed.isEmpty else { return }
         // 更新各窗口中原图和配对文件的版本，再让可见格子查缓存，避免迟到的旧解码重新命中。
         folder.noteOwnWrites(Array(changed))
+        refreshGallery()
         prefetchedURLs.subtract(changed)
         loadVisibleFilmstripThumbs()
         guard let search = photoSearchController, search.isMounted, search.status != .idle else { return }
@@ -1834,7 +1835,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
-        defer { if gallery.active && (!changes.changed.isEmpty || changes.sidecars != nil) { refreshGallery() } }
+        defer {
+            if gallery.active && (!changes.stamps.isEmpty || !changes.added.isEmpty || !changes.folded.isEmpty ||
+                                  !changes.missing.isDisjoint(with: confirmed)) { refreshGallery() }
+        }
         if changes.listingFailed || !changes.added.isEmpty || !changes.missing.isEmpty ||
             !changes.changed.isEmpty || !changes.folded.isEmpty || !changes.replacements.isEmpty {
             cleanup?.invalidate()
@@ -2938,7 +2942,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
                         toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
             guard let self else { return }
             if let target {
-                guard self.canEnterGallery, panel.snapshot.matches(target, in: .folder(self.folder.items, self.thumbQueue), at: target)
+                let live = GallerySnapshot.folder(self.folder.items, self.thumbQueue)
+                let members = panel.selection.committed(to: target)
+                guard self.canEnterGallery, panel.snapshot.count == live.count,
+                      members.allSatisfy({ panel.snapshot.matches($0, in: live, at: $0) }),
+                      panel.selection.anchor.map({ panel.snapshot.matches($0, in: live, at: $0) }) ?? true
                 else { self.refreshGallery(); return }
             }
             let same = original?.url == self.folder.current?.url && original?.thumbnailStamp == self.folder.current?.thumbnailStamp
@@ -4328,6 +4336,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 筛选条件变了：重建缩略图栏、显示符合条件的那张，顶部计数跟着变
     func filterDidChange() {
+        defer { refreshGallery() }
         refreshPhotoSearchScope(invalidate: true)
         prefetchedURLs.removeAll()
         filmstrip.collectionView.reloadData()

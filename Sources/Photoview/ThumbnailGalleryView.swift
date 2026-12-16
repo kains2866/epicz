@@ -73,6 +73,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private var current: Int
     private var firstClick: (Int, GallerySelection)?
     private var zoomAnchor: Anchor?
+    private var pendingFolder: (GallerySnapshot, Int)?
+    private var revision = 0
     private var previousSize = GalleryPreferences.size
     private var initialOffset: CGFloat?
     private var viewportSize = CGSize.zero
@@ -204,6 +206,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     func takeFocus() { window?.makeFirstResponder(grid) }
 
     func suspend() {
+        revision &+= 1
+        pendingFolder = nil
         committing?.cancel()
         committing = nil
         librarySelection = nil
@@ -220,19 +224,49 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
 
     func replace(_ next: GallerySnapshot, current: Int) {
+        if trackingZoom, case .folder = next {
+            pendingFolder = (next, current)
+            return
+        }
+        replaceNow(next, current: current)
+    }
+
+    private func replaceNow(_ next: GallerySnapshot, current: Int, anchor: Anchor? = nil, open: Bool = false) {
         suspend()
-        if case .photos = snapshot, selection.selected.count > Self.selectionBatchSize {
+        let token = revision
+        if case .folder(let old, _) = snapshot, case .folder(let files, _) = next {
+            let compute = { @Sendable [selection] () -> (GallerySelection, Int?)? in
+                guard let updated = selection.reconcileFolder(from: old, to: files) else { return nil }
+                let index = anchor.flatMap { point -> Int? in
+                    guard old.indices.contains(point.index), let stamp = old[point.index].thumbnailStamp else { return nil }
+                    return files.firstIndex { $0.url == old[point.index].url && $0.thumbnailStamp == stamp }
+                }
+                return (updated, index)
+            }
+            let apply = { [weak self] (result: (GallerySelection, Int?)?) in
+                guard let self, self.revision == token, let (updated, index) = result else { return }
+                let mapped = anchor.flatMap { a in index.map { Anchor(index: $0, fraction: a.fraction, y: a.y) } }
+                self.install(next, current: current, updated: updated, anchor: mapped)
+                if open, let index { self.commit(index) }
+            }
+            if max(old.count, files.count) <= Self.selectionBatchSize { apply(compute()); return }
+            let worker = Task.detached(priority: .userInitiated, operation: compute)
+            reconciliation = Task {
+                let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                if !Task.isCancelled { apply(result) }
+            }
+        } else if selection.selected.count > Self.selectionBatchSize {
             reconciliation = Task { [weak self, selection, snapshot] in
                 guard let updated = await selection.reconcileLibrary(from: snapshot, to: next, batchSize: Self.selectionBatchSize),
-                      !Task.isCancelled else { return }
+                      !Task.isCancelled, self?.revision == token else { return }
                 self?.install(next, current: current, updated: updated)
             }
-        } else if let updated = selection.reconciled(from: snapshot, to: next, members: Set(selection.selected.compactMap(snapshot.id))) {
+        } else if let updated = selection.reconcileSmallLibrary(from: snapshot, to: next) {
             install(next, current: current, updated: updated)
         }
     }
 
-    private func install(_ next: GallerySnapshot, current: Int, updated: GallerySelection) {
+    private func install(_ next: GallerySnapshot, current: Int, updated: GallerySelection, anchor: Anchor? = nil) {
         reconciliation = nil
         snapshot = next
         self.current = current
@@ -243,8 +277,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         bar.isHidden = false
         slider.doubleValue = GalleryPreferences.size
         grid.reloadData()
-        applySize(nil)
-        reveal(selection.focus)
+        applySize(anchor)
+        if anchor == nil { reveal(selection.focus) }
         refresh()
         takeFocus()
     }
@@ -394,6 +428,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         let anchor = zoomAnchor
         zoomAnchor = nil
         slider.doubleValue = previousSize
+        if let pendingFolder { replaceNow(pendingFolder.0, current: pendingFolder.1, anchor: anchor); return }
         applySize(anchor)
     }
     func finishZoom() {
@@ -404,6 +439,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         slider.doubleValue = value
         GalleryPreferences.size = open ? previousSize : value
         SettingsWindowController.notify(.gallery)
+        if let pendingFolder { replaceNow(pendingFolder.0, current: pendingFolder.1, anchor: anchor, open: open); return }
         if open { commit(anchor.index) } else { refresh() }
     }
 
@@ -425,7 +461,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
     @objc func openFocused() { commit(selection.focus) }
     private func commit(_ index: Int) {
-        guard !suspended, committing == nil, (0..<snapshot.count).contains(index) else { return }
+        guard !suspended, pendingFolder == nil, committing == nil, (0..<snapshot.count).contains(index) else { return }
         let indices = selection.committed(to: index)
         guard case .photos(let assets, _, _) = snapshot, indices.count > Self.selectionBatchSize else {
             onExit?(index); return
