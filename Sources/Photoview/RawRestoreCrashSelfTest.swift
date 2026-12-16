@@ -45,8 +45,9 @@ extension RawPairSelfTest {
                 exit(4)
             }
         }
-        let pairs = Dictionary(uniqueKeysWithValues: restoreNames.map {
-            (destination.appendingPathComponent($0), source.appendingPathComponent($0))
+        let pairs = Dictionary(uniqueKeysWithValues: restoreNames.map { name in
+            let nested = restoreMode == "stamped-same-second" && name == restoreNames[1]
+            return (destination.appendingPathComponent(name), source.appendingPathComponent(nested ? "nested/\(name)" : name))
         })
         if restoreMode == "try-selection" {
             let result = Trash.restore(pairs, identities: nil)

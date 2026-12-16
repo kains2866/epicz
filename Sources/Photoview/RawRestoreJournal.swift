@@ -69,6 +69,7 @@ enum RawRestoreJournal {
                     try RawFileSafety.moveTogether(moves) { count in
                         try recordMove(moves[count - 1])
                         if count == 1 { RawPairSelfTest.restoreCheckpoint("same-first") }
+                        if count == 2 { RawPairSelfTest.restoreCheckpoint("same-second") }
                     }
                 } catch {
                     let restored = try reconcileDirect(record, returned: (error as? RawFileSafety.MoveError)?.rolledBack ?? [:],
@@ -179,6 +180,9 @@ enum RawRestoreJournal {
                                         recovering: Bool = true) throws -> [URL: Identity] {
         var record = saved
         guard let committed = record.directCommitted else { throw recoveryError() }
+        var stamps = record.rollbackReceipts ?? [:]
+        for (source, receipt) in returned where receipt.stillMatches(source) { stamps[source] = receipt }
+        if !committed { try saveRollback(stamps, in: &record) }
         var rollbacks: [Move] = []
         for move in record.moves {
             if !committed, let source = Identity(at: move.source), move.identity.isSameFile(as: source) {
@@ -192,18 +196,34 @@ enum RawRestoreJournal {
                 rollbacks.append(Move(source: move.destination, destination: move.source, identity: target))
             }
         }
-        try RawFileSafety.moveTogether(rollbacks)
-        let restored = Set(rollbacks.map(\.destination))
-        var stamps = record.rollbackReceipts ?? [:]
+        do {
+            try RawFileSafety.moveTogether(rollbacks) { count in
+                let move = rollbacks[count - 1]
+                guard let current = Identity(at: move.destination), move.identity.isSameFile(as: current)
+                else { throw recoveryError() }
+                stamps[move.destination] = current
+                try saveRollback(stamps, in: &record)
+            }
+        } catch let failure as RawFileSafety.MoveError {
+            // If a later return failed, moveTogether put earlier files back at the
+            // restore target. Only its confirmed renames can replace those receipts.
+            if !failure.rolledBack.isEmpty {
+                for move in rollbacks {
+                    guard let receipt = failure.rolledBack[move.source] else { continue }
+                    record.movedReceipts?[move.destination] = receipt
+                    record.rollbackReceipts?[move.destination] = nil
+                }
+                try write(record)
+            }
+            throw failure
+        }
         for move in record.moves {
             let path = committed ? move.destination : move.source
             guard let current = Identity(at: path), move.identity.isSameFile(as: current) else { throw recoveryError() }
             // A file that never moved may have been edited during the interruption.
             // Its current ctime cannot replace the user's original receipt.
-            if committed || restored.contains(move.source) { stamps[move.source] = current }
-            else if let receipt = returned[move.source], receipt.matchesSnapshot(current) { stamps[move.source] = receipt }
+            if committed { stamps[move.source] = current }
         }
-        if !committed { try saveRollback(stamps, in: &record) }
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: stamps, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
                                          committed: committed, recovering: recovering, originalMoves: record.moves,

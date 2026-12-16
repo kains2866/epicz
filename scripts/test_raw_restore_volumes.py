@@ -201,6 +201,22 @@ for phase in ["same-first", "stamped-same-first"]:
         check("stamped rollback remains retryable after ledger write failure",
               child(root, "retry-original", source, target).returncode == 0 and complete(target))
 
+root = fixture("interrupted-rollback")
+source, target = root / "trash", root / "target"
+populate(source, target)
+nested = source / "nested"
+nested.mkdir()
+(source / names[1]).rename(nested / names[1])
+assert child(root, "stamped-same-second", source, target).returncode == -signal.SIGKILL
+nested.rmdir()
+check("failed second rollback keeps the first member with the group and the journal",
+      child(root, "recover", source, target).returncode == 4 and ledger(root, "raw-restore.json").exists()
+      and all((target / name).read_bytes() == name.encode() for name in names[:2]))
+nested.mkdir()
+check("recovery and undo retry after the second Trash directory returns",
+      child(root, "recover", source, target).returncode == 0 and not ledger(root, "raw-restore.json").exists()
+      and child(root, "retry-original", source, target).returncode == 0 and complete(target))
+
 root = fixture("edited-interrupted-target")
 source, target = root / "trash", root / "target"
 populate(source, target)
