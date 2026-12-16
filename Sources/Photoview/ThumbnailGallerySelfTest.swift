@@ -75,7 +75,13 @@ enum ThumbnailGallerySelfTest {
         let paths = Set(large.selection.committed(to: 2).map { IndexPath(item: $0, section: 0) })
         NSLog("GALLERY 50k expand paths=%.3f ms", (CACurrentMediaTime()-expand)*1000)
         check(paths.count == 50000 && !paths.contains(IndexPath(item: 0, section: 0)), "viewer batch excludes inserted file")
+        var staleOpens = 0
+        large.onExit = { _ in staleOpens += 1 }
+        large.openFocused()
+        let oldCommit = large.debugCommit
         large.replace(.folder(reversed, queue), current: 0)
+        await oldCommit?.value
+        check(staleOpens == 0, "a newer projection cancels a pending folder commit")
         let cancelled = large.debugReconciliation
         large.suspend()
         await cancelled?.value
@@ -363,19 +369,65 @@ enum ThumbnailGallerySelfTest {
             } catch { check(false, "in-place edit: \(error)") }
         }
         let needed = 50000 - folder.folder.count
-        let synthetic = (0..<needed).map { ImageItem(url: dir.appendingPathComponent("zz-\($0).jpg"),
+        let synthetic = (0..<needed).map { ImageItem(url: dir.appendingPathComponent($0 == 0 ? "zz-0.mp4" : "zz-\($0).jpg"),
                                                     modified: Date(timeIntervalSince1970: 1), fileID: UInt64($0 + 1)) }
         folder.folder.applyMembership(.init(added: synthetic), removing: [])
         folder.filmstrip.collectionView.reloadData()
+        folder.syncFilmstripSelection()
+        let originalFocus = folder.folder.index, originalSelection = folder.filmstrip.collectionView.selectionIndexPaths
+        folder.toggleThumbnailGallery(nil)
+        if let pending = folder.gallery.panel {
+            pending.selectAll(nil)
+            pending.openFocused()
+            let task = pending.debugCommit
+            check(folder.gallery.active && task != nil, "large folder commit returns before changing the viewer")
+            pending.cancelOperation(nil)
+            await task?.value
+            check(!folder.gallery.active && folder.folder.index == originalFocus &&
+                  folder.filmstrip.collectionView.selectionIndexPaths == originalSelection, "Escape cancels large folder commit without changing selection")
+        } else { check(false, "enter gallery for folder commit cancellation") }
         folder.toggleThumbnailGallery(nil)
         if let bulk = folder.gallery.panel {
             bulk.selectAll(nil)
+            bulk.openFocused()
+            let changed = synthetic[1].url
+            folder.folder.applyStamps([changed: FolderWatcher.Stamp(modified: Date(timeIntervalSince1970: 2), size: 1, fileID: 2)!])
+            await bulk.debugCommit?.value
+            await bulk.debugReconciliation?.value
+            check(folder.gallery.panel === bulk && bulk.selection.selected.count == 49999 &&
+                  folder.filmstrip.collectionView.selectionIndexPaths == originalSelection,
+                  "version change during preparation keeps the gallery open and excludes the changed item")
+            bulk.selectAll(nil)
+            let finish = bulk.onExit
+            var installation = 0.0
+            bulk.onExit = { target in
+                let begin = CACurrentMediaTime()
+                finish?(target)
+                installation = (CACurrentMediaTime() - begin) * 1000
+            }
             let start = CACurrentMediaTime()
             bulk.openFocused()
+            let submission = (CACurrentMediaTime() - start) * 1000
+            await bulk.debugCommit?.value
             let elapsed = (CACurrentMediaTime() - start) * 1000
             check(!folder.gallery.active && folder.filmstrip.collectionView.selectionIndexPaths.count == 50000,
                   "window commits all 50k selections to the filmstrip")
-            NSLog("GALLERY 50k window commit=%.3f ms", elapsed)
+            let bar = folder.view.subviews.compactMap { $0 as? ViewerActionBar }.first
+            let export = bar?.browseButtons.first { $0.action == #selector(ViewerViewController.exportAs(_:)) }
+            let expected = ViewerExportCommands(selection: .folder(49999), isReady: true).title(for: .export)
+            check(export?.accessibilityLabel() == expected && export?.isEnabled == true, "prepared export count excludes selected video")
+            check(folder.actionURLs == folder.folder.items.map(\.url), "committed actions target every reviewed member in display order")
+            NSLog("GALLERY 50k window submit=%.3f ms install=%.3f ms total=%.3f ms", submission, installation, elapsed)
+
+            folder.toggleThumbnailGallery(nil)
+            let switching = folder.gallery.panel
+            switching?.openFocused()
+            let pending = switching?.debugCommit
+            let destination = fixtures.appendingPathComponent("LIVE_0001.jpg")
+            folder.open(url: destination)
+            await pending?.value
+            check(pending != nil && !folder.gallery.active && folder.actionURLs == [destination],
+                  "switching directories cancels a pending commit without transferring selection")
         } else { check(false, "enter 50k gallery in viewer window") }
 
         let source = FakeLibrary()

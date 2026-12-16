@@ -669,12 +669,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         ratingBadgeBottom?.constant = ratingBadgeOffset(controls: bottomShown)
     }
 
-    func updateControlsPresence() {
+    func updateControlsPresence(exportableCount: Int? = nil) {
         if folder.current == nil {
             controlVisibility.reset(to: folderSearchOpen ? [.top] : [])
         }
         syncControls()
-        refreshExportControl()
+        refreshExportControl(targetCount: exportableCount)
     }
 
     // MARK: - 空格预览：窗口贴合图片比例（同访达空格预览）
@@ -1471,7 +1471,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 未命中时先把手头最好的低清图（草图、胶片条缩略图）放上去，每按一下画面都跟着换，清晰图到了原位替换。
     /// 快速连翻（翻页比清晰预览解得快）时只解草图，停下来才解清晰图。
     /// 主线程只做缓存查询，文件 I/O 与解码全部在限流队列里
-    func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil) {
+    func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil, filmstripAlreadySelected: Bool = false) {
         invalidateLUTSource()
         #if !FLIPIC_PRO
         eyeZoom.reset()
@@ -1501,7 +1501,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if currentIsVideo { refreshInspectOverlays() }
         decodeQueue.cancelAllOperations()
         draftQueue.cancelAllOperations()
-        updateHUD(); updateExifPanel(); syncFilmstripSelection(); loadRating(for: url)
+        updateHUD(); updateExifPanel()
+        if !filmstripAlreadySelected { syncFilmstripSelection() }
+        loadRating(for: url)
         updateMarkedOnlyPill()
         checkFormatMismatch(for: url, gen: gen)
         #if FLIPIC_PRO
@@ -3090,36 +3092,26 @@ final class ViewerViewController: NSViewController, GalleryHost {
                         toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
             guard let self else { return }
             var anchor = panel.selection.anchor
-            if let target {
-                let files = self.folder.items, snapshot = panel.snapshot
-                let live = GallerySnapshot.folder(files, self.thumbQueue)
+            let prepared = panel.folderSelection
+            if target != nil {
+                let files = self.folder.items
                 let missing = self.session.awaitingRemovalConfirmation
-                let members = panel.selection.committed(to: target)
-                func valid(_ index: Int) -> Bool {
-                    snapshot.matches(index, in: live, at: index) && !missing.contains(files[index].url)
+                guard self.canEnterGallery, let prepared, prepared.matches(files, missing: missing) else {
+                    self.refreshGallery(); return
                 }
-                guard self.canEnterGallery, panel.snapshot.count == live.count,
-                      members.allSatisfy(valid)
-                else { self.refreshGallery(); return }
-                if let start = anchor, !valid(start) { anchor = nil }
+                if let start = anchor, !panel.snapshot.matches(start, in: .folder(files, self.thumbQueue), at: start)
+                    || missing.contains(files[start].url) { anchor = nil }
             }
             let same = original?.url == self.folder.current?.url && original?.thumbnailStamp == self.folder.current?.thumbnailStamp
             self.gallery.dismiss(canvas: self.imageView, target: target, current: same ? original.map { .file($0.url) } : nil)
             self.imageView.endGalleryInput()
-            if let target {
-                let paths = panel.selection.committed(to: target).map { IndexPath(item: $0, section: 0) }
+            if let target, let prepared {
                 self.resetSelectionReview()
-                let items = self.folder.items
-                self.reviewedVersions.reserveCapacity(paths.count)
-                for path in paths { self.reviewedVersions[items[path.item].url] = items[path.item].thumbnailStamp }
-                self.filmstrip.collectionView.selectionIndexPaths = Set(paths)
+                self.reviewedVersions = prepared.versions
+                self.filmstrip.collectionView.selectionIndexPaths = prepared.paths
                 self.stripAnchor = anchor ?? target
-                let previous = self.keepStripSelection
-                self.keepStripSelection = true
-                defer { self.keepStripSelection = previous }
                 self.folder.jump(to: target)
-                self.showImage(resetToFit: true)
-                self.refreshExportControl()
+                self.showImage(resetToFit: true, filmstripAlreadySelected: true)
                 self.filmstrip.scrollTo(index: target)
             } else if same {
                 if wasPlaying && !self.video.isPlaying { self.video.toggle() }
@@ -3127,7 +3119,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                     self.imageView.startAnimatedPlayback(url: url)
                 }
             }
-            self.updateControlsPresence()
+            self.updateControlsPresence(exportableCount: prepared?.photoCount)
         }
     }
 
@@ -5986,9 +5978,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
                              singleExport == nil && !isConfirmingBatchExport && view.window?.attachedSheet == nil)
     }
 
-    private func refreshExportControl() {
+    private func refreshExportControl(targetCount: Int? = nil) {
         guard isViewLoaded else { return }
-        toolbarView.updateExportControl(exportCommands(targetCount: exportableTargetCount()))
+        toolbarView.updateExportControl(exportCommands(targetCount: targetCount ?? exportableTargetCount()))
     }
 
     @objc private func exportSheetChanged(_ note: Notification) {

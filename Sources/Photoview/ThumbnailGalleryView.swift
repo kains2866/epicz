@@ -50,6 +50,40 @@ private final class GallerySlider: NSSlider {
     }
 }
 
+/// Prepare only value types here. AppKit receives the complete selection in one update.
+struct FolderGalleryCommit {
+    private let files: [ImageItem]
+    private(set) var paths = Set<IndexPath>()
+    private(set) var versions: [URL: FolderWatcher.Stamp] = [:]
+    private(set) var photoCount = 0
+
+    init?(files: [ImageItem], indices: IndexSet) {
+        self.files = files
+        paths.reserveCapacity(indices.count)
+        versions.reserveCapacity(indices.count)
+        for index in indices {
+            guard !Task.isCancelled, files.indices.contains(index), let stamp = files[index].thumbnailStamp else { return nil }
+            let url = files[index].url
+            paths.insert(IndexPath(item: index, section: 0))
+            versions[url] = stamp
+            if !Video.isVideo(url) { photoCount += 1 }
+        }
+    }
+
+    func matches(_ current: [ImageItem], missing: Set<URL>) -> Bool {
+        guard files.count == current.count, !missing.contains(where: { versions[$0] != nil }) else { return false }
+        // A shared Swift array buffer still holds the exact reviewed values. A copy
+        // (even for a rating change) needs a fresh comparison at the original indices.
+        let unchanged = files.withUnsafeBufferPointer { old in
+            current.withUnsafeBufferPointer { old.baseAddress == $0.baseAddress }
+        }
+        return unchanged || paths.allSatisfy { path in
+            let item = current[path.item]
+            return files[path.item].url == item.url && files[path.item].thumbnailStamp == item.thumbnailStamp
+        }
+    }
+}
+
 @MainActor
 final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     struct Anchor { let index: Int; let fraction: CGFloat; let y: CGFloat }
@@ -67,8 +101,10 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     #if DEBUG
     var debugBeforeInstall: (() async -> Void)?
     var debugReconciliation: Task<Void, Never>? { reconciliation }
+    var debugCommit: Task<Void, Never>? { committing }
     #endif
     private var committing: Task<Void, Never>?
+    private(set) var folderSelection: FolderGalleryCommit?
     private(set) var librarySelection: LibraryFilmstripSelection?
     private static let selectionBatchSize = 256
     private var requests: ThumbnailGalleryRequests
@@ -216,6 +252,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         pendingOpen = nil
         committing?.cancel()
         committing = nil
+        folderSelection = nil
         librarySelection = nil
         reconciliation?.cancel()
         reconciliation = nil
@@ -484,6 +521,19 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private func commit(_ index: Int) {
         guard !suspended, !trackingZoom, pendingFolder == nil, committing == nil, (0..<snapshot.count).contains(index) else { return }
         let indices = selection.committed(to: index)
+        if case .folder(let files, _) = snapshot {
+            if indices.count <= Self.selectionBatchSize {
+                finishFolderCommit(FolderGalleryCommit(files: files, indices: indices), at: index)
+                return
+            }
+            let worker = Task.detached(priority: .userInitiated) { FolderGalleryCommit(files: files, indices: indices) }
+            committing = Task { [weak self] in
+                let prepared = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled else { return }
+                self?.finishFolderCommit(prepared, at: index)
+            }
+            return
+        }
         guard case .photos(let assets, _, _) = snapshot, indices.count > Self.selectionBatchSize else {
             onExit?(index); return
         }
@@ -501,6 +551,12 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             self.onExit?(index)
             self.librarySelection = nil
         }
+    }
+    private func finishFolderCommit(_ prepared: FolderGalleryCommit?, at index: Int) {
+        committing = nil
+        folderSelection = prepared
+        onExit?(index)
+        folderSelection = nil
     }
     override func cancelOperation(_ sender: Any?) {
         if trackingZoom { cancelZoom() } else { onExit?(nil) }
