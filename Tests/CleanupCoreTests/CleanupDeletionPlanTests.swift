@@ -7,6 +7,17 @@ final class CleanupDeletionPlanTests: XCTestCase {
     private let c = CleanupKey(id: "C", version: "1")
     private var items: [CleanupDeletionItem] { [a, b, c].map { CleanupDeletionItem(key: $0) } }
 
+    @MainActor func testExactSuggestionsRespectDeferredAndCompletedPairs() throws {
+        let model = try CleanupDecisions(directory: nil)
+        for decision in [CleanupPairDecision.later, .completed] {
+            try model.setDecision(decision, between: a, and: b)
+            let plan = CleanupDeletionPlan(items: items, groups: [[a, b, c]], requested: [b, c],
+                                           decisions: model, mode: .exactSuggestion)
+            XCTAssertEqual(plan.keys, [c])
+            XCTAssertEqual(CleanupDeletionPlan(items: items, groups: [[a,b,c]], requested: [b], decisions: model).keys, [b])
+        }
+    }
+
     @MainActor func testResumedDraftWithoutItsReferenceRequiresNewConfirmation() throws {
         let model = try CleanupDecisions(directory: nil)
         let draft = CleanupDeletionPlan(items: items, groups: [[a, b]], requested: [b], decisions: model)

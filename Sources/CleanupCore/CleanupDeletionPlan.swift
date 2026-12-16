@@ -82,6 +82,14 @@ public struct CleanupDeletionPlan: Sendable {
         }
         let verified = Set(ordered.lazy.map(\.key).filter { !invalid.contains($0.id) })
         let existing = mode == .review ? [] : verified.intersection(decisions.staged)
+        // A third duplicate can introduce new pending edges to an already reviewed pair.
+        // Neither endpoint should be selected automatically through those edges.
+        var excluded = Set<CleanupKey>()
+        if mode == .exactSuggestion {
+            for record in decisions.history where record.kind == .later || record.kind == .completed {
+                excluded.formUnion(record.keys)
+            }
+        }
         var memberships = [CleanupKey: [Int]]()
         var remaining = [Int]()
         for (index, group) in groups.enumerated() {
@@ -93,7 +101,7 @@ public struct CleanupDeletionPlan: Sendable {
         var selected = Set<CleanupKey>()
         for item in ordered {
             let key = item.key
-            guard decisions.canDelete, requested.contains(key), verified.contains(key),
+            guard decisions.canDelete, requested.contains(key), verified.contains(key), !excluded.contains(key),
                   !decisions.isLocked(key), !decisions.isKept(key),
                   decisions.isStaged(key) == (mode == .review) else { continue }
             let indices = memberships[key] ?? []
