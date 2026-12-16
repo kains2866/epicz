@@ -113,7 +113,7 @@ enum Trash {
         writes.enter()
         var out = Outcome()
         #if DEBUG
-        let testRoot = RawPairSelfTest.requestedFixtures ?? (QuietTest.on ? TrashSelfTest.directory : nil)
+        let testRoot = TrashSelfTest.directory ?? RawPairSelfTest.requestedFixtures
         #else
         let testRoot = RawPairSelfTest.requestedFixtures
         #endif
@@ -267,13 +267,17 @@ enum Trash {
         var restored: Set<URL> = []
         var blockedReason: String?
         var identities: [URL: RawFileSafety.FileIdentity]?
+        // A legacy record has no complete identity table. Only members actually
+        // rolled back acquire a persistent receipt, independently of scan snapshots.
+        var rollbackIdentities: [URL: RawFileSafety.FileIdentity] = [:]
     }
 
     static func restore(_ moved: [URL: URL], identities: [URL: RawFileSafety.FileIdentity]?,
                         originalVolumeUUIDs: [URL: String] = [:],
+                        rollbackIdentities: [URL: RawFileSafety.FileIdentity] = [:],
                         reviewed: [URL: RawFileSafety.FileIdentity]? = nil,
                         selected: Set<URL>? = nil, to directory: URL? = nil) -> RestoreOutcome {
-        var out = RestoreOutcome(identities: identities)
+        var out = RestoreOutcome(identities: identities, rollbackIdentities: rollbackIdentities)
         if RawRestoreJournal.hasPending {
             out.blockedReason = RawRestoreJournal.recoveryError().localizedDescription
             return out
@@ -320,6 +324,7 @@ enum Trash {
                 guard reusedSources[sourcePath.path]?.count == 1,
                       let current = RawFileSafety.FileIdentity(at: source),
                       identities.map({ $0[original]?.matchesSnapshot(current) == true }) ?? true,
+                      rollbackIdentities[original]?.matchesSnapshot(current) != false,
                       reviewed.map({ $0[original]?.matchesSnapshot(current) == true }) ?? true
                 else { return nil }
                 return RawFileSafety.FileMove(source: source, destination: destination, identity: current)
@@ -352,15 +357,11 @@ enum Trash {
                 }
                 if let failure = error as? RawFileSafety.MoveError {
                     let stranded = Set(failure.remaining.map(\.source))
-                    if plan.contains(where: { stranded.contains($0.source) }) {
-                        for (original, planned) in zip(group, plan) where stranded.contains(planned.source) {
-                            out.identities?[original] = planned.identity
-                        }
-                    }
                     for (original, planned) in zip(group, plan) {
-                        if let identity = failure.rolledBack[planned.source] {
-                            out.identities?[original] = identity
-                        }
+                        guard let identity = failure.rolledBack[planned.source] ??
+                            (stranded.contains(planned.source) ? planned.identity : nil) else { continue }
+                        if out.identities != nil { out.identities?[original] = identity }
+                        else { out.rollbackIdentities[original] = identity }
                     }
                 }
             }
@@ -551,11 +552,13 @@ enum TrashLedger {
 
     static func reconcileRestore(originals: [URL], sources: [URL], identities: [URL: RawFileSafety.FileIdentity],
                                  originalVolumeUUIDs: [URL: String] = [:],
-                                 committed: Bool, recovering: Bool) throws {
+                                 committed: Bool, recovering: Bool, originalMoves: [RawFileSafety.FileMove] = []) throws {
         let record = load()
         if record == nil, RawFileSafety.pathExists(fileURL) { throw RawRestoreJournal.recoveryError() }
         var moved = record?.moved ?? [:]
         var stamps = record?.trashedIdentities
+        var rollbacks = record?.rollbackIdentities ?? [:]
+        let initial = Dictionary(uniqueKeysWithValues: originalMoves.map { ($0.source, $0.identity) })
         var volumes = record?.originalVolumeUUIDs ?? [:]
         var changed = false
         for (original, source) in zip(originals, sources) {
@@ -565,22 +568,24 @@ enum TrashLedger {
                     throw RawRestoreJournal.recoveryError()
                 }
                 if committed {
-                    if let recorded = stamps?[original], let expected = identities[source],
+                    if let recorded = stamps?[original] ?? rollbacks[original], let expected = identities[source],
                        !recorded.isSameFile(as: expected) { continue }
                     moved.removeValue(forKey: original)
                     stamps?.removeValue(forKey: original)
                     volumes.removeValue(forKey: original)
                     changed = true
-                } else if stamps != nil, let identity = identities[source] {
-                    guard stamps?[original].map({ $0.isSameFile(as: identity) }) != false
+                } else if let identity = identities[source] {
+                    guard (stamps?[original] ?? rollbacks[original]).map({ $0.isSameFile(as: identity) }) != false
                     else { throw RawRestoreJournal.recoveryError() }
-                    stamps?[original] = identity
+                    if stamps != nil { stamps?[original] = identity }
+                    else { rollbacks[original] = identity }
                     changed = true
                 }
-            } else if recovering, !committed, let identity = identities[source] {
+            } else if recovering, !committed, original != source, let identity = identities[source] ?? initial[source] {
                 moved[original] = source
                 if record == nil && stamps == nil { stamps = [:] }
-                stamps?[original] = identity
+                if stamps != nil { stamps?[original] = identity }
+                else { rollbacks[original] = identity }
                 volumes[original] = originalVolumeUUIDs[original]
                 changed = true
             }
@@ -588,7 +593,7 @@ enum TrashLedger {
         guard changed else { return }
         let photo = record?.photo.flatMap { moved[$0] == nil ? nil : $0 }
         try persist(moved.isEmpty ? nil : ViewerViewController.TrashRecord(
-            moved: moved, photo: photo, trashedIdentities: stamps, originalVolumeUUIDs: volumes
+            moved: moved, photo: photo, trashedIdentities: stamps, originalVolumeUUIDs: volumes, rollbackIdentities: rollbacks
         ))
     }
 
@@ -608,9 +613,11 @@ enum TrashLedger {
             "pairs": pairs,
         ]
         if let p = rec.photo?.path { payload["photo"] = p }
-        if let identities = rec.trashedIdentities {
+        for (key, table) in [("identities", rec.trashedIdentities),
+                             ("rollbackIdentities", rec.rollbackIdentities.isEmpty ? nil : rec.rollbackIdentities)] {
+            guard let identities = table else { continue }
             let encoded = try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: identities.map { ($0.key.path, $0.value) }))
-            payload["identities"] = try JSONSerialization.jsonObject(with: encoded)
+            payload[key] = try JSONSerialization.jsonObject(with: encoded)
         }
         if !rec.originalVolumeUUIDs.isEmpty {
             payload["originalVolumeUUIDs"] = Dictionary(uniqueKeysWithValues:
@@ -654,15 +661,16 @@ enum TrashLedger {
             let u = URL(fileURLWithPath: p)
             return moved.keys.contains(u) ? u : nil
         }
-        let identities: [URL: RawFileSafety.FileIdentity]?
-        if let encoded = obj["identities"] {
-            guard let bytes = try? JSONSerialization.data(withJSONObject: encoded),
+        func decode(_ key: String) -> [URL: RawFileSafety.FileIdentity]? {
+            guard let encoded = obj[key], JSONSerialization.isValidJSONObject(encoded),
+                  let bytes = try? JSONSerialization.data(withJSONObject: encoded),
                   let decoded = try? JSONDecoder().decode([String: RawFileSafety.FileIdentity].self, from: bytes)
             else { return nil }
-            identities = Dictionary(uniqueKeysWithValues: moved.keys.compactMap { url in decoded[url.path].map { (url, $0) } })
-        } else {
-            identities = nil
+            return Dictionary(uniqueKeysWithValues: moved.keys.compactMap { url in decoded[url.path].map { (url, $0) } })
         }
+        let identities = decode("identities"), rollbacks = decode("rollbackIdentities")
+        guard obj["identities"] == nil || identities != nil,
+              obj["rollbackIdentities"] == nil || rollbacks != nil else { return nil }
         let originalVolumeUUIDs: [URL: String]
         if let encoded = obj["originalVolumeUUIDs"] {
             guard let decoded = encoded as? [String: String] else { return nil }
@@ -673,7 +681,7 @@ enum TrashLedger {
             originalVolumeUUIDs = [:]
         }
         return ViewerViewController.TrashRecord(moved: moved, photo: photo, trashedIdentities: identities,
-                                               originalVolumeUUIDs: originalVolumeUUIDs)
+                                               originalVolumeUUIDs: originalVolumeUUIDs, rollbackIdentities: rollbacks ?? [:])
     }
 
     /// 记录里的文件所在的卷现在还挂着吗（`/Volumes/名字/…`）

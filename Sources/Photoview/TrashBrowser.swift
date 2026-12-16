@@ -8,15 +8,29 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     static let shared = TrashBrowserWindowController()
 
     // One read per ledger entry, including hidden companions and rows outside the display limit.
-    struct Scan {
+    final class Scan {
         let groups: [URL: [URL]]
         let snapshots: [URL: RawFileSafety.FileIdentity]
+        private var unrecorded: [URL: [URL: [URL]]] = [:]
 
         init(originals: [URL: URL]) {
             groups = RawFileSafety.groupMembers(in: Array(originals.values))
             var identities: [URL: RawFileSafety.FileIdentity] = [:]
             for (source, original) in originals { identities[original] = RawFileSafety.FileIdentity(at: source) }
             snapshots = identities
+        }
+
+        // Trash names alone cannot establish original ownership. Only allow unrecorded
+        // peers that the user explicitly selects together, in the same directory.
+        func peers(of url: URL) -> Set<URL> {
+            let parent = url.deletingLastPathComponent()
+            if unrecorded[parent] == nil {
+                let files = RawFileSafety.Directory(at: parent)?.files.map {
+                    parent.appendingPathComponent($0.lastPathComponent, isDirectory: false)
+                } ?? []
+                unrecorded[parent] = RawFileSafety.groupMembers(in: files)
+            }
+            return Set(unrecorded[parent]?[url] ?? [])
         }
     }
 
@@ -29,6 +43,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         let original: URL?
         let identity: RawFileSafety.FileIdentity?
         let reviewed: [URL: RawFileSafety.FileIdentity]
+        let peers: Set<URL>
 
         @MainActor init(url: URL, date: Date, place: String, original: URL?) {
             self.init(url: url, date: date, place: place, original: original,
@@ -41,6 +56,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
             self.place = place
             self.original = original
             identity = RawFileSafety.FileIdentity(at: url)
+            peers = original == nil ? scan.peers(of: url) : []
             var members: [URL: RawFileSafety.FileIdentity] = [:]
             if let original, let group = scan.groups[original] {
                 for member in group { members[member] = scan.snapshots[member] }
@@ -211,7 +227,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     /// 本机废纸篓 `~/.Trash` 系统不让 App 列目录（TCC 限制，只有访达能列），
     /// 所以本机的照片靠「最近一次删除」的记录找回：具体文件能查、能取回，只是没法扫全。
     /// 外置盘的 `.Trashes/501` 没有这个限制，能直接列出来。
-    static func scan(days: Int, limit: Int, originals: [URL: URL] = originalMap()) -> [Found] {
+    static func scan(days: Int, limit: Int, originals: [URL: URL] = originalMap(), includeSystemTrash: Bool = true) -> [Found] {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(days) * 86400)
         let snapshot = Scan(originals: originals)
@@ -230,6 +246,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         for (trashed, original) in originals {
             consider(trashed, place: placeName(for: trashed), original: original)
         }
+        if !includeSystemTrash { return Array(out.sorted { $0.date > $1.date }.prefix(limit)) }
 
         // 2. 能列目录的地方：本机废纸篓（有完全磁盘访问权限才行）+ 各外置盘废纸篓
         var roots: [(URL, String)] = [(Trash.localTrashFolder, L10n.t("trashbrowse.whereLocal", "本机废纸篓"))]
@@ -461,15 +478,27 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     static func moveBack(_ items: [Found], to dir: URL, report: ((String) -> Void)? = nil) -> Int {
         do { try ViewerViewController.prepareTrashRestore() }
         catch { report?(error.localizedDescription); return 0 }
-        var done = restoreItems(items, to: dir, report: report)
         let recordedSources = Set(ViewerViewController.lastTrash?.moved.values.map { $0.standardizedFileURL } ?? [])
+        let done = restoreItems(items, to: dir, report: report)
+        let current = Scan(originals: [:])
+        var selected: [URL: RawFileSafety.FileIdentity] = [:]
+        var required: [URL: Set<URL>] = [:]
         for item in items where item.original == nil && !recordedSources.contains(item.url.standardizedFileURL) {
-            guard let identity = item.identity else { report?(RawFileSafety.unverifiedMessage); continue }
-            let result = Trash.restore([item.url: item.url], identities: [item.url: identity], to: dir)
-            if let reason = result.blockedReason { report?(reason) }
-            if result.restored.contains(item.url) { done += 1 }
+            guard let identity = item.identity, item.peers.contains(item.url), item.peers == current.peers(of: item.url)
+            else { report?(RawFileSafety.unverifiedMessage); continue }
+            selected[item.url] = identity
+            required[item.url] = item.peers
         }
-        return done
+        var moved: [URL: URL] = [:]
+        for (url, peers) in required {
+            guard peers.allSatisfy({ selected[$0] != nil && required[$0] == peers })
+            else { report?(RawFileSafety.linkedMessage); continue }
+            moved[url] = url
+        }
+        guard !moved.isEmpty else { return done }
+        let result = Trash.restore(moved, identities: selected, to: dir)
+        if let reason = result.blockedReason { report?(reason) }
+        return done + result.restored.count
     }
 
     /// 放回各自的原位置；不知道原位置的不动
@@ -503,7 +532,8 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         }
         selected.subtract(invalid)
         let result = Trash.restore(moved, identities: record?.trashedIdentities,
-                                   originalVolumeUUIDs: record?.originalVolumeUUIDs ?? [:], reviewed: expected,
+                                   originalVolumeUUIDs: record?.originalVolumeUUIDs ?? [:],
+                                   rollbackIdentities: record?.rollbackIdentities ?? [:], reviewed: expected,
                                    selected: selected, to: directory)
         if let reason = result.blockedReason { report?(reason) }
         if let record {

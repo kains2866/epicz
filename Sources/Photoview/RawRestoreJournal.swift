@@ -55,7 +55,8 @@ enum RawRestoreJournal {
                         if count == 1 { RawPairSelfTest.restoreCheckpoint("same-first") }
                     }
                 } catch {
-                    let restored = try reconcileDirect(record)
+                    let restored = try reconcileDirect(record, returned: (error as? RawFileSafety.MoveError)?.rolledBack ?? [:],
+                                                        recovering: false)
                     throw RawFileSafety.MoveError(cause: error, remaining: [], rolledBack: restored)
                 }
                 record.directCommitted = true
@@ -122,7 +123,7 @@ enum RawRestoreJournal {
                 do {
                     let saved = try read()
                     guard !saved.committed else { return recoveryError(cause).localizedDescription }
-                    stamps = try rollback(saved, recovering: false)
+                    stamps = try rollback(saved, recovering: false, returned: (error as? RawFileSafety.MoveError)?.rolledBack ?? [:])
                 } catch {
                     let remaining = holding.filter { RawFileSafety.pathExists($0.destination) }
                     throw RawFileSafety.MoveError(cause: recoveryError(error), remaining: remaining)
@@ -157,7 +158,8 @@ enum RawRestoreJournal {
         }
     }
 
-    private static func reconcileDirect(_ record: Record) throws -> [URL: Identity] {
+    private static func reconcileDirect(_ record: Record, returned: [URL: Identity] = [:],
+                                        recovering: Bool = true) throws -> [URL: Identity] {
         guard let committed = record.directCommitted else { throw recoveryError() }
         var rollbacks: [Move] = []
         for move in record.moves {
@@ -172,15 +174,19 @@ enum RawRestoreJournal {
             }
         }
         try RawFileSafety.moveTogether(rollbacks)
+        let restored = Set(rollbacks.map(\.destination))
         var stamps: [URL: Identity] = [:]
         for move in record.moves {
             let path = committed ? move.destination : move.source
             guard let current = Identity(at: path), move.identity.isSameFile(as: current) else { throw recoveryError() }
-            stamps[move.source] = current
+            // A file that never moved may have been edited during the interruption.
+            // Its current ctime cannot replace the user's original receipt.
+            if committed || restored.contains(move.source) { stamps[move.source] = current }
+            else if let receipt = returned[move.source], receipt.matchesSnapshot(current) { stamps[move.source] = receipt }
         }
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: stamps, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
-                                         committed: committed, recovering: true)
+                                         committed: committed, recovering: recovering, originalMoves: record.moves)
         try FileManager.default.removeItem(at: fileURL)
         return stamps
     }
@@ -244,15 +250,18 @@ enum RawRestoreJournal {
         }
     }
 
-    private static func rollback(_ record: Record, recovering: Bool, preserveUnsupported: Bool = false) throws -> [URL: Identity] {
+    private static func rollback(_ record: Record, recovering: Bool, preserveUnsupported: Bool = false,
+                                 returned: [URL: Identity] = [:]) throws -> [URL: Identity] {
         let directory = RawFileSafety.parent(of: record.staging)
         let preserve = preserveUnsupported && record.prepared.isEmpty
             && (try? directory.resourceValues(forKeys: [.volumeSupportsHardLinksKey]).volumeSupportsHardLinks) == false
         guard preserve || record.stagingIdentity?.sharesVolume(withDirectory: directory) == true
         else { throw recoveryError() }
         var sources: [URL: Identity] = [:]
+        var restored: [URL: Identity] = [:]
         for move in record.holding {
-            if RawFileSafety.pathStatus(move.source) == .vacant {
+            let heldSource = RawFileSafety.pathStatus(move.source) == .vacant
+            if heldSource {
                 guard let held = Identity(at: move.destination), move.identity.isSameFile(as: held) else {
                     throw recoveryError()
                 }
@@ -261,6 +270,8 @@ enum RawRestoreJournal {
             guard let current = Identity(at: move.source), move.identity.isSameFile(as: current),
                   RawFileSafety.pathStatus(move.destination) == .vacant else { throw recoveryError() }
             sources[move.source] = current
+            if heldSource { restored[move.source] = current }
+            else if let receipt = returned[move.source], receipt.matchesSnapshot(current) { restored[move.source] = receipt }
         }
         for (copy, move) in zip(record.prepared, record.moves) {
             guard let visible = Identity(at: copy.destination), copy.identity.isSameFile(as: visible) else { continue }
@@ -271,8 +282,8 @@ enum RawRestoreJournal {
             try RawFileSafety.renameExclusively(copy.destination, to: copy.source)
         }
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
-                                         identities: sources, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
-                                         committed: false, recovering: recovering)
+                                         identities: restored, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
+                                         committed: false, recovering: recovering, originalMoves: record.moves)
         if preserve {
             let archive = fileURL.deletingLastPathComponent().appendingPathComponent("raw-restore-preserved-\(UUID().uuidString).json")
             try RawFileSafety.renameExclusively(fileURL, to: archive)
@@ -280,7 +291,7 @@ enum RawRestoreJournal {
         }
         try removeStaging(record, allowCopies: true)
         try FileManager.default.removeItem(at: fileURL)
-        return sources
+        return restored
     }
 
     private static func relinkMissingTargets(_ record: inout Record) throws {

@@ -29,6 +29,7 @@ extension RawPairSelfTest {
             guard let record = TrashLedger.load() else { exit(3) }
             let result = Trash.restore(record.moved, identities: record.trashedIdentities,
                                        originalVolumeUUIDs: record.originalVolumeUUIDs,
+                                       rollbackIdentities: record.rollbackIdentities,
                                        to: restoreMode == "retry-original" ? nil : destination)
             if let reason = result.blockedReason { fputs("\(reason)\n", stderr) }
             guard result.restored == Set(record.moved.keys), result.blockedReason == nil else { exit(4) }
@@ -219,6 +220,38 @@ extension RawPairSelfTest {
                   "restarted child reconciles files and ledger after \(phase)")
         }
         TrashLedger.save(nil)
+    }
+
+    static func testInterruptedDirectRestore(in fixtures: URL, check: (Bool, String) -> Void) throws {
+        let fm = FileManager.default
+        guard let executable = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
+        let source = fixtures.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let destination = fixtures.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        for dir in [source, destination] { try fm.createDirectory(at: dir, withIntermediateDirectories: false) }
+        for name in restoreNames { try Data(name.utf8).write(to: source.appendingPathComponent(name)) }
+        func child(_ mode: String) throws -> Process {
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = ["--rawpairtest", fixtures.path, restoreChild, mode, source.path, destination.path]
+            try process.run()
+            process.waitUntilExit()
+            return process
+        }
+        let interrupted = try child("stamped-same-first")
+        guard interrupted.terminationReason == .uncaughtSignal, interrupted.terminationStatus == SIGKILL,
+              RawRestoreJournal.hasPending else { throw CocoaError(.fileWriteUnknown) }
+        let unmoved = source.appendingPathComponent(restoreNames[1])
+        let handle = try FileHandle(forWritingTo: unmoved)
+        let changed = Data("in-place edit after interruption".utf8)
+        try handle.write(contentsOf: changed)
+        try handle.close()
+        let recovery = try child("recover")
+        check(recovery.terminationStatus == 0 && !RawRestoreJournal.hasPending, "direct recovery rolls back the interrupted move")
+        let retry = try child("retry-original")
+        check(retry.terminationStatus == 4 && (try? Data(contentsOf: unmoved)) == changed &&
+              restoreNames.allSatisfy { RawFileSafety.pathExists(source.appendingPathComponent($0)) },
+              "journal recovery cannot certify a modified member that never moved")
+        try TrashLedger.persist(nil)
     }
 }
 #endif

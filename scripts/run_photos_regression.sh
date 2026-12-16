@@ -304,6 +304,10 @@ run_suite() {
     export FLIPIC_QUIET_TEST=1 CFFIXED_USER_HOME="$home" TMPDIR="$home/tmp"
     run_app "--$suite" "$fixtures" -appLanguage en -AppleLanguages '(en)' || return
     if [[ "$suite" == trashtest ]]; then
+        local fault=0
+        run_app --trashtest "$fixtures" --trashtest-block-restore > "$home/conflict.log" 2>&1 || fault=$?
+        [[ "$fault" == 1 ]] && grep -Fq 'trashtest injected restore conflict' "$home/conflict.log" &&
+            grep -Fq 'trashtest FAIL' "$home/conflict.log" || return 1
         for entry in trashtest-a.jpg trashtest-missing.jpg restore-check/restore-me.jpg; do
             [[ -f "$fixtures/$entry" && $(cat "$fixtures/$entry") == keep ]] || return 1
         done

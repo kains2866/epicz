@@ -210,6 +210,21 @@ enum CleanupMutationSelfTest {
             .init(url: entries[original]!, date: Date(), place: "test", original: original)
         }
         defer { Viewer.lastTrash = nil }
+        let unrecorded = try entries(["orphan.jpg", "orphan.mov"])
+        let rows = unrecorded.values.map { Browser.Found(url: $0, date: Date(), place: "test", original: nil) }
+        try check(Browser.moveBack([rows[0]], to: custom) == 0 && unrecorded.values.allSatisfy(RawFileSafety.pathExists))
+        try check(Browser.moveBack(rows, to: custom) == 2 && unrecorded.values.allSatisfy { !RawFileSafety.pathExists($0) })
+
+        let rolledBack = try entries(["rolled.jpg", "rolled.mov"])
+        let photoSource = bin.appendingPathComponent("rolled.jpg"), locked = bin.appendingPathComponent("rolled.mov")
+        save(rolledBack, legacy: true)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: locked.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: locked.path) }
+        try check(try Viewer.restoreRecentTrash()?.1.restored.isEmpty == true && RawFileSafety.pathExists(photoSource))
+        try fm.setAttributes([.immutable: false], ofItemAtPath: locked.path)
+        try Data("replacement".utf8).write(to: photoSource, options: .atomic)
+        Viewer.reloadTrashRecord()
+        try check(try Viewer.restoreRecentTrash()?.1.restored.isEmpty == true && rolledBack.values.allSatisfy(RawFileSafety.pathExists))
         for mode in ["occupied", "missing", "changed"] {
             let mixed = try entries(["\(mode).dng", "\(mode).heic", "\(mode).mov"])
             let movie = directory.appendingPathComponent("\(mode).mov")
@@ -253,7 +268,8 @@ enum CleanupMutationSelfTest {
 
         let still = directory.appendingPathComponent("Case.heic"), movie = directory.appendingPathComponent("case.mov")
         try Data().write(to: still); try Data().write(to: movie)
-        if LivePhoto.movie(for: still) == movie {
+        if try directory.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false {
+            try check(LivePhoto.movie(for: still) == movie)
             let files = Viewer.trashFiles(for: [still])
             let deleted: Trash.Outcome = await withCheckedContinuation { continuation in
                 Trash.trash(files, expected: RawFileSafety.FileIdentity.snapshot(files), units: [files]) { continuation.resume(returning: $0) }

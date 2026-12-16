@@ -458,7 +458,7 @@ enum RawFileSafety {
                 for movie in siblings where isLiveMovie(movie) && !stills.isEmpty {
                     let exact = stills.filter { exactStem($0) == exactStem(movie) }
                     let sensitive = (try? parent(of: movie).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames
-                    join([movie] + (sensitive == true && !exact.isEmpty ? exact : stills))
+                    join([movie] + (sensitive == true ? exact : stills))
                 }
             }
             for file in files {
@@ -487,8 +487,12 @@ extension RawFileSafety.Directory {
         let removed = Set(sources.map(\.lastPathComponent))
         for file in files {
             let existing = members(of: file).filter { !removed.contains($0.lastPathComponent) }
-            if RawFileSafety.isLiveMovie(file) && existing.contains(where: RawFileSafety.isLiveStill) { return true }
-            if RawFileSafety.isLiveStill(file) && existing.contains(where: RawFileSafety.isLiveMovie) { return true }
+            for other in existing where (RawFileSafety.isLiveMovie(file) && RawFileSafety.isLiveStill(other)) ||
+                                        (RawFileSafety.isLiveStill(file) && RawFileSafety.isLiveMovie(other)) {
+                if RawFileSafety.exactStem(file) == RawFileSafety.exactStem(other) ||
+                    (try? RawFileSafety.parent(of: file).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+                        .volumeSupportsCaseSensitiveNames != true { return true }
+            }
             if Video.isVideo(file), self.files.contains(where: {
                 !removed.contains($0.lastPathComponent) && VideoCompanions.possibleOwners(of: $0).contains(RawFileSafety.stem(file))
             }) { return true }

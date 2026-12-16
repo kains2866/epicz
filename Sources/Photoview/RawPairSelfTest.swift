@@ -770,6 +770,7 @@ extension ViewerViewController {
                   }, "alternate-folder Undo rejects legacy case aliases before assigning destination names")
             Self.lastTrash = nil
 
+            try RawPairSelfTest.testInterruptedDirectRestore(in: root, check: check)
             let mounted = root.appendingPathComponent("second-volume", isDirectory: true).resolvingSymlinksInPath()
             if fm.fileExists(atPath: mounted.path) {
                 var localStat = stat()

@@ -2,11 +2,12 @@
 import AppKit
 import Darwin
 
-/// --trashtest <parent> uses the native Trash interactively and an isolated substitute in quiet mode.
+/// --trashtest <parent> confines the simulated Trash and its ledger to a unique child directory.
 enum TrashSelfTest {
     private(set) static var directory: URL?
 
     @MainActor static func run(folder: URL) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { exit(124) }
         Task { @MainActor in
             do {
                 try await exercise(in: folder)
@@ -44,22 +45,25 @@ enum TrashSelfTest {
             }
             try requireOwner()
             guard out.failed == [missing], let source = out.moved[file], let identity = out.trashedIdentities[file],
-                  identity.stillMatches(source) else { throw CocoaError(.fileReadCorruptFile) }
+                  RawPairSelfTest.contains(source, in: dir), identity.stillMatches(source) else { throw CocoaError(.fileReadCorruptFile) }
             print("trashtest copy=\(local) usedLocal=\(out.usedLocalTrash) dest=\(source.path)")
             try TrashLedger.persist(.init(moved: out.moved, photo: file, trashedIdentities: out.trashedIdentities,
                                           originalVolumeUUIDs: out.originalVolumeUUIDs))
             ViewerViewController.reloadTrashRecord()
             guard ViewerViewController.lastTrash?.moved == out.moved else { throw CocoaError(.fileReadCorruptFile) }
-            let found = TrashBrowserWindowController.Found(url: source, date: Date(), place: "test", original: file)
-            guard TrashBrowserWindowController.moveBackToOriginals([found]) == 1,
+            let found = TrashBrowserWindowController.scan(days: 1, limit: 1, includeSystemTrash: false)
+            guard found.first?.original == file else { throw CocoaError(.fileReadUnknown) }
+            if CommandLine.arguments.contains("--trashtest-block-restore") {
+                try Data().write(to: file, options: .withoutOverwriting)
+                print("trashtest injected restore conflict")
+            }
+            guard TrashBrowserWindowController.moveBackToOriginals(found) == 1,
                   !RawFileSafety.pathExists(TrashLedger.fileURL), try Data(contentsOf: file) == bytes else {
                 throw CocoaError(.fileWriteUnknown)
             }
             try requireOwner()
-            guard unlink(file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-            if QuietTest.on, RawPairSelfTest.contains(source, in: dir) {
-                guard rmdir(source.deletingLastPathComponent().path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-            }
+            guard let restored = RawFileSafety.FileIdentity(at: file), identity.isSameFile(as: restored),
+                  unlink(file.path) == 0, rmdir(source.deletingLastPathComponent().path) == 0 else { throw CocoaError(.fileWriteUnknown) }
         }
         try requireOwner()
         guard rmdir(dir.path) == 0 else { throw CocoaError(.fileWriteUnknown) }

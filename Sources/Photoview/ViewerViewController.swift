@@ -2794,13 +2794,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let moved: [URL: URL]
         let photo: URL?
         let trashedIdentities: [URL: RawFileSafety.FileIdentity]?
+        let rollbackIdentities: [URL: RawFileSafety.FileIdentity]
         let originalVolumeUUIDs: [URL: String]
 
         init(moved: [URL: URL], photo: URL?, trashedIdentities: [URL: RawFileSafety.FileIdentity]? = nil,
-             originalVolumeUUIDs: [URL: String] = [:]) {
+             originalVolumeUUIDs: [URL: String] = [:], rollbackIdentities: [URL: RawFileSafety.FileIdentity] = [:]) {
             self.moved = moved
             self.photo = photo
             self.trashedIdentities = trashedIdentities
+            self.rollbackIdentities = rollbackIdentities.filter { moved[$0.key] != nil }
             self.originalVolumeUUIDs = originalVolumeUUIDs.filter { moved[$0.key] != nil }
         }
     }
@@ -2850,11 +2852,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     static func retainPendingTrash(_ rec: TrashRecord, after out: Trash.RestoreOutcome) throws {
         let pending = rec.moved.filter { !out.restored.contains($0.key) }
-        guard pending.count != rec.moved.count || out.identities != rec.trashedIdentities else { return }
+        guard pending.count != rec.moved.count || out.identities != rec.trashedIdentities ||
+            out.rollbackIdentities != rec.rollbackIdentities else { return }
         storedTrash = pending.isEmpty ? nil
             : TrashRecord(moved: pending, photo: rec.photo.flatMap { pending[$0] != nil ? $0 : nil },
                           trashedIdentities: out.identities?.filter { pending[$0.key] != nil },
-                          originalVolumeUUIDs: rec.originalVolumeUUIDs)
+                          originalVolumeUUIDs: rec.originalVolumeUUIDs, rollbackIdentities: out.rollbackIdentities)
         persistTrash()
         if let trashWriteError { throw trashWriteError }
     }
@@ -2862,7 +2865,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
     static func restoreRecentTrash() throws -> (TrashRecord, Trash.RestoreOutcome)? {
         try prepareTrashRestore()
         guard let rec = lastTrash else { return nil }
-        var out = Trash.restore(rec.moved, identities: rec.trashedIdentities, originalVolumeUUIDs: rec.originalVolumeUUIDs)
+        var out = Trash.restore(rec.moved, identities: rec.trashedIdentities, originalVolumeUUIDs: rec.originalVolumeUUIDs,
+                                rollbackIdentities: rec.rollbackIdentities)
         do { try retainPendingTrash(rec, after: out) }
         catch { out.blockedReason = [out.blockedReason, error.localizedDescription].compactMap { $0 }.joined(separator: " · ") }
         return (rec, out)
