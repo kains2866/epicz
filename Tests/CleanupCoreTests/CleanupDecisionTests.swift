@@ -7,6 +7,61 @@ final class CleanupDecisionTests: XCTestCase {
     private let a = CleanupKey(id: "library/A", version: "1")
     private let b = CleanupKey(id: "library/B", version: "1")
 
+    @MainActor func testWindowUndoSharesProtectionsButNeverRevertsAnotherWindow() throws {
+        let first = try CleanupDecisions(directory: directory)
+        try first.setLocked(true, for: a)
+        let second = first.makeSession()
+        XCTAssertTrue(second.isLocked(a))
+        XCTAssertFalse(second.canUndo)
+        try second.setSeen(true, for: b)
+        try first.undo()
+        XCTAssertFalse(second.isLocked(a))
+        XCTAssertTrue(first.isSeen(b))
+        try first.setLocked(true, for: b)
+        try second.setLocked(false, for: b)
+        try second.setLocked(true, for: b)
+        XCTAssertFalse(first.canUndo)
+        try first.undo()
+        XCTAssertTrue(second.isLocked(b))
+        try first.reset()
+        XCTAssertFalse(second.canUndo)
+        XCTAssertTrue(second.history.isEmpty)
+    }
+
+    @MainActor func testBatchDecisionsUndoTogetherAndDeletionCannotRestage() throws {
+        let model = try CleanupDecisions(directory: nil)
+        let c = CleanupKey(id: "library/C", version: "1")
+        try model.setStaged(true, for: [a, b])
+        try model.setLocked(true, for: [a, b])
+        XCTAssertTrue(model.staged.isEmpty)
+        try model.undo()
+        XCTAssertEqual(model.staged, [a, b])
+        try model.setSeen(true, for: [a, b])
+        try model.undo()
+        XCTAssertFalse(model.isSeen(a) || model.isSeen(b))
+        try model.setDecision(.keepBoth, among: [a, b, c])
+        XCTAssertEqual(model.history.count, 3)
+        try model.undo()
+        XCTAssertEqual(model.staged, [a, b])
+        try model.finishDeletion(of: [a])
+        XCTAssertEqual(model.staged, [b])
+        try model.undo()
+        XCTAssertFalse(model.isStaged(a))
+    }
+
+    @MainActor func testResetUnopenableStoreRequiresExclusiveOwnership() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("decisions.sqlite")
+        try Data(repeating: 42, count: 4096).write(to: path)
+        XCTAssertThrowsError(try CleanupDecisions(directory: directory))
+        try CleanupDecisions.reset(directory: directory)
+        let model = try CleanupDecisions(directory: directory)
+        XCTAssertTrue(model.history.isEmpty)
+        try model.setLocked(true, for: a)
+        XCTAssertThrowsError(try CleanupDecisions.reset(directory: directory))
+        XCTAssertTrue(model.isLocked(a))
+    }
+
     override func tearDownWithError() throws {
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)

@@ -996,7 +996,12 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         alert.addButton(withTitle: resetCleanup.title).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        do { try reset() } catch { NSAlert(error: error).runModal() }
+        do { try reset() } catch {
+            let failure = NSAlert(error: error)
+            failure.messageText = cleanupText("error")
+            failure.informativeText = error.localizedDescription
+            failure.runModal()
+        }
     }
 
     private func configureIndexRetention(label: NSTextField) {

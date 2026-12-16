@@ -18,8 +18,18 @@ public enum CleanupReviewKind: String, Codable, Sendable {
     case locked, seen, staged, keepBoth, notSimilar, later, completed
 }
 
-public enum CleanupReviewError: Error {
+public enum CleanupReviewError: LocalizedError {
     case invalidDecision, protectedItem, unavailable, stalePlan, confirmationRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDecision: return CocoaError(.fileReadCorruptFile).localizedDescription
+        case .unavailable: return CocoaError(.fileWriteUnknown).localizedDescription
+        case .protectedItem: return "The photo is protected by a review decision."
+        case .stalePlan: return "The review has changed. Check the selection again."
+        case .confirmationRequired: return "Confirm the selection before continuing."
+        }
+    }
 }
 
 public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
@@ -57,42 +67,68 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 }
 
-/// One injected instance per store. Queries never hit disk. Only committed changes
-/// are visible to observers, including when a lock displaces a draft selection.
+/// A window owns its undo history. All sessions on the same database observe
+/// the same protections, drafts and deletion-plan revision.
 @MainActor public final class CleanupDecisions: NSObject {
     public static let didChange = Notification.Name("CleanupDecisions.didChange")
     private typealias Record = CleanupReviewRecord
-    private let store: CleanupDecisionStore
-    private var records: [Record.Slot: Record] = [:]
-    private var kept: [CleanupKey: Int] = [:]
+    private final class State {
+        let store: CleanupDecisionStore
+        var records: [Record.Slot: Record] = [:]
+        var kept: [CleanupKey: Int] = [:]
+        var staged = Set<CleanupKey>()
+        var revision = UUID()
+        var unsaved = Set<Record.Slot>()
+        private struct Session { weak var value: CleanupDecisions? }
+        private var windows = [Session]()
+        var sessions: [CleanupDecisions] { windows.compactMap(\.value) }
+
+        func register(_ session: CleanupDecisions) {
+            windows.removeAll { $0.value == nil }
+            windows.append(Session(value: session))
+        }
+
+        init(_ store: CleanupDecisionStore) { self.store = store }
+    }
+    private let state: State
+    private var records: [Record.Slot: Record] { state.records }
     private struct Change {
         var remove: [Record] = []
         var add: [Record] = []
+        var ids: Set<String> { Set((remove + add).flatMap(\.keys).map(\.id)) }
     }
     private var undoStack: [Change] = []
-    private(set) var revision = UUID()
-    private var unsaved = Set<Record.Slot>()
-    public var canDelete: Bool { unsaved.isEmpty }
-    public private(set) var staged: Set<CleanupKey> = []
+    var revision: UUID { state.revision }
+    public var canDelete: Bool { state.unsaved.isEmpty }
+    public var staged: Set<CleanupKey> { state.staged }
     public var canUndo: Bool { !undoStack.isEmpty }
     public var history: [CleanupReviewRecord] { records.values.sorted { $0.date > $1.date } }
 
     public init(directory: URL?) throws {
-        store = try CleanupDecisionStore(directory: directory)
+        state = State(try CleanupDecisionStore(directory: directory))
         super.init()
-        for record in try store.load() {
+        for record in try state.store.load() {
             guard record.valid, records[record.slot] == nil else { throw CleanupReviewError.invalidDecision }
             apply(record, adding: true)
         }
         guard !staged.contains(where: { isLocked($0) || isKept($0) }) else {
             throw CleanupReviewError.invalidDecision
         }
+        state.register(self)
     }
+
+    private init(state: State) {
+        self.state = state
+        super.init()
+        state.register(self)
+    }
+
+    public func makeSession() -> CleanupDecisions { CleanupDecisions(state: state) }
 
     public func isLocked(_ key: CleanupKey) -> Bool { records[.lock(key.id)] != nil }
     public func isSeen(_ key: CleanupKey) -> Bool { records[.seen(key)] != nil }
     public func isStaged(_ key: CleanupKey) -> Bool { staged.contains(key) }
-    public func isKept(_ key: CleanupKey) -> Bool { kept[key] != nil }
+    public func isKept(_ key: CleanupKey) -> Bool { state.kept[key] != nil }
 
     public func decision(_ a: CleanupKey, _ b: CleanupKey) -> CleanupPairDecision? {
         let slot: Record.Slot = a.id < b.id ? .pair(a, b) : .pair(b, a)
@@ -106,16 +142,31 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 
     public func setLocked(_ locked: Bool, for key: CleanupKey) throws {
-        let old = records[.lock(key.id)]
-        guard locked != (old != nil) else { return }
-        try commit(Change(remove: [old, records[.stage(key.id)]].compactMap { $0 },
-                          add: locked ? [Record(.locked, [key])] : []))
+        try setLocked(locked, for: [key])
+    }
+
+    public func setLocked(_ locked: Bool, for keys: Set<CleanupKey>) throws {
+        guard Set(keys.map(\.id)).count == keys.count else { throw CleanupReviewError.invalidDecision }
+        var change = Change()
+        for key in keys where locked != isLocked(key) {
+            if let old = records[.lock(key.id)] { change.remove.append(old) }
+            if let draft = records[.stage(key.id)] { change.remove.append(draft) }
+            if locked { change.add.append(Record(.locked, [key])) }
+        }
+        try commit(change)
     }
 
     public func setSeen(_ seen: Bool, for key: CleanupKey) throws {
-        let old = records[.seen(key)]
-        guard seen != (old != nil) else { return }
-        try commit(Change(remove: [old].compactMap { $0 }, add: seen ? [Record(.seen, [key])] : []))
+        try setSeen(seen, for: [key])
+    }
+
+    public func setSeen(_ seen: Bool, for keys: Set<CleanupKey>) throws {
+        var change = Change()
+        for key in keys where seen != isSeen(key) {
+            if let old = records[.seen(key)] { change.remove.append(old) }
+            if seen { change.add.append(Record(.seen, [key])) }
+        }
+        try commit(change)
     }
 
     /// Draft storage only. Use CleanupDeletionPlan to validate group and resource constraints.
@@ -134,18 +185,31 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
 
     public func setDecision(_ choice: CleanupPairDecision?, between a: CleanupKey, and b: CleanupKey,
                             exact: Bool = false) throws {
-        guard a.id != b.id, !(exact && choice == .notSimilar) else { throw CleanupReviewError.invalidDecision }
-        guard decision(a, b) != choice else { return }
-        let pair = a.id < b.id ? [a, b] : [b, a]
+        try setDecision(choice, among: [a, b], exact: exact)
+    }
+
+    public func setDecision(_ choice: CleanupPairDecision?, among keys: [CleanupKey], exact: Bool = false) throws {
+        guard keys.count >= 2, Set(keys.map(\.id)).count == keys.count, !(exact && choice == .notSimilar)
+        else { throw CleanupReviewError.invalidDecision }
+        let sorted = keys.sorted { $0.id < $1.id }
         var change = Change()
-        if let old = records[.pair(pair[0], pair[1])] { change.remove.append(old) }
         if choice == .keepBoth {
-            change.remove += pair.filter(isStaged).compactMap { records[.stage($0.id)] }
+            change.remove = sorted.filter(isStaged).compactMap { records[.stage($0.id)] }
         }
-        if let choice, let kind = CleanupReviewKind(rawValue: choice.rawValue) {
-            change.add.append(Record(kind, pair))
+        for (index, b) in sorted.enumerated() {
+            for a in sorted.prefix(index) where decision(a, b) != choice {
+                if let old = records[.pair(a, b)] { change.remove.append(old) }
+                if let choice, let kind = CleanupReviewKind(rawValue: choice.rawValue) {
+                    change.add.append(Record(kind, [a, b]))
+                }
+            }
         }
         try commit(change)
+    }
+
+    public func finishDeletion(of keys: Set<CleanupKey>) throws {
+        let drafts = keys.filter(isStaged).compactMap { records[.stage($0.id)] }
+        try commit(Change(remove: drafts), deleted: Set(keys.map(\.id)))
     }
 
     public func remove(_ record: CleanupReviewRecord) throws {
@@ -158,41 +222,59 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         try commit(change, undoing: true)
     }
 
+    public static func reset(directory: URL) throws {
+        _ = try CleanupDecisionStore(directory: directory, resetting: true)
+    }
+
     public func reset() throws {
-        try commit(Change(remove: Array(records.values)), resetting: true)
+        try state.store.reset()
+        state.records.removeAll()
+        state.staged.removeAll()
+        state.kept.removeAll()
+        state.unsaved.removeAll()
+        for session in state.sessions { session.undoStack.removeAll() }
+        notify()
     }
 
     private func apply(_ record: Record, adding: Bool) {
-        records[record.slot] = adding ? record : nil
+        state.records[record.slot] = adding ? record : nil
         if record.kind == .staged {
-            if adding { staged.insert(record.keys[0]) } else { staged.remove(record.keys[0]) }
+            if adding { state.staged.insert(record.keys[0]) } else { state.staged.remove(record.keys[0]) }
         } else if record.kind == .keepBoth {
             for key in record.keys {
-                kept[key, default: 0] += adding ? 1 : -1
-                if kept[key] == 0 { kept[key] = nil }
+                state.kept[key, default: 0] += adding ? 1 : -1
+                if state.kept[key] == 0 { state.kept[key] = nil }
             }
         }
     }
 
-    private func commit(_ change: Change, undoing: Bool = false, resetting: Bool = false) throws {
-        guard resetting || !change.remove.isEmpty || !change.add.isEmpty else { return }
-        guard change.add.allSatisfy(\.valid) else { throw CleanupReviewError.invalidDecision }
-        defer {
-            revision = UUID()
-            NotificationCenter.default.post(name: Self.didChange, object: self)
+    private func notify() {
+        state.revision = UUID()
+        for session in state.sessions {
+            NotificationCenter.default.post(name: Self.didChange, object: session)
         }
+    }
+
+    private func commit(_ change: Change, undoing: Bool = false, deleted: Set<String> = []) throws {
+        guard !deleted.isEmpty || !change.remove.isEmpty || !change.add.isEmpty else { return }
+        guard change.add.allSatisfy(\.valid) else { throw CleanupReviewError.invalidDecision }
+        defer { notify() }
         let affected = (change.remove + change.add).map(\.slot)
         do {
-            try store.write(removing: change.remove, adding: change.add)
+            try state.store.write(removing: change.remove, adding: change.add)
         } catch {
-            unsaved.formUnion(affected)
+            state.unsaved.formUnion(affected)
             throw error
         }
-        if resetting { unsaved.removeAll() } else { unsaved.subtract(affected) }
+        state.unsaved.subtract(affected)
         for record in change.remove { apply(record, adding: false) }
         for record in change.add { apply(record, adding: true) }
-        if resetting { undoStack.removeAll() }
-        else if undoing { undoStack.removeLast() }
+        let touched = deleted.isEmpty ? change.ids : deleted
+        for session in state.sessions where session !== self || !deleted.isEmpty {
+            session.undoStack.removeAll { !$0.ids.isDisjoint(with: touched) }
+        }
+        guard deleted.isEmpty else { return }
+        if undoing { undoStack.removeLast() }
         else { undoStack.append(Change(remove: change.add, add: change.remove)) }
     }
 }

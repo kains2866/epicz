@@ -7,9 +7,10 @@ import SQLite3
 final class CleanupDecisionStore {
     private var db: OpaquePointer?
     private var descriptor: Int32 = -1
+    private let directory: URL?
 
-    init(directory: URL?) throws {
-        var path = ":memory:"
+    init(directory: URL?, resetting: Bool = false) throws {
+        self.directory = directory
         if let directory {
             guard directory.isFileURL else { throw CleanupReviewError.unavailable }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -18,12 +19,51 @@ final class CleanupDecisionStore {
             guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
                 throw CleanupReviewError.unavailable
             }
-            path = directory.appendingPathComponent("decisions.sqlite").path
         }
+        if resetting { try reset() } else { try openDatabase() }
+    }
+
+    private func openDatabase() throws {
+        let path = directory?.appendingPathComponent("decisions.sqlite").path ?? ":memory:"
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
             throw CleanupReviewError.unavailable
         }
         try execute("CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL)")
+    }
+
+    /// The settings confirmation covers this database only. Keep the process lock
+    /// throughout replacement, even if SQLite cannot read the old header.
+    func reset() throws {
+        guard let directory else { return try execute("DELETE FROM decisions") }
+        let fm = FileManager.default
+        let backup = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: backup, withIntermediateDirectories: false)
+        sqlite3_close(db)
+        db = nil
+        var moved = [URL]()
+        do {
+            for suffix in ["", "-journal", "-wal", "-shm"] {
+                let url = directory.appendingPathComponent("decisions.sqlite" + suffix)
+                guard fm.fileExists(atPath: url.path) else { continue }
+                guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                    throw CleanupReviewError.unavailable
+                }
+                try fm.moveItem(at: url, to: backup.appendingPathComponent(url.lastPathComponent))
+                moved.append(url)
+            }
+            try openDatabase()
+        } catch {
+            sqlite3_close(db)
+            db = nil
+            for url in moved.reversed() {
+                if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+                try fm.moveItem(at: backup.appendingPathComponent(url.lastPathComponent), to: url)
+            }
+            try? fm.removeItem(at: backup)
+            try? openDatabase()
+            throw error
+        }
+        try? fm.removeItem(at: backup)
     }
 
     deinit {
@@ -32,7 +72,7 @@ final class CleanupDecisionStore {
     }
 
     private func execute(_ sql: String) throws {
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw CleanupReviewError.unavailable }
+        guard let db, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw CleanupReviewError.unavailable }
     }
 
     private func prepare(_ sql: String) throws -> OpaquePointer {

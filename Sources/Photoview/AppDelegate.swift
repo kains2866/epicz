@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ImageLoader.refreshHDRSupport()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        CleanupStorage.resetDecisions = { try CleanupReviewState.store(persistent: true).reset() }
+        CleanupStorage.resetDecisions = { try CleanupReviewState.reset() }
         Theme.apply()
         #if DEBUG
         if dispatchSelfTests() { return }

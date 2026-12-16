@@ -23,15 +23,24 @@ struct CleanupRow {
 
 @MainActor enum CleanupReviewState {
     private static var shared: CleanupDecisions?
-    static func store(persistent: Bool) throws -> CleanupDecisions {
-        guard persistent && !QuietTest.on else { return try CleanupDecisions(directory: nil) }
-        if let shared { return shared }
+    private static func directory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                 appropriateFor: nil, create: true)
-        let url = root.appendingPathComponent(Bundle.main.bundleIdentifier ?? "epicz").appendingPathComponent("CleanupDecisions")
-        let store = try CleanupDecisions(directory: url)
+        return root.appendingPathComponent(AppInfo.dataFolderName).appendingPathComponent("CleanupDecisions")
+    }
+
+    static func reset() throws {
+        guard !QuietTest.on else { return }
+        if let shared { try shared.reset() }
+        else { try CleanupDecisions.reset(directory: directory()) }
+    }
+
+    static func store(persistent: Bool) throws -> CleanupDecisions {
+        guard persistent && !QuietTest.on else { return try CleanupDecisions(directory: nil) }
+        if let shared { return shared.makeSession() }
+        let store = try CleanupDecisions(directory: directory())
         shared = store
-        return store
+        return store.makeSession()
     }
 
     static func rows(_ section: CleanupSection, run: CleanupRun, decisions: CleanupDecisions) -> [CleanupRow] {
