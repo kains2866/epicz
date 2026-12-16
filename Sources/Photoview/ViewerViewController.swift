@@ -2793,27 +2793,46 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     static func reloadTrashRecord() { storedTrash = TrashLedger.load() }
 
+    static func prepareTrashRestore() throws {
+        guard !Trash.busy, !CleanupMutation.busy, folderWrites.wait(timeout: .now()) == .success else {
+            throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+        }
+        if RawRestoreJournal.hasPending {
+            try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
+            reloadTrashRecord()
+        }
+    }
+
+    static func retainPendingTrash(_ rec: TrashRecord, after out: Trash.RestoreOutcome) throws {
+        let pending = rec.moved.filter { !out.restored.contains($0.key) }
+        guard pending.count != rec.moved.count || out.identities != rec.trashedIdentities else { return }
+        storedTrash = pending.isEmpty ? nil
+            : TrashRecord(moved: pending, photo: rec.photo.flatMap { pending[$0] != nil ? $0 : nil },
+                          trashedIdentities: out.identities?.filter { pending[$0.key] != nil },
+                          originalVolumeUUIDs: rec.originalVolumeUUIDs)
+        try TrashLedger.persist(storedTrash)
+    }
+
+    static func restoreRecentTrash() throws -> (TrashRecord, Trash.RestoreOutcome)? {
+        try prepareTrashRestore()
+        guard let rec = lastTrash else { return nil }
+        var out = Trash.restore(rec.moved, identities: rec.trashedIdentities, originalVolumeUUIDs: rec.originalVolumeUUIDs)
+        do { try retainPendingTrash(rec, after: out) }
+        catch { out.blockedReason = [out.blockedReason, error.localizedDescription].compactMap { $0 }.joined(separator: " · ") }
+        return (rec, out)
+    }
+
     /// 文件菜单「放回刚才删掉的照片」：文件挪回原处，重新打开那个文件夹
     @objc func restoreLastTrash(_ sender: Any?) {
-        guard !isProcessing, !Trash.busy else { return }
-        if RawRestoreJournal.hasPending {
-            do {
-                try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
-                Self.reloadTrashRecord()
-            } catch {
-                flash(error.localizedDescription, seconds: 5)
-                return
-            }
-        }
-        guard let rec = Self.lastTrash,
+        guard !isProcessing else { return }
+        let result: (TrashRecord, Trash.RestoreOutcome)?
+        do { result = try Self.restoreRecentTrash() }
+        catch { flash(error.localizedDescription, seconds: 5); return }
+        guard let (rec, out) = result,
               let dir = (rec.photo ?? rec.moved.keys.first)?.deletingLastPathComponent() else { return }
-        let out = Trash.restore(rec.moved, identities: rec.trashedIdentities, originalVolumeUUIDs: rec.originalVolumeUUIDs)
         let back = Array(out.restored)
         let fm = FileManager.default
-        let pending = rec.moved.filter { !out.restored.contains($0.key) }
-        Self.lastTrash = pending.isEmpty ? nil
-            : TrashRecord(moved: pending, photo: rec.photo, trashedIdentities: out.identities,
-                          originalVolumeUUIDs: rec.originalVolumeUUIDs)
+        let pending = Self.lastTrash?.moved ?? [:]
         // 单张：显示放回来的那张；批量：留在原来看的那张，它也不在了就打开文件夹
         let cur = folder.current?.url
         let show = rec.photo.flatMap { back.contains($0) ? $0 : nil }

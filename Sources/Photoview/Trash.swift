@@ -585,7 +585,7 @@ enum TrashLedger {
         ))
     }
 
-    fileprivate static func persist(_ rec: ViewerViewController.TrashRecord?) throws {
+    static func persist(_ rec: ViewerViewController.TrashRecord?) throws {
         let fm = FileManager.default
         guard let rec, !rec.moved.isEmpty else {
             if RawFileSafety.pathExists(fileURL) { try fm.removeItem(at: fileURL) }
@@ -598,10 +598,9 @@ enum TrashLedger {
             "pairs": pairs,
         ]
         if let p = rec.photo?.path { payload["photo"] = p }
-        if let identities = rec.trashedIdentities,
-           let encoded = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: identities.map { ($0.key.path, $0.value) })),
-           let json = try? JSONSerialization.jsonObject(with: encoded) {
-            payload["identities"] = json
+        if let identities = rec.trashedIdentities {
+            let encoded = try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: identities.map { ($0.key.path, $0.value) }))
+            payload["identities"] = try JSONSerialization.jsonObject(with: encoded)
         }
         if !rec.originalVolumeUUIDs.isEmpty {
             payload["originalVolumeUUIDs"] = Dictionary(uniqueKeysWithValues:

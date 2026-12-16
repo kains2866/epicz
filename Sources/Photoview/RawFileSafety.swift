@@ -414,7 +414,11 @@ enum RawFileSafety {
     }
 
     static func restoreGroupNeedsCompleteRecord(_ originals: [URL]) -> Bool {
-        originals.count > 1 && originals.contains { CleanupUnit.isRaw($0) || isSidecar($0) }
+        guard originals.count > 1 else { return false }
+        if originals.contains(where: { CleanupUnit.isRaw($0) || isSidecar($0) }) { return true }
+        return originals.contains { $0.pathExtension.lowercased() == "mov" } && originals.contains {
+            ["heic", "heif", "jpg", "jpeg"].contains($0.pathExtension.lowercased())
+        }
     }
 
     static func restoreGroup(for original: URL, among originals: [URL]) -> [URL] {

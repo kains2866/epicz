@@ -433,10 +433,13 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     /// 放回到指定文件夹，返回成功张数（重名加编号，不覆盖已有文件）
     @discardableResult
     static func moveBack(_ items: [Found], to dir: URL, report: ((String) -> Void)? = nil) -> Int {
+        do { try ViewerViewController.prepareTrashRestore() }
+        catch { report?(error.localizedDescription); return 0 }
         var done = restoreItems(items, to: dir, report: report)
         let recordedSources = Set(ViewerViewController.lastTrash?.moved.values.map { $0.standardizedFileURL } ?? [])
         for item in items where item.original == nil && !recordedSources.contains(item.url.standardizedFileURL) {
-            let result = Trash.restore([item.url: item.url], identities: nil, to: dir)
+            guard let identity = item.identity else { report?(RawFileSafety.unverifiedMessage); continue }
+            let result = Trash.restore([item.url: item.url], identities: [item.url: identity], to: dir)
             if let reason = result.blockedReason { report?(reason) }
             if result.restored.contains(item.url) { done += 1 }
         }
@@ -446,45 +449,41 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     /// 放回各自的原位置；不知道原位置的不动
     @discardableResult
     static func moveBackToOriginals(_ items: [Found], report: ((String) -> Void)? = nil) -> Int {
-        restoreItems(items, to: nil, report: report)
+        do { try ViewerViewController.prepareTrashRestore() }
+        catch { report?(error.localizedDescription); return 0 }
+        return restoreItems(items, to: nil, report: report)
     }
 
     private static func restoreItems(_ items: [Found], to directory: URL?, report: ((String) -> Void)?) -> Int {
-        if RawRestoreJournal.hasPending {
-            do {
-                try RawRestoreJournal.recoverPending(restoreMissingTargets: true)
-                ViewerViewController.reloadTrashRecord()
-            } catch {
-                report?(error.localizedDescription)
-                return 0
-            }
-        }
         let record = ViewerViewController.lastTrash
         var moved = record?.moved ?? [:]
+        var expected = record?.trashedIdentities ?? moved.compactMapValues { RawFileSafety.FileIdentity(at: $0) }
+        let recordedIdentities = expected
         var selected = Set<URL>()
         var photos = Set<URL>()
         for item in items {
             guard let original = item.original else { continue }
-            if let recorded = moved[original], recorded.standardizedFileURL != item.url.standardizedFileURL {
+            guard let identity = item.identity,
+                  moved[original].map({ $0.standardizedFileURL == item.url.standardizedFileURL }) ?? true,
+                  expected[original].map({ $0.matchesSnapshot(identity) }) ?? (moved[original] == nil) else {
                 report?(RawFileSafety.unverifiedMessage)
+                expected[original] = nil
                 continue
             }
+            expected[original] = identity
             moved[original] = item.url
             selected.insert(original)
             photos.insert(original)
             for (_, companion) in videoCompanions(of: item) { selected.insert(companion) }
         }
-        let result = Trash.restore(moved, identities: record?.trashedIdentities,
+        let result = Trash.restore(moved, identities: expected,
                                    originalVolumeUUIDs: record?.originalVolumeUUIDs ?? [:], selected: selected, to: directory)
         if let reason = result.blockedReason { report?(reason) }
         if let record {
-            let pending = record.moved.filter { !result.restored.contains($0.key) }
-            if pending.count != record.moved.count || result.identities != record.trashedIdentities {
-                ViewerViewController.lastTrash = pending.isEmpty ? nil : ViewerViewController.TrashRecord(
-                    moved: pending, photo: record.photo, trashedIdentities: result.identities,
-                    originalVolumeUUIDs: record.originalVolumeUUIDs
-                )
-            }
+            var ledgerResult = result
+            ledgerResult.identities = recordedIdentities.merging(result.identities ?? [:]) { _, updated in updated }
+            do { try ViewerViewController.retainPendingTrash(record, after: ledgerResult) }
+            catch { report?(error.localizedDescription) }
         }
         return photos.intersection(result.restored).count
     }

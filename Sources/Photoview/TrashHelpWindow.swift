@@ -53,8 +53,10 @@ final class TrashHelpWindowController: NSWindowController {
         let row = NSStackView()
         row.orientation = .horizontal
         row.spacing = 10
-        if ViewerViewController.lastTrash != nil {
+        if ViewerViewController.canRestoreTrash {
             row.addArrangedSubview(button(L10n.t("trashhelp.undo", "撤销最近一次删除"), #selector(restoreLastTrash(_:))))
+        }
+        if ViewerViewController.lastTrash != nil {
             row.addArrangedSubview(button(L10n.t("trashhelp.reveal", "在 Finder 中显示"), #selector(revealLastTrash(_:))))
         }
         row.addArrangedSubview(button(L10n.t("trashhelp.openLocal", "打开本机废纸篓"), #selector(openLocalTrash(_:))))
@@ -149,18 +151,14 @@ final class TrashHelpWindowController: NSWindowController {
 
     /// 把最近一次删除的文件挪回原处（跨卷也能挪，系统会复制回来）
     @objc private func restoreLastTrash(_ sender: Any?) {
-        guard let rec = ViewerViewController.lastTrash else { return }
-        let fm = FileManager.default
-        var back = 0
-        for (orig, trashed) in rec.moved where !fm.fileExists(atPath: orig.path) {
-            if (try? fm.moveItem(at: trashed, to: orig)) != nil { back += 1 }
-        }
-        ViewerViewController.lastTrash = nil
+        defer { rebuild() }
         let alert = NSAlert()
-        alert.messageText = L10n.f("trashhelp.restoredTitle", "已放回 %d 个文件", back)
-        alert.informativeText = L10n.t("trashhelp.restoredBody", "回到 Flipic 就能看到；列表会自动刷新。")
+        do {
+            let result = try ViewerViewController.restoreRecentTrash()
+            alert.messageText = L10n.f("trashhelp.restoredTitle", "已放回 %d 个文件", result?.1.restored.count ?? 0)
+            alert.informativeText = result?.1.blockedReason ?? L10n.t("trashhelp.restoredBody", "回到 Flipic 就能看到；列表会自动刷新。")
+        } catch { alert.messageText = error.localizedDescription }
         alert.addButton(withTitle: L10n.t("trashhelp.ok", "好"))
         alert.runModal()
-        rebuild()
     }
 }

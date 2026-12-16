@@ -98,6 +98,35 @@ enum CleanupMutationSelfTest {
         await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
         try check(mutation.canUndo && !fm.fileExists(atPath: original.path))
         try check(try Data(contentsOf: destination) == Data("changed".utf8))
+
+        let unrecorded = try write("unrecorded.jpg")
+        let found = TrashBrowserWindowController.Found(url: unrecorded, date: Date(), place: "", original: nil)
+        try Data("new".utf8).write(to: unrecorded, options: .atomic)
+        try check(TrashBrowserWindowController.moveBack([found], to: root) == 0)
+        try check(try Data(contentsOf: unrecorded) == Data("new".utf8))
+
+        let holding = directory.appendingPathComponent("holding", isDirectory: true)
+        try fm.createDirectory(at: holding, withIntermediateDirectories: false)
+        let live = [try write("live.jpg"), try write("live.mov")]
+        let independent = try write("independent.jpg")
+        var entries = [URL: URL]()
+        for file in live + [independent] {
+            let staged = holding.appendingPathComponent(file.lastPathComponent)
+            try fm.moveItem(at: file, to: staged)
+            entries[file] = staged
+        }
+        let identities = entries.compactMapValues { RawFileSafety.FileIdentity(at: $0) }
+        let occupied = try write("live.mov")
+        // requestedFixtures already verifies the canonical ledger and journal paths.
+        try check(!fm.fileExists(atPath: TrashLedger.fileURL.path))
+        ViewerViewController.lastTrash = .init(moved: entries, photo: independent, trashedIdentities: identities)
+        let outcome = try ViewerViewController.restoreRecentTrash()?.1
+        try check(outcome?.restored == [independent] && !fm.fileExists(atPath: live[0].path))
+        ViewerViewController.reloadTrashRecord()
+        try check(ViewerViewController.lastTrash?.moved == entries.filter { live.contains($0.key) })
+        try fm.moveItem(at: occupied, to: directory.appendingPathComponent("occupied.mov"))
+        try check(try ViewerViewController.restoreRecentTrash()?.1.restored == Set(live))
+        try check(ViewerViewController.lastTrash == nil && !fm.fileExists(atPath: TrashLedger.fileURL.path))
     }
 
     @MainActor
