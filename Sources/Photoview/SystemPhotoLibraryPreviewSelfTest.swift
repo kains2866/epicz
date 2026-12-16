@@ -135,42 +135,45 @@ enum SystemPhotoLibraryPreviewSelfTest {
             ZoomableImageView.mouseWheelZooms = false
             ZoomableImageView.wheelNavigates = true
             ZoomableImageView.hWheelNavigates = true
+            // The event and its dispatch time share a synthetic clock. Only age
+            // introduces queueing, even if AppKit stalls between two events.
+            let savedUptime = canvas.debugWheelUptime
+            defer { canvas.debugWheelUptime = savedUptime }
             func scroll(_ dy: Int32, x: Int32 = 0, age: Double = 0, phase: Int64 = 0, momentum: Int64 = 0,
-                        at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+                        at time: TimeInterval) {
                 let precise = phase != 0
                 guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line,
-                                       wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0) else { return }
+                                       wheelCount: 2, wheel1: dy, wheel2: x, wheel3: 0) else {
+                    check(false, "cannot create wheel event"); return
+                }
                 cg.flags = []
                 cg.timestamp = UInt64((time - age) * 1e9)
                 cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
                 cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-                if let event = NSEvent(cgEvent: cg) { canvas.scrollWheel(with: event) }
+                guard let event = NSEvent(cgEvent: cg) else { check(false, "cannot bridge wheel event"); return }
+                canvas.debugWheelUptime = time
+                canvas.scrollWheel(with: event)
             }
             finish()
             let original = source.mainRequest?.token
-            scroll(-1, age: 0.65)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.075))
-            scroll(0, x: -1, age: 0.5)
+            scroll(-1, age: 0.65, at: 1)
+            scroll(0, x: -1, age: 0.16, at: 1.1)
             check(source.mainRequest?.token == original, "queued vertical and horizontal events cannot start new photo requests")
             viewer.goFirst(nil)
             finish()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            scroll(-1)
+            scroll(-1, age: 0.14, at: 1.4)
             check(viewer.displayedAsset?.id == "1", "a fresh wheel step pages immediately")
-            scroll(1)
+            scroll(1, age: 0.14, at: 1.41)
             check(viewer.displayedAsset?.id == "0", "reversing the wheel takes priority over the same-direction throttle")
             viewer.goFirst(nil)
             finish()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            scroll(0, x: -1, momentum: 2)
+            scroll(0, x: -1, momentum: 2, at: 1.5)
             check(viewer.displayedAsset?.id == "0", "horizontal mouse momentum cannot page")
             viewer.goFirst(nil)
             finish()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            // Specify input intervals directly. A busy run loop may take longer
-            // than the wheel's 180 ms interruption window to service an 80 ms timer.
-            let start = ProcessInfo.processInfo.systemUptime
+            let start: TimeInterval = 2
             scroll(-1, at: start)
+            check(viewer.displayedAsset?.id == "1", "the wheel pages before the trackpad takes over")
             scroll(1, phase: 1, at: start + 0.01)
             scroll(50, phase: 2, at: start + 0.02)
             scroll(0, phase: 4, at: start + 0.03)

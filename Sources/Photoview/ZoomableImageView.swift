@@ -6,7 +6,11 @@ extension NSEvent {
     /// Drop queued wheel ticks before they can start more work on a busy main thread.
     /// Preserve gesture phases so AppKit sees the start and end of trackpad scrolling.
     var isBackloggedWheelTick: Bool {
-        phase.isEmpty && momentumPhase.isEmpty && timestamp > 0 && ProcessInfo.processInfo.systemUptime - timestamp > 0.15
+        isBackloggedWheelTick(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func isBackloggedWheelTick(at now: TimeInterval) -> Bool {
+        phase.isEmpty && momentumPhase.isEmpty && timestamp > 0 && now - timestamp > 0.15
     }
 }
 
@@ -1366,13 +1370,22 @@ final class ZoomableImageView: NSView {
         }
     }
     private var wheelPaging = WheelPaging()
+    #if DEBUG
+    var debugWheelUptime: TimeInterval?
+    #endif
+    private var wheelUptime: TimeInterval {
+        #if DEBUG
+        if let debugWheelUptime { return debugWheelUptime }
+        #endif
+        return ProcessInfo.processInfo.systemUptime
+    }
 
     override func scrollWheel(with event: NSEvent) {
         if galleryInputEnded {
             if !event.momentumPhase.isEmpty || event.phase.contains(.ended) { return }
             galleryInputEnded = false
         }
-        if event.isBackloggedWheelTick { return }
+        if event.isBackloggedWheelTick(at: wheelUptime) { return }
         if event.hasPreciseScrollingDeltas && event.phase.contains(.began) { wheelPaging.interrupt() }
         onActivity?()
         // 裁剪时不缩放、不平移、不翻页
@@ -1528,7 +1541,7 @@ final class ZoomableImageView: NSView {
     private func pageByMouseWheel(_ distance: CGFloat, _ event: NSEvent) {
         guard distance != 0, event.momentumPhase.isEmpty else { return }
         let delta = distance < 0 ? 1 : -1
-        let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
+        let time = event.timestamp > 0 ? event.timestamp : wheelUptime
         guard wheelPaging.accepts(delta, at: time) else { return }
         (onMouseWheelNavigate ?? onNavigate)?(delta)
     }
