@@ -18,6 +18,8 @@ final class ThumbnailGalleryRequests {
     private let snapshot: GallerySnapshot
     private let timeoutInterval: TimeInterval
     private var tickets = [Key: Ticket]()
+    // A scrolled-off item may be rebound to another cell in this same snapshot.
+    private var failures = [Int: Preview]()
     private var pending = [Key]()
     private var active = Set<Key>()
     private let limit = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
@@ -29,7 +31,12 @@ final class ThumbnailGalleryRequests {
         self.timeoutInterval = timeoutInterval
     }
 
-    func request(_ key: Key, receive: @escaping (Preview) -> Void) -> () -> Void {
+    func request(_ key: Key, force: Bool = false, receive: @escaping (Preview) -> Void) -> () -> Void {
+        if force { failures[key.index] = nil }
+        if let failure = failures[key.index] {
+            receive(failure)
+            return {}
+        }
         let id = UUID()
         let ticket = tickets[key] ?? Ticket()
         ticket.subscribers[id] = receive
@@ -46,6 +53,7 @@ final class ThumbnailGalleryRequests {
     }
 
     func cancelAll() {
+        failures.removeAll()
         pending.removeAll()
         for (key, ticket) in tickets { end(key, ticket, cancel: true) }
     }
@@ -75,7 +83,12 @@ final class ThumbnailGalleryRequests {
                 guard let self, let ticket, self.tickets[key] === ticket else { return }
                 switch result {
                 case .image(_, final: false): break
-                default: self.end(key, ticket, cancel: false)
+                case .cloud, .failure:
+                    self.failures[key.index] = result
+                    self.end(key, ticket, cancel: false)
+                default:
+                    self.failures[key.index] = nil
+                    self.end(key, ticket, cancel: false)
                 }
                 for receive in ticket.subscribers.values { receive(result) }
             }
@@ -105,6 +118,7 @@ final class ThumbnailGalleryRequests {
                     guard let self, let ticket, self.tickets[key] === ticket else { return }
                     self.end(key, ticket, cancel: true)
                     let valid = source?.permission == .allowed && source?.isCurrent(asset) == true
+                    if valid { self.failures[key.index] = .failure }
                     for receive in ticket.subscribers.values { receive(valid ? .failure : .invalidated) }
                 }
                 ticket.timeout = timeout

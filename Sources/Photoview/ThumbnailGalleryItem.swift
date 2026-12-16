@@ -42,6 +42,7 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     private var binding: UUID?
     private var dimensions = CGSize.zero
     private var requested: CGFloat = 0
+    private var latestSize: (edge: CGFloat, fill: Bool) = (0, false)
     private var image: CGImage?
     private var retryPreview: (() -> Bool)?
     private var isVideo = false
@@ -120,18 +121,20 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         tile.photo.contentsGravity = fill ? .resizeAspectFill : .resizeAspect
     }
 
-    func load(using pool: ThumbnailGalleryRequests, edge: CGFloat, fill: Bool) {
+    func load(using pool: ThumbnailGalleryRequests, edge: CGFloat, fill: Bool, force: Bool = false) {
         guard position >= 0, edge.isFinite, edge > 0 else { return }
+        latestSize = (edge, fill)
+        guard force || retryPreview == nil else { return }
         let short = min(dimensions.width, dimensions.height), long = max(dimensions.width, dimensions.height)
         let ratio = fill && short > 0 && long.isFinite ? long / short : 1
         let pixels = min(ExtDiskCache.maxPreviewEdge, ceil(edge * ratio))
-        guard pixels > requested else { return }
+        guard force || pixels > requested else { return }
         requested = pixels
         unsubscribe?()
         let token = UUID()
         binding = token
         showLoading()
-        unsubscribe = pool.request(.init(index: position, pixels: pixels)) { [weak self, weak pool] result in
+        unsubscribe = pool.request(.init(index: position, pixels: pixels), force: force) { [weak self, weak pool] result in
             guard let self, self.binding == token else { return }
             switch result {
             case .invalidated:
@@ -144,10 +147,9 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
                 // Invalidate any queued fill upgrade and tie the action to this exact failure.
                 let failure = UUID()
                 self.binding = failure
-                self.requested = 0
                 let retry = { [weak self, weak pool] () -> Bool in
                     guard let self, let pool, self.binding == failure else { return false }
-                    self.load(using: pool, edge: edge, fill: fill)
+                    self.load(using: pool, edge: self.latestSize.edge, fill: self.latestSize.fill, force: true)
                     return true
                 }
                 if case .cloud = result {
@@ -167,7 +169,7 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
             if fill {
                 DispatchQueue.main.async { [weak self, weak pool] in
                     guard let self, let pool, self.binding == token else { return }
-                    self.load(using: pool, edge: edge, fill: fill)
+                    self.load(using: pool, edge: self.latestSize.edge, fill: self.latestSize.fill)
                 }
             }
         }

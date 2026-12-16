@@ -148,14 +148,18 @@ enum ThumbnailGallerySelfTest {
         check(source.requests.count == before + 1, "same-size load coalesces while active")
         let failed = source.requests.last
         failed?.finish(.failure)
+        tile.clear()
+        tile.bind(.photos(assets, source, .init()), at: 0, current: 0, activate: {})
         tile.load(using: pool, edge: 160, fill: false)
+        check(pool.inFlight == 0 && source.requests.count == before + 1, "redisplay keeps failure until manual retry")
+        tile.retry()
         failed?.finish(.failure)
         check(source.requests.count == before + 2 && pool.inFlight == 1, "same-size retry survives stale failure")
         tile.clear()
         check(pool.inFlight == 0, "reuse cancels retry")
         let key = ThumbnailGalleryRequests.Key(index: 0, pixels: 160)
         var cancelRetry: (() -> Void)?
-        let cancelOriginal = pool.request(key) { _ in cancelRetry = pool.request(key) { _ in } }
+        let cancelOriginal = pool.request(key) { _ in cancelRetry = pool.request(key, force: true) { _ in } }
         source.requests.last?.finish(.failure)
         check(pool.inFlight == 1 && cancelRetry != nil, "synchronous retry starts a new ticket")
         cancelOriginal()
@@ -167,7 +171,7 @@ enum ThumbnailGallerySelfTest {
         let timedOut = source.requests.last
         try? await Task.sleep(nanoseconds: 60_000_000)
         check(timeoutPool.inFlight == 0 && tile.view.accessibilityCustomActions()?.count == 1, "timeout releases slot and offers retry")
-        tile.load(using: timeoutPool, edge: 160, fill: false)
+        tile.retry()
         timedOut?.finish(.failure)
         check(timeoutPool.inFlight == 1, "late completion cannot end timeout retry")
         tile.clear()
@@ -202,6 +206,9 @@ enum ThumbnailGallerySelfTest {
               "a degraded preview remains pending")
         old?.finish(.cloud)
         let action = retry()
+        tile.load(using: pool, edge: 140, fill: false)
+        tile.load(using: pool, edge: 180, fill: true)
+        check(source.requests.count == 1 && retry() != nil, "scroll and resize preserve a cloud result")
         check(hasPreview() && tile.view.accessibilityLabel()?.contains(cloud) == true && action?.name == title &&
               twin.view.accessibilityLabel()?.contains(cloud) == true, "both subscribers retain the preview and distinguish iCloud")
         // A cached folder preview can have all seven Finder tags as well as a retry overlay.
@@ -217,12 +224,15 @@ enum ThumbnailGallerySelfTest {
             }, "minimum-size previews keep tags, selection, status and retry visible without overlap")
         } else { check(false, "gallery tile color labels") }
         let started = action?.handler?()
+        check(source.requests.last?.size.width == 270, "manual retry uses the latest fill size")
         check(started == true && action?.handler?() == false && hasPreview() && retry() == nil &&
               source.requests.count == 2 && !source.requests.contains(where: \.network) && twin.view.accessibilityLabel()?.contains(cloud) == true,
               "accessible retry is local, single-use and scoped to one tile")
         old?.finish(.failure)
         source.requests.last?.finish(.failure)
         let unavailable = L10n.t("gallery.previewFailed", "无法载入预览。")
+        tile.load(using: pool, edge: 280, fill: false)
+        check(source.requests.count == 2 && retry() != nil, "resize preserves a failed preview until retry")
         check(hasPreview() && tile.view.accessibilityLabel()?.contains(unavailable) == true && retry()?.name == title,
               "failure preserves the existing preview and offers a new retry")
         let button = tile.view.subviews.compactMap { $0 as? NSButton }.first { !$0.isHidden }

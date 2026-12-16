@@ -508,12 +508,12 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
     func finishZoom() {
         guard let anchor = zoomAnchor else { return }
-        zoomAnchor = nil
         let open = slider.doubleValue >= endpoint
         let value = min(1, slider.doubleValue)
         slider.doubleValue = value
         GalleryPreferences.size = open ? previousSize : value
         SettingsWindowController.notify(.gallery)
+        zoomAnchor = nil
         if let pendingFolder { replaceNow(pendingFolder.0, current: pendingFolder.1, anchor: anchor, open: open); return }
         if open { commit(anchor.index) } else { refresh() }
     }
