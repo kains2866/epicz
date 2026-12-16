@@ -23,7 +23,8 @@ private final class GalleryTile: NSView {
         check.frame = CGRect(x: side - 26, y: 6, width: 20, height: 20)
         guard !status.isHidden else { return }
         let overlay = photo.contents != nil
-        let y = overlay ? side - 32 : (side - 26) / 2 - (retry.isHidden ? 0 : 14)
+        let bottom = dots.frame.isEmpty ? side - 6 : dots.frame.minY - 4
+        let y = overlay ? bottom - 26 : (side - 26) / 2 - (retry.isHidden ? 0 : 14)
         status.frame = CGRect(x: overlay ? 6 : (side - 26) / 2, y: y, width: 26, height: 26)
         guard !retry.isHidden else { return }
         let available = side - (overlay ? 42 : 12)
@@ -65,7 +66,6 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         tile.check.layer?.cornerRadius = 10
         tile.status.wantsLayer = true
         tile.status.layer?.cornerRadius = 13
-        tile.status.setAccessibilityElement(false)
         tile.retry.bezelStyle = .rounded
         tile.retry.controlSize = .small
         tile.retry.title = L10n.t("photoLibrary.retry", "重试")
@@ -77,6 +77,8 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         for subview in [tile.caption, tile.dots, tile.check, tile.status, tile.retry] as [NSView] { tile.addSubview(subview) }
         tile.setAccessibilityElement(true)
         tile.setAccessibilityRole(.button)
+        // The tile already exposes the caption, status, selection and custom retry action.
+        tile.setAccessibilityChildren([])
     }
 
     func bind(_ snapshot: GallerySnapshot, at index: Int, current: Int, activate: @escaping () -> Void) {
@@ -190,7 +192,8 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         tile.status.layer?.backgroundColor = image == nil ? nil : NSColor.black.withAlphaComponent(0.65).cgColor
         tile.retry.isHidden = retry == nil
         tile.retry.toolTip = message.map { $0 + " · " + tile.retry.title }
-        tile.retry.bezelColor = image == nil ? nil : .darkGray
+        // A translucent dark bezel can leave white text over a bright photo.
+        tile.retry.appearance = image != nil && retry != nil ? NSAppearance(named: .aqua) : nil
         tile.setAccessibilityCustomActions(retry.map { [NSAccessibilityCustomAction(name: tile.retry.title, handler: $0)] })
         tile.needsLayout = true
     }

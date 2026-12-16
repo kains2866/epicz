@@ -139,6 +139,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         initialOffset = offset
         super.init(frame: .zero)
         wantsLayer = true
+        setAccessibilityRole(.group)
         setAccessibilityLabel(ShortcutAction.thumbnailGallery.title)
         grid.gallery = self
         grid.collectionViewLayout = flow
@@ -176,6 +177,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         updateHint()
         counter.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         counter.setAccessibilityElement(true)
+        counter.setAccessibilityRole(.staticText)
         bar.addArrangedSubview(counter)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)

@@ -204,6 +204,18 @@ enum ThumbnailGallerySelfTest {
         let action = retry()
         check(hasPreview() && tile.view.accessibilityLabel()?.contains(cloud) == true && action?.name == title &&
               twin.view.accessibilityLabel()?.contains(cloud) == true, "both subscribers retain the preview and distinguish iCloud")
+        // A cached folder preview can have all seven Finder tags as well as a retry overlay.
+        if let dots = tile.view.subviews.compactMap({ $0 as? TagDotsView }).first {
+            dots.colors = TagColor.allCases
+            tile.highlight(focused: true, selected: true, fill: false)
+            tile.view.setFrameSize(NSSize(width: 96, height: 96 + GalleryMetrics.captionHeight))
+            tile.view.layoutSubtreeIfNeeded()
+            let badges = tile.view.subviews.filter { !$0.isHidden && ($0 is NSImageView || $0 is NSButton || $0 === dots) }
+            let area = CGRect(x: 0, y: 0, width: 96, height: 96)
+            check(badges.count == 4 && badges.allSatisfy { badge in
+                !badge.frame.isEmpty && area.contains(badge.frame) && !badges.contains { $0 !== badge && $0.frame.intersects(badge.frame) }
+            }, "minimum-size previews keep tags, selection, status and retry visible without overlap")
+        } else { check(false, "gallery tile color labels") }
         let started = action?.handler?()
         check(started == true && action?.handler?() == false && hasPreview() && retry() == nil &&
               source.requests.count == 2 && !source.requests.contains(where: \.network) && twin.view.accessibilityLabel()?.contains(cloud) == true,
@@ -233,6 +245,12 @@ enum ThumbnailGallerySelfTest {
         tile.clear()
         check(pool.inFlight == 0 && source.requests.last.map { source.cancelled.contains($0.token) } == true,
               "reuse cancels the replacement request after synchronous failure")
+        tile.bind(snapshot, at: 1, current: 0, activate: {})
+        tile.load(using: pool, edge: 128, fill: false)
+        source.requests.last?.finish(.image(image, final: false))
+        source.staleAssetIDs.insert("1")
+        source.requests.last?.finish(.cloud)
+        check(!hasPreview() && pool.inFlight == 0 && retry() == nil, "changed asset identity discards the draft even on a cloud result")
         let stale = twin.view.accessibilityCustomActions()?.first
         let folder = GallerySnapshot.folder([ImageItem(url: fixtures.appendingPathComponent("missing.jpg"))], OperationQueue())
         twin.bind(folder, at: 0, current: 0, activate: {})
@@ -254,7 +272,8 @@ enum ThumbnailGallerySelfTest {
         let text = selected == 1 ? L10n.f("photoLibrary.position", "%d / %d", focus, total) : expected
         let controls = panel.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
         let label = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == text }
-        guard let label, label.isAccessibilityElement(), label.accessibilityValueDescription() == expected,
+        guard let label, label.isAccessibilityElement(), label.accessibilityRole() == .staticText,
+              label.accessibilityValueDescription() == expected,
               label.accessibilityLabel() == L10n.f("gallery.focus", "焦点在第 %d 项", focus) else { return false }
         guard panel.window != nil else { return true }
         panel.layoutSubtreeIfNeeded()
@@ -551,6 +570,11 @@ enum ThumbnailGallerySelfTest {
         GalleryPreferences.fill = false
         let source = FakeLibrary()
         let photos = SystemPhotoLibraryViewController(source: source)
+        let suite = "gallery-preview-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { check(false, "isolated library labels"); return }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        photos.picksStore = LibraryPicksStore(libraryIdentifier: suite, defaults: defaults)
+        photos.picksStore.setColor(.green, ids: ["0", "1"])
         let owner = ViewerWindowController()
         guard let libraryWindow = owner.window else { check(false, "library window"); return }
         owner.contentViewController = photos
