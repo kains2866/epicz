@@ -16,6 +16,7 @@ suites=(
     cleanup-core
     cleanup-window-test
     cleanup-mutation-test
+    trashtest
     live-photo-core
     project-desk-test
     system-photo-library-test
@@ -283,6 +284,11 @@ run_suite() {
     fi
     mkdir -p "$fixtures" "$home/Library/Preferences" "$home/tmp" || return
     case "$suite" in
+        trashtest)
+            printf 'keep' > "$fixtures/trashtest-a.jpg" || return
+            printf 'keep' > "$fixtures/trashtest-missing.jpg" || return
+            mkdir "$fixtures/restore-check" || return
+            printf 'keep' > "$fixtures/restore-check/restore-me.jpg" || return ;;
         thumbnail-gallery-test)
             copy_media "$fixtures" pair.dng LIVE_0001.jpg LIVE_0001.mov independent-video.mp4 || return ;;
         system-photo-library-test|system-photo-library-viewer-test)
@@ -295,6 +301,12 @@ run_suite() {
     unset FLIPIC_LIBRARY_SEARCH_LAYOUT_ONLY FLIPIC_LIBRARY_SEARCH_SCREENSHOTS EPICZ_LUT_SCREENSHOTS
     export FLIPIC_QUIET_TEST=1 CFFIXED_USER_HOME="$home" TMPDIR="$home/tmp"
     run_app "--$suite" "$fixtures" -appLanguage en -AppleLanguages '(en)' || return
+    if [[ "$suite" == trashtest ]]; then
+        for entry in trashtest-a.jpg trashtest-missing.jpg restore-check/restore-me.jpg; do
+            [[ -f "$fixtures/$entry" && $(cat "$fixtures/$entry") == keep ]] || return 1
+        done
+        grep -Fq 'trashtest done' "$log" || return 1
+    fi
     if [[ "$suite" == thumbnail-gallery-test ]]; then
         grep -Eq 'GALLERY summary checks=[1-9][0-9]* failures=0 skipped=0' "$log" || return 1
     fi
