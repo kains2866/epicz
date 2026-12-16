@@ -799,16 +799,21 @@ extension ViewerViewController {
                 for folder in [crossDir, crossSource] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
                 if try crossDir.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == true {
                     let caseDir = mounted.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    let caseSource = review.appendingPathComponent(UUID().uuidString, isDirectory: true)
                     try fm.createDirectory(at: caseDir, withIntermediateDirectories: false)
+                    try fm.createDirectory(at: caseSource, withIntermediateDirectories: false)
                     let still = caseDir.appendingPathComponent("LIVE.heic")
+                    let other = caseDir.appendingPathComponent("LIVE.jpg")
                     try data.write(to: still)
+                    try data.write(to: other)
                     let pair = Dictionary(uniqueKeysWithValues: ["live.jpg", "live.mov"].map {
-                        (caseDir.appendingPathComponent($0), crossSource.appendingPathComponent($0))
+                        (caseDir.appendingPathComponent($0), caseSource.appendingPathComponent($0))
                     })
                     for file in pair.values { try data.write(to: file) }
                     let restored = Trash.restore(pair, identities: pair.compactMapValues { RawFileSafety.FileIdentity(at: $0) })
-                    check(restored.restored == Set(pair.keys) && LivePhoto.movie(for: still) == nil &&
-                          (try? Data(contentsOf: still)) == data, "case-sensitive restore preserves a differently cased still")
+                    check(restored.restored == Set(pair.keys) && [still, other].allSatisfy {
+                        LivePhoto.movie(for: $0) == nil && (try? Data(contentsOf: $0)) == data
+                    }, "case-sensitive restore preserves differently cased stills including the same extension")
                 }
                 let crossRecord = Dictionary(uniqueKeysWithValues: legacyNames.map {
                     (crossDir.appendingPathComponent($0), crossSource.appendingPathComponent($0))

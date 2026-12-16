@@ -178,6 +178,50 @@ if complete(source):
           interrupted.returncode == -signal.SIGKILL and child(root, "recover", source, target).returncode == 0
           and complete(target) and not any(source.iterdir()) and not ledger(root, "last-trash.json").exists())
 
+for phase in ["same-first", "stamped-same-first"]:
+    root = fixture(phase + "-receipt-retry")
+    source, target = root / "trash", root / "target"
+    populate(source, target)
+    assert child(root, phase, source, target).returncode == -signal.SIGKILL
+    receipt = ledger(root, "last-trash.json")
+    saved = receipt.read_bytes()
+    receipt.write_bytes(b"unreadable receipt")
+    blocked = child(root, "recover", source, target)
+    check(phase + " ledger failure preserves journal after rollback", blocked.returncode == 4
+          and complete(source) and ledger(root, "raw-restore.json").exists())
+    receipt.write_bytes(saved)
+    assert child(root, "recover", source, target).returncode == 0
+    if phase == "same-first":
+        original = source / names[0]
+        original.rename(root / "held")
+        original.write_bytes(b"replacement")
+        check("legacy rollback retains the verified receipt across a failed ledger write",
+              child(root, "retry-original", source, target).returncode == 4 and not any(target.iterdir()))
+    else:
+        check("stamped rollback remains retryable after ledger write failure",
+              child(root, "retry-original", source, target).returncode == 0 and complete(target))
+
+root = fixture("edited-interrupted-target")
+source, target = root / "trash", root / "target"
+populate(source, target)
+assert child(root, "stamped-same-first", source, target).returncode == -signal.SIGKILL
+edited = target / names[0]
+edited.write_bytes(b"in-place edit")
+check("interrupted restore cannot certify an edited destination",
+      child(root, "recover", source, target).returncode == 4 and edited.read_bytes() == b"in-place edit"
+      and ledger(root, "raw-restore.json").exists())
+
+root = fixture("legacy-missing-receipt")
+source, target = root / "trash", root / "target"
+populate(source, target)
+assert child(root, "same-first", source, target).returncode == -signal.SIGKILL
+receipt = ledger(root, "last-trash.json")
+receipt.rename(root / "saved-receipt")
+assert child(root, "recover", source, target).returncode == 0
+rebuilt = json.loads(receipt.read_bytes())
+check("rebuilding a legacy ledger records only verified rollback identities",
+      len(rebuilt["pairs"]) == 3 and "identities" not in rebuilt and len(rebuilt.get("rollbackIdentities", {})) == 1)
+
 root = fixture("exfat")
 source, target = root / "trash", root / "volume/target"
 with mount(image("rawexfat", "ExFAT"), target.parent):

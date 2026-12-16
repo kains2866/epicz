@@ -19,6 +19,11 @@ enum RawRestoreJournal {
         var heldIdentities: [Identity]?
         var sourceCleanupComplete = false
         var directCommitted: Bool?
+        // Keyed by original path for the ledger, by Trash path for the journal.
+        // A non-nil legacy table means that only these members had trusted receipts.
+        var legacyReceipts: [URL: Identity]?
+        var movedReceipts: [URL: Identity]?
+        var rollbackReceipts: [URL: Identity]?
 
         var paths: [URL] {
             originals + moves.flatMap { [$0.source, $0.destination] }
@@ -35,7 +40,8 @@ enum RawRestoreJournal {
     static var hasPending: Bool { RawFileSafety.pathExists(fileURL) }
 
     static func restore(_ moves: [RawFileSafety.FileMove], originals: [URL],
-                        originalVolumeUUIDs: [URL: String], in destination: URL, direct: Bool) throws -> String? {
+                        originalVolumeUUIDs: [URL: String], in destination: URL, direct: Bool,
+                        legacyReceipts: [URL: RawFileSafety.FileIdentity]?) throws -> String? {
         try withLock {
             guard !hasPending, moves.count == originals.count else { throw recoveryError() }
             let token = FolderWatcher.tempPrefix + UUID().uuidString
@@ -45,13 +51,23 @@ enum RawRestoreJournal {
                         .appendingPathComponent("\(token)-\(index)"), identity: move.identity)
             }
             var record = Record(originals: originals, moves: moves, holding: holding, staging: staging,
-                                originalVolumeUUIDs: originalVolumeUUIDs.isEmpty ? nil : originalVolumeUUIDs)
+                                originalVolumeUUIDs: originalVolumeUUIDs.isEmpty ? nil : originalVolumeUUIDs,
+                                legacyReceipts: legacyReceipts, movedReceipts: [:])
             try validateTestPaths(record)
+            // Rename changes ctime. Save the resulting snapshot before any long-running
+            // copy or interruption, so a restart can distinguish an edit from that rename.
+            func recordMove(_ move: Move) throws {
+                guard let current = Identity(at: move.destination), move.identity.isSameFile(as: current)
+                else { throw recoveryError() }
+                record.movedReceipts?[move.source] = current
+                try write(record)
+            }
             if direct {
                 record.directCommitted = false
                 try write(record)
                 do {
                     try RawFileSafety.moveTogether(moves) { count in
+                        try recordMove(moves[count - 1])
                         if count == 1 { RawPairSelfTest.restoreCheckpoint("same-first") }
                     }
                 } catch {
@@ -76,12 +92,13 @@ enum RawRestoreJournal {
             }
             do {
                 try RawFileSafety.moveTogether(holding) { count in
+                    try recordMove(holding[count - 1])
                     if count == 1 { RawPairSelfTest.restoreCheckpoint("partial-holding") }
                 }
                 RawPairSelfTest.restoreCheckpoint("before-copy")
                 var heldIdentities: [Identity] = []
                 for (index, (move, held)) in zip(moves, holding).enumerated() {
-                    guard let identity = Identity(at: held.destination), held.identity.isSameFile(as: identity)
+                    guard let identity = record.movedReceipts?[held.source], identity.stillMatches(held.destination)
                     else { throw recoveryError() }
                     let copy = staging.appendingPathComponent(move.destination.lastPathComponent)
                     try FileManager.default.copyItem(at: held.destination, to: copy)
@@ -158,8 +175,9 @@ enum RawRestoreJournal {
         }
     }
 
-    private static func reconcileDirect(_ record: Record, returned: [URL: Identity] = [:],
+    private static func reconcileDirect(_ saved: Record, returned: [URL: Identity] = [:],
                                         recovering: Bool = true) throws -> [URL: Identity] {
+        var record = saved
         guard let committed = record.directCommitted else { throw recoveryError() }
         var rollbacks: [Move] = []
         for move in record.moves {
@@ -168,6 +186,7 @@ enum RawRestoreJournal {
                 continue
             }
             guard let target = Identity(at: move.destination), move.identity.isSameFile(as: target),
+                  record.movedReceipts == nil || record.movedReceipts?[move.source]?.matchesSnapshot(target) == true,
                   RawFileSafety.pathStatus(move.source) == .vacant else { throw recoveryError() }
             if !committed {
                 rollbacks.append(Move(source: move.destination, destination: move.source, identity: target))
@@ -175,7 +194,7 @@ enum RawRestoreJournal {
         }
         try RawFileSafety.moveTogether(rollbacks)
         let restored = Set(rollbacks.map(\.destination))
-        var stamps: [URL: Identity] = [:]
+        var stamps = record.rollbackReceipts ?? [:]
         for move in record.moves {
             let path = committed ? move.destination : move.source
             guard let current = Identity(at: path), move.identity.isSameFile(as: current) else { throw recoveryError() }
@@ -184,11 +203,21 @@ enum RawRestoreJournal {
             if committed || restored.contains(move.source) { stamps[move.source] = current }
             else if let receipt = returned[move.source], receipt.matchesSnapshot(current) { stamps[move.source] = receipt }
         }
+        if !committed { try saveRollback(stamps, in: &record) }
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: stamps, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
-                                         committed: committed, recovering: recovering, originalMoves: record.moves)
+                                         committed: committed, recovering: recovering, originalMoves: record.moves,
+                                         legacyReceipts: record.legacyReceipts)
         try FileManager.default.removeItem(at: fileURL)
         return stamps
+    }
+
+    // Ledger replacement can fail after the files are already back in Trash. A
+    // second recovery must replay the first receipt, never sample a new version.
+    private static func saveRollback(_ stamps: [URL: Identity], in record: inout Record) throws {
+        guard !stamps.isEmpty, record.rollbackReceipts != stamps else { return }
+        record.rollbackReceipts = stamps
+        try write(record)
     }
 
     static func recoveryError(_ cause: Error? = nil) -> Error {
@@ -250,19 +279,21 @@ enum RawRestoreJournal {
         }
     }
 
-    private static func rollback(_ record: Record, recovering: Bool, preserveUnsupported: Bool = false,
+    private static func rollback(_ saved: Record, recovering: Bool, preserveUnsupported: Bool = false,
                                  returned: [URL: Identity] = [:]) throws -> [URL: Identity] {
+        var record = saved
         let directory = RawFileSafety.parent(of: record.staging)
         let preserve = preserveUnsupported && record.prepared.isEmpty
             && (try? directory.resourceValues(forKeys: [.volumeSupportsHardLinksKey]).volumeSupportsHardLinks) == false
         guard preserve || record.stagingIdentity?.sharesVolume(withDirectory: directory) == true
         else { throw recoveryError() }
         var sources: [URL: Identity] = [:]
-        var restored: [URL: Identity] = [:]
+        var restored = record.rollbackReceipts ?? [:]
         for move in record.holding {
             let heldSource = RawFileSafety.pathStatus(move.source) == .vacant
             if heldSource {
-                guard let held = Identity(at: move.destination), move.identity.isSameFile(as: held) else {
+                guard let held = Identity(at: move.destination), move.identity.isSameFile(as: held),
+                      record.movedReceipts == nil || record.movedReceipts?[move.source]?.matchesSnapshot(held) == true else {
                     throw recoveryError()
                 }
                 try RawFileSafety.renameExclusively(move.destination, to: move.source)
@@ -272,6 +303,7 @@ enum RawRestoreJournal {
             sources[move.source] = current
             if heldSource { restored[move.source] = current }
             else if let receipt = returned[move.source], receipt.matchesSnapshot(current) { restored[move.source] = receipt }
+            try saveRollback(restored, in: &record)
         }
         for (copy, move) in zip(record.prepared, record.moves) {
             guard let visible = Identity(at: copy.destination), copy.identity.isSameFile(as: visible) else { continue }
@@ -283,7 +315,8 @@ enum RawRestoreJournal {
         }
         try TrashLedger.reconcileRestore(originals: record.originals, sources: record.moves.map(\.source),
                                          identities: restored, originalVolumeUUIDs: record.originalVolumeUUIDs ?? [:],
-                                         committed: false, recovering: recovering, originalMoves: record.moves)
+                                         committed: false, recovering: recovering, originalMoves: record.moves,
+                                         legacyReceipts: record.legacyReceipts)
         if preserve {
             let archive = fileURL.deletingLastPathComponent().appendingPathComponent("raw-restore-preserved-\(UUID().uuidString).json")
             try RawFileSafety.renameExclusively(fileURL, to: archive)

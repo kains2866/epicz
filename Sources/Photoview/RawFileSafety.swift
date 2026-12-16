@@ -155,7 +155,7 @@ enum RawFileSafety {
     }
 
     static func restoreTogether(_ moves: [FileMove], originals: [URL],
-                                originalVolumeUUIDs: [URL: String]) throws -> String? {
+                                originalVolumeUUIDs: [URL: String], legacyReceipts: [URL: FileIdentity]? = nil) throws -> String? {
         guard let first = moves.first else { return nil }
         let directory = parent(of: first.destination)
         let sameVolume = moves.compactMap { $0.identity.sharesVolume(withDirectory: directory) }
@@ -172,7 +172,7 @@ enum RawFileSafety {
             }
         }
         return try RawRestoreJournal.restore(moves, originals: originals, originalVolumeUUIDs: originalVolumeUUIDs,
-                                             in: directory, direct: direct)
+                                             in: directory, direct: direct, legacyReceipts: legacyReceipts)
     }
 
     static func matchingContents(_ source: URL, _ copy: URL) throws -> Bool {
@@ -387,11 +387,8 @@ enum RawFileSafety {
         guard let first = originals.first, let inventory = Directory(at: parent(of: first)) else { return unverifiedMessage }
         if !isRestorableGroup(originals) { return linkedMessage }
         if inventory.changesPairing(adding: originals) { return linkedMessage }
+        // lstat above has already checked exact collisions using this volume's case rules.
         for original in originals {
-            if inventory.members(of: original).contains(where: {
-                $0.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
-                    == original.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
-            }) { return restoreCollisionMessage }
             if inventory.destinationConflicts(with: original) { return linkedMessage }
         }
         return nil

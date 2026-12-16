@@ -344,7 +344,8 @@ enum Trash {
                     guard move.identity.stillMatches(move.source) else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
                     try FileManager.default.moveItem(at: move.source, to: move.destination)
                 } else if let warning = try RawFileSafety.restoreTogether(plan, originals: group,
-                                                                         originalVolumeUUIDs: groupVolumes) {
+                        originalVolumeUUIDs: groupVolumes,
+                        legacyReceipts: identities == nil ? rollbackIdentities.filter { group.contains($0.key) } : nil) {
                     out.blockedReason = warning
                     continue
                 }
@@ -552,7 +553,8 @@ enum TrashLedger {
 
     static func reconcileRestore(originals: [URL], sources: [URL], identities: [URL: RawFileSafety.FileIdentity],
                                  originalVolumeUUIDs: [URL: String] = [:],
-                                 committed: Bool, recovering: Bool, originalMoves: [RawFileSafety.FileMove] = []) throws {
+                                 committed: Bool, recovering: Bool, originalMoves: [RawFileSafety.FileMove] = [],
+                                 legacyReceipts: [URL: RawFileSafety.FileIdentity]? = nil) throws {
         let record = load()
         if record == nil, RawFileSafety.pathExists(fileURL) { throw RawRestoreJournal.recoveryError() }
         var moved = record?.moved ?? [:]
@@ -581,9 +583,11 @@ enum TrashLedger {
                     else { rollbacks[original] = identity }
                     changed = true
                 }
-            } else if recovering, !committed, original != source, let identity = identities[source] ?? initial[source] {
+            } else if recovering, !committed, original != source, initial[source] != nil {
                 moved[original] = source
-                if record == nil && stamps == nil { stamps = [:] }
+                if record == nil && legacyReceipts == nil && stamps == nil { stamps = [:] }
+                let originalReceipt = legacyReceipts == nil ? initial[source] : legacyReceipts?[original]
+                let identity = identities[source] ?? originalReceipt
                 if stamps != nil { stamps?[original] = identity }
                 else { rollbacks[original] = identity }
                 volumes[original] = originalVolumeUUIDs[original]
