@@ -170,6 +170,12 @@ Return  重新命名目前圖片
 "cleanup.ui.paused" = "已暫停";
 "cleanup.ui.stopped" = "已停止";
 "cleanup.ui.reused" = "已重用 %d 張";
+"cleanup.ui.selectionHint" = "勾選不會刪除照片";
+"cleanup.ui.keepPair" = "保留 %1$@，將 %2$@ 加入待刪除清單…";
+"cleanup.ui.keepRest" = "保留所選，其餘加入待刪除清單…";
+"cleanup.ui.protected" = "沒有可加入待刪除清單的照片。請檢查鎖定、保留狀態及原始檔是否可用。";
+"cleanup.ui.emptyReviewed" = "此範圍尚未顯示審閱記錄。按一下「%1$@」或「%2$@」後可在此查看。";
+"cleanup.ui.emptyPending" = "此範圍尚未顯示待刪除照片。勾選照片後，按一下「%@」。";
 "cleanup.ui.pause" = "暫停";
 "cleanup.ui.resume" = "繼續";
 "cleanup.ui.retry" = "重新掃描";
@@ -207,7 +213,7 @@ Return  重新命名目前圖片
 "cleanup.ui.confirm" = "確認";
 "cleanup.ui.history" = "檢視記錄";
 "cleanup.ui.focus" = "開啟群組";
-"cleanup.ui.suggested" = "建議";
+"cleanup.ui.suggested" = "將建議套用至所有重複群組…";
 "cleanup.ui.pendingCount" = "%d 張待刪除";
 "cleanup.ui.selectPair" = "選取兩張照片";
 "cleanup.ui.skipped" = "已跳過";

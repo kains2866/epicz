@@ -93,6 +93,10 @@ final class CleanupComparisonView: NSView {
         for (index, item) in items.enumerated().dropFirst() {
             picker.addItem(withTitle: "\(index + 1) / \(items.count)  \(item.title)")
         }
+        if let index = items.indices.dropFirst().first(where: { selected.contains(items[$0].id) }) {
+            candidate = index
+            picker.selectItem(at: index - 1)
+        }
         picker.isEnabled = items.count > 2
         display(items.count == 1 ? 0 : nil)
         load(side: 0)
@@ -180,10 +184,10 @@ final class CleanupComparisonView: NSView {
         let item = items[index]
         let panel = panels[side]
         panel.reset()
-        let title = "\(side == 0 ? "A" : "B") · \(item.title)"
+        let title = "\(L10n.t("cleanup.compare.select", "选择照片")) \(side == 0 ? "A" : "B") · \(item.title)"
         panel.check.title = title
         panel.check.toolTip = title
-        panel.check.setAccessibilityLabel("\(L10n.t("cleanup.compare.select", "选择照片")) · \(title)")
+        panel.check.setAccessibilityLabel(title)
         panel.detail.stringValue = item.detail
         panel.detail.toolTip = item.detail
         panel.needsLayout = true
@@ -297,7 +301,7 @@ final class CleanupComparisonView: NSView {
         override func layout() {
             super.layout()
             let width = max(0, bounds.width - 12)
-            let height = min(76, floor(bounds.height / 4))
+            let height = min(48, floor(bounds.height / 4))
             pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - height - 32))
             status.frame = CGRect(x: 6, y: pane.frame.midY - 10, width: width, height: 20)
             check.frame = CGRect(x: 6, y: pane.frame.maxY + 4, width: width, height: 24)

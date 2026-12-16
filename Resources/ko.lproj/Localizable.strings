@@ -170,6 +170,12 @@ Return  현재 이미지 이름 변경
 "cleanup.ui.paused" = "일시 정지됨";
 "cleanup.ui.stopped" = "중지됨";
 "cleanup.ui.reused" = "%d장 재사용";
+"cleanup.ui.selectionHint" = "선택해도 사진이 삭제되지 않습니다";
+"cleanup.ui.keepPair" = "%1$@ 유지, %2$@ 삭제 예정에 추가…";
+"cleanup.ui.keepRest" = "선택한 사진 유지, 나머지는 삭제 예정에 추가…";
+"cleanup.ui.protected" = "추가할 수 있는 사진이 없습니다. 잠금, 보관 및 원본 사용 가능 여부를 확인하세요.";
+"cleanup.ui.emptyReviewed" = "이 범위에 표시할 검토 기록이 아직 없습니다. ‘%1$@’ 또는 ‘%2$@’을 선택하면 여기에 표시됩니다.";
+"cleanup.ui.emptyPending" = "표시할 삭제 예정 사진이 아직 없습니다. 사진을 선택하고 ‘%@’을 클릭하세요.";
 "cleanup.ui.pause" = "일시 정지";
 "cleanup.ui.resume" = "재개";
 "cleanup.ui.retry" = "다시 스캔";
@@ -207,7 +213,7 @@ Return  현재 이미지 이름 변경
 "cleanup.ui.confirm" = "확인";
 "cleanup.ui.history" = "검토 기록";
 "cleanup.ui.focus" = "그룹 열기";
-"cleanup.ui.suggested" = "추천";
+"cleanup.ui.suggested" = "모든 중복 그룹에 추천 적용…";
 "cleanup.ui.pendingCount" = "삭제 예정 %d개";
 "cleanup.ui.selectPair" = "사진 두 장 선택";
 "cleanup.ui.skipped" = "건너뜀";

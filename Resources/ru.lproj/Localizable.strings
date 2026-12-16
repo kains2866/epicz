@@ -170,6 +170,12 @@ Return  Переименовать текущее изображение
 "cleanup.ui.paused" = "Приостановлено";
 "cleanup.ui.stopped" = "Остановлено";
 "cleanup.ui.reused" = "Использовано повторно %d";
+"cleanup.ui.selectionHint" = "Выбор не удаляет фото";
+"cleanup.ui.keepPair" = "Оставить %1$@, пометить %2$@ на удаление…";
+"cleanup.ui.keepRest" = "Оставить выбранные, остальные отметить на удаление…";
+"cleanup.ui.protected" = "Нет доступных фото. Проверьте, не защищены ли они, не сохранены ли и доступны ли оригиналы.";
+"cleanup.ui.emptyReviewed" = "В этой области пока нет видимых результатов проверки. Выберите «%1$@» или «%2$@», чтобы увидеть их здесь.";
+"cleanup.ui.emptyPending" = "Пока нет видимых фото к удалению. Выберите фото и нажмите «%@».";
 "cleanup.ui.pause" = "Пауза";
 "cleanup.ui.resume" = "Продолжить";
 "cleanup.ui.retry" = "Сканировать заново";
@@ -207,7 +213,7 @@ Return  Переименовать текущее изображение
 "cleanup.ui.confirm" = "Подтвердить";
 "cleanup.ui.history" = "История решений";
 "cleanup.ui.focus" = "Открыть группу";
-"cleanup.ui.suggested" = "Рекомендуется";
+"cleanup.ui.suggested" = "Применить рекомендации ко всем группам дубликатов…";
 "cleanup.ui.pendingCount" = "К удалению %d";
 "cleanup.ui.selectPair" = "Выберите два фото";
 "cleanup.ui.skipped" = "Пропущены";

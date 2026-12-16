@@ -182,6 +182,12 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.paused" = "已暂停";
 "cleanup.ui.stopped" = "已停止";
 "cleanup.ui.reused" = "已复用 %d 张";
+"cleanup.ui.selectionHint" = "勾选不会删除照片";
+"cleanup.ui.keepPair" = "保留 %1$@，将 %2$@ 加入待删除…";
+"cleanup.ui.keepRest" = "保留所选，其余加入待删除…";
+"cleanup.ui.protected" = "没有可加入待删除的照片。请检查锁定、保留状态及原件是否可用。";
+"cleanup.ui.emptyReviewed" = "当前范围还未显示审核记录。点「%1$@」或「%2$@」后可在这里查看。";
+"cleanup.ui.emptyPending" = "当前范围还未显示待删除照片。勾选照片后，点「%@」。";
 "cleanup.ui.pause" = "暂停";
 "cleanup.ui.resume" = "继续";
 "cleanup.ui.retry" = "重新扫描";
@@ -219,7 +225,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.confirm" = "确认";
 "cleanup.ui.history" = "审核历史";
 "cleanup.ui.focus" = "打开分组";
-"cleanup.ui.suggested" = "推荐";
+"cleanup.ui.suggested" = "按推荐处理所有重复组…";
 "cleanup.ui.pendingCount" = "%d 张待删除";
 "cleanup.ui.selectPair" = "选择两张照片";
 "cleanup.ui.skipped" = "已跳过";
