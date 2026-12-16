@@ -7,6 +7,12 @@ import PhotoKitProtocolCore
 #endif
 
 @MainActor enum CleanupWindowSelfTest {
+    private final class FocusButton: NSButton {
+        override var acceptsFirstResponder: Bool { true }
+        var keys = [UInt16]()
+        override func keyDown(with event: NSEvent) { keys.append(event.keyCode) }
+    }
+
     static func run(in fixtures: URL) async -> Int32 {
         var failures = 0
         func check(_ condition: Bool, _ label: String) {
@@ -61,6 +67,26 @@ import PhotoKitProtocolCore
         }
         window.makeKeyAndOrderFront(nil)
         review.debugFocusFirst()
+        let button = FocusButton()
+        window.contentView?.addSubview(button)
+        window.makeFirstResponder(button)
+        key(49, " ")
+        key(36, "\r")
+        check(button.keys == [49, 36] && review.focused == nil, "focused control receives Space and Return")
+        window.makeFirstResponder(review.grid)
+        button.removeFromSuperview()
+        if let decisions = review.decisions, let first = review.run?.photos.values.first {
+            do { try decisions.setSeen(true, for: first.key) } catch { return 1 }
+            let undo = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+            do {
+                try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+                    let target = NSApp.target(forAction: undo.action!, to: nil, from: undo) as? NSMenuItemValidation
+                    check(target?.validateMenuItem(undo) == true, "undo initially available")
+                    check(NSApp.sendAction(undo.action!, to: nil, from: undo), "send Edit menu undo")
+                    check(!decisions.isSeen(first.key) && target?.validateMenuItem(undo) == false, "undo reverts the active review once")
+                }
+            } catch { check(false, "focus cleanup for menu routing") }
+        }
         for (name, size) in [(NSAppearance.Name.aqua, NSSize(width: 640, height: 420)), (.darkAqua, NSSize(width: 1280, height: 860))] {
             window.appearance = NSAppearance(named: name)
             window.setContentSize(size)

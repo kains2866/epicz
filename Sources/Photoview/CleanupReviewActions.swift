@@ -41,8 +41,8 @@ extension CleanupWindowController {
             case "stop": run.cancel()
             case "undo": try decisions.undo()
             case "restore": if let record = row?.record { try decisions.remove(record) }
-            case "lock", "unlock": for k in keys { try decisions.setLocked(key == "lock", for: k) }
-            case "seen": for k in keys { try decisions.setSeen(true, for: k) }
+            case "lock", "unlock": try decisions.setLocked(key == "lock", for: keys)
+            case "seen": try decisions.setSeen(true, for: keys)
             case "unstage": try decisions.setStaged(false, for: keys)
             case "remove": applyDeletion(albumOnly: true); return
             case "stage", "keep", "suggested":
@@ -61,9 +61,7 @@ extension CleanupWindowController {
                 let members = (ids.count >= 2 && key != "complete" ? ids : row.ids).compactMap { run.photos[$0]?.key }
                 if key == "ignore" && members.count != 2 { notice.stringValue = cleanupText("selectPair"); return }
                 let choice: CleanupPairDecision = key == "ignore" ? .notSimilar : key == "later" ? .later : key == "both" ? .keepBoth : .completed
-                for (i, a) in members.enumerated() {
-                    for b in members.prefix(i) { try decisions.setDecision(choice, between: a, and: b, exact: section == .duplicate) }
-                }
+                try decisions.setDecision(choice, among: members, exact: section == .duplicate)
             }
             if focused != nil { leave() } else { refresh() }
         } catch { notice.stringValue = cleanupText("error") }
@@ -130,11 +128,11 @@ extension CleanupWindowController {
             checking = false
             defer { closeIfDetached() }
             if !succeeded.isEmpty || mutation.fileRevision != revision { changed = true; invalidate() }
+            if let message { notice.stringValue = message; notice.toolTip = message }
             if !succeeded.isEmpty {
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
-                do { try decisions.setStaged(false, for: keys) } catch { notice.stringValue = cleanupText("error") }
+                do { try decisions.finishDeletion(of: keys) } catch { notice.stringValue = cleanupText("error") }
             }
-            if let message { notice.stringValue = message; notice.toolTip = message }
             refresh()
         }
         Task {
@@ -168,11 +166,24 @@ extension CleanupWindowController {
         }
     }
 
-    var canUndo: Bool { !checking && mutation.canUndo && window?.attachedSheet == nil }
+    var canUndo: Bool {
+        !checking && !mutation.isBusy && window?.attachedSheet == nil &&
+            (mutation.canUndo || decisions?.canUndo == true)
+    }
 
     func undo() {
         guard canUndo else { return }
+        guard mutation.canUndo else {
+            do {
+                try decisions?.undo()
+                if focused != nil { leave() } else { refresh() }
+            } catch { notice.stringValue = cleanupText("error") }
+            return
+        }
+        checking = true
+        controls()
         mutation.undo { [self] message in
+            checking = false
             changed = true; invalidate(); notice.stringValue = message ?? ""
             closeIfDetached()
         }

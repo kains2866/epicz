@@ -1,7 +1,15 @@
 import AppKit
 import CleanupCore
 
-private final class CleanupBackground: NSView {
+private final class CleanupBackground: NSView, NSMenuItemValidation {
+    // NSWindow handles undo: before the window controller. Route through the
+    // content view so a field editor can still handle its own undo first.
+    private var review: CleanupWindowController? { window?.windowController as? CleanupWindowController }
+    @objc func undo(_ sender: Any?) { review?.undo() }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(undo(_:)) || review?.canUndo == true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         dirtyRect.fill()
@@ -41,6 +49,7 @@ private final class CleanupPanel: NSWindow {
     private let comparison = CleanupComparisonView(frame: .zero)
     private let empty = NSTextField(labelWithString: "")
     private(set) var decisions: CleanupDecisions?
+    private var decisionNamespace: String?
     private(set) var run: CleanupRun?
     let mutation = CleanupMutation()
     var changed = false
@@ -191,11 +200,10 @@ private final class CleanupPanel: NSWindow {
         panel.handleKey = { [weak self] event in
             guard let self else { return false }
             if Shortcuts.action(for: event) == .cleanup { return true }
-            if event.modifierFlags.intersection(KeyCombo.relevantMods) == .command, event.keyCode == 6 {
-                if !event.isARepeat { self.undo() }
-                return true
-            }
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+            if event.keyCode != 53, let first = self.window?.firstResponder,
+               first is NSControl || first is NSText { return false }
+            guard !self.checking, !self.mutation.isBusy else { return false }
             switch event.keyCode {
             case 36, 76: if self.focused == nil { self.open(self.current) } else { self.moveGroup(self.next) }
             case 49: self.debugTogglePreview()
@@ -207,6 +215,7 @@ private final class CleanupPanel: NSWindow {
             return true
         }
         begin(initial)
+        window?.makeFirstResponder(grid)
     }
 
     private func stopLoader() {
@@ -214,9 +223,9 @@ private final class CleanupPanel: NSWindow {
         loader = nil
     }
 
-    private func loadFailed() {
+    private func loadFailed(_ message: String) {
         stale = true
-        status.stringValue = cleanupText("error")
+        status.stringValue = message
         controls()
     }
 
@@ -239,7 +248,7 @@ private final class CleanupPanel: NSWindow {
                 let fresh = read()
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.generation == token else { return }
-                    guard let fresh else { self.loadFailed(); return }
+                    guard let fresh else { self.loadFailed(CocoaError(.fileReadUnknown).localizedDescription); return }
                     self.begin(.folder(fresh))
                 }
             }
@@ -252,9 +261,8 @@ private final class CleanupPanel: NSWindow {
             reader.load(albumID: albumID, sort: librarySort) { [weak self] albums, assets in
                 guard let self, self.generation == token else { return }
                 let currentAlbum = albums.first { $0.id == albumID }
-                guard provider.permission == .allowed, albumID == nil || currentAlbum != nil else {
-                    self.loadFailed(); return
-                }
+                guard provider.permission == .allowed else { self.loadFailed(L10n.t("library.denied", "")); return }
+                guard albumID == nil || currentAlbum != nil else { self.loadFailed(L10n.t("membership.unavailable", "")); return }
                 if entire { self.begin(.photos(provider, assets, cleanupText("library"), nil, false)); return }
                 var visible = self.filterLibrary?(assets) ?? assets
                 if search {
@@ -269,10 +277,14 @@ private final class CleanupPanel: NSWindow {
     }
 
     private func begin(_ source: CleanupSource) {
+        let namespace = source.namespace
         do {
-            if decisions == nil { decisions = try CleanupReviewState.store(persistent: source.namespace != nil) }
-        } catch { loadFailed(); return }
-        if source.namespace == nil { notice.stringValue = cleanupText("readOnly") }
+            if decisions == nil || decisionNamespace != namespace {
+                decisions = try CleanupReviewState.store(persistent: namespace != nil)
+                decisionNamespace = namespace
+            }
+        } catch { loadFailed(error.localizedDescription); return }
+        if namespace == nil { notice.stringValue = cleanupText("readOnly") }
         let scan = CleanupRun(source, full: full)
         let started = Date()
         run = scan

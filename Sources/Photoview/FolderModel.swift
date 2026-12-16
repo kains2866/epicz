@@ -365,7 +365,7 @@ final class FolderModel {
 
     /// Rebuild a private snapshot so a retry cannot change the viewer's selection or pairing.
     func cleanupSnapshot() -> () -> FolderModel? {
-        let directory = folderURL, matches = photoSearchMatches, activeFilter = filter
+        let directory = folderURL, matches = photoSearchMatches, activeFilter = filter, order = finderSort
         return {
             guard let directory else { return nil }
             let scan = Self.scan(folderURL: directory, knownItems: [])
@@ -388,7 +388,9 @@ final class FolderModel {
             }
             fresh.filter = activeFilter
             fresh.photoSearchMatches = matches
+            fresh.finderSort = order
             fresh.rebuildPairs(items, keeping: nil)
+            fresh.resort(keeping: nil)
             return fresh
         }
     }
