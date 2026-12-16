@@ -66,6 +66,8 @@ final class CleanupIndexTests: XCTestCase {
         let off = await index.begin(namespace: "folder")
         XCTAssertFalse(off.persistent)
         do { try await index.applyRetention(.forever); XCTFail("Failed trash must block reuse") } catch {}
+        let retry = await makeIndex().begin(namespace: "folder")
+        XCTAssertTrue(retry.persistent, "failed retention must release the process lock")
         try FileManager.default.removeItem(at: marker)
         try await index.applyRetention(.disabled)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))

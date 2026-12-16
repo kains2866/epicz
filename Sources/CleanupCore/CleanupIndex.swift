@@ -117,15 +117,28 @@ public actor CleanupIndex {
             retention = policy
             changed(policy)
             try clear()
-        } else {
+            return
+        }
+        do {
             if retention == .disabled, let root, FileManager.default.fileExists(atPath: root.path) {
                 try trash(root)
             }
-            try expire(open(), for: policy, at: now())
+            _ = try open()
+            do { try access { try expire($0, for: policy, at: now()) } }
+            catch Failure.corrupt { _ = try open() } // A rebuilt index has nothing to expire.
             sessions.removeAll()
             retention = policy
             changed(policy)
+        } catch {
+            releaseDatabase()
+            throw error
         }
+    }
+
+    private func releaseDatabase() {
+        sessions.removeAll()
+        database = nil
+        processLock = nil
     }
 
     public func clear() throws {
@@ -153,7 +166,7 @@ public actor CleanupIndex {
                                [.text(namespace), .time(date)])
                 }
                 enabled = true
-            } catch { enabled = false }
+            } catch { releaseDatabase() }
         }
         let ticket = Ticket(namespace: namespace, persistent: enabled, unavailable: requested && !enabled)
         sessions[ticket.id] = Session()
