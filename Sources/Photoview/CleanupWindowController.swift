@@ -70,6 +70,7 @@ private final class CleanupPanel: NSWindow {
         dark: .systemRed.blended(withFraction: 0.45, of: .white) ?? .systemRed,
         light: .systemRed.blended(withFraction: 0.25, of: .black) ?? .systemRed)])
     private let position = NSTextField(labelWithString: "")
+    // Keep this row visible during comparison so progress and safety messages never shift the canvas.
     private let tools = NSStackView()
     private let footer = NSStackView()
     private lazy var footerMinimum = footer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
@@ -425,7 +426,6 @@ private final class CleanupPanel: NSWindow {
         scope.isHidden = !initial.canExpand || (focused != nil && size.width < 920)
         indexHint.isHidden = section == .pending || run?.source.provider == nil || run?.namespace == nil ||
             run?.indexDisabled != true || stale || !notice.stringValue.isEmpty
-        // The notice also reserves space for progress and safety messages during comparison.
         status.isHidden = !notice.stringValue.isEmpty || (focused != nil && isScanFinished && indexHint.isHidden)
     }
     @objc private func chooseSection(_ sender: NSButton) {
