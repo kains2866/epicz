@@ -142,7 +142,7 @@ final class CleanupComparisonView: NSView {
             panel.reset()
             panel.pane.isActive = false
             panel.detail.stringValue = ""
-            panel.reservesActions = false
+            panel.actionSlots.removeAll()
             panel.showActions([])
         }
         subviews.forEach { $0.isHidden = true }
@@ -156,11 +156,16 @@ final class CleanupComparisonView: NSView {
 
     func updateActions(_ actions: [String: [String]]) {
         self.actions = actions
-        // Keep the canvases aligned when only one side has available actions.
-        let reservesActions = actions.values.contains { !$0.isEmpty }
+        // Eligibility can change during a comparison. Keep the same slots on both cards
+        // until a new group opens, even while all actions are temporarily unavailable.
+        var slots = Set(actions.values.joined())
+        if slots.remove("unlock") != nil { slots.insert("lock") }
+        if items.count > 1 && slots.contains("lock") { slots.formUnion(["keep", "stage"]) }
+        if slots.contains("seen") && slots.contains("lock") { slots.insert("stage") }
         for (side, panel) in panels.enumerated() {
-            if panel.reservesActions != reservesActions {
-                panel.reservesActions = reservesActions
+            if !slots.isSubset(of: panel.actionSlots) {
+                panel.actionSlots.formUnion(slots)
+                panel.maxKeepCount = items.count - 1
                 panel.needsLayout = true
                 needsLayout = true
             }
@@ -331,13 +336,12 @@ final class CleanupComparisonView: NSView {
         panel.task = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let result = await loader(id, pixels)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.photoID(side: side) == id else { return }
             let target = self.panels[side]
             target.status.stringValue = result == nil ? L10n.t("cleanup.compare.unavailable", "图片不可用") : ""
             target.status.isHidden = result != nil
             self.installing = true
-            target.image.set(image: result, resetToFit: true, isNew: true)
-            if let viewport = self.viewport { target.image.applyViewState(viewport) }
+            target.image.set(image: result, resetToFit: true, isNew: true, initialViewState: self.viewport)
             self.installing = false
             self.positionOutline()
         }
@@ -407,7 +411,8 @@ final class CleanupComparisonView: NSView {
         let detail = NSTextField(wrappingLabelWithString: "")
         private var buttons: [(key: String, button: NSButton)] = []
         private var keepCount = 0
-        var reservesActions = false
+        var actionSlots = Set<String>()
+        var maxKeepCount = 0
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
         override var isFlipped: Bool { true }
@@ -493,55 +498,71 @@ final class CleanupComparisonView: NSView {
         override func layout() {
             super.layout()
             let width = max(0, bounds.width - 8)
-            let visible = buttons.filter { !$0.button.isHidden }
+            let slots = buttons.filter { actionSlots.contains($0.key) }
             let detailHeight: CGFloat = bounds.height < 196 ? 16 : 32
-            let footer = 28 + detailHeight + (reservesActions ? 34 : 0)
+            let footer = 28 + detailHeight + (slots.isEmpty ? 0 : 34)
             pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - footer))
             status.frame = CGRect(x: 4, y: pane.frame.midY - 10, width: width, height: 20)
             let rtl = userInterfaceLayoutDirection == .rightToLeft
             check.controlSize = width < 360 ? .small : .regular
-            let badgeWidth = badges.width(fitting: width * 0.45)
-            let reserved = badgeWidth > 0 ? badgeWidth + 6 : 0
+            // Badge text may collapse to icons, but must not move the filename or checkbox.
+            let title = check.isHidden ? filename.intrinsicContentSize.width : check.intrinsicContentSize.width
+            let reserved = min(floor(width * 0.45), max(CleanupComparisonBadges.maximumIconWidth + 6, width - ceil(title)))
+            let badgeWidth = badges.width(fitting: reserved - 6)
             let y = pane.frame.maxY
             badges.frame = CGRect(x: rtl ? 4 : width + 4 - badgeWidth, y: y + 6, width: badgeWidth, height: 18)
             check.frame = CGRect(x: rtl ? 4 + reserved : 4, y: y + 3, width: max(0, width - reserved), height: 22)
             filename.frame = CGRect(x: check.frame.minX, y: y + 6, width: check.frame.width, height: 18)
             detail.frame = CGRect(x: 4, y: y + 28, width: width, height: detailHeight)
-            guard !visible.isEmpty else { return }
+            guard !slots.isEmpty else { return }
 
             // Prefer full titles. Collapse secondary controls to their symbols first in compact windows.
             let gap: CGFloat = 4
-            let available = width - CGFloat(visible.count - 1) * gap
-            for (key, button) in visible {
+            let available = width - CGFloat(slots.count - 1) * gap
+            let unlock = buttons.first { $0.key == "unlock" }?.button
+            unlock?.controlSize = width < 360 ? .small : .regular
+            unlock?.imagePosition = .imageOnly
+            var compact = width < 360
+            for (key, button) in slots {
                 button.controlSize = width < 360 ? .small : .regular
-                if key == "keep", keepCount >= 2 { button.title = cleanupKeepTitle(keepCount, compact: width < 360) }
-                button.imagePosition = key == "lock" || key == "unlock" ? .imageOnly : .imageLeading
+                button.imagePosition = key == "lock" ? .imageOnly : .imageLeading
             }
             // Rounded buttons can truncate even at their intrinsic width, especially with a symbol.
             func sizes() -> [CGFloat] {
-                visible.map { _, button in
+                slots.map { key, button in
                     let inset: CGFloat = button.imagePosition == .imageOnly ? 0 : 14
-                    return max(32, ceil(button.intrinsicContentSize.width) + inset)
+                    var size = button.intrinsicContentSize.width
+                    if key == "lock" { size = max(size, unlock?.intrinsicContentSize.width ?? 0) }
+                    if key == "keep", maxKeepCount >= 2 {
+                        // Size for both the one-photo and counted labels, independent of locks.
+                        button.title = cleanupKeepTitle(1)
+                        size = button.intrinsicContentSize.width
+                        button.title = cleanupKeepTitle(maxKeepCount, compact: compact)
+                        size = max(size, button.intrinsicContentSize.width)
+                        button.title = cleanupKeepTitle(keepCount, compact: compact)
+                    }
+                    return max(32, ceil(size) + inset)
                 }
             }
             var widths = sizes()
             if widths.reduce(0, +) > available {
-                for (_, button) in visible where button.imagePosition == .imageLeading { button.imagePosition = .noImage }
+                for (_, button) in slots where button.imagePosition == .imageLeading { button.imagePosition = .noImage }
                 widths = sizes()
             }
-            for (key, button) in visible.reversed() where key != "keep" && widths.reduce(0, +) > available && button.imagePosition != .imageOnly && button.image != nil {
+            for (key, button) in slots.reversed() where key != "keep" && widths.reduce(0, +) > available && button.imagePosition != .imageOnly && button.image != nil {
                 button.imagePosition = .imageOnly
                 widths = sizes()
             }
-            if widths.reduce(0, +) > available, keepCount >= 2, let keep = visible.first?.button {
-                keep.title = cleanupKeepTitle(keepCount, compact: true)
+            if widths.reduce(0, +) > available, maxKeepCount >= 2, !compact {
+                compact = true
                 widths = sizes()
             }
-            var x = floor((bounds.width - widths.reduce(0, +) - gap * CGFloat(visible.count - 1)) / 2)
-            for (index, entry) in visible.enumerated() {
+            var x = floor((bounds.width - widths.reduce(0, +) - gap * CGFloat(slots.count - 1)) / 2)
+            for (index, entry) in slots.enumerated() {
                 let w = widths[index]
                 let h = ceil(entry.button.intrinsicContentSize.height)
                 entry.button.frame = CGRect(x: rtl ? bounds.width - x - w : x, y: floor(bounds.height - 15 - h / 2), width: w, height: h)
+                if entry.key == "lock" { unlock?.frame = entry.button.frame }
                 x += w + gap
             }
         }

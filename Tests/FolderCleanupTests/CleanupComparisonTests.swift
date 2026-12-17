@@ -388,6 +388,89 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertLessThanOrEqual(pending.count, 4)
     }
 
+    @MainActor func testDelayedCandidateUsesLatestPanFromItsFirstFrameAndRejectsLateResult() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 1008, height: 510))
+        var items = group(3)
+        let reference = try photo(), obsolete = try photo(790), current = try photo()
+        var pending = [String: CheckedContinuation<CGImage?, Never>]()
+        var reads = [String]()
+        var returned = [String]()
+        view.show(items, selected: []) { id, size in
+            guard size >= 2048 else { return nil }
+            reads.append(id)
+            if id == "0" { return reference }
+            defer { returned.append(id) }
+            return await withCheckedContinuation { pending[id] = $0 }
+        }
+        let images = view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
+        try await waitUntil { images.first?.currentImage != nil && pending["1"] != nil }
+        images[0].zoom(toFitMultiple: 3)
+        view.moveCandidate(by: 1)
+        try await waitUntil { pending["2"] != nil }
+        images[0].debugPan(dx: 64, dy: -38)
+        let viewport = images[0].viewState
+        XCTAssertFalse(viewport.fit)
+        XCTAssertNotEqual(viewport.center, CGPoint(x: 0.5, y: 0.5))
+        var frames = [ZoomableImageView.ViewState]()
+        images[1].onImageFrameChange = { [weak candidate = images[1]] in
+            if let candidate, candidate.currentImage != nil { frames.append(candidate.viewState) }
+        }
+        items[2].locked = true
+        view.refreshItems(items.reversed())
+        pending.removeValue(forKey: "2")?.resume(returning: current)
+        try await waitUntil { images[1].currentImage === current }
+        pending.removeValue(forKey: "1")?.resume(returning: obsolete)
+        try await waitUntil { returned.count == 2 }
+        XCTAssertEqual(reads.sorted(), ["0", "1", "2"])
+        XCTAssertEqual(view.photoID(side: 1), "2")
+        XCTAssertTrue(images[0].currentImage === reference && images[1].currentImage === current)
+        XCTAssertFalse(frames.isEmpty)
+        for frame in frames + images.map(\.viewState) {
+            XCTAssertFalse(frame.fit)
+            XCTAssertEqual(frame.zoom, viewport.zoom, accuracy: 0.0001)
+            XCTAssertEqual(frame.center.x, viewport.center.x, accuracy: 0.0001)
+            XCTAssertEqual(frame.center.y, viewport.center.y, accuracy: 0.0001)
+        }
+        view.show(group(2), selected: []) { _, _ in obsolete }
+        try await waitUntil { images.allSatisfy { $0.currentImage === obsolete } }
+        XCTAssertTrue(images.allSatisfy { $0.viewState.fit })
+    }
+
+    @MainActor func testCardTargetsStayPutWhenLockOrScanChangesAvailability() throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 255))
+        let items = group(3)
+        var count = 2
+        view.keepImpact = { _ in count }
+        view.show(items, selected: []) { _, _ in nil }
+        let actions = ["keep", "stage", "lock"]
+        let panel = try XCTUnwrap(view.subviews.first { $0.subviews.contains { $0 is ComparePane } })
+        let pane = try XCTUnwrap(panel.subviews.first { $0 is ComparePane })
+        func frame(_ key: String) throws -> NSRect {
+            try XCTUnwrap(panel.subviews.first { $0.identifier?.rawValue == "cleanup.\(key).0" && !$0.isHidden }).frame
+        }
+        for height in [255, 256] { // 195 and 196 pt panels straddle the detail-row breakpoint.
+            view.setFrameSize(NSSize(width: 608, height: height))
+            count = 2
+            view.updateActions(["0": actions, "1": actions])
+            view.layoutSubtreeIfNeeded()
+            let keep = try frame("keep"), stage = try frame("stage"), lock = try frame("lock"), canvas = pane.frame
+            count = 1
+            view.updateActions(["0": ["keep", "stage", "lock"], "1": ["keep", "unlock"]])
+            view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(try frame("keep"), keep)
+            XCTAssertEqual(try frame("stage"), stage)
+            view.updateActions(["0": ["keep", "unlock"], "1": actions])
+            view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(try frame("unlock"), lock)
+            XCTAssertEqual(try frame("keep"), keep)
+            view.updateActions([:])
+            view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(pane.frame, canvas)
+        }
+    }
+
     @MainActor func testClearCancelsAndRejectsLateImages() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))

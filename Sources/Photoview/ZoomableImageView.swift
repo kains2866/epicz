@@ -279,7 +279,7 @@ final class ZoomableImageView: NSView {
     /// logicalSize 是原图尺寸，newSrc 可以是它的降采样版本；不传则按 newSrc 本身尺寸。
     /// draft：低清草图，随后会被同一张的清晰图（isNew = false）原位替换
     func set(image newSrc: CGImage?, logicalSize size: CGSize? = nil, resetToFit: Bool, isNew: Bool, draft: Bool = false,
-             fadeFrom previousFrame: FadeFrame? = nil) {
+             fadeFrom previousFrame: FadeFrame? = nil, initialViewState: ViewState? = nil) {
         stopAnimation()
         debugOnSet?(newSrc, isNew)
         showingDraft = draft
@@ -325,8 +325,11 @@ final class ZoomableImageView: NSView {
             crossfade(from: outgoing, duration: fade)
         }
         if isNew || displayed == nil { refreshBackdrop(fade: fade) }
-        // 换了新图一律适应窗口并居中；只有预览换原图（isNew = false）时保持当前缩放
-        if resetToFit || isNew || mode == .fit || displayed == nil {
+        // 同步对比使用已有视口。其他新图默认适应窗口，预览换原图时保留当前缩放。
+        if let initialViewState, displayed != nil {
+            lastLayoutSize = bounds.size
+            applyViewState(initialViewState)
+        } else if resetToFit || isNew || mode == .fit || displayed == nil {
             fit()
         } else {
             apply()

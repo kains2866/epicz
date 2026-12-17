@@ -675,6 +675,25 @@ import PhotoKitProtocolCore
                     check(review.focused != nil, "enter opens comparison")
                 }
                 await capture(mode, name, size)
+                if mode == "compare", let group = review.focused {
+                    guard let probe = CleanupComparisonLayoutSelfTest(review, directory: screenshots, check: check),
+                          let root = window.contentView,
+                          let box = descendants(root).compactMap({ $0 as? NSButton }).first(where: {
+                              $0.action == NSSelectorFromString("selectPhoto:") && $0.tag == 1
+                          }) else { return 1 }
+                    let label = "multi-\(Int(size.width))-\(name == .aqua ? "light" : "dark")"
+                    await probe.measure(label) {
+                        box.performClick(nil)
+                        check(review.selected == Set(group.ids.prefix(2)), "select two photos")
+                        probe.checkpoint(label + "-two", capture: true)
+                        box.performClick(nil)
+                        review.performReviewAction("lock", targets: [group.ids[1]])
+                        probe.checkpoint("locked")
+                        review.undoReview()
+                        probe.checkpoint("undo")
+                        probe.bar.dismiss()
+                    }
+                }
             }
             key(53, "\u{1b}")
             check(review.focused == nil && review.current == review.rows.first?.id, "Escape restores original group")
@@ -964,7 +983,8 @@ import PhotoKitProtocolCore
                     }
                 }
                 let bytes = NSMutableData()
-                guard let image = bitmap.cgImage,
+                let scene = CGRect(x: 0, y: 0, width: i % 3 == 2 ? 128 : 256, height: i % 3 == 1 ? 128 : 256)
+                guard let image = bitmap.cgImage?.cropping(to: scene),
                       let output = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil) else { return 1 }
                 let exif = [kCGImagePropertyExifDateTimeOriginal: "2026:01:01 12:0\(i):00"]
                 CGImageDestinationAddImage(output, image, [kCGImagePropertyExifDictionary: exif] as CFDictionary)
@@ -976,6 +996,48 @@ import PhotoKitProtocolCore
         guard sample.open(url: pairs) else { return 1 }
         let owner = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         owner.isReleasedWhenClosed = false
+        // Open the first published pair, then let the real producer deliver another batch and finish.
+        let provider = SearchFakeLibrary()
+        provider.cleanupNamespace = "layout"
+        provider.identity = { item in
+            ["0", "1", "2001"].contains(item.id) ? LibraryResourceIdentity([
+                LibraryResourceFingerprint(type: 1, format: "png", digest: digest)]) : nil
+        }
+        provider.analysisResult = .cloud
+        let scanning = CleanupWindowController(parent: owner, source: .photos(provider, FakeAssets(count: 4001), "Layout", nil, false)) { _ in }
+        scanning.present()
+        guard let producer = scanning.run, let update = producer.update else { return 1 }
+        var published = [Int]()
+        var scanProbe: CleanupComparisonLayoutSelfTest?
+        producer.update = { [weak producer] batch in
+            update(batch)
+            guard let producer, batch else { return }
+            published.append(producer.completed)
+            scanProbe?.checkpoint("batch-\(producer.completed)")
+            if published.count == 1 { producer.paused = true }
+        }
+        let scanDeadline = Date().addingTimeInterval(45)
+        while !producer.paused && Date() < scanDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        provider.analysisResult = image
+        scanning.debugFocusFirst()
+        scanning.debugTogglePreview()
+        scanning.debugTogglePreview()
+        guard let live = CleanupComparisonLayoutSelfTest(scanning, directory: screenshots, check: check) else { return 1 }
+        await live.measure("scan") {
+            scanProbe = live
+            live.checkpoint("batch-2000", capture: true)
+            provider.analysisResult = .cloud
+            producer.paused = false
+            while !producer.finished && Date() < scanDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+            live.checkpoint("scan-finished", capture: true)
+            scanProbe = nil
+            check(published == [2000, 4000, 4001] && scanning.focused?.ids.count == 2, "batch and scan completion preserve the pair")
+            scanning.invalidate()
+            live.checkpoint("stale", capture: true)
+            check(scanning.notice.stringValue == cleanupText("changed") && !scanning.notice.isHiddenOrHasHiddenAncestor,
+                  "a stale scan keeps its safety notice")
+        }
+        scanning.finish(nil)
         let flow = CleanupWindowController(parent: owner, source: .folder(sample)) { _ in }
         flow.present()
         let until = Date().addingTimeInterval(40)
@@ -1036,7 +1098,89 @@ import PhotoKitProtocolCore
         }
         RunLoop.main.add(modalCheck, forMode: .modalPanel)
         defer { modalCheck.invalidate() }
+        guard let root = panel.contentView, let first = groups.first,
+              let probe = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
+        await probe.measure("lock-timer") {
+            probe.checkpoint("before-lock", capture: true)
+            press(37, "l")
+            check(flow.focused?.ids == first.ids && !probe.bar.isHidden, "lock stays on the pair")
+            probe.checkpoint("lock-feedback", capture: true)
+            await probe.exerciseTimer(flow, realTime: true)
+            press(6, "z", modifiers: .command)
+            probe.checkpoint("undo-lock", capture: true)
+            probe.bar.dismiss()
+        }
+        press(18, "1")
+        check(flow.focused?.id == groups[1].id && flow.decisions?.staged.count == 1, "1 advances before feedback")
+        guard let next = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
+        await next.measure("advance-timer") {
+            next.checkpoint("advanced", capture: true)
+            next.bar.dismiss()
+            next.checkpoint("dismissed")
+            flow.feedback("Queued sample.jpg", undoable: true)
+            next.checkpoint("shown")
+            await next.exerciseTimer(flow, realTime: false)
+        }
+        flow.feedback("Queued sample.jpg", undoable: true)
+        next.undo.performClick(nil)
+        await probe.measure("restored") {
+            check(flow.focused?.id == first.id && flow.decisions?.staged.isEmpty == true, "Undo reopens original pair")
+            probe.checkpoint("undo-advance", capture: true)
+            probe.bar.dismiss()
+        }
+        await probe.exerciseViewport(flow) { press(49, " ") }
+        for (index, shape) in ["square", "landscape", "portrait"].enumerated() {
+            guard let row = groups.first(where: { flow.run?.photos[$0.ids[0]]?.name.hasPrefix("pair-\(index)-") == true }) else { return 1 }
+            flow.leave()
+            flow.current = row.id
+            press(36, "\r")
+            guard let sample = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
+            for (appearance, size) in layouts {
+                panel.appearance = NSAppearance(named: appearance)
+                panel.setContentSize(size)
+                let label = "\(shape)-\(Int(size.width))-\(appearance == .aqua ? "light" : "dark")"
+                await sample.measure(label) {
+                    check(root.bounds.size == size && flow.focused?.id == row.id, "\(label) requested content size and group")
+                    sample.checkpoint(label + "-empty", capture: true)
+                    flow.feedback("sample.jpg")
+                    sample.checkpoint("short")
+                    flow.performReviewAction("lock", targets: [row.ids[1]])
+                    sample.checkpoint(label + "-locked", capture: true)
+                    flow.undoReview()
+                    sample.checkpoint("undo")
+                    sample.bar.dismiss()
+                    flow.run?.update?(true)
+                    sample.checkpoint("published")
+                    check(!flow.notice.isHiddenOrHasHiddenAncestor && !flow.notice.stringValue.isEmpty, "scan notice remains visible")
+                    flow.notice.stringValue = ""
+                    flow.controls()
+                    sample.checkpoint("finished")
+                }
+            }
+        }
+        flow.leave()
+        root.layoutSubtreeIfNeeded()
+        guard let grid = descendants(root).first(where: { $0 is CleanupGridView }) else { return 1 }
+        let emptyHeight = grid.bounds.height
+        flow.feedback("sample.jpg")
+        root.layoutSubtreeIfNeeded()
+        check(grid.bounds.height < emptyHeight, "grid makes room only for visible feedback")
+        probe.bar.dismiss()
+        root.layoutSubtreeIfNeeded()
+        check(grid.bounds.height == emptyHeight, "grid reclaims the row on dismissal")
+        flow.debugFocusFirst()
+        press(36, "\r")
+        root.layoutSubtreeIfNeeded()
+        let keepButtons = descendants(root).compactMap { $0 as? NSButton }.filter {
+            $0.identifier?.rawValue.hasPrefix("cleanup.keep.") == true && !$0.isHiddenOrHasHiddenAncestor
+        }
+        let centers = keepButtons.map { $0.convert(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: root.superview) }
+        check(centers.count == 2, "both keep targets available")
         for (index, row) in groups.enumerated() {
+            root.layoutSubtreeIfNeeded()
+            for (button, center) in zip(keepButtons, centers) {
+                check(root.hitTest(center) === button && button.isEnabled, "original keep center hits the same side at pair \(index)")
+            }
             check(flow.focused?.id == row.id, "continues in source order at pair \(index)")
             let side = index % 2
             press(side == 0 ? 18 : 19, side == 0 ? "1" : "2")
