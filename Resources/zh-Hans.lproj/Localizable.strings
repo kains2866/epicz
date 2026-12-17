@@ -228,6 +228,11 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.focus" = "打开分组";
 "cleanup.ui.suggested" = "按推荐加入待删除…";
 "cleanup.ui.pendingCount" = "%d 张待删除";
+"cleanup.ui.pendingChecking" = "正在核对待删除照片。核对完成后才能删除。";
+"cleanup.ui.pendingVerified" = "已核对 %d 张待删除照片";
+"cleanup.ui.syncing" = "正在同步图库变更，暂时显示上次结果";
+"cleanup.ui.synced" = "已同步 %d 项变更";
+"cleanup.ui.rebuilding" = "无法确认上次结果，正在重新检查";
 "cleanup.ui.selectPair" = "选择两张照片";
 "cleanup.ui.skipped" = "已跳过";
 "cleanup.ui.unverified" = "未验证";
@@ -248,7 +253,9 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.related" = "涉及 %d 个分组";
 "cleanup.ui.indexHint" = "开启清理索引可在重开时复用进度";
 "cleanup.ui.indexCleared" = "清理索引已清除。审核记录已保留。";
-"cleanup.ui.staleDrafts" = "移除已变更照片的草稿 (%d)";
+"cleanup.ui.staleDrafts" = "移除无法匹配的待删除标记 (%d)";
+"cleanup.ui.pendingLast" = "分组尚未完成，可能会删除最后一份副本。确定继续吗？";
+"cleanup.ui.pendingBlocked" = "尚未核对全部待删除照片。请检查原件是否已下载，以及是否有受保护的照片。";
 "cleanup.ui.hardlinkNote" = "硬链接共享磁盘空间，移除链接可能不会释放空间。";
 "cleanup.ui.keptCount" = "保留 %d 张";
 "cleanup.ui.pairCount" = "%d 对";

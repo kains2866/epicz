@@ -216,6 +216,11 @@ Return  重新命名目前圖片
 "cleanup.ui.focus" = "開啟群組";
 "cleanup.ui.suggested" = "依建議加入待刪除清單…";
 "cleanup.ui.pendingCount" = "%d 張待刪除";
+"cleanup.ui.pendingChecking" = "正在核對待刪除的照片。核對完成後才能刪除。";
+"cleanup.ui.pendingVerified" = "已核對 %d 張待刪除的照片";
+"cleanup.ui.syncing" = "正在同步圖庫變更，暫時顯示上次結果";
+"cleanup.ui.synced" = "已同步 %d 項變更";
+"cleanup.ui.rebuilding" = "無法確認上次結果，正在重新檢查";
 "cleanup.ui.selectPair" = "選取兩張照片";
 "cleanup.ui.skipped" = "已跳過";
 "cleanup.ui.unverified" = "未驗證";
@@ -236,7 +241,9 @@ Return  重新命名目前圖片
 "cleanup.ui.related" = "涉及 %d 個群組";
 "cleanup.ui.indexHint" = "開啟清理索引，即可在重新開啟時接續上次進度";
 "cleanup.ui.indexCleared" = "清理索引已清除。審核記錄已保留。";
-"cleanup.ui.staleDrafts" = "移除已變更照片的草稿 (%d)";
+"cleanup.ui.staleDrafts" = "移除無法比對的待刪除標記 (%d)";
+"cleanup.ui.pendingLast" = "分組尚未完成，可能會刪除最後一份副本。確定要繼續嗎？";
+"cleanup.ui.pendingBlocked" = "尚未核對所有待刪除照片。請檢查原始檔是否已下載，以及是否有受保護的照片。";
 "cleanup.ui.hardlinkNote" = "硬式連結共用磁碟空間，移除連結可能不會釋出空間。";
 "cleanup.ui.keptCount" = "保留 %d 張";
 "cleanup.ui.pairCount" = "%d 對";

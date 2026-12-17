@@ -198,7 +198,7 @@ extension CleanupWindowController: NSMenuDelegate {
 
     func actionTitle(_ key: String, ids: Set<String>) -> String {
         switch key {
-        case "staleDrafts": return L10n.f("cleanup.ui.staleDrafts", "移除已变更照片的草稿 (%d)", obsoleteDrafts.count)
+        case "staleDrafts": return L10n.f("cleanup.ui.staleDrafts", "移除无法匹配的待删除标记 (%d)", obsoleteDrafts.count)
         case "keep":
             if let row, let id = ids.first, ids.count == 1 {
                 let side = row.ids.count == 2 ? " (\(row.ids.first == id ? "A" : "B"))" : ""

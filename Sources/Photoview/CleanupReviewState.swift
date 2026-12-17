@@ -82,10 +82,18 @@ struct CleanupRow {
             }
         case .visual, .similar:
             return matchRows(section, matches: run.matches, photos: photos, decisions: decisions)
-        case .quality, .pending, .locked:
+        case .pending:
+            let independent = !run.finished && run.source.provider != nil && run.namespace != nil
+            let pending = independent ? run.pendingReview.photos : photos
+            for id in independent ? run.pendingReview.order : run.order {
+                guard let photo = pending[id], decisions.isStaged(photo.key),
+                      run.photoForReview(id)?.key == photo.key else { continue }
+                rows.append(CleanupRow(id: id, ids: [id], title: section.title))
+            }
+        case .quality, .locked:
             for id in run.order {
                 guard let photo = photos[id] else { continue }
-                let include = section == .pending ? decisions.isStaged(photo.key) : section == .locked ? decisions.isLocked(photo.key)
+                let include = section == .locked ? decisions.isLocked(photo.key)
                     : (photo.closed || photo.blurry) && !decisions.isSeen(photo.key) && !decisions.isStaged(photo.key)
                 if include { rows.append(CleanupRow(id: id, ids: [id], title: section.title)) }
             }

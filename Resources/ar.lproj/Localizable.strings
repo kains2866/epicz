@@ -216,6 +216,11 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.focus" = "فتح المجموعة";
 "cleanup.ui.suggested" = "إضافة الصور المقترحة إلى قائمة الحذف…";
 "cleanup.ui.pendingCount" = "بانتظار الحذف %d";
+"cleanup.ui.pendingChecking" = "جارٍ التحقق من الصور المعلّقة. يمكنك حذفها بعد انتهاء التحقق.";
+"cleanup.ui.pendingVerified" = "تم التحقق من الصور المعلّقة للحذف (%d)";
+"cleanup.ui.syncing" = "تُعرض النتائج المحفوظة أثناء مزامنة تغييرات المكتبة";
+"cleanup.ui.synced" = "تمت مزامنة المكتبة · عدد التغييرات %d";
+"cleanup.ui.rebuilding" = "تعذّر التحقق من النتائج المحفوظة. جارٍ الفحص مجددًا";
 "cleanup.ui.selectPair" = "تحديد صورتين";
 "cleanup.ui.skipped" = "تم تخطيها";
 "cleanup.ui.unverified" = "لم يتم التحقق منها";
@@ -236,7 +241,9 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.related" = "عدد المجموعات المتأثرة: %d";
 "cleanup.ui.indexHint" = "فعّل فهرس التنظيف للمتابعة من حيث توقفت عند إعادة الفتح";
 "cleanup.ui.indexCleared" = "تم مسح فهرس التنظيف. تم الاحتفاظ بسجل المراجعة.";
-"cleanup.ui.staleDrafts" = "إزالة مسودات الحذف للصور التي تغيّرت (%d)";
+"cleanup.ui.staleDrafts" = "إزالة علامات الحذف التي لا تطابق أي صورة (%d)";
+"cleanup.ui.pendingLast" = "لا يزال التجميع جاريًا. قد تحذف آخر نسخة من صورة. هل تريد المتابعة؟";
+"cleanup.ui.pendingBlocked" = "تعذّر التحقق من بعض الصور المعلّقة. تحقّق من الصور المحمية ونزّل النسخ الأصلية المفقودة.";
 "cleanup.ui.hardlinkNote" = "تتشارك الروابط الثابتة المساحة نفسها على القرص، لذا قد لا تؤدي إزالة رابط إلى تحرير مساحة.";
 "cleanup.ui.keptCount" = "عدد الصور التي سيتم الاحتفاظ بها: %d";
 "cleanup.ui.pairCount" = "عدد الأزواج: %d";

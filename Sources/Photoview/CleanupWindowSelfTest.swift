@@ -7,6 +7,14 @@ import PhotoKitProtocolCore
 #endif
 
 @MainActor enum CleanupWindowSelfTest {
+    private final class PendingDeletionProbe: LibraryDeletionProviding {
+        var calls = 0
+        func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
+            calls += 1
+            completion(.failure(.cancelled))
+        }
+    }
+
     private final class FocusButton: NSButton {
         override var acceptsFirstResponder: Bool { true }
         var keys = [UInt16]()
@@ -153,6 +161,159 @@ import PhotoKitProtocolCore
         check(library.loads.last?.album == album.id, "switching back requests the original album")
         expanded.finish(nil)
         albumReview.discard()
+        // A saved draft near the end of All Photos must not wait for the scan
+        // cursor. Exercise the actual window, including decision notifications.
+        let queue = FakeAssets(count: 41_097, modificationDate: updated)
+        queue.cleanupHistory = .init(scope: "all:libraryOrder:forward", libraryIdentifier: "fixture", token: Data([1]),
+                                     changes: { _ in [] }, isCurrent: { true })
+        let probe = PendingDeletionProbe()
+        library.deletionProvider = probe
+        let pending = CleanupWindowController(parent: parent, source: .photos(library, queue, "All", nil, false)) { _ in }
+        pending.present()
+        guard let queueRun = pending.run, let queueDecisions = pending.decisions,
+              let queueRoot = pending.window?.contentView else { return 1 }
+        queueRun.paused = true
+        pending.section = .pending
+        var drafts = Set<CleanupKey>()
+        for i in (queue.count - 58)..<queue.count {
+            guard let (photo, _) = await queueRun.readAsset(queue.item(at: i), respectPause: false) else { return 1 }
+            drafts.insert(photo.key)
+        }
+        let before = queue.reads
+        do { try queueDecisions.setStaged(true, for: drafts) } catch { return 1 }
+        pending.refresh()
+        let primary = descendants(queueRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.primary" }
+        check(primary?.isEnabled == false, "pending queue cannot delete during verification")
+        let queueDeadline = Date().addingTimeInterval(12)
+        while !pending.canDelete && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(pending.rows.count == 58 && primary?.isEnabled == true && primary?.title.contains("58") == true,
+              "all 58 verified drafts enable the delete button")
+        check(queueRun.paused && queueRun.completed == 0 && queue.reads - before == 58,
+              "pending verification only looks up the queued photos in a paused scan")
+        let readyText = L10n.f("cleanup.ui.pendingVerified", "已核对 %d 张待删除照片", 58)
+        check(pending.debugProgressText.hasPrefix(readyText), "distinguish pending verification from the paused scan")
+        for (theme, width) in [(NSAppearance.Name.aqua, 1040), (.darkAqua, 640)] {
+            pending.window?.appearance = NSAppearance(named: theme)
+            pending.window?.setContentSize(NSSize(width: width, height: width == 640 ? 420 : 720))
+            try? await Task.sleep(for: .milliseconds(150))
+            queueRoot.layoutSubtreeIfNeeded()
+            guard let primary, let rep = queueRoot.bitmapImageRepForCachingDisplay(in: queueRoot.bounds) else { return 1 }
+            check(primary.isEnabled && queueRoot.bounds.contains(primary.convert(primary.bounds, to: queueRoot)),
+                  "the verified pending action remains accessible at width \(width)")
+            let status = descendants(queueRoot).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix(readyText) }
+            check(status.map { !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width >= (readyText as NSString).size(withAttributes: [.font: $0.font ?? NSFont.systemFont(ofSize: 12)]).width } == true,
+                  "the pending verification count fits at width \(width)")
+            queueRoot.cacheDisplay(in: queueRoot.bounds, to: rep)
+            do { try rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent("verified-queue-\(width).png")) }
+            catch { return 1 }
+        }
+        var sawWarning = false
+        let dismiss = Timer(timeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
+                sawWarning = descendants(content).compactMap { $0 as? NSTextField }.contains {
+                    $0.stringValue.contains(cleanupText("pendingLast")) && $0.stringValue.contains("58")
+                }
+                NSApp.abortModal()
+            }
+        }
+        RunLoop.main.add(dismiss, forMode: .modalPanel)
+        pending.debugTrash()
+        dismiss.invalidate()
+        check(sawWarning && !pending.checking && probe.calls == 0 && queueDecisions.staged == drafts,
+              "cancel the last-copy warning for the entire fixed list without submitting a request")
+        let missing = CleanupKey(id: "photos:fixture:absent", version: "gone")
+        do { try queueDecisions.setStaged(true, for: [missing]) } catch { return 1 }
+        while queueRun.pendingReview.isChecking && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(!pending.canDelete && pending.obsoleteDrafts == [missing] && pending.actionKeys.contains("staleDrafts"),
+              "missing drafts block partial deletion and offer explicit removal")
+        pending.performReviewAction("staleDrafts")
+        while !pending.canDelete && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(queueDecisions.staged == drafts && pending.canDelete, "removing an unmatched mark restores the verified queue")
+        pending.selected = [drafts.first!.id]
+        pending.performReviewAction("unstage")
+        check(queueDecisions.staged.count == 57 && !pending.canDelete && probe.calls == 0,
+              "a changed queue requires independent verification again")
+        library.permission = .denied
+        pending.libraryChanged()
+        pending.refresh()
+        check(pending.run == nil && pending.rows.isEmpty && pending.decisions == nil && !pending.canDelete,
+              "denying access clears the pending queue even while verification is running")
+        library.permission = .allowed
+        pending.finish(nil)
+        library.deletionProvider = nil
+        func liveAssets(_ count: Int, _ token: UInt8, _ changes: Set<String>, live: Set<String> = []) -> FakeAssets {
+            let assets = FakeAssets(count: count, modificationDate: updated, liveIDs: live)
+            assets.cleanupHistory = .init(scope: "all", libraryIdentifier: "fixture", token: Data([token]),
+                                          changes: { _ in changes }, isCurrent: { true })
+            return assets
+        }
+        let liveLibrary = SearchFakeLibrary()
+        liveLibrary.analysisResult = image
+        liveLibrary.cleanupNamespace = "fixture"
+        liveLibrary.identity = { asset in
+            let digest = SHA256.hash(data: Data((asset.id == "3" ? "other" : "group").utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        let liveIndex = CleanupIndex(root: fixtures.appendingPathComponent("live-index"), retention: .forever)
+        let liveReview = CleanupLibraryReview(source: .photos(liveLibrary, liveAssets(3, 1, []), "All", nil, false), index: liveIndex)
+        let liveWindow = CleanupWindowController(parent: parent, library: liveReview) { _ in }
+        liveWindow.present()
+        func waitForSync() async {
+            let liveDeadline = Date().addingTimeInterval(10)
+            while (liveWindow.run?.finished != true || liveWindow.stale) && Date() < liveDeadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        await waitForSync()
+        liveWindow.debugSelect(.duplicate)
+        liveWindow.debugFocusFirst()
+        liveWindow.debugTogglePreview()
+        guard let content = liveWindow.window?.contentView,
+              let pair = descendants(content).compactMap({ $0 as? CleanupComparisonView }).first else { return 1 }
+        pair.togglePreview()
+        content.layoutSubtreeIfNeeded()
+        let pinned = pair.photoID(side: 0), other = pair.photoID(side: 1)
+        let frame = pair.convert(pair.bounds, to: nil)
+        liveWindow.libraryChanged()
+        check(liveWindow.stale && !liveWindow.canDelete && !liveWindow.actionKeys.contains("keep"), "refresh revokes actions immediately")
+        let late = liveLibrary.loads.last
+        liveWindow.libraryChanged()
+        liveLibrary.loads.last?.finish([], liveAssets(4, 2, ["3"]))
+        late?.finish([], liveAssets(0, 3, ["0", "1", "2"]))
+        await waitForSync()
+        content.layoutSubtreeIfNeeded()
+        check(liveWindow.run?.session.duplicates.values.first?.count == 3, "the inserted photo is outside the original group")
+        check(liveWindow.run?.refreshedCount == 1, "the newest delta adds one photo")
+        check(liveWindow.run?.refreshedCount == 1 && liveWindow.focused?.ids.count == 3 && pinned != nil && other != nil &&
+              pair.photoID(side: 0) == pinned && pair.photoID(side: 1) == other && pair.convert(pair.bounds, to: nil) == frame,
+              "live delta retains both panes, their frame and the newest generation")
+        let readCount = liveLibrary.requests.count
+        pair.moveCandidate(by: 1)
+        let liveDeadline = Date().addingTimeInterval(3)
+        while !liveLibrary.requests.dropFirst(readCount).contains(where: { $0.asset == "2" && $0.size.width >= 2048 }) && Date() < liveDeadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        check(liveLibrary.requests.dropFirst(readCount).contains { $0.asset == "2" && $0.size.width >= 2048 },
+              "the retained comparison loads its next candidate from the current run")
+        liveWindow.libraryChanged()
+        liveLibrary.loads.last?.finish([], liveAssets(4, 4, ["2"], live: ["2"]))
+        await waitForSync()
+        check(liveWindow.focused == nil && liveWindow.selected.isEmpty && liveWindow.notice.stringValue == cleanupText("updates"),
+              "a changed candidate returns to the list without retargeting")
+        liveWindow.selected = ["photos:fixture:0", "photos:fixture:1"]
+        liveWindow.libraryChanged()
+        liveLibrary.loads.last?.finish([], liveAssets(4, 5, ["1"], live: ["1", "2"]))
+        await waitForSync()
+        check(liveWindow.selected == ["photos:fixture:0"], "grid selection follows unchanged versions only")
+        liveLibrary.cleanupNamespace = "another-library"
+        liveWindow.libraryChanged()
+        liveWindow.refresh()
+        liveWindow.debugSelect(.duplicate)
+        check(liveWindow.stale && liveWindow.run == nil && liveWindow.rows.isEmpty && !liveWindow.canDelete,
+              "a later section change cannot redisplay the previous library")
+        liveWindow.finish(nil)
+        liveReview.discard()
         guard let window = review.window else { return 1 }
         func cancelConfirmation(_ label: String, destructive: Bool, operation: () -> Void) {
             var presented = false

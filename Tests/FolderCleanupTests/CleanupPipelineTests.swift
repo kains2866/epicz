@@ -174,7 +174,6 @@ import XCTest
     }
 
     func testEqualDatesUseStableRepresentativesAcrossFetchOrders() async throws {
-        let (_, index) = try fixture()
         let library = try provider()
         library.identity = { _ in
             let digest = SHA256.hash(data: Data("same".utf8))
@@ -184,19 +183,24 @@ import XCTest
             .init(id: id, pixelSize: CGSize(width: 80, height: 60), modificationDate: stamp, captureDate: stamp)
         }
         let video = LibraryImageItem(id: "v", pixelSize: .zero, modificationDate: stamp, media: .video(duration: 1), captureDate: stamp)
-        let scope = "all:captureDate:forward"
-        var first = history(1, scope: scope)
-        var next = history(2, changes: ["Z", "C"], scope: scope)
-        first.dateSort = .init(key: .captureDate)
-        next.dateSort = first.dateSort
-        let before = OrderedAssets([photo("Z"), video, photo("B"), photo("A")], first)
-        _ = try await scan(library, before, index: index)
-        let final = OrderedAssets([photo("A"), photo("C"), photo("B"), video], next)
-        let delta = try await scan(library, final, index: index)
-        XCTAssertEqual(final.reads, ["C"])
-        let fresh = try await scan(library, final, index: fixture().1)
-        XCTAssertEqual(delta.order, fresh.order)
-        XCTAssertEqual(delta.session.duplicates, fresh.session.duplicates)
+        for reversed in [false, true] {
+            let (_, index) = try fixture()
+            let scope = "all:captureDate:" + (reversed ? "reverse" : "forward")
+            var first = history(1, scope: scope)
+            var next = history(2, changes: ["Z", "C"], scope: scope)
+            first.dateSort = .init(key: .captureDate, reversed: reversed)
+            next.dateSort = first.dateSort
+            let before = OrderedAssets([photo("Z"), video, photo("B"), photo("A")], first)
+            _ = try await scan(library, before, index: index)
+            let final = OrderedAssets([photo("A"), photo("C"), photo("B"), video], next)
+            let delta = try await scan(library, final, index: index)
+            XCTAssertEqual(final.reads, ["C"])
+            let fresh = try await scan(library, final, index: fixture().1)
+            XCTAssertEqual(delta.order, fresh.order)
+            XCTAssertEqual(delta.session.duplicates, fresh.session.duplicates)
+            XCTAssertEqual(delta.order.first, reversed ? "photos:fixture:C" : "photos:fixture:A")
+            XCTAssertEqual(delta.session.skippedVideos, 1)
+        }
     }
 
     private final class OrderedAssets: LibraryAssets {
