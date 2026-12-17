@@ -148,6 +148,25 @@ struct CleanupHistory: Sendable {
     /// IDs touched after the supplied checkpoint through this snapshot, or nil for incomplete history.
     let changes: @Sendable (Data) async -> Set<String>?
     let isCurrent: @Sendable () -> Bool
+    var dateSort: LibrarySortOrder? = nil
+
+    /// PhotoKit has no documented tie breaker for equal dates. Keep the
+    /// fetch's primary order and give each tie a stable Cleanup-only order.
+    func orderTies(_ items: inout [LibraryImageItem]) {
+        guard let sort = dateSort, sort.key != .name else { return }
+        func date(_ item: LibraryImageItem) -> Date? {
+            sort.key == .modificationDate ? item.modificationDate : item.captureDate
+        }
+        var start = 0
+        while start < items.count {
+            var end = start + 1
+            while end < items.count && date(items[end]) == date(items[start]) { end += 1 }
+            if end > start + 1 {
+                items[start..<end].sort { sort.reversed ? $0.id > $1.id : $0.id < $1.id }
+            }
+            start = end
+        }
+    }
 }
 
 protocol LibraryAssets {
@@ -316,7 +335,7 @@ extension CleanupHistory {
             return nil // Different tokens without a path to the snapshot cannot prove coverage.
         }, isCurrent: {
             authorizedIdentifier() == identifier && currentToken() == snapshot
-        })
+        }, dateSort: sort.key == .name ? nil : sort)
     }
 }
 
@@ -1152,7 +1171,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             var changedIDs: Set<String>?
             if self.access.status == .authorized, let snapshot = self.observedSnapshot, let result = snapshot.result {
                 let details = change.changeDetails(for: result)
-                if details == nil && self.loadOperation == nil && !snapshot.collections.contains(where: { change.changeDetails(for: $0) != nil }) {
+                if details == nil && self.loadOperation == nil && snapshot.cleanupHistory?.isCurrent() != false &&
+                    !snapshot.collections.contains(where: { change.changeDetails(for: $0) != nil }) {
                     return
                 }
                 if let details, details.hasIncrementalChanges, details.removedIndexes?.isEmpty != false {

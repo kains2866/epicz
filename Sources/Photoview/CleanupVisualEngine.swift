@@ -40,7 +40,7 @@ struct CleanupFeatures: Codable, Sendable {
     }
 }
 
-struct CleanupMatch: Sendable {
+struct CleanupMatch: Codable, Sendable {
     let a: String
     let b: String
     let evidence: CleanupVisualEvidence?
@@ -59,6 +59,7 @@ actor CleanupVisualEngine {
 
     struct Result {
         var matches = [CleanupMatch]()
+        var retry = false
         // Only newly verified pairs (including negative results) dirty an entry.
         var comparisons = [String: CleanupFeatures.Comparison]()
     }
@@ -75,16 +76,35 @@ actor CleanupVisualEngine {
 
         // Publish to both indexes before the first suspension. Concurrent inserts
         // can see this frame, but only the later insert can emit their pair.
-        let metrics = features.metrics
         let hits = (features.signature.map { search.insert($0, id: id) } ?? []).filter(isRepresentative)
         register(id: id, features: features, pixels: pixels, favorite: favorite, rating: rating)
         let nearby = bursts.insert(id: id, capturedAt: date, visualCandidates: hits,
                                    isDuplicate: { !self.isRepresentative($0) }, isSimilar: { _ in true })
+        prints.append(features.metrics, id: id)
+        result = await compare(id: id, features: features, hits: hits, nearby: nearby, image: image)
+        guard !Task.isCancelled, isRepresentative(id) else { return Result() }
+        result.matches.removeAll { !isRepresentative($0.a) }
+        return result
+    }
+
+    /// Incremental lookups already have an ordered candidate list. Restore
+    /// only the prints needed by those queries, without redoing discovery.
+    func restore(_ photo: CleanupPhoto, version: String, features: CleanupFeatures) {
+        guard frames[photo.id] == nil else { return }
+        versions[photo.id] = "evidence-2:" + version
+        register(id: photo.id, features: features, pixels: photo.pixels,
+                 favorite: photo.asset?.isFavorite ?? false, rating: photo.asset?.nativeRating ?? 0)
+        prints.append(features.metrics, id: photo.id)
+    }
+
+    func compare(id: String, features: CleanupFeatures, hits: [String], nearby: [String],
+                 image: @escaping @MainActor (String, Int) async -> CGImage?) async -> Result {
+        var result = Result()
+        let metrics = features.metrics
         // Identical timestamps are common after imports. Bound Vision work even
         // then, while keeping global hash hits eligible regardless of date.
         let candidates = Set(hits).union(nearby.suffix(32))
         let distances = prints.distances(from: metrics, to: candidates)
-        prints.append(metrics, id: id)
 
         let visual = shortlist(hits, distances: distances)
         let threshold: Float = metrics.printRevision == 1 ? 12 : 0.42
@@ -104,15 +124,12 @@ actor CleanupVisualEngine {
                     guard !Task.isCancelled else { return Result() }
                     evidence = autoreleasepool { CleanupVisualVerification.verify(previous, current) }
                     result.comparisons[other] = CleanupFeatures.Comparison(version: version, evidence: evidence)
-                }
+                } else { result.retry = true }
             }
             guard evidence != nil || burst.contains(other) else { continue }
             let keeper = await keeperForPair(other, id, burst: evidence == nil)
             result.matches.append(CleanupMatch(a: other, b: id, evidence: evidence, keeper: keeper))
         }
-        // A digest may have arrived while the provider was loading renditions.
-        guard !Task.isCancelled, isRepresentative(id) else { return Result() }
-        result.matches.removeAll { !isRepresentative($0.a) }
         return result
     }
 

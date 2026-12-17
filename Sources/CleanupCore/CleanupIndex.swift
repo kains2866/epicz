@@ -35,11 +35,13 @@ public actor CleanupIndex {
         let id: String
         let version: String
         let data: Data
+        let invalidatesSnapshot: Bool
 
-        public init(id: String, version: String, data: Data) {
+        public init(id: String, version: String, data: Data, invalidatesSnapshot: Bool = false) {
             self.id = id
             self.version = version
             self.data = data
+            self.invalidatesSnapshot = invalidatesSnapshot
         }
     }
 
@@ -284,6 +286,11 @@ public actor CleanupIndex {
                     let source = CleanupIndexDatabase.Value.text(ticket.namespace)
                     let scopeKey = CleanupIndexDatabase.Value.text(scope)
                     try db.recordAccess(ticket.namespace, at: now())
+                    // Explicit verification disproved a cached resource identity.
+                    // Its dependent groups must disappear in the same transaction.
+                    if entries.contains(where: \.invalidatesSnapshot) {
+                        try db.run("DELETE FROM snapshots WHERE source=?", [source])
+                    }
                     for entry in entries {
                         try Task.checkCancellation()
                         guard !entry.id.isEmpty else { throw Failure.invalidBatch }

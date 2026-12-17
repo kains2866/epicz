@@ -1424,6 +1424,7 @@ final class SearchFakeAssets: LibraryAssets {
 /// "IMG_0003.JPG" so the duplicate-filename identity is exercised end to end.
 final class SearchFakeLibrary: SystemLibraryProviding {
     var cleanupNamespace: String?
+    var deletionProvider: LibraryDeletionProviding?
     struct Request {
         let token: Int32
         let asset: String
@@ -1438,13 +1439,22 @@ final class SearchFakeLibrary: SystemLibraryProviding {
     var settled = Set<Int32>()
     var analysisResult: LibraryImageResult?
     var identity: (LibraryImageItem) -> LibraryResourceIdentity? = { _ in nil }
-    func reviewCandidate(for item: LibraryImageItem) async -> String? { "fixture-\(item.pixelSize)" }
-    func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { identity(item) }
+    private(set) var cleanupReads = [String]()
+    private(set) var analysisNames = [String]()
+    func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+        analysisNames.append(item.id)
+        filename(for: item, completion: completion)
+    }
+    @MainActor func reviewCandidate(for item: LibraryImageItem) async -> String? {
+        cleanupReads.append(item.id)
+        return "fixture-\(item.pixelSize)"
+    }
+    @MainActor func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { identity(item) }
     var stops = 0
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
     func canPerform(_ operation: PHAssetEditOperation, on items: [LibraryImageItem]) -> Bool {
-        operation == .content && !items.isEmpty && items.allSatisfy(isCurrent)
+        (operation == .content || (operation == .delete && deletionProvider != nil)) && !items.isEmpty && items.allSatisfy(isCurrent)
     }
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {}
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
