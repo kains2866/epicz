@@ -37,12 +37,15 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public let date: Date
     public let kind: CleanupReviewKind
     public let keys: [CleanupKey]
+    /// Legacy records have no operation identifier and remain independent.
+    public let batchID: UUID?
 
-    fileprivate init(_ kind: CleanupReviewKind, _ keys: [CleanupKey]) {
+    fileprivate init(_ kind: CleanupReviewKind, _ keys: [CleanupKey], batchID: UUID? = nil) {
         self.id = UUID()
         self.date = Date()
         self.kind = kind
         self.keys = keys
+        self.batchID = batchID
     }
 
     fileprivate enum Slot: Hashable {
@@ -206,6 +209,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         guard keys.count >= 2, Set(keys.map(\.id)).count == keys.count, !(exact && choice == .notSimilar)
         else { throw CleanupReviewError.invalidDecision }
         let sorted = keys.sorted { $0.id < $1.id }
+        let batch = UUID()
         var change = Change()
         if choice == .keepBoth {
             change.remove = sorted.filter(isStaged).compactMap { records[.stage($0.id)] }
@@ -214,7 +218,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
             for a in sorted.prefix(index) where decision(a, b) != choice {
                 if let old = records[.pair(a, b)] { change.remove.append(old) }
                 if let choice, let kind = CleanupReviewKind(rawValue: choice.rawValue) {
-                    change.add.append(Record(kind, [a, b]))
+                    change.add.append(Record(kind, [a, b], batchID: batch))
                 }
             }
         }
@@ -227,8 +231,15 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 
     public func remove(_ record: CleanupReviewRecord) throws {
-        guard record.valid, records[record.slot] == record else { return }
-        try commit(Change(remove: [record]))
+        try remove([record])
+    }
+
+    /// Only reopen the visible members of an operation, atomically. Other
+    /// albums can show a subset of the same batch or already have newer edits.
+    public func remove(_ batch: [CleanupReviewRecord]) throws {
+        guard batch.allSatisfy({ $0.valid && records[$0.slot] == $0 }), Set(batch.map(\.id)).count == batch.count
+        else { throw CleanupReviewError.stalePlan }
+        try commit(Change(remove: batch))
     }
 
     public func undo() throws {

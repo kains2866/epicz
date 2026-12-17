@@ -7,6 +7,35 @@ final class CleanupDecisionTests: XCTestCase {
     private let a = CleanupKey(id: "library/A", version: "1")
     private let b = CleanupKey(id: "library/B", version: "1")
 
+    @MainActor func testReviewOperationSurvivesReopenWithoutGuessingLegacyBatches() throws {
+        let photos = (0..<16).map { CleanupKey(id: "library/\($0)", version: "1") }
+        do {
+            let model = try CleanupDecisions(directory: directory)
+            try model.setDecision(.completed, among: photos)
+            try model.setDecision(.completed, between: a, and: b)
+        }
+        let reopened = try CleanupDecisions(directory: directory)
+        let pairs = reopened.history.filter { !$0.keys.contains(a) }
+        XCTAssertEqual(Set(pairs.compactMap(\.batchID)).count, 1)
+        XCTAssertNotEqual(pairs.first?.batchID, reopened.history.first { $0.keys.contains(a) }?.batchID)
+        let encoded = try JSONEncoder().encode(reopened.history)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+        let batches = Dictionary(grouping: json, by: { $0["batchID"] as? String })
+        XCTAssertEqual(batches.values.map(\.count).sorted(), [1, 120])
+        var legacy = try XCTUnwrap(json.first)
+        legacy.removeValue(forKey: "batchID")
+        let record = try JSONDecoder().decode(CleanupReviewRecord.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(record.kind, .completed)
+        XCTAssertNil(record.batchID)
+        try reopened.remove(pairs)
+        XCTAssertEqual(reopened.history.count, 1)
+        try reopened.undo()
+        XCTAssertEqual(reopened.history.count, 121)
+        try reopened.makeSession().remove(try XCTUnwrap(pairs.first))
+        XCTAssertThrowsError(try reopened.remove(pairs))
+        XCTAssertEqual(reopened.history.count, 120)
+    }
+
     @MainActor func testWindowUndoSharesProtectionsButNeverRevertsAnotherWindow() throws {
         let first = try CleanupDecisions(directory: directory)
         try first.setLocked(true, for: a)
