@@ -11,6 +11,7 @@ import PhotoKitProtocolCore
     private(set) var order = [String]()
     private var requested = Set<CleanupKey>()
     private(set) var unresolved = Set<CleanupKey>()
+    private(set) var unavailableID: String?
     private var task: Task<Void, Never>?
     private var recheck: Task<Void, Never>?
     private var verified = false
@@ -22,6 +23,7 @@ import PhotoKitProtocolCore
         recheck?.cancel()
         recheck = nil
         verified = false
+        unavailableID = nil
     }
 
     func resolve(run: CleanupRun, decisions: CleanupDecisions) {
@@ -83,10 +85,14 @@ import PhotoKitProtocolCore
             // Publish the fixed list before reading potentially large originals.
             run.update?(true)
             for id in order where resolved[id]?.digest == nil {
-                guard !Task.isCancelled, !run.finished, !run.stopped, let photo = resolved[id],
-                      let digest = await Self.localDigest(photo, provider: provider) else { return }
+                guard !Task.isCancelled, !run.finished, !run.stopped, let photo = resolved[id] else { return }
+                let digest = await Self.localDigest(photo, provider: provider)
+                guard !Task.isCancelled, !run.finished, !run.stopped else { return }
+                // An unreadable local resource is still a matched draft. Keep it
+                // visible and retryable without clearing marks or restarting the scan.
+                guard let digest else { unavailableID = id; return }
                 resolved[id]?.digest = digest
-                if !Task.isCancelled { photos[id]?.digest = digest }
+                photos[id]?.digest = digest
             }
             guard !Task.isCancelled, !run.finished, Self.fullLibrary(run) else { return }
             photos = resolved

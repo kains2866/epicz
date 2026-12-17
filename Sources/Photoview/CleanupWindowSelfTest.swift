@@ -286,6 +286,32 @@ import PhotoKitProtocolCore
         while queueRun.pendingReview.isChecking && Date() < queueDeadline { try? await Task.sleep(for: .milliseconds(10)) }
         check(queueDecisions.staged == drafts && pending.rows.count == drafts.count && pending.canDelete && probe.calls == 0,
               "Command-Z restores the exact pending list and rechecks it without deleting anything")
+        // Simulate a local original that is no longer available when Undo puts
+        // the photo back. The main scan stays paused, even while retrying.
+        let unavailable = IndexPath(item: 48, section: 0)
+        pending.grid.selectionIndexPaths = [unavailable]
+        pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: [unavailable])
+        queueWindow.sendEvent(delete)
+        let identity = library.identity
+        library.identity = { $0.id == "41087" ? nil : identity($0) }
+        queueWindow.sendEvent(undo)
+        let pendingDeadline = Date().addingTimeInterval(12)
+        while queueRun.pendingReview.isChecking && Date() < pendingDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        let retryCheck = descendants(queueRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.retryPending" }
+        check(pending.debugProgressText.contains("IMG_0041087.JPG") && primary?.toolTip?.contains("IMG_0041087.JPG") == true &&
+              !pending.canDelete && pending.obsoleteDrafts.isEmpty && queueDecisions.staged == drafts && pending.rows.count == 58,
+              "the blocked queue names the unavailable photo and preserves every mark")
+        check(retryCheck?.isHiddenOrHasHiddenAncestor == false && retryCheck?.isEnabled == true,
+              "the blocked queue offers a retry without starting a new scan")
+        try? await Task.sleep(for: .milliseconds(150))
+        capturePanel(queueWindow, "pending-unavailable")
+        library.identity = identity
+        retryCheck?.performClick(nil)
+        check(queueRun.pendingReview.isChecking && primary?.isEnabled == false, "retry cannot submit the previous queue")
+        while queueRun.pendingReview.isChecking && Date() < pendingDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        check(pending.run === queueRun && queueRun.paused && queueRun.completed == 0 && pending.canDelete &&
+              retryCheck?.isHidden == true && pending.debugProgressText.hasPrefix(readyText) &&
+              queueDecisions.staged == drafts && probe.calls == 0, "retry verifies the same 58 drafts without resuming or deleting")
         pending.performReviewAction("stop")
         check(queueRun.stopped && !pending.canDelete && primary?.isEnabled == false && primary?.toolTip == cleanupText("retry") &&
               !pending.actionKeys.contains("stop") && pending.rows.count == 58, "stopping preserves the queue and explains how to restart")
@@ -393,6 +419,8 @@ import PhotoKitProtocolCore
                         check(labels.contains { $0.contains(expected) }, "\(label) explains the affected photos")
                         capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : "keep-conflict")
                         if controller !== review {
+                            let names = descendants(content).compactMap { $0 as? NSTextView }.first { $0.string.contains("IMG_") }
+                            check(names?.string == "#1 · IMG_0003.JPG\n#2 · IMG_0003.JPG", "the confirmation identifies the two same-name photos in grid order")
                             check(!labels.contains { $0.contains(cleanupText("last")) || $0.contains(cleanupText("warning")) },
                                   "album removal does not warn of deleting the last copy")
                         }
@@ -418,7 +446,8 @@ import PhotoKitProtocolCore
         albumSource.deletionProvider = probe
         albumSource.canEditAlbumMembership = true
         let editable = LibraryAlbum(id: "favorites", title: "Summer", membership: .remove)
-        let members = FakeAssets(count: 2, modificationDate: updated)
+        // Assets 3 and 5 share a filename, dimensions and modification date.
+        let members = FakeAssets(count: 3, offset: 3, modificationDate: updated)
         let albumPanel = CleanupWindowController(parent: parent, source: .photos(albumSource, members, editable.title, editable, false)) { _ in }
         albumPanel.present()
         guard let albumRun = albumPanel.run, let albumRoot = albumPanel.window?.contentView else { return 1 }
@@ -426,7 +455,7 @@ import PhotoKitProtocolCore
         albumPanel.section = .pending
         do { try albumPanel.decisions?.setStaged(true, for: Set(drafts.prefix(1))) } catch { return 1 }
         var albumKeys = Set<CleanupKey>()
-        for i in 0..<members.count {
+        for i in [0, 2] {
             guard let (photo, _) = await albumRun.readAsset(members.item(at: i), respectPause: false) else { return 1 }
             albumKeys.insert(photo.key)
         }
@@ -438,6 +467,11 @@ import PhotoKitProtocolCore
               "a paused album explains that verification alone does not enable deletion")
         albumRun.paused = false
         while !albumRun.finished && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        albumRoot.layoutSubtreeIfNeeded()
+        let titles = albumPanel.grid.visibleItems().compactMap { $0.view.toolTip }
+        check(titles.contains { $0.hasPrefix("#1 · IMG_0003.JPG") } && titles.contains { $0.hasPrefix("#2 · IMG_0003.JPG") },
+              "same-name photos in the pending grid can be matched to the confirmation")
+        if let panel = albumPanel.window { capturePanel(panel, "pending-same-name") }
         let remove = descendants(albumRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.remove" }
         let explanation = L10n.f("membership.confirmRemove", "Remove %1$d from %2$@", 2, editable.title)
         cancelConfirmation("album removal", destructive: true, expected: explanation, controller: albumPanel) { remove?.performClick(nil) }

@@ -20,6 +20,7 @@ struct CleanupRow {
     var keeper: String?
     var crop: CGRect?
     var records: [CleanupReviewRecord] = []
+    var pendingPrefix = ""
     var record: CleanupReviewRecord? { records.first }
 }
 
@@ -85,10 +86,18 @@ struct CleanupRow {
         case .pending:
             let independent = !run.finished && run.source.provider != nil && run.namespace != nil
             let pending = independent ? run.pendingReview.photos : photos
+            var firstByName = [String: Int]()
             for id in independent ? run.pendingReview.order : run.order {
                 guard let photo = pending[id], decisions.isStaged(photo.key),
                       run.photoForReview(id)?.key == photo.key else { continue }
+                let index = rows.count
                 rows.append(CleanupRow(id: id, ids: [id], title: section.title))
+                // Even date and dimensions may match. Number only repeated names,
+                // using the position in this list, never the library's asset ID.
+                if let first = firstByName[photo.name] {
+                    rows[first].pendingPrefix = "#\(first + 1) · "
+                    rows[index].pendingPrefix = "#\(index + 1) · "
+                } else { firstByName[photo.name] = index }
             }
         case .quality, .locked:
             for id in run.order {

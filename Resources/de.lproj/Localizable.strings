@@ -220,6 +220,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.keepConflict" = "Auch %d der ausgewählten Fotos werden zum Löschen vorgemerkt.";
 "cleanup.ui.waitForScan" = "In dieser Ansicht können Sie das Löschen erst nach dem Scan bestätigen.";
 "cleanup.ui.pendingChecking" = "Die vorgemerkten Fotos werden geprüft. Danach können Sie sie löschen.";
+"cleanup.ui.pendingUnavailable" = "%@ konnte nicht geprüft werden. Prüfe, ob das Original geladen ist.";
 "cleanup.ui.pendingVerified" = "Zum Löschen vorgemerkt und geprüft (%d)";
 "cleanup.ui.syncing" = "Gespeicherte Ergebnisse während der Synchronisierung der Mediathek";
 "cleanup.ui.synced" = "Mediathek synchronisiert · %d Änderungen";

@@ -220,6 +220,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.keepConflict" = "Fotos selecionadas que também serão marcadas para exclusão: %d.";
 "cleanup.ui.waitForScan" = "Nesta visualização, aguarde o fim da análise para confirmar a exclusão.";
 "cleanup.ui.pendingChecking" = "Verificando as fotos pendentes. Você poderá apagá-las após a verificação.";
+"cleanup.ui.pendingUnavailable" = "Não foi possível verificar %@. Confira se o original foi baixado.";
 "cleanup.ui.pendingVerified" = "Fotos pendentes verificadas (%d)";
 "cleanup.ui.syncing" = "Exibindo os resultados salvos durante a sincronização da fototeca";
 "cleanup.ui.synced" = "Fototeca sincronizada · %d alterações";

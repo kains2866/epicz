@@ -42,7 +42,9 @@ Choose **Verify all resources** to check every original, including those without
 
 With the index enabled, you can resume the same scan within five minutes of closing Cleanup. With full Photos access, epicz also saves the last completed **All Photos** scan on your Mac, including filenames, photo metadata and groups. Reopen the same view and sort order after a restart to sync added, edited and removed photos. If the change history is incomplete, epicz checks the scope again using compatible cached analyses.
 
-With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. In **Pending deletion**, select photos and press `⌫` to take them off the list. The delete and album removal buttons apply to the entire list shown in the confirmation, even if only one photo is selected. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
+With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. If the separate check can’t read a photo, epicz shows its filename. Make sure the original is downloaded in Photos, then click **Retry** to check the pending list again. The main scan can stay paused.
+
+In **Pending deletion**, select photos and press `⌫` to take them off the list. The delete and album removal buttons apply to the entire list shown in the confirmation, even if only one photo is selected. If multiple photos have the same filename, match their list numbers in the grid and confirmation. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
 
 ## Find, edit and deliver photos
 

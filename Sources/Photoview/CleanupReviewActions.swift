@@ -260,11 +260,18 @@ extension CleanupWindowController {
         text.font = .systemFont(ofSize: 13)
         text.textColor = .labelColor
         let reviewed = destructive && !run.finished ? run.pendingReview.photos : run.photos
-        text.string = plan.items.compactMap { item in
-            guard let photo = reviewed[item.key.id], photo.key == item.key else { return nil }
+        var prefixes = [String: String]()
+        if destructive {
+            for row in rows where !row.pendingPrefix.isEmpty { prefixes[row.id] = row.pendingPrefix }
+        }
+        var names = [String]()
+        for item in plan.items {
+            guard let photo = reviewed[item.key.id], photo.key == item.key else { return false }
             let name = photo.file?.urls.map(\.lastPathComponent).joined(separator: " + ") ?? photo.name
-            return name + (item.favorite ? " ♥" : "") + (item.edited ? " ✎" : "") + (item.hardLink ? " · " + cleanupText("hardlink") : "")
-        }.joined(separator: "\n")
+            let badges = (item.favorite ? " ♥" : "") + (item.edited ? " ✎" : "") + (item.hardLink ? " · " + cleanupText("hardlink") : "")
+            names.append((prefixes[photo.id] ?? "") + name + badges)
+        }
+        text.string = names.joined(separator: "\n")
         list.documentView = text
         alert.accessoryView = list
         let accept = alert.addButton(withTitle: title)

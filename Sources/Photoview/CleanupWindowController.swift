@@ -58,6 +58,7 @@ private final class CleanupPanel: NSWindow {
     private let undoButton = NSButton()
     private let suggestedButton = NSButton()
     private let removeButton = NSButton()
+    private let retryPendingButton = NSButton()
     private let pause = NSButton()
     private let actions = NSPopUpButton(frame: .zero, pullsDown: true)
     private let pendingButton = NSButton()
@@ -148,6 +149,8 @@ private final class CleanupPanel: NSWindow {
         suggestedButton.identifier = NSUserInterfaceItemIdentifier("cleanup.suggested")
         configure(removeButton, cleanupText("remove"), #selector(removeFromAlbum))
         removeButton.identifier = NSUserInterfaceItemIdentifier("cleanup.remove")
+        configure(retryPendingButton, L10n.t("photoLibrary.retry", "重试"), #selector(retryPending))
+        retryPendingButton.identifier = .init("cleanup.retryPending")
         configure(undoButton, L10n.t("menu.undo", "撤销"), #selector(undoFeedback))
         undoButton.toolTip = cleanupToolTip(undoButton.title, shortcut: "⌘Z")
         undoButton.controlSize = .small
@@ -207,7 +210,7 @@ private final class CleanupPanel: NSWindow {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         let top = NSStackView(views: [back, sectionButton, scopeTitle, scope, previous, position, next, NSView(), pendingButton, pause, actions])
-        for view in [status, notice, NSView(), indexHint, suggestedButton, removeButton, primary] as [NSView] {
+        for view in [status, notice, NSView(), indexHint, suggestedButton, retryPendingButton, removeButton, primary] as [NSView] {
             tools.addArrangedSubview(view)
         }
         tools.setClippingResistancePriority(.defaultLow, for: .horizontal)
@@ -338,7 +341,7 @@ private final class CleanupPanel: NSWindow {
 
     private func layoutReviewActions() {
         let width = (window?.contentView?.bounds.width ?? 0) - 32
-        for button in Array(reviewButtons.values) + [suggestedButton, removeButton, primary, pendingButton, pause, actions, sectionButton] {
+        for button in Array(reviewButtons.values) + [suggestedButton, retryPendingButton, removeButton, primary, pendingButton, pause, actions, sectionButton] {
             button.controlSize = width < 820 ? .small : .regular
         }
         footer.spacing = width < 820 ? 4 : 8
@@ -395,6 +398,13 @@ private final class CleanupPanel: NSWindow {
 
     @objc private func queueSuggested() { performReviewAction("suggested") }
     @objc private func removeFromAlbum() { performReviewAction("remove") }
+    @objc private func retryPending() {
+        guard !checking, !mutation.isBusy, !refreshingLibrary, focused == nil,
+              let run, let decisions, pendingReadFailure != nil else { return }
+        run.pendingReview.resolve(run: run, decisions: decisions)
+        updateProgress(run)
+        controls()
+    }
     @objc private func showIndexSettings() { SettingsWindowController.shared.show(.general) }
     @objc private func undoFeedback() {
         guard !feedbackBar.isHidden, let feedbackUndoTime, feedbackUndoTime == decisions?.lastUndoTime else { return }
@@ -641,6 +651,8 @@ private final class CleanupPanel: NSWindow {
                 parts.append(cleanupText("pendingChecking"))
             } else if !obsoleteDrafts.isEmpty {
                 parts.append(actionTitle("staleDrafts", ids: []))
+            } else if let pendingReadFailure {
+                parts.append(pendingReadFailure)
             } else if !scan.finished, !scan.pendingReview.order.isEmpty, let decisions, CleanupPendingReview.fullLibrary(scan) {
                 let ids = Set(scan.pendingReview.order)
                 parts.append(scan.pendingReview.ready(ids: ids, run: scan, decisions: decisions)
@@ -773,7 +785,7 @@ private final class CleanupPanel: NSWindow {
             let title = row.ids.count > 1 ? "\(row.title)  ·  \(index + 1) / \(rows.count)  ·  " + L10n.f("cleanup.detail.count", "%d 张", row.ids.count) : row.title
             return CleanupGridGroup(id: row.id, title: title, items: row.ids.compactMap { id in
                 guard let photo = run.photoForReview(id) else { return nil }
-                return CleanupGridItem(id: id, title: photo.name, detail: photo.detail, locked: decisions.isLocked(photo.key),
+                return CleanupGridItem(id: id, title: row.pendingPrefix + photo.name, detail: photo.detail, locked: decisions.isLocked(photo.key),
                                        staged: decisions.isStaged(photo.key), suggested: row.keeper == id)
             })
         }, selected: selected, flat: section.flat, image: reader())
@@ -813,7 +825,7 @@ private final class CleanupPanel: NSWindow {
     private func comparisonItems(_ row: CleanupRow, run: CleanupRun) -> [CleanupComparisonItem] {
         row.ids.compactMap { id in
             guard let photo = run.photoForReview(id) else { return nil }
-            return CleanupComparisonItem(id: id, title: photo.name, detail: photo.detail,
+            return CleanupComparisonItem(id: id, title: row.pendingPrefix + photo.name, detail: photo.detail,
                 crop: id == row.ids.first ? nil : row.crop, locked: decisions?.isLocked(photo.key) == true,
                 staged: decisions?.isStaged(photo.key) == true, suggested: row.keeper == id)
         }
@@ -946,6 +958,13 @@ private final class CleanupPanel: NSWindow {
         layoutReviewActions()
     }
 
+    private var pendingReadFailure: String? {
+        guard section == .pending, !stale, let run, !run.finished, let id = run.pendingReview.unavailableID,
+              CleanupPendingReview.fullLibrary(run), let photo = run.pendingReview.photos[id] else { return nil }
+        let name = (rows.first { $0.id == id }?.pendingPrefix ?? "") + photo.name
+        return L10n.f("cleanup.ui.pendingUnavailable", "无法核对 %@。请检查原件是否已下载。", name)
+    }
+
     private var pendingRestriction: String? {
         guard let run else { return stale ? cleanupText("retry") : L10n.t("cleanup.waiting", "正在检查…") }
         if run.namespace == nil { return L10n.t("photoLibrary.review.readOnly", "只读复查，不会修改、移动或删除照片") }
@@ -1005,8 +1024,13 @@ private final class CleanupPanel: NSWindow {
         primary.toolTip = cleanupToolTip(title, shortcut: section == .pending ? nil : "↩")
         primary.setAccessibilityLabel(title)
         primary.isEnabled = idle && !rows.isEmpty && (section != .pending || canDelete)
+        let failure = pendingReadFailure
+        retryPendingButton.isHidden = inGroup || failure == nil
+        retryPendingButton.isEnabled = idle && failure != nil
+        retryPendingButton.toolTip = failure
         if section == .pending && idle && !primary.isEnabled {
             if let pendingRestriction { primary.toolTip = pendingRestriction }
+            else if let failure { primary.toolTip = failure }
             else if let run, !run.finished && !CleanupPendingReview.fullLibrary(run) { primary.toolTip = cleanupText("waitForScan") }
             else if let run, !run.finished && run.pendingReview.isChecking { primary.toolTip = cleanupText("pendingChecking") }
             else if !obsoleteDrafts.isEmpty { primary.toolTip = actionTitle("staleDrafts", ids: []) }
