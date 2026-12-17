@@ -4,6 +4,18 @@ import Foundation
 protocol LibraryDeletionProviding {
     /// Completes on the main queue after the system transaction finishes.
     func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void)
+    /// Cleanup also owns a revocable review decision. The production adapter
+    /// rechecks it on the transaction queue after validating asset versions.
+    func delete(_ items: [LibraryImageItem], whileCurrent: @escaping () -> Bool,
+                completion: @escaping (Result<Void, LibraryDeletionError>) -> Void)
+}
+
+extension LibraryDeletionProviding {
+    func delete(_ items: [LibraryImageItem], whileCurrent: @escaping () -> Bool,
+                completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
+        guard whileCurrent() else { return completion(.failure(.changed)) }
+        delete(items, completion: completion)
+    }
 }
 
 enum LibraryDeletionError: LocalizedError {
@@ -61,12 +73,19 @@ struct SystemPhotoLibraryDeletion<Access: LibraryDeletionAccess>: LibraryDeletio
     let access: Access
 
     func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
+        delete(items, whileCurrent: { true }, completion: completion)
+    }
+
+    func delete(_ items: [LibraryImageItem], whileCurrent: @escaping () -> Bool,
+                completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<Void, LibraryDeletionError>
             do {
                 _ = try checkedAssets(items)
+                guard whileCurrent() else { throw LibraryDeletionError.changed }
                 try access.transact {
                     let current = try checkedAssets(items)
+                    guard whileCurrent() else { throw LibraryDeletionError.changed }
                     access.delete(current)
                 }
                 result = .success(())

@@ -138,7 +138,11 @@ final class CleanupMutation {
                 return complete([], LibraryDeletionError.unsupported.errorDescription)
             }
             let ids = Set(versions.keys)
-            provider.delete(selection) { result in
+            provider.delete(selection, whileCurrent: { [self] in
+                let valid = { self.operation == token && whileCurrent() }
+                if Thread.isMainThread { return valid() }
+                return DispatchQueue.main.sync(execute: valid)
+            }) { result in
                 switch result {
                 case .success: complete(ids, nil)
                 case .failure(let error): complete([], error.errorDescription)
