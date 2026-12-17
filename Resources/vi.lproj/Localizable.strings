@@ -221,6 +221,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.waitForScan" = "Ở chế độ này, hãy chờ quét xong rồi xác nhận xóa.";
 "cleanup.ui.pendingChecking" = "Đang kiểm tra ảnh chờ xóa. Bạn có thể xóa sau khi kiểm tra xong.";
 "cleanup.ui.previewFromList" = "Bấm vào tên tệp để đóng hộp thoại và xem trước ảnh.";
+"cleanup.ui.unavailableCount" = "Không khả dụng (%d)";
+"cleanup.ui.downloadOriginals" = "Kiểm tra xem các ảnh gốc đã được tải về trong ứng dụng Ảnh chưa.";
 "cleanup.ui.pendingUnavailable" = "Không thể xác minh %@. Hãy kiểm tra xem ảnh gốc đã được tải về chưa.";
 "cleanup.ui.pendingVerified" = "Đã xác minh %d ảnh chờ xóa";
 "cleanup.ui.syncing" = "Hiển thị kết quả đã lưu trong khi đồng bộ hóa thư viện";

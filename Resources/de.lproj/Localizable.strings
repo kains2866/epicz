@@ -221,6 +221,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.waitForScan" = "In dieser Ansicht können Sie das Löschen erst nach dem Scan bestätigen.";
 "cleanup.ui.pendingChecking" = "Die vorgemerkten Fotos werden geprüft. Danach können Sie sie löschen.";
 "cleanup.ui.previewFromList" = "Klicke auf einen Dateinamen, um den Dialog zu schließen und das Foto anzusehen.";
+"cleanup.ui.unavailableCount" = "Nicht verfügbar (%d)";
+"cleanup.ui.downloadOriginals" = "Prüfe in „Fotos“, ob die Originale geladen sind.";
 "cleanup.ui.pendingUnavailable" = "%@ konnte nicht geprüft werden. Prüfe, ob das Original geladen ist.";
 "cleanup.ui.pendingVerified" = "Zum Löschen vorgemerkt und geprüft (%d)";
 "cleanup.ui.syncing" = "Gespeicherte Ergebnisse während der Synchronisierung der Mediathek";

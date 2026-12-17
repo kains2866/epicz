@@ -221,6 +221,8 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.ui.waitForScan" = "En esta vista, espera a que termine el análisis antes de confirmar la eliminación.";
 "cleanup.ui.pendingChecking" = "Verificando las fotos pendientes. Podrás eliminarlas al finalizar la verificación.";
 "cleanup.ui.previewFromList" = "Haz clic en un nombre de archivo para cerrar este diálogo y ver la foto.";
+"cleanup.ui.unavailableCount" = "No disponibles (%d)";
+"cleanup.ui.downloadOriginals" = "Comprueba en Fotos que se hayan descargado los originales.";
 "cleanup.ui.pendingUnavailable" = "No se pudo verificar %@. Comprueba si se descargó el original.";
 "cleanup.ui.pendingVerified" = "Fotos pendientes verificadas (%d)";
 "cleanup.ui.syncing" = "Se muestran los resultados guardados mientras se sincroniza la fototeca";

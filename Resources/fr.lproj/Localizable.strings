@@ -221,6 +221,8 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.waitForScan" = "Dans cette vue, attendez la fin de l’analyse avant de confirmer la suppression.";
 "cleanup.ui.pendingChecking" = "Vérification des photos en attente. Vous pourrez ensuite les supprimer.";
 "cleanup.ui.previewFromList" = "Cliquez sur un nom de fichier pour fermer cette fenêtre et afficher la photo.";
+"cleanup.ui.unavailableCount" = "Indisponibles (%d)";
+"cleanup.ui.downloadOriginals" = "Vérifiez que les originaux sont téléchargés dans Photos.";
 "cleanup.ui.pendingUnavailable" = "Impossible de vérifier %@. Vérifiez que l’original est téléchargé.";
 "cleanup.ui.pendingVerified" = "Photos à supprimer vérifiées (%d)";
 "cleanup.ui.syncing" = "Résultats enregistrés pendant la synchronisation de la photothèque";

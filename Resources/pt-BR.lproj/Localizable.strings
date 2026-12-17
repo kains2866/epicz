@@ -221,6 +221,8 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.waitForScan" = "Nesta visualização, aguarde o fim da análise para confirmar a exclusão.";
 "cleanup.ui.pendingChecking" = "Verificando as fotos pendentes. Você poderá apagá-las após a verificação.";
 "cleanup.ui.previewFromList" = "Clique no nome de um arquivo para fechar esta janela e visualizar a foto.";
+"cleanup.ui.unavailableCount" = "Indisponíveis (%d)";
+"cleanup.ui.downloadOriginals" = "Confira se os originais foram baixados no app Fotos.";
 "cleanup.ui.pendingUnavailable" = "Não foi possível verificar %@. Confira se o original foi baixado.";
 "cleanup.ui.pendingVerified" = "Fotos pendentes verificadas (%d)";
 "cleanup.ui.syncing" = "Exibindo os resultados salvos durante a sincronização da fototeca";

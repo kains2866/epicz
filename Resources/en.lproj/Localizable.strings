@@ -233,6 +233,8 @@ Drop a folder or image to open";
 "cleanup.ui.waitForScan" = "In this view, wait for the scan to finish before confirming deletion.";
 "cleanup.ui.pendingChecking" = "Checking pending photos. You can delete them when verification finishes.";
 "cleanup.ui.previewFromList" = "Click a filename to close this dialog and preview the photo.";
+"cleanup.ui.unavailableCount" = "Unavailable (%d)";
+"cleanup.ui.downloadOriginals" = "Check that the originals are downloaded in Photos.";
 "cleanup.ui.pendingUnavailable" = "Can’t verify %@. Check that the original is downloaded.";
 "cleanup.ui.pendingVerified" = "Verified for deletion (%d)";
 "cleanup.ui.syncing" = "Showing saved results while syncing library changes";

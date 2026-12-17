@@ -318,18 +318,36 @@ import PhotoKitProtocolCore
         while queueRun.pendingReview.isChecking && Date() < queueDeadline { try? await Task.sleep(for: .milliseconds(10)) }
         check(queueDecisions.staged == drafts && pending.rows.count == drafts.count && pending.canDelete && probe.calls == 0,
               "Command-Z restores the exact pending list and rechecks it without deleting anything")
-        // Simulate a local original that is no longer available when Undo puts
-        // the photo back. The main scan stays paused, even while retrying.
-        let unavailable = IndexPath(item: 48, section: 0)
-        pending.grid.selectionIndexPaths = [unavailable]
-        pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: [unavailable])
+        // Undo brings back multiple unavailable originals while the main scan stays paused.
+        let unavailable = Set([1, 48, 57].map { IndexPath(item: $0, section: 0) })
+        pending.grid.selectionIndexPaths = unavailable
+        pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: unavailable)
         queueWindow.sendEvent(delete)
         let identity = library.identity
-        library.identity = { $0.id == "41087" ? nil : identity($0) }
+        library.identity = { ["41040", "41087", "41096"].contains($0.id) ? nil : identity($0) }
         queueWindow.sendEvent(undo)
         let pendingDeadline = Date().addingTimeInterval(12)
         while queueRun.pendingReview.isChecking && Date() < pendingDeadline { try? await Task.sleep(for: .milliseconds(10)) }
         let retryCheck = descendants(queueRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.retryPending" }
+        let details = descendants(queueRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.unavailable" }
+        check(details?.isHiddenOrHasHiddenAncestor == false && details?.title.contains("3") == true &&
+              !pending.canDelete && queueDecisions.staged == drafts, "one check reports all three blocked originals")
+        let showFailures = Timer(timeInterval: 0.35, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
+                let names = descendants(content).compactMap { $0 as? NSTextView }.first { $0.string.contains("IMG_") }
+                check(names?.string == "IMG_0041040.JPG\nIMG_0041087.JPG\nIMG_0041096.JPG",
+                      "the list contains every unavailable photo exactly once in grid order")
+                capturePanel(panel, "pending-unavailable-list")
+                NSApp.abortModal()
+            }
+        }
+        RunLoop.main.add(showFailures, forMode: .modalPanel)
+        details?.performClick(nil)
+        showFailures.invalidate()
+        library.identity = { $0.id == "41087" ? nil : identity($0) }
+        retryCheck?.performClick(nil)
+        while queueRun.pendingReview.isChecking && Date() < pendingDeadline { try? await Task.sleep(for: .milliseconds(10)) }
         check(pending.debugProgressText.contains("IMG_0041087.JPG") && primary?.toolTip?.contains("IMG_0041087.JPG") == true &&
               !pending.canDelete && pending.obsoleteDrafts.isEmpty && queueDecisions.staged == drafts && pending.rows.count == 58,
               "the blocked queue names the unavailable photo and preserves every mark")
@@ -342,7 +360,7 @@ import PhotoKitProtocolCore
         check(queueRun.pendingReview.isChecking && primary?.isEnabled == false, "retry cannot submit the previous queue")
         while queueRun.pendingReview.isChecking && Date() < pendingDeadline { try? await Task.sleep(for: .milliseconds(10)) }
         check(pending.run === queueRun && queueRun.paused && queueRun.completed == 0 && pending.canDelete &&
-              retryCheck?.isHidden == true && pending.debugProgressText.hasPrefix(readyText) &&
+              retryCheck?.isHidden == true && details?.isHidden == true && pending.debugProgressText.hasPrefix(readyText) &&
               queueDecisions.staged == drafts && probe.calls == 0, "retry verifies the same 58 drafts without resuming or deleting")
         pending.performReviewAction("stop")
         check(queueRun.stopped && !pending.canDelete && primary?.isEnabled == false && primary?.toolTip == cleanupText("retry") &&

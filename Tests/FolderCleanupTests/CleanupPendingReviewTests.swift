@@ -187,6 +187,53 @@ import XCTest
         }
     }
 
+    func testMixedFailuresAreCheckedTogetherAndRetryKeepsTheWholeQueue() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 5, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, [0, 1, 2, 3, 4])
+        run.paused = true
+        let drafts = decisions.staged
+        var reads = [String]()
+        source.onRead = { reads.append($0) }
+        source.cloud = ["1"]
+        source.unavailable = ["3"]
+        let rows = try await resolve(run, decisions)
+        XCTAssertEqual(reads, ["0", "1", "2", "3", "4"])
+        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(run.pendingReview.unavailable, drafts.filter { ["photos:fixture:1", "photos:fixture:3"].contains($0.id) })
+        XCTAssertTrue(run.pendingReview.unresolved.isEmpty)
+        XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        source.cloud = []
+        source.unavailable = []
+        let retried = try await resolve(run, decisions)
+        XCTAssertEqual(retried, rows)
+        XCTAssertTrue(run.pendingReview.unavailable.isEmpty)
+        XCTAssertTrue(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        XCTAssertEqual(decisions.staged, drafts)
+        XCTAssertTrue(run.paused && source.writes.isEmpty)
+
+        reads = []
+        let result = await submit(run, decisions, rows) { _ in
+            source.unavailable = ["0", "4"]
+            return true
+        }
+        XCTAssertTrue(result.isEmpty && source.writes.isEmpty)
+        XCTAssertEqual(reads, ["0", "1", "2", "3", "4"])
+        XCTAssertEqual(run.pendingReview.unavailable, drafts.filter { ["photos:fixture:0", "photos:fixture:4"].contains($0.id) })
+        XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        source.unavailable.remove("4")
+        _ = try await resolve(run, decisions)
+        XCTAssertEqual(run.pendingReview.unavailable.map(\.id), ["photos:fixture:0"])
+        XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        source.unavailable = []
+        _ = try await resolve(run, decisions)
+        XCTAssertTrue(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        XCTAssertTrue(source.writes.isEmpty)
+    }
+
     func testChangedTargetOrPartialGridIsRejectedBeforeConfirmation() async throws {
         let source = try Source()
         let assets = FakeAssets(count: 3, modificationDate: stamp)
@@ -345,13 +392,24 @@ import XCTest
         run.start()
         try await waitUntil { run.finished }
         let targets = run.order.compactMap { run.photos[$0] }
+        let decisions = try await staged(run, [0, 1])
         XCTAssertEqual(targets.count, 2)
         let current = await CleanupPendingReview.verifyLocal(targets, run: run, provider: source)
         XCTAssertTrue(current)
         source.cloud = ["1"]
+        source.unavailable = ["0"]
+        let superseded = await CleanupPendingReview.verifyLocal(targets, run: run, provider: source, whileCurrent: { false })
+        XCTAssertFalse(superseded)
+        XCTAssertTrue(run.pendingReview.unavailable.isEmpty, "A late result cannot block a replacement queue")
         let local = await CleanupPendingReview.verifyLocal(targets, run: run, provider: source)
         XCTAssertFalse(local)
+        XCTAssertEqual(run.pendingReview.unavailable, decisions.staged)
         source.cloud = []
+        _ = try await resolve(run, decisions)
+        XCTAssertEqual(run.pendingReview.unavailable.map(\.id), ["photos:fixture:0"])
+        source.unavailable = []
+        _ = try await resolve(run, decisions)
+        XCTAssertTrue(run.pendingReview.unavailable.isEmpty)
         source.bytes = "edited"
         let consistent = await CleanupPendingReview.verifyLocal(targets, run: run, provider: source)
         XCTAssertFalse(consistent)

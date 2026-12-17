@@ -8,7 +8,29 @@ private final class CleanupFileList: NSTextView {
     private var previewKeys = [CleanupKey]()
     private(set) var previewKey: CleanupKey?
 
-    func setNames(_ names: [String], previewKeys: [CleanupKey]) {
+    @discardableResult static func attach(to alert: NSAlert, names: [String], previewKeys: [CleanupKey] = []) -> CleanupFileList {
+        let height = CGFloat(min(8, max(1, names.count)) * 20 + 24)
+        let list = NSScrollView(frame: NSRect(x: 0, y: 0, width: 370, height: height))
+        list.wantsLayer = true
+        list.layer?.cornerRadius = 8
+        list.layer?.masksToBounds = true
+        list.layer?.borderWidth = 1
+        list.layer?.borderColor = NSColor.separatorColor.cgColor
+        list.hasVerticalScroller = true
+        list.autohidesScrollers = true
+        let text = CleanupFileList(frame: list.bounds)
+        text.isEditable = false
+        text.isVerticallyResizable = true
+        text.textContainerInset = NSSize(width: 8, height: 10)
+        text.font = .systemFont(ofSize: 13)
+        text.textColor = .labelColor
+        text.setNames(names, previewKeys: previewKeys)
+        list.documentView = text
+        alert.accessoryView = list
+        return text
+    }
+
+    private func setNames(_ names: [String], previewKeys: [CleanupKey]) {
         string = names.joined(separator: "\n")
         guard !previewKeys.isEmpty, names.count == previewKeys.count, let textStorage else { return }
         self.previewKeys = previewKeys
@@ -40,6 +62,7 @@ extension CleanupWindowController {
         if run.finished {
             guard !run.restoring, run.valid, run.historyCurrent, run.source.provider?.hasLimitedAccess != true else { return false }
             if section == .pending, CleanupPendingReview.fullLibrary(run), let namespace = run.namespace {
+                guard !run.pendingReview.isChecking, run.pendingReview.unavailable.isEmpty else { return false }
                 let expected = decisions.staged.filter { $0.id.hasPrefix(namespace + ":") }
                 let shown = rows.flatMap(\.ids)
                 return !shown.isEmpty && shown.count == expected.count && shown.allSatisfy { id in
@@ -260,6 +283,18 @@ extension CleanupWindowController {
             requested: Set(ids.compactMap { run.photos[$0]?.key }), decisions: decisions, mode: final ? .review : automatic ? .exactSuggestion : .manual)
     }
 
+    @objc func showUnavailablePhotos() {
+        guard !checking, !mutation.isBusy, focused == nil else { return }
+        let names = unavailableNames
+        guard !names.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.f("cleanup.ui.unavailableCount", "无法核对（%d）", names.count)
+        alert.informativeText = cleanupText("downloadOriginals")
+        CleanupFileList.attach(to: alert, names: names)
+        alert.addButton(withTitle: L10n.t("alert.close", "关闭"))
+        alert.runModal()
+    }
+
     private func confirm(_ plan: CleanupDeletionPlan, title: String, warning: String, run: CleanupRun,
                          destructive: Bool = false, albumOnly: Bool = false) -> Bool {
         let alert = NSAlert()
@@ -272,21 +307,6 @@ extension CleanupWindowController {
         alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last,
                                  destructive ? cleanupText("previewFromList") : ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
-        let height = CGFloat(min(8, max(1, plan.items.count)) * 20 + 24)
-        let list = NSScrollView(frame: NSRect(x: 0, y: 0, width: 370, height: height))
-        list.wantsLayer = true
-        list.layer?.cornerRadius = 8
-        list.layer?.masksToBounds = true
-        list.layer?.borderWidth = 1
-        list.layer?.borderColor = NSColor.separatorColor.cgColor
-        list.hasVerticalScroller = true
-        list.autohidesScrollers = true
-        let text = CleanupFileList(frame: list.bounds)
-        text.isEditable = false
-        text.isVerticallyResizable = true
-        text.textContainerInset = NSSize(width: 8, height: 10)
-        text.font = .systemFont(ofSize: 13)
-        text.textColor = .labelColor
         let reviewed = destructive && !run.finished ? run.pendingReview.photos : run.photos
         var prefixes = [String: String]()
         if destructive {
@@ -299,9 +319,7 @@ extension CleanupWindowController {
             let badges = (item.favorite ? " ♥" : "") + (item.edited ? " ✎" : "") + (item.hardLink ? " · " + cleanupText("hardlink") : "")
             names.append((prefixes[photo.id] ?? "") + name + badges)
         }
-        text.setNames(names, previewKeys: destructive ? plan.items.map(\.key) : [])
-        list.documentView = text
-        alert.accessoryView = list
+        let text = CleanupFileList.attach(to: alert, names: names, previewKeys: destructive ? plan.items.map(\.key) : [])
         let accept = alert.addButton(withTitle: title)
         accept.hasDestructiveAction = destructive
         accept.keyEquivalent = destructive ? "" : "\r"
@@ -342,7 +360,9 @@ extension CleanupWindowController {
             checking = false
             defer { closeIfDetached() }
             if !succeeded.isEmpty || mutation.fileRevision != revision { changed = true; invalidate() }
-            if let message { notice.stringValue = message; notice.toolTip = message }
+            if !run.pendingReview.unavailable.isEmpty, self.run === run, !stale {
+                updateProgress(run)
+            } else if let message { notice.stringValue = message; notice.toolTip = message }
             if !succeeded.isEmpty {
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
                 do { try decisions.finishDeletion(of: keys) } catch { notice.stringValue = cleanupText("error") }
@@ -399,7 +419,7 @@ extension CleanupWindowController {
                 mutation.trash(urls, known: known, expected: expected, whileCurrent: current, completion: finish)
             case let .photos(provider, _, _, _, _):
                 if !albumOnly, CleanupPendingReview.fullLibrary(run),
-                   !(await CleanupPendingReview.verifyLocal(targets, run: run, provider: provider)) {
+                   !(await CleanupPendingReview.verifyLocal(targets, run: run, provider: provider, whileCurrent: current)) {
                     finish([], cleanupText("changed")); return
                 }
                 guard photosCurrent(provider), current() else {
