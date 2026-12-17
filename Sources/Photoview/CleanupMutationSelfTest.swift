@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import Photos
+import CleanupCore
 
 enum CleanupMutationSelfTest {
     private enum Failure: Error { case check(Int) }
@@ -46,11 +47,19 @@ enum CleanupMutationSelfTest {
         _ = try write("raw.dng")
         _ = try write("side.xmp")
         let mutation = CleanupMutation()
+        let reviews = try CleanupDecisions(directory: nil)
+        try reviews.setSeen(true, for: CleanupKey(id: "earlier", version: "1"))
         let files = ["a": [a], "b": [b], "c": [c], "raw": [raw], "side": [side]]
         let result: (Set<String>, String?) = await withCheckedContinuation { continuation in
             mutation.trash(files, known: known, expected: expected) { continuation.resume(returning: ($0, $1)) }
         }
         try check(result.0 == ["a", "b"] && result.1 != nil && mutation.canUndo)
+        try check(mutation.hasUndo(after: reviews.lastUndoTime))
+        let later = CleanupKey(id: "later", version: "1")
+        try reviews.setStaged(true, for: [later])
+        try check(!mutation.hasUndo(after: reviews.lastUndoTime))
+        try reviews.undo()
+        try check(reviews.staged.isEmpty && mutation.hasUndo(after: reviews.lastUndoTime))
         try check([c, raw, side, link].allSatisfy { fm.fileExists(atPath: $0.path) })
         try check(!fm.fileExists(atPath: a.path) && !fm.fileExists(atPath: b.path))
         let journal = RawRestoreJournal.fileURL

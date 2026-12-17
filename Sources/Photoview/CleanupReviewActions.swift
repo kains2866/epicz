@@ -253,7 +253,7 @@ extension CleanupWindowController {
 
     var canUndo: Bool {
         !checking && !mutation.isBusy && window?.attachedSheet == nil &&
-            (mutation.canUndo || decisions?.canUndo == true)
+            (mutation.hasUndo(after: decisions?.lastUndoTime) ? mutation.canUndo : decisions?.canUndo == true)
     }
 
     func undoReview() {
@@ -267,7 +267,7 @@ extension CleanupWindowController {
 
     func undo() {
         guard canUndo else { return }
-        guard mutation.canUndo else { undoReview(); return }
+        guard mutation.hasUndo(after: decisions?.lastUndoTime) else { undoReview(); return }
         checking = true
         controls()
         mutation.undo { [self] message in

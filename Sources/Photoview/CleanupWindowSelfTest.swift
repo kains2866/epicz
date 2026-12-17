@@ -486,6 +486,14 @@ import PhotoKitProtocolCore
         check(flow.focused == nil && flow.rows.isEmpty && flow.decisions?.staged.count == 10, "return to grid after the last pair")
         press(6, "z", modifiers: .command)
         check(flow.decisions?.staged.count == 9 && flow.rows.first?.id == groups.last?.id, "undo restores the last pair")
+        if let decisions = flow.decisions, let group = flow.rows.first, let photo = flow.run?.photos[group.ids[0]], let content = panel.contentView {
+            flow.performReviewAction("lock", targets: [photo.id])
+            let feedback = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.undo" }
+            check(feedback?.isHiddenOrHasHiddenAncestor == false, "feedback offers to undo the latest decision")
+            do { try decisions.makeSession().setLocked(false, for: photo.key) } catch { return 1 }
+            feedback?.performClick(nil)
+            check(decisions.staged.count == 9 && decisions.canUndo, "stale feedback cannot undo an unrelated earlier draft")
+        }
         flow.finish(nil)
         owner.close()
         NSLog("CLEANUP summary failures=%d", failures)

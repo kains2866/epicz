@@ -39,6 +39,7 @@ private final class CleanupPanel: NSWindow {
     private var counts = [CleanupSection: Int]()
     private var reviewGroups = [Set<String>]()
     private var feedbackTask: Task<Void, Never>?
+    private var feedbackUndoTime: TimeInterval?
     private var undoDestination: (section: CleanupSection, id: String)?
     var expanded = Set<UUID>()
     private let scope = NSPopUpButton()
@@ -353,7 +354,10 @@ private final class CleanupPanel: NSWindow {
     @objc private func queueSuggested() { performReviewAction("suggested") }
     @objc private func removeFromAlbum() { performReviewAction("remove") }
     @objc private func showIndexSettings() { SettingsWindowController.shared.show(.general) }
-    @objc private func undoFeedback() { undoReview() }
+    @objc private func undoFeedback() {
+        guard let feedbackUndoTime, feedbackUndoTime == decisions?.lastUndoTime else { return }
+        undoReview()
+    }
 
     private func actOnPhoto(_ key: String, id: String) {
         guard focused?.ids.contains(id) == true else { return }
@@ -707,7 +711,8 @@ private final class CleanupPanel: NSWindow {
         feedbackLabel.stringValue = message
         feedbackLabel.toolTip = message
         feedbackBar.isHidden = false
-        undoButton.isHidden = !undoable || decisions?.canUndo != true
+        feedbackUndoTime = undoable ? decisions?.lastUndoTime : nil
+        undoButton.isHidden = feedbackUndoTime == nil
         feedbackTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
             self?.feedbackBar.isHidden = true
@@ -715,6 +720,7 @@ private final class CleanupPanel: NSWindow {
     }
     private func clearFeedback() {
         feedbackTask?.cancel()
+        feedbackUndoTime = nil
         feedbackBar.isHidden = true
     }
     @objc func leave() {
@@ -831,6 +837,7 @@ private final class CleanupPanel: NSWindow {
         removeButton.toolTip = removeButton.title
         removeButton.isEnabled = idle
         actions.isEnabled = idle
+        if let feedbackUndoTime, feedbackUndoTime != decisions?.lastUndoTime { clearFeedback() }
         undoButton.isEnabled = idle && decisions?.canUndo == true
     }
     func invalidate() {

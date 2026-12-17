@@ -97,6 +97,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     private let state: State
     private var records: [Record.Slot: Record] { state.records }
     private struct Change {
+        let time = ProcessInfo.processInfo.systemUptime
         var remove: [Record] = []
         var add: [Record] = []
         var ids: Set<String> { Set((remove + add).flatMap(\.keys).map(\.id)) }
@@ -106,6 +107,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public var canDelete: Bool { state.unsaved.isEmpty }
     public var staged: Set<CleanupKey> { state.staged }
     public var canUndo: Bool { !undoStack.isEmpty }
+    package var lastUndoTime: TimeInterval? { undoStack.last?.time }
     public var history: [CleanupReviewRecord] { records.values.sorted { $0.date > $1.date } }
 
     public init(directory: URL?) throws {
