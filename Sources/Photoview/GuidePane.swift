@@ -153,7 +153,8 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                     t("cleanup.duplicate", "完全重复"), cleanupText("visual"), t("cleanup.similar", "相似连拍"), t("cleanup.closedEyes", "闭眼"),
                     t("cleanup.blurry", "模糊 / 虚焦"),
                 ].joined(separator: " · "), ContextHelp.cleanupKeys,
-                [cleanupText("lock"), cleanupText("both"), cleanupText("ignore"), cleanupText("later"), cleanupText("undo")].joined(separator: " · "),
+            ] + ContextHelp.reviewKeys + [
+                "⌘Z   " + cleanupText("undo"),
                 cleanupText("stage") + " → " + cleanupText("pending") + " → " + cleanupText("confirm"),
                 cleanupText("remove") + " / " + cleanupText("delete") + " · " + cleanupText("warning"),
                 t("set.cleanupIndex.retention", "清理索引保留") + " · " + t("set.cleanupIndex.note", ""),
