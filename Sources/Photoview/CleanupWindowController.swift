@@ -946,10 +946,17 @@ private final class CleanupPanel: NSWindow {
         layoutReviewActions()
     }
 
+    private var pendingRestriction: String? {
+        guard let run else { return stale ? cleanupText("retry") : L10n.t("cleanup.waiting", "正在检查…") }
+        if run.namespace == nil { return L10n.t("photoLibrary.review.readOnly", "只读复查，不会修改、移动或删除照片") }
+        return run.stopped || stale ? cleanupText("retry") : nil
+    }
+
     private var emptyText: String {
         switch section {
         case .done: return L10n.f("cleanup.ui.emptyReviewed", "当前范围暂无审核记录。使用「%1$@」或「%2$@」后可在这里查看。", cleanupText("seen"), cleanupText("complete"))
         case .pending:
+            if let pendingRestriction { return pendingRestriction }
             if run?.pendingReview.isChecking == true { return cleanupText("pendingChecking") }
             if !obsoleteDrafts.isEmpty { return actionTitle("staleDrafts", ids: []) }
             return L10n.f("cleanup.ui.emptyPending", "暂无待删除照片。勾选照片后，点「%@」。", cleanupText("stage"))
@@ -998,10 +1005,10 @@ private final class CleanupPanel: NSWindow {
         primary.toolTip = cleanupToolTip(title, shortcut: section == .pending ? nil : "↩")
         primary.setAccessibilityLabel(title)
         primary.isEnabled = idle && !rows.isEmpty && (section != .pending || canDelete)
-        if section == .pending && idle && !primary.isEnabled && !stale, let run {
-            if run.stopped { primary.toolTip = cleanupText("retry") }
-            else if !run.finished && !CleanupPendingReview.fullLibrary(run) { primary.toolTip = cleanupText("waitForScan") }
-            else if !run.finished && run.pendingReview.isChecking { primary.toolTip = cleanupText("pendingChecking") }
+        if section == .pending && idle && !primary.isEnabled {
+            if let pendingRestriction { primary.toolTip = pendingRestriction }
+            else if let run, !run.finished && !CleanupPendingReview.fullLibrary(run) { primary.toolTip = cleanupText("waitForScan") }
+            else if let run, !run.finished && run.pendingReview.isChecking { primary.toolTip = cleanupText("pendingChecking") }
             else if !obsoleteDrafts.isEmpty { primary.toolTip = actionTitle("staleDrafts", ids: []) }
             else if !rows.isEmpty { primary.toolTip = cleanupText("pendingBlocked") }
             primary.setAccessibilityHelp(primary.toolTip)
@@ -1015,7 +1022,7 @@ private final class CleanupPanel: NSWindow {
         removeButton.title = actionTitle("remove", ids: [])
         removeButton.toolTip = removeButton.title
         removeButton.isEnabled = idle
-        actions.isEnabled = idle
+        actions.isEnabled = idle && !keys.isEmpty
         if let feedbackUndoTime, feedbackUndoTime != decisions?.lastUndoTime { clearFeedback() }
         undoButton.isEnabled = idle && run?.restoring != true && decisions?.canUndo == true
     }

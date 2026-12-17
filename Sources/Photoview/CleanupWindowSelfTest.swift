@@ -34,6 +34,14 @@ import PhotoKitProtocolCore
         parent.makeKeyAndOrderFront(nil)
         let folder = FolderModel()
         let screenshots = fixtures.appendingPathComponent("screenshots")
+        func capturePanel(_ panel: NSWindow, _ name: String) {
+            // Capture only this test window. AppKit's view cache omits the alert's
+            // material and the system button labels on recent macOS releases.
+            guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(panel.windowNumber),
+                                                      [.bestResolution, .boundsIgnoreFraming]),
+                  let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+            try? data.write(to: screenshots.appendingPathComponent(name + ".png"))
+        }
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8,
             samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         for i in 0..<bitmap.bytesPerPlane { bitmap.bitmapData?[i] = UInt8(truncatingIfNeeded: i * 17) }
@@ -62,6 +70,15 @@ import PhotoKitProtocolCore
             check(views.compactMap { $0 as? NSTextField }.contains {
                 !$0.isHidden && $0.stringValue.contains(cleanupText("seen")) && $0.stringValue.contains(cleanupText("complete"))
             }, "empty reviewed section explains how to review while scanning")
+            let pendingButton = views.compactMap { $0 as? NSButton }.first {
+                $0.identifier?.rawValue == "cleanup.pending" && !$0.isHiddenOrHasHiddenAncestor
+            }
+            pendingButton?.performClick(nil)
+            let primary = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.primary" }
+            let readOnly = L10n.t("photoLibrary.review.readOnly", "Read-only review")
+            check(photos.section == .pending && primary?.isEnabled == false && primary?.toolTip == readOnly &&
+                  views.compactMap { $0 as? NSTextField }.contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == readOnly },
+                  "read-only pending view explains the restriction instead of directing users to a missing action")
         }
         let deadline = Date().addingTimeInterval(35)
         while !review.isScanFinished && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
@@ -70,6 +87,7 @@ import PhotoKitProtocolCore
         check(!source.requests.isEmpty && source.requests.allSatisfy { !$0.network }, "Photos is local only")
         photos.restart()
         photos.restart()
+        check(photos.actionKeys.isEmpty, "a loading scope does not offer commands that need an active scan")
         let updated = Date()
         source.loads.last?.finish([], FakeAssets(count: 2, offset: 1, modificationDate: updated))
         source.loads.first?.finish([], FakeAssets(count: 2))
@@ -213,6 +231,10 @@ import PhotoKitProtocolCore
         pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: [firstPending])
         queueRoot.layoutSubtreeIfNeeded()
         check(pending.grid.visibleRect.minY < 1, "revealing selection actions keeps the first thumbnail in place")
+        if let panel = pending.window {
+            try? await Task.sleep(for: .milliseconds(100))
+            capturePanel(panel, "verified-queue-one-selected")
+        }
         check(pending.selected.count == 1 && primary?.title.contains(L10n.f("cleanup.ui.allCount", "All %d", 58)) == true,
               "with one selection the destructive button still names the whole list")
         var sawWarning = false
@@ -230,10 +252,7 @@ import PhotoKitProtocolCore
                 samples += 1
                 if samples < 4 { return }
                 check(names?.string == expected, "the confirmation lists all 58 filenames in grid order")
-                if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                    content.cacheDisplay(in: content.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent("pending-confirmation.png"))
-                }
+                capturePanel(panel, "pending-confirmation")
                 NSApp.abortModal()
             }
         }
@@ -363,7 +382,8 @@ import PhotoKitProtocolCore
             let controller = controller ?? review
             var presented = false
             let before = controller.decisions?.staged
-            let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+            // Capture the dialog after the opening animation finishes.
+            let timer = Timer(timeInterval: expected == nil ? 0.1 : 0.45, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
                     presented = true
@@ -371,11 +391,7 @@ import PhotoKitProtocolCore
                     if let expected {
                         let labels = descendants(content).compactMap { ($0 as? NSTextField)?.stringValue }
                         check(labels.contains { $0.contains(expected) }, "\(label) explains the affected photos")
-                        if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                            let name = controller !== review ? "album-removal" : destructive ? "pending-files" : "keep-conflict"
-                            content.cacheDisplay(in: content.bounds, to: rep)
-                            try? rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent(name + ".png"))
-                        }
+                        capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : "keep-conflict")
                         if controller !== review {
                             check(!labels.contains { $0.contains(cleanupText("last")) || $0.contains(cleanupText("warning")) },
                                   "album removal does not warn of deleting the last copy")

@@ -97,8 +97,8 @@ extension CleanupWindowController {
     }
 
     func availableActions(for selection: Set<String>) -> [String] {
+        guard let run, let decisions else { return [] }
         var keys = ["full"]
-        guard let run, let decisions else { return keys }
         guard !stale else { return keys }
         if !isScanFinished { keys.append("stop") }
         if section == .pending && focused == nil && !obsoleteDrafts.isEmpty { keys.append("staleDrafts") }
