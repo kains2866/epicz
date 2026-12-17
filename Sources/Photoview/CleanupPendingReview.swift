@@ -117,6 +117,10 @@ import PhotoKitProtocolCore
                   let digest = await localDigest(photo, provider: provider), photo.digest == nil || digest == photo.digest else {
                 return false
             }
+            // A completed scan may have skipped hashing a unique photo. Its
+            // queue verification still applies when the metadata is unchanged.
+            if let queued = run.pendingReview.photos[photo.id], queued.key == photo.key,
+               let expected = queued.digest, expected != digest { return false }
         }
         return !Task.isCancelled && run.valid && run.historyCurrent
     }
