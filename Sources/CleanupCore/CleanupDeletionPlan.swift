@@ -42,6 +42,57 @@ public struct CleanupAlbumRemovalPlan: Sendable {
     public let keys: Set<CleanupKey>
 }
 
+/// Only protections follow a change in link count. Never transfer a pending
+/// deletion to a different directory entry. Build once per review snapshot.
+package struct CleanupFileProtections {
+    private var locks = [String: CleanupKey]()
+    private var linkLocks = [String: Set<CleanupKey>]()
+    private var kept = Set<CleanupKey>()
+    private var keptLinks = Set<CleanupKey>()
+
+    package init(history: [CleanupReviewRecord]) {
+        for record in history where record.kind == .locked || record.kind == .keepBoth {
+            for key in record.keys {
+                let inode = CleanupResourceIdentity.inodeID(forLink: key.id)
+                if record.kind == .locked {
+                    locks[key.id] = key
+                    if let inode { linkLocks[inode, default: []].insert(key) }
+                } else {
+                    kept.insert(key)
+                    if let inode { keptLinks.insert(CleanupKey(id: inode, version: key.version)) }
+                }
+            }
+        }
+    }
+
+    // An inode-only lock predates the split and covers every name. Once a
+    // single name remains it may have been renamed, so honor any path lock.
+    // While links coexist, locking one name still permits removing another.
+    package func isLocked(_ key: CleanupKey) -> Bool {
+        locks[key.id] != nil || linkLocks[key.id] != nil || legacyLock(key.id) != nil
+    }
+
+    private func legacyLock(_ id: String) -> CleanupKey? {
+        CleanupResourceIdentity.inodeID(forLink: id).flatMap { locks[$0] }
+    }
+
+    package func lockKeys(for keys: Set<CleanupKey>) -> Set<CleanupKey> {
+        var result = Set<CleanupKey>()
+        for key in keys {
+            if let direct = locks[key.id] { result.insert(direct) }
+            if let legacy = legacyLock(key.id) { result.insert(legacy) }
+            if let links = linkLocks[key.id] { result.formUnion(links) }
+        }
+        return result
+    }
+
+    package func isKept(_ key: CleanupKey) -> Bool {
+        if kept.contains(key) || keptLinks.contains(key) { return true }
+        guard let inode = CleanupResourceIdentity.inodeID(forLink: key.id) else { return false }
+        return kept.contains(CleanupKey(id: inode, version: key.version))
+    }
+}
+
 /// A snapshot, never an authorization to delete. Rebuild with current verified
 /// source data and .review after staging, including when reopening saved drafts.
 public struct CleanupDeletionPlan: Sendable {

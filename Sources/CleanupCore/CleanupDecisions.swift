@@ -77,6 +77,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         var records: [Record.Slot: Record] = [:]
         var kept: [CleanupKey: Int] = [:]
         var staged = Set<CleanupKey>()
+        var fileProtections: CleanupFileProtections?
         var revision = UUID()
         var unsaved = Set<Record.Slot>()
         private struct Session { weak var value: CleanupDecisions? }
@@ -111,7 +112,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
             guard record.valid, records[record.slot] == nil else { throw CleanupReviewError.invalidDecision }
             apply(record, adding: true)
         }
-        guard !staged.contains(where: { isLocked($0) || isKept($0) }) else {
+        guard !staged.contains(where: { records[.lock($0.id)] != nil || state.kept[$0] != nil }) else {
             throw CleanupReviewError.invalidDecision
         }
         state.register(self)
@@ -125,10 +126,22 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
 
     public func makeSession() -> CleanupDecisions { CleanupDecisions(state: state) }
 
-    public func isLocked(_ key: CleanupKey) -> Bool { records[.lock(key.id)] != nil }
+    // Resolve legacy inode protections identically across the grid, all
+    // windows and final deletion. Rebuild once per change, never per tile.
+    private var fileProtections: CleanupFileProtections {
+        if let cached = state.fileProtections { return cached }
+        let protections = CleanupFileProtections(history: Array(records.values))
+        state.fileProtections = protections
+        return protections
+    }
+    public func isLocked(_ key: CleanupKey) -> Bool {
+        records[.lock(key.id)] != nil || (key.id.hasPrefix("files:") && fileProtections.isLocked(key))
+    }
     public func isSeen(_ key: CleanupKey) -> Bool { records[.seen(key)] != nil }
     public func isStaged(_ key: CleanupKey) -> Bool { staged.contains(key) }
-    public func isKept(_ key: CleanupKey) -> Bool { state.kept[key] != nil }
+    public func isKept(_ key: CleanupKey) -> Bool {
+        state.kept[key] != nil || (key.id.hasPrefix("files:") && fileProtections.isKept(key))
+    }
 
     public func decision(_ a: CleanupKey, _ b: CleanupKey) -> CleanupPairDecision? {
         let slot: Record.Slot = a.id < b.id ? .pair(a, b) : .pair(b, a)
@@ -148,7 +161,8 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public func setLocked(_ locked: Bool, for keys: Set<CleanupKey>) throws {
         guard Set(keys.map(\.id)).count == keys.count else { throw CleanupReviewError.invalidDecision }
         var change = Change()
-        for key in keys where locked != isLocked(key) {
+        let targets = locked ? keys : fileProtections.lockKeys(for: keys)
+        for key in targets where locked != isLocked(key) {
             if let old = records[.lock(key.id)] { change.remove.append(old) }
             if let draft = records[.stage(key.id)] { change.remove.append(draft) }
             if locked { change.add.append(Record(.locked, [key])) }
@@ -249,6 +263,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 
     private func notify() {
+        state.fileProtections = nil
         state.revision = UUID()
         for session in state.sessions {
             NotificationCenter.default.post(name: Self.didChange, object: session)

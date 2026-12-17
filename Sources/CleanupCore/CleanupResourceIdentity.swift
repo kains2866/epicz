@@ -2,7 +2,8 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// A path is only a locator. File identity and content version survive a rename.
+/// Single-link files keep their identity across renames. Multiple names for one
+/// inode need distinct review IDs, but still share the same content version.
 package struct CleanupResourceIdentity: Sendable {
     package let url: URL
     package let id: String
@@ -16,6 +17,7 @@ package struct CleanupResourceIdentity: Sendable {
         let inode: ino_t
         let changeSeconds: Int
         let changeNanos: Int
+        let links: nlink_t
         let size: Int64
 
         init?(_ info: stat) {
@@ -25,6 +27,7 @@ package struct CleanupResourceIdentity: Sendable {
             inode = info.st_ino
             changeSeconds = info.st_ctimespec.tv_sec
             changeNanos = info.st_ctimespec.tv_nsec
+            links = info.st_nlink
             size = info.st_size
         }
     }
@@ -41,9 +44,24 @@ package struct CleanupResourceIdentity: Sendable {
         hardLink = info.st_nlink > 1
         let volume = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
         let birth = info.st_birthtimespec, modified = info.st_mtimespec
-        id = "\(volume ?? String(info.st_dev)):\(info.st_ino):\(birth.tv_sec):\(birth.tv_nsec)"
+        let inodeID = "\(volume ?? String(info.st_dev)):\(info.st_ino):\(birth.tv_sec):\(birth.tv_nsec)"
+        if hardLink {
+            // Do not persist the folder or filename in the index or review history.
+            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+            id = inodeID + Self.linkMarker + Self.hex(SHA256.hash(data: Data(path.utf8)))
+        } else {
+            id = inodeID
+        }
         descriptor = "\(role.utf8.count):\(role)\(format.utf8.count):\(format)"
-        version = "\(descriptor):\(id):\(bytes):\(modified.tv_sec):\(modified.tv_nsec)"
+        version = "\(descriptor):\(inodeID):\(bytes):\(modified.tv_sec):\(modified.tv_nsec)"
+    }
+
+    private static let linkMarker = ":link:"
+
+    /// Older folder decisions identified the inode alone. PhotoKit IDs are opaque.
+    static func inodeID(forLink id: String) -> String? {
+        guard id.hasPrefix("files:"), let marker = id.range(of: linkMarker) else { return nil }
+        return String(id[..<marker.lowerBound])
     }
 
     package var isCurrent: Bool {

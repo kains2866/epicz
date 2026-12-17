@@ -2,6 +2,32 @@ import XCTest
 import CleanupCore
 
 final class CleanupIdentityTests: XCTestCase {
+    func testHardLinksUseCanonicalPathsWithoutChangingContentOrStoringFilenames() throws {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let folder = root.appendingPathComponent("folder"), alias = root.appendingPathComponent("alias")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let a = folder.appendingPathComponent("portrait.jpg"), b = root.appendingPathComponent("portrait.jpg")
+        try Data([1, 2, 3]).write(to: a)
+        func read(_ url: URL) throws -> CleanupResourceIdentity {
+            try XCTUnwrap(CleanupResourceIdentity(url: url, role: "still", format: "jpeg"))
+        }
+        let original = try read(a)
+        try fm.linkItem(at: a, to: b)
+        let linked = try read(a), other = try read(b)
+        XCTAssertFalse(original.isCurrent)
+        XCTAssertNotEqual(linked.id, other.id)
+        XCTAssertEqual(linked.id, try read(alias.appendingPathComponent(a.lastPathComponent)).id)
+        XCTAssertFalse(linked.id.contains(a.lastPathComponent))
+        XCTAssertEqual(linked.version, original.version)
+        XCTAssertEqual(linked.version, other.version)
+        try fm.removeItem(at: b)
+        XCTAssertFalse(linked.isCurrent)
+        XCTAssertEqual(try read(a).id, original.id)
+    }
+
     func testOrderMultiplicityRoleFormatAndBytes() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
