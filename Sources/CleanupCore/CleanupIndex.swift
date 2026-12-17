@@ -76,13 +76,18 @@ public actor CleanupIndex {
         }
     }
 
+    private func discard(_ root: URL) throws {
+        guard try CleanupStorageFiles.index.prepare(root, create: false) != nil else { return }
+        try trash(root)
+    }
+
     private func open() throws -> CleanupIndexDatabase {
         if let database { return database }
         guard let root else { throw Failure.unavailable }
         try lock(root)
         do {
             if needsRebuild {
-                if FileManager.default.fileExists(atPath: root.path) { try trash(root) }
+                try discard(root)
                 needsRebuild = false
             }
             let db: CleanupIndexDatabase
@@ -90,7 +95,7 @@ public actor CleanupIndex {
                 db = try CleanupIndexDatabase(root)
             } catch Failure.corrupt {
                 // Only replace a known-corrupt index, never a busy or read-only database.
-                try trash(root)
+                try discard(root)
                 db = try CleanupIndexDatabase(root)
             }
             database = db
@@ -106,9 +111,7 @@ public actor CleanupIndex {
         let calendar = Calendar(identifier: .gregorian)
         let cutoff = policy == .oneYear ? calendar.date(byAdding: .year, value: -1, to: date)
             : calendar.date(byAdding: .day, value: -policy.rawValue, to: date)
-        if let cutoff {
-            try db.run("DELETE FROM sources WHERE accessed < ?", [.time(cutoff)])
-        }
+        if let cutoff { try db.expire(before: cutoff) }
     }
 
     public func applyRetention(_ policy: CleanupIndexRetention) throws {
@@ -120,9 +123,7 @@ public actor CleanupIndex {
             return
         }
         do {
-            if retention == .disabled, let root, FileManager.default.fileExists(atPath: root.path) {
-                try trash(root)
-            }
+            if retention == .disabled, let root { try discard(root) }
             _ = try open()
             do { try access { try expire($0, for: policy, at: now()) } }
             catch Failure.corrupt { _ = try open() } // A rebuilt index has nothing to expire.
@@ -145,9 +146,11 @@ public actor CleanupIndex {
         sessions.removeAll()
         database = nil
         defer { processLock = nil }
-        guard let root, FileManager.default.fileExists(atPath: root.path) else { return }
+        guard let root else { return }
+        var info = stat()
+        if lstat(root.path, &info) != 0 && errno == ENOENT { return }
         try lock(root)
-        try trash(root)
+        try discard(root)
         needsRebuild = false
     }
 
@@ -162,8 +165,7 @@ public actor CleanupIndex {
                 let date = now()
                 try access { db in
                     try expire(db, for: retention, at: date)
-                    try db.run("INSERT INTO sources VALUES (?,?) ON CONFLICT(source) DO UPDATE SET accessed=excluded.accessed",
-                               [.text(namespace), .time(date)])
+                    try db.recordAccess(namespace, at: date)
                 }
                 enabled = true
             } catch { releaseDatabase() }
@@ -173,7 +175,10 @@ public actor CleanupIndex {
         return ticket
     }
 
-    public func end(_ ticket: Ticket) { sessions.removeValue(forKey: ticket.id) }
+    public func end(_ ticket: Ticket) {
+        guard sessions.removeValue(forKey: ticket.id) != nil else { return }
+        if ticket.persistent && sessions.isEmpty { database?.checkpoint() }
+    }
 
     public func load(id: String, version: String, ticket: Ticket) throws -> Data? {
         guard let session = sessions[ticket.id] else { throw Failure.invalidated }
@@ -227,7 +232,7 @@ public actor CleanupIndex {
                 try db.transaction {
                     let source = CleanupIndexDatabase.Value.text(ticket.namespace)
                     let scopeKey = CleanupIndexDatabase.Value.text(scope)
-                    try db.run("UPDATE sources SET accessed=? WHERE source=?", [.time(now()), source])
+                    try db.recordAccess(ticket.namespace, at: now())
                     for entry in entries {
                         try Task.checkCancellation()
                         guard !entry.id.isEmpty else { throw Failure.invalidBatch }
@@ -238,9 +243,11 @@ public actor CleanupIndex {
                             DO UPDATE SET version=excluded.version, payload=excluded.payload
                             WHERE version<>excluded.version OR payload<>excluded.payload
                             """, [source, id, version, .bytes(entry.data)])
-                        try db.run("INSERT OR REPLACE INTO members VALUES (?,?,?,?)", [source, scopeKey, id, version])
                     }
-                    try db.run("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?)", [source, scopeKey, .number(checkpoint)])
+                    try db.run("""
+                        INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(source,scope)
+                        DO UPDATE SET progress=excluded.progress WHERE progress<>excluded.progress
+                        """, [source, scopeKey, .number(checkpoint)])
                     try Task.checkCancellation()
                 }
             }
@@ -259,14 +266,8 @@ public actor CleanupIndex {
 private final class CleanupIndexLock {
     private let fd: Int32
     init(_ root: URL) throws {
-        try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let fd = Darwin.open(root.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw CleanupIndex.Failure.unavailable }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            Darwin.close(fd)
-            throw CleanupIndex.Failure.unavailable
-        }
-        self.fd = fd
+        fd = try CleanupStorageFiles.index.lock(in: root.deletingLastPathComponent(),
+                                                name: root.lastPathComponent + ".lock", privateDirectory: false)
     }
     deinit { Darwin.close(fd) }
 }
@@ -277,15 +278,22 @@ private final class CleanupIndexDatabase {
     private let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     init(_ root: URL) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        var handle: OpaquePointer?
-        guard sqlite3_open(root.appendingPathComponent("index.sqlite").path, &handle) == SQLITE_OK, let handle else {
-            sqlite3_close(handle)
-            throw CleanupIndex.Failure.unavailable
+        db = try CleanupStorageFiles.index.openDatabase(in: root)
+        var mode: Int32 = 0
+        try run("PRAGMA auto_vacuum") { mode = sqlite3_column_int($0, 0) }
+        if mode != 2 {
+            try run("PRAGMA auto_vacuum=INCREMENTAL")
+            try run("PRAGMA auto_vacuum") { mode = sqlite3_column_int($0, 0) }
         }
-        db = handle
         try run("PRAGMA journal_mode=WAL")
+        try run("PRAGMA journal_size_limit=4194304")
         try run("PRAGMA foreign_keys=ON")
+        try run("DROP TABLE IF EXISTS members")
+        if mode == 0 {
+            // Older databases need a one-time rebuild outside any transaction.
+            // A busy or full volume can defer this optimization until the next open.
+            do { try run("VACUUM") } catch CleanupIndex.Failure.unavailable {}
+        }
         try run("CREATE TABLE IF NOT EXISTS sources(source TEXT PRIMARY KEY, accessed REAL NOT NULL)")
         let source = "source TEXT NOT NULL REFERENCES sources(source) ON DELETE CASCADE"
         try run("""
@@ -293,16 +301,47 @@ private final class CleanupIndexDatabase {
                 payload BLOB NOT NULL, PRIMARY KEY(source,id)) WITHOUT ROWID
             """)
         try run("""
-            CREATE TABLE IF NOT EXISTS members(\(source), scope TEXT NOT NULL, id TEXT NOT NULL,
-                version TEXT NOT NULL, PRIMARY KEY(source,scope,id)) WITHOUT ROWID
-            """)
-        try run("""
             CREATE TABLE IF NOT EXISTS checkpoints(\(source), scope TEXT NOT NULL,
                 progress INTEGER NOT NULL, PRIMARY KEY(source,scope)) WITHOUT ROWID
             """)
     }
 
-    deinit { sqlite3_close(db) }
+    deinit {
+        checkpoint()
+        sqlite3_close(db)
+    }
+
+    func checkpoint() {
+        sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+    }
+
+    func expire(before date: Date) throws {
+        // Keep a cache hit read-only even when another SQLite connection holds a write lock.
+        var expired = false
+        try run("SELECT 1 FROM sources WHERE accessed < ? LIMIT 1", [.time(date)]) { _ in expired = true }
+        guard expired else { return }
+        try run("DELETE FROM sources WHERE accessed < ?", [.time(date)])
+        // Reclaim pages in bounded transactions. SQLite returns one row per freed
+        // page, so a single sqlite3_step would only shrink the file by one page.
+        var reclaimed: Int
+        repeat {
+            reclaimed = 0
+            try run("PRAGMA incremental_vacuum(1024)") { _ in reclaimed += 1 }
+            checkpoint()
+        } while reclaimed == 1024
+    }
+
+    func recordAccess(_ namespace: String, at date: Date) throws {
+        var recent = false
+        try run("SELECT accessed FROM sources WHERE source=?", [.text(namespace)]) { row in
+            let age = date.timeIntervalSince1970 - sqlite3_column_double(row, 0)
+            // Persist access at most once per five minutes, even across launches.
+            recent = (0..<300).contains(age)
+        }
+        guard !recent else { return }
+        try run("INSERT INTO sources VALUES (?,?) ON CONFLICT(source) DO UPDATE SET accessed=excluded.accessed",
+                [.text(namespace), .time(date)])
+    }
 
     func transaction(_ body: () throws -> Void) throws {
         try run("BEGIN IMMEDIATE")
@@ -344,8 +383,11 @@ private final class CleanupIndexDatabase {
                 }
             }
         }
-        let result = sqlite3_step(statement)
-        try check(result)
-        if result == SQLITE_ROW { row(statement) }
+        while true {
+            let result = sqlite3_step(statement)
+            try check(result)
+            guard result == SQLITE_ROW else { return }
+            row(statement)
+        }
     }
 }
