@@ -220,6 +220,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.keepConflict" = "Photos cochées qui seront aussi marquées pour suppression : %d.";
 "cleanup.ui.waitForScan" = "Dans cette vue, attendez la fin de l’analyse avant de confirmer la suppression.";
 "cleanup.ui.pendingChecking" = "Vérification des photos en attente. Vous pourrez ensuite les supprimer.";
+"cleanup.ui.previewFromList" = "Cliquez sur un nom de fichier pour fermer cette fenêtre et afficher la photo.";
 "cleanup.ui.pendingUnavailable" = "Impossible de vérifier %@. Vérifiez que l’original est téléchargé.";
 "cleanup.ui.pendingVerified" = "Photos à supprimer vérifiées (%d)";
 "cleanup.ui.syncing" = "Résultats enregistrés pendant la synchronisation de la photothèque";

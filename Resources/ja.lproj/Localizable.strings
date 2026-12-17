@@ -220,6 +220,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.keepConflict" = "選択した写真のうち %d 枚も削除予定に追加されます。";
 "cleanup.ui.waitForScan" = "この範囲では、スキャンが完了してから削除を確定できます。";
 "cleanup.ui.pendingChecking" = "削除予定の写真を確認しています。確認が完了すると削除できます。";
+"cleanup.ui.previewFromList" = "ファイル名をクリックすると確認画面を閉じて写真をプレビューします。";
 "cleanup.ui.pendingUnavailable" = "%@ を確認できません。オリジナルがダウンロード済みか確認してください。";
 "cleanup.ui.pendingVerified" = "削除予定の写真 %d 枚を確認済み";
 "cleanup.ui.syncing" = "ライブラリの変更を同期中です。前回の結果を表示しています";

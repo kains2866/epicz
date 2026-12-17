@@ -816,6 +816,16 @@ private final class CleanupPanel: NSWindow {
         }
     }
 
+    func previewPending(_ key: CleanupKey, in scan: CleanupRun) {
+        guard run === scan, !stale, scan.valid, scan.historyCurrent, section == .pending,
+              scan.photoForReview(key.id)?.key == key, decisions?.isStaged(key) == true,
+              rows.contains(where: { $0.id == key.id }) else {
+            notice.stringValue = cleanupText("changed")
+            return
+        }
+        open(key.id, preferred: key.id)
+    }
+
     private func open(_ id: String?, preferred: String? = nil) {
         guard !refreshingLibrary, let run, let row = rows.first(where: { $0.id == id }) else { return }
         sectionChosen = true

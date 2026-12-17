@@ -220,6 +220,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.keepConflict" = "Seçilen fotoğraflardan %d tanesi de silme listesine eklenecek.";
 "cleanup.ui.waitForScan" = "Bu görünümde silmeyi onaylamak için taramanın bitmesini bekleyin.";
 "cleanup.ui.pendingChecking" = "Bekleyen fotoğraflar kontrol ediliyor. Kontrol bitince fotoğrafları silebilirsiniz.";
+"cleanup.ui.previewFromList" = "Bu pencereyi kapatıp fotoğrafı önizlemek için dosya adına tıklayın.";
 "cleanup.ui.pendingUnavailable" = "%@ doğrulanamadı. Özgün fotoğrafın indirildiğinden emin olun.";
 "cleanup.ui.pendingVerified" = "Silinmeyi bekleyen fotoğraflar doğrulandı (%d)";
 "cleanup.ui.syncing" = "Arşiv eşzamanlanırken kayıtlı sonuçlar gösteriliyor";

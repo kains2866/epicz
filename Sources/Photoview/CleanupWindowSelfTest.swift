@@ -261,6 +261,38 @@ import PhotoKitProtocolCore
         dismiss.invalidate()
         check(sawWarning && !pending.checking && probe.calls == 0 && queueDecisions.staged == drafts,
               "cancel the last-copy warning for the entire fixed list without submitting a request")
+        func previewFromList(_ name: String, operation: () -> Void) {
+            let timer = Timer(timeInterval: 0.2, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
+                    for text in descendants(content).compactMap({ $0 as? NSTextView }) {
+                        let range = (text.string as NSString).range(of: name)
+                        guard range.location != NSNotFound,
+                              let link = text.textStorage?.attribute(.link, at: range.location, effectiveRange: nil) else { continue }
+                        text.scrollRangeToVisible(range)
+                        text.clicked(onLink: link, at: range.location)
+                        return
+                    }
+                    check(false, "the confirmation offers a preview link for \(name)")
+                    NSApp.abortModal()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            operation()
+            timer.invalidate()
+        }
+        previewFromList("IMG_0041087.JPG") { primary?.performClick(nil) }
+        check(pending.focused?.id == "photos:fixture:41087" && !pending.checking && probe.calls == 0 &&
+              queueDecisions.staged == drafts, "opening row 49 exits confirmation and previews only that photo")
+        if pending.focused != nil {
+            try? await Task.sleep(for: .milliseconds(150))
+            if let panel = pending.window { capturePanel(panel, "pending-preview-49") }
+            pending.leave()
+            queueRoot.layoutSubtreeIfNeeded()
+            check(pending.grid.indexPathsForVisibleItems().contains(IndexPath(item: 48, section: 0)) &&
+                  pending.grid.selectionIndexPaths == [firstPending] && pending.canDelete,
+                  "returning reveals row 49 and restores the original checks for a new confirmation")
+        }
         let missing = CleanupKey(id: "photos:fixture:absent", version: "gone")
         do { try queueDecisions.setStaged(true, for: [missing]) } catch { return 1 }
         while queueRun.pendingReview.isChecking && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
@@ -499,6 +531,9 @@ import PhotoKitProtocolCore
         let explanation = L10n.f("membership.confirmRemove", "Remove %1$d from %2$@", 2, editable.title)
         cancelConfirmation("album removal", destructive: true, expected: explanation, controller: albumPanel) { remove?.performClick(nil) }
         check(probe.calls == 0 && albumPanel.decisions?.staged.count == 3, "album cancellation preserves out-of-scope marks too")
+        previewFromList("#2 · IMG_0003.JPG") { remove?.performClick(nil) }
+        check(albumPanel.focused?.id == "photos:fixture:5" && !albumPanel.checking && probe.calls == 0 &&
+              albumPanel.decisions?.staged.count == 3, "a same-name link opens the second asset without removing it from the album")
         albumPanel.finish(nil)
         func key(_ code: UInt16, _ characters: String) {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

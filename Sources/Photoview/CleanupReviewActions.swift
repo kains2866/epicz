@@ -5,6 +5,33 @@ import CleanupCore
 // middle of a long list. Keep mouse selection and copying available.
 private final class CleanupFileList: NSTextView {
     override var canBecomeKeyView: Bool { false }
+    private var previewKeys = [CleanupKey]()
+    private(set) var previewKey: CleanupKey?
+
+    func setNames(_ names: [String], previewKeys: [CleanupKey]) {
+        string = names.joined(separator: "\n")
+        guard !previewKeys.isEmpty, names.count == previewKeys.count, let textStorage else { return }
+        self.previewKeys = previewKeys
+        // Link ranges follow the exact displayed strings, including combined
+        // filenames, badges and line breaks. Never look up a photo by its name.
+        var start = 0
+        textStorage.beginEditing()
+        for (index, name) in names.enumerated() {
+            let range = NSRange(location: start, length: name.utf16.count)
+            textStorage.addAttributes([.link: "preview:\(index)", .toolTip: cleanupText("preview")], range: range)
+            start = NSMaxRange(range) + 1
+        }
+        textStorage.endEditing()
+    }
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        guard let window, NSApp.modalWindow === window, let storage = textStorage,
+              charIndex >= 0, charIndex < storage.length,
+              let target = storage.attribute(.link, at: charIndex, effectiveRange: nil) as? String,
+              let index = Int(target.dropFirst("preview:".count)), previewKeys.indices.contains(index) else { return }
+        previewKey = previewKeys[index]
+        NSApp.abortModal()
+    }
 }
 
 extension CleanupWindowController {
@@ -242,7 +269,8 @@ extension CleanupWindowController {
             : L10n.f("cleanup.detail.count", "%d 张", plan.keys.count)
         if plan.unknownCount == 0 { scope += " · " + ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file) }
         let last = plan.requiresConfirmation && !albumOnly ? cleanupText(destructive && !run.finished ? "pendingLast" : "last") : ""
-        alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last]
+        alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last,
+                                 destructive ? cleanupText("previewFromList") : ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
         let height = CGFloat(min(8, max(1, plan.items.count)) * 20 + 24)
         let list = NSScrollView(frame: NSRect(x: 0, y: 0, width: 370, height: height))
@@ -271,7 +299,7 @@ extension CleanupWindowController {
             let badges = (item.favorite ? " ♥" : "") + (item.edited ? " ✎" : "") + (item.hardLink ? " · " + cleanupText("hardlink") : "")
             names.append((prefixes[photo.id] ?? "") + name + badges)
         }
-        text.string = names.joined(separator: "\n")
+        text.setNames(names, previewKeys: destructive ? plan.items.map(\.key) : [])
         list.documentView = text
         alert.accessoryView = list
         let accept = alert.addButton(withTitle: title)
@@ -280,7 +308,12 @@ extension CleanupWindowController {
         let cancel = alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         cancel.keyEquivalent = "\u{1b}"
         if destructive { alert.window.initialFirstResponder = cancel }
-        return alert.runModal() == .alertFirstButtonReturn
+        let response = alert.runModal()
+        if let key = text.previewKey {
+            previewPending(key, in: run)
+            return false
+        }
+        return response == .alertFirstButtonReturn
     }
 
     func applyDeletion(albumOnly: Bool) {

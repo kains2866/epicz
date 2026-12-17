@@ -220,6 +220,7 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.ui.keepConflict" = "Foto selezionate che verranno anche contrassegnate per l’eliminazione: %d.";
 "cleanup.ui.waitForScan" = "In questa vista, attendi la fine della scansione prima di confermare l’eliminazione.";
 "cleanup.ui.pendingChecking" = "Verifica delle foto in sospeso. Potrai eliminarle al termine della verifica.";
+"cleanup.ui.previewFromList" = "Fai clic sul nome di un file per chiudere la finestra e vedere l’anteprima della foto.";
 "cleanup.ui.pendingUnavailable" = "Impossibile verificare %@. Controlla se l’originale è stato scaricato.";
 "cleanup.ui.pendingVerified" = "Foto da eliminare verificate (%d)";
 "cleanup.ui.syncing" = "Risultati salvati durante la sincronizzazione della libreria";
