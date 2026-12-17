@@ -57,7 +57,10 @@ final class CleanupGridViewTests: XCTestCase {
         let open = try XCTUnwrap(grid.gestureRecognizers.compactMap { $0 as? NSClickGestureRecognizer }
             .first { $0.numberOfClicksRequired == 2 })
         var opened: String?
-        view.onOpen = { opened = $0 }
+        view.onOpen = { group, photo in
+            opened = group
+            XCTAssertEqual(photo, "photo-1")
+        }
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(open.action), to: open.target, from: click))
         XCTAssertEqual(opened, "row-1")
 

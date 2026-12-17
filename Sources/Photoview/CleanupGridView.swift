@@ -20,7 +20,7 @@ struct CleanupGridGroup {
 final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     let grid: NSCollectionView
     var onSelection: ((String, Set<String>) -> Void)?
-    var onOpen: ((String) -> Void)?
+    var onOpen: ((String, String?) -> Void)?
     var contextMenu: ((String, Set<String>) -> NSMenu?)?
 
     private let scroll = NSScrollView()
@@ -201,10 +201,11 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
     @objc private func doubleClick(_ sender: NSClickGestureRecognizer) {
         let point = sender.location(in: grid)
         if let path = grid.indexPathForItem(at: point), contains(path) {
-            onOpen?(entry(at: path).group.id)
+            let item = entry(at: path)
+            onOpen?(item.group.id, item.photo.id)
         } else if let header = grid.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader)
             .first(where: { $0.frame.contains(point) }) as? GroupHeading {
-            onOpen?(header.groupID)
+            onOpen?(header.groupID, nil)
         }
     }
 

@@ -42,7 +42,8 @@ private final class CleanupPanel: NSWindow {
     private var counts = [CleanupSection: Int]()
     private var reviewGroups = [Set<String>]()
     private var feedbackUndoTime: TimeInterval?
-    private var undoDestination: (section: CleanupSection, id: String)?
+    private var undoDestinations = [TimeInterval: (group: String, active: String?)]()
+    private var otherChecks = [String: CleanupKey]()
     var expanded = Set<UUID>()
     private let scope = NSPopUpButton()
     private let scopeTitle = NSTextField(labelWithString: "")
@@ -308,7 +309,7 @@ private final class CleanupPanel: NSWindow {
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)])
-        gallery.onOpen = { [weak self] id in self?.open(id) }
+        gallery.onOpen = { [weak self] group, photo in self?.open(group, preferred: photo) }
         gallery.contextMenu = { [weak self] group, ids in
             guard let self, self.focused == nil, !self.refreshingLibrary else { return nil }
             self.current = group
@@ -484,6 +485,7 @@ private final class CleanupPanel: NSWindow {
     /// A Photos notification invalidates the displayed generation immediately.
     /// Only a fresh, unfiltered snapshot can reconnect the same comparison.
     func libraryChanged() {
+        undoDestinations.removeAll()
         guard let scan = run, !checking, !mutation.isBusy, !full, !changed,
               case let .photos(provider, assets, title, nil, false) = scan.source,
               assets.cleanupHistory != nil,
@@ -529,7 +531,7 @@ private final class CleanupPanel: NSWindow {
         comparisonBeforeSync = nil
         selectionBeforeSync = nil
         counts.removeAll(); expanded.removeAll(); reviewGroups.removeAll()
-        clearFeedback(); undoDestination = nil
+        clearFeedback(); undoDestinations.removeAll(); otherChecks.removeAll()
         focused = nil; current = nil; selected.removeAll(); rows = []
         comparison.clear(); gallery.clear()
         notice.stringValue = ""
@@ -688,6 +690,9 @@ private final class CleanupPanel: NSWindow {
     @objc private func changeSection() {
         guard CleanupSection.allCases.indices.contains(sectionButton.indexOfSelectedItem) else { return }
         sectionChosen = true
+        undoDestinations.removeAll()
+        otherChecks.removeAll()
+        if !stale && notice.stringValue == cleanupText("updates") { notice.stringValue = "" }
         section = CleanupSection.allCases[sectionButton.indexOfSelectedItem]
         current = nil; selected = []; focused = nil; comparison.clear()
         if let run { updateProgress(run) }
@@ -755,6 +760,8 @@ private final class CleanupPanel: NSWindow {
 
     private func showGrid(_ run: CleanupRun, _ decisions: CleanupDecisions) {
         if !rows.contains(where: { $0.id == current }) { current = rows.first?.id }
+        for (id, key) in otherChecks where run.photoForReview(id)?.key == key { selected.insert(id) }
+        otherChecks.removeAll()
         selected.formIntersection(rows.flatMap(\.ids))
         gallery.show(rows.enumerated().map { index, row in
             let title = row.ids.count > 1 ? "\(row.title)  ·  \(index + 1) / \(rows.count)  ·  " + L10n.f("cleanup.detail.count", "%d 张", row.ids.count) : row.title
@@ -781,11 +788,18 @@ private final class CleanupPanel: NSWindow {
         }
     }
 
-    private func open(_ id: String?) {
+    private func open(_ id: String?, preferred: String? = nil) {
         guard !refreshingLibrary, let run, let row = rows.first(where: { $0.id == id }) else { return }
         sectionChosen = true
-        focused = row; current = id; selected.formIntersection(row.ids)
-        comparison.show(comparisonItems(row, run: run), selected: selected, image: reader())
+        // Only this group's checks can drive its actions. Keep other versions for the grid.
+        let members = Set(row.ids)
+        for id in selected.subtracting(members) { otherChecks[id] = run.photoForReview(id)?.key }
+        selected.formIntersection(members)
+        for id in members {
+            if let key = otherChecks.removeValue(forKey: id), run.photoForReview(id)?.key == key { selected.insert(id) }
+        }
+        focused = row; current = id
+        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, image: reader())
         controls()
         window?.makeFirstResponder(nil)
     }
@@ -805,29 +819,35 @@ private final class CleanupPanel: NSWindow {
         selected.removeAll()
         current = nil
         focused = nil
-        undoDestination = nil
+        undoDestinations.removeAll()
+        otherChecks.removeAll()
         rows = refreshSections(run, decisions, reopening: reviewed)
         if section != previous, let current { open(current) }
         else { comparison.clear(); showGrid(run, decisions) }
     }
 
-    func continueReview(after action: String) {
+    func continueReview(after action: String, undoTime: TimeInterval? = nil) {
         guard let run, let decisions else { return }
         let old = focused
         let index = rows.firstIndex { $0.id == old?.id } ?? 0
         let nextIDs = rows.dropFirst(index + 1).map(\.id)
         let preserve = ["lock", "unlock", "seen"].contains(action)
-        let destination = action == "undo" ? undoDestination : nil
-        if action == "undo" { undoDestination = nil }
-        else { undoDestination = old.map { (section, $0.id) } }
+        // Other windows may invalidate individual undo entries. Follow the actual receipt.
+        let destination = undoTime.flatMap { undoDestinations.removeValue(forKey: $0) }
+        if action != "undo", let old, let time = decisions.lastUndoTime {
+            undoDestinations[time] = (old.id, comparison.activeID)
+        }
         if !preserve { selected = [] }
         rows = refreshSections(run, decisions)
+        if let destination, !stale, let restored = rows.first(where: { $0.id == destination.group }),
+           old?.id != restored.id || old?.ids != restored.ids {
+            open(restored.id, preferred: destination.active)
+            return
+        }
         guard let old else { showGrid(run, decisions); return }
         let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let target: CleanupRow?
-        if let destination, destination.section == section, let restored = byID[destination.id] {
-            target = restored
-        } else if let same = byID[old.id], preserve || action == "undo" || same.ids != old.ids {
+        if let same = byID[old.id], preserve || action == "undo" || same.ids != old.ids {
             target = same
         } else if action == "stage", let remainder = rows.first(where: { Set($0.ids).intersection(old.ids).count >= 2 }) {
             target = remainder
@@ -862,6 +882,7 @@ private final class CleanupPanel: NSWindow {
         feedbackBar.dismiss()
     }
     @objc func leave() {
+        undoDestinations.removeAll()
         comparison.clear(); focused = nil
         if !stale && notice.stringValue == cleanupText("updates") { notice.stringValue = "" }
         refresh()
@@ -871,7 +892,7 @@ private final class CleanupPanel: NSWindow {
     @objc private func moveGroup(_ sender: NSButton) {
         guard let index = rows.firstIndex(where: { $0.id == current }) else { return }
         let target = index + (sender === previous ? -1 : 1)
-        if rows.indices.contains(target) { selected = []; open(rows[target].id) }
+        if rows.indices.contains(target) { open(rows[target].id) }
     }
     @objc private func primaryAction() {
         if section == .pending { applyDeletion(albumOnly: false) }
@@ -993,6 +1014,8 @@ private final class CleanupPanel: NSWindow {
     }
     func invalidate() {
         refreshingLibrary = false
+        undoDestinations.removeAll()
+        otherChecks.removeAll()
         selectionBeforeSync = nil
         comparisonBeforeSync = nil
         clearFeedback()

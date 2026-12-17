@@ -101,14 +101,16 @@ final class CleanupComparisonView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ items: [CleanupComparisonItem], selected: Set<String>,
+    func show(_ items: [CleanupComparisonItem], selected: Set<String>, preferred: String? = nil,
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
         clear()
         guard !items.isEmpty else { return }
         self.items = items
         loader = image
-        active = items.count > 1 ? 1 : 0
-        if let index = items.indices.dropFirst().first(where: { selected.contains(items[$0].id) }) {
+        let target = preferred ?? (selected.count == 1 ? selected.first : nil)
+        active = items.count == 1 || items[0].id == target ? 0 : 1
+        let alternatives = items.indices.dropFirst()
+        if let index = alternatives.first(where: { items[$0].id == target }) ?? alternatives.first(where: { selected.contains(items[$0].id) }) {
             candidate = index
         }
         selectionAnchor = selected.contains(items[0].id) ? 0 : candidate

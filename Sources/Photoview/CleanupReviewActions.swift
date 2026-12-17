@@ -95,24 +95,27 @@ extension CleanupWindowController {
         }
         if decisions.canUndo { keys.append("undo") }
         if section == .duplicate && focused == nil && !rows.isEmpty && run.namespace != nil && decisions.canDelete { keys.append("suggested") }
-        if let row, let record = row.record {
+        let localRow = row.flatMap { selection.isSubset(of: $0.ids) ? $0 : nil }
+        if let row = localRow, let record = row.record {
             keys.append("restore")
             if row.records.count > 1, let batch = record.batchID { keys.append(expanded.contains(batch) ? "collapsePairs" : "expandPairs") }
         }
         if section == .pending, focused == nil, canDelete, run.source.album?.membership.contains(.remove) == true,
            run.source.provider?.canEditAlbumMembership == true { keys.append("remove") }
-        if !selection.isEmpty {
+        if !selection.isEmpty, focused?.record == nil {
             let photos = selection.compactMap { run.photoForReview($0) }
-            if photos.contains(where: { !decisions.isLocked($0.key) }) { keys.append("lock") }
-            if photos.contains(where: { decisions.isLocked($0.key) }) { keys.append("unlock") }
-            if section != .pending && section != .done && photos.contains(where: { !decisions.isSeen($0.key) }) { keys.append("seen") }
             if section == .pending { keys.append("unstage") }
-            else if selection.contains(where: canStage) { keys.append("stage") }
+            else {
+                if photos.contains(where: { !decisions.isLocked($0.key) }) { keys.append("lock") }
+                if photos.contains(where: { decisions.isLocked($0.key) }) { keys.append("unlock") }
+                if section != .done && section != .locked && photos.contains(where: { !decisions.isSeen($0.key) }) { keys.append("seen") }
+                if selection.contains(where: canStage) { keys.append("stage") }
+            }
         }
-        if let row, row.ids.count > 1, row.record == nil {
+        if let row = localRow, row.ids.count > 1, row.record == nil {
             keys += ["later", "both", "complete"]
             if section != .duplicate && (row.ids.count == 2 || selection.intersection(row.ids).count == 2) { keys.append("ignore") }
-            if !selection.isEmpty, selection.isSubset(of: row.ids), row.ids.contains(where: { !selection.contains($0) && canStage($0) }) {
+            if !selection.isEmpty, row.ids.contains(where: { !selection.contains($0) && canStage($0) }) {
                 keys.append("keep")
             }
         }
@@ -343,8 +346,9 @@ extension CleanupWindowController {
     func undoReview() {
         guard run?.restoring != true, decisions?.canUndo == true, !checking, !mutation.isBusy else { return }
         do {
+            let time = decisions?.lastUndoTime
             try decisions?.undo()
-            continueReview(after: "undo")
+            continueReview(after: "undo", undoTime: time)
             feedback(cleanupText("undoDone"))
         } catch { feedback(cleanupText("error")) }
     }

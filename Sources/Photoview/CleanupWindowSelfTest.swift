@@ -504,6 +504,11 @@ import PhotoKitProtocolCore
             review.refresh()
             check(review.rows.count == 1 && review.rows.first?.ids.count == 3 && review.decisions?.history.count == 3
                   && review.decisions?.staged.isEmpty == true, "finish shows one batch and preserves the three underlying pairs")
+            key(36, "\r")
+            key(51, "\u{7f}")
+            check(review.decisions?.staged.isEmpty == true, "Delete cannot queue a photo behind the read-only history cards")
+            if review.decisions?.staged.isEmpty == false { review.undoReview() }
+            if review.focused != nil { review.leave() }
             review.performReviewAction("expandPairs")
             check(review.rows.count == 4, "one batch summary expands into three individual pairs")
             review.performReviewAction("collapsePairs")
@@ -699,6 +704,36 @@ import PhotoKitProtocolCore
             }
         }
         flow.debugFocusFirst()
+        guard let flowRoot = panel.contentView,
+              let comparison = descendants(flowRoot).compactMap({ $0 as? CleanupComparisonView }).first else { return 1 }
+        let a = IndexPath(item: 0, section: 0)
+        let secondB = IndexPath(item: 1, section: 1)
+        func selectGrid(_ paths: Set<IndexPath>, last: IndexPath) {
+            flow.grid.selectionIndexPaths = paths
+            flow.grid.delegate?.collectionView?(flow.grid, didSelectItemsAt: [last])
+        }
+        selectGrid([a], last: a)
+        let firstID = flow.rows[0].ids[0]
+        press(49, " ")
+        check(comparison.activeID == firstID, "Space previews the selected A instead of the opposite photo")
+        press(37, "l")
+        check(flow.run?.photos[firstID].map { flow.decisions?.isLocked($0.key) == true } == true,
+              "L locks the photo opened from the grid")
+        press(6, "z", modifiers: .command)
+        press(53, "\u{1b}")
+        selectGrid([a, secondB], last: secondB)
+        let checked = flow.selected
+        check(checked.count == 2 && Set(flow.actionKeys).isDisjoint(with: ["both", "later", "complete", "ignore"]),
+              "a cross-group selection cannot apply a decision to just the last group")
+        press(36, "\r")
+        check(comparison.activeID == flow.rows[1].ids[1] && flow.selected == [flow.rows[1].ids[1]],
+              "the comparison only acts on its own group")
+        press(123, "\u{f702}")
+        press(53, "\u{1b}")
+        check(flow.selected == checked && flow.grid.selectionIndexPaths == [a, secondB],
+              "browsing across groups and returning preserves both grid checks")
+        flow.debugSelect(.duplicate)
+        flow.debugFocusFirst()
         press(36, "\r")
         let groups = flow.rows
         press(36, "\r")
@@ -723,6 +758,12 @@ import PhotoKitProtocolCore
         check(flow.focused == nil && flow.rows.isEmpty && flow.decisions?.staged.count == 10, "return to grid after the last pair")
         press(6, "z", modifiers: .command)
         check(flow.decisions?.staged.count == 9 && flow.rows.first?.id == groups.last?.id, "undo restores the last pair")
+        check(flow.focused?.id == groups.last?.id, "undo after the final pair returns directly to that comparison")
+        press(6, "z", modifiers: .command)
+        check(flow.focused?.id == groups[8].id && flow.decisions?.staged.count == 8,
+              "a second undo follows the preceding decision back to its pair")
+        if flow.focused == nil { flow.debugFocusFirst(); press(36, "\r") }
+        press(18, "1")
         if let decisions = flow.decisions, let group = flow.rows.first, let photo = flow.run?.photos[group.ids[0]], let content = panel.contentView {
             flow.performReviewAction("lock", targets: [photo.id])
             let feedback = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.undo" }
