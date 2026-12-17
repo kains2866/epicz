@@ -597,10 +597,16 @@ import PhotoKitProtocolCore
             review.refresh()
         }
         if let content = window.contentView, let group = review.rows.first {
+            let firstCopy = cleanupText("firstCopy")
+            check(review.grid.visibleItems().contains { $0.view.toolTip?.contains(firstCopy) == true },
+                  "the grid explains that identical copies use the first photo by default")
             cancelConfirmation("all suggestions", destructive: false) { review.performReviewAction("suggested") }
             cancelConfirmation("last photo", destructive: false) { review.performReviewAction("stage", targets: Set(group.ids)) }
             key(36, "\r")
             let views = descendants(content)
+            let badges = views.compactMap { $0 as? CleanupComparisonBadges }
+            check(badges.contains { !$0.isHiddenOrHasHiddenAncestor && $0.toolTip?.contains(firstCopy) == true },
+                  "the comparison explains why the first identical copy is suggested")
             let boxes = views.compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectPhoto:") && !$0.isHiddenOrHasHiddenAncestor }
             check(boxes.count == 2 && boxes.allSatisfy { $0.title.contains(L10n.t("cleanup.compare.select", "选择照片")) },
                   "visible comparison checkboxes describe selection")
@@ -705,6 +711,8 @@ import PhotoKitProtocolCore
             key(37, "l")
             check(review.focused != nil && review.run?.photos[group.ids[0]].map { review.decisions?.isLocked($0.key) == true } == true,
                   "locking the active photo keeps the comparison open")
+            check(badges.contains { !$0.isHiddenOrHasHiddenAncestor && $0.toolTip?.contains(cleanupText("locked")) == true && $0.toolTip?.contains(firstCopy) == false },
+                  "a manual lock replaces the default suggestion reason")
             let firstName = review.run?.photos[group.ids[0]]?.name ?? "missing photo"
             check(hasFeedback(firstName) && action("keep.1")?.title == cleanupText("keepOnly") && action("keep.0")?.title.contains("2") == true,
                   "lock names the file and excludes it from the other card's count")

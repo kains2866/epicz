@@ -280,6 +280,8 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.noneSelected" = "Seçili fotoğraf yok";
 "cleanup.selected" = "%d seçili · %@";
 "cleanup.keep" = "Saklanması önerilen";
+"cleanup.ui.firstCopy" = "Dosyalar aynı. Varsayılan olarak gruptaki ilk kopya önerilir.";
+"cleanup.ui.keeperVotes" = "Her çift gözlerin açık olması, favoriler, puanlar ve görüntü kalitesi açısından karşılaştırılır. Bu fotoğrafın öne çıktığı karşılaştırma sayısı: %d.";
 "cleanup.state.checked" = "İşaretli, Return ile kaldır";
 "cleanup.state.unchecked" = "İşaretsiz, Return ile işaretle";
 "cleanup.trashed" = "%d fotoğraf Çöp Sepeti’ne taşındı · ⌘Z geri al";

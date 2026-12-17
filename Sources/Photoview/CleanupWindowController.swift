@@ -776,6 +776,15 @@ private final class CleanupPanel: NSWindow {
         }
     }
 
+    private func suggestionReason(for photo: CleanupPhoto, in row: CleanupRow) -> String? {
+        // The lock already has a dedicated label in both views.
+        guard row.keeper == photo.id, decisions?.isLocked(photo.key) != true else { return nil }
+        if section == .duplicate { return cleanupText("firstCopy") }
+        if decisions?.isKept(photo.key) == true { return cleanupText("kept") }
+        guard let votes = row.keeperVotes else { return nil }
+        return L10n.f("cleanup.ui.keeperVotes", "按睁眼、收藏、评分和画质逐对比较。这张获推荐 %d 次。", votes)
+    }
+
     private func showGrid(_ run: CleanupRun, _ decisions: CleanupDecisions) {
         if !rows.contains(where: { $0.id == current }) { current = rows.first?.id }
         for (id, key) in otherChecks where run.photoForReview(id)?.key == key { selected.insert(id) }
@@ -786,7 +795,8 @@ private final class CleanupPanel: NSWindow {
             return CleanupGridGroup(id: row.id, title: title, items: row.ids.compactMap { id in
                 guard let photo = run.photoForReview(id) else { return nil }
                 return CleanupGridItem(id: id, title: row.pendingPrefix + photo.name, detail: photo.detail, locked: decisions.isLocked(photo.key),
-                                       staged: decisions.isStaged(photo.key), suggested: row.keeper == id)
+                                       staged: decisions.isStaged(photo.key), suggested: row.keeper == id,
+                                       suggestionReason: suggestionReason(for: photo, in: row))
             })
         }, selected: selected, flat: section.flat, image: reader())
         controls()
@@ -827,7 +837,8 @@ private final class CleanupPanel: NSWindow {
             guard let photo = run.photoForReview(id) else { return nil }
             return CleanupComparisonItem(id: id, title: row.pendingPrefix + photo.name, detail: photo.detail,
                 crop: id == row.ids.first ? nil : row.crop, locked: decisions?.isLocked(photo.key) == true,
-                staged: decisions?.isStaged(photo.key) == true, suggested: row.keeper == id)
+                staged: decisions?.isStaged(photo.key) == true, suggested: row.keeper == id,
+                suggestionReason: suggestionReason(for: photo, in: row))
         }
     }
 

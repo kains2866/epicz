@@ -18,6 +18,7 @@ struct CleanupRow {
     let ids: [String]
     let title: String
     var keeper: String?
+    var keeperVotes: Int?
     var crop: CGRect?
     var records: [CleanupReviewRecord] = []
     var pendingPrefix = ""
@@ -170,7 +171,8 @@ struct CleanupRow {
             let protected = ids.compactMap { photos[$0]?.key }.first { decisions.isLocked($0) || decisions.isKept($0) }
             let keeper = protected?.id ?? ids.max { votes[$0, default: 0] < votes[$1, default: 0] }
             return CleanupRow(id: section.rawValue + ids.joined(separator: "\0"), ids: ids,
-                              title: labels.joined(separator: " · "), keeper: keeper, crop: evidence.first?.crop)
+                              title: labels.joined(separator: " · "), keeper: keeper,
+                              keeperVotes: protected == nil ? keeper.flatMap { votes[$0] } : nil, crop: evidence.first?.crop)
         }
     }
 }

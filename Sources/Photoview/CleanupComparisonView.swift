@@ -9,6 +9,7 @@ struct CleanupComparisonItem {
     var locked = false
     var staged = false
     var suggested = false
+    var suggestionReason: String?
 }
 
 /// The first item stays pinned. Browsing B never changes the review selection.

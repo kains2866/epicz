@@ -292,6 +292,8 @@ Esc  先关掉右上角的照片信息
 "cleanup.noneSelected" = "没有勾选照片";
 "cleanup.selected" = "已选 %d 张 · %@";
 "cleanup.keep" = "推荐保留";
+"cleanup.ui.firstCopy" = "文件内容相同，默认推荐组内第一张。";
+"cleanup.ui.keeperVotes" = "按睁眼、收藏、评分和画质逐对比较。这张获推荐 %d 次。";
 "cleanup.state.checked" = "已勾选，回车取消";
 "cleanup.state.unchecked" = "未勾选，回车勾选";
 "cleanup.trashed" = "已移到废纸篓 %d 张 · ⌘Z 撤销";

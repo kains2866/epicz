@@ -280,6 +280,8 @@ Return  重新命名目前圖片
 "cleanup.noneSelected" = "沒有勾選照片";
 "cleanup.selected" = "已選 %d 張 · %@";
 "cleanup.keep" = "建議保留";
+"cleanup.ui.firstCopy" = "檔案內容相同，預設建議保留組內第一張。";
+"cleanup.ui.keeperVotes" = "依睜眼、喜好項目、評分與畫質逐對比較。這張獲推薦 %d 次。";
 "cleanup.state.checked" = "已勾選，按 Return 取消";
 "cleanup.state.unchecked" = "未勾選，按 Return 勾選";
 "cleanup.trashed" = "已移到垃圾桶 %d 張 · ⌘Z 還原";

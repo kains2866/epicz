@@ -280,6 +280,8 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.noneSelected" = "لا شيء محدد";
 "cleanup.selected" = "تم تحديد %d · %@";
 "cleanup.keep" = "يُقترح الاحتفاظ بها";
+"cleanup.ui.firstCopy" = "الملفات متطابقة. يُقترح الاحتفاظ بالنسخة الأولى في المجموعة افتراضيًا.";
+"cleanup.ui.keeperVotes" = "تُقارن كل صورتين حسب انفتاح العينين والمفضلة والتقييمات وجودة الصورة. عدد المقارنات التي رجّحت هذه الصورة: %d.";
 "cleanup.state.checked" = "محددة، Return للإلغاء";
 "cleanup.state.unchecked" = "غير محددة، Return للتحديد";
 "cleanup.trashed" = "نُقلت %d صور إلى سلة المهملات · ⌘Z للتراجع";

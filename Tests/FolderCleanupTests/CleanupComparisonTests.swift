@@ -23,6 +23,8 @@ final class CleanupComparisonTests: XCTestCase {
         }
         XCTAssertEqual(rows().count, 2)
         XCTAssertEqual(rows().first { Set($0.ids) == ["A", "B", "C"] }?.keeper, "B")
+        XCTAssertNil(rows().first { Set($0.ids) == ["A", "B", "C"] }?.keeperVotes, "The lock takes precedence over pair comparisons")
+        XCTAssertEqual(rows().first { $0.ids == ["D", "C"] }?.keeperVotes, 1, "Only count comparisons in the displayed group")
         XCTAssertEqual(rows().first { $0.ids == ["D", "C"] }?.crop, crop)
         try decisions.setDecision(.later, between: photos["A"]!.key, and: photos["C"]!.key)
         XCTAssertEqual(rows().count, 3)

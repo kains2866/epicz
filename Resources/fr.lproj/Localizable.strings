@@ -280,6 +280,8 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.noneSelected" = "Aucune sélection";
 "cleanup.selected" = "%d sélectionnées · %@";
 "cleanup.keep" = "À garder";
+"cleanup.ui.firstCopy" = "Les fichiers sont identiques. La première copie du groupe est proposée par défaut.";
+"cleanup.ui.keeperVotes" = "Chaque paire est comparée selon l’ouverture des yeux, les favoris, les notes et la qualité de l’image. Cette photo a été retenue %d fois.";
 "cleanup.state.checked" = "Cochée, Entrée pour décocher";
 "cleanup.state.unchecked" = "Non cochée, Entrée pour cocher";
 "cleanup.trashed" = "%d photos placées dans la corbeille · ⌘Z pour annuler";

@@ -280,6 +280,8 @@ Return  表示中の画像を名称変更
 "cleanup.noneSelected" = "選択された写真はありません";
 "cleanup.selected" = "%d 枚を選択 · %@";
 "cleanup.keep" = "おすすめ";
+"cleanup.ui.firstCopy" = "ファイルの内容が同じため、標準ではグループの先頭の写真をおすすめします。";
+"cleanup.ui.keeperVotes" = "目の開き、お気に入り、評価、画質を2枚ずつ比較し、この写真が %d 回選ばれました。";
 "cleanup.state.checked" = "選択済み、Return で解除";
 "cleanup.state.unchecked" = "未選択、Return で選択";
 "cleanup.trashed" = "%d 枚をゴミ箱に入れました · ⌘Z で取り消し";

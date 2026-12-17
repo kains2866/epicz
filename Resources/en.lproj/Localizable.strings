@@ -292,6 +292,8 @@ Drop a folder or image to open";
 "cleanup.noneSelected" = "Nothing selected";
 "cleanup.selected" = "%d selected · %@";
 "cleanup.keep" = "Suggested keep";
+"cleanup.ui.firstCopy" = "The files are identical. The first copy in the group is suggested by default.";
+"cleanup.ui.keeperVotes" = "Each pair is compared for open eyes, favorites, ratings and image quality. Comparisons favoring this photo: %d.";
 "cleanup.state.checked" = "Checked, Return to uncheck";
 "cleanup.state.unchecked" = "Not checked, Return to check";
 "cleanup.trashed" = "Moved %d photos to Trash · ⌘Z to undo";

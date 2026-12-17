@@ -280,6 +280,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.noneSelected" = "Chưa chọn ảnh nào";
 "cleanup.selected" = "Đã chọn %d · %@";
 "cleanup.keep" = "Nên giữ";
+"cleanup.ui.firstCopy" = "Các tệp giống hệt nhau. Theo mặc định, ứng dụng đề xuất giữ bản đầu tiên trong nhóm.";
+"cleanup.ui.keeperVotes" = "Từng cặp được so sánh dựa trên việc mở mắt, dấu yêu thích, xếp hạng và chất lượng ảnh. Ảnh này được đề xuất %d lần.";
 "cleanup.state.checked" = "Đã chọn, Return để bỏ";
 "cleanup.state.unchecked" = "Chưa chọn, Return để chọn";
 "cleanup.trashed" = "Đã chuyển %d ảnh vào Thùng rác · ⌘Z để hoàn tác";

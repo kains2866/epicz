@@ -280,6 +280,8 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.noneSelected" = "Nada marcado";
 "cleanup.selected" = "%d marcadas · %@";
 "cleanup.keep" = "Conservar";
+"cleanup.ui.firstCopy" = "Los archivos son idénticos. Por defecto se recomienda la primera copia del grupo.";
+"cleanup.ui.keeperVotes" = "Se comparan los ojos abiertos, los favoritos, las valoraciones y la calidad de imagen de cada par. Comparaciones a favor de esta foto: %d.";
 "cleanup.state.checked" = "Marcada, Intro para desmarcar";
 "cleanup.state.unchecked" = "Sin marcar, Intro para marcar";
 "cleanup.trashed" = "%d fotos a la papelera · ⌘Z para deshacer";
