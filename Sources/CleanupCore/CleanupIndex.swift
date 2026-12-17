@@ -6,6 +6,20 @@ public enum CleanupIndexRetention: Int, CaseIterable, Sendable {
     case disabled = 0, sevenDays = 7, thirtyDays = 30, oneYear = 365, forever = -1
 }
 
+/// A single complete Photos result per library. A new sort replaces the old
+/// order, while versioned per-asset data is shared by all scopes.
+public struct CleanupSnapshot: Equatable, Sendable {
+    public let scope: String
+    public let token: Data
+    public let contents: Data
+
+    public init(scope: String, token: Data, contents: Data) {
+        self.scope = scope
+        self.token = token
+        self.contents = contents
+    }
+}
+
 /// Only derived data lives here. Review decisions have a separate lifetime and directory.
 public actor CleanupIndex {
     public enum Failure: Error { case invalidated, unavailable, corrupt, invalidBatch }
@@ -198,6 +212,43 @@ public actor CleanupIndex {
         return cached.entry.data
     }
 
+    public func snapshot(ticket: Ticket) throws -> CleanupSnapshot? {
+        guard sessions[ticket.id] != nil else { throw Failure.invalidated }
+        guard ticket.persistent else { return nil }
+        return try access { db in
+            var result: CleanupSnapshot?
+            try db.run("SELECT scope, token, contents FROM snapshots WHERE source=?", [.text(ticket.namespace)]) { row in
+                guard let scope = sqlite3_column_text(row, 0), let token = sqlite3_column_blob(row, 1),
+                      let contents = sqlite3_column_blob(row, 2) else { return }
+                result = CleanupSnapshot(scope: String(cString: scope),
+                    token: Data(bytes: token, count: Int(sqlite3_column_bytes(row, 1))),
+                    contents: Data(bytes: contents, count: Int(sqlite3_column_bytes(row, 2))))
+            }
+            return result
+        }
+    }
+
+    /// Compare and swap under the same transaction. A late window must never
+    /// move history backwards or publish a token independently of the result.
+    public func publish(_ snapshot: CleanupSnapshot, replacing previous: CleanupSnapshot?, ticket: Ticket) throws -> Bool {
+        guard sessions[ticket.id] != nil else { throw Failure.invalidated }
+        guard ticket.persistent else { return false }
+        guard !snapshot.scope.isEmpty, !snapshot.contents.isEmpty, !snapshot.token.isEmpty else { throw Failure.invalidBatch }
+        try Task.checkCancellation()
+        return try access { db in
+            var published = false
+            try db.transaction {
+                guard try self.snapshot(ticket: ticket) == previous else { return }
+                try db.recordAccess(ticket.namespace, at: now())
+                try db.run("INSERT OR REPLACE INTO snapshots(source, scope, token, contents) VALUES (?,?,?,?)",
+                           [.text(ticket.namespace), .text(snapshot.scope), .bytes(snapshot.token), .bytes(snapshot.contents)])
+                try Task.checkCancellation()
+                published = true
+            }
+            return published
+        }
+    }
+
     public func checkpoint(scope: String, ticket: Ticket) throws -> Int? {
         guard let session = sessions[ticket.id] else { throw Failure.invalidated }
         if ticket.persistent {
@@ -303,6 +354,10 @@ private final class CleanupIndexDatabase {
         try run("""
             CREATE TABLE IF NOT EXISTS checkpoints(\(source), scope TEXT NOT NULL,
                 progress INTEGER NOT NULL, PRIMARY KEY(source,scope)) WITHOUT ROWID
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS snapshots(\(source), scope TEXT NOT NULL, token BLOB NOT NULL,
+                contents BLOB NOT NULL, PRIMARY KEY(source)) WITHOUT ROWID
             """)
     }
 
