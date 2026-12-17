@@ -222,6 +222,12 @@ Return  Переименовать текущее изображение
 "cleanup.ui.previous" = "Предыдущая группа";
 "cleanup.ui.next" = "Следующая группа";
 "cleanup.ui.keepOnly" = "Оставить только это фото";
+"cleanup.ui.keepQueue" = "Оставить это фото · К удалению %d";
+"cleanup.ui.keepQueueShort" = "Оставить · К удалению %d";
+"cleanup.ui.view" = "Открыть";
+"cleanup.ui.didLock" = "Заблокировано — %@";
+"cleanup.ui.didUnlock" = "Разблокировано — %@";
+"cleanup.ui.didUnstage" = "Убрано из списка на удаление — %@";
 "cleanup.ui.toReview" = "К проверке";
 "cleanup.ui.processed" = "Обработано";
 "cleanup.ui.queued" = "Добавлено к удалению: %@";

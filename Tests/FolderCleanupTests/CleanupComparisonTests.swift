@@ -219,6 +219,55 @@ final class CleanupComparisonTests: XCTestCase {
         }
     }
 
+    @MainActor func testPairTitlesAndCandidateImpactSurviveResizeAndNavigation() throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 300))
+        let items = group(4)
+        view.show(Array(items.prefix(2)), selected: ["0", "1"]) { _, _ in nil }
+        view.layoutSubtreeIfNeeded()
+        let children = view.subviews.flatMap(\.subviews)
+        let buttons = children.compactMap { $0 as? NSButton }
+        let checks = buttons.filter { $0.action == NSSelectorFromString("selectPhoto:") }
+        XCTAssertEqual(checks.count, 2)
+        XCTAssertTrue(checks.allSatisfy(\.isHidden))
+        XCTAssertEqual(children.compactMap { $0 as? NSTextField }.filter { !$0.isHidden && $0.stringValue == items[0].title }.count, 2)
+        view.show(items, selected: []) { _, _ in nil }
+        view.keepImpact = { $0 == "2" ? 1 : 3 }
+        view.updateActions(Dictionary(uniqueKeysWithValues: items.map { ($0.id, ["keep", "stage", "lock"]) }))
+        let keep = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.keep.1" })
+        XCTAssertTrue(checks.allSatisfy { !$0.isHidden })
+        for width in [608, 1408, 608] {
+            view.setFrameSize(NSSize(width: width, height: 300))
+            view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(keep.title.contains("3"))
+            XCTAssertNotEqual(keep.imagePosition, .imageOnly)
+            XCTAssertTrue(keep.toolTip?.contains("3") == true && keep.toolTip?.hasSuffix("(2)") == true)
+            XCTAssertTrue(keep.accessibilityLabel()?.contains("3") == true)
+            XCTAssertGreaterThan(keep.frame.width, keep.attributedTitle.size().width)
+        }
+        view.moveCandidate(by: 1)
+        XCTAssertEqual(keep.title, cleanupText("keepOnly"))
+        XCTAssertFalse(keep.toolTip?.contains("3") == true)
+    }
+
+    @MainActor func testFeedbackPausesWhileHoveredAndCancelsPreviousTimeout() async throws {
+        _ = NSApplication.shared
+        let bar = CleanupFeedbackBar()
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
+        bar.show(for: .milliseconds(60))
+        bar.mouseEntered(with: event)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertFalse(bar.isHidden)
+        bar.mouseExited(with: event)
+        try await waitUntil { bar.isHidden }
+        bar.show(for: .milliseconds(50))
+        bar.show()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(bar.isHidden)
+        bar.dismiss()
+    }
+
     @MainActor func testFilmstripSelectionAndBoundedReadsAcrossGroupChanges() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 1008, height: 510))

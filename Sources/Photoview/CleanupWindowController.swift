@@ -38,7 +38,6 @@ private final class CleanupPanel: NSWindow {
     private var sectionChosen = false
     private var counts = [CleanupSection: Int]()
     private var reviewGroups = [Set<String>]()
-    private var feedbackTask: Task<Void, Never>?
     private var feedbackUndoTime: TimeInterval?
     private var undoDestination: (section: CleanupSection, id: String)?
     var expanded = Set<UUID>()
@@ -50,7 +49,7 @@ private final class CleanupPanel: NSWindow {
     let notice = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
     private let indexHint = NSButton()
-    private let feedbackBar = NSStackView()
+    private let feedbackBar = CleanupFeedbackBar()
     private let feedbackLabel = NSTextField(labelWithString: "")
     private let undoButton = NSButton()
     private let suggestedButton = NSButton()
@@ -63,7 +62,7 @@ private final class CleanupPanel: NSWindow {
     private let footer = NSStackView()
     private let selectionCount = NSTextField(labelWithString: "")
     private var reviewButtons = [String: NSButton]()
-    private let primary = NSButton()
+    private let primary = CleanupActionButton()
     private let back = NSButton()
     private let previous = NSButton()
     private let next = NSButton()
@@ -131,6 +130,9 @@ private final class CleanupPanel: NSWindow {
         configure(back, cleanupText("back"), #selector(leave), symbol: "square.grid.2x2")
         configure(previous, cleanupText("previous"), #selector(moveGroup(_:)), symbol: "chevron.left")
         configure(next, cleanupText("next"), #selector(moveGroup(_:)), symbol: "chevron.right")
+        back.toolTip = cleanupToolTip(back.title, shortcut: "Esc")
+        previous.toolTip = cleanupToolTip(previous.title, shortcut: "←")
+        next.toolTip = cleanupToolTip(next.title, shortcut: "→")
         configure(pause, cleanupText("pause"), #selector(togglePause))
         configure(primary, cleanupText("review"), #selector(primaryAction))
         primary.identifier = NSUserInterfaceItemIdentifier("cleanup.primary")
@@ -139,12 +141,20 @@ private final class CleanupPanel: NSWindow {
         configure(removeButton, cleanupText("remove"), #selector(removeFromAlbum))
         removeButton.identifier = NSUserInterfaceItemIdentifier("cleanup.remove")
         configure(undoButton, L10n.t("menu.undo", "撤销"), #selector(undoFeedback))
+        undoButton.toolTip = cleanupToolTip(undoButton.title, shortcut: "⌘Z")
+        undoButton.controlSize = .small
         undoButton.identifier = NSUserInterfaceItemIdentifier("cleanup.undo")
         undoButton.isHidden = true
         feedbackBar.isHidden = true
+        feedbackLabel.identifier = .init("cleanup.feedback")
+        feedbackLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        feedbackBar.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
+        feedbackBar.spacing = 12
+        Theme.paint(feedbackBar, background: Theme.overlay(0.075), border: .separatorColor)
+        feedbackBar.layer?.cornerRadius = 12
+        feedbackBar.layer?.borderWidth = 1
         feedbackBar.addArrangedSubview(feedbackLabel)
         feedbackBar.addArrangedSubview(undoButton)
-        feedbackBar.addArrangedSubview(NSView())
         feedbackBar.setClippingResistancePriority(.defaultLow, for: .horizontal)
         configure(indexHint, cleanupText("indexHint"), #selector(showIndexSettings))
         indexHint.isBordered = false
@@ -244,6 +254,14 @@ private final class CleanupPanel: NSWindow {
         sidebar.spacing = 3
         let symbols = ["square.on.square", "photo.on.rectangle", "square.stack.3d.up", "eye", "clock", "heart", "eye.slash", "checkmark.circle", "lock", "trash"]
         for (index, category) in CleanupSection.allCases.enumerated() {
+            if category == .pending {
+                let separator = NSBox()
+                separator.boxType = .separator
+                if let previous = sidebar.arrangedSubviews.last { sidebar.setCustomSpacing(10, after: previous) }
+                sidebar.addArrangedSubview(separator)
+                separator.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
+                sidebar.setCustomSpacing(10, after: separator)
+            }
             if category == .duplicate || category == .later {
                 let label = NSTextField(labelWithString: cleanupText(category == .duplicate ? "toReview" : "processed"))
                 label.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -274,7 +292,8 @@ private final class CleanupPanel: NSWindow {
         root.addSubview(progress)
         NSLayoutConstraint.activate([progress.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: stack.trailingAnchor), progress.centerYAnchor.constraint(equalTo: tools.bottomAnchor, constant: 4)])
-        for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        for v in stack.arrangedSubviews where v !== feedbackBar { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        feedbackBar.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)])
@@ -292,6 +311,7 @@ private final class CleanupPanel: NSWindow {
         }
         comparison.onSelection = { [weak self] ids in self?.selected = ids; self?.controls() }
         comparison.onAction = { [weak self] key, id in self?.actOnPhoto(key, id: id) }
+        comparison.keepImpact = { [weak self] id in self?.keepImpact(for: id) ?? 0 }
         comparison.contextMenu = { [weak self] id in self?.reviewMenu(ids: [id]) }
         controls()
     }
@@ -311,6 +331,7 @@ private final class CleanupPanel: NSWindow {
         let pendingTitle = count > 0 ? L10n.f("cleanup.ui.pendingCount", "%d 张待删除", count) : cleanupText("pending")
         let compact = width < 820 && pendingButton.image != nil
         pendingButton.imagePosition = compact ? .imageLeading : .noImage
+        pendingButton.contentTintColor = compact && count > 0 ? .systemRed : nil
         pendingButton.title = compact ? String(count) : pendingTitle
         pendingButton.toolTip = pendingTitle
         pendingButton.setAccessibilityLabel(pendingTitle)
@@ -355,7 +376,7 @@ private final class CleanupPanel: NSWindow {
     @objc private func removeFromAlbum() { performReviewAction("remove") }
     @objc private func showIndexSettings() { SettingsWindowController.shared.show(.general) }
     @objc private func undoFeedback() {
-        guard let feedbackUndoTime, feedbackUndoTime == decisions?.lastUndoTime else { return }
+        guard !feedbackBar.isHidden, let feedbackUndoTime, feedbackUndoTime == decisions?.lastUndoTime else { return }
         undoReview()
     }
 
@@ -382,7 +403,9 @@ private final class CleanupPanel: NSWindow {
             case "b": performReviewAction("both")
             case "s": performReviewAction("later")
             case "x":
-                if let a = comparison.photoID(side: 0), let b = comparison.photoID(side: 1) {
+                if selected.count == 2 {
+                    performReviewAction("ignore")
+                } else if let a = comparison.photoID(side: 0), let b = comparison.photoID(side: 1) {
                     performReviewAction("ignore", targets: [a, b])
                 }
             case "l":
@@ -707,21 +730,15 @@ private final class CleanupPanel: NSWindow {
 
     func feedback(_ message: String, undoable: Bool = false) {
         guard !stale else { return }
-        feedbackTask?.cancel()
         feedbackLabel.stringValue = message
         feedbackLabel.toolTip = message
-        feedbackBar.isHidden = false
         feedbackUndoTime = undoable ? decisions?.lastUndoTime : nil
         undoButton.isHidden = feedbackUndoTime == nil
-        feedbackTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-            self?.feedbackBar.isHidden = true
-        }
+        feedbackBar.show()
     }
     private func clearFeedback() {
-        feedbackTask?.cancel()
         feedbackUndoTime = nil
-        feedbackBar.isHidden = true
+        feedbackBar.dismiss()
     }
     @objc func leave() {
         comparison.clear(); focused = nil
@@ -747,8 +764,7 @@ private final class CleanupPanel: NSWindow {
         var visible = Set<String>()
         if inGroup {
             visible = ["complete", "later", "both", "ignore"]
-            if multi && !selected.isEmpty { visible.insert("keep") }
-            if selected.count > 1 { visible.insert("stage") }
+            if multi && selected.count > 1 { visible.formUnion(["keep", "stage"]) }
             if let focused {
                 comparison.updateActions(idle && !stale ? cardActions(for: focused) : [:])
             }
@@ -758,19 +774,20 @@ private final class CleanupPanel: NSWindow {
         if groupedHistory { visible.formUnion(["expandPairs", "collapsePairs", "restore"]) }
         if section == .locked || section == .pending { visible.remove("seen") }
         if section == .pending { visible.subtract(["lock", "unlock"]) }
-        selectionCount.isHidden = selected.isEmpty
+        selectionCount.isHidden = selected.isEmpty || (inGroup && !multi)
         let bytes = selected.compactMap { run?.photos[$0]?.file?.bytes }
         if bytes.count == selected.count && !selected.isEmpty {
             let size = ByteCountFormatter.string(fromByteCount: bytes.reduce(0, +), countStyle: .file)
             selectionCount.stringValue = L10n.f("cleanup.selected", "已选 %d 张 · %@", selected.count, size)
         } else { selectionCount.stringValue = L10n.f("msg.picked", "已选 %d 张", selected.count) }
         selectionCount.toolTip = selectionCount.stringValue + " · " + cleanupText("selectionHint")
+        let shortcuts = ["both": "B", "later": "S", "ignore": "X"]
         for (key, button) in reviewButtons {
             button.isHidden = !visible.contains(key) || (key != "clear" && !keys.contains(key))
             guard !button.isHidden else { continue }
             let title = key == "clear" ? L10n.t("cleanup.selectNone", "全不选") : actionTitle(key, ids: selected)
             button.title = title
-            button.toolTip = title
+            button.toolTip = cleanupToolTip(title, shortcut: shortcuts[key])
             button.setAccessibilityLabel(title)
             button.isEnabled = idle
         }
@@ -822,14 +839,14 @@ private final class CleanupPanel: NSWindow {
         sectionButton.isEnabled = idle
         primary.isHidden = inGroup
         let deleteTitle = initial.provider == nil ? L10n.t("cleanup.trash", "移到废纸篓") : cleanupText("delete")
-        let title = section == .pending ? "\(deleteTitle) (\(rows.count))…" : cleanupText("review")
-        primary.toolTip = title
+        let single = section.flat || row?.ids.count == 1
+        let title = section == .pending ? "\(deleteTitle) (\(rows.count))…" : cleanupText(single ? "view" : "review")
+        primary.toolTip = cleanupToolTip(title, shortcut: section == .pending ? nil : "↩")
         primary.setAccessibilityLabel(title)
         primary.isEnabled = idle && !rows.isEmpty && (section != .pending || canDelete)
         primary.hasDestructiveAction = section == .pending
-        // Rounded AppKit buttons can ignore bezelColor outside an alert.
-        primary.attributedTitle = NSAttributedString(string: title, attributes:
-            section == .pending && primary.isEnabled ? [.foregroundColor: NSColor.systemRed] : [:])
+        primary.title = title
+        primary.fill = section == .pending ? .systemRed : nil
         suggestedButton.isHidden = !keys.contains("suggested")
         suggestedButton.isEnabled = idle
         removeButton.isHidden = !keys.contains("remove") || rows.isEmpty
@@ -861,7 +878,7 @@ private final class CleanupPanel: NSWindow {
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {
-        feedbackTask?.cancel()
+        clearFeedback()
         generation = UUID()
         if let libraryReview, let run, !stale, !detached, !changed {
             libraryReview.suspend(run, entire: scope.indexOfSelectedItem == 1, full: full)

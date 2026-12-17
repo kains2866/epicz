@@ -257,7 +257,7 @@ import PhotoKitProtocolCore
             cancelConfirmation("last photo", destructive: false) { review.performReviewAction("stage", targets: Set(group.ids)) }
             key(36, "\r")
             let views = descendants(content)
-            let boxes = views.compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectPhoto:") }
+            let boxes = views.compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectPhoto:") && !$0.isHiddenOrHasHiddenAncestor }
             check(boxes.count == 2 && boxes.allSatisfy { $0.title.contains(L10n.t("cleanup.compare.select", "选择照片")) },
                   "visible comparison checkboxes describe selection")
             boxes.first?.performClick(nil)
@@ -275,9 +275,23 @@ import PhotoKitProtocolCore
             check(menu?.items.contains(where: { $0.title.hasPrefix(cleanupText("stage")) }) == true,
                   "context menu exposes actions for the targeted photo")
             func action(_ name: String) -> NSButton? {
-                views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.\(name)" && !$0.isHiddenOrHasHiddenAncestor }
+                descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.\(name)" && !$0.isHiddenOrHasHiddenAncestor }
+            }
+            func hasFeedback(_ text: String) -> Bool {
+                descendants(content).compactMap { $0 as? NSTextField }.contains {
+                    $0.identifier?.rawValue == "cleanup.feedback" && !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains(text)
+                }
             }
             check(action("keep.0")?.isEnabled == true && action("stage.1")?.isEnabled == true, "direct comparison actions")
+            check(action("keep") == nil && action("keep.0")?.title.contains("2") == true,
+                  "one checked photo has no duplicate keep button and the card shows its impact")
+            check(action("keep.0")?.toolTip?.hasSuffix("(1)") == true && action("keep.1")?.toolTip?.hasSuffix("(2)") == true &&
+                  action("lock.0")?.toolTip?.hasSuffix("(L)") == true && action("stage.1")?.toolTip?.hasSuffix("(⌫)") == true &&
+                  action("both")?.toolTip?.hasSuffix("(B)") == true && action("later")?.toolTip?.hasSuffix("(S)") == true,
+                  "card and group tooltips show their shortcuts")
+            boxes.last?.performClick(nil)
+            check(action("keep")?.title.contains("2") == true && review.selected.count == 2, "two checks offer a batch action")
+            boxes.last?.performClick(nil)
             action("complete")?.performClick(nil)
             review.section = .done
             review.refresh()
@@ -307,10 +321,21 @@ import PhotoKitProtocolCore
             key(37, "l")
             check(review.focused != nil && review.run?.photos[group.ids[0]].map { review.decisions?.isLocked($0.key) == true } == true,
                   "locking the active photo keeps the comparison open")
+            let firstName = review.run?.photos[group.ids[0]]?.name ?? "missing photo"
+            check(hasFeedback(firstName) && action("keep.1")?.title == cleanupText("keepOnly") && action("keep.0")?.title.contains("2") == true,
+                  "lock names the file and excludes it from the other card's count")
             key(37, "l")
+            check(hasFeedback(firstName) && action("keep.1")?.title.contains("2") == true, "unlock refreshes the count and names the file")
             key(51, "\u{7f}")
             check(review.decisions?.staged.map(\.id) == [group.ids[0]], "stage moves only the selected photo to the draft")
             check(review.focused?.ids.count == 2, "continue comparing remaining candidates in place")
+            check(boxes.allSatisfy(\.isHiddenOrHasHiddenAncestor) && action("keep") == nil && action("keep.1")?.title == cleanupText("keepOnly"),
+                  "two remaining photos have direct actions without checkboxes")
+            for (name, size) in layouts {
+                window.appearance = NSAppearance(named: name)
+                window.setContentSize(size)
+                await capture("pair", name, size)
+            }
             action("pending")?.performClick(nil)
             check(review.section == .pending && review.rows.count == 1, "direct access to pending deletion")
             review.selected = [group.ids[0]]
@@ -320,6 +345,7 @@ import PhotoKitProtocolCore
             }, "a single item can be unstaged without offering to trash the entire draft")
             action("unstage.0")?.performClick(nil)
             check(review.decisions?.staged.isEmpty == true && review.rows.isEmpty, "removing a draft restores the photo")
+            check(hasFeedback(firstName), "removing a draft names its photo")
             let obsolete = CleanupKey(id: group.ids[0], version: "older")
             let outside = CleanupKey(id: "files:other-folder", version: "abc")
             do { try review.decisions?.setStaged(true, for: [obsolete, outside]) } catch { return 1 }
@@ -337,6 +363,10 @@ import PhotoKitProtocolCore
                     review.section = category
                     review.refresh()
                     check(!review.rows.isEmpty, "\(category) contains fixture photos")
+                    if category == .quality || category == .locked {
+                        check(action("primary")?.title == cleanupText("view") && action("primary")?.toolTip?.contains("↩") == true,
+                              "single-photo grids offer View and its shortcut")
+                    }
                     if category == .pending {
                         check(review.grid.numberOfSections == 1 && review.grid.numberOfItems(inSection: 0) == 2,
                               "two pending photos share a single grid")
@@ -495,6 +525,42 @@ import PhotoKitProtocolCore
             check(decisions.staged.count == 9 && decisions.canUndo, "stale feedback cannot undo an unrelated earlier draft")
         }
         flow.finish(nil)
+        // A locked sidecar can belong to a photo outside the currently visible scope.
+        let bundles = fixtures.appendingPathComponent("bundles")
+        do {
+            try FileManager.default.createDirectory(at: bundles, withIntermediateDirectories: true)
+            for index in 0..<5 {
+                try data.write(to: bundles.appendingPathComponent("copy-\(index).png"))
+                try Data("fixture metadata".utf8).write(to: bundles.appendingPathComponent("copy-\(index).xmp"))
+            }
+        } catch { return 1 }
+        let copies = FolderModel()
+        guard copies.open(url: bundles) else { return 1 }
+        let multi = CleanupWindowController(parent: owner, source: .folder(copies)) { _ in }
+        multi.present()
+        let scanLimit = Date().addingTimeInterval(20)
+        while !multi.isScanFinished && Date() < scanLimit { try? await Task.sleep(nanoseconds: 20_000_000) }
+        guard let group = multi.rows.first, group.ids.count == 5, let run = multi.run, let decisions = multi.decisions,
+              let companion = run.photos[group.ids[1]]?.file?.companionIDs.first,
+              let locked = run.photos[group.ids[2]]?.key, let multiWindow = multi.window else {
+            check(false, "five matching photos with sidecars"); return 1
+        }
+        multi.debugFocusFirst()
+        multi.debugTogglePreview()
+        let keep = group.ids[0]
+        check(multi.keepImpact(for: keep) == 4, "five photos initially offer four drafts")
+        do {
+            try decisions.setLocked(true, for: CleanupKey(id: companion, version: "earlier"))
+            try decisions.setLocked(true, for: locked)
+        } catch { return 1 }
+        multi.refresh()
+        check(multi.keepImpact(for: keep) == 2, "a protected sidecar and locked photo both reduce the count")
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: multiWindow.windowNumber, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
+            multiWindow.sendEvent(event)
+        }
+        check(Set(decisions.staged.map(\.id)) == Set(group.ids.suffix(2)), "the shortcut queues exactly the two advertised photos")
+        multi.finish(nil)
         owner.close()
         NSLog("CLEANUP summary failures=%d", failures)
         return failures == 0 ? 0 : 1

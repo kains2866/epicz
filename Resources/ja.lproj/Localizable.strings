@@ -222,6 +222,12 @@ Return  表示中の画像を名称変更
 "cleanup.ui.previous" = "前のグループ";
 "cleanup.ui.next" = "次のグループ";
 "cleanup.ui.keepOnly" = "この1枚だけ残す";
+"cleanup.ui.keepQueue" = "この1枚を残す（%d枚を削除予定に追加）";
+"cleanup.ui.keepQueueShort" = "残す（%d枚削除予定）";
+"cleanup.ui.view" = "表示";
+"cleanup.ui.didLock" = "%@ をロックしました";
+"cleanup.ui.didUnlock" = "%@ のロックを解除しました";
+"cleanup.ui.didUnstage" = "%@ を削除予定から外しました";
 "cleanup.ui.toReview" = "未確認";
 "cleanup.ui.processed" = "処理済み";
 "cleanup.ui.queued" = "%@ を削除予定に追加しました";

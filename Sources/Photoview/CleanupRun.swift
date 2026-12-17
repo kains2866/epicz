@@ -66,6 +66,8 @@ import PhotoKitProtocolCore
     private(set) var total = 0
     private(set) var order = [String]()
     private(set) var photos = [String: CleanupPhoto]()
+    // A card preview must account for retained owners outside its group without scanning the library.
+    private(set) var companionOwners = [String: [String]]()
     private(set) var matches = [CleanupMatch]()
     private(set) var missing = Set<String>()
     private(set) var finished = false
@@ -356,6 +358,7 @@ import PhotoKitProtocolCore
         } else { missing.insert(id) }
         photos[id] = photo
         order.append(id)
+        for resource in photo.file?.companionIDs ?? [] { companionOwners[resource, default: []].append(id) }
         if candidate == nil && !full { missing.insert(id) }
         var bucket = candidate
         if photo.asset != nil, let candidate, let preview = features?.signature?.previewKey {

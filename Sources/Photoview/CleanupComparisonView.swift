@@ -15,6 +15,7 @@ struct CleanupComparisonItem {
 final class CleanupComparisonView: NSView {
     var onSelection: ((Set<String>) -> Void)?
     var onAction: ((String, String) -> Void)?
+    var keepImpact: ((String) -> Int)?
     var contextMenu: ((String) -> NSMenu?)?
     var activeID: String? { photoID(side: active) }
 
@@ -111,7 +112,12 @@ final class CleanupComparisonView: NSView {
             candidate = index
         }
         selectionAnchor = selected.contains(items[0].id) ? 0 : candidate
-        if items.count > 2 { strip.show(items, image: image) }
+        let candidateTip = cleanupToolTip(names[1], shortcut: items.count > 2 ? "↑ / ↓" : nil)
+        modes.setToolTip(candidateTip, forSegment: 2)
+        if items.count > 2 {
+            strip.view.toolTip = candidateTip
+            strip.show(items, image: image)
+        }
         display(items.count == 1 ? 0 : nil)
         load(side: 0)
         if items.count > 1 { load(side: 1) }
@@ -156,8 +162,14 @@ final class CleanupComparisonView: NSView {
                 needsLayout = true
             }
             guard let id = photoID(side: side) else { continue }
-            panel.showActions(actions[id] ?? [])
+            showActions(for: id, in: panel)
         }
+    }
+
+    private func showActions(for id: String, in panel: Panel) {
+        let keys = actions[id] ?? []
+        let count = keys.contains("keep") ? keepImpact?(id) ?? 1 : 0
+        panel.showActions(keys, count: count)
     }
 
     /// A decision may change the preferred order. Keep the pinned and displayed photos in place.
@@ -190,7 +202,7 @@ final class CleanupComparisonView: NSView {
     }
 
     @objc private func selectPhoto(_ sender: NSButton) {
-        guard let id = photoID(side: sender.tag) else { return }
+        guard items.count > 2, let id = photoID(side: sender.tag) else { return }
         selectionAnchor = sender.tag == 0 ? 0 : candidate
         if sender.state == .on { selected.insert(id) } else { selected.remove(id) }
         activate(sender.tag)
@@ -289,6 +301,10 @@ final class CleanupComparisonView: NSView {
         let item = items[side == 0 ? 0 : candidate]
         let panel = panels[side]
         let title = "\(L10n.t("cleanup.compare.select", "选择照片")) \(side == 0 ? "A" : "B") · \(item.title)"
+        panel.check.isHidden = items.count <= 2
+        panel.filename.isHidden = !panel.check.isHidden
+        panel.filename.stringValue = item.title
+        panel.filename.toolTip = item.title
         panel.check.title = title
         panel.check.state = selected.contains(item.id) ? .on : .off
         panel.check.toolTip = title
@@ -296,7 +312,7 @@ final class CleanupComparisonView: NSView {
         panel.badges.configure(item)
         panel.detail.stringValue = item.detail
         panel.detail.toolTip = item.detail
-        panel.showActions(actions[item.id] ?? [])
+        showActions(for: item.id, in: panel)
         panel.needsLayout = true
     }
 
@@ -382,10 +398,12 @@ final class CleanupComparisonView: NSView {
         let pane = ComparePane(frame: CGRect(x: 0, y: 0, width: 160, height: 120))
         var image: ZoomableImageView { pane.imageView }
         let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        let filename = NSTextField(labelWithString: "")
         let badges = CleanupComparisonBadges()
         let status = NSTextField(labelWithString: "")
         let detail = NSTextField(wrappingLabelWithString: "")
         private var buttons: [(key: String, button: NSButton)] = []
+        private var keepCount = 0
         var reservesActions = false
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
@@ -396,7 +414,10 @@ final class CleanupComparisonView: NSView {
             super.init(frame: frame)
             pane.appearance = NSAppearance(named: .darkAqua)
             pane.showsInfo = false
+            Theme.paint(pane, border: .controlAccentColor)
             check.cell?.lineBreakMode = .byTruncatingMiddle
+            filename.lineBreakMode = .byTruncatingMiddle
+            filename.font = .systemFont(ofSize: 13, weight: .medium)
             status.alignment = .center
             status.textColor = .white
             status.lineBreakMode = .byTruncatingTail
@@ -405,6 +426,7 @@ final class CleanupComparisonView: NSView {
             detail.lineBreakMode = .byTruncatingTail
             addSubview(pane)
             addSubview(check)
+            addSubview(filename)
             addSubview(badges)
             addSubview(status)
             addSubview(detail)
@@ -417,15 +439,19 @@ final class CleanupComparisonView: NSView {
             for (key, symbol) in [("keep", "checkmark"), ("stage", "trash"), ("unstage", "arrow.uturn.backward"),
                                   ("seen", "eye"), ("lock", "lock"), ("unlock", "lock.open")] {
                 let title = key == "keep" ? cleanupText("keepOnly") : cleanupText(key)
-                let button = NSButton(title: title, target: target, action: action)
+                let button = key == "keep" ? CleanupActionButton() : NSButton()
+                button.title = title
+                button.target = target
+                button.action = action
                 button.identifier = .init("cleanup.\(key).\(side)")
                 button.tag = side
                 button.bezelStyle = .rounded
                 button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
                 button.imagePosition = .imageLeading
-                button.toolTip = title
+                let shortcut = ["keep": String(side + 1), "stage": "⌫", "unstage": "⌫", "lock": "L", "unlock": "L"][key]
+                button.toolTip = cleanupToolTip(title, shortcut: shortcut)
                 button.setAccessibilityLabel("\(title) · \(side == 0 ? "A" : "B")")
-                if key == "keep" { button.bezelColor = .controlAccentColor }
+                (button as? CleanupActionButton)?.fill = .controlAccentColor
                 addSubview(button)
                 buttons.append((key, button))
             }
@@ -433,9 +459,17 @@ final class CleanupComparisonView: NSView {
 
         func key(for sender: NSButton) -> String? { buttons.first { $0.button === sender }?.key }
 
-        func showActions(_ keys: [String]) {
+        func showActions(_ keys: [String], count: Int = 0) {
             for (key, button) in buttons {
-                let enabled = keys.contains(key)
+                if key == "keep", count != keepCount {
+                    keepCount = count
+                    let title = cleanupKeepTitle(count)
+                    button.title = title
+                    button.toolTip = cleanupToolTip(title, shortcut: String(button.tag + 1))
+                    button.setAccessibilityLabel("\(title) · \(button.tag == 0 ? "A" : "B")")
+                    needsLayout = true
+                }
+                let enabled = keys.contains(key) && (key != "keep" || count > 0)
                 if button.isEnabled != enabled || button.isHidden == enabled {
                     button.isEnabled = enabled
                     button.isHidden = !enabled
@@ -465,6 +499,7 @@ final class CleanupComparisonView: NSView {
             let y = pane.frame.maxY
             badges.frame = CGRect(x: rtl ? 4 : width + 4 - badgeWidth, y: y + 6, width: badgeWidth, height: 18)
             check.frame = CGRect(x: rtl ? 4 + reserved : 4, y: y + 3, width: max(0, width - reserved), height: 22)
+            filename.frame = CGRect(x: check.frame.minX, y: y + 6, width: check.frame.width, height: 18)
             detail.frame = CGRect(x: 4, y: y + 28, width: width, height: detailHeight)
             guard !visible.isEmpty else { return }
 
@@ -473,6 +508,7 @@ final class CleanupComparisonView: NSView {
             let available = width - CGFloat(visible.count - 1) * gap
             for (key, button) in visible {
                 button.controlSize = width < 360 ? .small : .regular
+                if key == "keep", keepCount >= 2 { button.title = cleanupKeepTitle(keepCount, compact: width < 360) }
                 button.imagePosition = key == "lock" || key == "unlock" ? .imageOnly : .imageLeading
             }
             // Rounded buttons can truncate even at their intrinsic width, especially with a symbol.
@@ -487,8 +523,12 @@ final class CleanupComparisonView: NSView {
                 for (_, button) in visible where button.imagePosition == .imageLeading { button.imagePosition = .noImage }
                 widths = sizes()
             }
-            for (_, button) in visible.reversed() where widths.reduce(0, +) > available && button.imagePosition != .imageOnly && button.image != nil {
+            for (key, button) in visible.reversed() where key != "keep" && widths.reduce(0, +) > available && button.imagePosition != .imageOnly && button.image != nil {
                 button.imagePosition = .imageOnly
+                widths = sizes()
+            }
+            if widths.reduce(0, +) > available, keepCount >= 2, let keep = visible.first?.button {
+                keep.title = cleanupKeepTitle(keepCount, compact: true)
                 widths = sizes()
             }
             var x = floor((bounds.width - widths.reduce(0, +) - gap * CGFloat(visible.count - 1)) / 2)

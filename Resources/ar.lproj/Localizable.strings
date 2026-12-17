@@ -222,6 +222,12 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.previous" = "المجموعة السابقة";
 "cleanup.ui.next" = "المجموعة التالية";
 "cleanup.ui.keepOnly" = "الاحتفاظ بهذه فقط";
+"cleanup.ui.keepQueue" = "الاحتفاظ بهذه · إضافة %d إلى قائمة الحذف";
+"cleanup.ui.keepQueueShort" = "احتفاظ · %d بانتظار الحذف";
+"cleanup.ui.view" = "عرض";
+"cleanup.ui.didLock" = "تم قفل %@";
+"cleanup.ui.didUnlock" = "تم إلغاء قفل %@";
+"cleanup.ui.didUnstage" = "تمت إزالة %@ من قائمة الحذف";
 "cleanup.ui.toReview" = "بانتظار المراجعة";
 "cleanup.ui.processed" = "تمت المعالجة";
 "cleanup.ui.queued" = "تمت إضافة %@ إلى قائمة الحذف";

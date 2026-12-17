@@ -19,8 +19,28 @@ extension CleanupWindowController {
 
     private func canStage(_ id: String) -> Bool {
         guard !stale, let run, run.namespace != nil, let decisions, decisions.canDelete,
-              !run.missing.contains(id), let key = run.photos[id]?.key else { return false }
+              !run.missing.contains(id), let key = run.photos[id]?.key, !key.version.isEmpty else { return false }
         return !decisions.isLocked(key) && !decisions.isKept(key) && !decisions.isStaged(key)
+    }
+
+    func keepImpact(for id: String) -> Int {
+        guard let row, row.ids.count > 2, let run, let decisions else { return 1 }
+        let candidates = row.ids.filter { $0 != id && canStage($0) }
+        guard !run.companionOwners.isEmpty else { return candidates.count }
+
+        // A retained owner of any requested RAW, MOV or XMP protects the entire bundle.
+        // Group membership affects confirmation, not which manual requests can be staged.
+        var scope = Set(candidates)
+        for candidate in candidates {
+            scope.formUnion(run.companionOwners[candidate] ?? [])
+            for resource in run.photos[candidate]?.file?.companionIDs ?? [] {
+                scope.insert(resource)
+                scope.formUnion(run.companionOwners[resource] ?? [])
+            }
+        }
+        let items = scope.compactMap { deletionItem($0, run: run) }
+        let requested = Set(candidates.compactMap { run.photos[$0]?.key })
+        return CleanupDeletionPlan(items: items, groups: [], requested: requested, decisions: decisions).keys.count
     }
 
     func cardActions(for group: CleanupRow) -> [String: [String]] {
@@ -79,6 +99,10 @@ extension CleanupWindowController {
         if key == "full" { full = true; restart(); return }
         guard let run, let decisions else { return }
         let keys = Set(selection.compactMap { run.photos[$0]?.key })
+        func target(_ affected: Set<CleanupKey>) -> String {
+            if affected.count == 1, let key = affected.first, let photo = run.photos[key.id], photo.key == key { return photo.name }
+            return L10n.f("cleanup.detail.count", "%d 张", affected.count)
+        }
         var message = L10n.f("cleanup.ui.reviewSaved", "已记录「%@」", cleanupText(key))
         do {
             switch key {
@@ -94,12 +118,19 @@ extension CleanupWindowController {
                 reopenComparison(row)
                 feedback(message, undoable: true)
                 return
-            case "staleDrafts":
-                try decisions.setStaged(false, for: obsoleteDrafts)
-                message = cleanupText("unstage")
-            case "lock", "unlock": try decisions.setLocked(key == "lock", for: keys)
+            case "unstage", "staleDrafts":
+                let affected = key == "staleDrafts" ? obsoleteDrafts : keys.filter(decisions.isStaged)
+                guard !affected.isEmpty else { return }
+                try decisions.setStaged(false, for: affected)
+                message = L10n.f("cleanup.ui.didUnstage", "已将 %@ 移出待删除", target(affected))
+            case "lock", "unlock":
+                let locking = key == "lock"
+                let affected = keys.filter { decisions.isLocked($0) != locking }
+                guard !affected.isEmpty else { return }
+                try decisions.setLocked(locking, for: affected)
+                message = locking ? L10n.f("cleanup.ui.didLock", "已锁定 %@", target(affected))
+                                  : L10n.f("cleanup.ui.didUnlock", "已解锁 %@", target(affected))
             case "seen": try decisions.setSeen(true, for: keys)
-            case "unstage": try decisions.setStaged(false, for: keys)
             case "remove": applyDeletion(albumOnly: true); return
             case "stage", "keep", "suggested":
                 let suggested = key == "suggested"
@@ -117,12 +148,10 @@ extension CleanupWindowController {
                 }
                 guard self.run === run, run.valid, !stale else { return }
                 try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
-                let count = L10n.f("cleanup.detail.count", "%d 张", plan.keys.count)
-                let target = plan.keys.count == 1 ? plan.keys.first.flatMap { run.photos[$0.id]?.name } ?? count : count
                 let staged = Set(plan.keys.map(\.id))
                 let affected = relatedGroupCount(for: staged)
                 let related = affected > 1 ? L10n.f("cleanup.ui.related", "涉及 %d 个分组", affected) : ""
-                message = [L10n.f("cleanup.ui.queued", "已将 %@ 加入待删除", target), skippedText, related]
+                message = [L10n.f("cleanup.ui.queued", "已将 %@ 加入待删除", target(plan.keys)), skippedText, related]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
             default:
                 guard let row else { return }
@@ -137,14 +166,16 @@ extension CleanupWindowController {
         } catch { feedback(cleanupText("error")) }
     }
 
+    private func deletionItem(_ id: String, run: CleanupRun) -> CleanupDeletionItem? {
+        guard let p = run.photos[id] else { return nil }
+        return CleanupDeletionItem(key: p.key, bytes: p.file?.bytes, hardLink: p.file?.hardLink ?? false,
+            favorite: p.asset?.isFavorite ?? false, edited: p.asset?.hasAdjustments ?? false,
+            resources: p.file?.companionIDs.map { CleanupResource(id: $0, bytes: 0) } ?? [],
+            verified: !run.missing.contains(id))
+    }
+
     private func deletionPlan(ids: Set<String>, final: Bool, run: CleanupRun, decisions: CleanupDecisions, automatic: Bool = false) -> CleanupDeletionPlan {
-        let items = run.order.compactMap { id -> CleanupDeletionItem? in
-            guard let p = run.photos[id] else { return nil }
-            return CleanupDeletionItem(key: p.key, bytes: p.file?.bytes, hardLink: p.file?.hardLink ?? false,
-                favorite: p.asset?.isFavorite ?? false, edited: p.asset?.hasAdjustments ?? false,
-                resources: p.file?.companionIDs.map { CleanupResource(id: $0, bytes: 0) } ?? [],
-                verified: !run.missing.contains(id))
-        }
+        let items = run.order.compactMap { deletionItem($0, run: run) }
         let groups = Array(run.session.duplicates.values) + run.matches.map { [$0.a, $0.b] }
         return CleanupDeletionPlan(items: items, groups: groups.map { ids in Set(ids.compactMap { run.photos[$0]?.key }) },
             requested: Set(ids.compactMap { run.photos[$0]?.key }), decisions: decisions, mode: final ? .review : automatic ? .exactSuggestion : .manual)

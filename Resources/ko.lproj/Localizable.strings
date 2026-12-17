@@ -222,6 +222,12 @@ Return  현재 이미지 이름 변경
 "cleanup.ui.previous" = "이전 그룹";
 "cleanup.ui.next" = "다음 그룹";
 "cleanup.ui.keepOnly" = "이 사진만 보관";
+"cleanup.ui.keepQueue" = "이 사진만 보관 · %d장 삭제 예정";
+"cleanup.ui.keepQueueShort" = "보관 · %d장 삭제 예정";
+"cleanup.ui.view" = "보기";
+"cleanup.ui.didLock" = "%@ 잠금 완료";
+"cleanup.ui.didUnlock" = "%@ 잠금 해제 완료";
+"cleanup.ui.didUnstage" = "%@ 삭제 예정에서 제외됨";
 "cleanup.ui.toReview" = "검토 대기";
 "cleanup.ui.processed" = "처리 완료";
 "cleanup.ui.queued" = "삭제 예정에 %@ 추가됨";
