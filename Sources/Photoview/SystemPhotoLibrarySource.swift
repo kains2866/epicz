@@ -38,13 +38,13 @@ struct LibraryAlbum {
         }
     }
 }
-enum LibrarySortKey { case libraryOrder, captureDate, modificationDate, name }
+enum LibrarySortKey: String { case libraryOrder, captureDate, modificationDate, name }
 struct LibrarySortOrder: Equatable {
     var key: LibrarySortKey = .libraryOrder
     var reversed = false
 }
-struct LibraryImageItem: Equatable {
-    enum Media: Equatable { case photo, livePhoto, video(duration: TimeInterval) }
+struct LibraryImageItem: Equatable, Codable {
+    enum Media: Equatable, Codable { case photo, livePhoto, video(duration: TimeInterval) }
 
     let id: String
     let pixelSize: CGSize
@@ -141,14 +141,26 @@ enum LibraryImageStatus: Equatable {
     }
 }
 
+struct CleanupHistory: Sendable {
+    let scope: String
+    let libraryIdentifier: String
+    let token: Data
+    /// IDs touched after the supplied checkpoint through this snapshot, or nil for incomplete history.
+    let changes: @Sendable (Data) async -> Set<String>?
+    let isCurrent: @Sendable () -> Bool
+}
+
 protocol LibraryAssets {
     var count: Int { get }
+    var cleanupHistory: CleanupHistory? { get }
     func item(at index: Int) -> LibraryImageItem
     func index(of id: String) -> Int?
     func positions(of ids: [String]) -> [Int: String]
 }
 
 extension LibraryAssets {
+    var cleanupHistory: CleanupHistory? { nil }
+
     func positions(of ids: [String]) -> [Int: String] {
         var positions: [Int: String] = [:]
         for id in ids { if let i = index(of: id) { positions[i] = id } }
@@ -237,6 +249,7 @@ extension SystemLibraryProviding {
 protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
     var searchLibraryIdentifier: String? { get }
+    func cleanupHistory(sort: LibrarySortOrder) -> CleanupHistory?
     func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges?
     func authorize(_ callback: @escaping (PHAuthorizationStatus) -> Void)
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
@@ -259,7 +272,52 @@ protocol PhotoKitAccess: AnyObject, Sendable {
 
 extension PhotoKitAccess {
     var searchLibraryIdentifier: String? { nil }
+    func cleanupHistory(sort: LibrarySortOrder) -> CleanupHistory? { nil }
     func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges? { nil }
+}
+
+extension CleanupHistory {
+    static func allPhotos<Token: NSObject & NSSecureCoding & Sendable, Changes: Sequence>(
+        sort: LibrarySortOrder, authorizedIdentifier: @escaping @Sendable () -> String?,
+        currentToken: @escaping @Sendable () -> Token,
+        fetch: @escaping @Sendable (Token) throws -> Changes,
+        details: @escaping @Sendable (Changes.Element) throws -> (
+            token: Token, inserted: Set<String>, updated: Set<String>, deleted: Set<String>)
+    ) -> Self? {
+        guard let identifier = authorizedIdentifier(), !identifier.isEmpty else { return nil }
+        let head = currentToken()
+        // Compare opaque token values, never archive bytes. Require equality to survive persistence.
+        guard let data = try? NSKeyedArchiver.archivedData(withRootObject: head, requiringSecureCoding: true),
+              let snapshot = try? NSKeyedUnarchiver.unarchivedObject(ofClass: Token.self, from: data),
+              snapshot == head else { return nil }
+
+        let direction = sort.reversed ? "reverse" : "forward"
+        let locale = sort.key == .name ? ":\(Locale.current.identifier)" : ""
+        let scope = "all:\(sort.key.rawValue):\(direction)\(locale)"
+        return Self(scope: scope, libraryIdentifier: identifier, token: data, changes: { checkpoint in
+            guard !Task.isCancelled,
+                  let previous = try? NSKeyedUnarchiver.unarchivedObject(ofClass: Token.self, from: checkpoint),
+                  authorizedIdentifier() == identifier else { return nil }
+            if previous == snapshot { return [] }
+            var ids = Set<String>()
+            do {
+                for change in try fetch(previous) {
+                    guard !Task.isCancelled else { return nil }
+                    let batch = try details(change)
+                    ids.formUnion(batch.inserted)
+                    ids.formUnion(batch.updated)
+                    ids.formUnion(batch.deleted)
+                    // The library may already contain transactions newer than the asset fetch.
+                    if batch.token == snapshot {
+                        return !Task.isCancelled && authorizedIdentifier() == identifier ? ids : nil
+                    }
+                }
+            } catch { return nil }
+            return nil // Different tokens without a path to the snapshot cannot prove coverage.
+        }, isCurrent: {
+            authorizedIdentifier() == identifier && currentToken() == snapshot
+        })
+    }
 }
 
 /// Native per-asset rating (macOS 27 SDK and runtime). Missing capability maps
@@ -339,6 +397,18 @@ private final class SystemPhotos: PhotoKitAccess {
         // PhotoKit's public API exposes this persistent collection ID for the current system library.
         PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil)
             .firstObject?.localIdentifier
+    }
+
+    func cleanupHistory(sort: LibrarySortOrder) -> CleanupHistory? {
+        let library = PHPhotoLibrary.shared()
+        return CleanupHistory.allPhotos(sort: sort, authorizedIdentifier: { [self] in
+            guard status == .authorized, library.unavailabilityReason == nil else { return nil }
+            return searchLibraryIdentifier
+        }, currentToken: { library.currentChangeToken }, fetch: { try library.fetchPersistentChanges(since: $0) }) { change in
+            let details = try change.changeDetails(for: .asset)
+            return (change.changeToken, details.insertedLocalIdentifiers, details.updatedLocalIdentifiers,
+                    details.deletedLocalIdentifiers)
+        }
     }
 
     func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges? {
@@ -487,6 +557,7 @@ private struct PhotoSnapshot: LibraryAssets {
     let count: Int
     let sortIndex: PhotoSortIndex?
     let reversed: Bool
+    let cleanupHistory: CleanupHistory?
     // PhotoKit tracks changes to outstanding fetches. Retain folder membership fetches
     // too, so an album-only change can invalidate the visible album menu.
     let collections: [PHFetchResult<PHCollection>]
@@ -678,6 +749,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             }
 
             var result: PHFetchResult<PHAsset>?
+            var history: CleanupHistory?
             let hasAccess = LibraryPermission(access.status) == .allowed
             if hasAccess {
                 visit(nil, prefix: "", parentIDs: [])
@@ -689,6 +761,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                     case .modificationDate: descriptors = [NSSortDescriptor(key: "modificationDate", ascending: sort.reversed)]
                     default: descriptors = []
                     }
+                    if albumID == nil, access.status == .authorized { history = access.cleanupHistory(sort: sort) }
                     result = access.assets(in: selected, sortDescriptors: descriptors)
                 }
             }
@@ -713,6 +786,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             guard !operation.isCancelled else { return }
             let snapshot = PhotoSnapshot(result: result, access: access, count: result?.count ?? 0,
                                          sortIndex: sortIndex, reversed: sort.key == .libraryOrder && sort.reversed,
+                                         cleanupHistory: history?.isCurrent() == true ? history : nil,
                                          collections: collectionResults)
             DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }
