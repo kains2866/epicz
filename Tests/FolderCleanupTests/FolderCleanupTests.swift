@@ -64,6 +64,48 @@ final class FolderCleanupTests: XCTestCase {
         XCTAssertEqual(changed.session.duplicates.values.first?.count, 2)
     }
 
+    @MainActor func testFolderIndexFollowsDirectoryWhileDecisionsFollowPhotos() async throws {
+        let first = root.appendingPathComponent("one/photos"), second = root.appendingPathComponent("two/photos")
+        for folder in [first, second] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let original = first.appendingPathComponent("same.jpg")
+        try FileManager.default.moveItem(at: photo("same"), to: original)
+        let index = CleanupIndex(root: root.appendingPathComponent("index"), retention: .forever)
+        func scan(_ url: URL) async throws -> CleanupRun {
+            let folder = FolderModel()
+            XCTAssertTrue(folder.open(url: url))
+            let run = CleanupRun(.folder(folder), full: false, index: index)
+            run.start()
+            for _ in 0..<500 where !run.finished { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(run.finished)
+            XCTAssertFalse(run.indexFailed)
+            XCTAssertEqual(run.namespace, "files")
+            return run
+        }
+        let initial = try await scan(first)
+        XCTAssertEqual(initial.analyzed, 1)
+        XCTAssertTrue(try XCTUnwrap(initial.order.first).hasPrefix("files:"))
+        try FileManager.default.moveItem(at: original, to: second.appendingPathComponent("same.jpg"))
+        let moved = try await scan(second)
+        XCTAssertEqual(moved.order, initial.order)
+        XCTAssertEqual(moved.analyzed, 1, "same directory name and item count must not share an index")
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+        let aliasNamespace = await CleanupSource.folderIndexNamespace(alias)
+        let directoryNamespace = await CleanupSource.folderIndexNamespace(second)
+        XCTAssertNotNil(directoryNamespace)
+        XCTAssertEqual(aliasNamespace, directoryNamespace)
+        let reopened = try await scan(second)
+        XCTAssertEqual(reopened.reused, 1)
+    }
+
+    @MainActor func testSlowVolumesUseOneCleanupReader() async {
+        let original = Volumes.debugForceSlow
+        defer { Volumes.debugForceSlow = original }
+        Volumes.debugForceSlow = true
+        let workers = await CleanupSource.workerCount(for: root)
+        XCTAssertEqual(workers, 1)
+    }
+
     func testOnlyEpiczTagsDrivePicksAndCleanup() throws {
         let plain = try photo("plain"), old = try photo("old"), current = try photo("current"), both = try photo("both")
         let otherTags = ["Flipic\n2", "Work\n5", "Green\n2"]

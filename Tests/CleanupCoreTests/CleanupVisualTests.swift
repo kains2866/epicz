@@ -113,7 +113,12 @@ extension CleanupVisualTests {
                 _ = try JSONDecoder().decode(CleanupVisualEvidence.self, from: JSONEncoder().encode(match))
             }
         }
-        XCTAssertTrue(try XCTUnwrap(CleanupVisualVerification.verify(image, variant(image, tint: true))).colorShift)
+        let tinted = variant(image, tint: true)
+        let tintOnly = try XCTUnwrap(CleanupVisualVerification.verify(image, tinted))
+        XCTAssertTrue(tintOnly.colorShift)
+        XCTAssertFalse(tintOnly.compressed)
+        let editedJPEG = try XCTUnwrap(CleanupVisualVerification.verify(image, jpeg(tinted)))
+        XCTAssertTrue(editedJPEG.colorShift && editedJPEG.compressed, "normalized error \(editedJPEG.normalizedError * 255)")
         XCTAssertTrue(try XCTUnwrap(CleanupVisualVerification.verify(image, jpeg(variant(image, scale: 0.47)))).compressed)
         XCTAssertNil(CleanupVisualVerification.verify(image, scene(20)))
         let flat = draw { _ in }

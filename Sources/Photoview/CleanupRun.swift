@@ -11,6 +11,8 @@ import PhotoKitProtocolCore
     let index: CleanupIndex?
     private var saved: CleanupRun?
     private var manuallyPaused = false
+    private(set) var entire = false
+    private(set) var full = false
     private var expiry: Task<Void, Never>?
     var canResume: Bool { saved?.canResume == true }
 
@@ -19,8 +21,11 @@ import PhotoKitProtocolCore
         self.index = index
     }
 
-    func suspend(_ run: CleanupRun) {
+    func suspend(_ run: CleanupRun, entire: Bool = false, full: Bool = false) {
+        discard()
         guard run.canResume else { run.cancel(); return }
+        self.entire = entire
+        self.full = full
         run.update = nil
         manuallyPaused = run.paused
         if !run.finished { run.paused = true }
@@ -28,8 +33,8 @@ import PhotoKitProtocolCore
         // Bound the lifetime of the large in-memory visual search tables.
         expiry = Task { [weak self, weak run] in
             do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
-            run?.cancel()
-            self?.saved = nil
+            guard self?.saved === run else { return }
+            self?.discard()
         }
     }
 
@@ -62,7 +67,7 @@ import PhotoKitProtocolCore
     private(set) var missing = Set<String>()
     private(set) var finished = false
     private(set) var stopped = false
-    private var pauseWaiter: CheckedContinuation<Void, Never>?
+    private var pauseWaiters = [CheckedContinuation<Void, Never>]()
     var paused = false {
         didSet {
             if paused { saveCompleted() } else { wake() }
@@ -70,8 +75,8 @@ import PhotoKitProtocolCore
         }
     }
     private func wake() {
-        pauseWaiter?.resume()
-        pauseWaiter = nil
+        for waiter in pauseWaiters { waiter.resume() }
+        pauseWaiters.removeAll(keepingCapacity: true)
     }
     private var activity: NSObjectProtocol?
     private var activeSince: TimeInterval?
@@ -102,13 +107,30 @@ import PhotoKitProtocolCore
     private(set) var unavailable = 0
     private var saving: Task<Void, Never>?
     private let full: Bool
-    private var ticket: CleanupIndex.Ticket?
+    // A prefetch can outlive a settings change. Never put its payload into a
+    // replacement index, or let an old failure invalidate a newer ticket.
+    private final class Lease: Sendable {
+        let ticket: CleanupIndex.Ticket
+        let revision: UUID
+
+        init(_ ticket: CleanupIndex.Ticket, revision: UUID) {
+            self.ticket = ticket
+            self.revision = revision
+        }
+    }
+    private var lease: Lease?
     private let index: CleanupIndex
     private let persist: Bool
-    private let indexRevision = CleanupStorage.indexRevision
-    private var persistentIndex = false
-    var canResume: Bool {
-        persistentIndex && !indexFailed && indexRevision == CleanupStorage.indexRevision && valid
+    private var indexNamespace: String?
+    private var activeLease: Lease? {
+        guard let lease, lease.ticket.persistent, !indexFailed,
+              lease.revision == CleanupStorage.indexRevision else { return nil }
+        return lease
+    }
+    var canResume: Bool { activeLease != nil && valid }
+    var indexDisabled: Bool {
+        guard let lease, lease.revision == CleanupStorage.indexRevision else { return CleanupStorage.retention == .disabled }
+        return !lease.ticket.persistent && !lease.ticket.unavailable
     }
     private(set) var indexFailed = false
     private(set) var analyzed = 0
@@ -120,8 +142,8 @@ import PhotoKitProtocolCore
     init(_ source: CleanupSource, full: Bool, index: CleanupIndex? = nil) {
         self.source = source
         self.index = index ?? CleanupStorage.index
-        self.persist = source.namespace != nil && (index != nil || !QuietTest.on)
         namespace = source.namespace
+        self.persist = namespace != nil && (index != nil || !QuietTest.on)
         self.full = full
         session = CleanupScanSession(fullVerification: full)
         total = source.count
@@ -139,55 +161,75 @@ import PhotoKitProtocolCore
     func start() {
         task = Task(priority: .utility) {
             defer { task = nil; updateActivity() }
-            let lease = await index.begin(namespace: namespace ?? UUID().uuidString, persistent: persist)
-            ticket = lease
-            persistentIndex = lease.persistent
-            indexFailed = lease.unavailable
-            await enumerate()
-            if valid && !Task.isCancelled {
-                saveCompleted()
+            if persist {
+                switch source {
+                case let .folder(folder):
+                    if let url = folder.folderURL { indexNamespace = await CleanupSource.folderIndexNamespace(url) }
+                case .photos: indexNamespace = namespace
+                }
+                await refreshIndex()
             }
+            await enumerate()
+            if await ready() { saveCompleted() }
             await saving?.value
-            if valid && !Task.isCancelled {
+            if await ready() { await refreshIndex() }
+            if await ready(), valid {
                 finished = true
                 update?(true)
             }
-            await index.end(lease)
-            ticket = nil
+            if let lease { await index.end(lease.ticket) }
         }
         updateActivity()
     }
 
+    // Only the ordered consumer opens tickets. Loads and saves report revocation
+    // here, even if Settings has not published the new revision yet.
+    private func refreshIndex() async {
+        guard let indexNamespace, lease?.revision != CleanupStorage.indexRevision else { return }
+        await saving?.value
+        if let lease { await index.end(lease.ticket) }
+        pending.removeAll(keepingCapacity: true)
+        guard await ready(), valid else { return }
+        let revision = CleanupStorage.indexRevision
+        let ticket = await index.begin(namespace: indexNamespace)
+        lease = Lease(ticket, revision: revision)
+        indexFailed = ticket.unavailable
+    }
+
+    private func handleIndexError(_ error: Error, for lease: Lease) {
+        guard self.lease === lease else { return }
+        if case CleanupIndex.Failure.invalidated = error { self.lease = nil }
+        else { indexFailed = true }
+        pending.removeAll(keepingCapacity: true)
+    }
+
+    private nonisolated func load(id: String, version: String, lease: Lease) async -> Data? {
+        do { return try await index.load(id: id, version: version, ticket: lease.ticket) }
+        catch { await handleIndexError(error, for: lease); return nil }
+    }
+
     private func ready() async -> Bool {
         while paused && accessible && !Task.isCancelled {
-            await withCheckedContinuation { pauseWaiter = $0 }
+            await withCheckedContinuation { pauseWaiters.append($0) }
         }
         return accessible && !Task.isCancelled
     }
 
     private func enumerate() async {
+        guard await ready(), valid else { return }
+        let input: (Int) -> Input
+        let workers: Int
+        var videos = Set<URL>()
         switch source {
         case let .folder(folder):
             let units = folder.cleanupUnits()
             total = units.count
-            var videos = Set(folder.items.map(\.url).filter(Video.isVideo))
+            videos = Set(folder.items.map(\.url).filter(Video.isVideo))
             let known = folder.knownPhotoFiles
+            workers = await CleanupSource.workerCount(for: folder.folderURL)
             let inventory = await Task.detached { CleanupFolderResources.Inventory(knownPhotoFiles: known) }.value
-            for unit in units {
-                guard await ready() else { return }
-                guard let photo = await CleanupPhoto.read(unit, inventory: inventory) else {
-                    let id = unit.primary.absoluteString
-                    missing.insert(id)
-                    for pending in session.append(id: id, candidate: nil) { session.verify(id: pending, digest: nil) }
-                    await publish()
-                    continue
-                }
-                guard photos[photo.id] == nil else { total -= 1; continue }
-                videos.subtract(photo.file?.urls ?? [])
-                await process(photo, candidate: photo.file?.candidate)
-            }
-            for _ in videos { session.skipVideo() }
-        case let .photos(provider, assets, _, _, _):
+            input = { .folder(units[$0], inventory) }
+        case let .photos(_, assets, _, _, _):
             var items = [LibraryImageItem]()
             for i in 0..<assets.count {
                 if i.isMultiple(of: 128) { await Task.yield(); guard await ready() else { return } }
@@ -195,39 +237,115 @@ import PhotoKitProtocolCore
                 if item.isVideo { session.skipVideo() } else { items.append(item) }
             }
             total = items.count
-            for item in items {
+            workers = await CleanupSource.workerCount(for: nil)
+            input = { .asset(items[$0]) }
+        }
+
+        // Bound the entire window, including completed results waiting behind a
+        // slow read. Only this consumer mutates the session or the visual index.
+        let count = total
+        await withTaskGroup(of: (Int, Prepared?).self) { group in
+            defer { group.cancelAll() }
+            var next = 0, scheduled = 0
+            var buffered = [Int: Prepared?]()
+            while next < count {
                 guard await ready() else { return }
-                let bucket = await provider.reviewCandidate(for: item)
+                await refreshIndex()
                 guard await ready() else { return }
-                let stamp = item.modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? UUID().uuidString
-                let version = "\(stamp)/\(item.pixelSize)/\(item.hasAdjustments)/\(item.isLivePhoto)/\(bucket ?? "?")"
-                let key = CleanupKey(id: (namespace ?? "session") + ":" + item.id, version: version)
-                let name: String? = await withCheckedContinuation { continuation in
-                    provider.analysisFilename(for: item) { continuation.resume(returning: $0) }
+                // Keep the opening Photos requests serial for immediate close /
+                // resume. Never request past a batch that may pause in update().
+                let width = source.provider != nil && next < 3 ? 1 : workers
+                let remaining = CleanupScanSession.batchSize - completed % CleanupScanSession.batchSize
+                let limit = min(count, next + min(remaining, width))
+                while scheduled < limit {
+                    let offset = scheduled, item = input(offset), lease = activeLease
+                    group.addTask { [self] in (offset, await prepare(item, lease: lease)) }
+                    scheduled += 1
                 }
-                let photo = CleanupPhoto(key: key, file: nil, unit: nil, asset: item, name: name ?? item.id,
-                                         pixels: item.pixelSize, date: item.captureDate)
-                await process(photo, candidate: bucket)
+                while buffered[next] == nil {
+                    guard let (offset, result) = await group.next(), await ready() else { return }
+                    buffered.updateValue(result, forKey: offset)
+                }
+                if let prepared = buffered.removeValue(forKey: next) ?? nil {
+                    if photos[prepared.photo.id] == nil {
+                        videos.subtract(prepared.photo.file?.urls ?? [])
+                        await process(prepared)
+                    } else { total -= 1 }
+                } else if case let .folder(unit, _) = input(next) {
+                    let id = unit.primary.absoluteString
+                    missing.insert(id)
+                    for target in session.append(id: id, candidate: nil) { session.verify(id: target, digest: nil) }
+                    await publish()
+                }
+                next += 1
             }
         }
+        for _ in videos { session.skipVideo() }
     }
 
-    private func process(_ original: CleanupPhoto, candidate: String?) async {
-        guard await ready(), photos[original.id] == nil else { return }
-        var photo = original
-        let id = photo.id
+    private enum Input {
+        case folder(CleanupUnit, CleanupFolderResources.Inventory)
+        case asset(LibraryImageItem)
+    }
+
+    private struct Prepared {
+        let photo: CleanupPhoto
+        let candidate: String?
+        let version: String
+        let features: CleanupFeatures?
+        let cacheHit: Bool
+        let lease: Lease?
+    }
+
+    private func readAsset(_ item: LibraryImageItem) async -> (CleanupPhoto, String?)? {
+        guard let provider = source.provider, await ready() else { return nil }
+        let bucket = await provider.reviewCandidate(for: item)
+        guard await ready() else { return nil }
+        let stamp = item.modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? UUID().uuidString
+        let version = "\(stamp)/\(item.pixelSize)/\(item.hasAdjustments)/\(item.isLivePhoto)/\(bucket ?? "?")"
+        let key = CleanupKey(id: (namespace ?? "session") + ":" + item.id, version: version)
+        let name: String? = await withCheckedContinuation { continuation in
+            provider.analysisFilename(for: item) { continuation.resume(returning: $0) }
+        }
+        let photo = CleanupPhoto(key: key, file: nil, unit: nil, asset: item, name: name ?? item.id,
+                                 pixels: item.pixelSize, date: item.captureDate)
+        return (photo, bucket)
+    }
+
+    private func analysisImage(_ photo: CleanupPhoto) async -> CGImage? {
+        guard await ready() else { return nil }
+        return await photo.image(Int(CleanupScanner.analysisMaxPixel), provider: source.provider)
+    }
+
+    private nonisolated func prepare(_ input: Input, lease: Lease?) async -> Prepared? {
+        let photo: CleanupPhoto, candidate: String?
+        switch input {
+        case let .folder(unit, inventory):
+            guard !Task.isCancelled, let file = await CleanupPhoto.read(unit, inventory: inventory) else { return nil }
+            photo = file
+            candidate = file.file?.candidate
+        case let .asset(item):
+            guard let asset = await readAsset(item) else { return nil }
+            (photo, candidate) = asset
+        }
         let version = "v2-\(CleanupScanner.metricsVersion)-\(CleanupScanner.printRevision)-" + photo.key.version
         var features: CleanupFeatures?
-        if let ticket, let data = try? await index.load(id: id, version: version, ticket: ticket) {
+        if let lease, let data = await load(id: photo.id, version: version, lease: lease) {
             features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data)
         }
         let cacheHit = features != nil
-        if features == nil, await ready(), let image = await photo.image(Int(CleanupScanner.analysisMaxPixel), provider: source.provider) {
-            guard await ready() else { return }
-            analyzed += 1
+        if !cacheHit, let image = await analysisImage(photo) {
+            guard await ready() else { return nil }
             features = await CleanupFeatures.analyze(image)
         }
+        return Prepared(photo: photo, candidate: candidate, version: version, features: features, cacheHit: cacheHit, lease: lease)
+    }
+
+    private func process(_ prepared: Prepared) async {
         guard await ready() else { return }
+        var photo = prepared.photo
+        let id = photo.id, version = prepared.version, features = prepared.features, candidate = prepared.candidate
+        let lease = prepared.lease
         if let features {
             photo.quality = CleanupResult.quality(features.metrics)
             photo.blurry = CleanupResult.isBlurry(features.metrics)
@@ -245,14 +363,21 @@ import PhotoKitProtocolCore
             guard await ready(), let prior = photos[target] else { return }
             let digest: String?
             let hashID = "sha256:" + target
-            if !full, prior.asset != nil, let ticket,
-               let cached = try? await index.load(id: hashID, version: prior.key.version, ticket: ticket),
-               cached.count == 64, let saved = String(data: cached, encoding: .utf8), saved.allSatisfy(\.isHexDigit) {
-                digest = saved
-            } else if let asset = prior.asset, let provider = source.provider {
-                guard await ready() else { return }
-                digest = await provider.reviewIdentity(for: asset)?.stableDigest
-                if let digest { entries.append(.init(id: hashID, version: prior.key.version, data: Data(digest.utf8))) }
+            if let asset = prior.asset, let provider = source.provider {
+                var saved: String?
+                if let lease, activeLease === lease,
+                   let cached = await load(id: hashID, version: prior.key.version, lease: lease),
+                   cached.count == 64, let value = String(data: cached, encoding: .utf8), value.allSatisfy(\.isHexDigit) {
+                    saved = value
+                }
+                if !full, let saved { digest = saved }
+                else {
+                    guard await ready() else { return }
+                    digest = await provider.reviewIdentity(for: asset)?.stableDigest
+                    if let lease, activeLease === lease, let digest, digest != saved {
+                        entries.append(.init(id: hashID, version: prior.key.version, data: Data(digest.utf8)))
+                    }
+                }
             } else { digest = await prior.fileDigest() }
             guard await ready() else { return }
             session.verify(id: target, digest: digest)
@@ -260,23 +385,24 @@ import PhotoKitProtocolCore
             if let digest { await engine.markVerified(id: target, digest: digest) }
             else { missing.insert(target) }
         }
-        if var features {
-            let edges = await engine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
+        if let features {
+            let result = await engine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
                                             digest: photos[id]?.digest, favorite: photo.asset?.isFavorite ?? false,
                                             rating: photo.asset?.nativeRating ?? 0) { [weak self] id, size in
                 guard let self, await self.ready() else { return nil }
                 return await self.photos[id]?.image(size, provider: self.source.provider)
             }
             guard await ready() else { return }
-            matches += edges
-            features.comparisons = await engine.takeComparisons()
-            if let data = try? PropertyListEncoder().encode(features) {
-                entries.append(.init(id: id, version: version, data: data))
+            matches += result.matches
+            if let lease, activeLease === lease, !prepared.cacheHit || !result.comparisons.isEmpty,
+               let entry = await features.entry(id: id, version: version, adding: result.comparisons) {
+                entries.append(entry)
             }
         }
         guard await ready() else { return }
-        if cacheHit { reused += 1 }
-        pending += entries
+        if prepared.cacheHit { reused += 1 }
+        else if features != nil { analyzed += 1 }
+        if let lease, activeLease === lease { pending += entries }
         await publish()
     }
 
@@ -284,9 +410,10 @@ import PhotoKitProtocolCore
         completed = session.checked
         verified = session.verified
         unavailable = missing.count
-        if session.batchComplete || (ticket?.persistent == true && pending.count >= 64) {
+        if session.batchComplete || pending.count >= 64 {
             saveCompleted()
             await saving?.value
+            guard await ready() else { return }
         }
         if session.batchComplete || Date().timeIntervalSince(lastUpdate) > 0.25 {
             guard valid else { cancel(); return }
@@ -298,14 +425,14 @@ import PhotoKitProtocolCore
     // A cancellation can arrive between appending a candidate and finishing its
     // comparisons. Only commit complete entries, outside the cancelled scan task.
     private func saveCompleted() {
-        guard let ticket, !pending.isEmpty, valid else { return }
+        guard let lease = activeLease, !pending.isEmpty, valid else { return }
         let entries = pending, checkpoint = completed, scope = self.scope
         pending.removeAll(keepingCapacity: true)
         let previous = saving
         saving = Task { [weak self, index] in
             await previous?.value
-            do { try await index.commit(entries, scope: scope, checkpoint: checkpoint, ticket: ticket) }
-            catch { self?.indexFailed = true }
+            do { try await index.commit(entries, scope: scope, checkpoint: checkpoint, ticket: lease.ticket) }
+            catch { self?.handleIndexError(error, for: lease) }
         }
     }
 }
