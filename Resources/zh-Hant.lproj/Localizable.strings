@@ -216,6 +216,9 @@ Return  重新命名目前圖片
 "cleanup.ui.focus" = "開啟群組";
 "cleanup.ui.suggested" = "依建議加入待刪除清單…";
 "cleanup.ui.pendingCount" = "%d 張待刪除";
+"cleanup.ui.allCount" = "全部 %d 張";
+"cleanup.ui.keepConflict" = "你勾選的照片中，有 %d 張也會加入待刪除清單。";
+"cleanup.ui.waitForScan" = "目前範圍需等掃描完成後才能確認刪除。";
 "cleanup.ui.pendingChecking" = "正在核對待刪除的照片。核對完成後才能刪除。";
 "cleanup.ui.pendingVerified" = "已核對 %d 張待刪除的照片";
 "cleanup.ui.syncing" = "正在同步圖庫變更，暫時顯示上次結果";

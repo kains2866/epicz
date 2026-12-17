@@ -197,6 +197,7 @@ import PhotoKitProtocolCore
             pending.window?.setContentSize(NSSize(width: width, height: width == 640 ? 420 : 720))
             try? await Task.sleep(for: .milliseconds(150))
             queueRoot.layoutSubtreeIfNeeded()
+            check(pending.grid.visibleRect.minY < 1, "a queue opened at the top stays there when resized to \(width)")
             guard let primary, let rep = queueRoot.bitmapImageRepForCachingDisplay(in: queueRoot.bounds) else { return 1 }
             check(primary.isEnabled && queueRoot.bounds.contains(primary.convert(primary.bounds, to: queueRoot)),
                   "the verified pending action remains accessible at width \(width)")
@@ -207,18 +208,37 @@ import PhotoKitProtocolCore
             do { try rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent("verified-queue-\(width).png")) }
             catch { return 1 }
         }
+        let firstPending = IndexPath(item: 0, section: 0)
+        pending.grid.selectionIndexPaths = [firstPending]
+        pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: [firstPending])
+        queueRoot.layoutSubtreeIfNeeded()
+        check(pending.grid.visibleRect.minY < 1, "revealing selection actions keeps the first thumbnail in place")
+        check(pending.selected.count == 1 && primary?.title.contains(L10n.f("cleanup.ui.allCount", "All %d", 58)) == true,
+              "with one selection the destructive button still names the whole list")
         var sawWarning = false
+        var samples = 0
         let dismiss = Timer(timeInterval: 0.1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
                 sawWarning = descendants(content).compactMap { $0 as? NSTextField }.contains {
-                    $0.stringValue.contains(cleanupText("pendingLast")) && $0.stringValue.contains("58")
+                    $0.stringValue.contains(cleanupText("pendingLast")) &&
+                        $0.stringValue.contains(L10n.f("photoLibrary.batch.all", "All %2$d photos in %1$@", cleanupText("pending"), 58))
+                }
+                let names = descendants(content).compactMap { $0 as? NSTextView }.first { $0.string.contains("IMG_") }
+                let expected = (41_039..<41_097).map { "IMG_00\($0).JPG" }.joined(separator: "\n")
+                check((names?.visibleRect.minY ?? 100) < 1, "the confirmation stays at the top while opening")
+                samples += 1
+                if samples < 4 { return }
+                check(names?.string == expected, "the confirmation lists all 58 filenames in grid order")
+                if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                    content.cacheDisplay(in: content.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent("pending-confirmation.png"))
                 }
                 NSApp.abortModal()
             }
         }
         RunLoop.main.add(dismiss, forMode: .modalPanel)
-        pending.debugTrash()
+        primary?.performClick(nil)
         dismiss.invalidate()
         check(sawWarning && !pending.checking && probe.calls == 0 && queueDecisions.staged == drafts,
               "cancel the last-copy warning for the entire fixed list without submitting a request")
@@ -230,10 +250,33 @@ import PhotoKitProtocolCore
         pending.performReviewAction("staleDrafts")
         while !pending.canDelete && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         check(queueDecisions.staged == drafts && pending.canDelete, "removing an unmatched mark restores the verified queue")
-        pending.selected = [drafts.first!.id]
-        pending.performReviewAction("unstage")
-        check(queueDecisions.staged.count == 57 && !pending.canDelete && probe.calls == 0,
-              "a changed queue requires independent verification again")
+        pending.grid.selectionIndexPaths = [firstPending]
+        pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: [firstPending])
+        guard let queueWindow = pending.window, let id = pending.rows.first?.id,
+              let delete = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                  windowNumber: queueWindow.windowNumber, context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
+                  isARepeat: false, keyCode: 51) else { return 1 }
+        queueWindow.makeFirstResponder(pending.grid)
+        queueWindow.sendEvent(delete)
+        check(queueDecisions.staged == drafts.filter { $0.id != id } && !pending.canDelete && probe.calls == 0,
+              "Delete removes only the checked pending mark and requires verification again")
+        guard let undo = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                  windowNumber: queueWindow.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z",
+                  isARepeat: false, keyCode: 6) else { return 1 }
+        queueWindow.sendEvent(undo)
+        while queueRun.pendingReview.isChecking && Date() < queueDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        check(queueDecisions.staged == drafts && pending.rows.count == drafts.count && pending.canDelete && probe.calls == 0,
+              "Command-Z restores the exact pending list and rechecks it without deleting anything")
+        pending.performReviewAction("stop")
+        check(queueRun.stopped && !pending.canDelete && primary?.isEnabled == false && primary?.toolTip == cleanupText("retry") &&
+              !pending.actionKeys.contains("stop") && pending.rows.count == 58, "stopping preserves the queue and explains how to restart")
+        queueWindow.sendEvent(delete)
+        check(queueDecisions.staged == drafts && probe.calls == 0, "Delete with no selection leaves every mark in place")
+        let retry = descendants(queueRoot).compactMap { $0 as? NSButton }.first { $0.title == cleanupText("retry") }
+        retry?.performClick(nil)
+        library.loads.last?.finish([], queue)
+        check(pending.run !== queueRun && pending.run?.pendingReview.isChecking == true && !pending.canDelete &&
+              pending.decisions?.staged == drafts, "restarting rechecks the saved queue before enabling deletion")
         library.permission = .denied
         pending.libraryChanged()
         pending.refresh()
@@ -315,14 +358,29 @@ import PhotoKitProtocolCore
         liveWindow.finish(nil)
         liveReview.discard()
         guard let window = review.window else { return 1 }
-        func cancelConfirmation(_ label: String, destructive: Bool, operation: () -> Void) {
+        func cancelConfirmation(_ label: String, destructive: Bool, expected: String? = nil,
+                                controller: CleanupWindowController? = nil, operation: () -> Void) {
+            let controller = controller ?? review
             var presented = false
-            let before = review.decisions?.staged
+            let before = controller.decisions?.staged
             let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
                     presented = true
                     let buttons = descendants(content).compactMap { $0 as? NSButton }
+                    if let expected {
+                        let labels = descendants(content).compactMap { ($0 as? NSTextField)?.stringValue }
+                        check(labels.contains { $0.contains(expected) }, "\(label) explains the affected photos")
+                        if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                            let name = controller !== review ? "album-removal" : destructive ? "pending-files" : "keep-conflict"
+                            content.cacheDisplay(in: content.bounds, to: rep)
+                            try? rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent(name + ".png"))
+                        }
+                        if controller !== review {
+                            check(!labels.contains { $0.contains(cleanupText("last")) || $0.contains(cleanupText("warning")) },
+                                  "album removal does not warn of deleting the last copy")
+                        }
+                    }
                     let accept = buttons.first(where: \.hasDestructiveAction)
                     check((accept != nil) == destructive, "\(label) destructive style")
                     if destructive {
@@ -335,8 +393,40 @@ import PhotoKitProtocolCore
             RunLoop.main.add(timer, forMode: .modalPanel)
             operation()
             timer.invalidate()
-            check(presented && review.decisions?.staged == before && !review.checking, "\(label) can be cancelled without changing the draft")
+            check(presented && controller.decisions?.staged == before && !controller.checking, "\(label) can be cancelled without changing the draft")
         }
+        let albumSource = SearchFakeLibrary()
+        albumSource.cleanupNamespace = "fixture"
+        albumSource.identity = library.identity
+        albumSource.analysisResult = image
+        albumSource.deletionProvider = probe
+        albumSource.canEditAlbumMembership = true
+        let editable = LibraryAlbum(id: "favorites", title: "Summer", membership: .remove)
+        let members = FakeAssets(count: 2, modificationDate: updated)
+        let albumPanel = CleanupWindowController(parent: parent, source: .photos(albumSource, members, editable.title, editable, false)) { _ in }
+        albumPanel.present()
+        guard let albumRun = albumPanel.run, let albumRoot = albumPanel.window?.contentView else { return 1 }
+        albumRun.paused = true
+        albumPanel.section = .pending
+        do { try albumPanel.decisions?.setStaged(true, for: Set(drafts.prefix(1))) } catch { return 1 }
+        var albumKeys = Set<CleanupKey>()
+        for i in 0..<members.count {
+            guard let (photo, _) = await albumRun.readAsset(members.item(at: i), respectPause: false) else { return 1 }
+            albumKeys.insert(photo.key)
+        }
+        do { try albumPanel.decisions?.setStaged(true, for: albumKeys) } catch { return 1 }
+        let end = Date().addingTimeInterval(12)
+        while albumRun.pendingReview.isChecking && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        albumPanel.refresh()
+        check(albumPanel.rows.count == 2 && !albumPanel.canDelete && albumPanel.debugProgressText.contains(cleanupText("waitForScan")),
+              "a paused album explains that verification alone does not enable deletion")
+        albumRun.paused = false
+        while !albumRun.finished && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        let remove = descendants(albumRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.remove" }
+        let explanation = L10n.f("membership.confirmRemove", "Remove %1$d from %2$@", 2, editable.title)
+        cancelConfirmation("album removal", destructive: true, expected: explanation, controller: albumPanel) { remove?.performClick(nil) }
+        check(probe.calls == 0 && albumPanel.decisions?.staged.count == 3, "album cancellation preserves out-of-scope marks too")
+        albumPanel.finish(nil)
         func key(_ code: UInt16, _ characters: String) {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
@@ -497,8 +587,41 @@ import PhotoKitProtocolCore
             boxes.last?.performClick(nil)
             check(batchHint(in: content) == nil && action("keep")?.title.contains("2") == true && review.selected.count == 2,
                   "two checks replace the hint with the batch action")
+            check(action("keep")?.title.contains(L10n.f("cleanup.ui.pendingCount", "%d pending deletion", 1)) == true,
+                  "the batch title distinguishes two selected photos from one queued photo")
+            let conflict = L10n.f("cleanup.ui.keepConflict", "%d checked", 1)
+            cancelConfirmation("keeping only A with two checks", destructive: false, expected: conflict) { key(18, "1") }
+            cancelConfirmation("keeping only B with two checks", destructive: false, expected: conflict) { key(19, "2") }
+            cancelConfirmation("the B card with two checks", destructive: false, expected: conflict) { action("keep.1")?.performClick(nil) }
+            cancelConfirmation("the A menu with two checks", destructive: false, expected: conflict) {
+                guard let menu = review.reviewMenu(ids: [group.ids[0]]),
+                      let index = menu.items.firstIndex(where: { $0.title == cleanupKeepTitle(2) }) else { return }
+                menu.performActionForItem(at: index)
+            }
+            check(review.selected == Set(group.ids.prefix(2)) && review.focused?.id == group.id,
+                  "cancelling the conflicting choice preserves both checks and the group")
+            for (name, size) in layouts.prefix(4) {
+                window.appearance = NSAppearance(named: name)
+                window.setContentSize(size)
+                await capture("batch", name, size)
+            }
             boxes.last?.performClick(nil)
             check(batchHint(in: content) != nil, "returning to a single check restores the hint")
+            boxes.last?.performClick(nil)
+            action("keep")?.performClick(nil)
+            check(review.decisions?.staged.map(\.id) == [group.ids[2]], "batch keep queues just the unchecked third photo")
+            action("undo")?.performClick(nil)
+            check(review.focused?.id == group.id && review.decisions?.staged.isEmpty == true,
+                  "Undo returns to the three-photo comparison")
+            for (code, character, category) in [(UInt16(1), "s", CleanupSection.later), (11, "b", .kept)] {
+                key(code, character)
+                guard let run = review.run, let decisions = review.decisions else { return 1 }
+                let history = CleanupReviewState.rows(category, run: run, decisions: decisions)
+                check(review.rows.isEmpty && history.count == 1 && Set(history[0].ids) == Set(group.ids) && decisions.staged.isEmpty,
+                      "\(character) moves the whole group to \(category) without queuing photos")
+                action("undo")?.performClick(nil)
+                check(review.focused?.id == group.id && decisions.history.isEmpty, "undo \(category) returns to the same group")
+            }
             action("complete")?.performClick(nil)
             review.section = .done
             review.refresh()
@@ -507,7 +630,6 @@ import PhotoKitProtocolCore
             key(36, "\r")
             key(51, "\u{7f}")
             check(review.decisions?.staged.isEmpty == true, "Delete cannot queue a photo behind the read-only history cards")
-            if review.decisions?.staged.isEmpty == false { review.undoReview() }
             if review.focused != nil { review.leave() }
             review.performReviewAction("expandPairs")
             check(review.rows.count == 4, "one batch summary expands into three individual pairs")
@@ -582,11 +704,12 @@ import PhotoKitProtocolCore
                     if category == .pending {
                         check(review.grid.numberOfSections == 1 && review.grid.numberOfItems(inSection: 0) == 2,
                               "two pending photos share a single grid")
-                        review.selected = Set(keys.dropFirst().map(\.id))
+                        review.selected = [keys[1].id]
                         review.refresh()
                         let trash = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.primary" }
                         check(trash?.hasDestructiveAction == true && trash?.isEnabled == true, "pending grid marks the final action as destructive")
-                        cancelConfirmation("final deletion", destructive: true) { review.debugTrash() }
+                        let all = L10n.f("photoLibrary.batch.all", "All %2$d photos in %1$@", cleanupText("pending"), 2)
+                        cancelConfirmation("final deletion", destructive: true, expected: all) { review.debugTrash() }
                     }
                     for (name, size) in layouts {
                         window.appearance = NSAppearance(named: name)
@@ -762,7 +885,6 @@ import PhotoKitProtocolCore
         press(6, "z", modifiers: .command)
         check(flow.focused?.id == groups[8].id && flow.decisions?.staged.count == 8,
               "a second undo follows the preceding decision back to its pair")
-        if flow.focused == nil { flow.debugFocusFirst(); press(36, "\r") }
         press(18, "1")
         if let decisions = flow.decisions, let group = flow.rows.first, let photo = flow.run?.photos[group.ids[0]], let content = panel.contentView {
             flow.performReviewAction("lock", targets: [photo.id])
@@ -803,6 +925,14 @@ import PhotoKitProtocolCore
         } catch { return 1 }
         multi.refresh()
         check(multi.keepImpact(for: keep) == 2, "a protected sidecar and locked photo both reduce the count")
+        let mixed: Set<String> = [group.ids[1], group.ids[2], group.ids[3]]
+        let stageOne = cleanupText("stage") + " (1)"
+        check(multi.reviewMenu(ids: mixed)?.items.contains { $0.title == stageOne } == true &&
+              !multi.availableActions(for: [group.ids[1]]).contains("stage"),
+              "the stage count excludes a locked photo and a protected sidecar before clicking")
+        multi.performReviewAction("stage", targets: mixed)
+        check(decisions.staged.map(\.id) == [group.ids[3]], "only the unprotected photo is staged")
+        multi.undoReview()
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: multiWindow.windowNumber, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
             multiWindow.sendEvent(event)

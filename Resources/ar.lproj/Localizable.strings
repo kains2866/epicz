@@ -216,6 +216,9 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.focus" = "فتح المجموعة";
 "cleanup.ui.suggested" = "إضافة الصور المقترحة إلى قائمة الحذف…";
 "cleanup.ui.pendingCount" = "بانتظار الحذف %d";
+"cleanup.ui.allCount" = "الكل، %d";
+"cleanup.ui.keepConflict" = "عدد الصور المحددة التي ستُضاف أيضًا إلى قائمة الحذف: %d.";
+"cleanup.ui.waitForScan" = "في هذا النطاق، انتظر انتهاء الفحص قبل تأكيد الحذف.";
 "cleanup.ui.pendingChecking" = "جارٍ التحقق من الصور المعلّقة. يمكنك حذفها بعد انتهاء التحقق.";
 "cleanup.ui.pendingVerified" = "تم التحقق من الصور المعلّقة للحذف (%d)";
 "cleanup.ui.syncing" = "تُعرض النتائج المحفوظة أثناء مزامنة تغييرات المكتبة";

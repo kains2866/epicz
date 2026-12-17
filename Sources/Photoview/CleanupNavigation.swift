@@ -204,13 +204,18 @@ extension CleanupWindowController: NSMenuDelegate {
                 let side = row.ids.count == 2 ? " (\(row.ids.first == id ? "A" : "B"))" : ""
                 return cleanupKeepTitle(keepImpact(for: id)) + side
             }
-            return cleanupText("keepRest") + " (\(ids.count))"
+            let queued = L10n.f("cleanup.ui.pendingCount", "%d 张待删除", keepImpact(excluding: ids))
+            return "\(cleanupText("keep")) (\(ids.count)) · \(queued)"
         case "stage", "unstage":
             if let focused, focused.ids.count == 2, let id = ids.first, ids.count == 1 {
                 return cleanupText(key) + " (\(focused.ids.first == id ? "A" : "B"))"
             }
-            return cleanupText(key) + " (\(ids.count))"
-        case "remove": return cleanupText(key) + " (\(rows.count))…"
+            let count = key == "stage" ? stageImpact(for: ids) : ids.count
+            return cleanupText(key) + " (\(count))"
+        case "remove", "delete", "trash":
+            let title = key == "trash" ? L10n.t("cleanup.trash", "移到废纸篓") : cleanupText(key)
+            let count = rows.count > 1 ? L10n.f("cleanup.ui.allCount", "全部 %d 张", rows.count) : String(rows.count)
+            return "\(title) (\(count))…"
         default: return cleanupText(key)
         }
     }

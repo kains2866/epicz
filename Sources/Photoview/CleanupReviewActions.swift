@@ -1,6 +1,12 @@
 import AppKit
 import CleanupCore
 
+// NSAlert otherwise focuses the filenames, selects all text and scrolls to the
+// middle of a long list. Keep mouse selection and copying available.
+private final class CleanupFileList: NSTextView {
+    override var canBecomeKeyView: Bool { false }
+}
+
 extension CleanupWindowController {
     var canDelete: Bool {
         guard let run, !stale, run.namespace != nil, let decisions, decisions.canDelete else { return false }
@@ -34,19 +40,28 @@ extension CleanupWindowController {
     }
 
     private func canStage(_ id: String) -> Bool {
-        guard !stale, let run, !run.restoring, run.namespace != nil, let decisions, decisions.canDelete,
+        guard !stale, let run, !run.stopped, !run.restoring, run.namespace != nil, let decisions, decisions.canDelete,
               !run.missing.contains(id), let key = run.photos[id]?.key, !key.version.isEmpty else { return false }
         return !decisions.isLocked(key) && !decisions.isKept(key) && !decisions.isStaged(key)
     }
 
     func keepImpact(for id: String) -> Int {
-        guard let row, row.ids.count > 2, let run, let decisions else { return 1 }
-        let candidates = row.ids.filter { $0 != id && canStage($0) }
+        keepImpact(excluding: [id])
+    }
+
+    func keepImpact(excluding kept: Set<String>) -> Int {
+        guard let row else { return 0 }
+        return stageImpact(for: Set(row.ids).subtracting(kept))
+    }
+
+    func stageImpact(for ids: Set<String>) -> Int {
+        guard let run, let decisions else { return 0 }
+        let candidates = ids.filter(canStage)
         guard !run.companionOwners.isEmpty else { return candidates.count }
 
         // A retained owner of any requested RAW, MOV or XMP protects the entire bundle.
         // Group membership affects confirmation, not which manual requests can be staged.
-        var scope = Set(candidates)
+        var scope = candidates
         for candidate in candidates {
             scope.formUnion(run.companionOwners[candidate] ?? [])
             for resource in run.photos[candidate]?.file?.companionIDs ?? [] {
@@ -73,7 +88,7 @@ extension CleanupWindowController {
             if section == .locked { result[id] = ["unlock"]; continue }
             var keys = [String]()
             if eligible.count > (eligible.contains(id) ? 1 : 0) { keys.append("keep") }
-            if eligible.contains(id) { keys.append("stage") }
+            if eligible.contains(id), run.companionOwners.isEmpty || stageImpact(for: [id]) > 0 { keys.append("stage") }
             if section == .quality && !decisions.isSeen(photo.key) { keys.append("seen") }
             keys.append(decisions.isLocked(photo.key) ? "unlock" : "lock")
             result[id] = keys
@@ -94,7 +109,7 @@ extension CleanupWindowController {
             return keys
         }
         if decisions.canUndo { keys.append("undo") }
-        if section == .duplicate && focused == nil && !rows.isEmpty && run.namespace != nil && decisions.canDelete { keys.append("suggested") }
+        if section == .duplicate && focused == nil && !run.stopped && !rows.isEmpty && run.namespace != nil && decisions.canDelete { keys.append("suggested") }
         let localRow = row.flatMap { selection.isSubset(of: $0.ids) ? $0 : nil }
         if let row = localRow, let record = row.record {
             keys.append("restore")
@@ -109,13 +124,13 @@ extension CleanupWindowController {
                 if photos.contains(where: { !decisions.isLocked($0.key) }) { keys.append("lock") }
                 if photos.contains(where: { decisions.isLocked($0.key) }) { keys.append("unlock") }
                 if section != .done && section != .locked && photos.contains(where: { !decisions.isSeen($0.key) }) { keys.append("seen") }
-                if selection.contains(where: canStage) { keys.append("stage") }
+                if stageImpact(for: selection) > 0 { keys.append("stage") }
             }
         }
         if let row = localRow, row.ids.count > 1, row.record == nil {
             keys += ["later", "both", "complete"]
             if section != .duplicate && (row.ids.count == 2 || selection.intersection(row.ids).count == 2) { keys.append("ignore") }
-            if !selection.isEmpty, row.ids.contains(where: { !selection.contains($0) && canStage($0) }) {
+            if !selection.isEmpty, keepImpact(excluding: selection) > 0 {
                 keys.append("keep")
             }
         }
@@ -170,9 +185,16 @@ extension CleanupWindowController {
                 guard !plan.keys.isEmpty else { feedback(cleanupText("protected")); return }
                 let skipped = ids.count - plan.keys.count
                 let skippedText = skipped > 0 ? L10n.f("cleanup.ui.skippedProtected", "跳过 %d 张受保护或不可用的照片", skipped) : ""
-                if suggested || plan.requiresConfirmation {
-                    let retained = Set(rows.flatMap(\.ids)).subtracting(plan.keys.map(\.id)).count
-                    let summary = suggested ? L10n.f("cleanup.ui.keptCount", "保留 %d 张", retained) : ""
+                let checked = key == "keep" && selection.count == 1 && selected.count > 1
+                    ? plan.keys.filter { selected.contains($0.id) }.count : 0
+                if suggested || plan.requiresConfirmation || checked > 0 {
+                    var summary = ""
+                    if suggested {
+                        let retained = Set(rows.flatMap(\.ids)).subtracting(plan.keys.map(\.id)).count
+                        summary = L10n.f("cleanup.ui.keptCount", "保留 %d 张", retained)
+                    } else if checked > 0 {
+                        summary = L10n.f("cleanup.ui.keepConflict", "你勾选的照片中，有 %d 张也会加入待删除。", checked)
+                    }
                     let warning = [summary, skippedText].filter { !$0.isEmpty }.joined(separator: "\n")
                     guard confirm(plan, title: cleanupText("stage"), warning: warning, run: run) else { return }
                 }
@@ -211,13 +233,17 @@ extension CleanupWindowController {
             requested: Set(ids.compactMap { run.photos[$0]?.key }), decisions: decisions, mode: final ? .review : automatic ? .exactSuggestion : .manual)
     }
 
-    private func confirm(_ plan: CleanupDeletionPlan, title: String, warning: String, run: CleanupRun, destructive: Bool = false) -> Bool {
+    private func confirm(_ plan: CleanupDeletionPlan, title: String, warning: String, run: CleanupRun,
+                         destructive: Bool = false, albumOnly: Bool = false) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
-        let size = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
-        alert.informativeText = [L10n.f("cleanup.selected", "已选 %d 张 · %@", plan.keys.count, plan.unknownCount == 0 ? size : "—"),
-                                 warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"),
-                                 plan.requiresConfirmation ? cleanupText(destructive && !run.finished ? "pendingLast" : "last") : ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        var scope = destructive && plan.keys.count > 1
+            ? L10n.f("photoLibrary.batch.all", "「%1$@」中的全部 %2$d 张照片", cleanupText("pending"), plan.keys.count)
+            : L10n.f("cleanup.detail.count", "%d 张", plan.keys.count)
+        if plan.unknownCount == 0 { scope += " · " + ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file) }
+        let last = plan.requiresConfirmation && !albumOnly ? cleanupText(destructive && !run.finished ? "pendingLast" : "last") : ""
+        alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
         let height = CGFloat(min(8, max(1, plan.items.count)) * 20 + 24)
         let list = NSScrollView(frame: NSRect(x: 0, y: 0, width: 370, height: height))
         list.wantsLayer = true
@@ -227,7 +253,7 @@ extension CleanupWindowController {
         list.layer?.borderColor = NSColor.separatorColor.cgColor
         list.hasVerticalScroller = true
         list.autohidesScrollers = true
-        let text = NSTextView(frame: list.bounds)
+        let text = CleanupFileList(frame: list.bounds)
         text.isEditable = false
         text.isVerticallyResizable = true
         text.textContainerInset = NSSize(width: 8, height: 10)
@@ -261,7 +287,11 @@ extension CleanupWindowController {
         let files = run.source.provider == nil
         let title = files ? L10n.t("cleanup.trash", "移到废纸篓") : cleanupText(albumOnly ? "remove" : "delete")
         let external = files && Trash.usesLocalCopy(targets.flatMap { $0.file?.urls ?? [] })
-        let warning = files ? (external ? L10n.t("set.trashNote", "") : "") : albumOnly ? album?.title ?? "" : cleanupText("warning")
+        let warning: String
+        if let album {
+            warning = L10n.f("membership.confirmRemove", "从“%2$@”移除 %1$d 张照片。照片仍会保留在图库中。", ids.count, album.title)
+        } else if files { warning = external ? L10n.t("set.trashNote", "") : "" }
+        else { warning = cleanupText("warning") }
         let sameQueue = { [weak self] in
             guard let self, self.run === run, self.decisions === decisions, !self.stale, run.historyCurrent,
                   self.window?.isVisible == true, self.section == .pending, self.focused == nil else { return false }
@@ -297,7 +327,9 @@ extension CleanupWindowController {
             notice.stringValue = cleanupText("changed"); return
         }
         checking = true; controls()
-        guard confirm(plan, title: title, warning: warning, run: run, destructive: true) else { checking = false; controls(); closeIfDetached(); return }
+        guard confirm(plan, title: title, warning: warning, run: run, destructive: true, albumOnly: albumOnly) else {
+            checking = false; controls(); closeIfDetached(); return
+        }
         let current = { [weak self] in
             sameQueue() && self?.canDelete == true &&
                 (try? plan.validate(in: decisions, confirmedLast: plan.requiresConfirmation)) != nil

@@ -459,6 +459,10 @@ private final class CleanupPanel: NSWindow {
             switch event.keyCode {
             case 36, 76: if self.focused == nil { self.open(self.current) }
             case 49: self.debugTogglePreview()
+            case 51, 117:
+                if self.focused != nil { return self.handleReviewKey(event) }
+                guard self.section == .pending, self.window?.firstResponder === self.grid else { return false }
+                if !event.isARepeat { self.performReviewAction("unstage") }
             case 53: if self.focused == nil { self.finish(nil) } else { self.leave() }
             case 123 where self.focused != nil: self.moveGroup(self.previous)
             case 124 where self.focused != nil: self.moveGroup(self.next)
@@ -631,7 +635,9 @@ private final class CleanupPanel: NSWindow {
         }
         var parts = [String]()
         if section == .pending, !stale, !scan.stopped {
-            if !scan.finished && scan.pendingReview.isChecking {
+            if !scan.finished, !CleanupPendingReview.fullLibrary(scan), !scan.pendingReview.order.isEmpty || !rows.isEmpty {
+                parts.append(cleanupText("waitForScan"))
+            } else if !scan.finished && scan.pendingReview.isChecking {
                 parts.append(cleanupText("pendingChecking"))
             } else if !obsoleteDrafts.isEmpty {
                 parts.append(actionTitle("staleDrafts", ids: []))
@@ -926,7 +932,7 @@ private final class CleanupPanel: NSWindow {
         batchHint.stringValue = suggestBatch ? cleanupText("batchHint") : ""
         selectionCount.toolTip = [selectionCount.stringValue, batchHint.stringValue, cleanupText("selectionHint")]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let shortcuts = ["both": "B", "later": "S", "ignore": "X"]
+        let shortcuts = ["both": "B", "later": "S", "ignore": "X", "unstage": "⌫"]
         for (key, button) in reviewButtons {
             button.isHidden = !visible.contains(key) || (key != "clear" && !keys.contains(key))
             guard !button.isHidden else { continue }
@@ -987,14 +993,15 @@ private final class CleanupPanel: NSWindow {
         scope.isEnabled = idle && initial.canExpand
         sectionButton.isEnabled = idle
         primary.isHidden = inGroup
-        let deleteTitle = initial.provider == nil ? L10n.t("cleanup.trash", "移到废纸篓") : cleanupText("delete")
         let single = section.flat || row?.ids.count == 1
-        let title = section == .pending ? "\(deleteTitle) (\(rows.count))…" : cleanupText(single ? "view" : "review")
+        let title = section == .pending ? actionTitle(initial.provider == nil ? "trash" : "delete", ids: []) : cleanupText(single ? "view" : "review")
         primary.toolTip = cleanupToolTip(title, shortcut: section == .pending ? nil : "↩")
         primary.setAccessibilityLabel(title)
         primary.isEnabled = idle && !rows.isEmpty && (section != .pending || canDelete)
-        if section == .pending && idle && !primary.isEnabled && !stale && run?.source.provider != nil {
-            if !isScanFinished && run?.pendingReview.isChecking == true { primary.toolTip = cleanupText("pendingChecking") }
+        if section == .pending && idle && !primary.isEnabled && !stale, let run {
+            if run.stopped { primary.toolTip = cleanupText("retry") }
+            else if !run.finished && !CleanupPendingReview.fullLibrary(run) { primary.toolTip = cleanupText("waitForScan") }
+            else if !run.finished && run.pendingReview.isChecking { primary.toolTip = cleanupText("pendingChecking") }
             else if !obsoleteDrafts.isEmpty { primary.toolTip = actionTitle("staleDrafts", ids: []) }
             else if !rows.isEmpty { primary.toolTip = cleanupText("pendingBlocked") }
             primary.setAccessibilityHelp(primary.toolTip)

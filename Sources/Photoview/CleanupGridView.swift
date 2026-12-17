@@ -168,19 +168,25 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
 
     private func scrollAnchor() -> Anchor? {
         // Display notifications can lag a synchronous scroll by one layout pass.
-        let visible = grid.collectionViewLayout?.layoutAttributesForElements(in: grid.visibleRect)
-            .filter { $0.representedElementCategory == .item && $0.frame.intersects(grid.visibleRect) && $0.indexPath.map(contains) == true } ?? []
+        // During window resizing, visibleRect already clips the old document to the
+        // smaller parent. Measure the previous viewport before reflowing the grid.
+        let viewport = scroll.documentVisibleRect
+        let visible = grid.collectionViewLayout?.layoutAttributesForElements(in: viewport)
+            .filter { $0.representedElementCategory == .item && $0.frame.intersects(viewport) && $0.indexPath.map(contains) == true } ?? []
         let target = visible.first { attribute in
             guard let path = attribute.indexPath else { return false }
             return entry(at: path).group.id == focused && grid.selectionIndexPaths.contains(path)
         } ?? visible.first { attribute in
             guard let path = attribute.indexPath else { return false }
             return entry(at: path).group.id == focused
-        } ?? visible.min { $0.frame.minY < $1.frame.minY }
+        } ?? visible.min {
+            if $0.frame.minY != $1.frame.minY { return $0.frame.minY < $1.frame.minY }
+            return ($0.indexPath ?? IndexPath()) < ($1.indexPath ?? IndexPath())
+        }
         guard let target, let path = target.indexPath else { return nil }
         let frame = target.frame
         let item = entry(at: path)
-        return (item.group.id, item.photo.id, frame.minY - grid.visibleRect.minY)
+        return (item.group.id, item.photo.id, frame.minY - viewport.minY)
     }
 
     private func restoreScroll(_ anchor: Anchor?) {
