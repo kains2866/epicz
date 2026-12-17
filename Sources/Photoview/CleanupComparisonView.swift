@@ -6,23 +6,32 @@ struct CleanupComparisonItem {
     let detail: String
     /// Top-left normalized coordinates in the first item's oriented image.
     let crop: CGRect?
+    var locked = false
+    var staged = false
+    var suggested = false
 }
 
 /// The first item stays pinned. Browsing B never changes the review selection.
 final class CleanupComparisonView: NSView {
     var onSelection: ((Set<String>) -> Void)?
+    var onAction: ((String, String) -> Void)?
+    var contextMenu: ((String) -> NSMenu?)?
+    var activeID: String? { photoID(side: active) }
 
     private typealias Loader = @MainActor (String, Int) async -> CGImage?
     private var loader: Loader?
     private var items: [CleanupComparisonItem] = []
+    private var actions: [String: [String]] = [:]
     private var selected = Set<String>()
     private var candidate = 1
+    private var selectionAnchor = 1
     private var preview: Int?
     private var active = 1
+    private var focusObservation: NSKeyValueObservation?
     private var viewport: ZoomableImageView.ViewState?
     private var installing = false
     private let panels = [Panel(), Panel()]
-    private let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let strip = CleanupComparisonStrip()
     private let modes = NSSegmentedControl(labels: ["A", "A | B", "B"], trackingMode: .selectOne, target: nil, action: nil)
     private let zoom = NSSegmentedControl(labels: ["−", "⊡", "+"], trackingMode: .momentary, target: nil, action: nil)
     private let overlay = CALayer()
@@ -33,10 +42,11 @@ final class CleanupComparisonView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        picker.target = self
-        picker.action = #selector(chooseCandidate)
-        picker.setAccessibilityLabel(names[1])
-        picker.cell?.lineBreakMode = .byTruncatingMiddle
+        strip.view.collectionView.onClick = { [weak self] index, flags in self?.choose(index, flags: flags) }
+        strip.view.collectionView.onContextMenu = { [weak self] index in
+            guard let self, self.items.indices.contains(index) else { return nil }
+            return self.contextMenu?(self.items[index].id)
+        }
         modes.target = self
         modes.action = #selector(changeComparisonMode)
         zoom.target = self
@@ -52,7 +62,7 @@ final class CleanupComparisonView: NSView {
                                   accessibilityDescription: zoomNames[index]), forSegment: index)
             zoom.setLabel("", forSegment: index)
         }
-        addSubview(picker)
+        addSubview(strip.view)
         addSubview(modes)
         addSubview(zoom)
         outline.borderColor = NSColor.white.cgColor
@@ -67,12 +77,19 @@ final class CleanupComparisonView: NSView {
             panel.check.tag = side
             panel.check.target = self
             panel.check.action = #selector(selectPhoto(_:))
+            panel.configureButtons(side: side, target: self, action: #selector(performAction(_:)))
+            panel.makeMenu = { [weak self] in
+                guard let self, let id = self.photoID(side: side) else { return nil }
+                self.activate(side)
+                return self.contextMenu?(id)
+            }
             panel.image.dragsWindowWhenFit = false
             panel.image.setAccessibilityElement(true)
             panel.image.setAccessibilityRole(.image)
-            panel.image.onMouseDown = { [weak self] in self?.active = side }
+            panel.image.onMouseDown = { [weak self] in self?.activate(side) }
             panel.image.onViewChange = { [weak self] state, animated in
-                guard let self, !self.installing, self.panels[side].image.currentImage != nil else { return }
+                guard let self, !self.installing, !self.panels[side].isHidden,
+                      self.panels[side].image.currentImage != nil else { return }
                 self.viewport = state
                 self.panels[1 - side].image.applyViewState(state, animated: animated)
             }
@@ -90,34 +107,73 @@ final class CleanupComparisonView: NSView {
         self.items = items
         loader = image
         active = items.count > 1 ? 1 : 0
-        for (index, item) in items.enumerated().dropFirst() {
-            picker.addItem(withTitle: "\(index + 1) / \(items.count)  \(item.title)")
-        }
         if let index = items.indices.dropFirst().first(where: { selected.contains(items[$0].id) }) {
             candidate = index
-            picker.selectItem(at: index - 1)
         }
-        picker.isEnabled = items.count > 2
+        selectionAnchor = selected.contains(items[0].id) ? 0 : candidate
+        if items.count > 2 { strip.show(items, image: image) }
         display(items.count == 1 ? 0 : nil)
         load(side: 0)
         if items.count > 1 { load(side: 1) }
         updateSelection(selected)
+        if items.count > 2 { strip.view.scrollTo(index: candidate) }
     }
 
     func clear() {
         loader = nil
         items.removeAll()
+        actions.removeAll()
         selected.removeAll()
-        picker.removeAllItems()
+        strip.clear()
         candidate = 1
         viewport = nil
         preview = nil
         panels[0].image.setOverlayLayer(nil)
         for panel in panels {
             panel.reset()
+            panel.pane.isActive = false
             panel.detail.stringValue = ""
+            panel.reservesActions = false
+            panel.showActions([])
         }
         subviews.forEach { $0.isHidden = true }
+    }
+
+    func photoID(side: Int) -> String? {
+        let index = side == 0 ? 0 : candidate
+        guard panels.indices.contains(side), items.indices.contains(index) else { return nil }
+        return items[index].id
+    }
+
+    func updateActions(_ actions: [String: [String]]) {
+        self.actions = actions
+        // Keep the canvases aligned when only one side has available actions.
+        let reservesActions = actions.values.contains { !$0.isEmpty }
+        for (side, panel) in panels.enumerated() {
+            if panel.reservesActions != reservesActions {
+                panel.reservesActions = reservesActions
+                panel.needsLayout = true
+                needsLayout = true
+            }
+            guard let id = photoID(side: side) else { continue }
+            panel.showActions(actions[id] ?? [])
+        }
+    }
+
+    /// A decision may change the preferred order. Keep the pinned and displayed photos in place.
+    func refreshItems(_ items: [CleanupComparisonItem]) {
+        guard items.count == self.items.count, !items.isEmpty else { return }
+        if self.items.elementsEqual(items, by: { $0.id == $1.id }) {
+            self.items = items
+        } else {
+            let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let ordered = self.items.compactMap { byID[$0.id] }
+            guard ordered.count == items.count else { return }
+            self.items = ordered
+        }
+        for side in panels.indices where photoID(side: side) != nil { configure(side: side) }
+        updateCrop()
+        if items.count > 2 { strip.refresh(self.items) }
     }
 
     func updateSelection(_ ids: Set<String>) {
@@ -125,6 +181,7 @@ final class CleanupComparisonView: NSView {
         for (side, index) in [0, candidate].enumerated() where items.indices.contains(index) {
             panels[side].check.state = ids.contains(items[index].id) ? .on : .off
         }
+        strip.update(selected: ids, candidate: candidate, active: active)
     }
 
     func togglePreview() {
@@ -133,22 +190,72 @@ final class CleanupComparisonView: NSView {
     }
 
     @objc private func selectPhoto(_ sender: NSButton) {
-        let index = sender.tag == 0 ? 0 : candidate
-        guard items.indices.contains(index) else { return }
-        let id = items[index].id
+        guard let id = photoID(side: sender.tag) else { return }
+        selectionAnchor = sender.tag == 0 ? 0 : candidate
         if sender.state == .on { selected.insert(id) } else { selected.remove(id) }
-        active = sender.tag
+        activate(sender.tag)
         onSelection?(selected)
     }
 
-    @objc private func chooseCandidate() {
-        let next = picker.indexOfSelectedItem + 1
-        guard next > 0, items.indices.contains(next), next != candidate else { return }
-        candidate = next
-        active = 1
-        if preview != nil { display(1) }
-        load(side: 1)
-        updateSelection(selected)
+    @objc private func performAction(_ sender: NSButton) {
+        guard let id = photoID(side: sender.tag), let key = panels[sender.tag].key(for: sender),
+              actions[id]?.contains(key) == true else { return }
+        activate(sender.tag)
+        onAction?(key, id)
+    }
+
+    func moveCandidate(by delta: Int) {
+        guard items.count > 2, delta != 0 else { return }
+        let next = candidate + max(1 - candidate, min(items.count - 1 - candidate, delta))
+        choose(next, flags: [])
+        strip.view.scrollTo(index: next)
+    }
+
+    private func choose(_ index: Int, flags: NSEvent.ModifierFlags) {
+        guard items.indices.contains(index) else { return }
+        let side = index == 0 ? 0 : 1
+        if side == 1 && candidate != index {
+            candidate = index
+            load(side: 1)
+        }
+        if preview != nil && preview != side { display(side) } else { activate(side) }
+        var ids = selected
+        if flags.contains(.shift) {
+            let range = min(selectionAnchor, index)...max(selectionAnchor, index)
+            if !flags.contains(.command) { ids.removeAll() }
+            ids.formUnion(items[range].map(\.id))
+        } else {
+            selectionAnchor = index
+            if flags.contains(.command) { ids.formSymmetricDifference([items[index].id]) }
+        }
+        guard ids != selected else { return }
+        updateSelection(ids)
+        onSelection?(ids)
+    }
+
+    private func activate(_ side: Int, focus: Bool = true) {
+        active = side
+        for index in panels.indices { panels[index].pane.isActive = index == side }
+        strip.update(selected: selected, candidate: candidate, active: side)
+        if focus && !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(panels[side].image) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Tab navigation must move the shortcut target without stealing focus from a button.
+        focusObservation = window?.observe(\.firstResponder) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let self, let view = window.firstResponder as? NSView,
+                      let side = self.panels.firstIndex(where: { !$0.isHiddenOrHasHiddenAncestor && view.isDescendant(of: $0) }),
+                      side != self.active else { return }
+                self.activate(side, focus: false)
+            }
+        }
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if activeID != nil { activate(active) }
     }
 
     @objc private func changeComparisonMode() {
@@ -168,38 +275,43 @@ final class CleanupComparisonView: NSView {
 
     private func display(_ side: Int?) {
         preview = side
-        if let side { active = side }
         modes.selectedSegment = side.map { $0 * 2 } ?? 1
         modes.isHidden = items.count < 2
-        picker.isHidden = items.count < 2
+        strip.view.isHidden = items.count < 3
         zoom.isHidden = false
         for (index, panel) in panels.enumerated() { panel.isHidden = side != nil && side != index }
+        activate(side ?? active)
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
 
-    private func load(side: Int) {
-        guard let loader else { return }
-        let index = side == 0 ? 0 : candidate
-        let item = items[index]
+    private func configure(side: Int) {
+        let item = items[side == 0 ? 0 : candidate]
         let panel = panels[side]
-        panel.reset()
         let title = "\(L10n.t("cleanup.compare.select", "选择照片")) \(side == 0 ? "A" : "B") · \(item.title)"
         panel.check.title = title
+        panel.check.state = selected.contains(item.id) ? .on : .off
         panel.check.toolTip = title
         panel.check.setAccessibilityLabel(title)
+        panel.badges.configure(item)
         panel.detail.stringValue = item.detail
         panel.detail.toolTip = item.detail
+        panel.showActions(actions[item.id] ?? [])
         panel.needsLayout = true
-        panel.pane.setInfo(position: index + 1, total: items.count, name: item.title, rating: 0, marked: false, status: nil)
+    }
+
+    private func load(side: Int) {
+        guard let loader, let id = photoID(side: side) else { return }
+        let panel = panels[side]
+        panel.reset()
+        configure(side: side)
         panel.status.stringValue = L10n.t("wb.loading", "正在加载…")
         panel.status.isHidden = false
-        if side == 1 { picker.toolTip = title }
         updateCrop()
         let pixels = min(6144, max(2048, Int(max(bounds.width, bounds.height) * (window?.backingScaleFactor ?? 2) * 2)))
         panel.task = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let result = await loader(item.id, pixels)
+            let result = await loader(id, pixels)
             guard !Task.isCancelled, let self else { return }
             let target = self.panels[side]
             target.status.stringValue = result == nil ? L10n.t("cleanup.compare.unavailable", "图片不可用") : ""
@@ -242,14 +354,19 @@ final class CleanupComparisonView: NSView {
         guard !items.isEmpty else { return }
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         let width = bounds.width
-        let compact = width < 440 && items.count > 1
-        let top: CGFloat = compact ? 70 : 38
+        let separateStrip = width < 496 && items.count > 2
+        let top: CGFloat = items.count < 3 ? 36 : separateStrip ? 92 : 60
         func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
             view.frame = CGRect(x: rtl ? width - x - w : x, y: y, width: max(0, w), height: max(0, h))
         }
-        place(modes, 4, 4, 128, 28)
-        place(zoom, width - 124, 4, 120, 28)
-        place(picker, compact ? 4 : 140, compact ? 36 : 4, width - (compact ? 8 : 272), 28)
+        let y: CGFloat = items.count < 3 || separateStrip ? 2 : 14
+        place(modes, 4, y, 128, 28)
+        place(zoom, width - 124, y, 120, 28)
+        if items.count > 2 {
+            let oldWidth = strip.view.bounds.width
+            place(strip.view, separateStrip ? 0 : 140, separateStrip ? 32 : 0, width - (separateStrip ? 0 : 272), 56)
+            if oldWidth != strip.view.bounds.width { strip.view.scrollTo(index: candidate) }
+        }
         let half = floor((width - 8) / 2)
         installing = true
         defer { installing = false }
@@ -265,50 +382,122 @@ final class CleanupComparisonView: NSView {
         let pane = ComparePane(frame: CGRect(x: 0, y: 0, width: 160, height: 120))
         var image: ZoomableImageView { pane.imageView }
         let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        let badges = CleanupComparisonBadges()
         let status = NSTextField(labelWithString: "")
         let detail = NSTextField(wrappingLabelWithString: "")
-        let scroll = NSScrollView()
+        private var buttons: [(key: String, button: NSButton)] = []
+        var reservesActions = false
+        var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
         override var isFlipped: Bool { true }
+        override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
+            pane.appearance = NSAppearance(named: .darkAqua)
+            pane.showsInfo = false
             check.cell?.lineBreakMode = .byTruncatingMiddle
             status.alignment = .center
+            status.textColor = .white
             status.lineBreakMode = .byTruncatingTail
-            detail.font = .systemFont(ofSize: 12)
-            detail.textColor = .secondaryLabelColor
-            scroll.drawsBackground = false
-            scroll.hasVerticalScroller = true
-            scroll.autohidesScrollers = true
-            scroll.documentView = detail
+            detail.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            detail.maximumNumberOfLines = 2
+            detail.lineBreakMode = .byTruncatingTail
             addSubview(pane)
             addSubview(check)
+            addSubview(badges)
             addSubview(status)
-            addSubview(scroll)
+            addSubview(detail)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         deinit { task?.cancel() }
 
+        func configureButtons(side: Int, target: AnyObject, action: Selector) {
+            for (key, symbol) in [("keep", "checkmark"), ("stage", "trash"), ("unstage", "arrow.uturn.backward"),
+                                  ("seen", "eye"), ("lock", "lock"), ("unlock", "lock.open")] {
+                let title = key == "keep" ? cleanupText("keepOnly") : cleanupText(key)
+                let button = NSButton(title: title, target: target, action: action)
+                button.identifier = .init("cleanup.\(key).\(side)")
+                button.tag = side
+                button.bezelStyle = .rounded
+                button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+                button.imagePosition = .imageLeading
+                button.toolTip = title
+                button.setAccessibilityLabel("\(title) · \(side == 0 ? "A" : "B")")
+                if key == "keep" { button.bezelColor = .controlAccentColor }
+                addSubview(button)
+                buttons.append((key, button))
+            }
+        }
+
+        func key(for sender: NSButton) -> String? { buttons.first { $0.button === sender }?.key }
+
+        func showActions(_ keys: [String]) {
+            for (key, button) in buttons {
+                let enabled = keys.contains(key)
+                if button.isEnabled != enabled || button.isHidden == enabled {
+                    button.isEnabled = enabled
+                    button.isHidden = !enabled
+                    needsLayout = true
+                }
+            }
+        }
+
         func reset() {
             task?.cancel()
             task = nil
             image.set(image: nil, resetToFit: true, isNew: false)
-            scroll.contentView.scroll(to: .zero)
         }
 
         override func layout() {
             super.layout()
-            let width = max(0, bounds.width - 12)
-            let height = min(48, floor(bounds.height / 4))
-            pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - height - 32))
-            status.frame = CGRect(x: 6, y: pane.frame.midY - 10, width: width, height: 20)
-            check.frame = CGRect(x: 6, y: pane.frame.maxY + 4, width: width, height: 24)
-            scroll.frame = CGRect(x: 6, y: pane.frame.maxY + 32, width: width, height: height)
-            let textWidth = max(1, scroll.contentSize.width)
-            let size = detail.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: textWidth, height: 10000)) ?? .zero
-            detail.frame = CGRect(x: 0, y: 0, width: textWidth, height: ceil(size.height))
+            let width = max(0, bounds.width - 8)
+            let visible = buttons.filter { !$0.button.isHidden }
+            let detailHeight: CGFloat = bounds.height < 196 ? 16 : 32
+            let footer = 28 + detailHeight + (reservesActions ? 34 : 0)
+            pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - footer))
+            status.frame = CGRect(x: 4, y: pane.frame.midY - 10, width: width, height: 20)
+            let rtl = userInterfaceLayoutDirection == .rightToLeft
+            check.controlSize = width < 360 ? .small : .regular
+            let badgeWidth = badges.width(fitting: width * 0.45)
+            let reserved = badgeWidth > 0 ? badgeWidth + 6 : 0
+            let y = pane.frame.maxY
+            badges.frame = CGRect(x: rtl ? 4 : width + 4 - badgeWidth, y: y + 6, width: badgeWidth, height: 18)
+            check.frame = CGRect(x: rtl ? 4 + reserved : 4, y: y + 3, width: max(0, width - reserved), height: 22)
+            detail.frame = CGRect(x: 4, y: y + 28, width: width, height: detailHeight)
+            guard !visible.isEmpty else { return }
+
+            // Prefer full titles. Collapse secondary controls to their symbols first in compact windows.
+            let gap: CGFloat = 4
+            let available = width - CGFloat(visible.count - 1) * gap
+            for (key, button) in visible {
+                button.controlSize = width < 360 ? .small : .regular
+                button.imagePosition = key == "lock" || key == "unlock" ? .imageOnly : .imageLeading
+            }
+            // Rounded buttons can truncate even at their intrinsic width, especially with a symbol.
+            func sizes() -> [CGFloat] {
+                visible.map { _, button in
+                    let inset: CGFloat = button.imagePosition == .imageOnly ? 0 : 14
+                    return max(32, ceil(button.intrinsicContentSize.width) + inset)
+                }
+            }
+            var widths = sizes()
+            if widths.reduce(0, +) > available {
+                for (_, button) in visible where button.imagePosition == .imageLeading { button.imagePosition = .noImage }
+                widths = sizes()
+            }
+            for (_, button) in visible.reversed() where widths.reduce(0, +) > available && button.imagePosition != .imageOnly && button.image != nil {
+                button.imagePosition = .imageOnly
+                widths = sizes()
+            }
+            var x = floor((bounds.width - widths.reduce(0, +) - gap * CGFloat(visible.count - 1)) / 2)
+            for (index, entry) in visible.enumerated() {
+                let w = widths[index]
+                let h = ceil(entry.button.intrinsicContentSize.height)
+                entry.button.frame = CGRect(x: rtl ? bounds.width - x - w : x, y: floor(bounds.height - 15 - h / 2), width: w, height: h)
+                x += w + gap
+            }
         }
     }
 }
