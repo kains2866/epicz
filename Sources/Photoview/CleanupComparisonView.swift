@@ -446,6 +446,8 @@ final class CleanupComparisonView: NSView {
                 button.identifier = .init("cleanup.\(key).\(side)")
                 button.tag = side
                 button.bezelStyle = .rounded
+                button.cell?.usesSingleLineMode = true
+                button.cell?.lineBreakMode = .byClipping
                 button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
                 button.imagePosition = .imageLeading
                 let shortcut = ["keep": String(side + 1), "stage": "⌫", "unstage": "⌫", "lock": "L", "unlock": "L"][key]

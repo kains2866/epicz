@@ -171,6 +171,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.stopped" = "Gestoppt";
 "cleanup.ui.reused" = "%d wiederverwendet";
 "cleanup.ui.selectionHint" = "Auswählen löscht keine Fotos";
+"cleanup.ui.batchHint" = "Noch eins wählen, beide behalten";
 "cleanup.ui.keepPair" = "%1$@ behalten, %2$@ zum Löschen vormerken…";
 "cleanup.ui.keepRest" = "Auswahl behalten, Rest zum Löschen vormerken";
 "cleanup.ui.protected" = "Keine geeigneten Fotos. Prüfe, ob Fotos gesperrt, behalten oder nicht verfügbar sind.";

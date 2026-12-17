@@ -183,6 +183,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.stopped" = "已停止";
 "cleanup.ui.reused" = "已复用 %d 张";
 "cleanup.ui.selectionHint" = "勾选不会删除照片";
+"cleanup.ui.batchHint" = "再选 1 张可批量保留";
 "cleanup.ui.keepPair" = "保留 %1$@，将 %2$@ 加入待删除…";
 "cleanup.ui.keepRest" = "只留所选，其余加入待删除";
 "cleanup.ui.protected" = "没有可加入待删除的照片。请检查锁定、保留状态及原件是否可用。";

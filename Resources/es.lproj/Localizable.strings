@@ -171,6 +171,7 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.ui.stopped" = "Detenido";
 "cleanup.ui.reused" = "%d reutilizadas";
 "cleanup.ui.selectionHint" = "Seleccionar no elimina fotos";
+"cleanup.ui.batchHint" = "Elige otra para conservar ambas";
 "cleanup.ui.keepPair" = "Conservar %1$@ y marcar %2$@ para eliminar…";
 "cleanup.ui.keepRest" = "Conservar la selección y marcar el resto para eliminar";
 "cleanup.ui.protected" = "No hay fotos que añadir. Comprueba si están bloqueadas, conservadas o no disponibles.";

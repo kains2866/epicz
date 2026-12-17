@@ -171,6 +171,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.stopped" = "متوقف";
 "cleanup.ui.reused" = "أعيد استخدام %d";
 "cleanup.ui.selectionHint" = "التحديد لا يحذف الصور";
+"cleanup.ui.batchHint" = "حدّد صورة أخرى للاحتفاظ بالصورتين";
 "cleanup.ui.keepPair" = "الاحتفاظ بـ %1$@ وإضافة %2$@ إلى قائمة الحذف…";
 "cleanup.ui.keepRest" = "الاحتفاظ بالمحدد وإضافة الباقي إلى قائمة الحذف";
 "cleanup.ui.protected" = "لا توجد صور مؤهلة للإضافة. تحقق من الصور المقفلة أو المحفوظة أو غير المتاحة.";

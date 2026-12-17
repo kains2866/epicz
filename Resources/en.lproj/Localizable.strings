@@ -183,6 +183,7 @@ Drop a folder or image to open";
 "cleanup.ui.stopped" = "Stopped";
 "cleanup.ui.reused" = "%d reused";
 "cleanup.ui.selectionHint" = "Selecting a photo won’t delete it";
+"cleanup.ui.batchHint" = "Select one more to keep both";
 "cleanup.ui.keepPair" = "Keep %1$@, queue %2$@ for deletion…";
 "cleanup.ui.keepRest" = "Keep selected, queue the rest for deletion";
 "cleanup.ui.protected" = "No eligible photos. Check for locked, kept or unavailable photos.";

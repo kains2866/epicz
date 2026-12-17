@@ -171,6 +171,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.stopped" = "Đã dừng";
 "cleanup.ui.reused" = "Đã dùng lại %d ảnh";
 "cleanup.ui.selectionHint" = "Chọn ảnh sẽ không xóa ảnh";
+"cleanup.ui.batchHint" = "Chọn thêm một ảnh để giữ cả hai";
 "cleanup.ui.keepPair" = "Giữ %1$@, thêm %2$@ vào danh sách chờ xóa…";
 "cleanup.ui.keepRest" = "Chỉ giữ ảnh đã chọn, đưa ảnh còn lại vào mục Chờ xóa";
 "cleanup.ui.protected" = "Không có ảnh đủ điều kiện. Hãy kiểm tra ảnh bị khóa, được giữ hoặc không có sẵn.";

@@ -57,10 +57,14 @@ private final class CleanupPanel: NSWindow {
     private let pause = NSButton()
     private let actions = NSPopUpButton(frame: .zero, pullsDown: true)
     private let pendingButton = NSButton()
+    private let pendingSymbol = NSImage.SymbolConfiguration(paletteColors: [Theme.color(
+        dark: .systemRed.blended(withFraction: 0.45, of: .white) ?? .systemRed,
+        light: .systemRed.blended(withFraction: 0.25, of: .black) ?? .systemRed)])
     private let position = NSTextField(labelWithString: "")
     private let tools = NSStackView()
     private let footer = NSStackView()
     private let selectionCount = NSTextField(labelWithString: "")
+    private let batchHint = NSTextField(labelWithString: "")
     private var reviewButtons = [String: NSButton]()
     private let primary = CleanupActionButton()
     private let back = NSButton()
@@ -215,6 +219,10 @@ private final class CleanupPanel: NSWindow {
         selectionCount.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         selectionCount.font = .systemFont(ofSize: 12, weight: .medium)
         footer.addArrangedSubview(selectionCount)
+        batchHint.font = .systemFont(ofSize: 12)
+        batchHint.textColor = .secondaryLabelColor
+        batchHint.setContentCompressionResistancePriority(.init(150), for: .horizontal)
+        footer.addArrangedSubview(batchHint)
         footer.addArrangedSubview(NSView())
         let compactSymbols = ["clear": "xmark.circle", "lock": "lock", "unlock": "lock.open", "seen": "eye",
                               "later": "clock", "both": "heart", "ignore": "eye.slash", "complete": "checkmark.circle",
@@ -331,7 +339,8 @@ private final class CleanupPanel: NSWindow {
         let pendingTitle = count > 0 ? L10n.f("cleanup.ui.pendingCount", "%d 张待删除", count) : cleanupText("pending")
         let compact = width < 820 && pendingButton.image != nil
         pendingButton.imagePosition = compact ? .imageLeading : .noImage
-        pendingButton.contentTintColor = compact && count > 0 ? .systemRed : nil
+        // Bordered buttons ignore contentTintColor. Color only the trash symbol.
+        pendingButton.symbolConfiguration = compact && count > 0 ? pendingSymbol : nil
         pendingButton.title = compact ? String(count) : pendingTitle
         pendingButton.toolTip = pendingTitle
         pendingButton.setAccessibilityLabel(pendingTitle)
@@ -349,6 +358,10 @@ private final class CleanupPanel: NSWindow {
             button.imagePosition = .imageOnly
             needed -= previous - button.intrinsicContentSize.width
         }
+        // A hint must never displace the selection count or collapse action titles.
+        let hintSpacing: CGFloat = 12
+        batchHint.isHidden = batchHint.stringValue.isEmpty || needed + batchHint.intrinsicContentSize.width + hintSpacing > width
+        footer.setCustomSpacing(batchHint.isHidden ? footer.spacing : hintSpacing, after: selectionCount)
     }
     private func layoutNavigation() {
         let size = window?.contentView?.bounds.size ?? .zero
@@ -780,7 +793,10 @@ private final class CleanupPanel: NSWindow {
             let size = ByteCountFormatter.string(fromByteCount: bytes.reduce(0, +), countStyle: .file)
             selectionCount.stringValue = L10n.f("cleanup.selected", "已选 %d 张 · %@", selected.count, size)
         } else { selectionCount.stringValue = L10n.f("msg.picked", "已选 %d 张", selected.count) }
-        selectionCount.toolTip = selectionCount.stringValue + " · " + cleanupText("selectionHint")
+        let suggestBatch = multi && idle && selected.count == 1 && keys.contains("keep")
+        batchHint.stringValue = suggestBatch ? cleanupText("batchHint") : ""
+        selectionCount.toolTip = [selectionCount.stringValue, batchHint.stringValue, cleanupText("selectionHint")]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
         let shortcuts = ["both": "B", "later": "S", "ignore": "X"]
         for (key, button) in reviewButtons {
             button.isHidden = !visible.contains(key) || (key != "clear" && !keys.contains(key))

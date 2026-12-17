@@ -207,6 +207,29 @@ import PhotoKitProtocolCore
         let layouts: [(NSAppearance.Name, NSSize)] = [(.aqua, NSSize(width: 640, height: 420)), (.darkAqua, NSSize(width: 640, height: 420)),
             (.aqua, NSSize(width: 1040, height: 720)), (.darkAqua, NSSize(width: 1040, height: 720)),
             (.aqua, NSSize(width: 1440, height: 900)), (.darkAqua, NSSize(width: 1440, height: 900))]
+        func batchHint(in view: NSView) -> NSTextField? {
+            descendants(view).compactMap { $0 as? NSTextField }.first {
+                !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == cleanupText("batchHint")
+            }
+        }
+        // AppKit can accept a tint without drawing it on a bordered button.
+        func hasRedSymbol(_ button: NSButton, in view: NSView, bitmap: NSBitmapImageRep) -> Bool {
+            let frame = button.convert(button.bounds, to: view).intersection(view.bounds)
+            guard !frame.isEmpty else { return false }
+            let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+            let y = view.isFlipped ? frame.minY : view.bounds.height - frame.maxY
+            var red = 0
+            for py in Int(y * scale)..<Int((y + frame.height) * scale) {
+                for px in Int(frame.minX * scale)..<Int(frame.maxX * scale) {
+                    if let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB),
+                       c.redComponent - max(c.greenComponent, c.blueComponent) > 0.15 {
+                        red += 1
+                        if red > 4 { return true }
+                    }
+                }
+            }
+            return false
+        }
         func capture(_ mode: String, _ name: NSAppearance.Name, _ size: NSSize) async {
             try? await Task.sleep(nanoseconds: 120_000_000)
             guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -218,12 +241,32 @@ import PhotoKitProtocolCore
             check((active?.bounds.width ?? 0) >= view.bounds.width - inset - 1,
                   "\(mode) fills the available content width at \(size.width)")
             check(view.bounds.width <= size.width + 1, "\(mode) fits the requested window width at \(size.width)")
+            if let hint = batchHint(in: view) {
+                check(mode == "compare" && hint.bounds.width + 1 >= hint.intrinsicContentSize.width,
+                      "the single-selection hint fits the comparison footer at \(size.width)")
+            } else if mode == "compare" {
+                check(false, "missing single-selection hint at \(size.width)")
+            }
             for button in descendants(view).compactMap({ $0 as? NSButton }) where
                 button.identifier?.rawValue.hasPrefix("cleanup.") == true && !button.isHiddenOrHasHiddenAncestor {
                 let frame = button.convert(button.bounds, to: view)
                 check(view.bounds.contains(frame), "\(button.title) stays inside \(mode) at \(size.width)")
+                if button.identifier?.rawValue.hasPrefix("cleanup.keep.") == true, let cell = button.cell {
+                    let title = cell.titleRect(forBounds: button.bounds)
+                    check(title.height <= button.bounds.height && title.width + 1 >= button.attributedTitle.size().width,
+                          "\(button.title) fits on one line at \(size.width) in \(title)")
+                }
             }
             view.cacheDisplay(in: view.bounds, to: rep)
+            if size.width == 640 && (mode == "compare" || mode == "pair") {
+                let pending = descendants(view).compactMap { $0 as? NSButton }.first {
+                    $0.identifier?.rawValue == "cleanup.pending" && !$0.isHiddenOrHasHiddenAncestor
+                }
+                if let pending {
+                    check(hasRedSymbol(pending, in: view, bitmap: rep) == (mode == "pair"),
+                          "compact trash icon is red only with pending photos in \(name.rawValue)")
+                } else { check(false, "missing compact pending control") }
+            }
             let suffix = name == .aqua ? "" : "-dark"
             guard let png = rep.representation(using: .png, properties: [:]) else { check(false, "PNG capture"); return }
             do { try png.write(to: screenshots.appendingPathComponent("\(mode)-\(Int(size.width))\(suffix).png")) }
@@ -283,6 +326,7 @@ import PhotoKitProtocolCore
                 }
             }
             check(action("keep.0")?.isEnabled == true && action("stage.1")?.isEnabled == true, "direct comparison actions")
+            check(batchHint(in: content) != nil, "one check in a larger group explains how to keep multiple photos")
             check(action("keep") == nil && action("keep.0")?.title.contains("2") == true,
                   "one checked photo has no duplicate keep button and the card shows its impact")
             check(action("keep.0")?.toolTip?.hasSuffix("(1)") == true && action("keep.1")?.toolTip?.hasSuffix("(2)") == true &&
@@ -290,8 +334,10 @@ import PhotoKitProtocolCore
                   action("both")?.toolTip?.hasSuffix("(B)") == true && action("later")?.toolTip?.hasSuffix("(S)") == true,
                   "card and group tooltips show their shortcuts")
             boxes.last?.performClick(nil)
-            check(action("keep")?.title.contains("2") == true && review.selected.count == 2, "two checks offer a batch action")
+            check(batchHint(in: content) == nil && action("keep")?.title.contains("2") == true && review.selected.count == 2,
+                  "two checks replace the hint with the batch action")
             boxes.last?.performClick(nil)
+            check(batchHint(in: content) != nil, "returning to a single check restores the hint")
             action("complete")?.performClick(nil)
             review.section = .done
             review.refresh()

@@ -171,6 +171,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.stopped" = "停止しました";
 "cleanup.ui.reused" = "%d 枚を再利用";
 "cleanup.ui.selectionHint" = "選択するだけでは削除されません";
+"cleanup.ui.batchHint" = "もう1枚選ぶとまとめて残せます";
 "cleanup.ui.keepPair" = "%1$@ を残して %2$@ を削除予定に追加…";
 "cleanup.ui.keepRest" = "選択した写真だけを残し、ほかを削除予定に追加";
 "cleanup.ui.protected" = "追加できる写真がありません。ロック、保持、オリジナルの状態を確認してください。";

@@ -171,6 +171,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.stopped" = "Interrompido";
 "cleanup.ui.reused" = "%d reutilizadas";
 "cleanup.ui.selectionHint" = "Selecionar não apaga fotos";
+"cleanup.ui.batchHint" = "Escolha outra para manter as duas";
 "cleanup.ui.keepPair" = "Manter %1$@ e marcar %2$@ para exclusão…";
 "cleanup.ui.keepRest" = "Manter a seleção e marcar as demais para exclusão";
 "cleanup.ui.protected" = "Nenhuma foto disponível para adicionar. Verifique as fotos bloqueadas, mantidas ou indisponíveis.";

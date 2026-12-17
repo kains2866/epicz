@@ -171,6 +171,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.stopped" = "Arrêté";
 "cleanup.ui.reused" = "%d réutilisées";
 "cleanup.ui.selectionHint" = "La sélection ne supprime rien";
+"cleanup.ui.batchHint" = "Cochez-en 2 pour les garder";
 "cleanup.ui.keepPair" = "Garder %1$@, marquer %2$@ à supprimer…";
 "cleanup.ui.keepRest" = "Garder la sélection, marquer le reste à supprimer";
 "cleanup.ui.protected" = "Aucune photo à ajouter. Vérifiez les photos verrouillées, conservées ou indisponibles.";

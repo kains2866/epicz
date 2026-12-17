@@ -171,6 +171,7 @@ Return  重新命名目前圖片
 "cleanup.ui.stopped" = "已停止";
 "cleanup.ui.reused" = "已重用 %d 張";
 "cleanup.ui.selectionHint" = "勾選不會刪除照片";
+"cleanup.ui.batchHint" = "再選 1 張即可批次保留";
 "cleanup.ui.keepPair" = "保留 %1$@，將 %2$@ 加入待刪除清單…";
 "cleanup.ui.keepRest" = "只留所選，其餘加入待刪除清單";
 "cleanup.ui.protected" = "沒有可加入待刪除清單的照片。請檢查鎖定、保留狀態及原始檔是否可用。";

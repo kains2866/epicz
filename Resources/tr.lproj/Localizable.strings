@@ -171,6 +171,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.stopped" = "Durduruldu";
 "cleanup.ui.reused" = "%d fotoğraf yeniden kullanıldı";
 "cleanup.ui.selectionHint" = "Seçmek fotoğrafları silmez";
+"cleanup.ui.batchHint" = "İkisini de tutmak için bir tane daha seçin";
 "cleanup.ui.keepPair" = "%1$@ kalsın, %2$@ silineceklere eklensin…";
 "cleanup.ui.keepRest" = "Seçilenleri tut, kalanları silineceklere ekle";
 "cleanup.ui.protected" = "Eklenecek fotoğraf yok. Kilitli, saklanan veya kullanılamayan fotoğrafları kontrol edin.";
