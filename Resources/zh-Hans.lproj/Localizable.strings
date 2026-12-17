@@ -244,8 +244,8 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.previous" = "上一组";
 "cleanup.ui.next" = "下一组";
 "cleanup.ui.keepOnly" = "只留这张";
-"cleanup.ui.keepQueue" = "只留这张（%d 张待删）";
-"cleanup.ui.keepQueueShort" = "只留（待删 %d）";
+"cleanup.ui.keepQueue" = "保留这张（%d 张待删）";
+"cleanup.ui.keepQueueShort" = "保留（待删 %d）";
 "cleanup.ui.view" = "查看";
 "cleanup.ui.didLock" = "已锁定 %@";
 "cleanup.ui.didUnlock" = "已解锁 %@";

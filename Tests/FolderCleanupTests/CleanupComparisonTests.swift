@@ -248,7 +248,8 @@ final class CleanupComparisonTests: XCTestCase {
             XCTAssertGreaterThan(keep.frame.width, keep.attributedTitle.size().width)
         }
         view.moveCandidate(by: 1)
-        XCTAssertEqual(keep.title, cleanupText("keepOnly"))
+        XCTAssertTrue(keep.title.contains("1"), "The other two photos are protected, so this is not an exclusive keep")
+        XCTAssertTrue(keep.toolTip?.contains("1") == true)
         XCTAssertFalse(keep.toolTip?.contains("3") == true)
     }
 

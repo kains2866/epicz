@@ -232,8 +232,8 @@ Return  重新命名目前圖片
 "cleanup.ui.previous" = "上一組";
 "cleanup.ui.next" = "下一組";
 "cleanup.ui.keepOnly" = "只留這張";
-"cleanup.ui.keepQueue" = "只留這張（%d 張待刪）";
-"cleanup.ui.keepQueueShort" = "只留（待刪 %d）";
+"cleanup.ui.keepQueue" = "保留這張（%d 張待刪）";
+"cleanup.ui.keepQueueShort" = "保留（待刪 %d）";
 "cleanup.ui.view" = "檢視";
 "cleanup.ui.didLock" = "已鎖定 %@";
 "cleanup.ui.didUnlock" = "已解鎖 %@";

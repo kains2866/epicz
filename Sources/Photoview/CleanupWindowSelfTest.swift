@@ -471,7 +471,17 @@ import PhotoKitProtocolCore
         let titles = albumPanel.grid.visibleItems().compactMap { $0.view.toolTip }
         check(titles.contains { $0.hasPrefix("#1 · IMG_0003.JPG") } && titles.contains { $0.hasPrefix("#2 · IMG_0003.JPG") },
               "same-name photos in the pending grid can be matched to the confirmation")
-        if let panel = albumPanel.window { capturePanel(panel, "pending-same-name") }
+        if let panel = albumPanel.window {
+            capturePanel(panel, "pending-same-name")
+            let second = IndexPath(item: 1, section: 0)
+            albumPanel.grid.selectionIndexPaths = [second]
+            albumPanel.grid.delegate?.collectionView?(albumPanel.grid, didSelectItemsAt: [second])
+            albumPanel.debugTogglePreview()
+            check(descendants(albumRoot).compactMap { $0 as? NSTextField }.contains {
+                !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == "#2 · IMG_0003.JPG"
+            }, "preview identifies the selected second copy with the same number as the grid")
+            albumPanel.leave()
+        }
         let remove = descendants(albumRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.remove" }
         let explanation = L10n.f("membership.confirmRemove", "Remove %1$d from %2$@", 2, editable.title)
         cancelConfirmation("album removal", destructive: true, expected: explanation, controller: albumPanel) { remove?.performClick(nil) }
@@ -543,7 +553,7 @@ import PhotoKitProtocolCore
                   "\(mode) fills the available content width at \(size.width)")
             check(view.bounds.width <= size.width + 1, "\(mode) fits the requested window width at \(size.width)")
             if let hint = batchHint(in: view) {
-                check(mode == "compare" && hint.bounds.width + 1 >= hint.intrinsicContentSize.width,
+                check((mode == "compare" || mode == "keep-locked") && hint.bounds.width + 1 >= hint.intrinsicContentSize.width,
                       "the single-selection hint fits the comparison footer at \(size.width)")
             } else if mode == "compare" {
                 check(false, "missing single-selection hint at \(size.width)")
@@ -553,6 +563,8 @@ import PhotoKitProtocolCore
                 let frame = button.convert(button.bounds, to: view)
                 check(view.bounds.contains(frame), "\(button.title) stays inside \(mode) at \(size.width)")
                 if button.identifier?.rawValue.hasPrefix("cleanup.keep.") == true, let cell = button.cell {
+                    check(button.superview?.bounds.contains(button.frame) == true,
+                          "\(button.title) stays within its own card at \(size.width)")
                     let title = cell.titleRect(forBounds: button.bounds)
                     check(title.height <= button.bounds.height && title.width + 1 >= button.attributedTitle.size().width,
                           "\(button.title) fits on one line at \(size.width) in \(title)")
@@ -651,7 +663,7 @@ import PhotoKitProtocolCore
             cancelConfirmation("the B card with two checks", destructive: false, expected: conflict) { action("keep.1")?.performClick(nil) }
             cancelConfirmation("the A menu with two checks", destructive: false, expected: conflict) {
                 guard let menu = review.reviewMenu(ids: [group.ids[0]]),
-                      let index = menu.items.firstIndex(where: { $0.title == cleanupKeepTitle(2) }) else { return }
+                      let index = menu.items.firstIndex(where: { $0.title == cleanupKeepTitle(2, compact: false) }) else { return }
                 menu.performActionForItem(at: index)
             }
             check(review.selected == Set(group.ids.prefix(2)) && review.focused?.id == group.id,
@@ -714,8 +726,23 @@ import PhotoKitProtocolCore
             check(badges.contains { !$0.isHiddenOrHasHiddenAncestor && $0.toolTip?.contains(cleanupText("locked")) == true && $0.toolTip?.contains(firstCopy) == false },
                   "a manual lock replaces the default suggestion reason")
             let firstName = review.run?.photos[group.ids[0]]?.name ?? "missing photo"
-            check(hasFeedback(firstName) && action("keep.1")?.title == cleanupText("keepOnly") && action("keep.0")?.title.contains("2") == true,
-                  "lock names the file and excludes it from the other card's count")
+            let singleQueued = L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", 1)
+            check(hasFeedback(firstName) && action("keep.1")?.title.contains("1") == true && action("keep.0")?.title.contains("2") == true &&
+                  action("keep.1")?.accessibilityLabel()?.contains(singleQueued) == true,
+                  "keeping B with A locked shows that only one of three photos will be queued")
+            check(review.reviewMenu(ids: [group.ids[1]])?.items.contains { $0.title == singleQueued } == true,
+                  "the B menu also counts only the unprotected third photo")
+            for (name, size) in layouts.prefix(4) {
+                window.appearance = NSAppearance(named: name)
+                window.setContentSize(size)
+                await capture("keep-locked", name, size)
+            }
+            key(19, "2")
+            check(review.decisions?.staged.map(\.id) == [group.ids[2]] && review.focused?.ids == Array(group.ids.prefix(2)),
+                  "keeping B leaves A locked and queues only the third photo")
+            action("undo")?.performClick(nil)
+            check(review.focused?.ids == group.ids && review.decisions?.staged.isEmpty == true && compare?.activeID == group.ids[0],
+                  "undo restores the three-photo group with A still active")
             key(37, "l")
             check(hasFeedback(firstName) && action("keep.1")?.title.contains("2") == true, "unlock refreshes the count and names the file")
             key(51, "\u{7f}")

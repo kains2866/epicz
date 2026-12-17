@@ -172,7 +172,7 @@ final class CleanupComparisonView: NSView {
     private func showActions(for id: String, in panel: Panel) {
         let keys = actions[id] ?? []
         let count = keys.contains("keep") ? keepImpact?(id) ?? 1 : 0
-        panel.showActions(keys, count: count)
+        panel.showActions(keys, count: count, isPair: items.count == 2)
     }
 
     /// A decision may change the preferred order. Keep the pinned and displayed photos in place.
@@ -464,12 +464,13 @@ final class CleanupComparisonView: NSView {
 
         func key(for sender: NSButton) -> String? { buttons.first { $0.button === sender }?.key }
 
-        func showActions(_ keys: [String], count: Int = 0) {
+        func showActions(_ keys: [String], count: Int = 0, isPair: Bool = false) {
             for (key, button) in buttons {
                 if key == "keep", count != keepCount {
                     keepCount = count
-                    let title = cleanupKeepTitle(count)
-                    button.title = title
+                    let title = cleanupKeepTitle(count, compact: false, isPair: isPair)
+                    // Start with the shorter label until layout has measured the available space.
+                    button.title = cleanupKeepTitle(count, isPair: isPair)
                     button.toolTip = cleanupToolTip(title, shortcut: String(button.tag + 1))
                     button.setAccessibilityLabel("\(title) · \(button.tag == 0 ? "A" : "B")")
                     needsLayout = true

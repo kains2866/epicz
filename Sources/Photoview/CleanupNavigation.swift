@@ -41,10 +41,11 @@ func cleanupToolTip(_ title: String, shortcut: String?) -> String {
     shortcut.map { "\(title) (\($0))" } ?? title
 }
 
-func cleanupKeepTitle(_ count: Int, compact: Bool = false) -> String {
-    guard count >= 2 else { return cleanupText("keepOnly") }
-    return compact ? L10n.f("cleanup.ui.keepQueueShort", "只留（待删 %d）", count)
-                   : L10n.f("cleanup.ui.keepQueue", "只留这张（%d 张待删）", count)
+func cleanupKeepTitle(_ count: Int, compact: Bool = true, isPair: Bool = false) -> String {
+    // One eligible photo can belong to a larger group with protected copies.
+    if isPair { return cleanupText("keepOnly") }
+    return compact ? L10n.f("cleanup.ui.keepQueueShort", "保留（待删 %d）", count)
+                   : L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", count)
 }
 
 final class CleanupFeedbackBar: NSStackView {
@@ -202,7 +203,7 @@ extension CleanupWindowController: NSMenuDelegate {
         case "keep":
             if let row, let id = ids.first, ids.count == 1 {
                 let side = row.ids.count == 2 ? " (\(row.ids.first == id ? "A" : "B"))" : ""
-                return cleanupKeepTitle(keepImpact(for: id)) + side
+                return cleanupKeepTitle(keepImpact(for: id), compact: false, isPair: row.ids.count == 2) + side
             }
             let queued = L10n.f("cleanup.ui.pendingCount", "%d 张待删除", keepImpact(excluding: ids))
             return "\(cleanupText("keep")) (\(ids.count)) · \(queued)"
