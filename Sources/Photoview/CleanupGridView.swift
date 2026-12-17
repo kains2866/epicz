@@ -349,7 +349,7 @@ private final class PhotoCell: NSCollectionViewItem {
         }
         if photo.locked { badge("lock.fill", L10n.t("cleanup.ui.locked", "已锁定")) }
         if photo.staged { badge("trash", L10n.t("cleanup.ui.pending", "待删除")) }
-        if photo.suggested { badge("star.fill", L10n.t("cleanup.ui.suggested", "推荐保留")) }
+        if photo.suggested { badge("star.fill", L10n.t("cleanup.keep", "推荐保留")) }
         let summary = labels.filter { !$0.isEmpty }.joined(separator: ", ")
         view.toolTip = summary
         view.setAccessibilityLabel(summary)

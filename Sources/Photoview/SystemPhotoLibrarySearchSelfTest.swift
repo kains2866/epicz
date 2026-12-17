@@ -1613,6 +1613,7 @@ final class SearchFakeAssets: LibraryAssets {
 /// A provider with read-only original filenames. Assets 3 and 5 share
 /// "IMG_0003.JPG" so the duplicate-filename identity is exercised end to end.
 final class SearchFakeLibrary: SystemLibraryProviding {
+    var cleanupNamespace: String?
     struct Request {
         let token: Int32
         let asset: String

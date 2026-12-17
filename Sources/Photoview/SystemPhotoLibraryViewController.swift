@@ -1043,7 +1043,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // PhotoKit's observer invalidates changed snapshots. A routine activation
         // must not tear down the independent cleanup window or its pending reads.
         guard hasAccess() else { return }
-        if reviewView != nil, !source.hasLimitedAccess { return }
+        if !source.hasLimitedAccess, reviewView != nil || cleanupSnapshot?.canResume == true { return }
         refreshScope()
     }
 
@@ -2177,6 +2177,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     // The browser clears its assets on an empty album. Keep the exact filtered snapshot for cleanup.
     private var emptyReviewScope: LibraryAssets?
     private var reviewScope: LibraryAssets? { assets ?? emptyReviewScope }
+    private var cleanupSnapshot: CleanupLibraryReview?
     private(set) var reviewView: CleanupWindowController? { didSet { updateBrowseBar() } }
 
     @objc func toggleCleanup(_ sender: Any?) {
@@ -2189,9 +2190,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let isSearch = searchRemembered != nil
         let title = isSearch ? L10n.t("photoLibrary.review.searchScope", "搜索结果")
             : album?.displayTitle ?? L10n.t("photoLibrary.allPhotos", "所有照片")
-        let snapshot = CleanupSource.photos(source, scope, title, album, isSearch)
+        let snapshot = cleanupSnapshot ?? CleanupLibraryReview(source: .photos(source, scope, title, album, isSearch))
+        cleanupSnapshot = snapshot
         weak var session: CleanupWindowController?
-        let controller = CleanupWindowController(parent: parent, source: snapshot) { [weak self] changed in
+        let controller = CleanupWindowController(parent: parent, library: snapshot) { [weak self] changed in
             guard let self, let session, self.reviewView === session else { return }
             self.reviewView = nil
             guard self.hasAccess() else { return }
@@ -2208,6 +2210,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func showPhotoReview(_ sender: Any?) { toggleCleanup(sender) }
 
     private func closeReview() {
+        cleanupSnapshot?.discard()
+        cleanupSnapshot = nil
         guard let controller = reviewView else { return }
         // A scope transition must not let the outgoing session refresh the incoming album.
         reviewView = nil

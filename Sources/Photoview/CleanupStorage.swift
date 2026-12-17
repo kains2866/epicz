@@ -4,6 +4,7 @@ import CleanupCore
 #endif
 
 enum CleanupStorage {
+    @MainActor static var indexRevision = UUID()
     private static let key = "cleanupIndexRetention"
     static var retention: CleanupIndexRetention {
         guard !QuietTest.on else { return .disabled }

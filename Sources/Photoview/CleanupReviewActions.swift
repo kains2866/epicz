@@ -9,11 +9,16 @@ extension CleanupWindowController {
     var actionKeys: [String] {
         var keys = ["full"]
         guard let run, let decisions else { return keys }
+        func canStage(_ id: String) -> Bool {
+            guard !stale, run.namespace != nil, decisions.canDelete, !run.missing.contains(id),
+                  let key = run.photos[id]?.key else { return false }
+            return !decisions.isLocked(key) && !decisions.isKept(key) && !decisions.isStaged(key)
+        }
         if !isScanFinished { keys.append("stop") }
         if decisions.canUndo { keys.append("undo") }
-        if section == .duplicate && !rows.isEmpty && run.namespace != nil && !stale { keys.append("suggested") }
+        if section == .duplicate && focused == nil && !rows.isEmpty && run.namespace != nil && !stale { keys.append("suggested") }
         if row?.record != nil { keys.append("restore") }
-        if section == .pending, canDelete, run.source.album?.membership.contains(.remove) == true,
+        if section == .pending, focused == nil, canDelete, run.source.album?.membership.contains(.remove) == true,
            run.source.provider?.canEditAlbumMembership == true { keys.append("remove") }
         if !selected.isEmpty {
             let photos = selected.compactMap { run.photos[$0] }
@@ -21,18 +26,25 @@ extension CleanupWindowController {
             if photos.contains(where: { decisions.isLocked($0.key) }) { keys.append("unlock") }
             keys.append("seen")
             if section == .pending { keys.append("unstage") }
-            else if run.namespace != nil && !stale { keys.append("stage") }
+            else if selected.contains(where: canStage) { keys.append("stage") }
         }
         if let row, row.ids.count > 1, row.record == nil {
             keys += ["later", "both", "complete"]
             if section != .duplicate { keys.append("ignore") }
-            if !selected.isEmpty && selected.isSubset(of: row.ids) && run.namespace != nil && !stale { keys.append("keep") }
+            if !selected.isEmpty, selected.isSubset(of: row.ids), row.ids.contains(where: { !selected.contains($0) && canStage($0) }) {
+                keys.append("keep")
+            }
         }
         return keys
     }
 
     @objc func performAction(_ sender: NSMenuItem) {
-        guard let key = sender.representedObject as? String, actionKeys.contains(key), !mutation.isBusy, !checking else { return }
+        guard let key = sender.representedObject as? String else { return }
+        performReviewAction(key)
+    }
+
+    func performReviewAction(_ key: String) {
+        guard actionKeys.contains(key), !mutation.isBusy, !checking else { return }
         if key == "full" { full = true; restart(); return }
         guard let run, let decisions else { return }
         let keys = Set(selected.compactMap { run.photos[$0]?.key })
@@ -50,8 +62,9 @@ extension CleanupWindowController {
                 let ids = suggested ? Set(rows.flatMap(\.ids)).subtracting(rows.compactMap(\.keeper))
                     : key == "keep" ? Set(row?.ids ?? []).subtracting(selected) : selected
                 let plan = deletionPlan(ids: ids, final: false, run: run, decisions: decisions, automatic: suggested)
-                guard !plan.keys.isEmpty else { notice.stringValue = L10n.t("cleanup.noneSelected", "没有勾选照片"); return }
-                if (suggested || key == "keep" || plan.requiresConfirmation) && !confirm(plan, title: cleanupText("stage"), warning: "", run: run) { return }
+                guard !plan.keys.isEmpty else { notice.stringValue = cleanupText("protected"); return }
+                let partial = plan.keys.count != ids.count
+                if (suggested || key == "keep" || partial || plan.requiresConfirmation) && !confirm(plan, title: cleanupText("stage"), warning: "", run: run) { return }
                 guard self.run === run, !stale else { return }
                 try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
             default:
@@ -104,7 +117,7 @@ extension CleanupWindowController {
     }
 
     func applyDeletion(albumOnly: Bool) {
-        guard canDelete, !checking, !mutation.isBusy, let decisions, let run, section == .pending else { return }
+        guard canDelete, !checking, !mutation.isBusy, let decisions, let run, section == .pending, focused == nil else { return }
         let ids = Set(rows.flatMap(\.ids))
         let plan = deletionPlan(ids: ids, final: true, run: run, decisions: decisions)
         guard plan.keys.count == ids.count, !ids.isEmpty else { notice.stringValue = cleanupText("changed"); return }

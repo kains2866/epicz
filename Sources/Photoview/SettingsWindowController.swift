@@ -980,6 +980,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
                     cleanupNote.stringValue = L10n.t("set.cleanupIndex.failed", "无法更新清理索引。")
                 }
             }
+            CleanupStorage.indexRevision = UUID()
             cleanupNote.invalidateIntrinsicContentSize()
             cleanupPopup.selectItem(withTag: CleanupStorage.retention.rawValue)
             cleanupPopup.isEnabled = true

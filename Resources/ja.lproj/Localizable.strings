@@ -167,6 +167,15 @@ Return  表示中の画像を名称変更
 "cleanup.ui.locked" = "ロック中";
 "cleanup.ui.lock" = "ロック";
 "cleanup.ui.unlock" = "ロック解除";
+"cleanup.ui.paused" = "一時停止中";
+"cleanup.ui.stopped" = "停止しました";
+"cleanup.ui.reused" = "%d 枚を再利用";
+"cleanup.ui.selectionHint" = "選択するだけでは削除されません";
+"cleanup.ui.keepPair" = "%1$@ を残して %2$@ を削除予定に追加…";
+"cleanup.ui.keepRest" = "選択した写真を残し、残りを削除予定に追加…";
+"cleanup.ui.protected" = "追加できる写真がありません。ロック、保持、オリジナルの状態を確認してください。";
+"cleanup.ui.emptyReviewed" = "この範囲に表示できる確認履歴はまだありません。「%1$@」または「%2$@」を選ぶとここに表示されます。";
+"cleanup.ui.emptyPending" = "表示できる削除予定の写真はまだありません。写真を選び「%@」をクリックします。";
 "cleanup.ui.pause" = "一時停止";
 "cleanup.ui.resume" = "再開";
 "cleanup.ui.retry" = "再スキャン";
@@ -191,7 +200,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.delete" = "ライブラリ全体から削除";
 "cleanup.ui.warning" = "「写真」と同期中のデバイスから削除されます。「写真」の「最近削除した項目」で復元できます。";
 "cleanup.ui.hardlink" = "ハードリンク";
-"cleanup.ui.progress" = "検証済み %d · スキップしたビデオ %d · 利用不可 %d";
+"cleanup.ui.progress" = "オリジナルを検証済み %d · スキップしたビデオ %d · 利用不可 %d";
 "cleanup.ui.crop" = "トリミング済み";
 "cleanup.ui.color" = "色調整済み";
 "cleanup.ui.transform" = "変形済み";
@@ -204,7 +213,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.confirm" = "確認";
 "cleanup.ui.history" = "確認履歴";
 "cleanup.ui.focus" = "グループを開く";
-"cleanup.ui.suggested" = "おすすめ";
+"cleanup.ui.suggested" = "すべての重複グループにおすすめを適用…";
 "cleanup.ui.pendingCount" = "削除予定 %d 件";
 "cleanup.ui.selectPair" = "写真を2枚選択";
 "cleanup.ui.skipped" = "スキップ済み";
