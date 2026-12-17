@@ -40,6 +40,10 @@ When you select multiple items, the gallery shows how many are selected out of t
 
 Choose **Verify all resources** to check every original, including those without a potential match. If you often rescan the same photos, enable **Settings → General → Cleanup Index**. The index is off by default. Clearing it preserves your review decisions.
 
+With the index enabled, you can resume the same scan within five minutes of closing Cleanup. With full Photos access, epicz also saves the last completed **All Photos** scan on your Mac, including filenames, photo metadata and groups. Reopen the same view and sort order after a restart to sync added, edited and removed photos. If the change history is incomplete, epicz checks the scope again using compatible cached analyses.
+
+With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. The delete button applies to the whole pending list shown in the confirmation. To spare a photo, remove it from the list first. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
+
 ## Find, edit and deliver photos
 
 | When you want to… | Try this |
