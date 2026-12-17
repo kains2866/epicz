@@ -111,6 +111,46 @@ import PhotoKitProtocolCore
         fresh.finish(nil)
         libraryReview.discard()
         check(fresh.run?.stopped == true, "leaving the scope cancels the scan")
+        library.analysisResult = image
+        let rescan = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        rescan.present()
+        rescan.performReviewAction("full")
+        let refreshed = FakeAssets(count: 2, modificationDate: Date(timeIntervalSince1970: 99))
+        library.loads.last?.finish([], refreshed)
+        let rescanDeadline = Date().addingTimeInterval(15)
+        while !rescan.isScanFinished && Date() < rescanDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(rescan.run?.verified == 2, "full rescan replaces the viewer snapshot")
+        rescan.finish(nil)
+        check(libraryReview.source.count == refreshed.count, "activation compares the browser with the refreshed scope")
+        let restored = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        restored.present()
+        check(restored.run === rescan.run && restored.full && restored.run?.total == 2 && refreshed.reads == 2,
+              "reopening after Verify All keeps the new scope and verification mode")
+        restored.finish(nil)
+        libraryReview.discard()
+        let album = LibraryAlbum(id: "selection", title: "Selection")
+        let albumReview = CleanupLibraryReview(source: .photos(library, refreshed, album.title, album, false), index: photoIndex)
+        let scoped = CleanupWindowController(parent: parent, library: albumReview) { _ in }
+        scoped.present()
+        func scopePicker(_ controller: CleanupWindowController) -> NSPopUpButton? {
+            guard let content = controller.window?.contentView else { return nil }
+            return descendants(content).compactMap { $0 as? NSPopUpButton }.first { $0.action == #selector(CleanupWindowController.restart) }
+        }
+        scopePicker(scoped)?.selectItem(at: 1)
+        scoped.restart()
+        library.loads.last?.finish([album], FakeAssets(count: 4, modificationDate: updated))
+        let scopeDeadline = Date().addingTimeInterval(15)
+        while !scoped.isScanFinished && Date() < scopeDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        scoped.finish(nil)
+        let expanded = CleanupWindowController(parent: parent, library: albumReview) { _ in }
+        expanded.present()
+        check(expanded.run === scoped.run && expanded.run?.total == 4 && scopePicker(expanded)?.indexOfSelectedItem == 1,
+              "reopening resumes the whole library while retaining the original album choice")
+        scopePicker(expanded)?.selectItem(at: 0)
+        expanded.restart()
+        check(library.loads.last?.album == album.id, "switching back requests the original album")
+        expanded.finish(nil)
+        albumReview.discard()
         guard let window = review.window else { return 1 }
         func key(_ code: UInt16, _ characters: String) {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

@@ -1081,7 +1081,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         revalidateSnapshot()
     }
 
-    func revalidateSnapshot(changedIDs: Set<String>? = nil) {
+    func revalidateSnapshot(changedIDs: Set<String>? = nil, preservingCleanup: Bool = false) {
         if checkLiveEditor() { return }
         comparison?.view.isHidden = true
         validatingSelection = true
@@ -1096,7 +1096,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         clipboard.cancel()
         clearDetails()
         refreshInspection()
-        reload(preservingSearch: searchController.isMounted)
+        reload(preservingSearch: searchController.isMounted, preservingCleanup: preservingCleanup)
     }
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
@@ -2218,7 +2218,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard self.hasAccess() else { return }
             if changed || self.reviewRefreshPending {
                 self.reviewRefreshPending = false
-                self.revalidateSnapshot()
+                // An external change discarded the old scan immediately. A new
+                // one can only be suspended after the user explicitly rescans.
+                let refreshed = !changed && !self.source.hasLimitedAccess && self.cleanupSnapshot?.canResume == true
+                self.revalidateSnapshot(preservingCleanup: refreshed)
             } else if self.cleanupSnapshot?.canResume != true {
                 self.cleanupSnapshot?.discard()
                 self.cleanupSnapshot = nil

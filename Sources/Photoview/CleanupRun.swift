@@ -7,7 +7,7 @@ import PhotoKitProtocolCore
 /// Owned by one viewer snapshot. Only the original scope can resume directly.
 /// A new snapshot rebuilds groups from versioned entries, never from a count.
 @MainActor final class CleanupLibraryReview {
-    let source: CleanupSource
+    private(set) var source: CleanupSource
     let index: CleanupIndex?
     private var saved: CleanupRun?
     private var manuallyPaused = false
@@ -24,6 +24,9 @@ import PhotoKitProtocolCore
     func suspend(_ run: CleanupRun, entire: Bool = false, full: Bool = false) {
         discard()
         guard run.canResume else { run.cancel(); return }
+        // Compare the browser with the refreshed album/search on activation.
+        // A whole-library scan still needs that original scope as a way back.
+        if !entire { source = run.source }
         self.entire = entire
         self.full = full
         run.update = nil
