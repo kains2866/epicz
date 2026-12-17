@@ -13,13 +13,14 @@ public final class CleanupBurst {
     }
 
     public func insert(id: String, capturedAt: Date?, visualCandidates: [String] = [],
+                       query: Bool = true,
                        isDuplicate: (String) -> Bool = { _ in false },
                        isSimilar: (String) -> Bool) -> [String] {
         guard dates[id] == nil, !undated.contains(id) else { return [] }
         var candidates = [String]()
         if let date = capturedAt, date.timeIntervalSince1970.isFinite {
             let key = floor(date.timeIntervalSince1970/window)
-            for bucket in [key-1, key, key+1] {
+            for bucket in [key-1, key, key+1] where query {
                 for prior in buckets[bucket] ?? [] {
                     if let time = dates[prior], abs(date.timeIntervalSince(time)) <= window {
                         candidates.append(prior)
