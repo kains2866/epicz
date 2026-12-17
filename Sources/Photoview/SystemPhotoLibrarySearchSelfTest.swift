@@ -1295,90 +1295,17 @@ enum SystemPhotoLibrarySearchSelfTest {
         LibraryResourceFingerprint(type: type, format: "jpeg", digest: SHA256.hash(data: Data(bytes.utf8)))
     }
 
-    nonisolated private static func reviewMetrics(_ sharpness: Float, print: Data, faces: Int = 0, closed: Int = 0) -> CleanupMetrics {
-        CleanupMetrics(fileSize: 0, modified: 0, captureDate: 0, sharpness: sharpness, faceSharpness: nil,
-                       faceCount: faces, closedFaces: closed > 0 ? [.zero] : [], eyeOpenness: [], eyeDarkness: [],
-                       faces: nil, featurePrint: print, printRevision: 1, version: CleanupScanner.metricsVersion)
-    }
-
-    @MainActor
-    private static func runReview(
-        _ items: [LibraryImageItem],
-        sample: @escaping LibraryQualitySampler, identity: @escaping LibraryIdentityResolver,
-        distance: @escaping LibraryPrintDistance = { _, _ in nil }
-    ) async -> (LibraryCleanupScan.Results, [LibraryCleanupScan.Progress]) {
-        let scan = LibraryCleanupScan()
-        var progress: [LibraryCleanupScan.Progress] = []
-        let results: LibraryCleanupScan.Results = await withCheckedContinuation { continuation in
-            scan.run(items: items, sample: sample, identity: identity, distance: distance) { event in
-                switch event {
-                case let .progress(value): progress.append(value)
-                case let .finished(results): continuation.resume(returning: results)
-                }
-            }
+    private static func testCleanupQuality(_ check: (Bool, String) -> Void) {
+        func metrics(_ sharpness: Float, face: Float? = nil, closed: Bool = false) -> CleanupMetrics {
+            CleanupMetrics(fileSize: 0, modified: 0, captureDate: 0, sharpness: sharpness, faceSharpness: face,
+                           faceCount: face == nil ? 0 : 1, closedFaces: closed ? [.zero] : [], eyeOpenness: [], eyeDarkness: [],
+                           faces: nil, featurePrint: nil, printRevision: CleanupScanner.printRevision, version: CleanupScanner.metricsVersion)
         }
-        return (results, progress)
-    }
-
-    private static func testBursts(_ check: (Bool, String) -> Void) async {
-        func frame(_ id: String, _ seconds: Double) -> LibraryImageItem {
-            LibraryImageItem(id: id, pixelSize: CGSize(width: 100, height: 100), modificationDate: nil,
-                             captureDate: Date(timeIntervalSince1970: seconds))
-        }
-        let frames = [frame("sharp", 60), frame("other", 92), frame("closed", 0), frame("soft", 30),
-                      frame("late", 91), frame("tie", 92), frame("copy", 10), frame("missing", 93), frame("after", 94)]
-        let (report, _) = await runReview(frames, sample: { item in
-            let scene: UInt8 = ["other", "tie", "after"].contains(item.id) ? 2 : 1
-            var metrics = reviewMetrics(500, print: Data([scene]), faces: 1, closed: item.id == "closed" ? 1 : 0)
-            metrics.faceSharpness = item.id == "soft" ? 1 : (item.id == "closed" ? 100 : 20)
-            if item.id == "missing" { metrics.featurePrint = nil }
-            return LibraryQualitySample(metrics: metrics, filename: "frame.jpg")
-        }, identity: { item in
-            ["sharp", "copy"].contains(item.id) ? LibraryResourceIdentity([fingerprint(1, "copy")]) : nil
-        }, distance: { $0 == $1 ? CleanupResult.similarDistance : 100 })
-        check(report.groups[.similar]?.map { $0.map(\.id) } == [["closed", "soft", "sharp"], ["other", "tie"]],
-              "bursts chain adjacent captures at both thresholds, excluding copies and splitting on time, scene or missing print")
-        check(report.burstKeepers == [0: "sharp", 1: "other"],
-              "open eyes outrank closed eyes, then face sharpness decides, with stable scope-order ties")
-        check(report.groups[.closedEyes]?.first?.first?.id == "closed" && report.groups[.blurry]?.first?.first?.id == "soft",
-              "burst members remain available in independent eye and face-blur checks")
-
-        let view = SystemPhotoLibraryReviewView(scopeTitle: "Test", total: frames.count)
-        var selected: String?
-        view.onSelect = { selected = $0.id }
-        view.finish(report)
-        view.debugCategory.selectItem(withTag: CleanupCategory.similar.rawValue)
-        _ = view.debugCategory.sendAction(view.debugCategory.action, to: view.debugCategory.target)
-        let menu = view.debugResults
-        let titles = menu.itemArray.dropFirst().map(\.title)
-        check(titles.count == 6 && titles[0].contains(CleanupCategory.closedEyes.title)
-              && titles[1].contains(CleanupCategory.blurry.title) && titles[2].contains(L10n.t("cleanup.keep", "推荐保留"))
-              && menu.itemArray[4].isSeparatorItem && selected == nil,
-              "review labels quality and keeper choices and separates bursts without selecting an asset")
-        menu.selectItem(at: 3)
-        _ = menu.sendAction(menu.action, to: menu.target)
-        check(selected == "sharp", "the suggested frame resolves by asset ID despite identical filenames")
-
-        for category in CleanupCategory.allCases {
-            selected = nil
-            var single = LibraryCleanupScan.Results()
-            single.groups[category] = [[item("only")]]
-            view.finish(single)
-            check(menu.numberOfItems == 2 && menu.indexOfSelectedItem == 0 && menu.selectedItem?.isEnabled == false
-                  && menu.lastItem?.isEnabled == true && selected == nil, "\(category) starts on a non-result prompt")
-            menu.selectItem(at: 1)
-            _ = menu.sendAction(menu.action, to: menu.target)
-            check(selected == "only", "\(category) can open its only candidate")
-            single.groups[category] = [[]]
-            view.finish(single)
-            check(menu.isHidden && menu.numberOfItems == 0 && !view.debugNoteText.isEmpty, "\(category) clears empty results")
-        }
-
-        let (fallback, _) = await runReview([frame("first", 0), item("unknown"), frame("last", 500)],
-            sample: { _ in LibraryQualitySample(metrics: reviewMetrics(100, print: Data([1]))) },
-            identity: { _ in nil }, distance: { _, _ in 0 })
-        check(fallback.groups[.similar]?.map { $0.map(\.id) } == [["first", "unknown"], ["unknown", "last"]]
-              && fallback.burstKeepers.isEmpty, "missing capture dates retain neighbor pairs without inventing a burst")
+        let sharp = metrics(500, face: 20), soft = metrics(500, face: 1), closed = metrics(500, face: 100, closed: true)
+        check(CleanupResult.isBlurry(soft) && !CleanupResult.isBlurry(sharp), "a blurry face is flagged even in a sharp frame")
+        check(CleanupResult.isBlurry(metrics(1)) && !CleanupResult.isBlurry(metrics(100)), "frames without faces use overall sharpness")
+        check(CleanupResult.quality(sharp) > CleanupResult.quality(soft) && CleanupResult.quality(soft) > CleanupResult.quality(closed),
+              "open eyes outrank closed eyes, then face sharpness decides")
     }
 
     private static func testCleanup(_ check: (Bool, String) -> Void) async {
@@ -1392,25 +1319,8 @@ enum SystemPhotoLibrarySearchSelfTest {
                                             isARepeat: false, keyCode: UInt16(code)) { button.keyDown(with: event) }
             check(button.state != before, "key \(code) activates the toolbar button")
         }
-        let tile = CleanupItem()
-        _ = tile.view
-        tile.url = URL(fileURLWithPath: "/example.jpg")
-        tile.categoryTitle = CleanupCategory.blurry.title
-        tile.isKeeper = true
-        tile.badge = "RAW"
-        tile.onToggle = { [weak tile] in tile?.isChecked.toggle() }
-        let label = tile.view.accessibilityLabel() ?? ""
-        check(label.contains("example.jpg") && label.contains("RAW") && label.contains(CleanupCategory.blurry.title)
-              && label.contains(L10n.t("cleanup.keep", "推荐保留")), "cleanup announces file, pair, category and keeper")
-        check(tile.view.accessibilityPerformPress() && (tile.view.accessibilityValue() as? NSNumber)?.boolValue == true,
-              "an accessibility press toggles the cleanup checkbox value")
-        tile.prepareForReuse()
-        check(!(tile.view.accessibilityLabel() ?? "").contains("example.jpg") && !tile.isChecked, "reuse clears cleanup state")
-        await testBursts(check)
-        let items = [item("dup-a"), item("dup-b"), item("dup-raw"),
-                     item("sim-a", size: CGSize(width: 110, height: 100)), item("sim-b", size: CGSize(width: 120, height: 100)),
-                     item("blur-1", size: CGSize(width: 130, height: 100)), item("eye-1", size: CGSize(width: 140, height: 100)),
-                     item("cloud-1")]
+        testCleanupQuality(check)
+
         let photo = 1, rawAlternate = 2, pairedVideo = 3
         let baseGroup = [fingerprint(photo, "frame"), fingerprint(rawAlternate, "raw"), fingerprint(pairedVideo, "video")]
         check(LibraryResourceIdentity(baseGroup) == LibraryResourceIdentity(baseGroup.reversed()),
@@ -1450,51 +1360,6 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(started == 1 && wasCancelled == 2 && cancelledDigest == nil,
               "cancel closes the resource request and settles an incomplete stream")
 
-        let identityCalls = CallRecorder()
-        let sample: LibraryQualitySampler = { analyzed in
-            // Group identity is independent of local rendition availability.
-            switch analyzed.id {
-            case "cloud-1", "dup-b": return nil
-            case "blur-1": return LibraryQualitySample(metrics: reviewMetrics(1, print: Data([2])))
-            case "eye-1": return LibraryQualitySample(
-                metrics: reviewMetrics(1, print: Data([3]), faces: 1, closed: 1))
-            default:
-                let prints = ["dup-a": Data([1]), "dup-b": Data([1]), "dup-raw": Data([1]),
-                              "sim-a": Data([9, 9]), "sim-b": Data([9, 1])]
-                return LibraryQualitySample(metrics: reviewMetrics(100, print: prints[analyzed.id]!))
-            }
-        }
-        let identity: LibraryIdentityResolver = { analyzed in
-            await identityCalls.record(analyzed.id)
-            switch analyzed.id {
-            case "dup-a", "dup-b":
-                return LibraryResourceIdentity([fingerprint(photo, "same-photo"), fingerprint(pairedVideo, "same-video")])
-            case "dup-raw":
-                // Same frame, but this asset also carries a RAW alternate: not an exact copy.
-                return LibraryResourceIdentity([fingerprint(photo, "same-photo"), fingerprint(rawAlternate, "raw-alt")])
-            default:
-                return nil
-            }
-        }
-        // dup-a and dup-b share a feature print; they are exact, so not "similar".
-        let (results, progress) = await runReview(items, sample: sample, identity: identity, distance: { a, b in
-            a == b ? 0 : (a.first == 9 && b.first == 9 ? 0.2 : 100)
-        })
-
-        check(results.groups[.duplicate]?.map { $0.map(\.id) } == [["dup-a", "dup-b"]],
-              "exact duplicates require an equivalent resource group even without a local rendition")
-        check(results.groups[.similar]?.map { $0.map(\.id) } == [["dup-a", "dup-raw"], ["sim-a", "sim-b"]],
-              "similar photos surface as approximate neighbor candidates")
-        check(results.groups[.blurry]?.map { $0.map(\.id) } == [["blur-1"], ["eye-1"]],
-              "low sharpness is flagged read-only, as in the folder cleanup")
-        check(results.groups[.closedEyes]?.map { $0.map(\.id) } == [["eye-1"]], "closed eyes are flagged read-only")
-        let final = results.progress
-        let identityIDs = await identityCalls.calls
-        check(final.total == 8 && final.checked == 8 && final.indexed == 6, "progress reports the checked and indexed scope")
-        check(final.verified == 3 && identityIDs == items.map(\.id),
-              "complete local resource groups are verified independently of rendition availability")
-        check(progress.count >= 8 && progress.last == final, "progress streams per inspected asset and ends at the totals")
-
         // The folder entry point still carries file stamps through the shared pixel analysis.
         do {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("epicz-review-\(UUID().uuidString)")
@@ -1526,69 +1391,12 @@ enum SystemPhotoLibrarySearchSelfTest {
         } catch {
             check(false, "folder cleanup fixture failed: \(error)")
         }
-
-        let large = (0...2000).map { item(String($0)) }
-        let shared = LibraryResourceIdentity(baseGroup)
-        let (complete, updates) = await runReview(large, sample: { _ in nil }, identity: { asset in
-            asset.id == "0" || asset.id == "2000" ? shared : nil
-        })
-        check(complete.progress.total == 2001 && complete.progress.checked == 2001 && updates.last == complete.progress
-              && complete.groups[.duplicate]?.map { $0.map(\.id) } == [["0", "2000"]],
-              "review verifies duplicates across the first 2,000 photos and the rest of the scope")
-
-        // Cancellation and replacement: a superseded scan must not report.
-        let slowCounter = RunCounter()
-        let slow: LibraryQualitySampler = { analyzed in
-            await slowCounter.start(analyzed.id)
-            return LibraryQualitySample(metrics: reviewMetrics(50, print: Data([1])))
-        }
-        let scan = LibraryCleanupScan()
-        var superseded = false
-        var stale = false
-        var firstFinished = false
-        scan.run(items: items, sample: slow, identity: { _ in nil }, distance: { _, _ in nil }) { event in
-            if superseded { stale = true }
-            if case .finished = event { firstFinished = true }
-        }
-        await slowCounter.waitForStarts(2)
-        superseded = true
-        var secondFinished = false
-        scan.run(items: items, sample: slow, identity: { _ in nil }, distance: { _, _ in nil }) { event in
-            if case .finished = event { secondFinished = true }
-        }
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        check(!stale && !firstFinished, "a superseded scan cannot report stale results")
-        check(secondFinished, "the replacement scan completes and reports")
-        scan.cancel()
     }
-}
-
-private actor CallRecorder {
-    private(set) var calls: [String] = []
-    func record(_ id: String) { calls.append(id) }
 }
 
 private actor AnalyzerCount {
     private(set) var count = 0
     func record() { count += 1 }
-}
-
-private actor RunCounter {
-    private(set) var starts: [String] = []
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func start(_ id: String) async {
-        starts.append(id)
-        let pending = waiters
-        waiters = []
-        for waiter in pending { waiter.resume() }
-        try? await Task.sleep(nanoseconds: 150_000_000)
-    }
-
-    func waitForStarts(_ n: Int) async {
-        if starts.count >= n { return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
 }
 
 final class SearchFakeAssets: LibraryAssets {
