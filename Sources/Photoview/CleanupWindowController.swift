@@ -608,7 +608,8 @@ private final class CleanupPanel: NSWindow {
         run = scan
         scan.update = { [weak self, weak scan] batch in
             guard let self, let scan, self.run === scan else { return }
-            if scan.stopped && (!scan.historyCurrent || scan.source.namespace != scan.namespace) {
+            if scan.pendingReview.requiresRescan ||
+                (scan.stopped && (!scan.historyCurrent || scan.source.namespace != scan.namespace)) {
                 self.invalidate()
                 return
             }

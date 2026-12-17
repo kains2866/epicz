@@ -12,6 +12,7 @@ import PhotoKitProtocolCore
     private var requested = Set<CleanupKey>()
     private(set) var unresolved = Set<CleanupKey>()
     private(set) var unavailable = Set<CleanupKey>()
+    private(set) var requiresRescan = false
     private var task: Task<Void, Never>?
     private var recheck: Task<Void, Never>?
     private var verified = false
@@ -23,11 +24,10 @@ import PhotoKitProtocolCore
         recheck?.cancel()
         recheck = nil
         verified = false
-        unavailable.removeAll()
     }
 
     func resolve(run: CleanupRun, decisions: CleanupDecisions) {
-        guard !run.finished || isChecking || !unavailable.isEmpty,
+        guard !requiresRescan, !run.finished || isChecking || !unavailable.isEmpty,
               case let .photos(provider, assets, _, _, _) = run.source,
               let namespace = run.namespace, !provider.hasLimitedAccess, run.valid else {
             cancel()
@@ -36,11 +36,11 @@ import PhotoKitProtocolCore
         let prefix = namespace + ":"
         let drafts = decisions.staged.filter { $0.id.hasPrefix(prefix) }
         if requested == drafts && (isChecking || verified) { return }
-        let retry = unavailable.intersection(drafts)
         cancel()
-        // Keep a failed recheck attached to its version if a concurrent queue edit
-        // interrupts the retry. An earlier digest is still needed for comparison.
-        unavailable = retry
+        // A suspended window can resume this run. Keep failures until the same
+        // versions pass again, even when a queue edit interrupts a retry.
+        unavailable.formIntersection(drafts)
+        let recheckAll = requested == drafts || !unavailable.isEmpty
         requested = drafts
         unresolved = []
         photos = photos.filter { drafts.contains($0.value.key) }
@@ -92,13 +92,17 @@ import PhotoKitProtocolCore
             var failures = Set<CleanupKey>()
             for id in order {
                 guard !Task.isCancelled, !run.stopped, let photo = resolved[id] else { return }
-                guard photo.digest == nil || retry.contains(photo.key) else { continue }
+                // Photos may evict a previously readable original between retries.
+                guard recheckAll || photo.digest == nil else { continue }
                 let digest = await Self.localDigest(photo, provider: provider)
                 guard !Task.isCancelled, !run.stopped else { return }
                 // An unreadable local resource is still a matched draft. Keep it
                 // visible and retryable without clearing marks or restarting the scan.
                 guard let digest else { failures.insert(photo.key); continue }
-                guard photo.digest == nil || photo.digest == digest else { return }
+                guard photo.digest == nil || photo.digest == digest else {
+                    requiresRescan = true
+                    return
+                }
                 resolved[id]?.digest = digest
                 photos[id]?.digest = digest
             }
@@ -127,16 +131,18 @@ import PhotoKitProtocolCore
     /// applies when a warm scan completes before the independent check.
     static func verifyLocal(_ targets: [CleanupPhoto], run: CleanupRun, provider: SystemLibraryProviding,
                             whileCurrent: () -> Bool = { true }) async -> Bool {
+        guard !run.pendingReview.requiresRescan else { return false }
         var failures = Set<CleanupKey>()
         for photo in targets {
             guard !Task.isCancelled, !run.stopped, let item = photo.asset,
-                  let (fresh, _) = await run.readAsset(item, respectPause: false), fresh.key == photo.key else { return false }
+                  let (fresh, _) = await run.readAsset(item, respectPause: false) else { return false }
+            guard fresh.key == photo.key else { return rejectChange() }
             guard let digest = await localDigest(photo, provider: provider) else { failures.insert(photo.key); continue }
-            guard photo.digest == nil || digest == photo.digest else { return false }
+            guard photo.digest == nil || digest == photo.digest else { return rejectChange() }
             // A completed scan may have skipped hashing a unique photo. Its
             // queue verification still applies when the metadata is unchanged.
             if let queued = run.pendingReview.photos[photo.id], queued.key == photo.key,
-               let expected = queued.digest, expected != digest { return false }
+               let expected = queued.digest, expected != digest { return rejectChange() }
         }
         guard !Task.isCancelled, run.valid, run.historyCurrent, whileCurrent() else { return false }
         if !failures.isEmpty {
@@ -145,6 +151,17 @@ import PhotoKitProtocolCore
             return false
         }
         return true
+
+        // A changed version or digest invalidates the review itself. Retrying a
+        // download must never replace the evidence used for the confirmation.
+        func rejectChange() -> Bool {
+            if !Task.isCancelled, run.valid, run.historyCurrent, whileCurrent() {
+                run.pendingReview.verified = false
+                run.pendingReview.requiresRescan = true
+                run.update?(true)
+            }
+            return false
+        }
     }
 
     func ready(ids: Set<String>, run: CleanupRun, decisions: CleanupDecisions) -> Bool {

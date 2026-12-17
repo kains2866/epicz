@@ -225,12 +225,36 @@ import XCTest
         XCTAssertEqual(run.pendingReview.unavailable, drafts.filter { ["photos:fixture:0", "photos:fixture:4"].contains($0.id) })
         XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
         source.unavailable.remove("4")
+        source.cloud = ["2"] // Previously readable, evicted before Retry.
+        reads = []
+        _ = try await resolve(run, decisions)
+        XCTAssertEqual(reads, ["0", "1", "2", "3", "4"])
+        XCTAssertEqual(run.pendingReview.unavailable, drafts.filter { ["photos:fixture:0", "photos:fixture:2"].contains($0.id) })
+        run.pendingReview.cancel() // Closing and resuming must not reinstate a failed digest.
+        source.cloud = []
         _ = try await resolve(run, decisions)
         XCTAssertEqual(run.pendingReview.unavailable.map(\.id), ["photos:fixture:0"])
         XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
         source.unavailable = []
         _ = try await resolve(run, decisions)
         XCTAssertTrue(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        XCTAssertTrue(source.writes.isEmpty)
+    }
+
+    func testUnmatchedDraftDoesNotHideOtherUnreadableOriginals() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 3, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, [0, 1, 2, 3])
+        source.cloud = ["1"]
+        source.unavailable = ["2"]
+        let rows = try await resolve(run, decisions)
+        XCTAssertEqual(run.pendingReview.unresolved.map(\.id), ["photos:fixture:3"])
+        XCTAssertEqual(Set(run.pendingReview.unavailable.map(\.id)), ["photos:fixture:1", "photos:fixture:2"])
+        XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
+        XCTAssertEqual(decisions.staged.count, 4)
         XCTAssertTrue(source.writes.isEmpty)
     }
 
@@ -381,6 +405,12 @@ import XCTest
             XCTAssertTrue(confirmed, scenario)
             XCTAssertTrue(result.isEmpty, scenario)
             XCTAssertTrue(source.writes.isEmpty, scenario)
+            if scenario == "bytes" {
+                XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions),
+                               "A different digest invalidates the previous verification")
+                XCTAssertTrue(run.pendingReview.requiresRescan)
+                XCTAssertTrue(run.pendingReview.unavailable.isEmpty, "A changed file is not a download failure")
+            }
         }
     }
 
@@ -411,8 +441,12 @@ import XCTest
         _ = try await resolve(run, decisions)
         XCTAssertTrue(run.pendingReview.unavailable.isEmpty)
         source.bytes = "edited"
+        let outdated = await CleanupPendingReview.verifyLocal(targets, run: run, provider: source, whileCurrent: { false })
+        XCTAssertFalse(outdated)
+        XCTAssertFalse(run.pendingReview.requiresRescan)
         let consistent = await CleanupPendingReview.verifyLocal(targets, run: run, provider: source)
         XCTAssertFalse(consistent)
+        XCTAssertTrue(run.pendingReview.requiresRescan)
         XCTAssertTrue(source.writes.isEmpty)
     }
 
