@@ -285,11 +285,16 @@ import XCTest
         let url = root.appendingPathComponent("index")
         let assets = FakeAssets(count: 1, modificationDate: stamp)
         assets.cleanupHistory = history(1)
+        weak var originalIndex: CleanupIndex?
         func seed() async throws {
             let index = CleanupIndex(root: url, retention: .forever)
+            originalIndex = index
             _ = try await scan(library, assets, index: index)
         }
         try await seed()
+        // The window can display finished results before the final checkpoint ends.
+        // A relaunch must wait for the first index to release its process lock.
+        try await waitUntil { originalIndex == nil }
         let index = CleanupIndex(root: url, retention: .forever)
         let next = FakeAssets(count: 2, modificationDate: stamp)
         next.cleanupHistory = history(2, changes: ["1"])
