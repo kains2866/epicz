@@ -471,8 +471,21 @@ import PhotoKitProtocolCore
         let titles = albumPanel.grid.visibleItems().compactMap { $0.view.toolTip }
         check(titles.contains { $0.hasPrefix("#1 · IMG_0003.JPG") } && titles.contains { $0.hasPrefix("#2 · IMG_0003.JPG") },
               "same-name photos in the pending grid can be matched to the confirmation")
-        if let panel = albumPanel.window {
-            capturePanel(panel, "pending-same-name")
+        do {
+            // Completing the scan can reload the grid before its thumbnail tasks run.
+            func thumbnailsReady() -> Bool {
+                let cells = albumPanel.grid.visibleItems()
+                return cells.count == 2 && cells.allSatisfy { cell in
+                    cell.view.subviews.contains { ($0 as? NSImageView)?.image != nil }
+                }
+            }
+            let deadline = Date().addingTimeInterval(3)
+            while !thumbnailsReady() && Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+            check(thumbnailsReady(), "both same-name photos have visible thumbnails before preview")
+            albumRoot.layoutSubtreeIfNeeded()
+            guard let rep = albumRoot.bitmapImageRepForCachingDisplay(in: albumRoot.bounds) else { return 1 }
+            albumRoot.cacheDisplay(in: albumRoot.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent("pending-same-name.png"))
             let second = IndexPath(item: 1, section: 0)
             albumPanel.grid.selectionIndexPaths = [second]
             albumPanel.grid.delegate?.collectionView?(albumPanel.grid, didSelectItemsAt: [second])
@@ -481,7 +494,7 @@ import PhotoKitProtocolCore
                 !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == "#2 · IMG_0003.JPG"
             }, "preview identifies the selected second copy with the same number as the grid")
             albumPanel.leave()
-        }
+        } catch { return 1 }
         let remove = descendants(albumRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.remove" }
         let explanation = L10n.f("membership.confirmRemove", "Remove %1$d from %2$@", 2, editable.title)
         cancelConfirmation("album removal", destructive: true, expected: explanation, controller: albumPanel) { remove?.performClick(nil) }
