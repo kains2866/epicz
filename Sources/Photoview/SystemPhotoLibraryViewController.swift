@@ -571,7 +571,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         source.observe { [weak self] ids in
             guard let self, self.hasAccess() else { return }
-            self.reviewView?.invalidate()
+            // Ordinary PhotoKit notifications can arrive while the user is
+            // comparing. Invalidate immediately, then refresh the viewer on exit.
+            // A narrowed permission still requires immediate scope revalidation.
+            if let review = self.reviewView, !self.source.hasLimitedAccess {
+                self.cleanupSnapshot?.discard()
+                self.reviewRefreshPending = true
+                review.invalidate()
+                return
+            }
             self.revalidateSnapshot(changedIDs: ids)
         }
         reload()
@@ -1043,7 +1051,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // PhotoKit's observer invalidates changed snapshots. A routine activation
         // must not tear down the independent cleanup window or its pending reads.
         guard hasAccess() else { return }
-        if !source.hasLimitedAccess, reviewView != nil || cleanupSnapshot?.canResume == true { return }
+        if !source.hasLimitedAccess, reviewView != nil { return }
+        if !source.hasLimitedAccess, cleanupSnapshot?.canResume == true, !scopeLoadPending {
+            // Revalidate the browser even during the five-minute resume window.
+            // A change notification or explicit scope transition still discards it.
+            reload(preservingSearch: searchController.isMounted, preservingCleanup: true)
+            return
+        }
         refreshScope()
     }
 
@@ -1577,7 +1591,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         updateBrowseBar()
     }
 
-    private func reload(preservingSearch: Bool = false) {
+    private func reload(preservingSearch: Bool = false, preservingCleanup: Bool = false) {
         gallery.panel?.suspend()
         guard hasAccess() else { return }
         // Limited access can change the accessible assets without changing permission.
@@ -1595,7 +1609,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         updateToolButtons()
         if !source.canEditAlbumMembership { membershipCommands.stop() }
         editor?.setValidating(true)
-        closeReview()
+        if !preservingCleanup { closeReview() }
         scopeLoadPending = true
         loadGeneration += 1
         if preservingSearch { searchController.beginScopeRefresh() }
@@ -1637,6 +1651,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
             } else {
                 searchSnapshot = nil
+            }
+            if preservingCleanup, self.cleanupSnapshot?.source.count != (searchSnapshot ?? visible).count {
+                self.closeReview()
             }
             if searchSnapshot != nil { self.rememberSearchScope(visible) }
             self.searchRemembered?.assets = visible
@@ -2178,6 +2195,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var emptyReviewScope: LibraryAssets?
     private var reviewScope: LibraryAssets? { assets ?? emptyReviewScope }
     private var cleanupSnapshot: CleanupLibraryReview?
+    private var reviewRefreshPending = false
     private(set) var reviewView: CleanupWindowController? { didSet { updateBrowseBar() } }
 
     @objc func toggleCleanup(_ sender: Any?) {
@@ -2190,6 +2208,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let isSearch = searchRemembered != nil
         let title = isSearch ? L10n.t("photoLibrary.review.searchScope", "搜索结果")
             : album?.displayTitle ?? L10n.t("photoLibrary.allPhotos", "所有照片")
+        if cleanupSnapshot?.canResume != true { cleanupSnapshot?.discard(); cleanupSnapshot = nil }
         let snapshot = cleanupSnapshot ?? CleanupLibraryReview(source: .photos(source, scope, title, album, isSearch))
         cleanupSnapshot = snapshot
         weak var session: CleanupWindowController?
@@ -2197,7 +2216,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, let session, self.reviewView === session else { return }
             self.reviewView = nil
             guard self.hasAccess() else { return }
-            if changed { self.revalidateSnapshot() }
+            if changed || self.reviewRefreshPending {
+                self.reviewRefreshPending = false
+                self.revalidateSnapshot()
+            } else if self.cleanupSnapshot?.canResume != true {
+                self.cleanupSnapshot?.discard()
+                self.cleanupSnapshot = nil
+            }
             self.focusCanvas()
         }
         controller.librarySort = sort
@@ -2210,6 +2235,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func showPhotoReview(_ sender: Any?) { toggleCleanup(sender) }
 
     private func closeReview() {
+        reviewRefreshPending = false
         cleanupSnapshot?.discard()
         cleanupSnapshot = nil
         guard let controller = reviewView else { return }

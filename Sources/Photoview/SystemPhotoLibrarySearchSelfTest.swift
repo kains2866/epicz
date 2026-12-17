@@ -1115,8 +1115,10 @@ enum SystemPhotoLibrarySearchSelfTest {
         check(replacement != nil && viewer.reviewView === replacement && viewer.displayedAsset == original,
               "late renditions cannot replace the new session or change the viewed photo")
         source.notifyChange?(["13"])
-        check(viewer.reviewView == nil && replacement?.window?.isVisible != true,
-              "a changed snapshot retires the previous cleanup window")
+        check(viewer.reviewView === replacement && replacement?.window?.isVisible == true &&
+              replacement?.stale == true && replacement?.canDelete == false,
+              "a library change keeps Cleanup visible and blocks deletion until rescan")
+        replacement?.finish(nil)
         source.loads.last?.finish([LibraryAlbum(id: "review-fixture", title: "Review Fixture")], FakeAssets(count: 0))
         viewer.toggleCleanup(nil)
         let empty = viewer.reviewView
