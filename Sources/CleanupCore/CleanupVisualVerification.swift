@@ -200,7 +200,9 @@ public enum CleanupVisualVerification {
         let offset = sqrt((color*color).sum()/3)/Double(n)
         return CleanupVisualEvidence(crop: cropped ? box : nil, cropInFirst: forward,
             quarterTurns: view.orientation%4, mirrored: view.orientation >= 4,
-            colorShift: offset > 10 || abs(sa/sb-1) > 0.15, compressed: resized || (!cropped && error > 2 && offset < 8),
+            // The residual already accounts for gain and mean shift. A tint
+            // and a lossy re-encode can both be present in the same rendition.
+            colorShift: offset > 10 || abs(sa/sb-1) > 0.15, compressed: resized || (!cropped && error > 2),
             coverage: coverage, structuralSimilarity: Double(similarity), normalizedError: Double(error)/255,
             meanColorOffset: offset)
     }

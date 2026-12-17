@@ -141,6 +141,15 @@ enum ContextHelp {
     static var cleanupKeys: String {
         "↩  " + cleanupText("focus") + "    ← →  " + cleanupText("next") + "    ␣  " + cleanupText("preview") + "    Esc  " + cleanupText("back")
     }
+    static var reviewKeys: [String] {
+        [
+            "1  2   " + cleanupText("keepOnly") + " (A / B)",
+            "↑  ↓   " + L10n.t("cleanup.compare.candidate", "对比图") + " B",
+            "⌫   " + cleanupText("stage") + " / " + cleanupText("unstage"),
+            "L   " + cleanupText("lock") + " / " + cleanupText("unlock"),
+            "B   " + cleanupText("both"), "S   " + cleanupText("later"), "X   " + cleanupText("ignore"),
+        ]
+    }
     static var fixed: String {
         [
             L10n.t("sc.fixed", "Esc · ⌘O · ⌘W · ⌘= · ⌘- · ⌘0 · ⌘1"), grids,
@@ -178,7 +187,8 @@ enum ContextHelp {
         case .beforeAfter: return ["Esc   " + L10n.t("ba.exit", "退出对比")]
         case .review(let library):
             let exit = "Esc   " + L10n.t("alert.close", "关闭")
-            return library ? [Self.cleanupKeys, exit] : [Self.cleanupKeys, "⌘Z   " + L10n.t("menu.undo", "撤销"), exit]
+            let undo = library ? cleanupText("undo") : L10n.t("menu.undo", "撤销")
+            return [Self.cleanupKeys] + Self.reviewKeys + ["⌘Z   " + undo, exit]
         case .crop:
             return [
                 L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°"), "↩   " + L10n.t("rot.bar.done", "完成"),
@@ -223,6 +233,9 @@ extension AppDelegate {
             return
         }
         var context = ContextHelp.current(window.contentViewController)
+        if let cleanup = window.windowController as? CleanupWindowController {
+            context = .review(library: cleanup.run?.source.provider != nil)
+        }
         #if !FLIPIC_PRO
             if window.windowController is ProjectDesk { context = .desk }
         #endif

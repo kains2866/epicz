@@ -6,10 +6,16 @@ final class CleanupMutation {
     private static var active: UUID?
     static var busy: Bool { active != nil }
     private var operation: UUID?
-    private var history: [Trash.Outcome] = []
+    private var history: [(outcome: Trash.Outcome, time: TimeInterval)] = []
     private(set) var fileRevision = 0
     var isBusy: Bool { operation != nil }
     var canUndo: Bool { !Self.busy && !Trash.busy && !history.isEmpty }
+
+    // A rescan can create a newer draft while a file restore is still available.
+    func hasUndo(after reviewTime: TimeInterval?) -> Bool {
+        guard let last = history.last else { return false }
+        return reviewTime.map { last.time > $0 } ?? true
+    }
 
     private func begin() -> UUID? {
         guard !Self.busy else { return nil }
@@ -68,7 +74,7 @@ final class CleanupMutation {
             })
             if !moved.isEmpty {
                 fileRevision += 1
-                history.append(outcome)
+                history.append((outcome, ProcessInfo.processInfo.systemUptime))
                 for url in moved { ImageLoader.shared.evict(url: url) }
             }
             // A partially moved unit is undoable, but stays in review.
@@ -78,7 +84,7 @@ final class CleanupMutation {
     }
 
     func undo(completion: @escaping (String?) -> Void) {
-        guard canUndo, let record = history.last else { return completion(nil) }
+        guard canUndo, let record = history.last?.outcome else { return completion(nil) }
         do { try ViewerViewController.prepareTrashRestore() }
         catch { return completion(error.localizedDescription) }
         guard let token = begin() else { return completion(nil) }
@@ -89,13 +95,14 @@ final class CleanupMutation {
             DispatchQueue.main.async { [self] in
                 Trash.writes.leave()
                 guard finish(token) else { return }
-                var pending = history.removeLast()
+                let step = history.removeLast()
+                var pending = step.outcome
                 pending.moved = pending.moved.filter { !result.restored.contains($0.key) }
                 pending.trashedIdentities = result.identities ?? record.trashedIdentities
                 for url in result.restored { ImageLoader.shared.evict(url: url) }
                 var message = L10n.f("cleanup.restored", "已恢复 %d 个文件", result.restored.count)
                 if !pending.moved.isEmpty {
-                    history.append(pending)
+                    history.append((pending, step.time))
                     message += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", pending.moved.count)
                 }
                 if let reason = result.blockedReason { message += " · " + reason }

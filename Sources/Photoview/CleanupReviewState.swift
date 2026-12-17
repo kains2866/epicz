@@ -3,6 +3,7 @@ import CleanupCore
 
 enum CleanupSection: String, CaseIterable {
     case duplicate, visual, similar, quality, later, kept, ignored, done, locked, pending
+    var flat: Bool { self == .quality || self == .pending || self == .locked }
     var title: String {
         switch self {
         case .duplicate: return CleanupCategory.duplicate.title
@@ -18,7 +19,8 @@ struct CleanupRow {
     let title: String
     var keeper: String?
     var crop: CGRect?
-    var record: CleanupReviewRecord?
+    var records: [CleanupReviewRecord] = []
+    var record: CleanupReviewRecord? { records.first }
 }
 
 @MainActor enum CleanupReviewState {
@@ -43,12 +45,13 @@ struct CleanupRow {
         return store.makeSession()
     }
 
-    static func rows(_ section: CleanupSection, run: CleanupRun, decisions: CleanupDecisions) -> [CleanupRow] {
+    static func rows(_ section: CleanupSection, run: CleanupRun, decisions: CleanupDecisions,
+                     history: [CleanupReviewRecord]? = nil, expanded: Set<UUID> = []) -> [CleanupRow] {
         let photos = run.photos
         var rows = [CleanupRow]()
         switch section {
         case .duplicate:
-            let decided = Set(decisions.history.lazy.filter { $0.keys.count == 2 }.flatMap(\.keys))
+            let decided = Set((history ?? decisions.history).lazy.filter { $0.keys.count == 2 }.flatMap(\.keys))
             for (digest, ids) in run.session.duplicates.sorted(by: { $0.key < $1.key }) {
                 // All members have the same digest. Separate already decided
                 // pairs when a later batch introduces a new member.
@@ -87,12 +90,30 @@ struct CleanupRow {
                 if include { rows.append(CleanupRow(id: id, ids: [id], title: section.title)) }
             }
         default:
-            for record in decisions.history {
-                guard record.keys.allSatisfy({ photos[$0.id]?.key == $0 }) else { continue }
+            var batches = [UUID: Int]()
+            for record in history ?? decisions.history {
                 switch (section, record.kind) {
                 case (.later, .later), (.kept, .keepBoth), (.ignored, .notSimilar), (.done, .completed), (.done, .seen):
-                    rows.append(CleanupRow(id: record.id.uuidString, ids: record.keys.map(\.id), title: section.title, record: record))
-                default: break
+                    break
+                default: continue
+                }
+                guard record.keys.allSatisfy({ photos[$0.id]?.key == $0 }) else { continue }
+                let batch = record.batchID ?? record.id
+                if let index = batches[batch] {
+                    rows[index].records.append(record)
+                } else {
+                    batches[batch] = rows.count
+                    rows.append(CleanupRow(id: batch.uuidString, ids: record.keys.map(\.id), title: section.title, records: [record]))
+                }
+            }
+            return rows.flatMap { row -> [CleanupRow] in
+                guard row.records.count > 1, let batch = row.record?.batchID else { return [row] }
+                let ids = Set(row.records.flatMap(\.keys).map(\.id)).sorted()
+                let count = L10n.f("cleanup.ui.pairCount", "%d 对", row.records.count)
+                let summary = CleanupRow(id: row.id, ids: ids, title: "\(section.title) · \(count)", records: row.records)
+                guard expanded.contains(batch) else { return [summary] }
+                return [summary] + row.records.map {
+                    CleanupRow(id: $0.id.uuidString, ids: $0.keys.map(\.id), title: section.title, records: [$0])
                 }
             }
         }

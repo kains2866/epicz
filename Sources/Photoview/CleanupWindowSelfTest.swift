@@ -25,11 +25,13 @@ import PhotoKitProtocolCore
         parent.isReleasedWhenClosed = false
         parent.makeKeyAndOrderFront(nil)
         let folder = FolderModel()
+        let screenshots = fixtures.appendingPathComponent("screenshots")
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8,
             samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         for i in 0..<bitmap.bytesPerPlane { bitmap.bitmapData?[i] = UInt8(truncatingIfNeeded: i * 17) }
         guard let data = bitmap.representation(using: .png, properties: [:]) else { return 1 }
         do {
+            try FileManager.default.createDirectory(at: screenshots, withIntermediateDirectories: true)
             for i in 0..<3 { try data.write(to: fixtures.appendingPathComponent("image-\(i).png")) }
             try Data().write(to: fixtures.appendingPathComponent("video.mp4"))
         } catch { return 1 }
@@ -46,7 +48,7 @@ import PhotoKitProtocolCore
         photos.present()
         if let content = photos.window?.contentView {
             let views = descendants(content)
-            let reviewed = views.compactMap { $0 as? NSButton }.first { $0.title == CleanupSection.done.title }
+            let reviewed = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.section.done" }
             reviewed?.performClick(nil)
             check(photos.section == .done && !photos.isScanFinished && photos.rows.isEmpty, "empty review during an active scan")
             check(views.compactMap { $0 as? NSTextField }.contains {
@@ -111,7 +113,69 @@ import PhotoKitProtocolCore
         fresh.finish(nil)
         libraryReview.discard()
         check(fresh.run?.stopped == true, "leaving the scope cancels the scan")
+        library.analysisResult = image
+        let rescan = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        rescan.present()
+        rescan.performReviewAction("full")
+        let refreshed = FakeAssets(count: 2, modificationDate: Date(timeIntervalSince1970: 99))
+        library.loads.last?.finish([], refreshed)
+        let rescanDeadline = Date().addingTimeInterval(15)
+        while !rescan.isScanFinished && Date() < rescanDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        check(rescan.run?.verified == 2, "full rescan replaces the viewer snapshot")
+        rescan.finish(nil)
+        check(libraryReview.source.count == refreshed.count, "activation compares the browser with the refreshed scope")
+        let restored = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
+        restored.present()
+        check(restored.run === rescan.run && restored.full && restored.run?.total == 2 && refreshed.reads == 2,
+              "reopening after Verify All keeps the new scope and verification mode")
+        restored.finish(nil)
+        libraryReview.discard()
+        let album = LibraryAlbum(id: "selection", title: "Selection")
+        let albumReview = CleanupLibraryReview(source: .photos(library, refreshed, album.title, album, false), index: photoIndex)
+        let scoped = CleanupWindowController(parent: parent, library: albumReview) { _ in }
+        scoped.present()
+        func scopePicker(_ controller: CleanupWindowController) -> NSPopUpButton? {
+            guard let content = controller.window?.contentView else { return nil }
+            return descendants(content).compactMap { $0 as? NSPopUpButton }.first { $0.action == #selector(CleanupWindowController.restart) }
+        }
+        scopePicker(scoped)?.selectItem(at: 1)
+        scoped.restart()
+        library.loads.last?.finish([album], FakeAssets(count: 4, modificationDate: updated))
+        let scopeDeadline = Date().addingTimeInterval(15)
+        while !scoped.isScanFinished && Date() < scopeDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        scoped.finish(nil)
+        let expanded = CleanupWindowController(parent: parent, library: albumReview) { _ in }
+        expanded.present()
+        check(expanded.run === scoped.run && expanded.run?.total == 4 && scopePicker(expanded)?.indexOfSelectedItem == 1,
+              "reopening resumes the whole library while retaining the original album choice")
+        scopePicker(expanded)?.selectItem(at: 0)
+        expanded.restart()
+        check(library.loads.last?.album == album.id, "switching back requests the original album")
+        expanded.finish(nil)
+        albumReview.discard()
         guard let window = review.window else { return 1 }
+        func cancelConfirmation(_ label: String, destructive: Bool, operation: () -> Void) {
+            var presented = false
+            let before = review.decisions?.staged
+            let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let panel = NSApp.modalWindow, let content = panel.contentView else { return }
+                    presented = true
+                    let buttons = descendants(content).compactMap { $0 as? NSButton }
+                    let accept = buttons.first(where: \.hasDestructiveAction)
+                    check((accept != nil) == destructive, "\(label) destructive style")
+                    if destructive {
+                        check(accept?.keyEquivalent == "" && buttons.contains { $0.keyEquivalent == "\u{1b}" },
+                              "final deletion is not bound to Return and supports Escape")
+                    }
+                    NSApp.abortModal()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            operation()
+            timer.invalidate()
+            check(presented && review.decisions?.staged == before && !review.checking, "\(label) can be cancelled without changing the draft")
+        }
         func key(_ code: UInt16, _ characters: String) {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
@@ -140,7 +204,75 @@ import PhotoKitProtocolCore
                 }
             } catch { check(false, "focus cleanup for menu routing") }
         }
-        for (name, size) in [(NSAppearance.Name.aqua, NSSize(width: 640, height: 420)), (.darkAqua, NSSize(width: 1280, height: 860))] {
+        let layouts: [(NSAppearance.Name, NSSize)] = [(.aqua, NSSize(width: 640, height: 420)), (.darkAqua, NSSize(width: 640, height: 420)),
+            (.aqua, NSSize(width: 1040, height: 720)), (.darkAqua, NSSize(width: 1040, height: 720)),
+            (.aqua, NSSize(width: 1440, height: 900)), (.darkAqua, NSSize(width: 1440, height: 900))]
+        func batchHint(in view: NSView) -> NSTextField? {
+            descendants(view).compactMap { $0 as? NSTextField }.first {
+                !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == cleanupText("batchHint")
+            }
+        }
+        // AppKit can accept a tint without drawing it on a bordered button.
+        func hasRedSymbol(_ button: NSButton, in view: NSView, bitmap: NSBitmapImageRep) -> Bool {
+            let frame = button.convert(button.bounds, to: view).intersection(view.bounds)
+            guard !frame.isEmpty else { return false }
+            let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+            let y = view.isFlipped ? frame.minY : view.bounds.height - frame.maxY
+            var red = 0
+            for py in Int(y * scale)..<Int((y + frame.height) * scale) {
+                for px in Int(frame.minX * scale)..<Int(frame.maxX * scale) {
+                    if let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB),
+                       c.redComponent - max(c.greenComponent, c.blueComponent) > 0.15 {
+                        red += 1
+                        if red > 4 { return true }
+                    }
+                }
+            }
+            return false
+        }
+        func capture(_ mode: String, _ name: NSAppearance.Name, _ size: NSSize) async {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                check(false, "cannot capture \(mode)"); return
+            }
+            let active = descendants(view).first { !$0.isHiddenOrHasHiddenAncestor &&
+                (review.focused != nil ? $0 is CleanupComparisonView : $0 is CleanupGridView) }
+            let inset: CGFloat = review.focused == nil && size.width >= 920 ? 244 : 32
+            check((active?.bounds.width ?? 0) >= view.bounds.width - inset - 1,
+                  "\(mode) fills the available content width at \(size.width)")
+            check(view.bounds.width <= size.width + 1, "\(mode) fits the requested window width at \(size.width)")
+            if let hint = batchHint(in: view) {
+                check(mode == "compare" && hint.bounds.width + 1 >= hint.intrinsicContentSize.width,
+                      "the single-selection hint fits the comparison footer at \(size.width)")
+            } else if mode == "compare" {
+                check(false, "missing single-selection hint at \(size.width)")
+            }
+            for button in descendants(view).compactMap({ $0 as? NSButton }) where
+                button.identifier?.rawValue.hasPrefix("cleanup.") == true && !button.isHiddenOrHasHiddenAncestor {
+                let frame = button.convert(button.bounds, to: view)
+                check(view.bounds.contains(frame), "\(button.title) stays inside \(mode) at \(size.width)")
+                if button.identifier?.rawValue.hasPrefix("cleanup.keep.") == true, let cell = button.cell {
+                    let title = cell.titleRect(forBounds: button.bounds)
+                    check(title.height <= button.bounds.height && title.width + 1 >= button.attributedTitle.size().width,
+                          "\(button.title) fits on one line at \(size.width) in \(title)")
+                }
+            }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            if size.width == 640 && (mode == "compare" || mode == "pair") {
+                let pending = descendants(view).compactMap { $0 as? NSButton }.first {
+                    $0.identifier?.rawValue == "cleanup.pending" && !$0.isHiddenOrHasHiddenAncestor
+                }
+                if let pending {
+                    check(hasRedSymbol(pending, in: view, bitmap: rep) == (mode == "pair"),
+                          "compact trash icon is red only with pending photos in \(name.rawValue)")
+                } else { check(false, "missing compact pending control") }
+            }
+            let suffix = name == .aqua ? "" : "-dark"
+            guard let png = rep.representation(using: .png, properties: [:]) else { check(false, "PNG capture"); return }
+            do { try png.write(to: screenshots.appendingPathComponent("\(mode)-\(Int(size.width))\(suffix).png")) }
+            catch { check(false, "saving \(mode) screenshot") }
+        }
+        for (name, size) in layouts {
             window.appearance = NSAppearance(named: name)
             window.setContentSize(size)
             for mode in ["grid", "compare"] {
@@ -150,27 +282,12 @@ import PhotoKitProtocolCore
                     key(36, "\r")
                     check(review.focused != nil, "enter opens comparison")
                 }
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                if let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                    let active = descendants(view).first { !$0.isHiddenOrHasHiddenAncestor &&
-                        (mode == "compare" ? $0 is CleanupComparisonView : $0 is CleanupGridGroup.CleanupGridView) }
-                    let inset: CGFloat = mode == "grid" && size.width >= 920 ? 244 : 32
-                    check((active?.bounds.width ?? 0) >= view.bounds.width - inset - 1,
-                          "\(mode) fills the available content width at \(size.width)")
-                    check(view.bounds.width <= size.width + 1, "\(mode) fits the requested window width at \(size.width)")
-                    for button in descendants(view).compactMap({ $0 as? NSButton }) where
-                        button.identifier?.rawValue.hasPrefix("cleanup.") == true && !button.isHiddenOrHasHiddenAncestor {
-                        let frame = button.convert(button.bounds, to: view)
-                        check(view.bounds.contains(frame), "\(button.title) stays inside \(mode) at \(size.width)")
-                    }
-                    view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: fixtures.appendingPathComponent("\(mode)-\(Int(size.width)).png"))
-                }
+                await capture(mode, name, size)
             }
             key(53, "\u{1b}")
             check(review.focused == nil && review.current == review.rows.first?.id, "Escape restores original group")
             window.contentView?.layoutSubtreeIfNeeded()
-            if let view = window.contentView, let grid = descendants(view).first(where: { $0 is CleanupGridGroup.CleanupGridView }) {
+            if let view = window.contentView, let grid = descendants(view).first(where: { $0 is CleanupGridView }) {
                 let frame = grid.convert(grid.bounds, to: view)
                 check(view.bounds.contains(frame) && frame.height >= view.bounds.height - 160,
                       "returning to the grid keeps it below the toolbar and fills the window: \(frame) in \(view.bounds)")
@@ -179,9 +296,11 @@ import PhotoKitProtocolCore
             review.refresh()
         }
         if let content = window.contentView, let group = review.rows.first {
+            cancelConfirmation("all suggestions", destructive: false) { review.performReviewAction("suggested") }
+            cancelConfirmation("last photo", destructive: false) { review.performReviewAction("stage", targets: Set(group.ids)) }
             key(36, "\r")
             let views = descendants(content)
-            let boxes = views.compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectPhoto:") }
+            let boxes = views.compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectPhoto:") && !$0.isHiddenOrHasHiddenAncestor }
             check(boxes.count == 2 && boxes.allSatisfy { $0.title.contains(L10n.t("cleanup.compare.select", "选择照片")) },
                   "visible comparison checkboxes describe selection")
             boxes.first?.performClick(nil)
@@ -191,15 +310,47 @@ import PhotoKitProtocolCore
             check(review.selected == [group.ids[0]] && review.decisions?.history.isEmpty == true,
                   "selection alone does not stage or review")
             check(review.actionKeys.contains("keep") && review.actionKeys.contains("stage"), "menu follows the visible checkmark")
+            let commands = NSMenu()
+            commands.addItem(withTitle: cleanupText("actions"), action: nil, keyEquivalent: "")
+            review.menuNeedsUpdate(commands)
+            check(commands.items.map(\.title) == [cleanupText("actions"), cleanupText("full")], "pull-down only lists maintenance actions")
+            let menu = review.reviewMenu(ids: [group.ids[1]])
+            check(menu?.items.contains(where: { $0.title.hasPrefix(cleanupText("stage")) }) == true,
+                  "context menu exposes actions for the targeted photo")
             func action(_ name: String) -> NSButton? {
-                views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.\(name)" && !$0.isHiddenOrHasHiddenAncestor }
+                descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.\(name)" && !$0.isHiddenOrHasHiddenAncestor }
             }
-            check(action("keep")?.isEnabled == true && action("stage")?.isEnabled == true, "direct comparison actions")
+            func hasFeedback(_ text: String) -> Bool {
+                descendants(content).compactMap { $0 as? NSTextField }.contains {
+                    $0.identifier?.rawValue == "cleanup.feedback" && !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains(text)
+                }
+            }
+            check(action("keep.0")?.isEnabled == true && action("stage.1")?.isEnabled == true, "direct comparison actions")
+            check(batchHint(in: content) != nil, "one check in a larger group explains how to keep multiple photos")
+            check(action("keep") == nil && action("keep.0")?.title.contains("2") == true,
+                  "one checked photo has no duplicate keep button and the card shows its impact")
+            check(action("keep.0")?.toolTip?.hasSuffix("(1)") == true && action("keep.1")?.toolTip?.hasSuffix("(2)") == true &&
+                  action("lock.0")?.toolTip?.hasSuffix("(L)") == true && action("stage.1")?.toolTip?.hasSuffix("(⌫)") == true &&
+                  action("both")?.toolTip?.hasSuffix("(B)") == true && action("later")?.toolTip?.hasSuffix("(S)") == true,
+                  "card and group tooltips show their shortcuts")
+            boxes.last?.performClick(nil)
+            check(batchHint(in: content) == nil && action("keep")?.title.contains("2") == true && review.selected.count == 2,
+                  "two checks replace the hint with the batch action")
+            boxes.last?.performClick(nil)
+            check(batchHint(in: content) != nil, "returning to a single check restores the hint")
             action("complete")?.performClick(nil)
             review.section = .done
             review.refresh()
-            check(review.rows.count == 3 && review.decisions?.staged.isEmpty == true, "finish reviews all pairs without staging")
-            review.undo()
+            check(review.rows.count == 1 && review.rows.first?.ids.count == 3 && review.decisions?.history.count == 3
+                  && review.decisions?.staged.isEmpty == true, "finish shows one batch and preserves the three underlying pairs")
+            review.performReviewAction("expandPairs")
+            check(review.rows.count == 4, "one batch summary expands into three individual pairs")
+            review.performReviewAction("collapsePairs")
+            check(review.rows.count == 1, "collapse restores one summary")
+            review.performReviewAction("restore")
+            check(review.focused?.id == group.id && review.section == .duplicate && review.decisions?.history.isEmpty == true,
+                  "reopening a review jumps to the matching comparison and removes its pairs")
+            review.leave()
             review.debugSelect(.duplicate)
             review.selected = [group.ids[2]]
             key(36, "\r")
@@ -209,32 +360,98 @@ import PhotoKitProtocolCore
             review.selected = [group.ids[0]]
             review.debugFocusFirst()
             key(36, "\r")
-            action("stage")?.performClick(nil)
+            let compare = views.compactMap { $0 as? CleanupComparisonView }.first
+            let panes = views.compactMap { $0 as? ComparePane }
+            panes.first?.imageView.onMouseDown?()
+            check(compare?.activeID == group.ids[0], "clicking A moves the keyboard target to A")
+            key(37, "l")
+            check(review.focused != nil && review.run?.photos[group.ids[0]].map { review.decisions?.isLocked($0.key) == true } == true,
+                  "locking the active photo keeps the comparison open")
+            let firstName = review.run?.photos[group.ids[0]]?.name ?? "missing photo"
+            check(hasFeedback(firstName) && action("keep.1")?.title == cleanupText("keepOnly") && action("keep.0")?.title.contains("2") == true,
+                  "lock names the file and excludes it from the other card's count")
+            key(37, "l")
+            check(hasFeedback(firstName) && action("keep.1")?.title.contains("2") == true, "unlock refreshes the count and names the file")
+            key(51, "\u{7f}")
             check(review.decisions?.staged.map(\.id) == [group.ids[0]], "stage moves only the selected photo to the draft")
+            check(review.focused?.ids.count == 2, "continue comparing remaining candidates in place")
+            check(boxes.allSatisfy(\.isHiddenOrHasHiddenAncestor) && action("keep") == nil && action("keep.1")?.title == cleanupText("keepOnly"),
+                  "two remaining photos have direct actions without checkboxes")
+            for (name, size) in layouts {
+                window.appearance = NSAppearance(named: name)
+                window.setContentSize(size)
+                await capture("pair", name, size)
+            }
             action("pending")?.performClick(nil)
             check(review.section == .pending && review.rows.count == 1, "direct access to pending deletion")
             review.selected = [group.ids[0]]
             key(36, "\r")
-            check(action("unstage")?.isEnabled == true && !descendants(content).compactMap { $0 as? NSButton }.contains {
+            check(action("unstage.0")?.isEnabled == true && !descendants(content).compactMap { $0 as? NSButton }.contains {
                 !$0.isHiddenOrHasHiddenAncestor && $0.title.hasPrefix(L10n.t("cleanup.trash", "移到废纸篓"))
             }, "a single item can be unstaged without offering to trash the entire draft")
-            action("unstage")?.performClick(nil)
+            action("unstage.0")?.performClick(nil)
             check(review.decisions?.staged.isEmpty == true && review.rows.isEmpty, "removing a draft restores the photo")
+            check(hasFeedback(firstName), "removing a draft names its photo")
+            let obsolete = CleanupKey(id: group.ids[0], version: "older")
+            let outside = CleanupKey(id: "files:other-folder", version: "abc")
+            do { try review.decisions?.setStaged(true, for: [obsolete, outside]) } catch { return 1 }
+            check(review.obsoleteDrafts == [obsolete] && review.actionKeys.contains("staleDrafts"), "offer to discard an obsolete draft")
+            review.performReviewAction("staleDrafts")
+            check(review.decisions?.staged == [outside], "a partial scope cannot discard unrelated drafts")
+            if let decisions = review.decisions, let run = review.run {
+                let keys = group.ids.compactMap { run.photos[$0]?.key }
+                do {
+                    try decisions.setDecision(.completed, among: keys, exact: true)
+                    try decisions.setLocked(true, for: keys[0])
+                    try decisions.setStaged(true, for: Set(keys.dropFirst()))
+                } catch { return 1 }
+                for category in [CleanupSection.done, .locked, .pending, .quality] {
+                    review.section = category
+                    review.refresh()
+                    check(!review.rows.isEmpty, "\(category) contains fixture photos")
+                    if category == .quality || category == .locked {
+                        check(action("primary")?.title == cleanupText("view") && action("primary")?.toolTip?.contains("↩") == true,
+                              "single-photo grids offer View and its shortcut")
+                    }
+                    if category == .pending {
+                        check(review.grid.numberOfSections == 1 && review.grid.numberOfItems(inSection: 0) == 2,
+                              "two pending photos share a single grid")
+                        review.selected = Set(keys.dropFirst().map(\.id))
+                        review.refresh()
+                        let trash = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.primary" }
+                        check(trash?.hasDestructiveAction == true && trash?.isEnabled == true, "pending grid marks the final action as destructive")
+                        cancelConfirmation("final deletion", destructive: true) { review.debugTrash() }
+                    }
+                    for (name, size) in layouts {
+                        window.appearance = NSAppearance(named: name)
+                        window.setContentSize(size)
+                        await capture(category.rawValue, name, size)
+                    }
+                    review.selected = []
+                }
+            }
             review.debugSelect(.duplicate)
         }
         review.invalidate()
         check(!review.canDelete, "stale review cannot delete")
         let removed = fixtures.appendingPathComponent("image-2.png")
-        do { try FileManager.default.removeItem(at: removed) } catch { return 1 }
+        let added = fixtures.appendingPathComponent("new.png")
+        do {
+            try FileManager.default.removeItem(at: removed)
+            try data.write(to: added)
+        } catch { return 1 }
         review.full = true
         review.restart()
         let retryDeadline = Date().addingTimeInterval(15)
         while !review.isScanFinished && Date() < retryDeadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         if case let .folder(fresh) = review.run?.source {
-            check(!fresh.knownPhotoFiles.contains(removed) && fresh.items.contains { $0.url.lastPathComponent == "grid-640.png" },
+            check(!fresh.knownPhotoFiles.contains(removed) && fresh.knownPhotoFiles.contains(added),
                   "verify all refreshes directory membership without changing the viewer snapshot")
         } else { check(false, "retry obtains a folder snapshot") }
-        do { try data.write(to: removed) } catch { return 1 }
+        do {
+            try FileManager.default.removeItem(at: added)
+            try data.write(to: removed)
+        } catch { return 1 }
         parent.close()
         check(closed == 2 && original == folder.current?.url, "parent closure restores source")
         let index = CleanupIndex(root: fixtures.appendingPathComponent("index"), retention: .forever)
@@ -247,9 +464,7 @@ import PhotoKitProtocolCore
             run.start()
             let deadline = Date().addingTimeInterval(20)
             while !run.finished && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
-            // Screenshot files live alongside the inputs but are absent from
-            // the original snapshot. A fresh listing includes them on pass 3.
-            let expected = pass == 0 ? 3 : pass == 1 ? 0 : run.total - 3
+            let expected = pass == 0 ? 3 : pass == 1 ? 0 : 1
             check(run.finished && !run.indexFailed && run.analyzed == expected, "incremental analysis pass \(pass)")
             check(run.session.duplicates.values.contains { $0.count == (pass == 2 ? 4 : 3) }, "reuse still compares new entries")
         }
@@ -279,6 +494,120 @@ import PhotoKitProtocolCore
         check(assets.reads == 4501 && large.requests.count == 4501 && Set(large.requests.map(\.asset)).count == 4501,
               "read the entire ordered photo scope once")
         check(scan.session.duplicates.values.first == ["session:0", "session:2000", "session:4500"], "exact group spans first and last page")
+        let pairs = fixtures.appendingPathComponent("pairs")
+        do {
+            try FileManager.default.createDirectory(at: pairs, withIntermediateDirectories: true)
+            for i in 0..<10 {
+                // Give each pair a distinct scene and a capture time outside
+                // the burst window, so a last-copy warning is never expected.
+                guard let pixels = bitmap.bitmapData else { return 1 }
+                var seed = UInt64(i + 1)
+                for y in stride(from: 0, to: 256, by: 32) {
+                    for x in stride(from: 0, to: 256, by: 32) {
+                        seed = seed &* 6364136223846793005 &+ 1
+                        for row in y..<(y + 32) {
+                            memset(pixels + row * bitmap.bytesPerRow + x * 3, Int32(seed >> 56), 32 * 3)
+                        }
+                    }
+                }
+                let bytes = NSMutableData()
+                guard let image = bitmap.cgImage,
+                      let output = CGImageDestinationCreateWithData(bytes, "public.jpeg" as CFString, 1, nil) else { return 1 }
+                let exif = [kCGImagePropertyExifDateTimeOriginal: "2026:01:01 12:0\(i):00"]
+                CGImageDestinationAddImage(output, image, [kCGImagePropertyExifDictionary: exif] as CFDictionary)
+                guard CGImageDestinationFinalize(output) else { return 1 }
+                for copy in 0...1 { try (bytes as Data).write(to: pairs.appendingPathComponent("pair-\(i)-\(copy).jpg")) }
+            }
+        } catch { return 1 }
+        let sample = FolderModel()
+        guard sample.open(url: pairs) else { return 1 }
+        let owner = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        let flow = CleanupWindowController(parent: owner, source: .folder(sample)) { _ in }
+        flow.present()
+        let until = Date().addingTimeInterval(40)
+        while !flow.isScanFinished && Date() < until { try? await Task.sleep(nanoseconds: 20_000_000) }
+        guard let panel = flow.window, flow.rows.count == 10 else {
+            check(false, "ten distinct pairs: \(flow.debugSummary)"); return 1
+        }
+        check(flow.run?.matches.isEmpty == true, "ten independent pairs with no cross-group last-copy constraints")
+        func press(_ code: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) {
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                panel.sendEvent(event)
+            }
+        }
+        flow.debugFocusFirst()
+        press(36, "\r")
+        let groups = flow.rows
+        press(36, "\r")
+        check(flow.focused?.id == groups.first?.id, "Return does not skip a group")
+        // Fail on unexpected confirmation instead of blocking the test runner.
+        let modalCheck = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if NSApp.modalWindow != nil {
+                    check(false, "unexpected confirmation during keyboard review")
+                    NSApp.abortModal()
+                }
+            }
+        }
+        RunLoop.main.add(modalCheck, forMode: .modalPanel)
+        defer { modalCheck.invalidate() }
+        for (index, row) in groups.enumerated() {
+            check(flow.focused?.id == row.id, "continues in source order at pair \(index)")
+            let side = index % 2
+            press(side == 0 ? 18 : 19, side == 0 ? "1" : "2")
+            check(flow.decisions?.staged.contains { $0.id == row.ids[1 - side] } == true, "only the opposite side is queued")
+        }
+        check(flow.focused == nil && flow.rows.isEmpty && flow.decisions?.staged.count == 10, "return to grid after the last pair")
+        press(6, "z", modifiers: .command)
+        check(flow.decisions?.staged.count == 9 && flow.rows.first?.id == groups.last?.id, "undo restores the last pair")
+        if let decisions = flow.decisions, let group = flow.rows.first, let photo = flow.run?.photos[group.ids[0]], let content = panel.contentView {
+            flow.performReviewAction("lock", targets: [photo.id])
+            let feedback = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.undo" }
+            check(feedback?.isHiddenOrHasHiddenAncestor == false, "feedback offers to undo the latest decision")
+            do { try decisions.makeSession().setLocked(false, for: photo.key) } catch { return 1 }
+            feedback?.performClick(nil)
+            check(decisions.staged.count == 9 && decisions.canUndo, "stale feedback cannot undo an unrelated earlier draft")
+        }
+        flow.finish(nil)
+        // A locked sidecar can belong to a photo outside the currently visible scope.
+        let bundles = fixtures.appendingPathComponent("bundles")
+        do {
+            try FileManager.default.createDirectory(at: bundles, withIntermediateDirectories: true)
+            for index in 0..<5 {
+                try data.write(to: bundles.appendingPathComponent("copy-\(index).png"))
+                try Data("fixture metadata".utf8).write(to: bundles.appendingPathComponent("copy-\(index).xmp"))
+            }
+        } catch { return 1 }
+        let copies = FolderModel()
+        guard copies.open(url: bundles) else { return 1 }
+        let multi = CleanupWindowController(parent: owner, source: .folder(copies)) { _ in }
+        multi.present()
+        let scanLimit = Date().addingTimeInterval(20)
+        while !multi.isScanFinished && Date() < scanLimit { try? await Task.sleep(nanoseconds: 20_000_000) }
+        guard let group = multi.rows.first, group.ids.count == 5, let run = multi.run, let decisions = multi.decisions,
+              let companion = run.photos[group.ids[1]]?.file?.companionIDs.first,
+              let locked = run.photos[group.ids[2]]?.key, let multiWindow = multi.window else {
+            check(false, "five matching photos with sidecars"); return 1
+        }
+        multi.debugFocusFirst()
+        multi.debugTogglePreview()
+        let keep = group.ids[0]
+        check(multi.keepImpact(for: keep) == 4, "five photos initially offer four drafts")
+        do {
+            try decisions.setLocked(true, for: CleanupKey(id: companion, version: "earlier"))
+            try decisions.setLocked(true, for: locked)
+        } catch { return 1 }
+        multi.refresh()
+        check(multi.keepImpact(for: keep) == 2, "a protected sidecar and locked photo both reduce the count")
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: multiWindow.windowNumber, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
+            multiWindow.sendEvent(event)
+        }
+        check(Set(decisions.staged.map(\.id)) == Set(group.ids.suffix(2)), "the shortcut queues exactly the two advertised photos")
+        multi.finish(nil)
+        owner.close()
         NSLog("CLEANUP summary failures=%d", failures)
         return failures == 0 ? 0 : 1
     }

@@ -1,3 +1,5 @@
+import AppKit
+import CleanupCore
 import XCTest
 import CryptoKit
 @testable import Flipic
@@ -77,11 +79,43 @@ final class CleanupFolderIdentityTests: XCTestCase {
         XCTAssertEqual(initial.id, renamed.id)
         XCTAssertEqual(digest, renamed.digest())
         try FileManager.default.linkItem(at: b, to: a)
-        XCTAssertTrue(try snapshot(a).hardLink)
-        XCTAssertEqual(try snapshot(a).id, try snapshot(b).id)
+        let first = try snapshot(a), second = try snapshot(b)
+        XCTAssertTrue(first.hardLink && second.hardLink)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(first.candidate, second.candidate)
+        XCTAssertEqual(first.digest(), digest)
+        XCTAssertEqual(second.digest(), digest)
         try Data("other".utf8).write(to: a, options: .atomic)
         XCTAssertNotEqual(try snapshot(a).id, initial.id)
         XCTAssertNil(initial.digest())
+        XCTAssertNil(first.digest())
+        XCTAssertNil(second.digest())
+    }
+
+    @MainActor func testScanIncludesBothHardLinksAndAnIndependentCopy() async throws {
+        let a = root.appendingPathComponent("a.jpg"), b = root.appendingPathComponent("b.jpg")
+        let c = root.appendingPathComponent("copy.jpg")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let bytes = try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [:]))
+        try bytes.write(to: a)
+        try FileManager.default.linkItem(at: a, to: b)
+        try bytes.write(to: c)
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        let scan = CleanupRun(.folder(folder), full: false, index: CleanupIndex(root: nil))
+        defer { scan.cancel() }
+        scan.start()
+        for _ in 0..<500 where !scan.finished { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(scan.finished)
+        XCTAssertEqual(scan.total, 3)
+        XCTAssertEqual(scan.session.checked, 3)
+        XCTAssertEqual(scan.verified, 3)
+        XCTAssertEqual(scan.session.duplicates.count, 1)
+        let group = try XCTUnwrap(scan.session.duplicates.values.first)
+        XCTAssertEqual(Set(group.compactMap { scan.photos[$0]?.name }), ["a.jpg", "b.jpg", "copy.jpg"])
+        XCTAssertEqual(Set(group.filter { scan.photos[$0]?.file?.hardLink == true }).count, 2)
     }
 
     func testPhotoKitDigestPreservesResourceCounts() throws {

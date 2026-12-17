@@ -10,13 +10,13 @@ English · [简体中文](README.zh-CN.md)
 
 When two portraits look equally sharp at first glance, put them side by side and zoom in on the same detail. Once the edits come back, slide a divider across the original and the finished image to see what changed.
 
-[Download 1.0.74 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.74/epicz-1.0.74.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.74) · [Report an issue](https://github.com/kains2866/epicz/issues)
+[Download 1.0.75 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.75/epicz-1.0.75.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.75) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
 ## Open your first folder or album
 
 The same disk image runs on Apple silicon and Intel Macs with macOS 13 or later. Open the DMG and drag **epicz** into Applications.
 
-Version 1.0.74 carries an Apple Development signature and has not been notarized by Apple. If macOS blocks the first launch, verify where you downloaded the app before choosing **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+Version 1.0.75 carries an Apple Development signature and has not been notarized by Apple. If macOS blocks the first launch, verify where you downloaded the app before choosing **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
 Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel to move through the photos. Hold `⌘` while scrolling to zoom. To work with albums, choose **Open System Photo Library** on the start screen.
 
@@ -33,9 +33,10 @@ When you select multiple items, the gallery shows how many are selected out of t
 ## Review duplicates and bursts in Cleanup Mode
 
 1. **Choose what to scan.** Press `⇧⌘K` in a folder, album or search results. In the System Photo Library, you can also choose **Entire library**. epicz scans up to 2,000 photos at a time, continues automatically and compares photos across batches. It includes Live Photos and counts standalone videos separately. Download any iCloud-only originals in Photos before rescanning.
-2. **Compare each group.** Double-click a group or press Return to compare. Press Space to inspect details, use the arrow keys to switch groups and press `Esc` to go back. Exact duplicates must match across all resources. Choose **Visual duplicates** to find crops, color edits and re-encoded copies. Check **Photo quality** for blur and closed eyes when choosing a frame from a burst.
-3. **Protect your favorites.** Lock a photo to keep it safe across scans. **Not similar** dismisses only the current pair of versions. Put uncertain choices in **Later** or revisit decisions in **Kept**, **Ignored** or **Reviewed**.
-4. **Check where deletion applies.** **Add to pending deletion** queues photos for review. Preview filenames and ratings before confirming. Rescan if files have changed. Folder files go to the Trash. Press `⌘Z` in the cleanup window to undo that move. In Photos, **Remove from this album only** keeps the originals in your library. **Delete from entire library** also removes them from synced devices. Recover them in **Recently Deleted** in Photos.
+2. **Compare each group.** Double-click a group or press Return to compare. Use `←` and `→` to switch groups, `↑` and `↓` to change photo B, Space to inspect the active photo and `Esc` to go back. Exact duplicates must match across all resources. Choose **Visual duplicates** to find crops, color edits and re-encoded copies. Check **Photo quality** for blur and closed eyes when choosing a frame from a burst.
+3. **Choose what to keep.** Press `1` for A or `2` for B. Each card’s keep button queues the other eligible photos in the whole group, including photos outside the current view. It shows a count when two or more will be queued. To keep several, check at least two photos and use **Keep selected, queue the rest for deletion** in the bottom bar. Hover over **Undo** to pause its six-second timer.
+4. **Protect your favorites.** Press `L` to lock or unlock the active photo. Locks persist across scans. **Not similar** dismisses only the current pair of versions. Put uncertain choices in **Later** or revisit decisions in **Kept**, **Ignored** or **Reviewed**.
+5. **Check where deletion applies.** **Add to pending deletion** queues photos for review. Preview filenames and ratings before confirming. Rescan if files have changed. Folder files go to the Trash. Press `⌘Z` in the cleanup window to undo that move. In Photos, **Remove from this album only** keeps the originals in your library. **Delete from entire library** also removes them from synced devices. Recover them in **Recently Deleted** in Photos.
 
 Choose **Verify all resources** to check every original, including those without a potential match. If you often rescan the same photos, enable **Settings → General → Cleanup Index**. The index is off by default. Clearing it preserves your review decisions.
 
@@ -73,7 +74,7 @@ Live Photos have a separate exposure editor. Choose **File → Share Complete Li
 
 Apple Vision identifies subjects and reads text on your Mac. Photos stay on the device during recognition. The local search index keeps recognized words and categories. It excludes image pixels, queries and search history.
 
-By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Version 1.0.74 ships without servers configured for update checks, feedback or crash reports.
+By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Version 1.0.75 ships without servers configured for update checks, feedback or crash reports.
 
 ## Build and test
 

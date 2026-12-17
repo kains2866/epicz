@@ -804,11 +804,11 @@ func spacerRow(_ v: NSView) -> [NSView] { [NSGridCell.emptyContentView, v] }
 private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private let languagePopup = NSPopUpButton()
     private let cleanupPopup = NSPopUpButton()
-    private let cleanupDescription = L10n.t("set.cleanupIndex.note", "从上次扫描起计时。关闭存储或清除索引会将索引移到废纸篓，保留审阅决定。")
+    private let cleanupDescription = L10n.t("set.cleanupIndex.note", "从上次扫描起计时。关闭存储或清除索引会将索引移到废纸篓，保留审核决定。")
     private lazy var cleanupNote = note(cleanupDescription)
     private lazy var retryCleanup = pillButton(L10n.t("photoLibrary.retry", "重试"), self, #selector(retryCleanupChange))
     private lazy var clearCleanup = pillButton(L10n.t("set.cleanupIndex.clear", "清除清理索引"), self, #selector(clearCleanupIndex))
-    private lazy var resetCleanup = pillButton(L10n.t("set.cleanupIndex.reset", "重置审阅决定…"), self, #selector(resetCleanupDecisions))
+    private lazy var resetCleanup = pillButton(L10n.t("set.cleanupIndex.reset", "重置审核决定…"), self, #selector(resetCleanupDecisions))
     private enum CleanupAction { case clear, retention(CleanupIndexRetention) }
     private var failedCleanup: CleanupAction?
 
@@ -970,7 +970,8 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
                 case .retention(let value): try await CleanupStorage.index.applyRetention(value)
                 }
                 failedCleanup = nil
-                cleanupNote.stringValue = cleanupDescription
+                if case .clear = action { cleanupNote.stringValue = cleanupText("indexCleared") }
+                else { cleanupNote.stringValue = cleanupDescription }
             } catch {
                 failedCleanup = action
                 retryCleanup.isHidden = false
@@ -993,7 +994,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = resetCleanup.title
-        alert.informativeText = L10n.t("set.cleanupIndex.confirm", "将清除所有文件夹和图库的锁定、忽略、审阅记录及待删除草稿。照片不会被删除。此操作无法撤销。")
+        alert.informativeText = L10n.t("set.cleanupIndex.confirm", "将清除所有文件夹和图库的锁定、忽略、审核记录及待删除草稿。照片不会被删除。此操作无法撤销。")
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         alert.addButton(withTitle: resetCleanup.title).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }

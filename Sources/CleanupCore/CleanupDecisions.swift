@@ -37,12 +37,15 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public let date: Date
     public let kind: CleanupReviewKind
     public let keys: [CleanupKey]
+    /// Legacy records have no operation identifier and remain independent.
+    public let batchID: UUID?
 
-    fileprivate init(_ kind: CleanupReviewKind, _ keys: [CleanupKey]) {
+    fileprivate init(_ kind: CleanupReviewKind, _ keys: [CleanupKey], batchID: UUID? = nil) {
         self.id = UUID()
         self.date = Date()
         self.kind = kind
         self.keys = keys
+        self.batchID = batchID
     }
 
     fileprivate enum Slot: Hashable {
@@ -77,6 +80,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         var records: [Record.Slot: Record] = [:]
         var kept: [CleanupKey: Int] = [:]
         var staged = Set<CleanupKey>()
+        var fileProtections: CleanupFileProtections?
         var revision = UUID()
         var unsaved = Set<Record.Slot>()
         private struct Session { weak var value: CleanupDecisions? }
@@ -93,6 +97,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     private let state: State
     private var records: [Record.Slot: Record] { state.records }
     private struct Change {
+        let time = ProcessInfo.processInfo.systemUptime
         var remove: [Record] = []
         var add: [Record] = []
         var ids: Set<String> { Set((remove + add).flatMap(\.keys).map(\.id)) }
@@ -102,6 +107,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public var canDelete: Bool { state.unsaved.isEmpty }
     public var staged: Set<CleanupKey> { state.staged }
     public var canUndo: Bool { !undoStack.isEmpty }
+    package var lastUndoTime: TimeInterval? { undoStack.last?.time }
     public var history: [CleanupReviewRecord] { records.values.sorted { $0.date > $1.date } }
 
     public init(directory: URL?) throws {
@@ -111,7 +117,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
             guard record.valid, records[record.slot] == nil else { throw CleanupReviewError.invalidDecision }
             apply(record, adding: true)
         }
-        guard !staged.contains(where: { isLocked($0) || isKept($0) }) else {
+        guard !staged.contains(where: { records[.lock($0.id)] != nil || state.kept[$0] != nil }) else {
             throw CleanupReviewError.invalidDecision
         }
         state.register(self)
@@ -125,10 +131,22 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
 
     public func makeSession() -> CleanupDecisions { CleanupDecisions(state: state) }
 
-    public func isLocked(_ key: CleanupKey) -> Bool { records[.lock(key.id)] != nil }
+    // Resolve legacy inode protections identically across the grid, all
+    // windows and final deletion. Rebuild once per change, never per tile.
+    private var fileProtections: CleanupFileProtections {
+        if let cached = state.fileProtections { return cached }
+        let protections = CleanupFileProtections(history: Array(records.values))
+        state.fileProtections = protections
+        return protections
+    }
+    public func isLocked(_ key: CleanupKey) -> Bool {
+        records[.lock(key.id)] != nil || (key.id.hasPrefix("files:") && fileProtections.isLocked(key))
+    }
     public func isSeen(_ key: CleanupKey) -> Bool { records[.seen(key)] != nil }
     public func isStaged(_ key: CleanupKey) -> Bool { staged.contains(key) }
-    public func isKept(_ key: CleanupKey) -> Bool { state.kept[key] != nil }
+    public func isKept(_ key: CleanupKey) -> Bool {
+        state.kept[key] != nil || (key.id.hasPrefix("files:") && fileProtections.isKept(key))
+    }
 
     public func decision(_ a: CleanupKey, _ b: CleanupKey) -> CleanupPairDecision? {
         let slot: Record.Slot = a.id < b.id ? .pair(a, b) : .pair(b, a)
@@ -148,7 +166,8 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public func setLocked(_ locked: Bool, for keys: Set<CleanupKey>) throws {
         guard Set(keys.map(\.id)).count == keys.count else { throw CleanupReviewError.invalidDecision }
         var change = Change()
-        for key in keys where locked != isLocked(key) {
+        let targets = locked ? keys : fileProtections.lockKeys(for: keys)
+        for key in targets where locked != isLocked(key) {
             if let old = records[.lock(key.id)] { change.remove.append(old) }
             if let draft = records[.stage(key.id)] { change.remove.append(draft) }
             if locked { change.add.append(Record(.locked, [key])) }
@@ -192,6 +211,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         guard keys.count >= 2, Set(keys.map(\.id)).count == keys.count, !(exact && choice == .notSimilar)
         else { throw CleanupReviewError.invalidDecision }
         let sorted = keys.sorted { $0.id < $1.id }
+        let batch = UUID()
         var change = Change()
         if choice == .keepBoth {
             change.remove = sorted.filter(isStaged).compactMap { records[.stage($0.id)] }
@@ -200,7 +220,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
             for a in sorted.prefix(index) where decision(a, b) != choice {
                 if let old = records[.pair(a, b)] { change.remove.append(old) }
                 if let choice, let kind = CleanupReviewKind(rawValue: choice.rawValue) {
-                    change.add.append(Record(kind, [a, b]))
+                    change.add.append(Record(kind, [a, b], batchID: batch))
                 }
             }
         }
@@ -213,8 +233,15 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 
     public func remove(_ record: CleanupReviewRecord) throws {
-        guard record.valid, records[record.slot] == record else { return }
-        try commit(Change(remove: [record]))
+        try remove([record])
+    }
+
+    /// Only reopen the visible members of an operation, atomically. Other
+    /// albums can show a subset of the same batch or already have newer edits.
+    public func remove(_ batch: [CleanupReviewRecord]) throws {
+        guard batch.allSatisfy({ $0.valid && records[$0.slot] == $0 }), Set(batch.map(\.id)).count == batch.count
+        else { throw CleanupReviewError.stalePlan }
+        try commit(Change(remove: batch))
     }
 
     public func undo() throws {
@@ -249,6 +276,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 
     private func notify() {
+        state.fileProtections = nil
         state.revision = UUID()
         for session in state.sessions {
             NotificationCenter.default.post(name: Self.didChange, object: session)

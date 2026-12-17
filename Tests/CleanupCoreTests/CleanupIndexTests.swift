@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import CleanupCore
 
@@ -118,6 +119,79 @@ extension CleanupIndexTests {
         XCTAssertEqual(upgraded, ["A", "B", "D"])
         let expired = try await scan(makeIndex(at: 8), source: "other", versions: versions)
         XCTAssertEqual(expired, ["A", "B", "D"])
+    }
+
+    func testImmediateRescanDoesNotWriteWALAndLaterReadsExtendRetention() async throws {
+        let versions = Dictionary(uniqueKeysWithValues: (0..<64).map { (String($0), "1") })
+        _ = try await scan(makeIndex(), versions: versions)
+        do {
+            let start = Date()
+            let index = CleanupIndex(root: root, retention: .sevenDays,
+                                     now: { Date(timeIntervalSince1970: 4 * 86400 + Date().timeIntervalSince(start)) },
+                                     trash: { try FileManager.default.removeItem(at: $0) })
+            let first = await index.begin(namespace: "library")
+            await index.end(first)
+            let wal = root.appendingPathComponent("index.sqlite-wal")
+            let before = try Data(contentsOf: wal)
+            let ticket = await index.begin(namespace: "library")
+            for id in versions.keys {
+                let data = try await index.load(id: id, version: "1", ticket: ticket)
+                XCTAssertEqual(data, Data((id + "1").utf8))
+            }
+            await index.end(ticket)
+            XCTAssertEqual(try Data(contentsOf: wal), before)
+            let reused = try await scan(index, versions: versions)
+            XCTAssertTrue(reused.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: wal), before, "Replaying an identical batch should also be a no-op")
+        }
+        let reused = try await scan(makeIndex(at: 8), versions: versions)
+        XCTAssertTrue(reused.isEmpty)
+    }
+
+    func testUpgradePreservesPayloadAndCheckpointAndReclaimsExpiredPages() async throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("index.sqlite")
+        let bytes = 5 * 1024 * 1024
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, """
+            PRAGMA page_size=4096;
+            PRAGMA auto_vacuum=NONE;
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE sources(source TEXT PRIMARY KEY, accessed REAL NOT NULL);
+            CREATE TABLE assets(source TEXT REFERENCES sources(source) ON DELETE CASCADE, id TEXT,
+                version TEXT, payload BLOB, PRIMARY KEY(source,id)) WITHOUT ROWID;
+            CREATE TABLE members(source TEXT, scope TEXT, id TEXT, version TEXT, PRIMARY KEY(source,scope,id)) WITHOUT ROWID;
+            CREATE TABLE checkpoints(source TEXT REFERENCES sources(source) ON DELETE CASCADE, scope TEXT,
+                progress INTEGER, PRIMARY KEY(source,scope)) WITHOUT ROWID;
+            INSERT INTO sources VALUES('library',0);
+            INSERT INTO assets VALUES('library','A','1',zeroblob(\(bytes)));
+            INSERT INTO checkpoints VALUES('library','all',23);
+            """, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(db), SQLITE_OK)
+        do {
+            let index = makeIndex()
+            let ticket = await index.begin(namespace: "library")
+            let data = try await index.load(id: "A", version: "1", ticket: ticket)
+            let progress = try await index.checkpoint(scope: "all", ticket: ticket)
+            XCTAssertEqual(data, Data(count: bytes))
+            XCTAssertEqual(progress, 23)
+        }
+        func fileSize() throws -> Int {
+            try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int)
+        }
+        let size = try fileSize()
+        _ = try await scan(makeIndex(at: 8), source: "other", versions: ["B": "1"])
+        XCTAssertLessThan(try fileSize(), size / 10)
+        XCTAssertEqual(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        let sql = "SELECT auto_vacuum, (SELECT count(*) FROM sqlite_master WHERE name='members') FROM pragma_auto_vacuum"
+        XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &statement, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 2)
+        XCTAssertEqual(sqlite3_column_int(statement, 1), 0)
     }
 
     func testInterruptedBatchRollsBackBothDataAndCheckpoint() async throws {

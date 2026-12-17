@@ -55,13 +55,14 @@ final class CleanupComparisonTests: XCTestCase {
         var selections: [Set<String>] = []
         view.onSelection = { selections.append($0) }
         view.show(group(200), selected: ["1"]) { id, pixels in
+            if pixels <= 160 { return photo }
             XCTAssertGreaterThanOrEqual(pixels, 2048)
             requests.append(id)
             return photo
         }
         let panels = view.subviews.filter { $0.subviews.contains { $0 is ComparePane } }
         let images = panels.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
-        let checks = panels.flatMap(\.subviews).compactMap { $0 as? NSButton }
+        let checks = panels.flatMap(\.subviews).compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectPhoto:") }
         XCTAssertEqual(images.count, 2)
         XCTAssertEqual(checks.count, 2)
         try await waitUntil { images.allSatisfy { $0.currentImage != nil } }
@@ -86,12 +87,16 @@ final class CleanupComparisonTests: XCTestCase {
             view.togglePreview()
             XCTAssertFalse(panels[0].isHidden)
         }
-        let picker = try XCTUnwrap(view.subviews.compactMap { $0 as? NSPopUpButton }.first)
-        XCTAssertEqual(picker.numberOfItems, 199)
-        picker.selectItem(at: 198)
-        picker.sendAction(picker.action, to: picker.target)
+        XCTAssertFalse(view.subviews.contains { $0 is NSPopUpButton })
+        let strip = try XCTUnwrap(view.subviews.compactMap { $0 as? FilmstripView }.first)
+        XCTAssertEqual(strip.collectionView.numberOfItems(inSection: 0), 200)
+        view.moveCandidate(by: 198)
         try await waitUntil { requests.count == 3 }
         XCTAssertEqual(requests.last, "199")
+        XCTAssertEqual(view.activeID, "199")
+        XCTAssertEqual(view.photoID(side: 0), "0")
+        XCTAssertNil(view.photoID(side: 2))
+        XCTAssertEqual(images[0].viewState.zoom, images[1].viewState.zoom, accuracy: 0.001)
         XCTAssertNil(images[0].debugOverlayLayer)
         XCTAssertEqual(checks[1].state, .off)
         checks[1].performClick(nil)
@@ -106,6 +111,214 @@ final class CleanupComparisonTests: XCTestCase {
             modes.sendAction(modes.action, to: modes.target)
             XCTAssertEqual(panels.map(\.isHidden), [segment == 2, segment == 0])
         }
+    }
+
+    @MainActor func testCardFocusActionsAndRefreshPreserveImagesAndZoom() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 270))
+        let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        var items = group(4)
+        items[0].suggested = true
+        let photo = try photo()
+        var reads = 0
+        var actions: [String] = []
+        view.onAction = { actions.append("\($0)-\($1)") }
+        view.onSelection = { _ in XCTFail("Card actions must not change the checked set") }
+        view.show(items, selected: ["3"]) { _, _ in reads += 1; return photo }
+        let panels = view.subviews.filter { $0.subviews.contains { $0 is ComparePane } }
+        let panes = panels.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+        try await waitUntil { panes.count == 2 && panes.allSatisfy { $0.imageView.currentImage != nil } && reads == 6 }
+        XCTAssertEqual(view.activeID, "3")
+        XCTAssertEqual(panes.map(\.isActive), [false, true])
+        func button(_ key: String, _ side: Int) throws -> NSButton {
+            try XCTUnwrap(panels[side].subviews.compactMap { $0 as? NSButton }.first {
+                $0.identifier?.rawValue == "cleanup.\(key).\(side)" && !$0.isHidden && $0.isEnabled
+            })
+        }
+        view.updateActions(["0": ["keep", "stage", "seen", "lock"], "3": ["keep", "stage", "seen", "lock"]])
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            view.appearance = NSAppearance(named: appearance)
+            view.layoutSubtreeIfNeeded()
+            for pane in panes {
+                XCTAssertEqual(pane.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]), .darkAqua)
+                XCTAssertFalse(pane.subviews.contains { $0 is NSVisualEffectView && !$0.isHidden })
+                XCTAssertGreaterThan(pane.bounds.height, 100)
+            }
+            for side in 0...1 {
+                let buttons = try ["keep", "stage", "seen", "lock"].map { try button($0, side) }
+                XCTAssertTrue(buttons.allSatisfy { panels[side].bounds.contains($0.frame) && $0.frame.width >= 24 })
+                XCTAssertNotEqual(buttons[0].imagePosition, .imageOnly)
+                for (a, b) in zip(buttons, buttons.dropFirst()) { XCTAssertFalse(a.frame.intersects(b.frame)) }
+            }
+        }
+        panes[0].imageView.onMouseDown?()
+        XCTAssertEqual(view.activeID, "0")
+        XCTAssertTrue(window.firstResponder === panes[0].imageView)
+        XCTAssertEqual(panes.map(\.isActive), [true, false])
+        XCTAssertTrue(window.makeFirstResponder(panes[1].imageView))
+        XCTAssertEqual(view.activeID, "3")
+        XCTAssertEqual(panes.map(\.isActive), [false, true])
+        try button("keep", 0).performClick(nil)
+        try button("stage", 1).performClick(nil)
+        try button("lock", 1).performClick(nil)
+        XCTAssertEqual(actions, ["keep-0", "stage-3", "lock-3"])
+        panes[1].imageView.zoomIn()
+        view.togglePreview()
+        let zoom = panes[1].imageView.viewState.zoom
+        items[3] = .init(id: "3", title: "updated.jpg", detail: "4096 × 3072 · 5 MB", crop: nil, locked: true)
+        view.refreshItems(items)
+        view.updateActions(["3": ["unlock"]])
+        view.layoutSubtreeIfNeeded()
+        try button("unlock", 1).performClick(nil)
+        XCTAssertEqual(actions.last, "unlock-3")
+        XCTAssertEqual(view.activeID, "3")
+        XCTAssertTrue(panels[0].isHidden)
+        XCTAssertTrue(panels[1].subviews.compactMap { $0 as? NSButton }.contains { $0.title.contains("updated.jpg") && $0.state == .on })
+        XCTAssertEqual(panes[1].imageView.viewState.zoom, zoom, accuracy: 0.001)
+        XCTAssertEqual(reads, 6)
+        view.togglePreview()
+        XCTAssertEqual(panes[0].bounds.height, panes[1].bounds.height)
+        let location = panes[0].imageView.convert(NSPoint(x: 20, y: 20), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: 0,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        var contextID: String?
+        view.contextMenu = { contextID = $0; return nil }
+        let hit = try XCTUnwrap(view.hitTest(location))
+        XCTAssertTrue(hit === panes[0].imageView)
+        hit.rightMouseDown(with: event)
+        XCTAssertEqual(contextID, "0")
+        view.contextMenu = { NSMenu(title: $0) }
+        XCTAssertEqual(panels[0].menu(for: event)?.title, "0")
+        XCTAssertEqual(view.activeID, "0")
+        view.clear()
+        XCTAssertNil(view.activeID)
+    }
+
+    @MainActor func testEnglishActionTitlesFitCompactAndWideCards() throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 270))
+        view.show(group(2), selected: []) { _, _ in nil }
+        let titles = ["keep": "Keep only this photo", "stage": "Add to pending deletion", "seen": "Mark as seen"]
+        view.updateActions(["0": ["keep", "stage", "seen", "lock"]])
+        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
+        for (key, title) in titles {
+            let button = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.\(key).0" })
+            button.title = title // XCTest runs without the application's localization bundle.
+        }
+        for width in [1408, 608] {
+            view.setFrameSize(NSSize(width: width, height: 270))
+            view.layoutSubtreeIfNeeded()
+            for button in buttons where titles.values.contains(button.title) && !button.isHidden {
+                if width == 1408 || button.title == titles["keep"] { XCTAssertNotEqual(button.imagePosition, .imageOnly) }
+                if button.imagePosition != .imageOnly {
+                    XCTAssertGreaterThan(button.frame.width, button.attributedTitle.size().width + 26, button.title)
+                }
+            }
+        }
+    }
+
+    @MainActor func testPairTitlesAndCandidateImpactSurviveResizeAndNavigation() throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 300))
+        let items = group(4)
+        view.show(Array(items.prefix(2)), selected: ["0", "1"]) { _, _ in nil }
+        view.layoutSubtreeIfNeeded()
+        let children = view.subviews.flatMap(\.subviews)
+        let buttons = children.compactMap { $0 as? NSButton }
+        let checks = buttons.filter { $0.action == NSSelectorFromString("selectPhoto:") }
+        XCTAssertEqual(checks.count, 2)
+        XCTAssertTrue(checks.allSatisfy(\.isHidden))
+        XCTAssertEqual(children.compactMap { $0 as? NSTextField }.filter { !$0.isHidden && $0.stringValue == items[0].title }.count, 2)
+        view.show(items, selected: []) { _, _ in nil }
+        view.keepImpact = { $0 == "2" ? 1 : 3 }
+        view.updateActions(Dictionary(uniqueKeysWithValues: items.map { ($0.id, ["keep", "stage", "lock"]) }))
+        let keep = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.keep.1" })
+        XCTAssertTrue(checks.allSatisfy { !$0.isHidden })
+        for width in [608, 1408, 608] {
+            view.setFrameSize(NSSize(width: width, height: 300))
+            view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(keep.title.contains("3"))
+            XCTAssertNotEqual(keep.imagePosition, .imageOnly)
+            XCTAssertTrue(keep.toolTip?.contains("3") == true && keep.toolTip?.hasSuffix("(2)") == true)
+            XCTAssertTrue(keep.accessibilityLabel()?.contains("3") == true)
+            XCTAssertGreaterThan(keep.frame.width, keep.attributedTitle.size().width)
+        }
+        view.moveCandidate(by: 1)
+        XCTAssertEqual(keep.title, cleanupText("keepOnly"))
+        XCTAssertFalse(keep.toolTip?.contains("3") == true)
+    }
+
+    @MainActor func testFeedbackPausesWhileHoveredAndCancelsPreviousTimeout() async throws {
+        _ = NSApplication.shared
+        let bar = CleanupFeedbackBar()
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
+        bar.show(for: .milliseconds(60))
+        bar.mouseEntered(with: event)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertFalse(bar.isHidden)
+        bar.mouseExited(with: event)
+        try await waitUntil { bar.isHidden }
+        bar.show(for: .milliseconds(50))
+        bar.show()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(bar.isHidden)
+        bar.dismiss()
+    }
+
+    @MainActor func testFilmstripSelectionAndBoundedReadsAcrossGroupChanges() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 1008, height: 510))
+        let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        var pending: [CheckedContinuation<Void, Never>] = []
+        var cancelled = 0
+        var selections: [Set<String>] = []
+        view.onSelection = { selections.append($0) }
+        var items = group(2000)
+        items[2].staged = true
+        view.show(items, selected: ["1"]) { _, size in
+            guard size < 2048 else { return nil }
+            XCTAssertLessThanOrEqual(size, 160)
+            await withCheckedContinuation { pending.append($0) }
+            if Task.isCancelled { cancelled += 1 }
+            return nil
+        }
+        let strip = try XCTUnwrap(view.subviews.compactMap { $0 as? FilmstripView }.first)
+        let grid = strip.collectionView
+        try await waitUntil { pending.count >= 3 }
+        XCTAssertLessThanOrEqual(pending.count, 4)
+        XCTAssertLessThan(grid.visibleItems().count, 30)
+        let staged = try XCTUnwrap(grid.item(at: IndexPath(item: 2, section: 0)))
+        XCTAssertTrue(staged.view.accessibilityLabel()?.contains(cleanupText("pending")) == true)
+        let click = try XCTUnwrap(grid.onClick)
+        click(2, [])
+        XCTAssertEqual(view.photoID(side: 1), "2")
+        XCTAssertTrue(selections.isEmpty)
+        click(2, .command)
+        click(4, .shift)
+        click(0, .command)
+        XCTAssertEqual(selections, [["1", "2"], ["2", "3", "4"], ["0", "2", "3", "4"]])
+        XCTAssertEqual(view.activeID, "0")
+        XCTAssertEqual(view.photoID(side: 1), "4")
+        XCTAssertTrue(staged.view.isAccessibilitySelected())
+        view.moveCandidate(by: 1500)
+        XCTAssertEqual(view.activeID, "1504")
+        XCTAssertTrue(grid.visibleRect.intersects(try XCTUnwrap(grid.layoutAttributesForItem(at: IndexPath(item: 1504, section: 0))).frame))
+        view.show(group(1), selected: []) { _, _ in nil }
+        view.updateActions(["0": ["unstage", "seen"]])
+        XCTAssertTrue(strip.isHidden)
+        XCTAssertNil(view.photoID(side: 1))
+        XCTAssertEqual(view.activeID, "0")
+        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        XCTAssertTrue(buttons.contains { $0.identifier?.rawValue == "cleanup.unstage.0" })
+        XCTAssertTrue(buttons.contains { $0.identifier?.rawValue == "cleanup.seen.0" })
+        pending.forEach { $0.resume() }
+        try await waitUntil { cancelled == pending.count }
+        XCTAssertLessThanOrEqual(pending.count, 4)
     }
 
     @MainActor func testClearCancelsAndRejectsLateImages() async throws {

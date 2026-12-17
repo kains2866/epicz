@@ -15,6 +15,23 @@ func cleanupText(_ key: String) -> String { L10n.t("cleanup.ui." + key, key) }
             return provider.cleanupNamespace.map { "photos:\($0)" }
         }
     }
+    // Expire each directory independently. Decisions still follow the original
+    // files: keys across directories, aliases and filtered views.
+    nonisolated static func folderIndexNamespace(_ directory: URL) async -> String? {
+        let url = directory.standardizedFileURL.resolvingSymlinksInPath()
+        var info = stat()
+        guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        let volume = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+        let filesystem = volume ?? "\(info.st_dev):\(url.path)"
+        let inode = info.st_ino == 0 ? url.path : String(info.st_ino)
+        let birth = info.st_birthtimespec
+        return "folder:" + CleanupResourceIdentity.groupKey(["\(filesystem):\(inode):\(birth.tv_sec):\(birth.tv_nsec)"])
+    }
+
+    nonisolated static func workerCount(for folder: URL?) async -> Int {
+        if let folder, Volumes.isSlowStorage(folder) { return 1 }
+        return min(4, CleanupScanner.workers)
+    }
     var title: String {
         switch self {
         case .folder(let folder):
@@ -57,16 +74,17 @@ struct CleanupPhoto {
     var digest: String?
     var id: String { key.id }
     var detail: String {
-        var values = ["\(Int(pixels.width)) × \(Int(pixels.height))"]
-        if let date { values.append(date.formatted(date: .abbreviated, time: .shortened)) }
+        var values = [String]()
         if let file {
             values.append(ByteCountFormatter.string(fromByteCount: file.bytes, countStyle: .file))
-            values += file.urls.dropFirst().map { $0.pathExtension.uppercased() }
             if file.hardLink { values.append(cleanupText("hardlink")) }
         }
-        if asset?.isLivePhoto == true { values.append("Live Photo") }
         if closed { values.append(CleanupCategory.closedEyes.title) }
         if blurry { values.append(CleanupCategory.blurry.title) }
+        values.append("\(Int(pixels.width)) × \(Int(pixels.height))")
+        if let file { values += file.urls.dropFirst().map { $0.pathExtension.uppercased() } }
+        if asset?.isLivePhoto == true { values.append("Live Photo") }
+        if let date { values.append(date.formatted(date: .abbreviated, time: .shortened)) }
         return values.joined(separator: " · ")
     }
 

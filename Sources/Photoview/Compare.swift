@@ -25,6 +25,7 @@ final class ComparePane: NSView {
                           center: CGPoint(x: s.center.x + centerDelta.x, y: s.center.y + centerDelta.y))
     }
     private let footer = NSVisualEffectView()
+    var showsInfo = true { didSet { footer.isHidden = !showsInfo } }
     private let label = NSTextField(labelWithString: "")
     private let markIcon = NSImageView(image: NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold)) ?? NSImage())
