@@ -6,6 +6,7 @@ public final class CleanupBurst {
     private let window: TimeInterval
     private var buckets = [Double: [String]]()
     private var dates = [String: Date]()
+    private var offsets = [String: Int]()
     private var undated = Set<String>()
 
     public init(window: TimeInterval = 30) {
@@ -13,22 +14,45 @@ public final class CleanupBurst {
     }
 
     public func insert(id: String, capturedAt: Date?, visualCandidates: [String] = [],
-                       query: Bool = true,
+                       query: Bool = true, nearbyLimit: Int? = nil,
                        isDuplicate: (String) -> Bool = { _ in false },
                        isSimilar: (String) -> Bool) -> [String] {
         guard dates[id] == nil, !undated.contains(id) else { return [] }
         var candidates = [String]()
         if let date = capturedAt, date.timeIntervalSince1970.isFinite {
             let key = floor(date.timeIntervalSince1970/window)
-            for bucket in [key-1, key, key+1] where query {
-                for prior in buckets[bucket] ?? [] {
-                    if let time = dates[prior], abs(date.timeIntervalSince(time)) <= window {
-                        candidates.append(prior)
+            let keys = [key-1, key, key+1]
+            if query, let limit = nearbyLimit {
+                // Only the last N neighbors and visual hits receive a distance.
+                // Preserve their original order for ties, even for large imports
+                // whose frames all share one timestamp.
+                outer: for bucket in keys.reversed() {
+                    for prior in (buckets[bucket] ?? []).reversed() {
+                        if candidates.count >= limit { break outer }
+                        if let time = dates[prior], abs(date.timeIntervalSince(time)) <= window {
+                            candidates.append(prior)
+                        }
+                    }
+                }
+                let included = Set(candidates)
+                let earlier = visualCandidates.compactMap { id -> (String, Double, Int)? in
+                    guard !included.contains(id), let time = dates[id], abs(date.timeIntervalSince(time)) <= window,
+                          let offset = offsets[id] else { return nil }
+                    return (id, floor(time.timeIntervalSince1970 / window), offset)
+                }.sorted { ($0.1, $0.2) < ($1.1, $1.2) }
+                candidates = earlier.map(\.0) + candidates.reversed()
+            } else if query {
+                for bucket in keys {
+                    for prior in buckets[bucket] ?? [] {
+                        if let time = dates[prior], abs(date.timeIntervalSince(time)) <= window {
+                            candidates.append(prior)
+                        }
                     }
                 }
             }
             candidates.append(contentsOf: visualCandidates.filter { undated.contains($0) })
             dates[id] = date
+            offsets[id] = buckets[key]?.count ?? 0
             buckets[key, default: []].append(id)
         } else {
             candidates = visualCandidates.filter { dates[$0] != nil || undated.contains($0) }
