@@ -284,6 +284,15 @@ Return  表示中の画像を名称変更
 "cleanup.selected" = "%d 枚を選択 · %@";
 "cleanup.keep" = "おすすめ";
 "cleanup.ui.firstCopy" = "ファイルの内容が同じため、標準ではグループの先頭の写真をおすすめします。";
+"cleanup.ui.keeperWins" = "グループ内の比較で %d 回選ばれました。";
+"cleanup.ui.keeperAgainst" = "%1$@（%2$@ と比較）";
+"cleanup.ui.reason.eyesOpen" = "目を閉じた顔が検出されなかった";
+"cleanup.ui.reason.favorite" = "お気に入りに登録済み";
+"cleanup.ui.reason.rating" = "星評価が高い";
+"cleanup.ui.reason.sharpness" = "より鮮明";
+"cleanup.ui.reason.exposure" = "露出が良好で白飛びや黒つぶれが少ない";
+"cleanup.ui.reason.resolution" = "解像度が高い";
+"cleanup.ui.reason.tie" = "評価が同じため写真 ID 順で選択";
 "cleanup.ui.keeperVotes" = "目の開き、お気に入り、評価、画質を2枚ずつ比較し、この写真が %d 回選ばれました。";
 "cleanup.state.checked" = "選択済み、Return で解除";
 "cleanup.state.unchecked" = "未選択、Return で選択";

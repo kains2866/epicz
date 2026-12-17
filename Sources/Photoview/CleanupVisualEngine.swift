@@ -45,12 +45,15 @@ struct CleanupMatch: Codable, Sendable {
     let b: String
     let evidence: CleanupVisualEvidence?
     let keeper: String
+    // Older saved library snapshots only contain the winning ID.
+    var reason: CleanupBurst.Reason? = nil
 }
 
 actor CleanupVisualEngine {
     private lazy var search = CleanupVisualSearch()
     private let bursts = CleanupBurst()
     private var frames: [String: CleanupBurst.Frame] = [:]
+    private var missingExposure = Set<String>()
     private var portraits: [String: CleanupMetrics] = [:]
     private let prints = CleanupPrintArchive()
     private var representatives: [String: String] = [:]
@@ -127,8 +130,11 @@ actor CleanupVisualEngine {
                 } else { result.retry = true }
             }
             guard evidence != nil || burst.contains(other) else { continue }
-            let keeper = await keeperForPair(other, id, burst: evidence == nil)
-            result.matches.append(CleanupMatch(a: other, b: id, evidence: evidence, keeper: keeper))
+            let choice = await keeperForPair(other, id, burst: evidence == nil)
+            // A legacy feature entry can have a fallback zero without a measurement.
+            let unknown = choice?.reason == .exposure && (missingExposure.contains(id) || missingExposure.contains(other))
+            result.matches.append(CleanupMatch(a: other, b: id, evidence: evidence,
+                                               keeper: choice?.id ?? other, reason: unknown ? nil : choice?.reason))
         }
         return result
     }
@@ -150,6 +156,7 @@ actor CleanupVisualEngine {
         let area = pixels.width * pixels.height
         let count = area > 0 && area < CGFloat(Int.max) ? Int(area) : 0
         let sharpness = metrics.faceSharpness.map { $0 * 4 } ?? metrics.sharpness
+        if features.exposure?.isFinite != true { missingExposure.insert(id) }
         frames[id] = CleanupBurst.Frame(id: id, closedEyes: !metrics.closedFaces.isEmpty,
                                         sharpness: Double(sharpness), exposure: features.exposure ?? 0, effectivePixels: count,
                                         favorite: favorite, rating: rating)
@@ -161,8 +168,8 @@ actor CleanupVisualEngine {
         }
     }
 
-    private func keeperForPair(_ a: String, _ b: String, burst: Bool) async -> String {
-        guard let first = frames[a], let second = frames[b] else { return a }
+    private func keeperForPair(_ a: String, _ b: String, burst: Bool) async -> CleanupBurst.Recommendation? {
+        guard let first = frames[a], let second = frames[b] else { return nil }
         var eyes = [String: Bool]()
         if burst, let left = portraits[a], let right = portraits[b] {
             eyes = await MainActor.run {
@@ -173,7 +180,7 @@ actor CleanupVisualEngine {
                 return [a: !(closed[x] ?? left.closedFaces).isEmpty, b: !(closed[y] ?? right.closedFaces).isEmpty]
             }
         }
-        return CleanupBurst.recommend([first, second]) { _ in eyes }.first?.id ?? a
+        return CleanupBurst.recommend([first, second]) { _ in eyes }.first
     }
 
     // Keep the strongest hash hits even when Vision ranks a rotated or cropped

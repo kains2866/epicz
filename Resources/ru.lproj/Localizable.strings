@@ -284,6 +284,15 @@ Return  Переименовать текущее изображение
 "cleanup.selected" = "Отмечено %d · %@";
 "cleanup.keep" = "Оставить";
 "cleanup.ui.firstCopy" = "Файлы идентичны. По умолчанию предлагается оставить первую копию в группе.";
+"cleanup.ui.keeperWins" = "Сравнений в группе в пользу этого фото: %d.";
+"cleanup.ui.keeperAgainst" = "%1$@ (по сравнению с %2$@)";
+"cleanup.ui.reason.eyesOpen" = "Закрытых глаз не обнаружено";
+"cleanup.ui.reason.favorite" = "Добавлено в избранное";
+"cleanup.ui.reason.rating" = "Выше оценка";
+"cleanup.ui.reason.sharpness" = "Выше резкость";
+"cleanup.ui.reason.exposure" = "Лучше экспозиция, меньше потерь деталей в светах или тенях";
+"cleanup.ui.reason.resolution" = "Выше разрешение";
+"cleanup.ui.reason.tie" = "При равных показателях выбор определил идентификатор фото.";
 "cleanup.ui.keeperVotes" = "При сравнении пар учитываются открытые глаза, отметка «Избранное», рейтинг и качество снимка. Сравнений в пользу этого фото: %d.";
 "cleanup.state.checked" = "Отмечено, Return — снять";
 "cleanup.state.unchecked" = "Не отмечено, Return — отметить";

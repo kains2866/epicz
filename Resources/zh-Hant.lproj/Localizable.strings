@@ -284,6 +284,15 @@ Return  重新命名目前圖片
 "cleanup.selected" = "已選 %d 張 · %@";
 "cleanup.keep" = "建議保留";
 "cleanup.ui.firstCopy" = "檔案內容相同，預設建議保留組內第一張。";
+"cleanup.ui.keeperWins" = "在組內比較中獲推薦 %d 次。";
+"cleanup.ui.keeperAgainst" = "%1$@（與 %2$@ 相比）";
+"cleanup.ui.reason.eyesOpen" = "未偵測到閉眼";
+"cleanup.ui.reason.favorite" = "已加入喜好項目";
+"cleanup.ui.reason.rating" = "星等評分更高";
+"cleanup.ui.reason.sharpness" = "清晰度更高";
+"cleanup.ui.reason.exposure" = "曝光更好，亮部或暗部的細節流失更少";
+"cleanup.ui.reason.resolution" = "解析度更高";
+"cleanup.ui.reason.tie" = "各項指標相同，依照片識別碼排序";
 "cleanup.ui.keeperVotes" = "依睜眼、喜好項目、評分與畫質逐對比較。這張獲推薦 %d 次。";
 "cleanup.state.checked" = "已勾選，按 Return 取消";
 "cleanup.state.unchecked" = "未勾選，按 Return 勾選";

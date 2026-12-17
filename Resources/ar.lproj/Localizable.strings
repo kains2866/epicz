@@ -284,6 +284,15 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.selected" = "تم تحديد %d · %@";
 "cleanup.keep" = "يُقترح الاحتفاظ بها";
 "cleanup.ui.firstCopy" = "الملفات متطابقة. يُقترح الاحتفاظ بالنسخة الأولى في المجموعة افتراضيًا.";
+"cleanup.ui.keeperWins" = "عدد المقارنات التي رجّحت هذه الصورة في المجموعة: %d.";
+"cleanup.ui.keeperAgainst" = "%1$@ (مقارنةً بـ %2$@)";
+"cleanup.ui.reason.eyesOpen" = "لم تُكتشف عيون مغلقة";
+"cleanup.ui.reason.favorite" = "مضافة إلى المفضلة";
+"cleanup.ui.reason.rating" = "تقييم أعلى بالنجوم";
+"cleanup.ui.reason.sharpness" = "صورة أكثر وضوحًا";
+"cleanup.ui.reason.exposure" = "تعريض أفضل وفقدان أقل للتفاصيل في المناطق الساطعة أو المظلمة";
+"cleanup.ui.reason.resolution" = "دقة أعلى";
+"cleanup.ui.reason.tie" = "حسم معرّف الصورة الاختيار عند تساوي النتائج.";
 "cleanup.ui.keeperVotes" = "تُقارن كل صورتين حسب انفتاح العينين والمفضلة والتقييمات وجودة الصورة. عدد المقارنات التي رجّحت هذه الصورة: %d.";
 "cleanup.state.checked" = "محددة، Return للإلغاء";
 "cleanup.state.unchecked" = "غير محددة، Return للتحديد";

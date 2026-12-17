@@ -284,6 +284,15 @@ Return  현재 이미지 이름 변경
 "cleanup.selected" = "%d장 선택 · %@";
 "cleanup.keep" = "보관 추천";
 "cleanup.ui.firstCopy" = "파일 내용이 같아 기본적으로 그룹의 첫 번째 사진을 추천합니다.";
+"cleanup.ui.keeperWins" = "그룹 내 비교에서 %d회 추천되었습니다.";
+"cleanup.ui.keeperAgainst" = "%1$@(%2$@ 대비)";
+"cleanup.ui.reason.eyesOpen" = "눈을 감은 얼굴이 감지되지 않음";
+"cleanup.ui.reason.favorite" = "즐겨찾기에 추가됨";
+"cleanup.ui.reason.rating" = "별점이 더 높음";
+"cleanup.ui.reason.sharpness" = "더 선명함";
+"cleanup.ui.reason.exposure" = "노출이 더 적절해 밝거나 어두운 부분의 디테일 손실이 적음";
+"cleanup.ui.reason.resolution" = "해상도가 더 높음";
+"cleanup.ui.reason.tie" = "평가가 같아 사진 ID 순으로 결정됨";
 "cleanup.ui.keeperVotes" = "눈을 떴는지, 즐겨찾기 여부, 평점과 화질을 두 장씩 비교한 결과 이 사진이 %d회 추천되었습니다.";
 "cleanup.state.checked" = "선택됨, Return으로 해제";
 "cleanup.state.unchecked" = "선택 안 됨, Return으로 선택";

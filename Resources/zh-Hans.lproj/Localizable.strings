@@ -296,6 +296,15 @@ Esc  先关掉右上角的照片信息
 "cleanup.selected" = "已选 %d 张 · %@";
 "cleanup.keep" = "推荐保留";
 "cleanup.ui.firstCopy" = "文件内容相同，默认推荐组内第一张。";
+"cleanup.ui.keeperWins" = "组内比较中获推荐 %d 次。";
+"cleanup.ui.keeperAgainst" = "%1$@（对比 %2$@）";
+"cleanup.ui.reason.eyesOpen" = "未检测到闭眼";
+"cleanup.ui.reason.favorite" = "已收藏";
+"cleanup.ui.reason.rating" = "星级评分更高";
+"cleanup.ui.reason.sharpness" = "清晰度更高";
+"cleanup.ui.reason.exposure" = "曝光更好，亮部或暗部的细节损失更少";
+"cleanup.ui.reason.resolution" = "分辨率更高";
+"cleanup.ui.reason.tie" = "各项指标相同，按照片标识排序";
 "cleanup.ui.keeperVotes" = "按睁眼、收藏、评分和画质逐对比较。这张获推荐 %d 次。";
 "cleanup.state.checked" = "已勾选，回车取消";
 "cleanup.state.unchecked" = "未勾选，回车勾选";

@@ -444,6 +444,19 @@ import PhotoKitProtocolCore
         liveLibrary.loads.last?.finish([], liveAssets(4, 5, ["1"], live: ["1", "2"]))
         await waitForSync()
         check(liveWindow.selected == ["photos:fixture:0"], "grid selection follows unchanged versions only")
+        // Two different originals have the same synthetic preview and quality.
+        liveWindow.section = liveWindow.run?.matches.first?.evidence == nil ? .similar : .visual
+        liveWindow.refresh()
+        content.layoutSubtreeIfNeeded()
+        let tie = cleanupText("reason.tie")
+        check(liveWindow.grid.visibleItems().contains {
+            $0.view.toolTip?.contains(tie) == true && $0.view.accessibilityLabel()?.contains(tie) == true
+        }, "grid and accessibility explain the actual tie breaker after incremental restore")
+        liveWindow.debugFocusFirst()
+        liveWindow.debugTogglePreview()
+        check(descendants(content).compactMap { $0 as? CleanupComparisonBadges }.contains {
+            $0.toolTip?.contains(tie) == true && $0.accessibilityLabel()?.contains(tie) == true
+        }, "the comparison star exposes the same deciding metric")
         liveLibrary.cleanupNamespace = "another-library"
         liveWindow.libraryChanged()
         liveWindow.refresh()

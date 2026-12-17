@@ -784,8 +784,8 @@ private final class CleanupPanel: NSWindow {
         guard row.keeper == photo.id, decisions?.isLocked(photo.key) != true else { return nil }
         if section == .duplicate { return cleanupText("firstCopy") }
         if decisions?.isKept(photo.key) == true { return cleanupText("kept") }
-        guard let votes = row.keeperVotes else { return nil }
-        return L10n.f("cleanup.ui.keeperVotes", "按睁眼、收藏、评分和画质逐对比较。这张获推荐 %d 次。", votes)
+        guard let run else { return nil }
+        return row.keeperExplanation(photos: run.photos)
     }
 
     private func showGrid(_ run: CleanupRun, _ decisions: CleanupDecisions) {

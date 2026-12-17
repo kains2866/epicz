@@ -4,6 +4,70 @@ import XCTest
 @testable import Flipic
 
 final class CleanupComparisonTests: XCTestCase {
+    @MainActor func testPairRankingPersistsTheDecidingMetric() async throws {
+        let proof = CleanupVisualEvidence(crop: nil, cropInFirst: false, quarterTurns: 0, mirrored: false,
+            colorShift: false, compressed: true, coverage: 1, structuralSimilarity: 1, normalizedError: 0, meanColorOffset: 0)
+        let metrics = CleanupMetrics(fileSize: 0, modified: 0, captureDate: 0, sharpness: 10, faceCount: 1,
+            closedFaces: [], eyeOpenness: [], eyeDarkness: [], printRevision: 1, version: 1)
+        let reasons: [CleanupBurst.Reason?] = [.eyesOpen, .sharpness, .exposure, .tie, nil]
+        for reason in reasons {
+            let engine = CleanupVisualEngine()
+            var first = CleanupFeatures(metrics: metrics, exposure: 0.8)
+            if reason == .eyesOpen { first.metrics.closedFaces = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
+            if reason == .sharpness { first.metrics.sharpness = 5 }
+            if reason == .exposure { first.exposure = 0.5 }
+            if reason == nil { first.exposure = nil } // A missing metric cannot justify an exposure claim.
+            var second = CleanupFeatures(metrics: metrics, exposure: 0.8)
+            second.comparisons["A"] = .init(version: "evidence-2:1", evidence: proof)
+            for (id, features) in [("A", first), ("B", second)] {
+                let photo = CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,
+                                         name: id, pixels: .zero, date: nil)
+                await engine.restore(photo, version: "1", features: features)
+            }
+            let result = await engine.compare(id: "B", features: second, hits: ["A"], nearby: []) { _, _ in
+                XCTFail("Cached evidence must not require another image read")
+                return nil
+            }
+            let pair = try XCTUnwrap(result.matches.first)
+            XCTAssertEqual(pair.keeper, reason == .tie ? "A" : "B")
+            let data = try PropertyListEncoder().encode(pair)
+            let restored = try PropertyListDecoder().decode(CleanupMatch.self, from: data)
+            XCTAssertEqual(restored.reason, reason)
+        }
+    }
+
+    @MainActor func testKeeperExplanationUsesOnlyWinningPairsAndSupportsOldSnapshots() throws {
+        let decisions = try CleanupDecisions(directory: nil)
+        let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C"].map { id in
+            (id, CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,
+                              name: "\(id).jpg", pixels: .zero, date: nil))
+        })
+        let proof = CleanupVisualEvidence(crop: nil, cropInFirst: false, quarterTurns: 0, mirrored: false,
+            colorShift: false, compressed: true, coverage: 1, structuralSimilarity: 1, normalizedError: 0, meanColorOffset: 0)
+        let pairs = [CleanupMatch(a: "A", b: "B", evidence: proof, keeper: "B", reason: .sharpness),
+                     CleanupMatch(a: "B", b: "C", evidence: proof, keeper: "B", reason: .exposure),
+                     CleanupMatch(a: "A", b: "C", evidence: proof, keeper: "A", reason: .rating)]
+        func group() throws -> CleanupRow {
+            try XCTUnwrap(CleanupReviewState.matchRows(.visual, matches: pairs, photos: photos, decisions: decisions).first)
+        }
+        let row = try group()
+        XCTAssertEqual(row.keeper, "B")
+        XCTAssertEqual(row.keeperVotes, 2)
+        XCTAssertEqual(row.keeperReasons, ["A": .sharpness, "C": .exposure])
+        let text = try XCTUnwrap(row.keeperExplanation(photos: photos))
+        XCTAssertTrue(text.contains("A.jpg") && text.contains("C.jpg"))
+        XCTAssertFalse(text.contains("B.jpg"))
+        try decisions.setLocked(true, for: XCTUnwrap(photos["C"]?.key))
+        XCTAssertTrue(try group().keeperReasons.isEmpty)
+        XCTAssertNil(try group().keeperExplanation(photos: photos))
+
+        let old = try JSONDecoder().decode(CleanupMatch.self, from: Data(#"{"a":"A","b":"B","keeper":"B"}"#.utf8))
+        let burst = try XCTUnwrap(CleanupReviewState.matchRows(.similar, matches: [old], photos: photos, decisions: decisions).first)
+        XCTAssertEqual(burst.keeperVotes, 1)
+        XCTAssertTrue(burst.keeperReasons.isEmpty)
+        XCTAssertNotNil(burst.keeperExplanation(photos: photos))
+    }
+
     @MainActor func testReviewGroupsOnlyDirectlyVerifiedPairsAndPreservesCropDirection() throws {
         let decisions = try CleanupDecisions(directory: nil)
         let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C", "D"].map { id in
