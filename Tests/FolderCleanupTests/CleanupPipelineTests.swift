@@ -4,6 +4,7 @@ import CleanupCore
 import CryptoKit
 import os
 import PhotoKitProtocolCore
+import SQLite3
 import XCTest
 @testable import Flipic
 
@@ -50,6 +51,36 @@ import XCTest
     private func history(_ token: UInt8, changes: Set<String>? = [], scope: String = "all") -> CleanupHistory {
         CleanupHistory(scope: scope, libraryIdentifier: "fixture", token: Data([token]),
                        changes: { old in old == Data([token]) ? [] : changes }, isCurrent: { true })
+    }
+
+    func testSnapshotWriteFailurePreservesSinglePhotoCacheForRecovery() async throws {
+        let (root, index) = try fixture()
+        let ticket = await index.begin(namespace: "photos:fixture")
+        XCTAssertTrue(ticket.persistent)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(root.appendingPathComponent("index/index.sqlite").path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, """
+            CREATE TRIGGER block_snapshot BEFORE INSERT ON snapshots
+            BEGIN SELECT RAISE(ABORT, 'synthetic snapshot failure'); END;
+            """, nil, nil, nil), SQLITE_OK)
+        let library = try provider()
+        let assets = FakeAssets(count: 2, modificationDate: stamp)
+        assets.cleanupHistory = history(1)
+        let first = CleanupRun(.photos(library, assets, "All", nil, false), full: false, index: index)
+        first.start()
+        try await waitUntil { first.finished }
+        XCTAssertTrue(first.indexFailed)
+        let missing = try await index.snapshot(ticket: ticket)
+        XCTAssertNil(missing)
+        XCTAssertEqual(sqlite3_exec(db, "DROP TRIGGER block_snapshot", nil, nil, nil), SQLITE_OK)
+        let retry = try await scan(library, assets, index: index)
+        XCTAssertEqual(retry.reused, 2)
+        XCTAssertEqual(retry.analyzed, 0)
+        XCTAssertEqual(retry.restored, 0)
+        let saved = try await index.snapshot(ticket: ticket)
+        XCTAssertEqual(saved?.token, Data([1]))
+        await index.end(ticket)
     }
 
     func testUnchangedPhotosDoNotWalkAssetsAfterReopen() async throws {

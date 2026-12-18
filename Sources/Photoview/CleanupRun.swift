@@ -189,7 +189,8 @@ import PhotoKitProtocolCore
         update = nil
     }
 
-    func start() {
+    func start(rechecking: Bool = false) {
+        rebuilding = rechecking
         task = Task(priority: .utility) {
             defer { task = nil; updateActivity() }
             if persist {
@@ -486,7 +487,7 @@ import PhotoKitProtocolCore
             guard await ready() else { return }
         }
         if session.batchComplete || Date().timeIntervalSince(lastUpdate) > 0.25 {
-            guard valid else { cancel(); return }
+            guard valid else { update?(false); cancel(); return }
             lastUpdate = Date()
             update?(session.batchComplete)
         }
@@ -525,6 +526,7 @@ extension CleanupRun {
            let changed = await history.changes(previous.token),
            let saved = await CleanupSavedLibrary.decode(previous.contents, prefix: prefix),
            let updated = await synchronize(saved, changed: changed, assets: assets, prefix: prefix, lease: lease) {
+            rebuilding = false
             // A warm read must not dirty SQLite or copy the original payload.
             if !restoring && previous.token == history.token { return }
             next = updated

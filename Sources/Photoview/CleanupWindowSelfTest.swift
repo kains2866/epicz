@@ -440,6 +440,8 @@ import PhotoKitProtocolCore
             changing.analysisResult = image
             load.finish([], liveAssets(2, 2, ["2", "3"]))
             await waitForChange { interrupted.run?.finished == true }
+            changing.requests[1].finish(.cloud)
+            await Task.yield()
             check(interrupted.run !== interruptedRun && !interrupted.stale && interrupted.run?.completed == 2 &&
                   interrupted.run?.reused == 1 && interrupted.run?.analyzed == 1 && interrupted.rows.first?.ids.count == 2,
                   "rebuild from current assets and reuse the unchanged analysis")
@@ -1202,13 +1204,41 @@ import PhotoKitProtocolCore
                 LibraryResourceFingerprint(type: 1, format: "png", digest: digest)]) : nil
         }
         provider.analysisResult = .cloud
-        let scanning = CleanupWindowController(parent: owner, source: .photos(provider, FakeAssets(count: 4001), "Layout", nil, false)) { _ in }
+        func layoutAssets(_ token: UInt8) -> FakeAssets {
+            let items = FakeAssets(count: 4501, modificationDate: updated)
+            items.cleanupHistory = .init(scope: "all", libraryIdentifier: "layout", token: Data([token]),
+                                         changes: { _ in nil }, isCurrent: { true })
+            return items
+        }
+        let scanning = CleanupWindowController(parent: owner, source: .photos(provider, layoutAssets(1), "Layout", nil, false)) { _ in }
         scanning.present()
+        guard let oldScan = scanning.run, let firstUpdate = oldScan.update else { return 1 }
+        var interruptedAt: Int?
+        oldScan.update = { [weak oldScan] batch in
+            firstUpdate(batch)
+            guard let oldScan, batch, interruptedAt == nil else { return }
+            interruptedAt = oldScan.completed
+            scanning.debugFocusFirst()
+            scanning.debugTogglePreview()
+            check(scanning.focused?.ids.count == 2, "the first batch can be opened before the library changes")
+            scanning.libraryChanged()
+            scanning.libraryChanged()
+        }
+        let changeLimit = Date().addingTimeInterval(30)
+        while provider.loads.isEmpty && Date() < changeLimit { try? await Task.sleep(for: .milliseconds(10)) }
+        check(interruptedAt == 2000 && oldScan.stopped && scanning.stale && provider.loads.count == 1,
+              "merge changes during review of a published batch")
+        provider.loads.last?.finish([], layoutAssets(2))
         guard let producer = scanning.run, let update = producer.update else { return 1 }
+        check(producer !== oldScan, "the refreshed scope gets a new producer")
         var published = [Int]()
+        var revokedOldGroup = false
         var scanProbe: CleanupComparisonLayoutSelfTest?
         producer.update = { [weak producer] batch in
             update(batch)
+            if producer?.enumerating == true && producer?.completed == 0 {
+                revokedOldGroup = scanning.focused == nil && scanning.rows.isEmpty && !scanning.stale
+            }
             guard let producer, batch else { return }
             published.append(producer.completed)
             scanProbe?.checkpoint("batch-\(producer.completed)")
@@ -1216,6 +1246,7 @@ import PhotoKitProtocolCore
         }
         let scanDeadline = Date().addingTimeInterval(45)
         while !producer.paused && Date() < scanDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        check(revokedOldGroup && scanning.rows.count == 1, "rebuilding clears the old group before publishing the first new batch")
         provider.analysisResult = image
         scanning.debugFocusFirst()
         scanning.debugTogglePreview()
@@ -1229,7 +1260,8 @@ import PhotoKitProtocolCore
             while !producer.finished && Date() < scanDeadline { try? await Task.sleep(for: .milliseconds(10)) }
             live.checkpoint("scan-finished", capture: true)
             scanProbe = nil
-            check(published == [2000, 4000, 4001] && scanning.focused?.ids.count == 2, "batch and scan completion preserve the pair")
+            check(published == [2000, 4000, 4501] && scanning.focused?.ids.count == 2 && scanning.rows.count == 1 &&
+                  producer.session.duplicates.values.first?.count == 3, "recovery republishes every batch and keeps the active pair stable")
             let unavailable = scanning.window?.contentView.flatMap { root in
                 descendants(root).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.stage.1" }
             }

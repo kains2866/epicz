@@ -617,16 +617,16 @@ private final class CleanupPanel: NSWindow {
             invalidate()
             return
         }
-        if scan.paused {
-            pausedForChange = true
-            invalidate()
-            return
-        }
         if checking || mutation.isBusy {
             // A modal confirmation can run the main loop. Revoke its queue now,
             // but let the in-flight write finish before acquiring a new scope.
             deferredLibraryChange = true
             invalidate(message: cleanupText("syncing"))
+            return
+        }
+        if scan.paused {
+            pausedForChange = true
+            invalidate()
             return
         }
         // Coalesce bursts before fetching. A later notification after loading
@@ -795,7 +795,7 @@ private final class CleanupPanel: NSWindow {
         } else {
             status.stringValue = L10n.t("cleanup.waiting", "正在检查…")
             if !refreshingLibrary { refresh() }
-            scan.start()
+            scan.start(rechecking: refreshingLibrary)
         }
         if let decisions { scan.pendingReview.resolve(run: scan, decisions: decisions) }
     }
@@ -826,7 +826,9 @@ private final class CleanupPanel: NSWindow {
             }
         }
         let hasQueueStatus = !parts.isEmpty
-        if scan.stopped || (scan.paused && !scan.finished) {
+        if scan.stopped && refreshingLibrary {
+            parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
+        } else if scan.stopped || (scan.paused && !scan.finished) {
             parts.append(cleanupText(scan.stopped ? "stopped" : "paused") + " \(count) / \(scan.total)")
         } else if let changes = scan.refreshedCount {
             if scan.finished {
@@ -835,10 +837,9 @@ private final class CleanupPanel: NSWindow {
         } else if scan.finished {
             parts.append(L10n.f("cleanup.scanned", "已检查 %d 张，用时 %d 秒", count, scan.elapsedSeconds))
         } else {
-            if scan.rebuilding { parts.append(cleanupText("rebuilding")) }
+            if scan.rebuilding { parts.append(cleanupText("checkAgain")) }
             parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
         }
-        let summary = parts.joined(separator: " · ")
         let reused = scan.reused - resumedCounts.reused
         let restored = scan.restored - resumedCounts.restored
         let analyzed = scan.analyzed - resumedCounts.analyzed
@@ -848,7 +849,7 @@ private final class CleanupPanel: NSWindow {
         if analyzed > 0 { parts.append(L10n.f("cleanup.ui.analyzed", "新分析 %d 张", analyzed)) }
         parts.append(L10n.f("cleanup.ui.progress", "已核对原件 %d · 跳过视频 %d · 不可用 %d", scan.verified, scan.session.skippedVideos, scan.unavailable))
         let details = parts.joined(separator: " · ")
-        status.stringValue = hasQueueStatus ? summary : details
+        status.stringValue = hasQueueStatus ? parts.dropLast().joined(separator: " · ") : details
         status.toolTip = details + "\n" + cleanupText("unverified") + " \(count - scan.verified)"
         status.setAccessibilityHelp(status.toolTip)
         if scan.indexFailed && !stale && notice.stringValue.isEmpty { notice.stringValue = L10n.t("set.cleanupIndex.failed", "") }

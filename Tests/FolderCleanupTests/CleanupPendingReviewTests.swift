@@ -151,6 +151,23 @@ import XCTest
         XCTAssertTrue(source.writes.isEmpty)
     }
 
+    func testOneChangedVersionBlocksAllTwentyOnePendingPhotos() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 21, modificationDate: stamp, liveIDs: ["10"])
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, Array(0..<21))
+        let drafts = decisions.staged
+        let visible = try await resolve(run, decisions)
+        XCTAssertEqual(visible.count, 20)
+        XCTAssertEqual(run.pendingReview.unresolved, drafts.filter { $0.id == "photos:fixture:10" })
+        let result = await submit(run, decisions, visible)
+        XCTAssertTrue(result.isEmpty)
+        XCTAssertEqual(decisions.staged, drafts)
+        XCTAssertTrue(source.writes.isEmpty)
+    }
+
     func testPartialAccessAndNonLibraryScopesCannotDeleteDuringScan() async throws {
         for scenario in ["album", "search", "limited", "no history", "other library", "expired"] {
             let source = try Source()

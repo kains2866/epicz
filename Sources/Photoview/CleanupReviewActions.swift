@@ -192,6 +192,10 @@ extension CleanupWindowController {
         guard !mutation.isBusy, !checking, availableActions(for: selection).contains(key) else { return }
         if key == "full" { full = true; restart(); return }
         guard let run, let decisions else { return }
+        if key != "stop", run.source.provider != nil, !run.historyCurrent || run.namespace != run.source.namespace {
+            libraryChanged()
+            return
+        }
         let keys = Set(selection.compactMap { run.photoForReview($0)?.key })
         func target(_ affected: Set<CleanupKey>) -> String {
             if affected.count == 1, let key = affected.first, let photo = run.photoForReview(key.id), photo.key == key { return photo.name }
@@ -435,7 +439,7 @@ extension CleanupWindowController {
     }
 
     var canUndo: Bool {
-        run?.restoring != true && !checking && !mutation.isBusy && window?.attachedSheet == nil &&
+        run?.restoring != true && (!stale || run?.source.provider == nil) && !checking && !mutation.isBusy && window?.attachedSheet == nil &&
             (mutation.hasUndo(after: decisions?.lastUndoTime) ? mutation.canUndo : decisions?.canUndo == true)
     }
 
