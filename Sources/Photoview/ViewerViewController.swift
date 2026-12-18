@@ -5528,17 +5528,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
         banner.translatesAutoresizingMaskIntoConstraints = false
         let text = NSTextField(labelWithString: L10n.f("update.available", "Flipic %@ 可以更新了", release.version))
         text.font = .systemFont(ofSize: 12.5, weight: .medium)
-        let download = NSButton(title: L10n.t("update.now", "立即更新"), target: self, action: #selector(updateBannerDownload(_:)))
+        let download = NSButton(title: L10n.t("update.download", "下载新版"), target: self, action: #selector(updateBannerDownload(_:)))
         download.bezelStyle = .rounded
         download.controlSize = .small
-        download.identifier = NSUserInterfaceItemIdentifier(release.download.absoluteString)
         pendingRelease = release
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: L10n.t("update.skip", "不再提醒这个版本"))!,
                              target: self, action: #selector(updateBannerSkip(_:)))
         close.isBordered = false
         close.contentTintColor = .secondaryLabelColor
         close.toolTip = L10n.t("update.skip", "不再提醒这个版本")
-        close.identifier = NSUserInterfaceItemIdentifier(release.version)
         let stack = NSStackView(views: [text, download, close])
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 10)
@@ -5559,13 +5557,16 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var pendingRelease: UpdateChecker.Release?
 
     @objc private func updateBannerDownload(_ sender: NSButton) {
-        if let r = pendingRelease { Updater.shared.install(r) }
-        updateBanner?.removeFromSuperview()
-        updateBanner = nil
+        if let release = pendingRelease, NSWorkspace.shared.open(release.download) { dismissUpdateBanner() }
     }
 
     @objc private func updateBannerSkip(_ sender: NSButton) {
-        UpdateChecker.skippedVersion = sender.identifier?.rawValue
+        UpdateChecker.skippedVersion = pendingRelease?.version
+        dismissUpdateBanner()
+    }
+
+    private func dismissUpdateBanner() {
+        pendingRelease = nil
         updateBanner?.removeFromSuperview()
         updateBanner = nil
     }

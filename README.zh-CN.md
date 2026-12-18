@@ -82,7 +82,13 @@
 
 epicz 调用 Apple Vision 在本机识别画面和文字，无需上传照片。为方便下次搜索，本地索引会保存识别出的文字和分类，不保存照片像素、搜索词或搜索历史。
 
-索引默认从上次打开相应文件夹或图库起保留 30 天。在「设置 → 通用 → 搜索索引保留」中选择「不存储索引」，已有索引会移到废纸篓。1.0.75 未预设更新检查、反馈或崩溃报告服务器。
+索引默认从上次打开相应文件夹或图库起保留 30 天。在「设置 → 通用 → 搜索索引保留」中选择「不存储索引」，已有索引会移到废纸篓。反馈和崩溃报告未配置服务器。
+
+## 检查更新
+
+如果你使用的是 1.0.75 或更早的版本，需要先从 [GitHub Releases](https://github.com/kains2866/epicz/releases/latest) 手动安装首个支持检查更新的版本。之后，epicz 默认在启动时向 GitHub 查询最新正式版，每天最多自动检查一次。可以在「设置 → 通用」中关闭自动检查。请求不包含照片、文件路径、安装时长或激活状态。
+
+选择「epicz → 检查更新…」可以随时检查、查看版本说明，也能重新找到关闭横幅时跳过的版本。点击「下载新版」后，浏览器会下载 DMG。退出 epicz，打开 DMG，将新版拖进「应用程序」替换旧版。
 
 ## 开发与验证
 
@@ -113,6 +119,8 @@ bash scripts/run_photos_regression.sh --fixtures /path/to/fixtures
 媒体样本包括 `independent-video.mp4`、`LIVE_0001.jpg`、`LIVE_0001.mov` 和 `pair.dng`。默认目录为 `../assets/photos-library-acceptance`，关联工作树也会查找主仓库旁的同名目录。请使用独立副本，脚本会拒绝读取「照片」图库包内的样本。
 
 运行 `bash scripts/release_preflight.sh` 可构建通用 Release 包并检查内容。`bash scripts/run_photos_regression.sh packaging` 还会启动应用，确认窗口和测试图片正常显示，需要图形会话。正式签名和公证使用 [build_devid.sh](scripts/build_devid.sh)，凭据配置见[示例](scripts/devid.env.example)。
+
+发布时将正式版标记为 GitHub 最新版本，标签使用 `epicz-vX.Y.Z`，上传对应的 `epicz-X.Y.Z.dmg`。`X.Y.Z` 与应用的 `CFBundleShortVersionString` 保持一致。客户端直接读取 GitHub 最新版本接口。
 
 图标「翡翠山谷」的 [1024 × 1024 母版](scripts/icon/epicz-jade.png) 随源码提供。安装 uv 后，在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
 

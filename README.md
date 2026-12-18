@@ -82,7 +82,13 @@ Live Photos have a separate exposure editor. Choose **File → Share Complete Li
 
 Apple Vision identifies subjects and reads text on your Mac. Photos stay on the device during recognition. The local search index keeps recognized words and categories. It excludes image pixels, queries and search history.
 
-By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Version 1.0.75 ships without servers configured for update checks, feedback or crash reports.
+By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Feedback and crash reporting have no server configured.
+
+## Check for updates
+
+If you’re using 1.0.75 or earlier, install the first build with update checks manually from [GitHub Releases](https://github.com/kains2866/epicz/releases/latest). After that, epicz checks GitHub for a new stable release at launch, at most once a day by default. Turn off automatic checks in **Settings → General**. The request includes no photos, file paths, installation age or activation status.
+
+Choose **epicz → Check for Updates…** to check at any time, view release notes or revisit a version you skipped by closing its banner. **Download** opens the DMG in your browser. Quit epicz, open the DMG and drag the new app into Applications to replace the previous version.
 
 ## Build and test
 
@@ -113,6 +119,8 @@ The regression runner needs Python 3. Supply suite names to run a subset. With n
 Media tests expect `independent-video.mp4`, `LIVE_0001.jpg`, `LIVE_0001.mov` and `pair.dng` in `../assets/photos-library-acceptance` by default. Linked worktrees also check beside the main checkout. Use standalone copies for fixtures. The runner rejects paths inside a Photos library package.
 
 Run `bash scripts/release_preflight.sh` to build and inspect a universal Release bundle. In a graphical macOS session, `bash scripts/run_photos_regression.sh packaging` also launches the bundle and checks that the viewer displays a test image. For Developer ID signing and notarization, see [build_devid.sh](scripts/build_devid.sh) and its [example configuration](scripts/devid.env.example).
+
+For update discovery, publish the latest stable GitHub release with tag `epicz-vX.Y.Z` and the matching `epicz-X.Y.Z.dmg` asset. Use the app’s `CFBundleShortVersionString` for `X.Y.Z`. The app reads GitHub’s latest release API directly.
 
 To regenerate the app and documentation icons from the [1024 × 1024 Jade Valley artwork](scripts/icon/epicz-jade.png), install uv and run `uv run scripts/icon/make_icon.py` on macOS.
 

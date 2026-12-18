@@ -20,6 +20,7 @@ check_plist() {
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$plist")" epicz "$plist name"
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$plist")" epicz "$plist display name"
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$plist")" epicz "$plist icon"
+    expect "$(/usr/libexec/PlistBuddy -c 'Print EpiczUpdateFeedURL' "$plist")" https://api.github.com/repos/kains2866/epicz/releases/latest "$plist update source"
     expect "$(plutil -extract CFBundleURLTypes raw -expect array -o - "$plist")" 1 "$plist URL type count"
     expect "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw -expect array -o - "$plist")" 1 "$plist URL scheme count"
     expect "$(/usr/libexec/PlistBuddy -c 'Print CFBundleURLTypes:0:CFBundleURLSchemes:0' "$plist")" epicz "$plist URL scheme"
