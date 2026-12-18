@@ -62,19 +62,19 @@ enum RawOrientation {
 
     /// 转 turns 个 90°（顺时针）后写到 out。out 可以等于 url（覆盖原图）。成功返回 true
     static func write(url: URL, clockwiseTurns turns: Int, to out: URL) -> Bool {
-        writeWithError(url: url, clockwiseTurns: turns, to: out).ok
+        writeWithError(url: url, clockwiseTurns: turns, to: out == url ? .overwrite(url) : .copy(out)).result != .failed
     }
 
     /// 带错误原因的无损写回：文件系统/权限报错返回具体 localizedDescription，格式校验不通过返回 nil（供上层兜底另存 JPEG）
-    static func writeWithError(url: URL, clockwiseTurns turns: Int, to out: URL, source: Straighten.SaveSource? = nil) -> (ok: Bool, error: String?) {
+    static func writeWithError(url: URL, clockwiseTurns turns: Int, to destination: Straighten.Destination, source: Straighten.SaveSource? = nil) -> Straighten.Outcome {
         let turns = ((turns % 4) + 4) % 4
-        guard let (current, fromSystem) = currentOrientation(url), cycle[current] != nil else { return (false, nil) }
+        guard let (current, fromSystem) = currentOrientation(url), cycle[current] != nil else { return .init(result: .failed, url: nil) }
         var o = current
         for _ in 0..<turns { o = cycle[o]! }
         let fm = FileManager.default
-        let tmp = out.deletingLastPathComponent().appendingPathComponent(".flipic-rotate-\(UUID().uuidString).\(url.pathExtension)")
-        do { try fm.copyItem(at: url.resolvingSymlinksInPath(), to: tmp) } catch { return (false, error.localizedDescription) }   // APFS 上是克隆，不占空间、很快
-        func fail(_ err: String? = nil) -> (Bool, String?) { try? fm.removeItem(at: tmp); return (false, err) }
+        let tmp = destination.url.deletingLastPathComponent().appendingPathComponent(".flipic-rotate-\(UUID().uuidString).\(url.pathExtension)")
+        do { try fm.copyItem(at: url.resolvingSymlinksInPath(), to: tmp) } catch { return .init(result: .failed, url: nil, error: error.localizedDescription) }
+        func fail(_ err: String? = nil) -> Straighten.Outcome { try? fm.removeItem(at: tmp); return .init(result: .failed, url: nil, error: err) }
         // Only patch a regular staging file. A copied symlink would write through to its target.
         guard RawFileSafety.FileIdentity(at: tmp) != nil else { return fail(RawFileSafety.unverifiedMessage) }
         // 相机卡里设过「保护」的照片拷出来可能是 0444 只读；如果原文件本身没有 Finder 锁定（uchg），先给临时副本加上写权限再改方向字节
@@ -110,12 +110,7 @@ enum RawOrientation {
                 guard (io == 0 ? 1 : io) == o else { return fail() }
             }
         }
-        do {
-            try Straighten.replaceFile(tmp, at: out, source: source)
-            return (true, nil)
-        } catch {
-            return fail(error.localizedDescription)
-        }
+        return Straighten.publish(tmp, to: destination, source: source, result: .lossless)
     }
 
     /// 系统读到的方向；系统不认识这种 RAW（读不出尺寸）时为 nil，改读文件自己的方向标记
