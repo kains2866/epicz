@@ -38,6 +38,7 @@ private final class CleanupPanel: NSWindow {
     private var recoveryAttempts = 0
     private var pausedForChange = false
     private var deferredLibraryChange = false
+    private var deletionFailure: String?
     private var refreshQueued = false
     private var refreshingLibrary = false
     private var comparisonBeforeSync: [CleanupKey]?
@@ -641,7 +642,15 @@ private final class CleanupPanel: NSWindow {
         case notification, historyExpired, deletion, deferred
     }
 
-    func finishLibraryCheck(deleted: Bool = false) {
+    private func libraryNotice(_ status: String) -> String {
+        guard let deletionFailure, deletionFailure != status else { return status }
+        return deletionFailure + " · " + status
+    }
+
+    func finishLibraryCheck(deleted: Bool = false, failure: String? = nil) {
+        // A Photos notification can arrive inside the write callback. Keep the
+        // outcome separate from the status of any subsequent refresh or retry.
+        if deleted || failure != nil { deletionFailure = failure }
         guard deferredLibraryChange || deleted else { return }
         deferredLibraryChange = false
         guard !detached else { return }
@@ -689,7 +698,7 @@ private final class CleanupPanel: NSWindow {
         stale = true
         refreshingLibrary = true
         clearFeedback()
-        notice.stringValue = cleanupText("syncing")
+        notice.stringValue = libraryNotice(cleanupText("syncing"))
         controls()
         let token = generation
         reloadTask = Task { [weak self] in
@@ -724,6 +733,7 @@ private final class CleanupPanel: NSWindow {
         stopLoader()
         stale = false
         pausedForChange = false
+        deletionFailure = nil
         deferredLibraryChange = false
         recoveryAttempts = 0
         refreshingLibrary = false
@@ -827,7 +837,7 @@ private final class CleanupPanel: NSWindow {
                 self.selectionBeforeSync = nil
                 self.refreshingLibrary = false
                 self.stale = false
-                self.notice.stringValue = ""
+                self.notice.stringValue = self.deletionFailure ?? ""
                 self.updateProgress(scan)
                 self.refresh()
                 return
@@ -1023,7 +1033,7 @@ private final class CleanupPanel: NSWindow {
                     self.focused = nil
                     selected.removeAll()
                     comparison.clear()
-                    notice.stringValue = cleanupText("updates")
+                    notice.stringValue = libraryNotice(cleanupText("updates"))
                     showGrid(run, decisions)
                     return
                 }
@@ -1495,7 +1505,8 @@ private final class CleanupPanel: NSWindow {
             scope.selectedItem?.title = cleanupText("scope")
             gallery.clear(); comparison.clear()
         }
-        notice.stringValue = explanation; notice.toolTip = explanation; controls()
+        notice.stringValue = libraryNotice(explanation)
+        controls()
     }
     private var detached = false
     @objc func parentClosed() {

@@ -378,7 +378,8 @@ extension CleanupWindowController {
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
                 do { try decisions.finishDeletion(of: keys) } catch { invalidate(message: cleanupText("error")); return }
             }
-            finishLibraryCheck(deleted: !files && !albumOnly && !succeeded.isEmpty)
+            finishLibraryCheck(deleted: !files && !albumOnly && !succeeded.isEmpty,
+                               failure: files || !run.pendingReview.unavailable.isEmpty ? nil : message)
             refresh()
         }
         if !run.finished {

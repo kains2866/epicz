@@ -10,8 +10,10 @@ import PhotoKitProtocolCore
     private final class PendingDeletionProbe: LibraryDeletionProviding {
         var calls = 0
         var simulateSuccess = false
+        var beforeFailure: (() -> Void)?
         func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
             calls += 1
+            if let beforeFailure { beforeFailure(); completion(.failure(.failed)); return }
             completion(simulateSuccess ? .success(()) : .failure(.cancelled))
         }
     }
@@ -509,20 +511,34 @@ import PhotoKitProtocolCore
         do { try store.setStaged(true, for: [deletionKey]) } catch { return 1 }
         deletion.section = .pending
         deletion.refresh()
-        let acceptFake = Timer(timeInterval: 0.05, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                if NSApp.modalWindow != nil { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+        func acceptFakeDeletion() {
+            let acceptFake = Timer(timeInterval: 0.05, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow != nil { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+                }
             }
+            RunLoop.main.add(acceptFake, forMode: .modalPanel)
+            deletion.debugTrash()
+            acceptFake.invalidate()
         }
-        RunLoop.main.add(acceptFake, forMode: .modalPanel)
-        deletion.debugTrash()
-        acceptFake.invalidate()
+        successful.beforeFailure = { deletion.libraryChanged() }
+        acceptFakeDeletion()
         await waitForChange { !removing.loads.isEmpty }
-        check(successful.calls == 1 && store.staged.isEmpty && removing.loads.count == 1, "confirmed fake deletion refreshes All Photos once")
-        removing.loads.last?.finish([], liveAssets(2, 2, ["2"]))
+        successful.beforeFailure = nil
+        check(successful.calls == 1 && store.staged == [deletionKey] && removing.loads.count == 1, "a failed write keeps the draft and processes the deferred change")
+        removing.loads.last?.finish([], liveAssets(3, 2, []))
+        await waitForChange { !deletion.stale && deletion.run?.finished == true }
+        check(deletion.notice.stringValue.contains(LibraryDeletionError.failed.errorDescription!) && deletion.canDelete,
+              "the failure remains visible after synchronization and the draft can be retried")
+        removing.loads.removeAll()
+        acceptFakeDeletion()
+        await waitForChange { !removing.loads.isEmpty }
+        check(successful.calls == 2 && store.staged.isEmpty && removing.loads.count == 1, "confirmed fake deletion refreshes All Photos once")
+        removing.loads.last?.finish([], liveAssets(2, 3, ["2"]))
         await waitForChange { deletion.run?.completed == 2 && deletion.run?.finished == true }
         deletion.debugSelect(.duplicate)
-        check(deletion.changed && !deletion.stale && deletion.rows.first?.ids.count == 2, "remaining groups support further review after deletion")
+        check(deletion.changed && !deletion.stale && deletion.rows.first?.ids.count == 2 && deletion.notice.stringValue.isEmpty,
+              "successful retry clears the failure and remaining groups support further review")
         deletion.finish(nil)
         check(reportedChange, "closing still refreshes the viewer")
         let expiring = SearchFakeLibrary()
@@ -750,6 +766,11 @@ import PhotoKitProtocolCore
         previewFromList("#2 · IMG_0003.JPG") { remove?.performClick(nil) }
         check(albumPanel.focused?.id == "photos:fixture:5" && !albumPanel.checking && probe.calls == 0 &&
               albumPanel.decisions?.staged.count == 3, "a same-name link opens the second asset without removing it from the album")
+        if let failure = LibraryDeletionError.failed.errorDescription {
+            albumPanel.finishLibraryCheck(deleted: true, failure: failure)
+            check(albumPanel.stale && albumPanel.notice.stringValue.contains(failure) &&
+                  albumPanel.notice.toolTip?.contains(cleanupText("changed")) == true, "a rescan warning preserves the write failure in an album")
+        }
         albumPanel.finish(nil)
         func key(_ code: UInt16, _ characters: String) {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
