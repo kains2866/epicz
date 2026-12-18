@@ -453,7 +453,7 @@ final class CleanupComparisonView: NSView {
             for (key, symbol) in [("keep", "checkmark"), ("stage", "trash"), ("unstage", "arrow.uturn.backward"),
                                   ("seen", "eye"), ("lock", "lock"), ("unlock", "lock.open")] {
                 let title = key == "keep" ? cleanupText("keepOnly") : cleanupText(key)
-                let button = key == "keep" ? CleanupActionButton() : NSButton()
+                let button = CleanupActionButton()
                 button.title = title
                 button.target = target
                 button.action = action
@@ -464,7 +464,9 @@ final class CleanupComparisonView: NSView {
                 button.cell?.lineBreakMode = .byClipping
                 button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
                 button.imagePosition = .imageLeading
-                (button as? CleanupActionButton)?.fill = .controlAccentColor
+                button.isBordered = false
+                button.imageHugsTitle = true
+                if key == "keep" { button.fill = .controlAccentColor }
                 addSubview(button)
                 buttons.append((key, button))
             }
@@ -530,7 +532,7 @@ final class CleanupComparisonView: NSView {
             guard !slots.isEmpty else { return }
 
             // Prefer full titles. Collapse secondary controls to their symbols first in compact windows.
-            let gap: CGFloat = 4
+            let gap: CGFloat = 8
             let available = width - CGFloat(slots.count - 1) * gap
             let unlock = buttons.first { $0.key == "unlock" }?.button
             unlock?.controlSize = width < 360 ? .small : .regular
@@ -540,7 +542,7 @@ final class CleanupComparisonView: NSView {
                 button.controlSize = width < 360 ? .small : .regular
                 button.imagePosition = key == "lock" ? .imageOnly : .imageLeading
             }
-            // Rounded buttons can truncate even at their intrinsic width, especially with a symbol.
+            // Leave enough room for the title even with a leading symbol.
             func sizes() -> [CGFloat] {
                 slots.map { key, button in
                     let inset: CGFloat = button.imagePosition == .imageOnly ? 0 : 14

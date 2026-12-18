@@ -215,6 +215,7 @@ final class CleanupComparisonTests: XCTestCase {
             for side in 0...1 {
                 let buttons = try ["keep", "stage", "seen", "lock"].map { try button($0, side) }
                 XCTAssertTrue(buttons.allSatisfy { panels[side].bounds.contains($0.frame) && $0.frame.width >= 24 })
+                XCTAssertTrue(buttons.allSatisfy { $0.frame.minY == buttons[0].frame.minY && $0.frame.maxY == buttons[0].frame.maxY })
                 XCTAssertNotEqual(buttons[0].imagePosition, .imageOnly)
                 for (a, b) in zip(buttons, buttons.dropFirst()) { XCTAssertFalse(a.frame.intersects(b.frame)) }
             }
