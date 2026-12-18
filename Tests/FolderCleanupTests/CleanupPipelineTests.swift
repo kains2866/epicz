@@ -203,6 +203,36 @@ import XCTest
         }
     }
 
+    func testLibraryOrderRecomputesPairsWhenRemovingASeparatorJoinsDateTies() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        // X duplicates B, so removing it alone does not change the set of representatives.
+        library.identity = { item in
+            let digest = SHA256.hash(data: Data((item.id == "X" ? "B" : item.id).utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        func photo(_ id: String, _ date: Date) -> LibraryImageItem {
+            .init(id: id, pixelSize: CGSize(width: 80, height: 60), modificationDate: stamp, captureDate: date)
+        }
+        let b = photo("B", stamp), x = photo("X", stamp.addingTimeInterval(120)), a = photo("A", stamp)
+        var first = history(1), next = history(2, changes: ["X"])
+        first.dateSort = .init(key: .libraryOrder, reversed: false)
+        next.dateSort = first.dateSort
+        let original = try await scan(library, OrderedAssets([b, x, a], first), index: index)
+        XCTAssertEqual(original.order, ["photos:fixture:B", "photos:fixture:X", "photos:fixture:A"])
+        let final = OrderedAssets([b, a], next)
+        let delta = try await scan(library, final, index: index)
+        XCTAssertTrue(final.reads.isEmpty)
+        XCTAssertEqual(delta.analyzed, 0)
+        let fresh = try await scan(library, final, index: fixture().1)
+        XCTAssertEqual(fresh.order, ["photos:fixture:A", "photos:fixture:B"])
+        XCTAssertEqual(delta.order, fresh.order)
+        XCTAssertEqual(fresh.matches.count, 1)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(delta.matches), try encoder.encode(fresh.matches))
+    }
+
     private final class OrderedAssets: LibraryAssets {
         let items: [LibraryImageItem]
         let cleanupHistory: CleanupHistory?

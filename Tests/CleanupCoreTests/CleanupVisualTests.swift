@@ -126,6 +126,15 @@ extension CleanupVisualTests {
         return delta
     }
 
+    func testDeltaReplaysAllQueriesWhenUnmarkedRowsChangeOrder() {
+        let same = signature(0)
+        let before = [("B", same), ("X", signature(.max)), ("A", same), ("C", same)]
+        let after = [before[2], before[0], before[3]]
+        let expected = ["A": [], "B": ["A"], "C": ["A", "B"]]
+        XCTAssertEqual(checkDelta(before, after, changed: ["X"]), expected)
+        XCTAssertEqual(checkDelta([before[0], before[2], before[3]], after, changed: []), expected)
+    }
+
     func testDeltaFindsDisplacedPostingEvenWhenRemovedRowDoesNotScore() {
         // Only the low 16 bits agree with the query. The first 48 codes are too
         // distant to score, but the 49th enters the bucket after one deletion.

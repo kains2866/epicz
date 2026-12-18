@@ -120,7 +120,13 @@ struct CleanupSavedLibrary: Codable, Sendable {
     func queries(previous: Self, before: Result, after: Result, changed: Set<String>) async -> [Query]? {
         guard !before.ambiguous, !after.ambiguous else { return nil }
         let oldIDs = Set(before.representatives), newIDs = Set(after.representatives)
-        let dirty = changed.intersection(newIDs).union(oldIDs.symmetricDifference(newIDs))
+        let edited = changed.intersection(newIDs).union(oldIDs.symmetricDifference(newIDs))
+        // Removing a separator can join two date ties and reorder surviving
+        // representatives, even when the removed photo was a duplicate.
+        let oldOrder = before.representatives.lazy.filter { !edited.contains($0) }
+        let newOrder = after.representatives.lazy.filter { !edited.contains($0) }
+        var dirty = edited
+        for (old, new) in zip(oldOrder, newOrder) where old != new { dirty.insert(new) }
         guard !dirty.isEmpty else { return [] }
         var timeBuckets = Set<Double>()
         func bucket(_ date: Date) -> Double { floor(date.timeIntervalSince1970 / 30) }

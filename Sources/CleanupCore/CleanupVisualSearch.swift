@@ -246,7 +246,7 @@ public final class CleanupVisualSearch {
     public static func affectedHits(before: [(String, CleanupVisualSignature)],
                                     after: [(String, CleanupVisualSignature)],
                                     changed: Set<String>, required: Set<String>) -> [String: [String]] {
-        guard !after.isEmpty, !changed.isEmpty || !required.isEmpty else { return [:] }
+        guard !after.isEmpty else { return [:] }
         let queries = affectedRows(before: before, after: after, changed: changed, required: required)
         guard !queries.isEmpty else { return [:] }
 
@@ -279,7 +279,10 @@ public final class CleanupVisualSearch {
     private static func affectedRows(before: [(String, CleanupVisualSignature)],
                                      after: [(String, CleanupVisualSignature)],
                                      changed: Set<String>, required: Set<String>) -> [Int] {
-        if changed.isEmpty { return after.indices.filter { required.contains(after[$0].0) } }
+        if changed.isEmpty {
+            guard before.elementsEqual(after, by: { $0.0 == $1.0 }) else { return Array(after.indices) }
+            return after.indices.filter { required.contains(after[$0].0) }
+        }
         if before.isEmpty || (changed.count >= after.count && after.allSatisfy({ changed.contains($0.0) })) {
             return Array(after.indices)
         }
@@ -322,10 +325,12 @@ public final class CleanupVisualSearch {
                 record(signature, old: false, new: true)
                 continue
             }
-            while oldRow < before.count && before[oldRow].0 != id {
+            while oldRow < before.count && changed.contains(before[oldRow].0) {
                 record(before[oldRow].1, old: true, new: false)
                 oldRow += 1
             }
+            // An unreported move invalidates both the posting order and cached hits.
+            guard oldRow < before.count, before[oldRow].0 == id else { return Array(after.indices) }
             oldRow += 1
             var affected = required.contains(id)
             if !affected && !dirtyCodes.isEmpty {
