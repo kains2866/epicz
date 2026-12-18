@@ -150,8 +150,6 @@ private final class CleanupPanel: NSWindow {
         configure(previous, cleanupText("previous"), #selector(moveGroup(_:)), symbol: "chevron.left")
         configure(next, cleanupText("next"), #selector(moveGroup(_:)), symbol: "chevron.right")
         back.toolTip = cleanupToolTip(back.title, shortcut: "Esc")
-        previous.toolTip = cleanupToolTip(previous.title, shortcut: "←")
-        next.toolTip = cleanupToolTip(next.title, shortcut: "→")
         configure(pause, cleanupText("pause"), #selector(togglePause))
         configure(primary, cleanupText("review"), #selector(primaryAction))
         primary.identifier = NSUserInterfaceItemIdentifier("cleanup.primary")
@@ -464,6 +462,54 @@ private final class CleanupPanel: NSWindow {
         performReviewAction(key, targets: [id])
     }
 
+    private var ignoreTargets: Set<String> {
+        if selected.count == 2 { return selected }
+        return Set([comparison.photoID(side: 0), comparison.photoID(side: 1)].compactMap { $0 })
+    }
+
+    var helpContext: ContextHelp {
+        guard window?.attachedSheet == nil, !checking, !mutation.isBusy, !refreshingLibrary else { return .commands([]) }
+        var lines = [String]()
+        if canUndo && !(window?.firstResponder is NSText) {
+            lines.append("⌘Z   " + (run?.source.provider == nil ? L10n.t("menu.undo", "撤销") : cleanupText("undo")))
+        }
+        lines.append(focused == nil ? ContextHelp.closeCleanup : "Esc   " + cleanupText("back"))
+        guard !(window?.firstResponder is NSControl || window?.firstResponder is NSText), let row else { return .commands(lines) }
+        var commands = [String]()
+        if focused == nil {
+            commands.append("↩   " + cleanupText(row.ids.count > 1 ? "focus" : "view"))
+            if section == .pending, window?.firstResponder === grid, actionKeys.contains("unstage") {
+                commands.append("⌫   " + cleanupText("unstage"))
+            }
+        } else {
+            if previous.isEnabled { commands.append("←   " + previous.title) }
+            if next.isEnabled { commands.append("→   " + next.title) }
+            if row.ids.count > 2 { commands.append("↑  ↓   " + L10n.t("cleanup.compare.candidate", "对比图") + " B") }
+            for side in 0...1 where row.ids.count > 1 {
+                guard let id = comparison.photoID(side: side), availableActions(for: [id]).contains("keep") else { continue }
+                let title = row.ids.count == 2 ? cleanupPairChoice(side: side, compact: false)
+                    : (side == 0 ? "A · " : "B · ") + actionTitle("keep", ids: [id])
+                commands.append("\(side + 1)   " + title)
+            }
+            if let id = comparison.activeID {
+                let keys = availableActions(for: [id])
+                for key in ["stage", "unstage", "lock", "unlock"] where keys.contains(key) {
+                    let side = row.ids.count < 2 ? "" : (comparison.photoID(side: 0) == id ? " (A)" : " (B)")
+                    commands.append((["stage", "unstage"].contains(key) ? "⌫   " : "L   ") + cleanupText(key) + side)
+                }
+            }
+            let keys = actionKeys
+            if keys.contains("both") { commands.append("B   " + cleanupText("both")) }
+            if keys.contains("later") { commands.append("S   " + cleanupText("later")) }
+            if ignoreTargets.count == 2, availableActions(for: ignoreTargets).contains("ignore") {
+                let names = row.ids.filter(ignoreTargets.contains).compactMap { run?.photos[$0]?.name }
+                commands.append("X   " + cleanupText("ignore") + " · " + names.joined(separator: " / "))
+            }
+        }
+        if focused == nil || row.ids.count > 1 { commands.append("␣   " + cleanupText("preview")) }
+        return .commands(commands + lines)
+    }
+
     private func handleReviewKey(_ event: NSEvent) -> Bool {
         guard let focused, let id = comparison.activeID else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased()
@@ -482,11 +528,8 @@ private final class CleanupPanel: NSWindow {
             case "b": performReviewAction("both")
             case "s": performReviewAction("later")
             case "x":
-                if selected.count == 2 {
-                    performReviewAction("ignore")
-                } else if let a = comparison.photoID(side: 0), let b = comparison.photoID(side: 1) {
-                    performReviewAction("ignore", targets: [a, b])
-                }
+                let targets = ignoreTargets
+                if targets.count == 2 { performReviewAction("ignore", targets: targets) }
             case "l":
                 if let photo = run?.photoForReview(id) { actOnPhoto(decisions?.isLocked(photo.key) == true ? "unlock" : "lock", id: id) }
             default: return false
@@ -1203,6 +1246,12 @@ private final class CleanupPanel: NSWindow {
         for view in [back, previous, position, next] as [NSView] { view.isHidden = !inGroup }
         if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {
             position.stringValue = "\(index + 1) / \(rows.count)"
+            previous.title = section.groupsPhotos ? cleanupText("previous") : L10n.t("menu.prev", "上一项")
+            next.title = section.groupsPhotos ? cleanupText("next") : L10n.t("menu.next", "下一项")
+            for (button, key) in [(previous, "←"), (next, "→")] {
+                button.toolTip = cleanupToolTip(button.title, shortcut: key)
+                button.setAccessibilityLabel(button.title)
+            }
             previous.isEnabled = idle && index > 0
             next.isEnabled = idle && index + 1 < rows.count
         }

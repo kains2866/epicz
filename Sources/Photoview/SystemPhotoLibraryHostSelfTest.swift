@@ -479,6 +479,23 @@ enum SystemPhotoLibraryHostSelfTest {
               let order = commands.first(where: { $0.action == sort }) else { throw Failure("missing library or sort menu") }
         let finderTitle = L10n.t("sort.finder", "跟随访达")
         try withKeyWindow(photosWindow) {
+            library.toggleCleanup(nil)
+            defer { library.reviewView?.finish(nil) }
+            try expect(library.reviewView != nil && !library.helpContext.tooltip.contains(cleanupText("keepOnly")),
+                       "the Photos viewer must not advertise commands from a separate cleanup panel")
+            try expect(Set(library.helpContext.lines).isDisjoint(with: ContextHelp.keys([.thumbnailGallery, .playLive, .lutPanel])) &&
+                       Set(ContextHelp.keys([.prev, .next])).isSubset(of: library.helpContext.lines),
+                       "viewer help retains navigation and omits commands disabled during review")
+        }
+        try withKeyWindow(folderWindow) {
+            viewer.toggleCleanup(nil)
+            defer { viewer.cleanup?.finish(nil) }
+            try expect(viewer.cleanup != nil && !viewer.helpContext.tooltip.contains(cleanupText("keepOnly")),
+                       "folder help must not advertise comparison commands outside Cleanup")
+            try expect(viewer.helpContext.lines.contains { $0.hasPrefix("⌘W ") } && !viewer.helpContext.lines.contains { $0.hasPrefix("Esc ") },
+                       "Close Photos or Window closes the folder cleanup session")
+        }
+        try withKeyWindow(photosWindow) {
             guard let menu = order.menu else { throw Failure("missing Sort submenu") }
             menu.delegate?.menuNeedsUpdate?(menu)
             try expect(order.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "Sort submenu did not replace Finder order with library order")

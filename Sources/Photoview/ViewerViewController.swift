@@ -65,7 +65,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         #if !FLIPIC_PRO
         if beforeAfterComparison.isActive { return .beforeAfter }
         #endif
-        if cleanup != nil { return .review(library: false) }
+        if let cleanup {
+            var lines = ContextHelp.keys([.prev, .next, .cleanup])
+            lines.append("⌘W   " + L10n.t("alert.close", "关闭") + " · " + ShortcutAction.cleanup.title)
+            if cleanup.canUndo { lines.append("⌘Z   " + L10n.t("menu.undo", "撤销")) }
+            return .commands(lines)
+        }
         if isStraightening { return .crop }
         if slideshowActive { return .slideshow(library: false) }
         if showingFolderSearch, view.window?.firstResponder is NSTextView { return .search }

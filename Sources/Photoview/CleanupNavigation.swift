@@ -60,6 +60,12 @@ func cleanupToolTip(_ title: String, shortcut: String?) -> String {
     shortcut.map { "\(title) (\($0))" } ?? title
 }
 
+func cleanupPairChoice(side: Int, compact: Bool) -> String {
+    let kept = side == 0 ? "A" : "B", queued = side == 0 ? "B" : "A"
+    if compact { return L10n.f("cleanup.ui.keepPairShort", "留 %1$@，%2$@ 待删", kept, queued) }
+    return L10n.f("cleanup.ui.keepPair", "保留 %1$@，将 %2$@ 加入待删除…", kept, queued).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+}
+
 func cleanupKeepTitle(_ count: Int, compact: Bool = true, isPair: Bool = false) -> String {
     // One eligible photo can belong to a larger group with protected copies.
     if isPair { return cleanupText("keepOnly") }

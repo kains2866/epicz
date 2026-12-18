@@ -126,6 +126,8 @@ import PhotoKitProtocolCore
         check(readOnlyActions.count == 2 && readOnlyActions.allSatisfy {
             !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled && $0.accessibilityHelp() == cleanupText("readOnly")
         }, "read-only comparisons explain disabled actions")
+        check(!readOnly.helpContext.lines.contains { $0.hasPrefix("1 ") || $0.hasPrefix("2 ") || $0.hasPrefix("⌫") },
+              "read-only help offers no queueing shortcuts")
         readOnly.finish(nil)
         while library.requests.isEmpty && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         library.requests.first?.finish(image)
@@ -305,6 +307,10 @@ import PhotoKitProtocolCore
         check(pending.focused?.id == "photos:fixture:41087" && !pending.checking && probe.calls == 0 &&
               queueDecisions.staged == drafts, "opening row 49 exits confirmation and previews only that photo")
         if pending.focused != nil {
+            let hints = pending.helpContext.lines
+            check(hints.contains("⌫   " + cleanupText("unstage")) && !hints.contains { $0.hasPrefix("␣") || $0.hasPrefix("L ") } &&
+                  hints.contains("←   " + L10n.t("menu.prev", "上一项")) && hints.contains("→   " + L10n.t("menu.next", "下一项")),
+                  "pending preview navigates between items and only removes the active draft")
             try? await Task.sleep(for: .milliseconds(150))
             if let panel = pending.window { capturePanel(panel, "pending-preview-49") }
             pending.leave()
@@ -543,6 +549,7 @@ import PhotoKitProtocolCore
             return id.hasPrefix("cleanup.keep.") || id.hasPrefix("cleanup.stage.")
         }
         liveWindow.libraryChanged()
+        check(liveWindow.helpContext.lines.isEmpty, "sync blocks review shortcuts")
         check(liveWindow.stale && !liveWindow.canDelete && !liveWindow.actionKeys.contains("keep"), "refresh revokes actions immediately")
         check(pairActions.count == 4 && pairActions.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled },
               "library refresh disables card actions in place")
@@ -593,6 +600,18 @@ import PhotoKitProtocolCore
         check(descendants(content).compactMap { $0 as? CleanupComparisonBadges }.contains {
             $0.toolTip?.contains(tie) == true && $0.accessibilityLabel()?.contains(tie) == true
         }, "the comparison star exposes the same deciding metric")
+        if let target = liveWindow.focused, let panel = liveWindow.window, let store = liveWindow.decisions,
+           let first = pair.photoID(side: 0).flatMap({ liveWindow.run?.photos[$0] }),
+           let second = pair.photoID(side: 1).flatMap({ liveWindow.run?.photos[$0] }),
+           let x = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+               context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
+            check(liveWindow.helpContext.lines.contains { $0.hasPrefix("X ") && $0.contains(first.name) && $0.contains(second.name) },
+                  "ignore names both displayed targets")
+            panel.sendEvent(x)
+            check(store.decision(first.key, second.key) == .notSimilar && store.staged.isEmpty, "X ignores exactly the displayed versions")
+            liveWindow.undoReview()
+            check(liveWindow.focused?.id == target.id && store.decision(first.key, second.key) == nil, "undo returns to that comparison")
+        } else { check(false, "two current candidates for X") }
         liveLibrary.cleanupNamespace = "another-library"
         liveWindow.libraryChanged()
         liveWindow.refresh()
@@ -710,9 +729,12 @@ import PhotoKitProtocolCore
         }
         window.makeKeyAndOrderFront(nil)
         review.debugFocusFirst()
+        check(review.helpContext.lines.contains { $0.hasPrefix("↩") } && !review.helpContext.lines.contains { $0.hasPrefix("1 ") } &&
+              review.helpContext.lines.filter { $0.hasPrefix("Esc") } == [ContextHelp.closeCleanup], "grid help has one exit and no keep commands")
         let button = FocusButton()
         window.contentView?.addSubview(button)
         window.makeFirstResponder(button)
+        check(!review.helpContext.lines.contains { $0.hasPrefix("↩") }, "control focus hides grid-only commands")
         key(49, " ")
         key(36, "\r")
         check(button.keys == [49, 36] && review.focused == nil, "focused control receives Space and Return")
@@ -916,6 +938,8 @@ import PhotoKitProtocolCore
             check(review.focused?.id == group.id && review.decisions?.staged.isEmpty == true,
                   "Undo returns to the three-photo comparison")
             for (code, character, category) in [(UInt16(1), "s", CleanupSection.later), (11, "b", .kept)] {
+                check(review.helpContext.lines.contains { $0.hasPrefix("↑") } && !review.helpContext.lines.contains { $0.hasPrefix("X ") },
+                      "three exact copies offer candidate navigation, not ignore")
                 key(code, character)
                 guard let run = review.run, let decisions = review.decisions else { return 1 }
                 let history = CleanupReviewState.rows(category, run: run, decisions: decisions)
@@ -930,6 +954,8 @@ import PhotoKitProtocolCore
             check(review.rows.count == 1 && review.rows.first?.ids.count == 3 && review.decisions?.history.count == 3
                   && review.decisions?.staged.isEmpty == true, "finish shows one batch and preserves the three underlying pairs")
             key(36, "\r")
+            check(!review.helpContext.lines.contains { line in ["1 ", "2 ", "L ", "B ", "⌫"].contains(where: line.hasPrefix) },
+                  "history comparison advertises no editing commands")
             key(51, "\u{7f}")
             check(review.decisions?.staged.isEmpty == true, "Delete cannot queue a photo behind the read-only history cards")
             if review.focused != nil { review.leave() }
@@ -1016,6 +1042,8 @@ import PhotoKitProtocolCore
             key(19, "2")
             key(51, "\u{7f}")
             check(decisions.staged == prior && review.focused?.ids == pair.ids, "disabled shortcuts leave protected photos alone")
+            check(!review.helpContext.lines.contains { $0.hasPrefix("1 ") || $0.hasPrefix("2 ") || $0.hasPrefix("⌫") },
+                  "help omits unavailable keep and pending shortcuts")
             action("unlock.1")?.performClick(nil)
             check(!decisions.isLocked(b.key) && action("stage.1")?.isEnabled == false,
                   "unlocking does not override an earlier keep decision")
@@ -1262,6 +1290,8 @@ import PhotoKitProtocolCore
         flow.debugFocusFirst()
         press(36, "\r")
         let groups = flow.rows
+        check(flow.helpContext.lines.contains("→   " + cleanupText("next")) && !flow.helpContext.lines.contains { $0.hasPrefix("←") },
+              "first group advertises only forward navigation")
         press(36, "\r")
         check(flow.focused?.id == groups.first?.id, "Return does not skip a group")
         // Fail on unexpected confirmation instead of blocking the test runner.

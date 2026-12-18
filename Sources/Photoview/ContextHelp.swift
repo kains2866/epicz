@@ -3,7 +3,7 @@ import AppKit
 /// Keep shortcuts as selectable, searchable text, including user-assigned combinations.
 final class HelpLayoutManager: NSLayoutManager {
     private static let key = NSAttributedString.Key("epicz.helpKey")
-    private static let fixedKeys = try! NSRegularExpression(pattern: #"Esc\b|[⌃⌥⇧⌘]+(?:[A-Za-z0-9=\-←→/](?:–9)?)?|↩|(?<=↩ / )X"#)
+    private static let fixedKeys = try! NSRegularExpression(pattern: #"Esc\b|[⌃⌥⇧⌘]+(?:[A-Za-z0-9=\-←→/](?:–9)?)?|[↩←→↑↓␣⌫]|(?<=↩ / )X"#)
 
     override func drawBackground(forGlyphRange range: NSRange, at origin: NSPoint) {
         guard let storage = textStorage, let container = textContainers.first else { return }
@@ -69,7 +69,7 @@ final class HelpLayoutManager: NSLayoutManager {
         text.drawsBackground = false
         text.textContainerInset = NSSize(width: 12, height: 10)
         for row in lines {
-            text.textStorage?.append(line(row, shortcut: row != ContextHelp.cleanupKeys))
+            text.textStorage?.append(line(row, shortcut: true))
         }
         text.sizeToFit()
         return text
@@ -79,11 +79,11 @@ final class HelpLayoutManager: NSLayoutManager {
 enum ContextHelp {
     case empty, desk, search, gallery
     case slideshow(library: Bool)
-    case review(library: Bool)
+    case commands([String])
     case compare, beforeAfter, crop
     case edit([ShortcutAction])
-    case video(library: Bool)
-    case browse([ShortcutAction], multiple: Bool, canRate: Bool)
+    case video(library: Bool, gallery: Bool = true)
+    case browse([ShortcutAction], multiple: Bool, canRate: Bool, gallery: Bool = true)
 
     static var title: String { L10n.t("guide.context", "当前操作") }
     static var guide: String { L10n.t("guide.title", "使用指南") }
@@ -139,15 +139,22 @@ enum ContextHelp {
     }
     static var presets: String { "⌥⌘1–9  " + L10n.t("guide.presets", "在导出面板按顺序应用预设") }
     static var cleanupKeys: String {
-        "↩  " + cleanupText("focus") + "    ← →  " + cleanupText("next") + "    ␣  " + cleanupText("preview") + "    Esc  " + cleanupText("back")
+        let grid = L10n.t("wb.view.grid", "网格") + " · ↩  " + cleanupText("focus") + "    ␣  " + cleanupText("preview") + "    Esc  " + L10n.t("alert.close", "关闭")
+        let groups = ["←  " + cleanupText("previous"), "→  " + cleanupText("next"), "␣  " + cleanupText("preview"),
+                      "Esc  " + cleanupText("back")].joined(separator: "    ")
+        return grid + "\n" + cleanupText("review") + " · " + groups
     }
+    static var closeCleanup: String { "Esc   " + L10n.t("alert.close", "关闭") + " · " + ShortcutAction.cleanup.title }
     static var reviewKeys: [String] {
         [
-            "1  2   " + cleanupText("keepOnly") + " (A / B)",
-            "↑  ↓   " + L10n.t("cleanup.compare.candidate", "对比图") + " B",
-            "⌫   " + cleanupText("stage") + " / " + cleanupText("unstage"),
+            "1   " + cleanupPairChoice(side: 0, compact: false),
+            "2   " + cleanupPairChoice(side: 1, compact: false),
+            "1  2   " + cleanupText("keepOnly") + " (A / B · 3+)",
+            "↑  ↓   " + L10n.t("cleanup.compare.candidate", "对比图") + " B (3+)",
+            "⌫   " + cleanupText("stage") + " · " + cleanupText("pending") + " → " + cleanupText("unstage"),
             "L   " + cleanupText("lock") + " / " + cleanupText("unlock"),
-            "B   " + cleanupText("both"), "S   " + cleanupText("later"), "X   " + cleanupText("ignore"),
+            "B   " + cleanupText("both"), "S   " + cleanupText("later"),
+            "X   " + cleanupText("ignore") + " · " + CleanupSection.visual.title + " / " + CleanupSection.similar.title,
         ]
     }
     static var fixed: String {
@@ -185,10 +192,7 @@ enum ContextHelp {
             ]
         case .compare: return Self.keys([.comparePane, .compareSync]) + ["Esc   " + L10n.t("ba.exit", "退出对比")]
         case .beforeAfter: return ["Esc   " + L10n.t("ba.exit", "退出对比")]
-        case .review(let library):
-            let exit = "Esc   " + L10n.t("alert.close", "关闭")
-            let undo = library ? cleanupText("undo") : L10n.t("menu.undo", "撤销")
-            return [Self.cleanupKeys] + Self.reviewKeys + ["⌘Z   " + undo, exit]
+        case .commands(let lines): return lines
         case .crop:
             return [
                 L10n.t("rot.bar.hint", "← → 微调 0.1°，按住 ⇧ 每次 1°"), "↩   " + L10n.t("rot.bar.done", "完成"),
@@ -205,11 +209,11 @@ enum ContextHelp {
                 }
                 return key.display + "   " + title
             }
-        case .video(let library):
+        case .video(let library, let gallery):
             return (library ? ["↩   " + ShortcutAction.playVideo.title] + Self.keys([.playVideo]) : [Self.transport])
-                + Self.keys([.prev, .next, .info, .filmstrip, .thumbnailGallery])
-        case .browse(let actions, let multiple, let canRate):
-            var hints = Self.keys([.prev, .next, .filmstrip, .thumbnailGallery, .info, .photoSearch] + actions)
+                + Self.keys([.prev, .next, .info, .filmstrip] + (gallery ? [.thumbnailGallery] : []))
+        case .browse(let actions, let multiple, let canRate, let gallery):
+            var hints = Self.keys([.prev, .next, .filmstrip] + (gallery ? [.thumbnailGallery] : []) + [.info, .photoSearch] + actions)
             if multiple, let selectionKey = Self.selectionKey { hints.insert(selectionKey, at: 0) }
             if canRate, let ratings = Self.ratings { hints.append(ratings) }
             return hints
@@ -234,7 +238,7 @@ extension AppDelegate {
         }
         var context = ContextHelp.current(window.contentViewController)
         if let cleanup = window.windowController as? CleanupWindowController {
-            context = .review(library: cleanup.run?.source.provider != nil)
+            context = cleanup.helpContext
         }
         #if !FLIPIC_PRO
             if window.windowController is ProjectDesk { context = .desk }
