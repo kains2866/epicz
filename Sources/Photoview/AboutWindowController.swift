@@ -4,7 +4,8 @@ import AppKit
     static let shared = AboutWindowController(window: nil)
 
     func present() {
-        if !isWindowLoaded { loadWindow() }
+        // AppKit can report a loaded controller after init(window: nil).
+        if window == nil { loadWindow() }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -13,6 +14,7 @@ import AppKit
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 680),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L10n.t("menu.about", "关于 Flipic")
+        window.isReleasedWhenClosed = false
 
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 580, height: 680))
         scroll.hasVerticalScroller = true
