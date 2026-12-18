@@ -440,7 +440,7 @@ import PhotoKitProtocolCore
             changing.analysisResult = image
             load.finish([], liveAssets(2, 2, ["2", "3"]))
             await waitForChange { interrupted.run?.finished == true }
-            changing.requests[1].finish(.cloud)
+            changing.requests.dropFirst().first?.finish(.cloud)
             await Task.yield()
             check(interrupted.run !== interruptedRun && !interrupted.stale && interrupted.run?.completed == 2 &&
                   interrupted.run?.reused == 1 && interrupted.run?.analyzed == 1 && interrupted.rows.first?.ids.count == 2,
@@ -1035,10 +1035,17 @@ import PhotoKitProtocolCore
                 check(button?.isEnabled == false && button?.accessibilityHelp()?.contains(cleanupText("kept")) == true,
                       "protected \(name) stays visible and explains the affected photo")
             }
-            for (name, size) in layouts.prefix(4) {
+            guard let protectedProbe = CleanupComparisonLayoutSelfTest(review, directory: screenshots, check: check) else { return 1 }
+            for (name, size) in layouts {
                 window.appearance = NSAppearance(named: name)
                 window.setContentSize(size)
                 await capture("protected", name, size)
+                let label = "sources-\(Int(size.width))-\(name == .aqua ? "light" : "dark")"
+                await protectedProbe.measure(label) {
+                    review.feedback(cleanupText("keptHint"))
+                    protectedProbe.checkpoint(label, capture: true)
+                    protectedProbe.bar.dismiss()
+                }
             }
             key(18, "1")
             key(19, "2")
@@ -1049,6 +1056,22 @@ import PhotoKitProtocolCore
             action("unlock.1")?.performClick(nil)
             check(!decisions.isLocked(b.key) && action("stage.1")?.isEnabled == false,
                   "unlocking does not override an earlier keep decision")
+            check(action("complete")?.isEnabled == true, "protected pairs can be completed without creating new protections")
+            if let menu = review.reviewMenu(ids: [b.id]), let index = menu.items.firstIndex(where: { $0.title.contains(cleanupText("removeKeep")) }) {
+                let other = decisions.makeSession()
+                do {
+                    let peer = CleanupKey(id: "files:other-group", version: "1")
+                    try other.setDecision(nil, between: b.key, and: peer)
+                    try other.setDecision(.keepBoth, between: b.key, and: peer)
+                } catch { return 1 }
+                menu.performActionForItem(at: index)
+                check(decisions.isKept(b.key), "a stale menu cannot remove the replacement decision from a second window")
+                guard let fresh = review.reviewMenu(ids: [b.id]), let remove = fresh.items.firstIndex(where: { $0.title.contains(cleanupText("removeKeep")) }) else { return 1 }
+                fresh.performActionForItem(at: remove)
+                check(!decisions.isKept(b.key) && decisions.isKept(a.key) && decisions.staged == prior, "release just the unmatched keep decision")
+                review.undoReview()
+                check(decisions.isKept(b.key), "an orphaned keep decision can be restored")
+            } else { check(false, "an unfiltered folder offers a way to resolve an unmatched keep record") }
             do { try decisions.remove(decisions.history.filter { $0.kind == .keepBoth }) } catch { return 1 }
             review.refresh()
             check(action("stage.1")?.isEnabled == true && action("keep.0")?.isEnabled == true &&
@@ -1489,6 +1512,16 @@ import PhotoKitProtocolCore
               "six choices leave four protected groups accessible without new decisions")
         skipping.undoReview()
         check(skipping.focused?.id == originalRows[9].id && skipStore.staged.count == 5, "undo targets the actual last decision")
+        if let key = skipRun.photos[originalRows[9].ids[0]]?.key, let peer = skipRun.photos[originalRows[1].ids[0]]?.key {
+            do { try skipStore.setDecision(.keepBoth, between: key, and: peer) } catch { check(false, "make keep record: \(error)"); return 1 }
+            skipping.refresh()
+            let keptMenu = skipping.reviewMenu(ids: [key.id])
+            let command = keptMenu?.items.first { $0.title.contains(cleanupText("keptSources")) }
+            check(command != nil, "a protected photo links to the decision that protects it")
+            if let keptMenu, let command { keptMenu.performActionForItem(at: keptMenu.index(of: command)) }
+            check(skipping.section == .kept && skipping.focused?.records.contains { $0.keys.contains(key) } == true &&
+                  skipStore.isKept(key) && skipStore.staged.count == 5, "viewing the source leaves every decision intact")
+        }
         skipping.finish(nil)
         // A locked sidecar can belong to a photo outside the currently visible scope.
         let bundles = fixtures.appendingPathComponent("bundles")

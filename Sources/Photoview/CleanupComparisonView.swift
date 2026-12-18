@@ -17,6 +17,7 @@ struct CleanupComparisonItem {
 final class CleanupComparisonView: NSView {
     var onSelection: ((Set<String>) -> Void)?
     var onAction: ((String, String) -> Void)?
+    var showKept: ((String, NSView) -> Void)?
     var keepImpact: ((String) -> Int)?
     var restriction: ((String, String) -> String)?
     var contextMenu: ((String) -> NSMenu?)?
@@ -323,6 +324,7 @@ final class CleanupComparisonView: NSView {
         panel.check.state = selected.contains(item.id) ? .on : .off
         panel.check.toolTip = title
         panel.check.setAccessibilityLabel(title)
+        panel.badges.onPress = item.kept ? { [weak self] badge in self?.showKept?(item.id, badge) } : nil
         panel.badges.configure(item)
         panel.detail.stringValue = item.detail
         panel.detail.toolTip = item.detail

@@ -56,7 +56,47 @@ struct CleanupRow {
     }
 }
 
+struct CleanupKeptSource {
+    let row: CleanupRow?
+    let records: [CleanupReviewRecord]
+    let canRemove: Bool
+}
+
 @MainActor enum CleanupReviewState {
+    static func keptSources(for key: CleanupKey, in rows: [CleanupRow], history: [CleanupReviewRecord],
+                            fullScope: Bool) -> [CleanupKeptSource] {
+        let visible = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let related = history.filter { record in
+            guard record.kind == .keepBoth else { return false }
+            if record.keys.contains(key) { return true }
+            return key.id.hasPrefix("files:") && CleanupFileProtections(history: [record]).isKept(key)
+        }
+        var sources = [CleanupKeptSource]()
+        for (batch, records) in Dictionary(grouping: related, by: { $0.batchID ?? $0.id }) {
+            let row = visible[batch.uuidString]
+            let visiblePairs = Set(row?.records ?? [])
+            if let row, !visiblePairs.isDisjoint(with: records) {
+                sources.append(CleanupKeptSource(row: row, records: row.records, canRemove: false))
+            }
+            // A partially visible batch can still protect this photo through
+            // unmatched pairs. Never remove an unrelated pair in that batch.
+            let missing = records.filter { !visiblePairs.contains($0) }
+            if !missing.isEmpty { sources.append(CleanupKeptSource(row: nil, records: missing, canRemove: fullScope)) }
+        }
+        return sources.sorted { ($0.records.first?.date ?? .distantPast) > ($1.records.first?.date ?? .distantPast) }
+    }
+
+    static func keptKeys(in photos: [String: CleanupPhoto], decisions: CleanupDecisions,
+                         history: [CleanupReviewRecord]? = nil) -> Set<CleanupKey> {
+        let kept = (history ?? decisions.history).filter { $0.kind == .keepBoth }
+        guard !kept.isEmpty else { return [] }
+        // Folder keys can inherit protection when the link count changes.
+        if photos.first?.key.hasPrefix("files:") == true {
+            return Set(photos.values.lazy.map(\.key).filter { decisions.isKept($0) })
+        }
+        return Set(kept.lazy.flatMap(\.keys).filter { photos[$0.id]?.key == $0 })
+    }
+
     private static var shared: CleanupDecisions?
     private static func directory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,

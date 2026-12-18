@@ -40,7 +40,7 @@ import AppKit
         for button in views.compactMap({ $0 as? NSButton }) {
             guard let id = button.identifier?.rawValue, id.hasPrefix("cleanup.") else { continue }
             let key = String(id.dropFirst(8))
-            if ["later", "both", "ignore", "complete", "keep", "stage"].contains(key) || key.hasSuffix(".0") || key.hasSuffix(".1") {
+            if ["actions", "later", "both", "ignore", "complete", "keep", "stage"].contains(key) || key.hasSuffix(".0") || key.hasSuffix(".1") {
                 controls.append((key.replacingOccurrences(of: "unlock", with: "lock"), button))
             }
         }
@@ -48,6 +48,9 @@ import AppKit
             guard let panel = pane.superview, let id = comparison.photoID(side: side), let name = flow.run?.photos[id]?.name,
                   let label = panel.subviews.first(where: { !$0.isHidden && ($0.toolTip == name || ($0 as? NSButton)?.action == NSSelectorFromString("selectPhoto:")) }) else { return nil }
             controls.append(("name.\(side)", label))
+            if let badge = panel.subviews.compactMap({ $0 as? CleanupComparisonBadges }).first, badge.onPress != nil {
+                controls.append(("source.\(side)", badge))
+            }
         }
         targets = controls
     }
@@ -141,23 +144,24 @@ import AppKit
         let elapsed = ProcessInfo.processInfo.systemUptime - start
         var line = String(format: "%.4f %@ %gx", elapsed, event, Double(scale))
         line += " feedback=\(!bar.isHidden) undo=\(!undo.isHiddenOrHasHiddenAncestor)"
-        func record(_ name: String, _ frame: CGRect, button: NSButton? = nil) {
+        func record(_ name: String, _ frame: CGRect, target: NSView? = nil) {
             let rect = frame.applying(CGAffineTransform(scaleX: scale, y: scale))
             line += String(format: " %@=[%.2f,%.2f,%.2f,%.2f]", name, rect.minX, rect.minY, rect.maxX, rect.maxY)
-            if hitTest && (button != nil || name.hasPrefix("canvas")) {
+            if hitTest && (target != nil || name.hasPrefix("canvas")) {
                 check(root.bounds.contains(root.convert(frame, from: nil)), "\(name) inside window at \(event)")
             }
             if initial { baseline[name] = rect }
             guard let old = baseline[name] else { return }
             worst = max(worst, abs(old.minX - rect.minX), abs(old.minY - rect.minY), abs(old.maxX - rect.maxX), abs(old.maxY - rect.maxY))
-            if hitTest, let button {
+            if hitTest, let target {
                 let point = NSPoint(x: old.midX / scale, y: old.midY / scale)
                 let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point)
-                if hit !== button && hit?.isDescendant(of: button) != true { miss = name }
+                if hit !== target && hit?.isDescendant(of: target) != true { miss = name }
             }
         }
         for (name, view) in targets where !view.isHiddenOrHasHiddenAncestor {
-            record(name, view.convert(view.bounds, to: nil), button: view as? NSButton)
+            let interactive = view is NSButton || view is CleanupComparisonBadges
+            record(name, view.convert(view.bounds, to: nil), target: interactive ? view : nil)
         }
         for (side, image) in images.enumerated() {
             record("canvas.\(side)", image.convert(image.bounds, to: nil))

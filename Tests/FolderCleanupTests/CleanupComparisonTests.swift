@@ -4,6 +4,74 @@ import XCTest
 @testable import Flipic
 
 final class CleanupComparisonTests: XCTestCase {
+    @MainActor func testInheritedAndOrphanedKeepSourcesRespectScopeAndVersion() throws {
+        let decisions = try CleanupDecisions(directory: nil)
+        let inode = CleanupKey(id: "files:vol:12", version: "v1")
+        let link = CleanupKey(id: inode.id + ":link:a", version: "v1")
+        let other = CleanupKey(id: "files:vol:35", version: "v1")
+        for (original, visible) in [(inode, link), (link, inode)] {
+            try decisions.setDecision(.keepBoth, between: original, and: other)
+            XCTAssertTrue(decisions.isKept(visible))
+            func sources(_ key: CleanupKey, _ full: Bool) -> [CleanupKeptSource] {
+                CleanupReviewState.keptSources(for: key, in: [], history: decisions.history, fullScope: full)
+            }
+            XCTAssertFalse(try XCTUnwrap(sources(visible, false).first).canRemove)
+            XCTAssertTrue(sources(.init(id: visible.id, version: "v2"), true).isEmpty)
+            let orphan = try XCTUnwrap(sources(visible, true).first)
+            XCTAssertTrue(orphan.canRemove)
+            XCTAssertNil(orphan.row)
+            try decisions.remove(orphan.records)
+            XCTAssertFalse(decisions.isKept(visible))
+            try decisions.undo()
+            XCTAssertTrue(decisions.isKept(visible))
+            try decisions.remove(orphan.records)
+        }
+    }
+
+    @MainActor func testKeepSourcesUseVersionAndBatchWithoutCountingPairsTwice() throws {
+        let decisions = try CleanupDecisions(directory: nil)
+        let keys = ["A", "B", "C", "D"].map { CleanupKey(id: $0, version: "1") }
+        let photos = Dictionary(uniqueKeysWithValues: keys.map { key in
+            (key.id, CleanupPhoto(key: key, file: nil, unit: nil, asset: nil, name: "same.jpg", pixels: .zero, date: nil))
+        })
+        try decisions.setDecision(.keepBoth, among: Array(keys.prefix(3)))
+        try decisions.setDecision(.keepBoth, between: keys[1], and: keys[3])
+        let batches = Dictionary(grouping: decisions.history) { $0.batchID ?? $0.id }
+        let rows = batches.map { CleanupRow(id: $0.key.uuidString, ids: $0.value.flatMap(\.keys).map(\.id), title: "", records: $0.value) }
+        let sources = CleanupReviewState.keptSources(for: keys[1], in: rows, history: decisions.history, fullScope: true).compactMap(\.row)
+        XCTAssertEqual(sources.count, 2)
+        XCTAssertEqual(CleanupReviewState.keptKeys(in: photos, decisions: decisions), Set(keys))
+        XCTAssertTrue(CleanupReviewState.keptSources(for: .init(id: "B", version: "0"), in: rows, history: decisions.history, fullScope: true).isEmpty)
+        for (i, row) in sources.enumerated() {
+            try decisions.remove(row.records)
+            XCTAssertEqual(decisions.isKept(keys[1]), i == 0)
+        }
+        try decisions.undo()
+        XCTAssertTrue(decisions.isKept(keys[1]))
+    }
+
+    @MainActor func testPartialKeepBatchSeparatesVisiblePairsFromUnmatchedProtection() throws {
+        let decisions = try CleanupDecisions(directory: nil)
+        let keys = ["A", "B", "C"].map { CleanupKey(id: $0, version: "1") }
+        try decisions.setDecision(.keepBoth, among: keys)
+        let history = decisions.history
+        let visible = try XCTUnwrap(history.first { !$0.keys.contains(keys[2]) })
+        let row = CleanupRow(id: try XCTUnwrap(visible.batchID).uuidString, ids: ["A", "B"], title: "", records: [visible])
+        func sources(_ full: Bool) -> [CleanupKeptSource] {
+            CleanupReviewState.keptSources(for: keys[1], in: [row], history: decisions.history, fullScope: full)
+        }
+        XCTAssertEqual(sources(false).count, 2)
+        XCTAssertFalse(sources(false).contains(where: \.canRemove))
+        let missing = try XCTUnwrap(sources(true).first(where: \.canRemove))
+        XCTAssertEqual(missing.records.map(\.keys), [[keys[1], keys[2]]])
+        try decisions.remove(missing.records)
+        XCTAssertTrue(decisions.isKept(keys[1]))
+        XCTAssertEqual(sources(true).compactMap(\.row).map(\.id), [row.id])
+        XCTAssertEqual(decisions.decision(keys[0], keys[2]), .keepBoth)
+        try decisions.undo()
+        XCTAssertEqual(Set(decisions.history), Set(history))
+    }
+
     @MainActor func testOverlappingPairsNeverExtendTheFirstDecisionToTheThirdPhoto() throws {
         let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C"].map { id in
             (id, CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,

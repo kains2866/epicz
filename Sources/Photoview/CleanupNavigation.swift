@@ -1,4 +1,5 @@
 import AppKit
+import CleanupCore
 
 /// Native rounded bezels have transparent insets. Draw all comparison backgrounds
 /// in the same bounds, leaving labels, symbols, keyboard focus and tracking to AppKit.
@@ -215,38 +216,75 @@ extension CleanupWindowController: NSMenuDelegate {
         let rowID: String?
         let section: CleanupSection
         weak var run: CleanupRun?
+        var versions = [CleanupKey]()
+        var source: CleanupKeptSource?
+        var keptKey: CleanupKey?
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         // Keep the pull-down's title item. Never mutate a tracking menu on scan updates.
         while menu.numberOfItems > 1 { menu.removeItem(at: 1) }
+        menu.autoenablesItems = false
+        if let focused, focused.record == nil {
+            for id in focused.ids { addKeptSources(id, to: menu) }
+        }
         let maintenance = actionKeys.filter { ["full", "stop", "undo", "staleDrafts"].contains($0) }
+        if menu.numberOfItems > 1 && !maintenance.isEmpty { menu.addItem(.separator()) }
         addCommands(maintenance, to: menu, ids: selected)
+    }
+
+    func showKeptMenu(_ id: String, at badge: NSView) {
+        let menu = NSMenu()
+        addKeptSources(id, to: menu)
+        if menu.numberOfItems > 0 { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: badge.bounds.maxY), in: badge) }
+    }
+
+    private func addKeptSources(_ id: String, to menu: NSMenu) {
+        guard !stale, !checking, !mutation.isBusy, let run, run.valid, run.historyCurrent,
+              let photo = run.photos[id], decisions?.isKept(photo.key) == true else { return }
+        let sources = keptSources(for: photo.key)
+        guard !sources.isEmpty else { return }
+        let side = comparisonSide(id).map { $0 == 0 ? "A · " : "B · " } ?? ""
+        let label = cleanupText("keptSources") + " · " + side + photo.name
+        let target: NSMenu
+        if sources.count > 1 {
+            target = NSMenu()
+            menu.addItem(withTitle: label, action: nil, keyEquivalent: "").submenu = target
+        } else { target = menu }
+        for source in sources {
+            var detail = cleanupText(source.canRemove ? "removeKeep" : "noSource")
+            if let row = source.row {
+                let others = row.ids.filter { $0 != id }.compactMap { run.photos[$0]?.name }
+                detail = others.prefix(2).joined(separator: ", ") + (others.count > 2 ? "…" : "")
+            }
+            if let date = source.records.first?.date { detail += " · " + date.formatted(date: .numeric, time: .standard) }
+            let title = sources.count > 1 ? detail : label + " · " + detail
+            let item = target.addItem(withTitle: title, action: #selector(performAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = Command(key: "keptSources", ids: [id], rowID: row?.id, section: section,
+                                             run: run, source: source, keptKey: photo.key)
+        }
     }
 
     func reviewMenu(ids: Set<String>) -> NSMenu? {
         guard !ids.isEmpty, !checking, !mutation.isBusy else { return nil }
         let keys = availableActions(for: ids).filter { !["stop", "full", "undo", "suggested", "remove", "staleDrafts"].contains($0) }
-        guard !keys.isEmpty else { return nil }
         let menu = NSMenu()
+        if ids.count == 1, let id = ids.first { addKeptSources(id, to: menu) }
         addCommands(keys, to: menu, ids: ids)
-        return menu
+        return menu.numberOfItems == 0 ? nil : menu
     }
 
     func actionTitle(_ key: String, ids: Set<String>) -> String {
         switch key {
         case "staleDrafts": return L10n.f("cleanup.ui.staleDrafts", "移除无法匹配的待删除标记 (%d)", obsoleteDrafts.count)
         case "keep":
-            if let row, let id = ids.first, ids.count == 1 {
-                let side = row.ids.count == 2 ? " (\(row.ids.first == id ? "A" : "B"))" : ""
-                return cleanupKeepTitle(keepImpact(for: id), compact: false, isPair: row.ids.count == 2) + side
+            if row != nil, let id = ids.first, ids.count == 1 {
+                return cleanupKeepTitle(keepImpact(for: id), compact: false)
             }
             let queued = L10n.f("cleanup.ui.pendingCount", "%d 张待删除", keepImpact(excluding: ids))
             return "\(cleanupText("keep")) (\(ids.count)) · \(queued)"
         case "stage", "unstage":
-            if let focused, focused.ids.count == 2, let id = ids.first, ids.count == 1 {
-                return cleanupText(key) + " (\(focused.ids.first == id ? "A" : "B"))"
-            }
             let count = key == "stage" ? stageImpact(for: ids) : ids.count
             return cleanupText(key) + " (\(count))"
         case "remove", "delete", "trash":
@@ -261,7 +299,9 @@ extension CleanupWindowController: NSMenuDelegate {
         for key in keys {
             let item = NSMenuItem(title: actionTitle(key, ids: ids), action: #selector(performAction(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = Command(key: key, ids: ids, rowID: row?.id, section: section, run: run)
+            let versions = focused?.ids.compactMap { run?.photoForReview($0)?.key } ?? []
+            if let focused, versions.count != focused.ids.count, !["full", "stop"].contains(key) { item.isEnabled = false }
+            item.representedObject = Command(key: key, ids: ids, rowID: row?.id, section: section, run: run, versions: versions)
             if key == "full" { item.toolTip = cleanupText("fullHint") }
             menu.addItem(item)
         }
@@ -270,6 +310,11 @@ extension CleanupWindowController: NSMenuDelegate {
     @objc private func performAction(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? Command, let scan = action.run, scan === run,
               action.section == section, action.rowID == row?.id else { return }
+        if let key = action.keptKey, let source = action.source { showKeptSource(source, key: key); return }
+        if !action.versions.isEmpty {
+            guard action.versions.count == focused?.ids.count,
+                  action.versions == focused?.ids.compactMap({ scan.photoForReview($0)?.key }) else { return }
+        }
         performReviewAction(action.key, targets: action.ids)
     }
 }
