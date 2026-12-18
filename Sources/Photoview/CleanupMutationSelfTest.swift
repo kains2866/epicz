@@ -419,6 +419,17 @@ enum CleanupMutationSelfTest {
         try check(rejected.isEmpty && !mutation.canUndo && locked.allSatisfy { fm.fileExists(atPath: $0.path) })
     }
 
+    // Simulate a main thread waiting for PhotoKit while the transaction
+    // needs a fresh review decision. A stalled review must reject the write.
+    @MainActor
+    private static func testStalledReview(_ review: @escaping () -> Bool) throws {
+        let rejected = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            if !review() { rejected.signal() }
+        }
+        try check(rejected.wait(timeout: .now() + 5) == .success)
+    }
+
     @MainActor
     private static func testLibrary() async throws {
         let source = Source()
@@ -441,6 +452,8 @@ enum CleanupMutationSelfTest {
         submit([item])
         try check(source.requests.count == 1 && source.requests[0].0 == [item] && results.count == 4)
         try check(mutation.isBusy && CleanupMutation.busy && !mutation.canUndo)
+        guard let review = source.transactionCheck else { throw Failure.check(#line) }
+        try testStalledReview(review)
         source.requests[0].1(.failure(.cancelled))
         try check(results.count == 5 && results.last?.0 == [] && results.last?.1 == nil && !CleanupMutation.busy)
         submit([item])
@@ -469,7 +482,15 @@ enum CleanupMutationSelfTest {
         var membershipProvider: SystemPhotoLibraryMembership? { SystemPhotoLibraryMembership(access: self) }
         var canEditAlbumMembership: Bool { permission == .allowed }
         var requests: [([LibraryImageItem], (Result<Void, LibraryDeletionError>) -> Void)] = []
+        var transactionCheck: (() -> Bool)?
         var albumWrites = 0
+
+        func delete(_ items: [LibraryImageItem], whileCurrent: @escaping () -> Bool,
+                    completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
+            guard whileCurrent() else { return completion(.failure(.changed)) }
+            transactionCheck = whileCurrent
+            delete(items, completion: completion)
+        }
 
         func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
             requests.append((items, completion))
