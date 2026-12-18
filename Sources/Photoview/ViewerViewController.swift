@@ -3260,7 +3260,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc private func settingsDidChange(_ note: Notification) {
-        switch ViewerSettingsChange.read(note) {
+        let change = ViewerSettingsChange.read(note)
+        switch change {
         case .mergeRawJPEG:
             refreshRawJPEGList()
         case .sort:
@@ -3297,25 +3298,24 @@ final class ViewerViewController: NSViewController, GalleryHost {
             fileNameBar.isHidden = !Self.showFileName || folder.current == nil
             view.needsLayout = true
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
-        case .thumbs:
-            // 缩略图大小变了：格子、栏高一起改，按新尺寸重新取缩略图
-            let selection = filmstrip.collectionView.selectionIndexPaths
-            filmstrip.applyThumbSize(height: filmstripHeight)
-            ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
-            filmstrip.collectionView.reloadData()
+        case .thumbs, .transparencyGrid:
+            // 这两项只改变缩略图外观，照片和顺序不变，可按原索引恢复多选。
+            let collection = filmstrip.collectionView
+            let selection = collection.selectionIndexPaths
+            if change == .thumbs {
+                filmstrip.applyThumbSize(height: filmstripHeight)
+                ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
+            }
+            collection.reloadData()
             if selection.count > 1 && !needsReselection {
-                filmstrip.collectionView.selectionIndexPaths = selection
+                collection.selectionIndexPaths = selection
                 filmstrip.scrollTo(index: folder.index)
             } else {
                 syncFilmstripSelection()
             }
-            if imageView.isFit { imageView.fit() }
+            if change == .thumbs && imageView.isFit { imageView.fit() }
         case .backdrop:
             applyBackdropStyle()
-        case .transparencyGrid:
-            // 缩略图栏里带透明的格子跟着换底（大图由 ZoomableImageView 自己接）
-            filmstrip.collectionView.reloadData()
-            syncFilmstripSelection()
         case .liveText:
             scheduleLiveText(restart: true)
         case .hdr:

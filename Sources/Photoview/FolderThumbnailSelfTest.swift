@@ -107,7 +107,7 @@ extension FilmstripCenterSelfTest {
             let url = (directory ?? dir).appendingPathComponent("\(n).png")
             let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                     space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                                    bitmapInfo: (color.alphaComponent < 1 ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue)!
             context.setFillColor(color.cgColor)
             context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
             let image = context.makeImage()!
@@ -212,7 +212,7 @@ extension FilmstripCenterSelfTest {
             })
             collection.selectionIndexPaths = selected
             try write(2, .magenta)
-            try write(1, .black)
+            try write(1, .clear)
             NotificationCenter.default.post(name: Notification.Name("FlipicPhotosOverwritten"), object: [replaced, partner])
             collection.layoutSubtreeIfNeeded()
             check([replaced, partner].allSatisfy { url in
@@ -222,6 +222,20 @@ extension FilmstripCenterSelfTest {
                   "overwriting selected photos preserves the export selection")
             deliver("overwrite")
             filled("overwrite")
+            let savedGrid = ZoomableImageView.showsTransparencyGrid
+            let current = model.current?.url
+            for enabled in [!savedGrid, savedGrid] {
+                ZoomableImageView.showsTransparencyGrid = enabled
+                SettingsWindowController.notify(.transparencyGrid)
+                collection.layoutSubtreeIfNeeded()
+                deliver("transparency grid")
+                let cells = collection.visibleItems().compactMap { $0 as? FilmstripItem }
+                check(cells.first { $0.representedURL == partner }?.debugChecker == enabled &&
+                      cells.first { $0.representedURL == replaced }?.debugChecker == false,
+                      "transparency grid \(enabled) updates only the transparent thumbnail")
+                check(collection.selectionIndexPaths == selected && model.current?.url == current &&
+                      Set(viewer.actionURLs) == [partner, replaced], "transparency grid \(enabled) preserves the selected photos and current image")
+            }
             reload()
             try FileManager.default.removeItem(at: dir.appendingPathComponent("3.png"))
             _ = model.syncWithDisk(removing: true)
