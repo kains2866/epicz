@@ -396,8 +396,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         }
         if CommandLine.arguments.contains("--selfupdatetest") || CommandLine.arguments.contains("--selfupdatenow") {
-            guard ProcessInfo.processInfo.environment["FLIPIC_UPDATE_FEED"] != nil, UpdateChecker.feedURL != nil else {
-                NSLog("SELFUPDATE requires an explicit FLIPIC_UPDATE_FEED")
+            guard UpdateChecker.feedURL?.isFileURL == true else {
+                NSLog("SELFUPDATE requires a local GitHub release fixture in FLIPIC_UPDATE_FEED")
                 exit(1)
             }
             // 用 FLIPIC_UPDATE_FEED 指向的版本信息走一遍自动更新。
@@ -1239,7 +1239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runTagTest(outDir: outDir, photos: photos)
             }
         } else if CommandLine.arguments.contains("--updatestattest") {
-            UpdateStatSelfTest.run()   // 检查更新请求的区间、Pro 标记和默认开启的自测，最后一行 UPDATESTAT
+            UpdateStatSelfTest.run()   // 核对应用标识、更新源及自动检查设置
         } else if let i = CommandLine.arguments.firstIndex(of: "--exportopttest"), i + 1 < CommandLine.arguments.count {
             // --exportopttest <工作文件夹> [RAW 文件]：导出选项（元数据、长边、大小限制、sRGB、批量转换）的自测，最后一行 EXPORTTEST summary
             let outDir = CommandLine.arguments[i + 1]
@@ -1893,30 +1893,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 检查更新
 
+    private var checkingManually = false
+
     /// 打开了自动检查才会联网；启动几秒后再查，不和打开图片抢时间
     private func scheduleAutoUpdateCheck() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard self?.checkingManually == false else { return }
             UpdateChecker.checkIfDue { release in
+                guard self?.checkingManually == false else { return }
                 self?.activeViewer?.showUpdateBanner(release)
             }
         }
     }
 
     @objc func checkForUpdates(_ sender: Any?) {
-        UpdateChecker.check { result in
+        guard !checkingManually else { return }
+        checkingManually = true
+        UpdateChecker.check { [weak self] result in
+            defer { self?.checkingManually = false }
             let alert = NSAlert()
             switch result {
             case .newer(let r):
                 alert.messageText = L10n.f("update.available", "Flipic %@ 可以更新了", r.version)
-                alert.informativeText = L10n.f("update.availableInfoAuto", "你现在用的是 %@。点「立即更新」会自动下载、校验并替换，完成后重新打开，设置都会保留。", UpdateChecker.currentVersion)
-                alert.addButton(withTitle: L10n.t("update.now", "立即更新"))
-                alert.addButton(withTitle: L10n.t("update.later", "以后再说"))
-                if alert.runModal() == .alertFirstButtonReturn { Updater.shared.install(r) }
+                alert.informativeText = L10n.f("update.availableInfo", "你现在用的是 %@。下载后把新版拖进「应用程序」替换即可，设置都会保留。", UpdateChecker.currentVersion)
+                alert.addButton(withTitle: L10n.t("update.download", "下载新版"))
+                alert.addButton(withTitle: L10n.t("update.releaseNotes", "查看版本说明"))
+                alert.addButton(withTitle: L10n.t("update.later", "以后再说")).keyEquivalent = "\u{1b}"
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: NSWorkspace.shared.open(r.download)
+                case .alertSecondButtonReturn: NSWorkspace.shared.open(r.notes)
+                default: break
+                }
             case .upToDate(let v):
                 alert.messageText = L10n.f("update.upToDate", "已经是最新版本（%@）", v)
                 alert.runModal()
             case .failed(let why):
-                alert.messageText = L10n.t("update.failed", "暂时连不上官网，稍后再试")
+                alert.messageText = L10n.t("update.failed", "暂时无法检查更新，请稍后再试。")
                 alert.informativeText = why
                 alert.runModal()
             }

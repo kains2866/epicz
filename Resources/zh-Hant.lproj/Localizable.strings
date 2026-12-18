@@ -384,12 +384,13 @@ Return  重新命名目前圖片
 "update.download" = "下載新版";
 "update.later" = "以後再說";
 "update.upToDate" = "已經是最新版本（%@）";
-"update.failed" = "暫時連不上官網，請稍後再試";
+"update.failed" = "暫時無法檢查更新，請稍後再試。";
+"update.releaseNotes" = "查看版本說明";
 "update.skip" = "不再提醒這個版本";
 "set.update" = "更新：";
 "set.autoUpdate" = "自動檢查更新（每天一次）";
 "set.checkNow" = "現在檢查";
-"set.updateNote" = "預設每天自動檢查一次。每次只傳送：軟體版本號、安裝了多久（不到 7 天、7–29 天、30 天或以上三檔之一）、Pro 是否已啟用。不含任何能識別你的資訊。";
+"set.updateNote" = "啟動時從 GitHub 檢查新版本。下載後需手動安裝。";
 "set.hdr" = "HDR：";
 "set.hdrCheck" = "顯示 HDR 照片的高光";
 "set.hdrNote" = "iPhone 等拍攝的 HDR 照片，亮部會比一般白色更亮，和系統「預覽程式」看到的一樣。HDR 照片佔用的記憶體是一般照片的兩倍。";

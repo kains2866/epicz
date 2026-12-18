@@ -384,12 +384,13 @@ Return  현재 이미지 이름 변경
 "update.download" = "다운로드";
 "update.later" = "나중에";
 "update.upToDate" = "최신 버전입니다(%@)";
-"update.failed" = "웹사이트에 연결할 수 없습니다. 잠시 후 다시 시도하세요";
+"update.failed" = "업데이트를 확인할 수 없습니다. 잠시 후 다시 시도하세요.";
+"update.releaseNotes" = "릴리스 노트 보기";
 "update.skip" = "이 버전은 다시 알리지 않기";
 "set.update" = "업데이트:";
 "set.autoUpdate" = "자동으로 업데이트 확인(하루 한 번)";
 "set.checkNow" = "지금 확인";
-"set.updateNote" = "기본적으로 하루에 한 번 자동으로 확인합니다. 앱 버전, 설치 후 경과 기간(7일 미만, 7~29일, 30일 이상 중 하나), Pro 활성화 여부만 전송합니다. 사용자를 식별할 수 있는 정보는 포함되지 않습니다.";
+"set.updateNote" = "앱을 시작할 때 GitHub에서 새 버전을 확인합니다. 다운로드한 업데이트는 직접 설치하세요.";
 "set.hdr" = "HDR:";
 "set.hdrCheck" = "HDR 사진의 밝은 영역 표시";
 "set.hdrNote" = "iPhone 등으로 찍은 HDR 사진의 밝은 부분이 일반 흰색보다 밝게 보입니다(미리보기와 동일). HDR 사진은 일반 사진보다 메모리를 두 배 사용합니다.";

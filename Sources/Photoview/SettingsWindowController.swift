@@ -158,7 +158,7 @@ final class SettingsWindowController: NSWindowController {
                     print("settings", index, w.frame, visible)
                     precondition(visible.contains(w.frame))
                     capture(root.view, "pane-\(index)")
-                    if index == 1, let scroll = root.view.subviews.flatMap(\.subviews).first(where: { $0 is NSScrollView }) as? NSScrollView,
+                    if index == 0 || index == 1, let scroll = root.view.subviews.flatMap(\.subviews).first(where: { $0 is NSScrollView }) as? NSScrollView,
                        let document = scroll.documentView {
                         let bottom = document.bounds.height - scroll.contentView.bounds.height
                         precondition(bottom > 0)
@@ -166,7 +166,7 @@ final class SettingsWindowController: NSWindowController {
                         scroll.reflectScrolledClipView(scroll.contentView)
                         w.layoutIfNeeded()
                         precondition(abs(document.visibleRect.maxY - document.bounds.maxY) <= 1)
-                        capture(root.view, "viewing-bottom")
+                        capture(root.view, index == 0 ? "general-bottom" : "viewing-bottom")
                     }
                 }
                 w.orderOut(nil)
@@ -905,7 +905,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         ]
         if UpdateChecker.feedURL != nil {
             rows.append([label(L10n.t("set.update", "更新：")), updateRow])
-            rows.append(spacerRow(note(L10n.t("set.updateNote", "默认每天自动检查一次。每次只发送：软件版本号、安装了多久（不到 7 天、7–29 天、30 天或以上三档之一）、Pro 是否已激活。不含任何能识别你的信息。"))))
+            rows.append(spacerRow(note(L10n.t("set.updateNote", "启动时从 GitHub 检查新版本。下载后需手动安装。"))))
         }
         if CrashReporter.endpoint() != nil {
             rows.append([label(L10n.t("set.crash", "崩溃报告：")), crashAsk])

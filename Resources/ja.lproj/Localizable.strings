@@ -384,12 +384,13 @@ Return  表示中の画像を名称変更
 "update.download" = "ダウンロード";
 "update.later" = "あとで";
 "update.upToDate" = "最新バージョンです（%@）";
-"update.failed" = "Web サイトに接続できません。しばらくしてからお試しください";
+"update.failed" = "アップデートを確認できませんでした。しばらくしてからお試しください。";
+"update.releaseNotes" = "リリースノートを表示";
 "update.skip" = "このバージョンは通知しない";
 "set.update" = "アップデート：";
 "set.autoUpdate" = "自動的に確認（1 日 1 回）";
 "set.checkNow" = "今すぐ確認";
-"set.updateNote" = "既定では 1 日 1 回自動で確認します。送るのは、アプリのバージョン、インストールからの期間（7 日未満、7～29 日、30 日以上の 3 区分のいずれか）、Pro が有効かどうかだけです。あなたを特定できる情報は含まれません。";
+"set.updateNote" = "起動時に GitHub で最新版を確認します。ダウンロード後は手動でインストールしてください。";
 "set.hdr" = "HDR：";
 "set.hdrCheck" = "HDR 写真のハイライトを表示";
 "set.hdrNote" = "iPhone などで撮った HDR 写真は、明るい部分が通常の白より明るく表示されます（プレビューと同じ）。HDR 写真は通常の写真の 2 倍のメモリを使います。";

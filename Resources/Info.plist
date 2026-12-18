@@ -46,6 +46,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>116</string>
+	<key>EpiczUpdateFeedURL</key>
+	<string>https://api.github.com/repos/kains2866/epicz/releases/latest</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.photography</string>
 	<key>LSMinimumSystemVersion</key>

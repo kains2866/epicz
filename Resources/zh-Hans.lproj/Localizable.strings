@@ -396,12 +396,13 @@ Esc  先关掉右上角的照片信息
 "update.download" = "下载新版";
 "update.later" = "以后再说";
 "update.upToDate" = "已经是最新版本（%@）";
-"update.failed" = "暂时连不上官网，稍后再试";
+"update.failed" = "暂时无法检查更新，请稍后再试。";
+"update.releaseNotes" = "查看版本说明";
 "update.skip" = "不再提醒这个版本";
 "set.update" = "更新：";
 "set.autoUpdate" = "自动检查更新（每天一次）";
 "set.checkNow" = "现在检查";
-"set.updateNote" = "默认每天自动检查一次。每次只发送：软件版本号、安装了多久（不到 7 天、7–29 天、30 天或以上三档之一）、Pro 是否已激活。不含任何能识别你的信息。";
+"set.updateNote" = "启动时从 GitHub 检查新版本。下载后需手动安装。";
 "set.hdr" = "HDR：";
 "set.hdrCheck" = "显示 HDR 照片的高光";
 "set.hdrNote" = "iPhone 等拍的 HDR 照片，亮部会比普通白更亮，和系统「预览」看到的一样。HDR 照片占用的内存是普通照片的两倍。";
