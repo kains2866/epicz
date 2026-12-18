@@ -69,6 +69,7 @@ struct CleanupSavedLibrary: Codable, Sendable {
         var order = [String]()
         var session = CleanupScanSession()
         var missing = Set<String>()
+        var analyzedCount = 0
         var needsDigest = [String]()
         var representatives = [String]()
         var ambiguous = false
@@ -101,6 +102,7 @@ struct CleanupSavedLibrary: Codable, Sendable {
                 }
             }
             guard entry.analyzed else { continue }
+            result.analyzedCount += 1
             if let digest = result.photos[id]?.digest {
                 guard representatives[digest] == nil else { continue }
                 representatives[digest] = id

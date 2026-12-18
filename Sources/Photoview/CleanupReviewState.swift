@@ -4,6 +4,7 @@ import CleanupCore
 enum CleanupSection: String, CaseIterable {
     case duplicate, visual, similar, quality, later, kept, ignored, done, locked, pending
     var flat: Bool { self == .quality || self == .pending || self == .locked }
+    var groupsPhotos: Bool { self == .duplicate || self == .visual || self == .similar }
     var title: String {
         switch self {
         case .duplicate: return CleanupCategory.duplicate.title
@@ -15,7 +16,7 @@ enum CleanupSection: String, CaseIterable {
 
 struct CleanupRow {
     let id: String
-    let ids: [String]
+    var ids: [String]
     let title: String
     var keeper: String?
     var keeperVotes: Int?
@@ -24,6 +25,14 @@ struct CleanupRow {
     var records: [CleanupReviewRecord] = []
     var pendingPrefix = ""
     var record: CleanupReviewRecord? { records.first }
+
+    @MainActor func fullyProtected(_ photos: [String: CleanupPhoto], missing: Set<String>, decisions: CleanupDecisions) -> Bool {
+        guard record == nil, ids.count > 1 else { return false }
+        return ids.allSatisfy { id in
+            guard let key = photos[id]?.key, !key.version.isEmpty, !missing.contains(id), !decisions.isStaged(key) else { return false }
+            return decisions.isKept(key) || decisions.isLocked(key)
+        }
+    }
 
     func keeperExplanation(photos: [String: CleanupPhoto]) -> String? {
         guard let votes = keeperVotes else { return nil }
@@ -47,7 +56,82 @@ struct CleanupRow {
     }
 }
 
+struct CleanupKeptSource {
+    let row: CleanupRow?
+    let records: [CleanupReviewRecord]
+    let canRemove: Bool
+}
+
 @MainActor enum CleanupReviewState {
+    static func keptSources(for key: CleanupKey, in rows: [CleanupRow], history: [CleanupReviewRecord],
+                            fullScope: Bool) -> [CleanupKeptSource] {
+        let visible = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let related = history.filter { record in
+            guard record.kind == .keepBoth else { return false }
+            if record.keys.contains(key) { return true }
+            return key.id.hasPrefix("files:") && CleanupFileProtections(history: [record]).isKept(key)
+        }
+        var sources = [CleanupKeptSource]()
+        for (batch, records) in Dictionary(grouping: related, by: { $0.batchID ?? $0.id }) {
+            let row = visible[batch.uuidString]
+            let visiblePairs = Set(row?.records ?? [])
+            if let row, !visiblePairs.isDisjoint(with: records) {
+                sources.append(CleanupKeptSource(row: row, records: row.records, canRemove: false))
+            }
+            // A partially visible batch can still protect this photo through
+            // unmatched pairs. Never remove an unrelated pair in that batch.
+            let missing = records.filter { !visiblePairs.contains($0) }
+            if !missing.isEmpty { sources.append(CleanupKeptSource(row: nil, records: missing, canRemove: fullScope)) }
+        }
+        return sources.sorted { ($0.records.first?.date ?? .distantPast) > ($1.records.first?.date ?? .distantPast) }
+    }
+
+    static func keptKeys(in photos: [String: CleanupPhoto], decisions: CleanupDecisions,
+                         history: [CleanupReviewRecord]? = nil) -> Set<CleanupKey> {
+        let kept = (history ?? decisions.history).filter { $0.kind == .keepBoth }
+        guard !kept.isEmpty else { return [] }
+        // Folder keys can inherit protection when the link count changes.
+        if photos.first?.key.hasPrefix("files:") == true {
+            return Set(photos.values.lazy.map(\.key).filter { decisions.isKept($0) })
+        }
+        return Set(kept.lazy.flatMap(\.keys).filter { photos[$0.id]?.key == $0 })
+    }
+
+    static func pendingBytes(for keys: Set<CleanupKey>, run: CleanupRun, decisions: CleanupDecisions) -> Int64? {
+        guard case .folder = run.source, run.valid, run.finished, run.photos.count == run.total,
+              !keys.isEmpty, decisions.canDelete else { return nil }
+        var items = [CleanupDeletionItem]()
+        for key in keys {
+            guard let photo = run.photos[key.id], photo.key == key, !key.version.isEmpty,
+                  decisions.isStaged(key), !decisions.isKept(key), !decisions.isLocked(key),
+                  !run.missing.contains(key.id), photo.digest != nil, let file = photo.file else { return nil }
+            items.append(.init(key: key, bytes: file.bytes, hardLink: file.hardLink,
+                               resources: file.companionIDs.map { CleanupResource(id: $0, bytes: 0) }))
+        }
+        return bundleBytes(items, companionOwners: run.companionOwners, decisions: decisions) { run.photos[$0] != nil }
+    }
+
+    // Each bundle's byte count already includes its sidecars. A companion
+    // may itself be the primary file of a photo that stays in the folder.
+    static func bundleBytes(_ items: [CleanupDeletionItem], companionOwners: [String: [String]],
+                            decisions: CleanupDecisions, isPrimary: (String) -> Bool) -> Int64? {
+        let ids = Set(items.map(\.key.id))
+        var resources = Set<String>()
+        var total: Int64 = 0
+        for item in items {
+            guard let bytes = item.bytes, bytes >= 0, !item.hardLink else { return nil }
+            for resource in [item.key.id] + item.resources.map(\.id) {
+                guard resources.insert(resource).inserted, ids.contains(resource) || !isPrimary(resource),
+                      !(companionOwners[resource] ?? []).contains(where: { !ids.contains($0) }),
+                      !decisions.isLocked(.init(id: resource, version: "")) else { return nil }
+            }
+            let (next, overflow) = total.addingReportingOverflow(bytes)
+            guard !overflow else { return nil }
+            total = next
+        }
+        return total
+    }
+
     private static var shared: CleanupDecisions?
     private static func directory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,

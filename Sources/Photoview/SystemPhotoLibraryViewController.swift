@@ -14,7 +14,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) lazy var tools = SystemPhotoLibraryToolsView(target: self)
     var helpContext: ContextHelp {
         if let comparison { return comparison.grid == nil ? .beforeAfter : .compare }
-        if reviewView != nil { return .review(library: true) }
         if let draft = editorHost.current {
             guard draft.canAdjust else { return .edit([]) }
             if !draft.canStartCrop { return .crop }
@@ -27,19 +26,25 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if slideshow.active { return .slideshow(library: true) }
         if searchIsMounted, view.window?.firstResponder is NSTextView { return .search }
         guard let selected else { return .empty }
-        if selected.isVideo { return .video(library: true) }
+        func viewerHelp(_ context: ContextHelp) -> ContextHelp {
+            guard reviewView != nil else { return context }
+            var lines = context.lines + ContextHelp.keys([.cleanup])
+            if video.status == nil, liveStatus == nil { lines.append(ContextHelp.closeCleanup) }
+            return .commands(lines)
+        }
+        if selected.isVideo { return viewerHelp(.video(library: true, gallery: canEnterGallery)) }
+        func available(_ action: Selector) -> Bool {
+            validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: ""))
+        }
         var actions: [ShortcutAction] = []
-        if livePhotoAvailable { actions.append(.playLive) }
-        if canUseSavedStill { actions.append(.lutPanel) }
+        if available(#selector(playLivePhoto(_:))) { actions.append(.playLive) }
+        if available(#selector(toggleLUTPanel(_:))) { actions.append(.lutPanel) }
         if exportCommands(nil).isEnabled(.export) { actions.append(.exportAs) }
         if canZoomToEye { actions.append(.zoomEye) }
-        func available(_ action: Selector) -> Bool {
-            validateComparison(NSMenuItem(title: "", action: action, keyEquivalent: "")) == true
-        }
         if available(#selector(toggleCompare(_:))) { actions.append(.compare) }
         if available(#selector(toggleBeforeAfter(_:))) { actions.append(.beforeAfter) }
-        return .browse(actions, multiple: available(#selector(compareSelection(_:))),
-                       canRate: source.supportsNativeRatings && writableProperties(nil) != nil)
+        return viewerHelp(.browse(actions, multiple: available(#selector(compareSelection(_:))),
+                                  canRate: source.supportsNativeRatings && writableProperties(nil) != nil, gallery: canEnterGallery))
     }
     private var detailsPanel: InfoPanelView?
     private let detailsLayout = ViewerInfoPanelCoordinator()
@@ -573,11 +578,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             // Ordinary PhotoKit notifications can arrive while the user is
             // comparing. Invalidate immediately, then refresh the viewer on exit.
             // A narrowed permission still requires immediate scope revalidation.
-            if let review = self.reviewView, !self.source.hasLimitedAccess {
+            if let review = self.reviewView {
                 self.cleanupSnapshot?.discard()
                 self.reviewRefreshPending = true
                 review.libraryChanged()
-                return
+                if !self.source.hasLimitedAccess { return }
             }
             self.revalidateSnapshot(changedIDs: ids)
         }

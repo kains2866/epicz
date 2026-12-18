@@ -4,6 +4,7 @@ import CleanupCore
 import CryptoKit
 import os
 import PhotoKitProtocolCore
+import SQLite3
 import XCTest
 @testable import Flipic
 
@@ -52,6 +53,36 @@ import XCTest
                        changes: { old in old == Data([token]) ? [] : changes }, isCurrent: { true })
     }
 
+    func testSnapshotWriteFailurePreservesSinglePhotoCacheForRecovery() async throws {
+        let (root, index) = try fixture()
+        let ticket = await index.begin(namespace: "photos:fixture")
+        XCTAssertTrue(ticket.persistent)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(root.appendingPathComponent("index/index.sqlite").path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, """
+            CREATE TRIGGER block_snapshot BEFORE INSERT ON snapshots
+            BEGIN SELECT RAISE(ABORT, 'synthetic snapshot failure'); END;
+            """, nil, nil, nil), SQLITE_OK)
+        let library = try provider()
+        let assets = FakeAssets(count: 2, modificationDate: stamp)
+        assets.cleanupHistory = history(1)
+        let first = CleanupRun(.photos(library, assets, "All", nil, false), full: false, index: index)
+        first.start()
+        try await waitUntil { first.finished }
+        XCTAssertTrue(first.indexFailed)
+        let missing = try await index.snapshot(ticket: ticket)
+        XCTAssertNil(missing)
+        XCTAssertEqual(sqlite3_exec(db, "DROP TRIGGER block_snapshot", nil, nil, nil), SQLITE_OK)
+        let retry = try await scan(library, assets, index: index)
+        XCTAssertEqual(retry.reused, 2)
+        XCTAssertEqual(retry.analyzed, 0)
+        XCTAssertEqual(retry.restored, 0)
+        let saved = try await index.snapshot(ticket: ticket)
+        XCTAssertEqual(saved?.token, Data([1]))
+        await index.end(ticket)
+    }
+
     func testUnchangedPhotosDoNotWalkAssetsAfterReopen() async throws {
         let (_, index) = try fixture()
         let library = try provider()
@@ -82,6 +113,8 @@ import XCTest
         XCTAssertEqual(reopened.order, first.order)
         XCTAssertEqual(reopened.session.duplicates, first.session.duplicates)
         XCTAssertEqual(reopened.analyzed, 0)
+        XCTAssertEqual(reopened.restored, 64)
+        XCTAssertEqual(reopened.reused, 0, "restoring saved groups must not report per-photo cache lookups")
         XCTAssertTrue(library.requests.isEmpty)
         XCTAssertEqual(assets.reads - baseline, 0)
     }
@@ -391,9 +424,22 @@ import XCTest
         XCTAssertNotNil(preview)
         XCTAssertFalse(run.indexFailed)
         XCTAssertEqual(run.refreshedCount, 6)
+        XCTAssertEqual(run.restored, count - 6)
+        XCTAssertEqual(run.reused, 0)
         XCTAssertTrue(run.session.duplicates.isEmpty)
         XCTAssertEqual(run.order.count, count - 6)
         XCTAssertEqual(run.order.first, prefix + "6")
+        let decisions = try CleanupDecisions(directory: nil)
+        try decisions.setDecision(.keepBoth, between: run.photos[prefix + "6"]!.key, and: run.photos[prefix + "7"]!.key)
+        var samples = [Double]()
+        for _ in 0..<21 {
+            let start = ProcessInfo.processInfo.systemUptime
+            let kept = CleanupReviewState.keptKeys(in: run.photos, decisions: decisions)
+            samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            XCTAssertEqual(kept.count, 2)
+        }
+        samples.sort()
+        print("Cleanup kept count=\(run.photos.count) medianMs=\(samples[10]) p95Ms=\(samples[19])")
         XCTAssertEqual(assets.reads, 0)
         XCTAssertTrue(library.cleanupReads.isEmpty)
         XCTAssertTrue(library.analysisNames.isEmpty)

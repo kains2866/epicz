@@ -192,6 +192,10 @@ extension CleanupWindowController {
         guard !mutation.isBusy, !checking, availableActions(for: selection).contains(key) else { return }
         if key == "full" { full = true; restart(); return }
         guard let run, let decisions else { return }
+        if key != "stop", run.source.provider != nil, !run.historyCurrent || run.namespace != run.source.namespace {
+            libraryChanged()
+            return
+        }
         let keys = Set(selection.compactMap { run.photoForReview($0)?.key })
         func target(_ affected: Set<CleanupKey>) -> String {
             if affected.count == 1, let key = affected.first, let photo = run.photoForReview(key.id), photo.key == key { return photo.name }
@@ -264,6 +268,10 @@ extension CleanupWindowController {
                 try decisions.setDecision(choice, among: members, exact: section == .duplicate)
             }
             continueReview(after: key)
+            if key == "keep", selection.count == 1, let id = selection.first, let photo = run.photos[id] {
+                let remaining = relatedGroupCount(for: selection) - (focused?.ids.contains(id) == true ? 1 : 0)
+                if remaining > 0 { message += " · " + L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", photo.name, remaining) }
+            }
             feedback(message, undoable: true)
         } catch { feedback(cleanupText("error")) }
     }
@@ -359,14 +367,19 @@ extension CleanupWindowController {
         let finish: (Set<String>, String?) -> Void = { [self] succeeded, message in
             checking = false
             defer { closeIfDetached() }
-            if !succeeded.isEmpty || mutation.fileRevision != revision { changed = true; invalidate() }
+            if !succeeded.isEmpty || mutation.fileRevision != revision {
+                changed = true
+                if files || albumOnly { invalidate() }
+            }
             if !run.pendingReview.unavailable.isEmpty, self.run === run, !stale {
                 updateProgress(run)
             } else if let message { notice.stringValue = message; notice.toolTip = message }
             if !succeeded.isEmpty {
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
-                do { try decisions.finishDeletion(of: keys) } catch { notice.stringValue = cleanupText("error") }
+                do { try decisions.finishDeletion(of: keys) } catch { invalidate(message: cleanupText("error")); return }
             }
+            finishLibraryCheck(deleted: !files && !albumOnly && !succeeded.isEmpty,
+                               failure: files || !run.pendingReview.unavailable.isEmpty ? nil : message)
             refresh()
         }
         if !run.finished {
@@ -388,7 +401,7 @@ extension CleanupWindowController {
         }
         checking = true; controls()
         guard confirm(plan, title: title, warning: warning, run: run, destructive: true, albumOnly: albumOnly) else {
-            checking = false; controls(); closeIfDetached(); return
+            checking = false; finishLibraryCheck(); controls(); closeIfDetached(); return
         }
         let current = { [weak self] in
             sameQueue() && self?.canDelete == true &&
@@ -431,12 +444,13 @@ extension CleanupWindowController {
     }
 
     var canUndo: Bool {
-        run?.restoring != true && !checking && !mutation.isBusy && window?.attachedSheet == nil &&
-            (mutation.hasUndo(after: decisions?.lastUndoTime) ? mutation.canUndo : decisions?.canUndo == true)
+        guard run?.restoring != true, !checking, !mutation.isBusy, window?.attachedSheet == nil else { return false }
+        if mutation.hasUndo(after: decisions?.lastUndoTime) { return mutation.canUndo }
+        return !stale && decisions?.canUndo == true
     }
 
     func undoReview() {
-        guard run?.restoring != true, decisions?.canUndo == true, !checking, !mutation.isBusy else { return }
+        guard !stale, run?.restoring != true, decisions?.canUndo == true, !checking, !mutation.isBusy else { return }
         do {
             let time = decisions?.lastUndoTime
             try decisions?.undo()

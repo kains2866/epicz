@@ -662,6 +662,13 @@ enum SystemPhotoLibraryPicksSelfTest {
             let original = Shortcuts.combo(for: .rate3)
             defer { Shortcuts.set(original, for: .rate3) }
             Shortcuts.set(KeyCombo(keyCode: 38, mods: .command, chars: "j"), for: .rate3)
+            viewer.toggleCleanup(nil)
+            defer { viewer.reviewView?.finish(nil) }
+            try expect(viewer.reviewView != nil && viewer.helpContext.lines.contains(ContextHelp.closeCleanup),
+                       "the still viewer closes the background cleanup window with Escape")
+            try expect(ContextHelp.ratings.map(viewer.helpContext.lines.contains) == true &&
+                       !viewer.helpContext.lines.contains { $0.hasPrefix("1   ") },
+                       "the Photos viewer keeps its custom rating keys during cleanup")
             let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: "j", charactersIgnoringModifiers: "j",
                 isARepeat: false, keyCode: 38)!

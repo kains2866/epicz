@@ -65,7 +65,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         #if !FLIPIC_PRO
         if beforeAfterComparison.isActive { return .beforeAfter }
         #endif
-        if cleanup != nil { return .review(library: false) }
+        if let cleanup {
+            // Cleanup disables the corresponding menu items, but the canvas still
+            // handles plain navigation and display keys. Mark and rating writes are blocked.
+            let browsing: [ShortcutAction] = folder.current == nil ? [] : [.prev, .next, .filmstrip, .info]
+            var lines = ContextHelp.keys(browsing.filter { Shortcuts.combo(for: $0)?.isMenuCombo == false } + [.cleanup])
+            if cleanup.canUndo && !(view.window?.firstResponder is NSText) { lines.append("⌘Z   " + L10n.t("menu.undo", "撤销")) }
+            return .commands(lines)
+        }
         if isStraightening { return .crop }
         if slideshowActive { return .slideshow(library: false) }
         if showingFolderSearch, view.window?.firstResponder is NSTextView { return .search }

@@ -268,20 +268,28 @@ enum SystemPhotoLibraryLiveSelfTest {
         }
         let canvasShortcut = KeyCombo(keyCode: 5, chars: "g")
         Shortcuts.set(canvasShortcut, for: .playLive)
+        viewer.toggleCleanup(nil)
+        window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
+        check(viewer.reviewView != nil && viewer.validateMenuItem(command) &&
+              viewer.helpContext.lines.contains(canvasShortcut.display + "   " + ShortcutAction.playLive.title),
+              "the focused Live Photo viewer still accepts its playback key with Cleanup open")
         if let press = keyEvent(canvasShortcut), let repeated = keyEvent(canvasShortcut, repeated: true) {
             let count = source.liveRequests.count
             window.sendEvent(press)
             window.sendEvent(repeated)
             check(source.liveRequests.count == count + 1 && source.liveRequests.last.map { !source.cancelled.contains($0.token) } == true,
                   "the canvas handles a configured single-key shortcut once")
+            check(!viewer.helpContext.lines.contains(ContextHelp.closeCleanup), "Escape first stops Live Photo playback")
         } else { check(false, "canvas shortcut events are available") }
         let background = source.liveRequests.last
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         if let live { background?.finish(.photo(live)) } else { background?.finish(.cloud) }
         check(background.map { source.cancelled.contains($0.token) } == true && player() == nil,
               "changing key windows cannot start motion in the background gallery")
+        check(viewer.helpContext.lines.contains(ContextHelp.closeCleanup), "Escape can close Cleanup after motion stops")
         canvas.onEscape?()
+        check(viewer.reviewView == nil, "Escape closes Cleanup from the still viewer")
         viewer.playLivePhoto(command)
         let albumRequest = source.liveRequests.last
         SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)

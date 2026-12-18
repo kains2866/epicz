@@ -180,6 +180,23 @@ private final class ThumbnailView: NSView {
 
 /// Show all status symbols even when there isn't room for a translated caption.
 final class CleanupComparisonBadges: NSView {
+    var onPress: ((NSView) -> Void)?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let view = super.hitTest(point) else { return nil }
+        return onPress == nil ? view : self
+    }
+    override func mouseDown(with event: NSEvent) {
+        if let onPress { onPress(self) } else { super.mouseDown(with: event) }
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return false }
+        onPress(self)
+        return true
+    }
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if onPress != nil { addCursorRect(bounds, cursor: .pointingHand) }
+    }
     private static func iconWidth(_ count: Int) -> CGFloat { CGFloat(6 + count * 15) }
     static let maximumIconWidth = iconWidth(3) // kept or suggested, staged and locked
     private let caption = NSTextField(labelWithString: "")
@@ -214,7 +231,9 @@ final class CleanupComparisonBadges: NSView {
         if item.staged { add("trash.fill", cleanupText("pending"), .systemOrange) }
         if item.locked { add("lock.fill", cleanupText("locked"), .white) }
         isHidden = labels.isEmpty
-        let summary = labels + [item.suggestionReason].compactMap { $0 }
+        setAccessibilityRole(onPress == nil ? .staticText : .button)
+        window?.invalidateCursorRects(for: self)
+        let summary = labels + [item.suggestionReason, onPress == nil ? nil : cleanupText("keptSources")].compactMap { $0 }
         toolTip = summary.isEmpty ? nil : summary.joined(separator: ", ")
         setAccessibilityLabel(toolTip)
         iconsWidth = Self.iconWidth(labels.count)

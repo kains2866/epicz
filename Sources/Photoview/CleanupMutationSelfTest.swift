@@ -1,5 +1,5 @@
 #if DEBUG
-import Foundation
+import AppKit
 import Photos
 import CleanupCore
 
@@ -46,7 +46,9 @@ enum CleanupMutationSelfTest {
         try Data("replacement".utf8).write(to: c, options: .atomic)
         _ = try write("raw.dng")
         _ = try write("side.xmp")
-        let mutation = CleanupMutation()
+        let owner = NSWindow()
+        let review = CleanupWindowController(parent: owner, source: .folder(FolderModel())) { _ in }
+        let mutation = review.mutation
         let reviews = try CleanupDecisions(directory: nil)
         try reviews.setSeen(true, for: CleanupKey(id: "earlier", version: "1"))
         let files = ["a": [a], "b": [b], "c": [c], "raw": [raw], "side": [side]]
@@ -54,6 +56,8 @@ enum CleanupMutationSelfTest {
             mutation.trash(files, known: known, expected: expected) { continuation.resume(returning: ($0, $1)) }
         }
         try check(result.0 == ["a", "b"] && result.1 != nil && mutation.canUndo)
+        review.invalidate()
+        try check(review.canUndo)
         try check(mutation.hasUndo(after: reviews.lastUndoTime))
         let later = CleanupKey(id: "later", version: "1")
         try reviews.setStaged(true, for: [later])
@@ -93,8 +97,10 @@ enum CleanupMutationSelfTest {
         ViewerViewController.lastTrash = nil
         try check(try Data(contentsOf: b) == Data("occupied".utf8))
         try fm.moveItem(at: b, to: directory.appendingPathComponent("occupied"))
-        await withCheckedContinuation { continuation in mutation.undo { _ in continuation.resume() } }
-        try check(!mutation.canUndo && !mutation.isBusy)
+        review.undo()
+        let limit = Date().addingTimeInterval(10)
+        while review.checking && Date() < limit { try await Task.sleep(for: .milliseconds(10)) }
+        try check(!review.canUndo && !mutation.canUndo && !mutation.isBusy)
         try check(try Data(contentsOf: b) == Data("b.jpg".utf8))
         try check(try Data(contentsOf: link) == Data("a.jpg".utf8))
 
