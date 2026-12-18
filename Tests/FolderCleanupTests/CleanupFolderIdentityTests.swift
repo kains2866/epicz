@@ -116,6 +116,35 @@ final class CleanupFolderIdentityTests: XCTestCase {
         let group = try XCTUnwrap(scan.session.duplicates.values.first)
         XCTAssertEqual(Set(group.compactMap { scan.photos[$0]?.name }), ["a.jpg", "b.jpg", "copy.jpg"])
         XCTAssertEqual(Set(group.filter { scan.photos[$0]?.file?.hardLink == true }).count, 2)
+        let decisions = try CleanupDecisions(directory: nil)
+        let linked = try XCTUnwrap(scan.photos.values.first { $0.name == "a.jpg" })
+        let copy = try XCTUnwrap(scan.photos.values.first { $0.name == "copy.jpg" })
+        try decisions.setStaged(true, for: [copy.key])
+        XCTAssertEqual(CleanupReviewState.pendingBytes(for: decisions.staged, run: scan, decisions: decisions), Int64(bytes.count))
+        try decisions.setStaged(true, for: [linked.key])
+        XCTAssertNil(CleanupReviewState.pendingBytes(for: decisions.staged, run: scan, decisions: decisions))
+        try decisions.undo()
+        try decisions.setStaged(true, for: [.init(id: copy.id, version: "obsolete")])
+        XCTAssertNil(CleanupReviewState.pendingBytes(for: decisions.staged, run: scan, decisions: decisions))
+    }
+
+    @MainActor func testPendingSizeRejectsSharedResourcesAndOverflow() throws {
+        let store = try CleanupDecisions(directory: nil)
+        let first = CleanupKey(id: "files:A", version: "1"), second = CleanupKey(id: "files:B", version: "1")
+        let sidecar = CleanupResource(id: "files:XMP", bytes: 0)
+        let a = CleanupDeletionItem(key: first, bytes: 300, resources: [sidecar])
+        let b = CleanupDeletionItem(key: second, bytes: 200)
+        func size(_ items: [CleanupDeletionItem], owners: [String: [String]] = [:], others: Set<String> = []) -> Int64? {
+            CleanupReviewState.bundleBytes(items, companionOwners: owners, decisions: store, isPrimary: others.contains)
+        }
+        XCTAssertEqual(size([a, b]), 500)
+        XCTAssertNil(size([a], owners: [sidecar.id: [first.id, second.id]]))
+        XCTAssertNil(size([a], others: [sidecar.id]))
+        XCTAssertNil(size([a, .init(key: second, bytes: 200, resources: [sidecar])]))
+        XCTAssertNil(size([a, .init(key: second, bytes: Int64.max)]))
+        XCTAssertNil(size([.init(key: second, bytes: nil)]))
+        try store.setLocked(true, for: CleanupKey(id: sidecar.id, version: "1"))
+        XCTAssertNil(size([a]))
     }
 
     func testPhotoKitDigestPreservesResourceCounts() throws {

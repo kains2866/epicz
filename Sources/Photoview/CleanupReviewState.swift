@@ -97,6 +97,41 @@ struct CleanupKeptSource {
         return Set(kept.lazy.flatMap(\.keys).filter { photos[$0.id]?.key == $0 })
     }
 
+    static func pendingBytes(for keys: Set<CleanupKey>, run: CleanupRun, decisions: CleanupDecisions) -> Int64? {
+        guard case .folder = run.source, run.valid, run.finished, run.photos.count == run.total,
+              !keys.isEmpty, decisions.canDelete else { return nil }
+        var items = [CleanupDeletionItem]()
+        for key in keys {
+            guard let photo = run.photos[key.id], photo.key == key, !key.version.isEmpty,
+                  decisions.isStaged(key), !decisions.isKept(key), !decisions.isLocked(key),
+                  !run.missing.contains(key.id), photo.digest != nil, let file = photo.file else { return nil }
+            items.append(.init(key: key, bytes: file.bytes, hardLink: file.hardLink,
+                               resources: file.companionIDs.map { CleanupResource(id: $0, bytes: 0) }))
+        }
+        return bundleBytes(items, companionOwners: run.companionOwners, decisions: decisions) { run.photos[$0] != nil }
+    }
+
+    // Each bundle's byte count already includes its sidecars. A companion
+    // may itself be the primary file of a photo that stays in the folder.
+    static func bundleBytes(_ items: [CleanupDeletionItem], companionOwners: [String: [String]],
+                            decisions: CleanupDecisions, isPrimary: (String) -> Bool) -> Int64? {
+        let ids = Set(items.map(\.key.id))
+        var resources = Set<String>()
+        var total: Int64 = 0
+        for item in items {
+            guard let bytes = item.bytes, bytes >= 0, !item.hardLink else { return nil }
+            for resource in [item.key.id] + item.resources.map(\.id) {
+                guard resources.insert(resource).inserted, ids.contains(resource) || !isPrimary(resource),
+                      !(companionOwners[resource] ?? []).contains(where: { !ids.contains($0) }),
+                      !decisions.isLocked(.init(id: resource, version: "")) else { return nil }
+            }
+            let (next, overflow) = total.addingReportingOverflow(bytes)
+            guard !overflow else { return nil }
+            total = next
+        }
+        return total
+    }
+
     private static var shared: CleanupDecisions?
     private static func directory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,

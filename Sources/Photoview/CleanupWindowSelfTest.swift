@@ -447,6 +447,34 @@ import PhotoKitProtocolCore
                   "rebuild from current assets and reuse the unchanged analysis")
             check(interrupted.debugProgressText.contains(L10n.f("cleanup.ui.reused", "已复用 %d 张", 1)),
                   "make actual cache hits visible after recovery")
+            let token = await changingIndex.begin(namespace: "photos:fixture")
+            let snapshot = try? await changingIndex.snapshot(ticket: token)
+            await changingIndex.end(token)
+            check(snapshot?.token == Data([2]), "only the recovered scope can publish its snapshot")
+            if let panel = interrupted.window, let root = panel.contentView {
+                panel.setContentSize(NSSize(width: 640, height: 420))
+                interrupted.notice.stringValue = cleanupText("updates")
+                interrupted.controls()
+                await Task.yield()
+                root.layoutSubtreeIfNeeded()
+                let buttons = descendants(root).filter {
+                    !$0.isHiddenOrHasHiddenAncestor && ["cleanup.primary", "cleanup.suggested"].contains($0.identifier?.rawValue ?? "")
+                }
+                check(root.bounds.width <= 641 && buttons.count == 2 && buttons.allSatisfy { root.bounds.contains($0.convert($0.bounds, to: root)) },
+                      "narrow grid keeps both review buttons within reach")
+                let status = descendants(root).first { $0.identifier?.rawValue == "cleanup.scanProgress" } as? NSTextField
+                let hits = L10n.f("cleanup.ui.reused", "已复用 %d 张", 1)
+                if let status, let end = status.stringValue.range(of: hits)?.upperBound {
+                    let visible = String(status.stringValue[..<end]) as NSString
+                    let width = visible.size(withAttributes: [.font: status.font ?? NSFont.systemFont(ofSize: 12)]).width
+                    check(!status.isHiddenOrHasHiddenAncestor && status.bounds.width >= width,
+                          "narrow status exposes reuse with a notice (\(width) in \(status.bounds.width))")
+                } else { check(false, "missing reuse status") }
+                if let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+                    root.cacheDisplay(in: root.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: screenshots.appendingPathComponent("reused-640.png"))
+                }
+            }
         }
         interrupted.finish(nil)
         partial.discard()
@@ -945,6 +973,12 @@ import PhotoKitProtocolCore
                 key(code, character)
                 guard let run = review.run, let decisions = review.decisions else { return 1 }
                 let history = CleanupReviewState.rows(category, run: run, decisions: decisions)
+                if category == .kept {
+                    let expected = Set(group.ids.compactMap { run.photos[$0]?.key })
+                    check(CleanupReviewState.keptKeys(in: run.photos, decisions: decisions) == expected &&
+                          review.debugReviewSummary.contains(L10n.f("cleanup.ui.keptPhotos", "已保留 %d 张", 3)),
+                          "the summary counts each kept version once")
+                }
                 check(review.rows.isEmpty && history.count == 1 && Set(history[0].ids) == Set(group.ids) && decisions.staged.isEmpty,
                       "\(character) moves the whole group to \(category) without queuing photos")
                 action("undo")?.performClick(nil)
@@ -1566,8 +1600,14 @@ import PhotoKitProtocolCore
         }
         check(skipping.focused == nil && skipping.rows.count == 4 && skipStore.staged.count == 6,
               "six choices leave four protected groups accessible without new decisions")
+        check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.protectedGroups", "%d 组受保护", 4)) &&
+              !skipping.debugReviewSummary.contains(cleanupText("reviewedAll")), "the grid still identifies protected groups")
+        let queuedBytes = skipStore.staged.compactMap { skipRun.photos[$0.id]?.file?.bytes }.reduce(0, +)
+        check(CleanupReviewState.pendingBytes(for: skipStore.staged, run: skipRun, decisions: skipStore) == queuedBytes && queuedBytes > 0,
+              "only verified, distinct files contribute to the estimated pending size")
         skipping.undoReview()
         check(skipping.focused?.id == originalRows[9].id && skipStore.staged.count == 5, "undo targets the actual last decision")
+        check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.remaining", "还需对比 %d 组", 1)), "undo restores remaining group count")
         if let key = skipRun.photos[originalRows[9].ids[0]]?.key, let peer = skipRun.photos[originalRows[1].ids[0]]?.key {
             do { try skipStore.setDecision(.keepBoth, between: key, and: peer) } catch { check(false, "make keep record: \(error)"); return 1 }
             skipping.refresh()

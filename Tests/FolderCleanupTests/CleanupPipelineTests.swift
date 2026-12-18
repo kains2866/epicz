@@ -429,6 +429,17 @@ import XCTest
         XCTAssertTrue(run.session.duplicates.isEmpty)
         XCTAssertEqual(run.order.count, count - 6)
         XCTAssertEqual(run.order.first, prefix + "6")
+        let decisions = try CleanupDecisions(directory: nil)
+        try decisions.setDecision(.keepBoth, between: run.photos[prefix + "6"]!.key, and: run.photos[prefix + "7"]!.key)
+        var samples = [Double]()
+        for _ in 0..<21 {
+            let start = ProcessInfo.processInfo.systemUptime
+            let kept = CleanupReviewState.keptKeys(in: run.photos, decisions: decisions)
+            samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            XCTAssertEqual(kept.count, 2)
+        }
+        samples.sort()
+        print("Cleanup kept count=\(run.photos.count) medianMs=\(samples[10]) p95Ms=\(samples[19])")
         XCTAssertEqual(assets.reads, 0)
         XCTAssertTrue(library.cleanupReads.isEmpty)
         XCTAssertTrue(library.analysisNames.isEmpty)

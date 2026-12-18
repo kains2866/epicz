@@ -45,6 +45,11 @@ private final class CleanupPanel: NSWindow {
     private var sectionChosen = false
     private var counts = [CleanupSection: Int]()
     private var reviewGroups = [Set<String>]()
+    private var protectedGroups = Set<String>()
+    private var keptRows = [CleanupRow]()
+    private var keptCount = 0
+    private var pendingSize: String?
+    private var reviewedSections = Set<CleanupSection>()
     private var feedbackUndoTime: TimeInterval?
     private var undoDestinations = [TimeInterval: (group: String, active: String?)]()
     private var otherChecks = [String: CleanupKey]()
@@ -53,9 +58,8 @@ private final class CleanupPanel: NSWindow {
     private let scopeTitle = NSTextField(labelWithString: "")
     private let sectionButton = NSPopUpButton()
     private let sidebar = NSStackView()
-    private var keptRows = [CleanupRow]()
-    private var protectedGroups = Set<String>()
     private let status = NSTextField(labelWithString: "")
+    private let reviewSummary = NSTextField(labelWithString: "")
     let notice = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
     private let indexHint = NSButton()
@@ -78,6 +82,7 @@ private final class CleanupPanel: NSWindow {
     private let position = NSTextField(labelWithString: "")
     // Keep this row visible during comparison so progress and safety messages never shift the canvas.
     private let tools = NSStackView()
+    private let scanRow = NSStackView()
     private let footer = NSStackView()
     private lazy var footerMinimum = footer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     private let selectionCount = NSTextField(labelWithString: "")
@@ -111,6 +116,7 @@ private final class CleanupPanel: NSWindow {
     var debugSummary: String { "\(debugScopeText) \(debugProgressText) \(rows.count)" }
     var debugScopeText: String { initial.canExpand ? scope.title : scopeTitle.stringValue }
     var debugProgressText: String { status.stringValue }
+    var debugReviewSummary: String { reviewSummary.stringValue }
 
     convenience init(parent: NSWindow, library: CleanupLibraryReview, onClose: @escaping (Bool) -> Void) {
         self.init(parent: parent, source: library.source, onClose: onClose)
@@ -236,22 +242,27 @@ private final class CleanupPanel: NSWindow {
         progress.controlSize = .small
         status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         status.textColor = .secondaryLabelColor
+        reviewSummary.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        reviewSummary.identifier = .init("cleanup.reviewSummary")
+        status.identifier = .init("cleanup.scanProgress")
         notice.textColor = .secondaryLabelColor
-        for label in [status, notice, feedbackLabel] {
+        for label in [status, reviewSummary, notice, feedbackLabel] {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         let top = NSStackView(views: [back, sectionButton, scopeTitle, scope, previous, position, next, NSView(), pendingButton, pause, actions])
-        for view in [status, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
+        for view in [status, reviewSummary, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
             tools.addArrangedSubview(view)
         }
-        tools.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        tools.setClippingResistancePriority(.defaultHigh, for: .horizontal)
         notice.setContentCompressionResistancePriority(.init(410), for: .horizontal)
+        reviewSummary.setContentCompressionResistancePriority(.init(320), for: .horizontal)
         status.setContentCompressionResistancePriority(.init(210), for: .horizontal)
         for button in [pause, pendingButton, primary, suggestedButton, removeButton] {
             button.cell?.lineBreakMode = .byTruncatingTail
             button.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         }
+        suggestedButton.setContentCompressionResistancePriority(.init(280), for: .horizontal)
         footer.distribution = .fill
         footerMinimum.isActive = true
         footer.setClippingResistancePriority(.defaultLow, for: .horizontal)
@@ -329,7 +340,8 @@ private final class CleanupPanel: NSWindow {
         main.spacing = 16
         main.setHuggingPriority(.init(1), for: .vertical)
         body.heightAnchor.constraint(equalTo: main.heightAnchor).isActive = true
-        let stack = NSStackView(views: [top, tools, main, feedbackRow, footer])
+        scanRow.isHidden = true
+        let stack = NSStackView(views: [top, scanRow, tools, main, feedbackRow, footer])
         stack.orientation = .vertical
         stack.distribution = .fill
         stack.alignment = .leading
@@ -402,11 +414,16 @@ private final class CleanupPanel: NSWindow {
         let count = counts[.pending, default: 0]
         let pendingTitle = count > 0 ? L10n.f("cleanup.ui.pendingCount", "%d 张待删除", count) : cleanupText("pending")
         let compact = width < 820 && pendingButton.image != nil
+        for button in [previous, next] {
+            button.imagePosition = compact && button.image != nil ? .imageOnly : .noImage
+        }
         pendingButton.imagePosition = compact ? .imageLeading : .noImage
         // Bordered buttons ignore contentTintColor. Color only the trash symbol.
         pendingButton.symbolConfiguration = compact && count > 0 ? pendingSymbol : nil
         pendingButton.title = compact ? String(count) : pendingTitle
-        pendingButton.toolTip = pendingTitle
+        let pendingDetail = [pendingTitle, stale ? nil : pendingSize].compactMap { $0 }.joined(separator: " · ")
+        pendingButton.toolTip = pendingDetail
+        pendingButton.setAccessibilityHelp(pendingDetail)
         pendingButton.setAccessibilityLabel(pendingTitle)
 
         // Long translations and multiple selections can otherwise squeeze
@@ -437,7 +454,26 @@ private final class CleanupPanel: NSWindow {
         scope.isHidden = !initial.canExpand || (focused != nil && size.width < 920)
         indexHint.isHidden = section == .pending || run?.source.provider == nil || run?.namespace == nil ||
             run?.indexDisabled != true || stale || !notice.stringValue.isEmpty
-        status.isHidden = status.stringValue.isEmpty || (focused != nil && isScanFinished && indexHint.isHidden && !stale)
+        // Grid actions and safety notices can otherwise squeeze the hit count
+        // out of view. Keep the comparison height independent of status changes.
+        let separate = focused == nil && size.width < 1100
+        let destination = separate ? scanRow : tools
+        if !destination.arrangedSubviews.contains(status) {
+            (separate ? tools : scanRow).removeArrangedSubview(status)
+            status.removeFromSuperview()
+            destination.insertArrangedSubview(status, at: 0)
+        }
+        scanRow.isHidden = !separate || status.stringValue.isEmpty
+        status.isHidden = status.stringValue.isEmpty
+        notice.toolTip = notice.stringValue.isEmpty ? nil : notice.stringValue
+        reviewSummary.isHidden = stale || reviewSummary.stringValue.isEmpty || run?.stopped == true || run?.restoring == true
+        if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {
+            let compact = "\(index + 1) / \(rows.count)"
+            let title = section.groupsPhotos ? L10n.f("cleanup.ui.position", "第 %1$d / %2$d 组", index + 1, rows.count) : compact
+            position.stringValue = size.width < 820 ? compact : title
+            position.toolTip = title
+            position.setAccessibilityLabel(title)
+        }
     }
     @objc private func chooseSection(_ sender: NSButton) {
         sectionButton.selectItem(at: sender.tag)
@@ -693,9 +729,10 @@ private final class CleanupPanel: NSWindow {
         refreshingLibrary = false
         comparisonBeforeSync = nil
         selectionBeforeSync = nil
+        counts.removeAll(); expanded.removeAll(); reviewGroups.removeAll()
         protectedGroups.removeAll()
         keptRows.removeAll()
-        counts.removeAll(); expanded.removeAll(); reviewGroups.removeAll()
+        reviewedSections.removeAll(); pendingSize = nil; keptCount = 0
         clearFeedback(); undoDestinations.removeAll(); otherChecks.removeAll()
         focused = nil; current = nil; selected.removeAll(); rows = []
         comparison.clear(); gallery.clear()
@@ -779,6 +816,7 @@ private final class CleanupPanel: NSWindow {
                     self.selectionBeforeSync = nil
                     self.focused = nil; self.current = nil; self.rows = []
                     self.otherChecks.removeAll(); self.expanded.removeAll()
+                    self.reviewedSections.removeAll()
                     self.comparison.clear(); self.gallery.clear()
                     self.window?.makeFirstResponder(self.grid)
                 }
@@ -796,8 +834,7 @@ private final class CleanupPanel: NSWindow {
             }
             self.updateProgress(scan)
             if batch {
-                if self.focused != nil && self.comparisonBeforeSync == nil && self.notice.stringValue.isEmpty { self.notice.stringValue = cleanupText("updates") }
-                self.refresh()
+                self.refresh(published: true)
             }
         }
         if resumed != nil {
@@ -853,9 +890,9 @@ private final class CleanupPanel: NSWindow {
         let reused = scan.reused - resumedCounts.reused
         let restored = scan.restored - resumedCounts.restored
         let analyzed = scan.analyzed - resumedCounts.analyzed
-        if resumedCounts.completed > 0 { parts.append(L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", resumedCounts.completed)) }
-        if restored > 0 { parts.append(L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored)) }
         if reused > 0 { parts.append(L10n.f("cleanup.ui.reused", "已复用 %d 张", reused)) }
+        if restored > 0 { parts.append(L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored)) }
+        if resumedCounts.completed > 0 { parts.append(L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", resumedCounts.completed)) }
         if analyzed > 0 { parts.append(L10n.f("cleanup.ui.analyzed", "新分析 %d 张", analyzed)) }
         parts.append(L10n.f("cleanup.ui.progress", "已核对原件 %d · 跳过视频 %d · 不可用 %d", scan.verified, scan.session.skippedVideos, scan.unavailable))
         let details = parts.joined(separator: " · ")
@@ -892,7 +929,7 @@ private final class CleanupPanel: NSWindow {
         sectionChosen = true
         undoDestinations.removeAll()
         otherChecks.removeAll()
-        if !stale && notice.stringValue == cleanupText("updates") { notice.stringValue = "" }
+        clearUpdateNotice()
         section = CleanupSection.allCases[sectionButton.indexOfSelectedItem]
         current = nil; selected = []; focused = nil; comparison.clear()
         if let run { updateProgress(run) }
@@ -906,6 +943,14 @@ private final class CleanupPanel: NSWindow {
         })
         counts = sections.mapValues(\.count)
         keptRows = sections[.kept] ?? []
+        keptCount = CleanupReviewState.keptKeys(in: run.photos, decisions: decisions, history: history).count
+        pendingSize = nil
+        if run.source.provider == nil, !stale, let pending = sections[.pending], !pending.isEmpty, obsoleteDrafts.isEmpty {
+            let keys = Set(pending.compactMap { run.photos[$0.id]?.key })
+            if keys.count == pending.count, let bytes = CleanupReviewState.pendingBytes(for: keys, run: run, decisions: decisions) {
+                pendingSize = L10n.f("cleanup.ui.pendingSize", "待删除文件约 %@", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+            }
+        }
         reviewGroups = [CleanupSection.duplicate, .visual, .similar].flatMap { (sections[$0] ?? []).map { Set($0.ids) } }
         if let reopening {
             let ids = Set(reopening.ids)
@@ -936,7 +981,32 @@ private final class CleanupPanel: NSWindow {
         }
     }
 
-    func refresh() {
+    private func updateReviewSummary() {
+        var parts = [String]()
+        if section.groupsPhotos && !rows.isEmpty {
+            let remaining = rows.count - protectedGroups.count
+            if remaining > 0 { parts.append(L10n.f("cleanup.ui.remaining", "还需对比 %d 组", remaining)) }
+            if !protectedGroups.isEmpty { parts.append(L10n.f("cleanup.ui.protectedGroups", "%d 组受保护", protectedGroups.count)) }
+        } else if section == .quality, !rows.isEmpty {
+            parts.append(section.title + " · " + L10n.f("cleanup.detail.count", "%d 张", rows.count))
+        }
+        if focused == nil, let run, !stale, !run.stopped {
+            if keptCount > 0 && section != .pending {
+                let prefix = run.finished ? "" : cleanupText("scannedRange") + " · "
+                parts.append(prefix + L10n.f("cleanup.ui.keptPhotos", "已保留 %d 张", keptCount))
+            }
+            if let pendingSize { parts.append(pendingSize) }
+        }
+        reviewSummary.stringValue = parts.joined(separator: " · ")
+        reviewSummary.toolTip = reviewSummary.stringValue
+        reviewSummary.setAccessibilityLabel(reviewSummary.stringValue)
+    }
+
+    private func clearUpdateNotice() {
+        if !stale && notice.stringValue.hasPrefix(cleanupText("updates")) { notice.stringValue = "" }
+    }
+
+    func refresh(published: Bool = false) {
         guard !refreshingLibrary, let run, let decisions else { return }
         if run.source.provider != nil && (run.source.namespace != run.namespace || run.source.provider?.permission != .allowed) {
             invalidate()
@@ -964,6 +1034,10 @@ private final class CleanupPanel: NSWindow {
             }
             // Keep the current comparison stable as more scan batches arrive.
             updateProtection(rows, run, decisions)
+            if published, comparisonBeforeSync == nil, notice.stringValue.isEmpty || notice.stringValue.hasPrefix(cleanupText("updates")) {
+                let more = updated.count - rows.count
+                notice.stringValue = cleanupText("updates") + (more > 0 && section.groupsPhotos ? " (+\(more))" : "")
+            }
             comparison.refreshItems(comparisonItems(self.focused ?? focused, run: run))
             controls()
         } else {
@@ -1037,7 +1111,7 @@ private final class CleanupPanel: NSWindow {
         guard let match = fresh.row else {
             feedback(cleanupText("noSource"), undoable: false); return
         }
-        if notice.stringValue == cleanupText("updates") { notice.stringValue = "" }
+        clearUpdateNotice()
         section = .kept
         sectionChosen = true
         selected.removeAll(); otherChecks.removeAll(); undoDestinations.removeAll()
@@ -1107,6 +1181,10 @@ private final class CleanupPanel: NSWindow {
 
     func continueReview(after action: String, undoTime: TimeInterval? = nil) {
         guard let run, let decisions else { return }
+        clearUpdateNotice()
+        if section.groupsPhotos && ["keep", "stage", "both", "later", "ignore", "complete", "suggested"].contains(action) {
+            reviewedSections.insert(section)
+        }
         let old = focused
         let index = rows.firstIndex { $0.id == old?.id } ?? 0
         let previousIDs = Set(rows.map(\.id))
@@ -1169,7 +1247,7 @@ private final class CleanupPanel: NSWindow {
     @objc func leave() {
         undoDestinations.removeAll()
         comparison.clear(); focused = nil
-        if !stale && notice.stringValue == cleanupText("updates") { notice.stringValue = "" }
+        clearUpdateNotice()
         refresh()
         if let current { gallery.focus(group: current) }
         window?.makeFirstResponder(grid)
@@ -1293,11 +1371,16 @@ private final class CleanupPanel: NSWindow {
         case .later, .kept, .ignored, .locked: return cleanupText("empty")
         default:
             if run?.paused == true && !isScanFinished { return cleanupText("paused") }
+            if reviewedSections.contains(section), run?.namespace != nil, run?.missing.isEmpty == true,
+               decisions?.canDelete == true, run?.restoring != true {
+                return cleanupText(isScanFinished ? "reviewedAll" : "caughtUp")
+            }
             return isScanFinished || stale ? cleanupText("empty") : L10n.t("cleanup.waiting", "正在检查…")
         }
     }
 
     func controls() {
+        updateReviewSummary()
         layoutNavigation()
         let idle = !checking && !mutation.isBusy && !refreshingLibrary
         back.isEnabled = idle
@@ -1308,6 +1391,10 @@ private final class CleanupPanel: NSWindow {
             let total = counts[category, default: 0]
             let awaiting = total == 0 && ![.later, .kept, .ignored, .done, .locked, .pending].contains(category) && (run?.finished != true || stale)
             button.update(current: section == category, count: total, awaiting: awaiting)
+            if category == .pending, !stale, let pendingSize {
+                button.toolTip = [button.toolTip, pendingSize].compactMap { $0 }.joined(separator: " · ")
+                button.setAccessibilityHelp(pendingSize)
+            } else { button.setAccessibilityHelp(nil) }
             button.isEnabled = idle
             sectionButton.item(at: button.tag)?.title = "\(category.title) (\(awaiting ? "—" : String(total)))"
         }
@@ -1318,7 +1405,6 @@ private final class CleanupPanel: NSWindow {
         comparison.isHidden = !inGroup
         for view in [back, previous, position, next] as [NSView] { view.isHidden = !inGroup }
         if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {
-            position.stringValue = "\(index + 1) / \(rows.count)"
             previous.title = section.groupsPhotos ? cleanupText("previous") : L10n.t("menu.prev", "上一项")
             next.title = section.groupsPhotos ? cleanupText("next") : L10n.t("menu.next", "下一项")
             for (button, key) in [(previous, "←"), (next, "→")] {
