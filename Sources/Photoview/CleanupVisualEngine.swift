@@ -40,17 +40,20 @@ struct CleanupFeatures: Codable, Sendable {
     }
 }
 
-struct CleanupMatch: Sendable {
+struct CleanupMatch: Codable, Sendable {
     let a: String
     let b: String
     let evidence: CleanupVisualEvidence?
     let keeper: String
+    // Older saved library snapshots only contain the winning ID.
+    var reason: CleanupBurst.Reason? = nil
 }
 
 actor CleanupVisualEngine {
     private lazy var search = CleanupVisualSearch()
     private let bursts = CleanupBurst()
     private var frames: [String: CleanupBurst.Frame] = [:]
+    private var missingExposure = Set<String>()
     private var portraits: [String: CleanupMetrics] = [:]
     private let prints = CleanupPrintArchive()
     private var representatives: [String: String] = [:]
@@ -59,6 +62,7 @@ actor CleanupVisualEngine {
 
     struct Result {
         var matches = [CleanupMatch]()
+        var retry = false
         // Only newly verified pairs (including negative results) dirty an entry.
         var comparisons = [String: CleanupFeatures.Comparison]()
     }
@@ -75,16 +79,35 @@ actor CleanupVisualEngine {
 
         // Publish to both indexes before the first suspension. Concurrent inserts
         // can see this frame, but only the later insert can emit their pair.
-        let metrics = features.metrics
         let hits = (features.signature.map { search.insert($0, id: id) } ?? []).filter(isRepresentative)
         register(id: id, features: features, pixels: pixels, favorite: favorite, rating: rating)
         let nearby = bursts.insert(id: id, capturedAt: date, visualCandidates: hits,
                                    isDuplicate: { !self.isRepresentative($0) }, isSimilar: { _ in true })
+        prints.append(features.metrics, id: id)
+        result = await compare(id: id, features: features, hits: hits, nearby: nearby, image: image)
+        guard !Task.isCancelled, isRepresentative(id) else { return Result() }
+        result.matches.removeAll { !isRepresentative($0.a) }
+        return result
+    }
+
+    /// Incremental lookups already have an ordered candidate list. Restore
+    /// only the prints needed by those queries, without redoing discovery.
+    func restore(_ photo: CleanupPhoto, version: String, features: CleanupFeatures) {
+        guard frames[photo.id] == nil else { return }
+        versions[photo.id] = "evidence-2:" + version
+        register(id: photo.id, features: features, pixels: photo.pixels,
+                 favorite: photo.asset?.isFavorite ?? false, rating: photo.asset?.nativeRating ?? 0)
+        prints.append(features.metrics, id: photo.id)
+    }
+
+    func compare(id: String, features: CleanupFeatures, hits: [String], nearby: [String],
+                 image: @escaping @MainActor (String, Int) async -> CGImage?) async -> Result {
+        var result = Result()
+        let metrics = features.metrics
         // Identical timestamps are common after imports. Bound Vision work even
         // then, while keeping global hash hits eligible regardless of date.
         let candidates = Set(hits).union(nearby.suffix(32))
         let distances = prints.distances(from: metrics, to: candidates)
-        prints.append(metrics, id: id)
 
         let visual = shortlist(hits, distances: distances)
         let threshold: Float = metrics.printRevision == 1 ? 12 : 0.42
@@ -104,15 +127,15 @@ actor CleanupVisualEngine {
                     guard !Task.isCancelled else { return Result() }
                     evidence = autoreleasepool { CleanupVisualVerification.verify(previous, current) }
                     result.comparisons[other] = CleanupFeatures.Comparison(version: version, evidence: evidence)
-                }
+                } else { result.retry = true }
             }
             guard evidence != nil || burst.contains(other) else { continue }
-            let keeper = await keeperForPair(other, id, burst: evidence == nil)
-            result.matches.append(CleanupMatch(a: other, b: id, evidence: evidence, keeper: keeper))
+            let choice = await keeperForPair(other, id, burst: evidence == nil)
+            // A legacy feature entry can have a fallback zero without a measurement.
+            let unknown = choice?.reason == .exposure && (missingExposure.contains(id) || missingExposure.contains(other))
+            result.matches.append(CleanupMatch(a: other, b: id, evidence: evidence,
+                                               keeper: choice?.id ?? other, reason: unknown ? nil : choice?.reason))
         }
-        // A digest may have arrived while the provider was loading renditions.
-        guard !Task.isCancelled, isRepresentative(id) else { return Result() }
-        result.matches.removeAll { !isRepresentative($0.a) }
         return result
     }
 
@@ -133,6 +156,7 @@ actor CleanupVisualEngine {
         let area = pixels.width * pixels.height
         let count = area > 0 && area < CGFloat(Int.max) ? Int(area) : 0
         let sharpness = metrics.faceSharpness.map { $0 * 4 } ?? metrics.sharpness
+        if features.exposure?.isFinite != true { missingExposure.insert(id) }
         frames[id] = CleanupBurst.Frame(id: id, closedEyes: !metrics.closedFaces.isEmpty,
                                         sharpness: Double(sharpness), exposure: features.exposure ?? 0, effectivePixels: count,
                                         favorite: favorite, rating: rating)
@@ -144,8 +168,8 @@ actor CleanupVisualEngine {
         }
     }
 
-    private func keeperForPair(_ a: String, _ b: String, burst: Bool) async -> String {
-        guard let first = frames[a], let second = frames[b] else { return a }
+    private func keeperForPair(_ a: String, _ b: String, burst: Bool) async -> CleanupBurst.Recommendation? {
+        guard let first = frames[a], let second = frames[b] else { return nil }
         var eyes = [String: Bool]()
         if burst, let left = portraits[a], let right = portraits[b] {
             eyes = await MainActor.run {
@@ -156,7 +180,7 @@ actor CleanupVisualEngine {
                 return [a: !(closed[x] ?? left.closedFaces).isEmpty, b: !(closed[y] ?? right.closedFaces).isEmpty]
             }
         }
-        return CleanupBurst.recommend([first, second]) { _ in eyes }.first?.id ?? a
+        return CleanupBurst.recommend([first, second]) { _ in eyes }.first
     }
 
     // Keep the strongest hash hits even when Vision ranks a rotated or cropped

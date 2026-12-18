@@ -8,6 +8,7 @@ struct CleanupGridItem {
     let locked: Bool
     let staged: Bool
     let suggested: Bool
+    var suggestionReason: String?
 }
 
 struct CleanupGridGroup {
@@ -20,7 +21,7 @@ struct CleanupGridGroup {
 final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     let grid: NSCollectionView
     var onSelection: ((String, Set<String>) -> Void)?
-    var onOpen: ((String) -> Void)?
+    var onOpen: ((String, String?) -> Void)?
     var contextMenu: ((String, Set<String>) -> NSMenu?)?
 
     private let scroll = NSScrollView()
@@ -168,19 +169,25 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
 
     private func scrollAnchor() -> Anchor? {
         // Display notifications can lag a synchronous scroll by one layout pass.
-        let visible = grid.collectionViewLayout?.layoutAttributesForElements(in: grid.visibleRect)
-            .filter { $0.representedElementCategory == .item && $0.frame.intersects(grid.visibleRect) && $0.indexPath.map(contains) == true } ?? []
+        // During window resizing, visibleRect already clips the old document to the
+        // smaller parent. Measure the previous viewport before reflowing the grid.
+        let viewport = scroll.documentVisibleRect
+        let visible = grid.collectionViewLayout?.layoutAttributesForElements(in: viewport)
+            .filter { $0.representedElementCategory == .item && $0.frame.intersects(viewport) && $0.indexPath.map(contains) == true } ?? []
         let target = visible.first { attribute in
             guard let path = attribute.indexPath else { return false }
             return entry(at: path).group.id == focused && grid.selectionIndexPaths.contains(path)
         } ?? visible.first { attribute in
             guard let path = attribute.indexPath else { return false }
             return entry(at: path).group.id == focused
-        } ?? visible.min { $0.frame.minY < $1.frame.minY }
+        } ?? visible.min {
+            if $0.frame.minY != $1.frame.minY { return $0.frame.minY < $1.frame.minY }
+            return ($0.indexPath ?? IndexPath()) < ($1.indexPath ?? IndexPath())
+        }
         guard let target, let path = target.indexPath else { return nil }
         let frame = target.frame
         let item = entry(at: path)
-        return (item.group.id, item.photo.id, frame.minY - grid.visibleRect.minY)
+        return (item.group.id, item.photo.id, frame.minY - viewport.minY)
     }
 
     private func restoreScroll(_ anchor: Anchor?) {
@@ -201,10 +208,11 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
     @objc private func doubleClick(_ sender: NSClickGestureRecognizer) {
         let point = sender.location(in: grid)
         if let path = grid.indexPathForItem(at: point), contains(path) {
-            onOpen?(entry(at: path).group.id)
+            let item = entry(at: path)
+            onOpen?(item.group.id, item.photo.id)
         } else if let header = grid.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader)
             .first(where: { $0.frame.contains(point) }) as? GroupHeading {
-            onOpen?(header.groupID)
+            onOpen?(header.groupID, nil)
         }
     }
 
@@ -431,6 +439,7 @@ private final class PhotoCell: NSCollectionViewItem {
         if photo.locked { badge("lock.fill", L10n.t("cleanup.ui.locked", "已锁定")) }
         if photo.staged { badge("trash", L10n.t("cleanup.ui.pending", "待删除")) }
         if photo.suggested { badge("star.fill", L10n.t("cleanup.keep", "推荐保留")) }
+        if let reason = photo.suggestionReason { labels.append(reason) }
         let summary = labels.filter { !$0.isEmpty }.joined(separator: ", ")
         view.toolTip = summary
         view.setAccessibilityLabel(summary)

@@ -94,12 +94,40 @@ public struct CleanupVisualSignature: Codable, Sendable {
     let global: [Global]
     let local: [UInt64]
 
+    /// Native UInt64 words for the local snapshot: counts, interleaved global pairs, then local codes.
+    public var packed: Data {
+        var words = [UInt64(global.count), UInt64(local.count)]
+        words.reserveCapacity(2 + 2 * global.count + local.count)
+        for hash in global {
+            words.append(hash.perceptual)
+            words.append(hash.difference)
+        }
+        words.append(contentsOf: local)
+        return words.withUnsafeBytes { Data($0) }
+    }
+
+    public init?(packed: Data) {
+        let stride = MemoryLayout<UInt64>.stride
+        let count = packed.count / stride
+        // Eight orientations and two scales. A final two-step corner can take
+        // each scale one past the point limit. Data slices may be unaligned.
+        let header = 2 + 2 * 8
+        let maxWords = header + 2 * (Self.pointLimit + 1)
+        guard packed.count % stride == 0, (header...maxWords).contains(count) else { return nil }
+        var words = [UInt64](repeating: 0, count: count)
+        _ = words.withUnsafeMutableBytes { packed.copyBytes(to: $0) }
+        guard words[0] == 8, words[1] == UInt64(count - header) else { return nil }
+        global = (0..<8).map { Global(perceptual: words[2 + 2 * $0], difference: words[3 + 2 * $0]) }
+        local = Array(words.dropFirst(header))
+    }
+
     /// A coarse preview key only narrows the original-resource reads. It cannot
     /// establish identity, even when both component hashes are identical.
     public var previewKey: String? {
         global.first.map { String($0.perceptual >> 48, radix: 16) + "-" + String($0.difference >> 48, radix: 16) }
     }
 
+    private static let pointLimit = 72
     private static let basis = (0..<8).map { frequency in
         (0..<16).map { cos(.pi * (Double($0)+0.5) * Double(frequency) / 16) }
     }
@@ -108,8 +136,8 @@ public struct CleanupVisualSignature: Codable, Sendable {
     public init?(image: CGImage) {
         guard let raster = VisualRaster(image), let small = VisualRaster(image, side: 16, square: true) else { return nil }
         // Distribute adjacent bits across sub-tables to avoid uniform scanline buckets.
-        let coarse = VisualRaster(image, side: 112)?.points(limit: 72) ?? []
-        local = (raster.points(limit: 72) + coarse).map { point in
+        let coarse = VisualRaster(image, side: 112)?.points(limit: Self.pointLimit) ?? []
+        local = (raster.points(limit: Self.pointLimit) + coarse).map { point in
             var result: UInt64 = 0
             for i in 0..<64 where point.code & (1 << i) != 0 { result |= 1 << ((i*23)%64) }
             return result
@@ -135,52 +163,192 @@ public struct CleanupVisualSignature: Codable, Sendable {
             return Global(perceptual: hash, difference: diff)
         }
     }
+
+    fileprivate func forEachSourceCode(_ visit: (UInt64, Int) -> Void) {
+        guard let first = global.first else { return }
+        visit(first.perceptual, 0)
+        visit(first.difference, 1)
+        for code in local.prefix(60) { visit(code, 2) }
+        for code in local.dropFirst(Self.pointLimit).prefix(24) { visit(code, 2) }
+    }
+
+    fileprivate func forEachQueryCode(_ visit: (UInt64, Int) -> Void) {
+        for hash in global {
+            visit(hash.perceptual, 0)
+            visit(hash.difference, 1)
+        }
+        for code in local { visit(code, 2) }
+    }
 }
 
 /// One serially owned index per scan. No images or Vision observations retained.
 public final class CleanupVisualSearch {
+    private static let bucketCount = 12 * 65536
+    private static let postingLimit = 48
     private var codes: [UInt64] = []
     private var rows: [Int32] = []
     private var ids: [String] = []
-    private var tables = [[Int32]](repeating: [], count: 12 * 65536)
+    private var tables = [[Int32]](repeating: [], count: bucketCount)
     public init() {}
 
     public func insert(_ signature: CleanupVisualSignature, id: String) -> [String] {
-        guard let first = signature.global.first else { return [] }
-        var scores = [Int32: Int]()
-        func visit(_ code: UInt64, _ table: Int, store: Bool) {
-            if store {
-                codes.append(code)
-                rows.append(Int32(ids.count))
-            }
+        let result = hits(signature, id: id)
+        store(signature, id: id)
+        return result
+    }
+
+    private static func key(_ code: UInt64, _ table: Int, _ part: Int) -> Int {
+        (table*4+part)*65536 + Int((code >> (16*part)) & 65535)
+    }
+
+    private static func score(_ code: UInt64, _ source: UInt64, _ table: Int) -> Int {
+        let distance = (source ^ code).nonzeroBitCount
+        return table == 2 ? max(0, 6-distance) : max(0, 16-distance)*8
+    }
+
+    private func store(_ signature: CleanupVisualSignature, id: String, needed: [Bool]? = nil) {
+        guard !signature.global.isEmpty else { return }
+        signature.forEachSourceCode { code, table in
+            let posting = codes.count
             for part in 0..<4 {
-                let key = (table*4+part)*65536 + Int((code >> (16*part)) & 65535)
-                if store {
-                    if tables[key].count < 48 { tables[key].append(Int32(codes.count-1)) }
-                } else {
-                    for posting in tables[key] {
-                        let distance = (codes[Int(posting)] ^ code).nonzeroBitCount
-                        let row = rows[Int(posting)]
-                        if table == 2 {
-                            if distance <= 5 { scores[row, default: 0] += 6-distance }
-                        } else if distance <= 15 {
-                            scores[row, default: 0] += (16-distance)*8
-                        }
+                let key = Self.key(code, table, part)
+                if let needed, !needed[key] { continue }
+                guard tables[key].count < Self.postingLimit else { continue }
+                if codes.count == posting {
+                    codes.append(code)
+                    rows.append(Int32(ids.count))
+                }
+                tables[key].append(Int32(posting))
+            }
+        }
+        ids.append(id)
+    }
+
+    private func hits(_ signature: CleanupVisualSignature, id: String) -> [String] {
+        guard !signature.global.isEmpty else { return [] }
+        var scores = [Int32: Int]()
+        signature.forEachQueryCode { code, table in
+            for part in 0..<4 {
+                for posting in tables[Self.key(code, table, part)] {
+                    let points = Self.score(code, codes[Int(posting)], table)
+                    if points > 0 { scores[rows[Int(posting)], default: 0] += points }
+                }
+            }
+        }
+        return scores.filter { $0.value >= 4 && ids[Int($0.key)] != id }.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+        }.prefix(32).map { ids[Int($0.key)] }
+    }
+
+    /// `changed` includes all added, removed, moved or modified representatives.
+    /// Other representatives have identical signatures and retain their relative order.
+    /// Only queries present in `after` are returned, including those with no hits.
+    public static func affectedHits(before: [(String, CleanupVisualSignature)],
+                                    after: [(String, CleanupVisualSignature)],
+                                    changed: Set<String>, required: Set<String>) -> [String: [String]] {
+        guard !after.isEmpty else { return [:] }
+        let queries = affectedRows(before: before, after: after, changed: changed, required: required)
+        guard !queries.isEmpty else { return [:] }
+
+        // Replay only the buckets these queries read. Even non-scoring postings
+        // must consume their slots, and all peers compete for the same top 32.
+        var needed = [Bool](repeating: false, count: bucketCount)
+        for row in queries {
+            after[row].1.forEachQueryCode { code, table in
+                for part in 0..<4 { needed[key(code, table, part)] = true }
+            }
+        }
+        let index = CleanupVisualSearch()
+        var result = [String: [String]](minimumCapacity: queries.count)
+        var start = 0
+        for row in queries {
+            for i in start..<row { index.store(after[i].1, id: after[i].0, needed: needed) }
+            let (id, signature) = after[row]
+            result[id] = index.hits(signature, id: id)
+            start = row
+        }
+        return result
+    }
+
+    private struct BucketCounts {
+        var old: UInt8 = 0
+        var new: UInt8 = 0
+        var dirty = false
+    }
+
+    private static func affectedRows(before: [(String, CleanupVisualSignature)],
+                                     after: [(String, CleanupVisualSignature)],
+                                     changed: Set<String>, required: Set<String>) -> [Int] {
+        if changed.isEmpty {
+            guard before.elementsEqual(after, by: { $0.0 == $1.0 }) else { return Array(after.indices) }
+            return after.indices.filter { required.contains(after[$0].0) }
+        }
+        if before.isEmpty || (changed.count >= after.count && after.allSatisfy({ changed.contains($0.0) })) {
+            return Array(after.indices)
+        }
+        // Only buckets addressed by changed sources can gain or lose postings.
+        var touched = [Bool](repeating: false, count: bucketCount)
+        for rows in [before, after] {
+            for (id, signature) in rows where changed.contains(id) {
+                signature.forEachSourceCode { code, table in
+                    for part in 0..<4 { touched[key(code, table, part)] = true }
+                }
+            }
+        }
+        var counts = [BucketCounts](repeating: BucketCounts(), count: bucketCount)
+        var dirtyCodes = [Int: [UInt64]]()
+        func record(_ signature: CleanupVisualSignature, old: Bool, new: Bool) {
+            signature.forEachSourceCode { code, table in
+                for part in 0..<4 {
+                    let bucket = key(code, table, part)
+                    guard touched[bucket] else { continue }
+                    let inOld = old && counts[bucket].old < postingLimit
+                    let inNew = new && counts[bucket].new < postingLimit
+                    if inOld { counts[bucket].old += 1 }
+                    if inNew { counts[bucket].new += 1 }
+                    // This also catches an unchanged code crossing the 48-posting cutoff.
+                    if inOld != inNew {
+                        counts[bucket].dirty = true
+                        dirtyCodes[bucket, default: []].append(code)
                     }
                 }
             }
         }
-        for hash in signature.global {
-            visit(hash.perceptual, 0, store: false)
-            visit(hash.difference, 1, store: false)
+
+        // Align the two streams at each unchanged query. Only preceding sources
+        // can score, and ties among unchanged sources retain their original order.
+        var oldRow = 0
+        var queries = [Int]()
+        for (row, (id, signature)) in after.enumerated() {
+            if changed.contains(id) {
+                queries.append(row)
+                record(signature, old: false, new: true)
+                continue
+            }
+            while oldRow < before.count && changed.contains(before[oldRow].0) {
+                record(before[oldRow].1, old: true, new: false)
+                oldRow += 1
+            }
+            // An unreported move invalidates both the posting order and cached hits.
+            guard oldRow < before.count, before[oldRow].0 == id else { return Array(after.indices) }
+            oldRow += 1
+            var affected = required.contains(id)
+            if !affected && !dirtyCodes.isEmpty {
+                signature.forEachQueryCode { code, table in
+                    guard !affected else { return }
+                    for part in 0..<4 {
+                        let bucket = key(code, table, part)
+                        guard counts[bucket].dirty else { continue }
+                        if dirtyCodes[bucket]?.contains(where: { score(code, $0, table) > 0 }) == true {
+                            affected = true
+                            return
+                        }
+                    }
+                }
+            }
+            if affected { queries.append(row) }
+            record(signature, old: true, new: true)
         }
-        for code in signature.local { visit(code, 2, store: false) }
-        visit(first.perceptual, 0, store: true)
-        visit(first.difference, 1, store: true)
-        for code in signature.local.prefix(60) + signature.local.dropFirst(72).prefix(24) { visit(code, 2, store: true) }
-        ids.append(id)
-        return scores.filter { $0.value >= 4 && ids[Int($0.key)] != id }.sorted {
-            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
-        }.prefix(32).map { ids[Int($0.key)] }
+        return queries
     }
 }

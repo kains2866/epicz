@@ -6,6 +6,33 @@ final class CleanupIndexTests: XCTestCase {
     private let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var root: URL { base.appendingPathComponent("CleanupIndex") }
 
+    func testSnapshotsSurviveReopenAndRejectLateWriters() async throws {
+        let first = CleanupIndex(root: root, retention: .forever, trash: { try FileManager.default.removeItem(at: $0) })
+        let old = await first.begin(namespace: "photos:A")
+        let ticket = await first.begin(namespace: "photos:A")
+        let snapshot = CleanupSnapshot(scope: "all", token: Data([1]), contents: Data([42]))
+        let saved = try await first.publish(snapshot, replacing: nil, ticket: ticket)
+        XCTAssertTrue(saved)
+        let late = try await first.publish(.init(scope: "all", token: Data([2]), contents: Data([9])), replacing: nil, ticket: old)
+        XCTAssertFalse(late)
+        let other = await first.begin(namespace: "photos:B")
+        let foreign = try await first.snapshot(ticket: other)
+        XCTAssertNil(foreign)
+        await first.end(ticket)
+        await first.end(old)
+        await first.end(other)
+        try await first.applyRetention(.sevenDays)
+        let expired = await first.begin(namespace: "photos:A")
+        let current = try await first.snapshot(ticket: expired)
+        XCTAssertEqual(current, snapshot)
+        try await first.clear()
+        do { _ = try await first.publish(snapshot, replacing: nil, ticket: expired); XCTFail("revoked writer") }
+        catch CleanupIndex.Failure.invalidated {}
+        let empty = await first.begin(namespace: "photos:A")
+        let missing = try await first.snapshot(ticket: empty)
+        XCTAssertNil(missing)
+    }
+
     override func tearDownWithError() throws {
         if FileManager.default.fileExists(atPath: base.path) { try FileManager.default.removeItem(at: base) }
     }

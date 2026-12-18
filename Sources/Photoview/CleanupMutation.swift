@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The window owns confirmation and review state. Only completed writes are reported as successes.
 @MainActor
@@ -111,6 +112,24 @@ final class CleanupMutation {
         }
     }
 
+    // PhotoKit can ask again inside performChangesAndWait. A cached approval
+    // could outlive a decision change, but waiting indefinitely for the UI
+    // could deadlock the transaction. Reject the write if it cannot be checked.
+    private nonisolated static func checkReview(_ current: @escaping @MainActor () -> Bool) -> Bool {
+        if Thread.isMainThread { return MainActor.assumeIsolated { current() } }
+        let result = OSAllocatedUnfairLock(initialState: false)
+        let check = DispatchWorkItem {
+            let valid = MainActor.assumeIsolated { current() }
+            result.withLock { $0 = valid }
+        }
+        DispatchQueue.main.async(execute: check)
+        guard check.wait(timeout: .now() + 2) == .success else {
+            check.cancel()
+            return false
+        }
+        return result.withLock { $0 }
+    }
+
     func delete(_ items: [LibraryImageItem], source: SystemLibraryProviding, removingFrom album: LibraryAlbum?,
                 whileCurrent: @escaping () -> Bool, completion: @escaping (Set<String>, String?) -> Void) {
         var versions: [String: LibraryImageItem] = [:]
@@ -132,13 +151,16 @@ final class CleanupMutation {
         }
         guard source.permission == .allowed else { return complete([], LibraryDeletionError.permission.errorDescription) }
         guard whileCurrent() else { return complete([], LibraryDeletionError.changed.errorDescription) }
+        let current = { [self] in
+            Self.checkReview { self.operation == token && whileCurrent() }
+        }
 
         guard let album else {
             guard let provider = source.deletionProvider else {
                 return complete([], LibraryDeletionError.unsupported.errorDescription)
             }
             let ids = Set(versions.keys)
-            provider.delete(selection) { result in
+            provider.delete(selection, whileCurrent: current) { result in
                 switch result {
                 case .success: complete(ids, nil)
                 case .failure(let error): complete([], error.errorDescription)
@@ -162,10 +184,7 @@ final class CleanupMutation {
                 guard whileCurrent(), source.canEditAlbumMembership, plan.delta == intent.selection else {
                     throw LibraryMembershipError.stale
                 }
-                // The membership queue and PhotoKit transaction both call this predicate off-main.
-                provider.commit(plan, whileCurrent: {
-                    DispatchQueue.main.sync { self.operation == token && whileCurrent() }
-                }) { result in
+                provider.commit(plan, whileCurrent: current) { result in
                     switch result {
                     case .success: complete(Set(plan.delta.map(\.id)), nil)
                     case .failure(let error): reject(error)

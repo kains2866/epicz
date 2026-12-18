@@ -2,6 +2,20 @@ import XCTest
 @testable import CleanupCore
 
 final class CleanupBurstTests: XCTestCase {
+    func testBoundedReplayPreservesVisualHitsAndBurstTieOrder() {
+        let full = CleanupBurst(), bounded = CleanupBurst()
+        let hits = ["8", "1", "3", "0", "19", "2", "6", "98"]
+        for i in 0..<160 {
+            let date = i.isMultiple(of: 19) ? nil : Date(timeIntervalSince1970: Double((i * 17) % 45))
+            let baseline = full.insert(id: String(i), capturedAt: date, visualCandidates: hits, isSimilar: { _ in true })
+            let actual = bounded.insert(id: String(i), capturedAt: date, visualCandidates: hits, nearbyLimit: 32, isSimilar: { _ in true })
+            let eligible = Set(baseline.suffix(32)).union(hits)
+            XCTAssertEqual(actual.filter(eligible.contains), baseline.filter(eligible.contains))
+            XCTAssertEqual(Array(actual.suffix(32)), Array(baseline.suffix(32)))
+            XCTAssertLessThanOrEqual(actual.count, 32 + hits.count)
+        }
+    }
+
     func testUnorderedWindowAndFallback() {
         let index = CleanupBurst()
         func add(_ id: String, _ second: Double?, _ candidates: [String] = []) -> Set<String> {

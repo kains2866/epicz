@@ -211,7 +211,8 @@ final class CleanupComparisonBadges: NSView {
         if item.staged { add("trash.fill", cleanupText("pending"), .systemOrange) }
         if item.locked { add("lock.fill", cleanupText("locked"), .white) }
         isHidden = labels.isEmpty
-        toolTip = labels.isEmpty ? nil : labels.joined(separator: ", ")
+        let summary = labels + [item.suggestionReason].compactMap { $0 }
+        toolTip = summary.isEmpty ? nil : summary.joined(separator: ", ")
         setAccessibilityLabel(toolTip)
         iconsWidth = CGFloat(6 + labels.count * 15)
         caption.stringValue = labels.joined(separator: " · ")

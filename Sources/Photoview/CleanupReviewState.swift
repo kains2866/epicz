@@ -18,9 +18,33 @@ struct CleanupRow {
     let ids: [String]
     let title: String
     var keeper: String?
+    var keeperVotes: Int?
+    var keeperReasons = [String: CleanupBurst.Reason]()
     var crop: CGRect?
     var records: [CleanupReviewRecord] = []
+    var pendingPrefix = ""
     var record: CleanupReviewRecord? { records.first }
+
+    func keeperExplanation(photos: [String: CleanupPhoto]) -> String? {
+        guard let votes = keeperVotes else { return nil }
+        guard !keeperReasons.isEmpty else {
+            return L10n.f("cleanup.ui.keeperVotes", "按睁眼、收藏、评分和画质逐对比较。这张获推荐 %d 次。", votes)
+        }
+        var lines = [L10n.f("cleanup.ui.keeperWins", "组内比较中获推荐 %d 次。", votes)]
+        for (index, id) in ids.enumerated() {
+            guard let reason = keeperReasons[id], let photo = photos[id] else { continue }
+            let label: String
+            switch reason {
+            case .locked, .kept: label = cleanupText(reason.rawValue)
+            default: label = cleanupText("reason." + reason.rawValue)
+            }
+            if ids.count == 2 { lines.append(label); continue }
+            let repeated = ids.contains { $0 != id && photos[$0]?.name == photo.name }
+            let name = repeated ? "#\(index + 1) · " + photo.name : photo.name
+            lines.append(L10n.f("cleanup.ui.keeperAgainst", "%1$@（对比 %2$@）", label, name))
+        }
+        return lines.joined(separator: "\n")
+    }
 }
 
 @MainActor enum CleanupReviewState {
@@ -82,10 +106,26 @@ struct CleanupRow {
             }
         case .visual, .similar:
             return matchRows(section, matches: run.matches, photos: photos, decisions: decisions)
-        case .quality, .pending, .locked:
+        case .pending:
+            let independent = !run.finished && run.source.provider != nil && run.namespace != nil
+            let pending = independent ? run.pendingReview.photos : photos
+            var firstByName = [String: Int]()
+            for id in independent ? run.pendingReview.order : run.order {
+                guard let photo = pending[id], decisions.isStaged(photo.key),
+                      run.photoForReview(id)?.key == photo.key else { continue }
+                let index = rows.count
+                rows.append(CleanupRow(id: id, ids: [id], title: section.title))
+                // Even date and dimensions may match. Number only repeated names,
+                // using the position in this list, never the library's asset ID.
+                if let first = firstByName[photo.name] {
+                    rows[first].pendingPrefix = "#\(first + 1) · "
+                    rows[index].pendingPrefix = "#\(index + 1) · "
+                } else { firstByName[photo.name] = index }
+            }
+        case .quality, .locked:
             for id in run.order {
                 guard let photo = photos[id] else { continue }
-                let include = section == .pending ? decisions.isStaged(photo.key) : section == .locked ? decisions.isLocked(photo.key)
+                let include = section == .locked ? decisions.isLocked(photo.key)
                     : (photo.closed || photo.blurry) && !decisions.isSeen(photo.key) && !decisions.isStaged(photo.key)
                 if include { rows.append(CleanupRow(id: id, ids: [id], title: section.title)) }
             }
@@ -152,8 +192,17 @@ struct CleanupRow {
             if evidence.contains(where: \.compressed) { labels.append(cleanupText("compression")) }
             let protected = ids.compactMap { photos[$0]?.key }.first { decisions.isLocked($0) || decisions.isKept($0) }
             let keeper = protected?.id ?? ids.max { votes[$0, default: 0] < votes[$1, default: 0] }
+            var reasons = [String: CleanupBurst.Reason]()
+            if protected == nil, let keeper {
+                for other in ids where other != keeper {
+                    guard let pair = pairs[[keeper, other]], pair.keeper == keeper else { continue }
+                    reasons[other] = pair.reason
+                }
+            }
             return CleanupRow(id: section.rawValue + ids.joined(separator: "\0"), ids: ids,
-                              title: labels.joined(separator: " · "), keeper: keeper, crop: evidence.first?.crop)
+                              title: labels.joined(separator: " · "), keeper: keeper,
+                              keeperVotes: protected == nil ? keeper.flatMap { votes[$0] } : nil,
+                              keeperReasons: reasons, crop: evidence.first?.crop)
         }
     }
 }

@@ -78,6 +78,126 @@ final class CleanupVisualTests: XCTestCase {
 }
 
 extension CleanupVisualTests {
+    func testPackedSignatureRoundTripAndInvalidLengths() throws {
+        for image in [scene(17), draw { _ in }] {
+            let signature = try XCTUnwrap(CleanupVisualSignature(image: image))
+            let data = signature.packed
+            let slice = (Data([0]) + data).dropFirst()
+            let decoded = try XCTUnwrap(CleanupVisualSignature(packed: slice))
+            XCTAssertEqual(decoded.global.map(\.perceptual), signature.global.map(\.perceptual))
+            XCTAssertEqual(decoded.global.map(\.difference), signature.global.map(\.difference))
+            XCTAssertEqual(decoded.local, signature.local)
+            XCTAssertNil(CleanupVisualSignature(packed: data.dropLast()))
+            XCTAssertNil(CleanupVisualSignature(packed: data.dropLast(8)))
+            XCTAssertNil(CleanupVisualSignature(packed: data + Data(count: 8)))
+        }
+        XCTAssertNil(CleanupVisualSignature(packed: Data()))
+        XCTAssertNil(CleanupVisualSignature(packed: Data(repeating: 0xff, count: 144)))
+        for count in [146, 147] {
+            let words = [8, UInt64(count)] + Array(repeating: UInt64.max, count: 16 + count)
+            let decoded = words.withUnsafeBytes { CleanupVisualSignature(packed: Data($0)) }
+            XCTAssertEqual(decoded?.local.count, count == 146 ? 146 : nil)
+        }
+    }
+
+    private typealias Row = (String, CleanupVisualSignature)
+
+    private func signature(_ hash: UInt64, local: [UInt64] = []) -> CleanupVisualSignature {
+        let words = [8, UInt64(local.count)] + Array(repeating: hash, count: 16) + local
+        return words.withUnsafeBytes { CleanupVisualSignature(packed: Data($0))! }
+    }
+
+    @discardableResult
+    private func checkDelta(_ before: [Row], _ after: [Row], changed: Set<String>, required: Set<String> = [],
+                            file: StaticString = #filePath, line: UInt = #line) -> [String: [String]] {
+        func replay(_ rows: [Row]) -> [String: [String]] {
+            let index = CleanupVisualSearch()
+            var results = [String: [String]]()
+            for (id, signature) in rows { results[id] = index.insert(signature, id: id) }
+            return results
+        }
+        let old = replay(before), new = replay(after)
+        let delta = CleanupVisualSearch.affectedHits(before: before, after: after, changed: changed, required: required)
+        for (id, hits) in new where old[id] != hits || changed.contains(id) || required.contains(id)
+            || !changed.isDisjoint(with: hits) {
+            XCTAssertNotNil(delta[id], "missing \(id)", file: file, line: line)
+        }
+        for (id, hits) in delta { XCTAssertEqual(hits, new[id], id, file: file, line: line) }
+        return delta
+    }
+
+    func testDeltaReplaysAllQueriesWhenUnmarkedRowsChangeOrder() {
+        let same = signature(0)
+        let before = [("B", same), ("X", signature(.max)), ("A", same), ("C", same)]
+        let after = [before[2], before[0], before[3]]
+        let expected = ["A": [], "B": ["A"], "C": ["A", "B"]]
+        XCTAssertEqual(checkDelta(before, after, changed: ["X"]), expected)
+        XCTAssertEqual(checkDelta([before[0], before[2], before[3]], after, changed: []), expected)
+    }
+
+    func testDeltaFindsDisplacedPostingEvenWhenRemovedRowDoesNotScore() {
+        // Only the low 16 bits agree with the query. The first 48 codes are too
+        // distant to score, but the 49th enters the bucket after one deletion.
+        let filler = signature(0xffff_ffff_ffff_0000)
+        let before = (0..<48).map { ("f\($0)", filler) }
+            + [("displaced", signature(0x0001_0001_0001_0000)), ("query", signature(0))]
+        let after = before.filter { $0.0 != "f47" }
+        XCTAssertEqual(checkDelta(before, after, changed: ["f47"]), ["query": ["displaced"]])
+        XCTAssertEqual(checkDelta(after, before, changed: ["f47"])["query"], [])
+    }
+
+    func testDeltaRefillsRankedTiesAndIncludesUnchangedHitsOnChangedPeer() {
+        let same = signature(42)
+        let before = (0..<34).map { ("id\($0)", same) }
+        let after = Array(before.dropFirst())
+        let removed = checkDelta(before, after, changed: ["id0"])
+        XCTAssertEqual(removed["id33"], (1...32).map { "id\($0)" })
+        let updated = checkDelta(before, before, changed: ["id30"])
+        XCTAssertEqual(Set(updated.keys), ["id30", "id31", "id32", "id33"])
+    }
+
+    func testDeltaHonorsLocalSamplingAndRequiredQueries() {
+        let source = signature(.max, local: Array(repeating: .max, count: 72) + [0])
+        let query = signature(0, local: Array(repeating: 0x5555_5555_5555_5555, count: 96) + [0])
+        let before = [("source", source), ("query", query), ("other", signature(0xaaaa_aaaa_aaaa_aaaa))]
+        let after = Array(before.dropFirst())
+        XCTAssertEqual(checkDelta(before, after, changed: ["source"]), ["query": []])
+        XCTAssertEqual(checkDelta(after, before, changed: ["source"]), ["source": [], "query": ["source"]])
+        XCTAssertEqual(checkDelta(before, before, changed: [], required: ["other", "query", "missing"]),
+                       ["other": [], "query": ["source"]])
+        XCTAssertTrue(checkDelta(before, before, changed: []).isEmpty)
+    }
+
+    func testDeltaFindsLastOrientationAcrossBatchBoundary() {
+        let words = [8, 0] + Array(repeating: UInt64.max, count: 15) + [0]
+        let rotated = words.withUnsafeBytes { CleanupVisualSignature(packed: Data($0))! }
+        var rows: [Row] = [("source", signature(0))]
+        for i in 1...2_000 { rows.append(("id\(i)", signature(UInt64(i) * 0x0001_0001_0001_0001))) }
+        rows.append(("rotated", rotated))
+        let withoutSource = Array(rows.dropFirst())
+        XCTAssertEqual(checkDelta(withoutSource, rows, changed: ["source"]), ["source": [], "rotated": ["source"]])
+    }
+
+    func testDeltaAgainstFullReplayWithMovesEditsAndRepresentativeChanges() {
+        var rng = Generator(state: 229)
+        let pool = (0..<20).map { _ in rng.next() }
+        func sample() -> CleanupVisualSignature {
+            let local = (0..<12).map { _ in pool.randomElement(using: &rng)! ^ (rng.next() & 31) }
+            return signature(pool.randomElement(using: &rng)!, local: local)
+        }
+        let before = (0..<150).map { ("id\($0)", sample()) }
+        var after = before
+        after.insert(after.remove(at: 129), at: 3)
+        after[0] = ("replacement", after[0].1)
+        after[6].1 = sample()
+        after.remove(at: 75)
+        after.insert(("new", sample()), at: 100)
+        checkDelta(before, after, changed: ["id129", "id0", "replacement", "id5", "id74", "new"],
+                   required: ["id138", "id1"])
+    }
+}
+
+extension CleanupVisualTests {
     func testIndexCapacity() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["VISUAL_BENCH"] == "1")
         var usage = rusage()

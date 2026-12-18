@@ -41,10 +41,11 @@ func cleanupToolTip(_ title: String, shortcut: String?) -> String {
     shortcut.map { "\(title) (\($0))" } ?? title
 }
 
-func cleanupKeepTitle(_ count: Int, compact: Bool = false) -> String {
-    guard count >= 2 else { return cleanupText("keepOnly") }
-    return compact ? L10n.f("cleanup.ui.keepQueueShort", "只留（待删 %d）", count)
-                   : L10n.f("cleanup.ui.keepQueue", "只留这张（%d 张待删）", count)
+func cleanupKeepTitle(_ count: Int, compact: Bool = true, isPair: Bool = false) -> String {
+    // One eligible photo can belong to a larger group with protected copies.
+    if isPair { return cleanupText("keepOnly") }
+    return compact ? L10n.f("cleanup.ui.keepQueueShort", "保留（待删 %d）", count)
+                   : L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", count)
 }
 
 final class CleanupFeedbackBar: NSStackView {
@@ -198,19 +199,24 @@ extension CleanupWindowController: NSMenuDelegate {
 
     func actionTitle(_ key: String, ids: Set<String>) -> String {
         switch key {
-        case "staleDrafts": return L10n.f("cleanup.ui.staleDrafts", "移除已变更照片的草稿 (%d)", obsoleteDrafts.count)
+        case "staleDrafts": return L10n.f("cleanup.ui.staleDrafts", "移除无法匹配的待删除标记 (%d)", obsoleteDrafts.count)
         case "keep":
             if let row, let id = ids.first, ids.count == 1 {
                 let side = row.ids.count == 2 ? " (\(row.ids.first == id ? "A" : "B"))" : ""
-                return cleanupKeepTitle(keepImpact(for: id)) + side
+                return cleanupKeepTitle(keepImpact(for: id), compact: false, isPair: row.ids.count == 2) + side
             }
-            return cleanupText("keepRest") + " (\(ids.count))"
+            let queued = L10n.f("cleanup.ui.pendingCount", "%d 张待删除", keepImpact(excluding: ids))
+            return "\(cleanupText("keep")) (\(ids.count)) · \(queued)"
         case "stage", "unstage":
             if let focused, focused.ids.count == 2, let id = ids.first, ids.count == 1 {
                 return cleanupText(key) + " (\(focused.ids.first == id ? "A" : "B"))"
             }
-            return cleanupText(key) + " (\(ids.count))"
-        case "remove": return cleanupText(key) + " (\(rows.count))…"
+            let count = key == "stage" ? stageImpact(for: ids) : ids.count
+            return cleanupText(key) + " (\(count))"
+        case "remove", "delete", "trash":
+            let title = key == "trash" ? L10n.t("cleanup.trash", "移到废纸篓") : cleanupText(key)
+            let count = rows.count > 1 ? L10n.f("cleanup.ui.allCount", "全部 %d 张", rows.count) : String(rows.count)
+            return "\(title) (\(count))…"
         default: return cleanupText(key)
         }
     }

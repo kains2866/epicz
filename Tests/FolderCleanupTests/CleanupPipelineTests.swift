@@ -2,6 +2,7 @@
 import AppKit
 import CleanupCore
 import CryptoKit
+import os
 import PhotoKitProtocolCore
 import XCTest
 @testable import Flipic
@@ -44,6 +45,370 @@ import XCTest
         try await waitUntil({ run.finished }, timeout: 30)
         XCTAssertFalse(run.indexFailed)
         return run
+    }
+
+    private func history(_ token: UInt8, changes: Set<String>? = [], scope: String = "all") -> CleanupHistory {
+        CleanupHistory(scope: scope, libraryIdentifier: "fixture", token: Data([token]),
+                       changes: { old in old == Data([token]) ? [] : changes }, isCurrent: { true })
+    }
+
+    func testUnchangedPhotosDoNotWalkAssetsAfterReopen() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let assets = FakeAssets(count: 64, modificationDate: stamp)
+        assets.cleanupHistory = history(1)
+        let digest = SHA256.hash(data: Data("original".utf8))
+        var originals = 0
+        library.identity = { _ in
+            originals += 1
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        let start = Date()
+        let first = try await scan(library, assets, index: index)
+        let cold = Date().timeIntervalSince(start)
+        let baseline = assets.reads
+        library.requests.removeAll()
+        let cached = FakeAssets(count: 64, modificationDate: stamp)
+        let cachedStart = Date()
+        _ = try await scan(library, cached, index: index)
+        let replay = Date().timeIntervalSince(cachedStart)
+        let hotStart = Date()
+        let candidates = library.cleanupReads.count, names = library.analysisNames.count, hashes = originals
+        let reopened = try await scan(library, assets, index: index)
+        print("Cleanup reopen count=64 cold=\(cold) replay=\(replay) hot=\(Date().timeIntervalSince(hotStart)) reads=\(assets.reads - baseline) replayReads=\(cached.reads) candidates=\(library.cleanupReads.count - candidates) names=\(library.analysisNames.count - names) hashes=\(originals - hashes) images=\(library.requests.count)")
+        XCTAssertEqual(library.cleanupReads.count, candidates)
+        XCTAssertEqual(library.analysisNames.count, names)
+        XCTAssertEqual(originals, hashes)
+        XCTAssertEqual(reopened.order, first.order)
+        XCTAssertEqual(reopened.session.duplicates, first.session.duplicates)
+        XCTAssertEqual(reopened.analyzed, 0)
+        XCTAssertTrue(library.requests.isEmpty)
+        XCTAssertEqual(assets.reads - baseline, 0)
+    }
+
+    func testRepresentativeDeletionAndSameCountReplacementMatchFreshResults() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        library.identity = { item in
+            let digest = SHA256.hash(data: Data(String(Int(item.id)! / 3).utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        let first = FakeAssets(count: 10, modificationDate: stamp)
+        first.cleanupHistory = history(1)
+        _ = try await scan(library, first, index: index)
+        for (token, offset, changes) in [(2, 1, ["0"]), (3, 2, ["1", "10"])] {
+            let assets = FakeAssets(count: 9, offset: offset, modificationDate: stamp)
+            assets.cleanupHistory = history(UInt8(token), changes: Set(changes))
+            let before = library.cleanupReads.count
+            let delta = try await scan(library, assets, index: index)
+            XCTAssertEqual(assets.reads, token == 2 ? 0 : 1)
+            XCTAssertEqual(library.cleanupReads.count - before, assets.reads)
+            XCTAssertEqual(delta.analyzed, token == 2 ? 0 : 1)
+            let fresh = try await scan(library, assets, index: fixture().1)
+            XCTAssertEqual(delta.session.duplicates, fresh.session.duplicates)
+            XCTAssertEqual(delta.order, fresh.order)
+            XCTAssertEqual(delta.missing, fresh.missing)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            XCTAssertEqual(try encoder.encode(delta.matches), try encoder.encode(fresh.matches))
+        }
+    }
+
+    func testHistoryGapOrSortChangeRebuildsUsingCachedFeatures() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let assets = FakeAssets(count: 3, modificationDate: stamp)
+        assets.cleanupHistory = history(1)
+        _ = try await scan(library, assets, index: index)
+        for next in [history(2, changes: nil), history(3, scope: "reversed")] {
+            let before = assets.reads
+            assets.cleanupHistory = next
+            let run = try await scan(library, assets, index: index)
+            XCTAssertEqual(assets.reads - before, 3)
+            XCTAssertEqual(run.analyzed, 0)
+        }
+    }
+
+    func testFullVerificationSupersedesSavedGroupsEvenWhenTokenDidNotChange() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let items = FakeAssets(count: 2, modificationDate: stamp)
+        items.cleanupHistory = history(1)
+        var second: String? = "a"
+        library.identity = { asset in
+            guard let value = asset.id == "0" ? "a" : second else { return nil }
+            let digest = SHA256.hash(data: Data(value.utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        let original = try await scan(library, items, index: index)
+        XCTAssertEqual(original.session.duplicates.count, 1)
+        for value in ["b", nil, "a"] {
+            second = value
+            let verified = try await scan(library, items, index: index, full: true)
+            let restored = try await scan(library, items, index: index)
+            XCTAssertEqual(restored.session.duplicates, verified.session.duplicates)
+            XCTAssertEqual(restored.missing, verified.missing)
+        }
+        let reads = items.reads
+        let warm = try await scan(library, items, index: index)
+        XCTAssertEqual(warm.session.duplicates.count, 1)
+        XCTAssertEqual(items.reads, reads)
+    }
+
+    func testUnavailablePreviewRecoversWithoutAChangeToken() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let items = FakeAssets(count: 1, modificationDate: stamp)
+        items.cleanupHistory = history(1)
+        let image = library.analysisResult
+        library.analysisResult = .cloud
+        let unavailable = try await scan(library, items, index: index)
+        XCTAssertEqual(unavailable.missing.count, 1)
+        library.analysisResult = image
+        let restored = try await scan(library, items, index: index)
+        XCTAssertEqual(restored.analyzed, 1)
+        XCTAssertTrue(restored.missing.isEmpty)
+        let reads = items.reads
+        _ = try await scan(library, items, index: index)
+        XCTAssertEqual(items.reads, reads)
+    }
+
+    func testEqualDatesUseStableRepresentativesAcrossFetchOrders() async throws {
+        let library = try provider()
+        library.identity = { _ in
+            let digest = SHA256.hash(data: Data("same".utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        func photo(_ id: String) -> LibraryImageItem {
+            .init(id: id, pixelSize: CGSize(width: 80, height: 60), modificationDate: stamp, captureDate: stamp)
+        }
+        let video = LibraryImageItem(id: "v", pixelSize: .zero, modificationDate: stamp, media: .video(duration: 1), captureDate: stamp)
+        for reversed in [false, true] {
+            let (_, index) = try fixture()
+            let scope = "all:captureDate:" + (reversed ? "reverse" : "forward")
+            var first = history(1, scope: scope)
+            var next = history(2, changes: ["Z", "C"], scope: scope)
+            first.dateSort = .init(key: .captureDate, reversed: reversed)
+            next.dateSort = first.dateSort
+            let before = OrderedAssets([photo("Z"), video, photo("B"), photo("A")], first)
+            _ = try await scan(library, before, index: index)
+            let final = OrderedAssets([photo("A"), photo("C"), photo("B"), video], next)
+            let delta = try await scan(library, final, index: index)
+            XCTAssertEqual(final.reads, ["C"])
+            let fresh = try await scan(library, final, index: fixture().1)
+            XCTAssertEqual(delta.order, fresh.order)
+            XCTAssertEqual(delta.session.duplicates, fresh.session.duplicates)
+            XCTAssertEqual(delta.order.first, reversed ? "photos:fixture:C" : "photos:fixture:A")
+            XCTAssertEqual(delta.session.skippedVideos, 1)
+        }
+    }
+
+    func testLibraryOrderRecomputesPairsWhenRemovingASeparatorJoinsDateTies() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        // X duplicates B, so removing it alone does not change the set of representatives.
+        library.identity = { item in
+            let digest = SHA256.hash(data: Data((item.id == "X" ? "B" : item.id).utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        func photo(_ id: String, _ date: Date) -> LibraryImageItem {
+            .init(id: id, pixelSize: CGSize(width: 80, height: 60), modificationDate: stamp, captureDate: date)
+        }
+        let b = photo("B", stamp), x = photo("X", stamp.addingTimeInterval(120)), a = photo("A", stamp)
+        var first = history(1), next = history(2, changes: ["X"])
+        first.dateSort = .init(key: .libraryOrder, reversed: false)
+        next.dateSort = first.dateSort
+        let original = try await scan(library, OrderedAssets([b, x, a], first), index: index)
+        XCTAssertEqual(original.order, ["photos:fixture:B", "photos:fixture:X", "photos:fixture:A"])
+        let final = OrderedAssets([b, a], next)
+        let delta = try await scan(library, final, index: index)
+        XCTAssertTrue(final.reads.isEmpty)
+        XCTAssertEqual(delta.analyzed, 0)
+        let fresh = try await scan(library, final, index: fixture().1)
+        XCTAssertEqual(fresh.order, ["photos:fixture:A", "photos:fixture:B"])
+        XCTAssertEqual(delta.order, fresh.order)
+        XCTAssertEqual(fresh.matches.count, 1)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(delta.matches), try encoder.encode(fresh.matches))
+    }
+
+    private final class OrderedAssets: LibraryAssets {
+        let items: [LibraryImageItem]
+        let cleanupHistory: CleanupHistory?
+        private(set) var reads = [String]()
+        var count: Int { items.count }
+        init(_ items: [LibraryImageItem], _ history: CleanupHistory) {
+            self.items = items
+            cleanupHistory = history
+        }
+        func item(at index: Int) -> LibraryImageItem {
+            reads.append(items[index].id)
+            return items[index]
+        }
+        func index(of id: String) -> Int? { items.firstIndex { $0.id == id } }
+    }
+
+    func testReorderEditsVideoAndNewCandidateMatchCleanScan() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        library.identity = { item in
+            let digest = SHA256.hash(data: Data(item.id.utf8))
+            return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
+        }
+        func item(_ id: String, _ time: Double, edited: Bool = false, favorite: Bool = false) -> LibraryImageItem {
+            .init(id: id, pixelSize: CGSize(width: 1024, height: 768), modificationDate: edited ? stamp.addingTimeInterval(1) : stamp,
+                  hasAdjustments: edited, isFavorite: favorite, captureDate: stamp.addingTimeInterval(time))
+        }
+        let video = LibraryImageItem(id: "v", pixelSize: .zero, modificationDate: stamp, media: .video(duration: 4))
+        let first = OrderedAssets([item("A", 100), video, item("B", 90), item("C", 70), item("D", 0)], history(1))
+        _ = try await scan(library, first, index: index)
+        let final = OrderedAssets([item("A", 100), item("E", 92), item("B", 90, favorite: true), item("D", 0), item("C", -10, edited: true)],
+                                  history(2, changes: ["v", "E", "B", "C"]))
+        let result = try await scan(library, final, index: index)
+        XCTAssertEqual(final.reads, ["E", "B", "C"])
+        XCTAssertEqual(result.analyzed, 2)
+        XCTAssertEqual(result.session.skippedVideos, 0)
+        let clean = try await scan(library, final, index: fixture().1)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(result.matches), try encoder.encode(clean.matches))
+        XCTAssertEqual(result.order, clean.order)
+        XCTAssertEqual(result.photos.mapValues(\.key), clean.photos.mapValues(\.key))
+        XCTAssertEqual(result.session.duplicates, clean.session.duplicates)
+    }
+
+    func testHistoryBecomingStaleCannotAuthorizeOrReplacePreviousSnapshot() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let first = FakeAssets(count: 1, modificationDate: stamp)
+        first.cleanupHistory = history(1)
+        _ = try await scan(library, first, index: index)
+        let next = FakeAssets(count: 2, modificationDate: stamp)
+        let current = OSAllocatedUnfairLock(initialState: true)
+        next.cleanupHistory = .init(scope: "all", libraryIdentifier: "fixture", token: Data([2]), changes: { _ in ["1"] },
+                                    isCurrent: { current.withLock { $0 } })
+        let run = CleanupRun(.photos(library, next, "Test", nil, false), full: false, index: index)
+        var preview = false
+        run.update = { [weak run] _ in
+            guard let run, run.restoring, !run.stopped, !preview else { return }
+            XCTAssertFalse(run.finished)
+            preview = true
+            current.withLock { $0 = false }
+        }
+        run.start()
+        try await waitUntil { run.stopped || run.finished }
+        XCTAssertTrue(preview)
+        XCTAssertFalse(run.finished)
+        XCTAssertFalse(run.canResume)
+        let ticket = await index.begin(namespace: "photos:fixture")
+        let saved = try await index.snapshot(ticket: ticket)
+        XCTAssertEqual(saved?.token, Data([1]))
+        await index.end(ticket)
+    }
+
+    func testCancelledDeltaKeepsLastCompletedResultAcrossIndexReopen() async throws {
+        let library = try provider()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("index")
+        let assets = FakeAssets(count: 1, modificationDate: stamp)
+        assets.cleanupHistory = history(1)
+        weak var originalIndex: CleanupIndex?
+        func seed() async throws {
+            let index = CleanupIndex(root: url, retention: .forever)
+            originalIndex = index
+            _ = try await scan(library, assets, index: index)
+        }
+        try await seed()
+        // The window can display finished results before the final checkpoint ends.
+        // A relaunch must wait for the first index to release its process lock.
+        try await waitUntil { originalIndex == nil }
+        let index = CleanupIndex(root: url, retention: .forever)
+        let next = FakeAssets(count: 2, modificationDate: stamp)
+        next.cleanupHistory = history(2, changes: ["1"])
+        let run = CleanupRun(.photos(library, next, "Test", nil, false), full: false, index: index)
+        let image = library.analysisResult
+        library.analysisResult = nil
+        library.requests.removeAll()
+        run.start()
+        try await waitUntil { !library.requests.isEmpty }
+        XCTAssertTrue(run.restoring)
+        XCTAssertEqual(library.requests.map(\.asset), ["1"])
+        run.cancel()
+        try await waitUntil { !library.cancelled.isEmpty }
+        XCTAssertFalse(run.finished)
+        library.analysisResult = image
+        let before = assets.reads
+        let reopened = try await scan(library, assets, index: index)
+        XCTAssertEqual(reopened.refreshedCount, 0)
+        XCTAssertEqual(assets.reads, before)
+        XCTAssertEqual(reopened.order, ["photos:fixture:0"])
+    }
+
+    func testLargeSavedResultDeletesSixWithoutReadingSurvivors() async throws {
+        // Seed a completed scan rather than benchmarking Vision on identical images.
+        let scale = ProcessInfo.processInfo.environment["EPICZ_CLEANUP_SCALE"] == "1"
+        let count = scale ? 41_103 : 2_003
+        let (_, index) = try fixture()
+        let library = try provider()
+        let prefix = "photos:fixture:"
+        let initial = FakeAssets(count: count, modificationDate: stamp)
+        let old = history(1)
+        let ticket = await index.begin(namespace: "photos:fixture")
+        let scope = "cleanup-1/\(CleanupScanner.metricsVersion)/\(CleanupScanner.printRevision)/\(old.scope)"
+        guard case .image(let image, _) = library.analysisResult else { return XCTFail("missing fixture") }
+        let features = await CleanupFeatures.analyze(image)
+        var saved = CleanupSavedLibrary()
+        // Six redundant copies at the end match the first six photos across
+        // batch boundaries. Removing them keeps all visual representatives.
+        for i in Array(6..<count) + Array(0..<6) {
+            let asset = initial.item(at: i), id = prefix + asset.id
+            let group = String(i < 6 ? i + 6 : i)
+            let photo = CleanupPhoto(key: .init(id: id, version: "stable"), file: nil, unit: nil, asset: asset,
+                                     name: asset.id, pixels: asset.pixelSize, date: nil, digest: i < 12 ? group : nil)
+            saved.ids.append(id)
+            saved.entries[id] = .init(photo, asset: asset, bucket: group, features: features)
+        }
+        let original = await saved.project()
+        XCTAssertEqual(original.session.duplicates.count, 6)
+        let snapshot = CleanupSnapshot(scope: scope, token: old.token, contents: try await saved.encoded())
+        let inserted = try await index.publish(snapshot, replacing: nil, ticket: ticket)
+        XCTAssertTrue(inserted)
+        await index.end(ticket)
+        let removed = Set((0..<6).map(String.init))
+        let assets = FakeAssets(count: count - 6, offset: 6, modificationDate: stamp)
+        assets.cleanupHistory = history(2, changes: removed)
+        let start = Date()
+        let run = CleanupRun(.photos(library, assets, "Test", nil, false), full: false, index: index)
+        var preview: TimeInterval?
+        run.update = { [weak run] _ in
+            if run?.restoring == true, preview == nil { preview = Date().timeIntervalSince(start) }
+        }
+        run.start()
+        try await waitUntil({ run.finished }, timeout: 60)
+        XCTAssertNotNil(preview)
+        XCTAssertFalse(run.indexFailed)
+        XCTAssertEqual(run.refreshedCount, 6)
+        XCTAssertTrue(run.session.duplicates.isEmpty)
+        XCTAssertEqual(run.order.count, count - 6)
+        XCTAssertEqual(run.order.first, prefix + "6")
+        XCTAssertEqual(assets.reads, 0)
+        XCTAssertTrue(library.cleanupReads.isEmpty)
+        XCTAssertTrue(library.analysisNames.isEmpty)
+        XCTAssertTrue(library.requests.isEmpty)
+        XCTAssertEqual(run.analyzed, 0)
+        let syncTime = Date().timeIntervalSince(start)
+        let hotStart = Date()
+        let reopened = try await scan(library, assets, index: index)
+        let hotTime = Date().timeIntervalSince(hotStart)
+        XCTAssertEqual(reopened.order, run.order)
+        XCTAssertEqual(assets.reads, 0)
+        XCTAssertTrue(library.requests.isEmpty)
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        print("Cleanup delta count=\(count) survivors=\(run.order.count) reads=\(assets.reads) preview=\(preview ?? -1) seconds=\(syncTime) hot=\(hotTime) snapshot=\(snapshot.contents.count) peak=\(usage.ru_maxrss)")
     }
 
     func testHotRescanSkipsWritesAndStillVerifiesOriginalsOnDemand() async throws {

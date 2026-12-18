@@ -9,6 +9,7 @@ struct CleanupComparisonItem {
     var locked = false
     var staged = false
     var suggested = false
+    var suggestionReason: String?
 }
 
 /// The first item stays pinned. Browsing B never changes the review selection.
@@ -101,14 +102,16 @@ final class CleanupComparisonView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ items: [CleanupComparisonItem], selected: Set<String>,
+    func show(_ items: [CleanupComparisonItem], selected: Set<String>, preferred: String? = nil,
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
         clear()
         guard !items.isEmpty else { return }
         self.items = items
         loader = image
-        active = items.count > 1 ? 1 : 0
-        if let index = items.indices.dropFirst().first(where: { selected.contains(items[$0].id) }) {
+        let target = preferred ?? (selected.count == 1 ? selected.first : nil)
+        active = items.count == 1 || items[0].id == target ? 0 : 1
+        let alternatives = items.indices.dropFirst()
+        if let index = alternatives.first(where: { items[$0].id == target }) ?? alternatives.first(where: { selected.contains(items[$0].id) }) {
             candidate = index
         }
         selectionAnchor = selected.contains(items[0].id) ? 0 : candidate
@@ -169,7 +172,7 @@ final class CleanupComparisonView: NSView {
     private func showActions(for id: String, in panel: Panel) {
         let keys = actions[id] ?? []
         let count = keys.contains("keep") ? keepImpact?(id) ?? 1 : 0
-        panel.showActions(keys, count: count)
+        panel.showActions(keys, count: count, isPair: items.count == 2)
     }
 
     /// A decision may change the preferred order. Keep the pinned and displayed photos in place.
@@ -461,12 +464,13 @@ final class CleanupComparisonView: NSView {
 
         func key(for sender: NSButton) -> String? { buttons.first { $0.button === sender }?.key }
 
-        func showActions(_ keys: [String], count: Int = 0) {
+        func showActions(_ keys: [String], count: Int = 0, isPair: Bool = false) {
             for (key, button) in buttons {
                 if key == "keep", count != keepCount {
                     keepCount = count
-                    let title = cleanupKeepTitle(count)
-                    button.title = title
+                    let title = cleanupKeepTitle(count, compact: false, isPair: isPair)
+                    // Start with the shorter label until layout has measured the available space.
+                    button.title = cleanupKeepTitle(count, isPair: isPair)
                     button.toolTip = cleanupToolTip(title, shortcut: String(button.tag + 1))
                     button.setAccessibilityLabel("\(title) · \(button.tag == 0 ? "A" : "B")")
                     needsLayout = true

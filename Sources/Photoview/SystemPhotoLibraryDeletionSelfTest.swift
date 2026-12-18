@@ -316,6 +316,16 @@ enum SystemPhotoLibraryDeletionSelfTest {
             }
         }
         test("limited scope containing both targets", transactions: 1, deletes: [["0", "2"]]) { $0.status = .limited }
+        let revoked = PhotoAccess()
+        revoked.assets = requested.map { Asset(version: $0) }
+        var rejected = false
+        SystemPhotoLibraryDeletion(access: revoked).delete(requested, whileCurrent: {
+            revoked.transactions == 0
+        }) { result in
+            if case .failure(.changed) = result { rejected = true }
+        }
+        check(waitFor({ rejected }) && revoked.transactions == 1 && revoked.deletes.isEmpty,
+              "a cleanup decision changed inside the transaction prevents all deletion requests")
         test("empty scope", items: [], failure: .changed, transactions: 0)
         test("duplicate IDs", items: [requested[0], requested[0]], failure: .changed, transactions: 0)
         test("denied before transaction", failure: .permission, transactions: 0) { $0.status = .denied }

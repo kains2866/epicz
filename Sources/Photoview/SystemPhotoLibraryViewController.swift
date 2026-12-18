@@ -577,7 +577,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if let review = self.reviewView, !self.source.hasLimitedAccess {
                 self.cleanupSnapshot?.discard()
                 self.reviewRefreshPending = true
-                review.invalidate()
+                review.libraryChanged()
                 return
             }
             self.revalidateSnapshot(changedIDs: ids)
@@ -2218,8 +2218,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard self.hasAccess() else { return }
             if changed || self.reviewRefreshPending {
                 self.reviewRefreshPending = false
-                // An external change discarded the old scan immediately. A new
-                // one can only be suspended after the user explicitly rescans.
+                // Only a scan against a fresh snapshot may be suspended.
                 let refreshed = !changed && !self.source.hasLimitedAccess && self.cleanupSnapshot?.canResume == true
                 self.revalidateSnapshot(preservingCleanup: refreshed)
             } else if self.cleanupSnapshot?.canResume != true {
