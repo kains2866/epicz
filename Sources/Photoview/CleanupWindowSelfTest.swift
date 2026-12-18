@@ -1556,6 +1556,12 @@ import PhotoKitProtocolCore
             do { try decisions.makeSession().setLocked(false, for: photo.key) } catch { return 1 }
             feedback?.performClick(nil)
             check(decisions.staged.count == 9 && decisions.canUndo, "stale feedback cannot undo an unrelated earlier draft")
+            let staged = decisions.staged, last = decisions.lastUndoTime
+            flow.invalidate()
+            check(!flow.canUndo && !flow.helpContext.lines.contains { $0.hasPrefix("⌘Z ") }, "a stale folder disables review undo")
+            press(6, "z", modifiers: .command)
+            flow.undoReview()
+            check(decisions.staged == staged && decisions.lastUndoTime == last, "neither Command-Z nor delayed feedback can change stale decisions")
         }
         flow.finish(nil)
         let skipping = CleanupWindowController(parent: owner, source: .folder(sample)) { _ in }

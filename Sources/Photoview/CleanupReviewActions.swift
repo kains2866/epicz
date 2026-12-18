@@ -443,12 +443,13 @@ extension CleanupWindowController {
     }
 
     var canUndo: Bool {
-        run?.restoring != true && (!stale || run?.source.provider == nil) && !checking && !mutation.isBusy && window?.attachedSheet == nil &&
-            (mutation.hasUndo(after: decisions?.lastUndoTime) ? mutation.canUndo : decisions?.canUndo == true)
+        guard run?.restoring != true, !checking, !mutation.isBusy, window?.attachedSheet == nil else { return false }
+        if mutation.hasUndo(after: decisions?.lastUndoTime) { return mutation.canUndo }
+        return !stale && decisions?.canUndo == true
     }
 
     func undoReview() {
-        guard run?.restoring != true, decisions?.canUndo == true, !checking, !mutation.isBusy else { return }
+        guard !stale, run?.restoring != true, decisions?.canUndo == true, !checking, !mutation.isBusy else { return }
         do {
             let time = decisions?.lastUndoTime
             try decisions?.undo()
