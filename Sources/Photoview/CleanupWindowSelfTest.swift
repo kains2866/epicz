@@ -121,7 +121,7 @@ import PhotoKitProtocolCore
         readOnly.debugTogglePreview()
         guard let readOnlyRoot = readOnly.window?.contentView else { return 1 }
         let readOnlyActions = descendants(readOnlyRoot).compactMap { $0 as? NSButton }.filter {
-            ["cleanup.keep.0", "cleanup.stage.1"].contains($0.identifier?.rawValue ?? "")
+            ["cleanup.keep.0", "cleanup.keep.1"].contains($0.identifier?.rawValue ?? "")
         }
         check(readOnlyActions.count == 2 && readOnlyActions.allSatisfy {
             !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled && $0.accessibilityHelp() == cleanupText("readOnly")
@@ -1010,7 +1010,8 @@ import PhotoKitProtocolCore
             key(51, "\u{7f}")
             check(review.decisions?.staged.map(\.id) == [group.ids[0]], "stage moves only the selected photo to the draft")
             check(review.focused?.ids.count == 2, "continue comparing remaining candidates in place")
-            check(boxes.allSatisfy(\.isHiddenOrHasHiddenAncestor) && action("keep") == nil && action("keep.1")?.title == cleanupText("keepOnly"),
+            check(boxes.allSatisfy(\.isHiddenOrHasHiddenAncestor) && action("keep") == nil && action("stage.1") == nil &&
+                  action("keep.1")?.toolTip?.contains(cleanupPairChoice(side: 1, compact: false)) == true,
                   "two remaining photos have direct actions without checkboxes")
             for (name, size) in layouts {
                 window.appearance = NSAppearance(named: name)
@@ -1021,6 +1022,29 @@ import PhotoKitProtocolCore
             guard let decisions = review.decisions, let pair = review.focused,
                   let a = review.run?.photos[pair.ids[0]], let b = review.run?.photos[pair.ids[1]] else { return 1 }
             let prior = decisions.staged
+            let pairKeys = review.helpContext.lines
+            let pairMenu = NSMenu()
+            pairMenu.addItem(withTitle: cleanupText("actions"), action: nil, keyEquivalent: "")
+            review.menuNeedsUpdate(pairMenu)
+            for id in pair.ids {
+                let title = review.actionTitle("stage", ids: [id])
+                check(pairMenu.items.filter { $0.title == title && $0.isEnabled }.count == 1, "one explicit pending command per photo")
+            }
+            check(decisions.staged == prior, "opening the comparison menu cannot change drafts")
+            check(pairKeys.contains { $0.hasPrefix("1 ") } && pairKeys.contains { $0.hasPrefix("2 ") } &&
+                  !pairKeys.contains { $0.hasPrefix("↑") } && pairKeys.filter { $0.hasPrefix("Esc") } == ["Esc   " + cleanupText("back")],
+                  "pair help distinguishes the grid from candidate navigation")
+            for photo in [a, b] {
+                review.menuNeedsUpdate(pairMenu)
+                let title = review.actionTitle("stage", ids: [photo.id])
+                guard let index = pairMenu.items.firstIndex(where: { $0.title == title && $0.isEnabled }) else { return 1 }
+                pairMenu.performActionForItem(at: index)
+                check(decisions.staged == prior.union([photo.key]), "the menu queues the named side, regardless of keyboard focus")
+                review.undoReview()
+                check(review.focused?.ids == pair.ids && decisions.staged == prior, "undo restores the pair after a menu choice")
+            }
+            review.menuNeedsUpdate(pairMenu)
+            let oldCommand = pairMenu.items.firstIndex { $0.title == review.actionTitle("stage", ids: [a.id]) }
             do {
                 let peer = CleanupKey(id: "files:other-group", version: "1")
                 try decisions.setDecision(.keepBoth, between: a.key, and: peer)
@@ -1028,9 +1052,20 @@ import PhotoKitProtocolCore
                 try decisions.setLocked(true, for: b.key)
             } catch { return 1 }
             review.refresh()
+            if let oldCommand { pairMenu.performActionForItem(at: oldCommand) }
+            check(decisions.staged == prior, "an already-open menu cannot queue a newly protected version")
             check(badges.filter { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true }.count == 2,
                   "both cards identify earlier keep decisions, including the locked photo")
-            for name in ["keep.0", "stage.0", "keep.1", "stage.1"] {
+            func stageCommand(_ side: Int) -> NSMenuItem? {
+                review.menuNeedsUpdate(pairMenu)
+                return pairMenu.items.first { $0.title == review.actionTitle("stage", ids: [pair.ids[side]]) }
+            }
+            for side in 0...1 {
+                let item = stageCommand(side)
+                check(item?.isEnabled == false && item?.toolTip?.contains(cleanupText("kept")) == true,
+                      "unavailable pair menu commands explain cross-group protection")
+            }
+            for name in ["keep.0", "keep.1"] {
                 let button = action(name)
                 check(button?.isEnabled == false && button?.accessibilityHelp()?.contains(cleanupText("kept")) == true,
                       "protected \(name) stays visible and explains the affected photo")
@@ -1054,7 +1089,7 @@ import PhotoKitProtocolCore
             check(!review.helpContext.lines.contains { $0.hasPrefix("1 ") || $0.hasPrefix("2 ") || $0.hasPrefix("⌫") },
                   "help omits unavailable keep and pending shortcuts")
             action("unlock.1")?.performClick(nil)
-            check(!decisions.isLocked(b.key) && action("stage.1")?.isEnabled == false,
+            check(!decisions.isLocked(b.key) && stageCommand(1)?.isEnabled == false,
                   "unlocking does not override an earlier keep decision")
             check(action("complete")?.isEnabled == true, "protected pairs can be completed without creating new protections")
             if let menu = review.reviewMenu(ids: [b.id]), let index = menu.items.firstIndex(where: { $0.title.contains(cleanupText("removeKeep")) }) {
@@ -1074,7 +1109,7 @@ import PhotoKitProtocolCore
             } else { check(false, "an unfiltered folder offers a way to resolve an unmatched keep record") }
             do { try decisions.remove(decisions.history.filter { $0.kind == .keepBoth }) } catch { return 1 }
             review.refresh()
-            check(action("stage.1")?.isEnabled == true && action("keep.0")?.isEnabled == true &&
+            check(stageCommand(1)?.isEnabled == true && action("keep.0")?.isEnabled == true &&
                   action("keep.0")?.toolTip?.hasSuffix("(1)") == true, "clearing protections restores actions and shortcuts")
             action("pending")?.performClick(nil)
             check(review.section == .pending && review.rows.count == 1, "direct access to pending deletion")
@@ -1286,11 +1321,11 @@ import PhotoKitProtocolCore
             check(published == [2000, 4000, 4501] && scanning.focused?.ids.count == 2 && scanning.rows.count == 1 &&
                   producer.session.duplicates.values.first?.count == 3, "recovery republishes every batch and keeps the active pair stable")
             let unavailable = scanning.window?.contentView.flatMap { root in
-                descendants(root).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.stage.1" }
+                descendants(root).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.keep.0" }
             }
             check(unavailable?.isEnabled == false && unavailable?.isHiddenOrHasHiddenAncestor == false &&
                   unavailable?.accessibilityHelp()?.contains(cleanupText("unverified")) == true,
-                  "an unverified original keeps its disabled stage button")
+                  "an unverified original keeps the opposite keep button disabled")
             scanning.invalidate()
             live.checkpoint("stale", capture: true)
             check(unavailable?.accessibilityHelp() == cleanupText("changed"), "a stale comparison explains why it needs a rescan")

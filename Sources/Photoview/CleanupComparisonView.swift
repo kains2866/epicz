@@ -159,7 +159,7 @@ final class CleanupComparisonView: NSView {
 
     func photoID(side: Int) -> String? { photo(side: side)?.id }
 
-    func updateActions(_ actions: [String: [String]], reserving reserved: Set<String> = []) {
+    func updateActions(_ actions: [String: [String]], reserving reserved: Set<String> = [], pair: Bool = false) {
         self.actions = actions
         // Eligibility can change during a comparison. Keep the same slots on both cards
         // until a new group opens, even while all actions are temporarily unavailable.
@@ -167,6 +167,9 @@ final class CleanupComparisonView: NSView {
         if slots.remove("unlock") != nil { slots.insert("lock") }
         if items.count > 1 && slots.contains("lock") { slots.formUnion(["keep", "stage"]) }
         if slots.contains("seen") && slots.contains("lock") { slots.insert("stage") }
+        if pair || (items.count == 2 && panels[0].actionSlots.contains("keep") && !panels[0].actionSlots.contains("stage")) {
+            slots.remove("stage")
+        }
         for (side, panel) in panels.enumerated() {
             if !slots.isSubset(of: panel.actionSlots) {
                 panel.actionSlots.formUnion(slots)
@@ -399,9 +402,15 @@ final class CleanupComparisonView: NSView {
             if oldWidth != strip.view.bounds.width { strip.view.scrollTo(index: candidate) }
         }
         let half = floor((width - 8) / 2)
+        let detailWidth = (items.count > 1 ? half : width) - 8
+        let font = panels[0].detail.font ?? NSFont.systemFont(ofSize: 12)
+        let singleLine = items.count <= 2 && items.allSatisfy { ($0.detail as NSString).size(withAttributes: [.font: font]).width <= detailWidth }
+        let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font)) + 1
+        let detailHeight = lineHeight * (singleLine || bounds.height - top < 196 ? 1 : 2)
         installing = true
         defer { installing = false }
         for (index, panel) in panels.enumerated() where !panel.isHidden {
+            if panel.detailHeight != detailHeight { panel.detailHeight = detailHeight; panel.needsLayout = true }
             place(panel, preview == nil && index == 1 ? half + 8 : 0, top, preview == nil ? half : width, bounds.height - top)
             panel.layoutSubtreeIfNeeded()
             if let viewport { panel.image.applyViewState(viewport) }
@@ -421,6 +430,7 @@ final class CleanupComparisonView: NSView {
         private var keepCount = -1
         var actionSlots = Set<String>()
         var maxKeepCount = 0
+        var detailHeight: CGFloat = 0
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
         override var isFlipped: Bool { true }
@@ -494,10 +504,11 @@ final class CleanupComparisonView: NSView {
                 }
                 if key == "keep", count != keepCount {
                     keepCount = count
-                    button.title = cleanupKeepTitle(count, isPair: isPair)
+                    button.title = isPair ? cleanupPairChoice(side: button.tag, compact: false) : cleanupKeepTitle(count)
                     needsLayout = true
                 }
-                let title = key == "keep" ? cleanupKeepTitle(count, compact: false, isPair: isPair) : button.title
+                let title = key != "keep" ? button.title : isPair ? cleanupPairChoice(side: button.tag, compact: false)
+                    : cleanupKeepTitle(count, compact: false)
                 let help = enabled ? nil : restriction(key)
                 let shortcut = ["keep": String(button.tag + 1), "stage": "⌫", "unstage": "⌫", "lock": "L", "unlock": "L"][key]
                 button.toolTip = help.map { title + "\n" + $0 } ?? cleanupToolTip(title, shortcut: shortcut)
@@ -516,7 +527,6 @@ final class CleanupComparisonView: NSView {
             super.layout()
             let width = max(0, bounds.width - 8)
             let slots = buttons.filter { actionSlots.contains($0.key) }
-            let detailHeight: CGFloat = bounds.height < 196 ? 16 : 32
             let footer = 28 + detailHeight + (slots.isEmpty ? 0 : 34)
             pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - footer))
             status.frame = CGRect(x: 4, y: pane.frame.midY - 10, width: width, height: 20)
@@ -547,6 +557,7 @@ final class CleanupComparisonView: NSView {
             // Leave enough room for the title even with a leading symbol.
             func sizes() -> [CGFloat] {
                 slots.map { key, button in
+                    if key == "keep", maxKeepCount == 1 { button.title = cleanupPairChoice(side: button.tag, compact: compact) }
                     let inset: CGFloat = button.imagePosition == .imageOnly ? 0 : 14
                     var size = button.intrinsicContentSize.width
                     if key == "lock" { size = max(size, unlock?.intrinsicContentSize.width ?? 0) }
@@ -570,7 +581,7 @@ final class CleanupComparisonView: NSView {
                 button.imagePosition = .imageOnly
                 widths = sizes()
             }
-            if widths.reduce(0, +) > available, maxKeepCount >= 2, !compact {
+            if widths.reduce(0, +) > available, maxKeepCount >= 1, !compact {
                 compact = true
                 widths = sizes()
             }

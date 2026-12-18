@@ -100,11 +100,12 @@ private final class CleanupPanel: NSWindow {
     var full = false
     var section = CleanupSection.duplicate
     var rows = [CleanupRow]()
-    var focused: CleanupRow?
+    var focused: CleanupRow? { didSet { if focused == nil { usesPairActions = false } } }
+    private(set) var usesPairActions = false
+    func comparisonSide(_ id: String) -> Int? { (0...1).first { comparison.photoID(side: $0) == id } }
     var current: String?
     var selected = Set<String>()
     var grid: NSCollectionView { gallery.grid }
-    func comparisonSide(_ id: String) -> Int? { (0...1).first { comparison.photoID(side: $0) == id } }
     var row: CleanupRow? { focused ?? rows.first { $0.id == current } }
     var isScanFinished: Bool { run?.finished == true || run?.stopped == true }
     var debugSummary: String { "\(debugScopeText) \(debugProgressText) \(rows.count)" }
@@ -1073,6 +1074,7 @@ private final class CleanupPanel: NSWindow {
             if let key = otherChecks.removeValue(forKey: id), run.photoForReview(id)?.key == key { selected.insert(id) }
         }
         focused = row; current = id
+        usesPairActions = row.record == nil && row.ids.count == 2 && section.groupsPhotos
         comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, image: reader())
         controls()
         window?.makeFirstResponder(nil)
@@ -1181,7 +1183,7 @@ private final class CleanupPanel: NSWindow {
     }
 
     // Explain the photos that would enter the queue. For Keep this is the other side of a pair.
-    private func reviewRestriction(_ key: String, selection: Set<String>) -> String {
+    func reviewRestriction(_ key: String, selection: Set<String>) -> String {
         if refreshingLibrary || run?.restoring == true { return cleanupText("syncing") }
         guard !stale, let run, let decisions else { return cleanupText("changed") }
         if checking || mutation.isBusy { return L10n.t("cleanup.waiting", "正在检查…") }
@@ -1213,7 +1215,7 @@ private final class CleanupPanel: NSWindow {
             if let focused {
                 var slots = Set<String>()
                 if reviewing { slots = focused.ids.count > 1 ? ["keep", "stage", "lock"] : ["stage", "lock"] }
-                comparison.updateActions(idle && !stale ? cardActions(for: focused) : [:], reserving: slots)
+                comparison.updateActions(idle && !stale ? cardActions(for: focused) : [:], reserving: slots, pair: usesPairActions)
             }
         } else if !selected.isEmpty {
             visible = ["clear", "lock", "unlock", "seen", "stage", "unstage"]
@@ -1373,6 +1375,7 @@ private final class CleanupPanel: NSWindow {
         undoButton.isEnabled = idle && run?.restoring != true && decisions?.canUndo == true
     }
     func invalidate(message: String? = nil) {
+        usesPairActions = false
         protectedGroups.removeAll()
         keptRows.removeAll()
         refreshingLibrary = false

@@ -67,9 +67,8 @@ func cleanupPairChoice(side: Int, compact: Bool) -> String {
     return L10n.f("cleanup.ui.keepPair", "保留 %1$@，将 %2$@ 加入待删除…", kept, queued).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
 }
 
-func cleanupKeepTitle(_ count: Int, compact: Bool = true, isPair: Bool = false) -> String {
+func cleanupKeepTitle(_ count: Int, compact: Bool = true) -> String {
     // One eligible photo can belong to a larger group with protected copies.
-    if isPair { return cleanupText("keepOnly") }
     return compact ? L10n.f("cleanup.ui.keepQueueShort", "保留（待删 %d）", count)
                    : L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", count)
 }
@@ -225,6 +224,15 @@ extension CleanupWindowController: NSMenuDelegate {
         // Keep the pull-down's title item. Never mutate a tracking menu on scan updates.
         while menu.numberOfItems > 1 { menu.removeItem(at: 1) }
         menu.autoenablesItems = false
+        if let focused, usesPairActions {
+            for id in focused.ids {
+                addCommands(["stage"], to: menu, ids: [id])
+                if !availableActions(for: [id]).contains("stage") {
+                    menu.items.last?.isEnabled = false
+                    menu.items.last?.toolTip = reviewRestriction("stage", selection: [id])
+                }
+            }
+        }
         if let focused, focused.record == nil {
             for id in focused.ids { addKeptSources(id, to: menu) }
         }
@@ -280,11 +288,15 @@ extension CleanupWindowController: NSMenuDelegate {
         case "staleDrafts": return L10n.f("cleanup.ui.staleDrafts", "移除无法匹配的待删除标记 (%d)", obsoleteDrafts.count)
         case "keep":
             if row != nil, let id = ids.first, ids.count == 1 {
+                if usesPairActions, let side = comparisonSide(id) { return cleanupPairChoice(side: side, compact: false) }
                 return cleanupKeepTitle(keepImpact(for: id), compact: false)
             }
             let queued = L10n.f("cleanup.ui.pendingCount", "%d 张待删除", keepImpact(excluding: ids))
             return "\(cleanupText("keep")) (\(ids.count)) · \(queued)"
         case "stage", "unstage":
+            if usesPairActions, let id = ids.first, ids.count == 1, let side = comparisonSide(id) {
+                return cleanupText(key) + " (\(side == 0 ? "A" : "B"))"
+            }
             let count = key == "stage" ? stageImpact(for: ids) : ids.count
             return cleanupText(key) + " (\(count))"
         case "remove", "delete", "trash":
