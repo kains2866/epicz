@@ -1672,12 +1672,38 @@ import PhotoKitProtocolCore
         if let key = skipRun.photos[originalRows[9].ids[0]]?.key, let peer = skipRun.photos[originalRows[1].ids[0]]?.key {
             do { try skipStore.setDecision(.keepBoth, between: key, and: peer) } catch { check(false, "make keep record: \(error)"); return 1 }
             skipping.refresh()
+            guard let root = skipping.window?.contentView else { return 1 }
+            func hearts() -> [CleanupComparisonBadges] {
+                descendants(root).compactMap { $0 as? CleanupComparisonBadges }.filter {
+                    !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true
+                }
+            }
+            check(hearts().contains { $0.onPress != nil }, "a current comparison links to the keep source")
             let keptMenu = skipping.reviewMenu(ids: [key.id])
             let command = keptMenu?.items.first { $0.title.contains(cleanupText("keptSources")) }
             check(command != nil, "a protected photo links to the decision that protects it")
             if let keptMenu, let command { keptMenu.performActionForItem(at: keptMenu.index(of: command)) }
             check(skipping.section == .kept && skipping.focused?.records.contains { $0.keys.contains(key) } == true &&
                   skipStore.isKept(key) && skipStore.staged.count == 5, "viewing the source leaves every decision intact")
+            check(hearts().count == 2 && hearts().allSatisfy { $0.onPress == nil && $0.toolTip?.contains(cleanupText("keptSources")) != true },
+                  "history hearts are static")
+            guard let source = skipping.keptSources(for: key).first else { return 1 }
+            let obsolete = CleanupKey(id: originalRows[9].ids[1], version: "obsolete")
+            do { try skipStore.setStaged(true, for: [obsolete]) } catch { return 1 }
+            skipping.section = .pending
+            skipping.leave()
+            skipping.updateProgress(skipRun)
+            let queueStatus = skipping.actionTitle("staleDrafts", ids: [])
+            check(skipping.debugProgressText.contains(queueStatus), "pending status describes obsolete drafts")
+            skipping.showKeptSource(source, key: key)
+            check(skipping.focused?.record != nil && !skipping.debugProgressText.contains(queueStatus), "opening keep history replaces queue progress")
+            skipping.debugSelect(.duplicate)
+            skipping.current = originalRows[9].id
+            skipping.debugTogglePreview(); skipping.debugTogglePreview()
+            check(hearts().contains { $0.onPress != nil }, "returning to the current pair restores the link")
+            skipping.invalidate()
+            check(!hearts().isEmpty && hearts().allSatisfy { $0.onPress == nil && $0.toolTip?.contains(cleanupText("keptSources")) != true },
+                  "invalidation revokes existing heart actions and their hints")
         }
         skipping.finish(nil)
         // A locked sidecar can belong to a photo outside the currently visible scope.

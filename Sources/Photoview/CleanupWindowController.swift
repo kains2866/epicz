@@ -1125,11 +1125,14 @@ private final class CleanupPanel: NSWindow {
             feedback(cleanupText("noSource"), undoable: false); return
         }
         clearUpdateNotice()
+        focused = nil; current = nil; comparison.clear()
         section = .kept
         sectionChosen = true
         selected.removeAll(); otherChecks.removeAll(); undoDestinations.removeAll()
+        updateProgress(run)
         rows = refreshSections(run, decisions)
         open(match.id, preferred: key.id)
+        if focused == nil { showGrid(run, decisions) }
     }
 
     private func reader() -> @MainActor (String, Int) async -> CGImage? {
@@ -1308,7 +1311,8 @@ private final class CleanupPanel: NSWindow {
             if let focused {
                 var slots = Set<String>()
                 if reviewing { slots = focused.ids.count > 1 ? ["keep", "stage", "lock"] : ["stage", "lock"] }
-                comparison.updateActions(idle && !stale ? cardActions(for: focused) : [:], reserving: slots, pair: usesPairActions)
+                comparison.updateActions(idle && !stale ? cardActions(for: focused) : [:], reserving: slots, pair: usesPairActions,
+                                         allowKeptSources: idle && !stale && focused.record == nil && run?.restoring == false)
             }
         } else if !selected.isEmpty {
             visible = ["clear", "lock", "unlock", "seen", "stage", "unstage"]

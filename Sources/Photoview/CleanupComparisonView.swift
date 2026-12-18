@@ -27,6 +27,7 @@ final class CleanupComparisonView: NSView {
     private var loader: Loader?
     private var items: [CleanupComparisonItem] = []
     private var actions: [String: [String]] = [:]
+    private var allowKeptSources = false
     private var selected = Set<String>()
     private var candidate = 1
     private var selectionAnchor = 1
@@ -135,6 +136,7 @@ final class CleanupComparisonView: NSView {
         loader = nil
         items.removeAll()
         actions.removeAll()
+        allowKeptSources = false
         selected.removeAll()
         strip.clear()
         candidate = 1
@@ -143,6 +145,7 @@ final class CleanupComparisonView: NSView {
         panels[0].image.setOverlayLayer(nil)
         for panel in panels {
             panel.reset()
+            panel.badges.onPress = nil
             panel.pane.isActive = false
             panel.detail.stringValue = ""
             panel.actionSlots.removeAll()
@@ -159,8 +162,11 @@ final class CleanupComparisonView: NSView {
 
     func photoID(side: Int) -> String? { photo(side: side)?.id }
 
-    func updateActions(_ actions: [String: [String]], reserving reserved: Set<String> = [], pair: Bool = false) {
+    func updateActions(_ actions: [String: [String]], reserving reserved: Set<String> = [], pair: Bool = false,
+                       allowKeptSources: Bool = false) {
         self.actions = actions
+        let sourcesChanged = self.allowKeptSources != allowKeptSources
+        self.allowKeptSources = allowKeptSources
         // Eligibility can change during a comparison. Keep the same slots on both cards
         // until a new group opens, even while all actions are temporarily unavailable.
         var slots = reserved.union(actions.values.joined())
@@ -178,6 +184,7 @@ final class CleanupComparisonView: NSView {
                 needsLayout = true
             }
             guard let item = photo(side: side) else { continue }
+            if sourcesChanged && item.kept { configureBadges(for: item, in: panel) }
             showActions(for: item, in: panel)
         }
     }
@@ -327,12 +334,16 @@ final class CleanupComparisonView: NSView {
         panel.check.state = selected.contains(item.id) ? .on : .off
         panel.check.toolTip = title
         panel.check.setAccessibilityLabel(title)
-        panel.badges.onPress = item.kept ? { [weak self] badge in self?.showKept?(item.id, badge) } : nil
-        panel.badges.configure(item)
+        configureBadges(for: item, in: panel)
         panel.detail.stringValue = item.detail
         panel.detail.toolTip = item.detail
         showActions(for: item, in: panel)
         panel.needsLayout = true
+    }
+
+    private func configureBadges(for item: CleanupComparisonItem, in panel: Panel) {
+        panel.badges.onPress = item.kept && allowKeptSources ? { [weak self] badge in self?.showKept?(item.id, badge) } : nil
+        panel.badges.configure(item)
     }
 
     private func load(side: Int) {
