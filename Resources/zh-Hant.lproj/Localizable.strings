@@ -187,6 +187,11 @@ Return  重新命名目前圖片
 "cleanup.ui.keepPairShort" = "留 %1$@，%2$@ 待刪";
 "cleanup.ui.position" = "第 %1$d / %2$d 組";
 "cleanup.ui.pendingSize" = "待刪除檔案約 %@";
+"cleanup.ui.removeKeep" = "移除此未匹配的保留記錄";
+"cleanup.ui.sharedPhoto" = "%1$@ 還出現在另外 %2$d 組";
+"cleanup.ui.scannedRange" = "已掃描範圍";
+"cleanup.ui.caughtUp" = "目前已看完，掃描仍在繼續";
+"cleanup.ui.checkAgain" = "正在重新核對圖庫";
 "cleanup.ui.selectionHint" = "勾選不會刪除照片";
 "cleanup.ui.batchHint" = "再選 1 張即可批次保留";
 "cleanup.ui.keepPair" = "保留 %1$@，將 %2$@ 加入待刪除清單…";

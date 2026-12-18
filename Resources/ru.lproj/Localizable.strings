@@ -187,6 +187,11 @@ Return  Переименовать текущее изображение
 "cleanup.ui.keepPairShort" = "Оставить %1$@, отметить %2$@";
 "cleanup.ui.position" = "Группа %1$d из %2$d";
 "cleanup.ui.pendingSize" = "К удалению около %@";
+"cleanup.ui.removeKeep" = "Отменить решение о сохранении без совпадения";
+"cleanup.ui.sharedPhoto" = "%1$@ встречается и в других группах (%2$d)";
+"cleanup.ui.scannedRange" = "Уже проверено";
+"cleanup.ui.caughtUp" = "Все текущие группы проверены. Сканирование продолжается.";
+"cleanup.ui.checkAgain" = "Повторная проверка медиатеки";
 "cleanup.ui.selectionHint" = "Выбор не удаляет фото";
 "cleanup.ui.batchHint" = "Ещё одно, чтобы оставить оба";
 "cleanup.ui.keepPair" = "Оставить %1$@, пометить %2$@ на удаление…";

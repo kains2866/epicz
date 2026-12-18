@@ -199,6 +199,11 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.keepPairShort" = "留 %1$@，%2$@ 待删";
 "cleanup.ui.position" = "第 %1$d / %2$d 组";
 "cleanup.ui.pendingSize" = "待删除文件约 %@";
+"cleanup.ui.removeKeep" = "移除此未匹配的保留记录";
+"cleanup.ui.sharedPhoto" = "%1$@ 还出现在另外 %2$d 组";
+"cleanup.ui.scannedRange" = "已扫描范围";
+"cleanup.ui.caughtUp" = "当前已看完，扫描仍在继续";
+"cleanup.ui.checkAgain" = "正在重新核对图库";
 "cleanup.ui.selectionHint" = "勾选不会删除照片";
 "cleanup.ui.batchHint" = "再选 1 张可批量保留";
 "cleanup.ui.keepPair" = "保留 %1$@，将 %2$@ 加入待删除…";

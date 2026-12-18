@@ -187,6 +187,11 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.keepPairShort" = "إبقاء %1$@ وتحديد %2$@ للحذف";
 "cleanup.ui.position" = "المجموعة %1$d من %2$d";
 "cleanup.ui.pendingSize" = "حوالي %@ بانتظار الحذف";
+"cleanup.ui.removeKeep" = "إزالة قرار الاحتفاظ غير المطابق";
+"cleanup.ui.sharedPhoto" = "تظهر %1$@ في %2$d مجموعات أخرى";
+"cleanup.ui.scannedRange" = "ما تم فحصه حتى الآن";
+"cleanup.ui.caughtUp" = "اكتملت المراجعة حتى الآن. يستمر الفحص.";
+"cleanup.ui.checkAgain" = "إعادة فحص المكتبة";
 "cleanup.ui.selectionHint" = "التحديد لا يحذف الصور";
 "cleanup.ui.batchHint" = "حدّد صورة أخرى للاحتفاظ بالصورتين";
 "cleanup.ui.keepPair" = "الاحتفاظ بـ %1$@ وإضافة %2$@ إلى قائمة الحذف…";
