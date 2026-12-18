@@ -1063,7 +1063,7 @@ private final class CleanupPanel: NSWindow {
         let failure = pendingReadFailure(names)
         unavailableButton.isHidden = inGroup || names.isEmpty
         unavailableButton.isEnabled = idle && !names.isEmpty
-        unavailableButton.title = L10n.f("cleanup.ui.unavailableCount", "无法核对（%d）", names.count) + "…"
+        unavailableButton.title = L10n.f("cleanup.ui.unavailableCount", "无法核对 (%d)", names.count) + "…"
         unavailableButton.setAccessibilityLabel(unavailableButton.title)
         unavailableButton.toolTip = failure
         retryPendingButton.isHidden = inGroup || failure == nil || run?.pendingReview.unavailable.isEmpty != false

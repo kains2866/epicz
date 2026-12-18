@@ -288,7 +288,7 @@ extension CleanupWindowController {
         let names = unavailableNames
         guard !names.isEmpty else { return }
         let alert = NSAlert()
-        alert.messageText = L10n.f("cleanup.ui.unavailableCount", "无法核对（%d）", names.count)
+        alert.messageText = L10n.f("cleanup.ui.unavailableCount", "无法核对 (%d)", names.count)
         alert.informativeText = cleanupText("downloadOriginals")
         CleanupFileList.attach(to: alert, names: names)
         alert.addButton(withTitle: L10n.t("alert.close", "关闭"))
