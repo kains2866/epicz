@@ -241,6 +241,32 @@ import XCTest
         XCTAssertTrue(source.writes.isEmpty)
     }
 
+    func testRemovingEveryFailedDraftRechecksCachedSurvivors() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 4, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, [0, 1, 2, 3])
+        let rows = try await resolve(run, decisions)
+        let result = await submit(run, decisions, rows) { _ in
+            source.unavailable = ["0", "3"]
+            return true
+        }
+        XCTAssertTrue(result.isEmpty)
+        let failed = run.pendingReview.unavailable
+        XCTAssertEqual(Set(failed.map(\.id)), ["photos:fixture:0", "photos:fixture:3"])
+        try decisions.setStaged(false, for: failed)
+        source.unavailable = ["2"]
+        var reads = [String]()
+        source.onRead = { reads.append($0) }
+        let remaining = try await resolve(run, decisions)
+        XCTAssertEqual(reads, ["1", "2"])
+        XCTAssertEqual(run.pendingReview.unavailable.map(\.id), ["photos:fixture:2"])
+        XCTAssertFalse(run.pendingReview.ready(ids: Set(remaining), run: run, decisions: decisions))
+        XCTAssertTrue(source.writes.isEmpty)
+    }
+
     func testUnmatchedDraftDoesNotHideOtherUnreadableOriginals() async throws {
         let source = try Source()
         let assets = FakeAssets(count: 3, modificationDate: stamp)

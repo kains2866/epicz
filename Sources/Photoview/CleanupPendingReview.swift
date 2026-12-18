@@ -36,11 +36,13 @@ import PhotoKitProtocolCore
         let prefix = namespace + ":"
         let drafts = decisions.staged.filter { $0.id.hasPrefix(prefix) }
         if requested == drafts && (isChecking || verified) { return }
+        // Only a successfully verified queue can reuse digests after an edit.
+        // Removing every failed item or interrupting a retry still requires a full check.
+        let recheckAll = !verified
         cancel()
         // A suspended window can resume this run. Keep failures until the same
         // versions pass again, even when a queue edit interrupts a retry.
         unavailable.formIntersection(drafts)
-        let recheckAll = requested == drafts || !unavailable.isEmpty
         requested = drafts
         unresolved = []
         photos = photos.filter { drafts.contains($0.value.key) }
