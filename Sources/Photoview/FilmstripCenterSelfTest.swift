@@ -41,6 +41,7 @@ enum FilmstripCenterSelfTest {
         defer { folderWindow.orderOut(nil) }
         let dir = fixtures.appendingPathComponent("folder-\(UUID().uuidString)")
         ViewerViewController.makeThumbMenuPhotos(workDir: dir.path)
+        exerciseFolderSizes(in: dir, host: host, check: check)
         exerciseLiveChanges(in: dir, check: check)
         folder.open(url: dir.appendingPathComponent("photos"))
         if folder.filmstripHeight.constant == 0 { folder.toggleFilmstrip(nil) }
@@ -333,6 +334,64 @@ enum FilmstripCenterSelfTest {
             spin(0.1)
             check(!tracking.shownZones.contains(.left), "\(mode) releases hover after dragging away without mouseMoved")
         }
+    }
+
+    private static func exerciseFolderSizes(in dir: URL, host: (NSViewController) -> NSWindow,
+                                            check: (Bool, String) -> Void) {
+        let photos = dir.appendingPathComponent("sizes")
+        do {
+            try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: false)
+            for index in 1...6 {
+                let name = "a\(index).jpg"
+                try FileManager.default.copyItem(at: dir.appendingPathComponent("photos/\(name)"), to: photos.appendingPathComponent(name))
+            }
+        } catch { check(false, "size fixtures: \(error)"); return }
+        let viewers = [ViewerViewController(), ViewerViewController()]
+        let windows = viewers.map(host)
+        defer { windows.forEach { $0.orderOut(nil) } }
+        for (i, viewer) in viewers.enumerated() {
+            windows[i].appearance = NSAppearance(named: i == 0 ? .aqua : .darkAqua)
+            windows[i].setContentSize(NSSize(width: 970, height: 700))
+            viewer.open(url: photos.appendingPathComponent("a4.jpg"))
+            waitForScan(viewer)
+            if viewer.filmstripHeight.constant == 0 { viewer.toggleFilmstrip(nil) }
+        }
+        func resize(_ size: CGFloat) {
+            FilmstripView.thumbSize = size
+            SettingsWindowController.notify(.thumbs)
+        }
+        func verify(_ viewer: ViewerViewController, _ size: CGFloat) {
+            viewer.view.layoutSubtreeIfNeeded()
+            let strip = viewer.filmstrip, collection = strip.collectionView
+            let visible = strip.contentView.bounds
+            let current = IndexPath(item: 3, section: 0)
+            let cells = collection.visibleItems()
+            check(visible.height == size + 12 && (visible.width < 900 || cells.count == 6) && cells.allSatisfy {
+                let frame = $0.view.frame
+                return frame.height == size && frame.minY >= visible.minY && frame.maxY <= visible.maxY
+            }, "\(size)pt cells fit \(visible)")
+            guard let frame = collection.layoutAttributesForItem(at: current)?.frame else { check(false, "missing selection"); return }
+            let center = NSPoint(x: frame.midX, y: frame.midY)
+            let target = min(max(0, frame.midX - visible.width / 2), strip.debugMaxScrollX)
+            check(viewer.folder.current?.url.lastPathComponent == "a4.jpg" && collection.selectionIndexPaths == [current] &&
+                  abs(visible.minX - target) <= 1 && visible.contains(center) && collection.indexPathForItem(at: center) == current,
+                  "\(size)pt selected cell is centered and hittable in \(visible), target \(target)")
+        }
+        for size: CGFloat in [48, 64, 96, 128, 64] {
+            resize(size)
+            spin(0.35)
+            viewers.forEach { verify($0, size) }
+        }
+        windows[0].setContentSize(NSSize(width: 560, height: 420))
+        viewers[1].toggleFilmstrip(nil)
+        for size: CGFloat in [128, 48, 96, 64, 128] {
+            resize(size)
+            verify(viewers[0], size)
+            check(viewers[1].filmstrip.isHidden && viewers[1].filmstripHeight.constant == 0, "hidden folder strip stays collapsed")
+        }
+        viewers[1].toggleFilmstrip(nil)
+        verify(viewers[1], 128)
+        resize(64)
     }
 
     private static func exerciseThumbSettings(_ photos: SystemPhotoLibraryViewController, source: FakeLibrary,

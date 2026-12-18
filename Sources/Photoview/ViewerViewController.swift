@@ -3291,8 +3291,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
         case .thumbs:
             // 缩略图大小变了：格子、栏高一起改，按新尺寸重新取缩略图
-            filmstrip.applyThumbSize()
-            if filmstripHeight.constant > 0 { filmstripHeight.constant = FilmstripView.stripHeight }
+            filmstrip.applyThumbSize(height: filmstripHeight)
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
             filmstrip.collectionView.reloadData()
             syncFilmstripSelection()
