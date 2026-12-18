@@ -66,9 +66,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if beforeAfterComparison.isActive { return .beforeAfter }
         #endif
         if let cleanup {
-            var lines = ContextHelp.keys([.prev, .next, .cleanup])
-            lines.append("⌘W   " + L10n.t("alert.close", "关闭") + " · " + ShortcutAction.cleanup.title)
-            if cleanup.canUndo { lines.append("⌘Z   " + L10n.t("menu.undo", "撤销")) }
+            // Cleanup disables the corresponding menu items, but the canvas still
+            // handles plain navigation and display keys. Mark and rating writes are blocked.
+            let browsing: [ShortcutAction] = folder.current == nil ? [] : [.prev, .next, .filmstrip, .info]
+            var lines = ContextHelp.keys(browsing.filter { Shortcuts.combo(for: $0)?.isMenuCombo == false } + [.cleanup])
+            if cleanup.canUndo && !(view.window?.firstResponder is NSText) { lines.append("⌘Z   " + L10n.t("menu.undo", "撤销")) }
             return .commands(lines)
         }
         if isStraightening { return .crop }

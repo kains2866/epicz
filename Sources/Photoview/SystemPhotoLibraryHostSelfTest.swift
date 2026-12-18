@@ -489,13 +489,45 @@ enum SystemPhotoLibraryHostSelfTest {
                        Set(ContextHelp.keys([.prev, .next, .lutPanel])).isSubset(of: library.helpContext.lines),
                        "still photo help matches navigation and LUT availability during review")
         }
+        viewer.toggleCleanup(nil)
         try withKeyWindow(folderWindow) {
-            viewer.toggleCleanup(nil)
             defer { viewer.cleanup?.finish(nil) }
-            try expect(viewer.cleanup != nil && !viewer.helpContext.tooltip.contains(cleanupText("keepOnly")),
-                       "folder help must not advertise comparison commands outside Cleanup")
-            try expect(viewer.helpContext.lines.contains { $0.hasPrefix("⌘W ") } && !viewer.helpContext.lines.contains { $0.hasPrefix("Esc ") },
-                       "Close Photos or Window closes the folder cleanup session")
+            folderWindow.makeFirstResponder(viewer.imageView)
+            guard let review = viewer.cleanup else { throw Failure("missing folder review") }
+            let hints = viewer.helpContext.lines
+            try expect(Set(ContextHelp.keys([.prev, .next, .info, .filmstrip, .cleanup])).isSubset(of: hints) &&
+                       Set(hints).isDisjoint(with: ContextHelp.keys([.thumbnailGallery, .mark, .photoSearch])) &&
+                       !hints.contains { $0.hasPrefix("⌘W ") || $0.hasPrefix("Esc ") || $0.hasPrefix("⌘Z ") ||
+                           $0.contains(cleanupText("keepOnly")) || $0 == ContextHelp.ratings },
+                       "folder help follows the available viewer commands while Cleanup is open")
+            @MainActor func key(_ chars: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) throws -> NSEvent {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods,
+                    timestamp: 0, windowNumber: folderWindow.windowNumber, context: nil, characters: chars,
+                    charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { throw Failure("missing key event") }
+                return event
+            }
+            let infoHidden = viewer.exifPanel.isHidden, stripHidden = viewer.filmstrip.isHidden
+            let marked = viewer.folder.current?.marked, rating = viewer.currentRating
+            for (chars, code) in [("i", UInt16(34)), ("t", 17), ("p", 35), ("1", 18)] {
+                viewer.imageView.keyDown(with: try key(chars, code))
+            }
+            try expect(viewer.exifPanel.isHidden != infoHidden && viewer.filmstrip.isHidden != stripHidden &&
+                       viewer.folder.current?.marked == marked && viewer.currentRating == rating,
+                       "folder review allows display shortcuts but blocks mark and rating writes")
+            viewer.imageView.keyDown(with: try key("i", 34))
+            viewer.imageView.keyDown(with: try key("t", 17))
+            let forward = viewer.folder.index == 0
+            let left = try key("\u{f702}", 123), right = try key("\u{f703}", 124)
+            viewer.imageView.keyDown(with: forward ? right : left)
+            try expect(!shows(folder, file), "folder navigation stays available during review")
+            viewer.imageView.keyDown(with: forward ? left : right)
+            try review.decisions?.setSeen(true, for: .init(id: "files:test", version: "1"))
+            let undo = try key("z", 6, .command)
+            try expect(viewer.helpContext.lines.contains { $0.hasPrefix("⌘Z ") } && mainMenu.performKeyEquivalent(with: undo) &&
+                       !review.canUndo, "folder help and the menu forward undo for current review decisions")
+            let close = try key("w", 13, .command)
+            try expect(mainMenu.performKeyEquivalent(with: close) && viewer.cleanup == nil && folderWindow.isVisible && shows(folder, file),
+                       "the folder responder handles Command-W without closing the viewer")
         }
         try withKeyWindow(photosWindow) {
             guard let menu = order.menu else { throw Failure("missing Sort submenu") }
