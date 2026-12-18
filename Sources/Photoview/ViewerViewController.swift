@@ -3299,10 +3299,16 @@ final class ViewerViewController: NSViewController, GalleryHost {
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
         case .thumbs:
             // 缩略图大小变了：格子、栏高一起改，按新尺寸重新取缩略图
+            let selection = filmstrip.collectionView.selectionIndexPaths
             filmstrip.applyThumbSize(height: filmstripHeight)
             ratingBadgeBottom.constant = ratingBadgeOffset(controls: bottomShown)
             filmstrip.collectionView.reloadData()
-            syncFilmstripSelection()
+            if selection.count > 1 && !needsReselection {
+                filmstrip.collectionView.selectionIndexPaths = selection
+                filmstrip.scrollTo(index: folder.index)
+            } else {
+                syncFilmstripSelection()
+            }
             if imageView.isFit { imageView.fit() }
         case .backdrop:
             applyBackdropStyle()

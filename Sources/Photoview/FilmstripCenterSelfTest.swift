@@ -355,6 +355,11 @@ enum FilmstripCenterSelfTest {
             viewer.open(url: photos.appendingPathComponent("a4.jpg"))
             waitForScan(viewer)
             if viewer.filmstripHeight.constant == 0 { viewer.toggleFilmstrip(nil) }
+            if i == 0 {
+                viewer.filmstripClicked(1, [])
+                viewer.filmstripClicked(3, .command)
+                check(viewer.stripPicked.count == 2 && viewer.folder.index == 3, "folder starts with two selected photos")
+            }
         }
         func resize(_ size: CGFloat) {
             FilmstripView.thumbSize = size
@@ -365,6 +370,7 @@ enum FilmstripCenterSelfTest {
             let strip = viewer.filmstrip, collection = strip.collectionView
             let visible = strip.contentView.bounds
             let current = IndexPath(item: 3, section: 0)
+            let selection: Set<IndexPath> = viewer === viewers[0] ? [IndexPath(item: 1, section: 0), current] : [current]
             let cells = collection.visibleItems()
             check(visible.height == size + 12 && (visible.width < 900 || cells.count == 6) && cells.allSatisfy {
                 let frame = $0.view.frame
@@ -373,7 +379,8 @@ enum FilmstripCenterSelfTest {
             guard let frame = collection.layoutAttributesForItem(at: current)?.frame else { check(false, "missing selection"); return }
             let center = NSPoint(x: frame.midX, y: frame.midY)
             let target = min(max(0, frame.midX - visible.width / 2), strip.debugMaxScrollX)
-            check(viewer.folder.current?.url.lastPathComponent == "a4.jpg" && collection.selectionIndexPaths == [current] &&
+            check(collection.selectionIndexPaths == selection, "\(size)pt retains folder selection \(selection)")
+            check(viewer.folder.current?.url.lastPathComponent == "a4.jpg" &&
                   abs(visible.minX - target) <= 1 && visible.contains(center) && collection.indexPathForItem(at: center) == current,
                   "\(size)pt selected cell is centered and hittable in \(visible), target \(target)")
         }
