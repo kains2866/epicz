@@ -161,6 +161,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.quality" = "Qualité des photos";
 "cleanup.ui.later" = "Plus tard";
 "cleanup.ui.kept" = "Conservées";
+"cleanup.ui.keptHint" = "Pour annuler la conservation de la photo, rouvrez chaque comparaison concernée dans « Conservées ».";
 "cleanup.ui.ignored" = "Écartées";
 "cleanup.ui.done" = "Examinées";
 "cleanup.ui.pending" = "À supprimer";

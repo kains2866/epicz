@@ -215,6 +215,7 @@ final class CleanupComparisonTests: XCTestCase {
             for side in 0...1 {
                 let buttons = try ["keep", "stage", "seen", "lock"].map { try button($0, side) }
                 XCTAssertTrue(buttons.allSatisfy { panels[side].bounds.contains($0.frame) && $0.frame.width >= 24 })
+                XCTAssertTrue(buttons.allSatisfy { $0.frame.minY == buttons[0].frame.minY && $0.frame.maxY == buttons[0].frame.maxY })
                 XCTAssertNotEqual(buttons[0].imagePosition, .imageOnly)
                 for (a, b) in zip(buttons, buttons.dropFirst()) { XCTAssertFalse(a.frame.intersects(b.frame)) }
             }
@@ -469,6 +470,51 @@ final class CleanupComparisonTests: XCTestCase {
             view.layoutSubtreeIfNeeded()
             XCTAssertEqual(pane.frame, canvas)
         }
+    }
+
+    @MainActor func testUnavailableActionsStayVisibleWithoutRetargetingOrLeakingIntoHistory() throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 300))
+        let items = group(3)
+        view.show(items, selected: []) { _, _ in nil }
+        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
+        func button(_ key: String, _ side: Int) throws -> NSButton {
+            try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.\(key).\(side)" })
+        }
+        var clicks = [String]()
+        view.onAction = { clicks.append("\($0)-\($1)") }
+        let actions = ["0": ["stage", "lock"], "1": ["keep", "unlock"], "2": ["keep", "lock"]]
+        view.updateActions(actions)
+        view.layoutSubtreeIfNeeded()
+        let keep = try button("keep", 0), stage = try button("stage", 1)
+        XCTAssertFalse(keep.isHidden || stage.isHidden)
+        XCTAssertFalse(keep.isEnabled || stage.isEnabled)
+        XCTAssertTrue(try button("stage", 0).isEnabled && button("keep", 1).isEnabled)
+        let frames = [keep.frame, stage.frame]
+        view.moveCandidate(by: 1)
+        view.updateActions([:]) // A sync temporarily suspends all review commands.
+        view.layoutSubtreeIfNeeded()
+        for side in 0...1 {
+            for key in ["keep", "stage"] {
+                let control = try button(key, side)
+                XCTAssertFalse(control.isHiddenOrHasHiddenAncestor)
+                XCTAssertFalse(control.isEnabled)
+                control.performClick(nil)
+            }
+        }
+        XCTAssertTrue(clicks.isEmpty)
+        view.updateActions(["0": ["keep", "stage", "lock"], "2": ["keep", "stage", "lock"]])
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual([keep.frame, stage.frame], frames)
+        stage.performClick(nil)
+        XCTAssertEqual(clicks, ["stage-2"])
+        view.show(Array(items.prefix(2)), selected: []) { _, _ in nil }
+        view.updateActions([:]) // History has no per-photo decisions.
+        XCTAssertTrue(keep.isHidden && stage.isHidden)
+        view.show([items[0]], selected: []) { _, _ in nil }
+        view.updateActions(["0": ["unstage"]])
+        XCTAssertTrue(try button("stage", 0).isHidden && keep.isHidden)
+        XCTAssertFalse(try button("unstage", 0).isHidden)
     }
 
     @MainActor func testClearCancelsAndRejectsLateImages() async throws {

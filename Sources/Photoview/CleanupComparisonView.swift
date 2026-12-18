@@ -7,6 +7,7 @@ struct CleanupComparisonItem {
     /// Top-left normalized coordinates in the first item's oriented image.
     let crop: CGRect?
     var locked = false
+    var kept = false
     var staged = false
     var suggested = false
     var suggestionReason: String?
@@ -17,6 +18,7 @@ final class CleanupComparisonView: NSView {
     var onSelection: ((Set<String>) -> Void)?
     var onAction: ((String, String) -> Void)?
     var keepImpact: ((String) -> Int)?
+    var restriction: ((String, String) -> String)?
     var contextMenu: ((String) -> NSMenu?)?
     var activeID: String? { photoID(side: active) }
 
@@ -148,17 +150,19 @@ final class CleanupComparisonView: NSView {
         subviews.forEach { $0.isHidden = true }
     }
 
-    func photoID(side: Int) -> String? {
+    private func photo(side: Int) -> CleanupComparisonItem? {
         let index = side == 0 ? 0 : candidate
         guard panels.indices.contains(side), items.indices.contains(index) else { return nil }
-        return items[index].id
+        return items[index]
     }
 
-    func updateActions(_ actions: [String: [String]]) {
+    func photoID(side: Int) -> String? { photo(side: side)?.id }
+
+    func updateActions(_ actions: [String: [String]], reserving reserved: Set<String> = []) {
         self.actions = actions
         // Eligibility can change during a comparison. Keep the same slots on both cards
         // until a new group opens, even while all actions are temporarily unavailable.
-        var slots = Set(actions.values.joined())
+        var slots = reserved.union(actions.values.joined())
         if slots.remove("unlock") != nil { slots.insert("lock") }
         if items.count > 1 && slots.contains("lock") { slots.formUnion(["keep", "stage"]) }
         if slots.contains("seen") && slots.contains("lock") { slots.insert("stage") }
@@ -169,15 +173,17 @@ final class CleanupComparisonView: NSView {
                 panel.needsLayout = true
                 needsLayout = true
             }
-            guard let id = photoID(side: side) else { continue }
-            showActions(for: id, in: panel)
+            guard let item = photo(side: side) else { continue }
+            showActions(for: item, in: panel)
         }
     }
 
-    private func showActions(for id: String, in panel: Panel) {
-        let keys = actions[id] ?? []
-        let count = keys.contains("keep") ? keepImpact?(id) ?? 1 : 0
-        panel.showActions(keys, count: count, isPair: items.count == 2)
+    private func showActions(for item: CleanupComparisonItem, in panel: Panel) {
+        let keys = actions[item.id] ?? []
+        let count = keys.contains("keep") ? keepImpact?(item.id) ?? 1 : 0
+        panel.showActions(keys, count: count, isPair: items.count == 2, locked: item.locked) { key in
+            restriction?(key, item.id) ?? cleanupText("protected")
+        }
     }
 
     /// A decision may change the preferred order. Keep the pinned and displayed photos in place.
@@ -218,7 +224,7 @@ final class CleanupComparisonView: NSView {
     }
 
     @objc private func performAction(_ sender: NSButton) {
-        guard let id = photoID(side: sender.tag), let key = panels[sender.tag].key(for: sender),
+        guard sender.isEnabled, let id = photoID(side: sender.tag), let key = panels[sender.tag].key(for: sender),
               actions[id]?.contains(key) == true else { return }
         activate(sender.tag)
         onAction?(key, id)
@@ -320,7 +326,7 @@ final class CleanupComparisonView: NSView {
         panel.badges.configure(item)
         panel.detail.stringValue = item.detail
         panel.detail.toolTip = item.detail
-        showActions(for: item.id, in: panel)
+        showActions(for: item, in: panel)
         panel.needsLayout = true
     }
 
@@ -410,7 +416,7 @@ final class CleanupComparisonView: NSView {
         let status = NSTextField(labelWithString: "")
         let detail = NSTextField(wrappingLabelWithString: "")
         private var buttons: [(key: String, button: NSButton)] = []
-        private var keepCount = 0
+        private var keepCount = -1
         var actionSlots = Set<String>()
         var maxKeepCount = 0
         var makeMenu: (() -> NSMenu?)?
@@ -447,7 +453,7 @@ final class CleanupComparisonView: NSView {
             for (key, symbol) in [("keep", "checkmark"), ("stage", "trash"), ("unstage", "arrow.uturn.backward"),
                                   ("seen", "eye"), ("lock", "lock"), ("unlock", "lock.open")] {
                 let title = key == "keep" ? cleanupText("keepOnly") : cleanupText(key)
-                let button = key == "keep" ? CleanupActionButton() : NSButton()
+                let button = CleanupActionButton()
                 button.title = title
                 button.target = target
                 button.action = action
@@ -458,10 +464,9 @@ final class CleanupComparisonView: NSView {
                 button.cell?.lineBreakMode = .byClipping
                 button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
                 button.imagePosition = .imageLeading
-                let shortcut = ["keep": String(side + 1), "stage": "⌫", "unstage": "⌫", "lock": "L", "unlock": "L"][key]
-                button.toolTip = cleanupToolTip(title, shortcut: shortcut)
-                button.setAccessibilityLabel("\(title) · \(side == 0 ? "A" : "B")")
-                (button as? CleanupActionButton)?.fill = .controlAccentColor
+                button.isBordered = false
+                button.imageHugsTitle = true
+                if key == "keep" { button.fill = .controlAccentColor }
                 addSubview(button)
                 buttons.append((key, button))
             }
@@ -469,23 +474,33 @@ final class CleanupComparisonView: NSView {
 
         func key(for sender: NSButton) -> String? { buttons.first { $0.button === sender }?.key }
 
-        func showActions(_ keys: [String], count: Int = 0, isPair: Bool = false) {
+        func showActions(_ keys: [String], count: Int = 0, isPair: Bool = false, locked: Bool = false,
+                         restriction: (String) -> String = { _ in "" }) {
+            let lockKey = keys.contains("unlock") || (keys.isEmpty && locked) ? "unlock" : "lock"
             for (key, button) in buttons {
+                let isLock = key == "lock" || key == "unlock"
+                let visible = isLock ? actionSlots.contains("lock") && key == lockKey : actionSlots.contains(key)
+                let enabled = keys.contains(key) && (key != "keep" || count > 0)
+                if button.isEnabled != enabled || button.isHidden == visible {
+                    button.isEnabled = enabled
+                    button.isHidden = !visible
+                    needsLayout = true
+                }
+                guard visible else {
+                    if key == "keep" { keepCount = -1 }
+                    continue
+                }
                 if key == "keep", count != keepCount {
                     keepCount = count
-                    let title = cleanupKeepTitle(count, compact: false, isPair: isPair)
-                    // Start with the shorter label until layout has measured the available space.
                     button.title = cleanupKeepTitle(count, isPair: isPair)
-                    button.toolTip = cleanupToolTip(title, shortcut: String(button.tag + 1))
-                    button.setAccessibilityLabel("\(title) · \(button.tag == 0 ? "A" : "B")")
                     needsLayout = true
                 }
-                let enabled = keys.contains(key) && (key != "keep" || count > 0)
-                if button.isEnabled != enabled || button.isHidden == enabled {
-                    button.isEnabled = enabled
-                    button.isHidden = !enabled
-                    needsLayout = true
-                }
+                let title = key == "keep" ? cleanupKeepTitle(count, compact: false, isPair: isPair) : button.title
+                let help = enabled ? nil : restriction(key)
+                let shortcut = ["keep": String(button.tag + 1), "stage": "⌫", "unstage": "⌫", "lock": "L", "unlock": "L"][key]
+                button.toolTip = help.map { title + "\n" + $0 } ?? cleanupToolTip(title, shortcut: shortcut)
+                button.setAccessibilityHelp(help)
+                button.setAccessibilityLabel("\(title) · \(button.tag == 0 ? "A" : "B")")
             }
         }
 
@@ -517,7 +532,7 @@ final class CleanupComparisonView: NSView {
             guard !slots.isEmpty else { return }
 
             // Prefer full titles. Collapse secondary controls to their symbols first in compact windows.
-            let gap: CGFloat = 4
+            let gap: CGFloat = 8
             let available = width - CGFloat(slots.count - 1) * gap
             let unlock = buttons.first { $0.key == "unlock" }?.button
             unlock?.controlSize = width < 360 ? .small : .regular
@@ -527,7 +542,7 @@ final class CleanupComparisonView: NSView {
                 button.controlSize = width < 360 ? .small : .regular
                 button.imagePosition = key == "lock" ? .imageOnly : .imageLeading
             }
-            // Rounded buttons can truncate even at their intrinsic width, especially with a symbol.
+            // Leave enough room for the title even with a leading symbol.
             func sizes() -> [CGFloat] {
                 slots.map { key, button in
                     let inset: CGFloat = button.imagePosition == .imageOnly ? 0 : 14

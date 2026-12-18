@@ -161,6 +161,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.quality" = "Chất lượng ảnh";
 "cleanup.ui.later" = "Để sau";
 "cleanup.ui.kept" = "Đã giữ";
+"cleanup.ui.keptHint" = "Để bỏ quyết định giữ ảnh, hãy mở lại từng so sánh liên quan trong mục Đã giữ.";
 "cleanup.ui.ignored" = "Đã loại trừ";
 "cleanup.ui.done" = "Đã xem xét";
 "cleanup.ui.pending" = "Chờ xóa";

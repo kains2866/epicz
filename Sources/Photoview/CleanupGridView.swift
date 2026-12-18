@@ -6,6 +6,7 @@ struct CleanupGridItem {
     let title: String
     let detail: String
     let locked: Bool
+    var kept = false
     let staged: Bool
     let suggested: Bool
     var suggestionReason: String?
@@ -438,7 +439,8 @@ private final class PhotoCell: NSCollectionViewItem {
         }
         if photo.locked { badge("lock.fill", L10n.t("cleanup.ui.locked", "已锁定")) }
         if photo.staged { badge("trash", L10n.t("cleanup.ui.pending", "待删除")) }
-        if photo.suggested { badge("star.fill", L10n.t("cleanup.keep", "推荐保留")) }
+        if photo.kept { badge("heart.fill", cleanupText("kept")) }
+        else if photo.suggested { badge("star.fill", L10n.t("cleanup.keep", "推荐保留")) }
         if let reason = photo.suggestionReason { labels.append(reason) }
         let summary = labels.filter { !$0.isEmpty }.joined(separator: ", ")
         view.toolTip = summary

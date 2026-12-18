@@ -1,37 +1,56 @@
 import AppKit
 
-/// AppKit may ignore bezelColor on a rounded button outside an alert. Draw only
-/// the fill here, leaving the label, symbol, keyboard focus and tracking to NSButton.
+/// Native rounded bezels have transparent insets. Draw all comparison backgrounds
+/// in the same bounds, leaving labels, symbols, keyboard focus and tracking to AppKit.
 final class CleanupActionButton: NSButton {
     var fill: NSColor? {
         didSet {
             guard fill != oldValue else { return }
             isBordered = fill == nil
             imageHugsTitle = true
-            contentTintColor = fill == nil ? nil : .white
+            updateTint()
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }
 
+    override var isEnabled: Bool {
+        didSet { if isEnabled != oldValue { updateTint() } }
+    }
+
+    private func updateTint() {
+        contentTintColor = fill != nil && isEnabled ? .white : nil
+    }
+
     override var intrinsicContentSize: NSSize {
         var size = super.intrinsicContentSize
-        if fill != nil {
-            size.width += 18
+        if !isBordered {
+            if imagePosition != .imageOnly { size.width += 18 }
             size.height = controlSize == .small ? 20 : 24
         }
         return size
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if let fill {
-            let color = isEnabled ? fill : NSColor.disabledControlTextColor
+        guard !isBordered else { super.draw(dirtyRect); return }
+        let radius = bounds.height / 3
+        let background = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        if let fill, isEnabled {
             // Cap brightness for white text, including yellow and green system accents.
-            let brightness = color.usingColorSpace(.genericGray)?.whiteComponent ?? 0.5
+            let brightness = fill.usingColorSpace(.genericGray)?.whiteComponent ?? 0.5
             let shade = max(0.26, 1 - 0.32 / max(0.32, brightness)) + (isHighlighted ? 0.12 : 0)
-            (color.blended(withFraction: shade, of: .black) ?? color).setFill()
-            let radius = bounds.height / 3
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            (fill.blended(withFraction: shade, of: .black) ?? fill).setFill()
+        } else {
+            (isEnabled ? NSColor.controlColor : Theme.overlay(0.10)).setFill()
+        }
+        background.fill()
+        if fill == nil && isEnabled {
+            if isHighlighted {
+                Theme.overlay(0.14).setFill()
+                background.fill()
+            }
+            NSColor.separatorColor.setStroke()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius).stroke()
         }
         super.draw(dirtyRect)
     }

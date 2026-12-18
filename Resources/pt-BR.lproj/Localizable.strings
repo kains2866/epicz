@@ -161,6 +161,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.quality" = "Qualidade das fotos";
 "cleanup.ui.later" = "Mais tarde";
 "cleanup.ui.kept" = "Mantidas";
+"cleanup.ui.keptHint" = "Para desfazer a decisão de manter a foto, reabra cada comparação relacionada em “Mantidas”.";
 "cleanup.ui.ignored" = "Ignoradas";
 "cleanup.ui.done" = "Revisadas";
 "cleanup.ui.pending" = "Exclusão pendente";

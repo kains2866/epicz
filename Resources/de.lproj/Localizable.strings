@@ -161,6 +161,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.quality" = "Fotoqualität";
 "cleanup.ui.later" = "Später";
 "cleanup.ui.kept" = "Behalten";
+"cleanup.ui.keptHint" = "Öffne zum Aufheben der Auswahl unter „Behalten“ alle zugehörigen Vergleiche erneut.";
 "cleanup.ui.ignored" = "Ignoriert";
 "cleanup.ui.done" = "Geprüft";
 "cleanup.ui.pending" = "Zum Löschen vorgemerkt";

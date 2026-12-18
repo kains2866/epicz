@@ -173,6 +173,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.quality" = "照片质量";
 "cleanup.ui.later" = "稍后处理";
 "cleanup.ui.kept" = "已保留";
+"cleanup.ui.keptHint" = "要取消保留，请在「已保留」中逐组重新打开相关对比。";
 "cleanup.ui.ignored" = "已忽略";
 "cleanup.ui.done" = "已审核";
 "cleanup.ui.pending" = "待删除";
