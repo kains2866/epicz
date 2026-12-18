@@ -43,10 +43,16 @@ final class FilmstripView: NSScrollView {
     /// 解码缩略图用的像素尺寸：Retina 两倍，最少 128
     static var thumbPixel: CGFloat { max(128, thumbSize * 2) }
 
-    func applyThumbSize() {
-        (collectionView.collectionViewLayout as? NSCollectionViewFlowLayout)?.itemSize =
-            NSSize(width: Self.thumbSize, height: Self.thumbSize)
-        collectionView.collectionViewLayout?.invalidateLayout()
+    func applyThumbSize(height: NSLayoutConstraint) {
+        guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+        let size = Self.thumbSize
+        let item = NSSize(width: size, height: size)
+        // AppKit can lay out synchronously on either change. Shrink the cells first,
+        // but grow the viewport before asking the flow layout for larger cells.
+        if size < layout.itemSize.height { layout.itemSize = item }
+        if height.constant > 0 { height.constant = Self.stripHeight }
+        superview?.layoutSubtreeIfNeeded()
+        if size > layout.itemSize.height { layout.itemSize = item }
     }
 
     init() {

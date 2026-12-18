@@ -303,6 +303,10 @@ run_suite() {
     unset FLIPIC_LIBRARY_SEARCH_LAYOUT_ONLY FLIPIC_LIBRARY_SEARCH_SCREENSHOTS EPICZ_LUT_SCREENSHOTS
     export FLIPIC_QUIET_TEST=1 CFFIXED_USER_HOME="$home" TMPDIR="$home/tmp"
     run_app "--$suite" "$fixtures" -appLanguage en -AppleLanguages '(en)' || return
+    if [[ "$suite" == filmstrip-center-test ]] && grep -Fq 'the item height must be less than the height of the UICollectionView' "$log"; then
+        printf '%s\n' 'Invalid filmstrip item height during layout.' >&2
+        return 1
+    fi
     if [[ "$suite" == trashtest ]]; then
         local fault=0
         run_app --trashtest "$fixtures" --trashtest-block-restore > "$home/conflict.log" 2>&1 || fault=$?

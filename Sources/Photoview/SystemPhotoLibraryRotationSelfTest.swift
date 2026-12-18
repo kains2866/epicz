@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 enum SystemPhotoLibraryRotationSelfTest {
@@ -8,7 +9,7 @@ enum SystemPhotoLibraryRotationSelfTest {
         init(_ message: String) { description = message }
     }
 
-    static func run() -> Int32 {
+    static func run(in fixtures: URL) -> Int32 {
         let originalTarget = Straighten.saveTarget
         let originalReminder = Straighten.remindUnsaved
         defer {
@@ -26,6 +27,11 @@ enum SystemPhotoLibraryRotationSelfTest {
         for stage in PairChange.allCases {
             cases.append((stage.rawValue, { try pairedRotation(stage) }))
         }
+        for edit in CopyEdit.allCases {
+            for late in [false, true] {
+                cases.append(("\(edit) \(late ? "during" : "before")", { try copyCollision(edit, late: late, fixtures: fixtures) }))
+            }
+        }
         for (name, test) in cases {
             do {
                 try test()
@@ -37,6 +43,96 @@ enum SystemPhotoLibraryRotationSelfTest {
         }
         NSLog("LIBRARYROTATIONTEST summary %d checks, %d failures", cases.count, failures)
         return failures
+    }
+
+    private enum CopyEdit: CaseIterable { case jpeg, png, heic, dng, crop, straighten, border, rawJPEG, rawFallback, staleSource }
+
+    private static func copyCollision(_ edit: CopyEdit, late: Bool, fixtures: URL) throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: directory) }
+        let ext = edit == .dng ? "dng" : edit == .png ? "png" : edit == .heic ? "heic" : "jpg"
+        let rawInput = [CopyEdit.dng, .rawJPEG, .rawFallback].contains(edit)
+        let input = directory.appendingPathComponent("sample").appendingPathExtension(rawInput ? "dng" : ext)
+        func raster(_ width: Int) throws -> Data {
+            let type: UTType = edit == .heic ? .heic : edit == .png ? .png : .jpeg
+            let data = NSMutableData()
+            guard let context = CGContext(data: nil, width: width, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+                  let image = context.makeImage(),
+                  let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { throw Failure("fixture") }
+            CGImageDestinationAddImage(dest, image, nil)
+            guard CGImageDestinationFinalize(dest) else { throw Failure("encode") }
+            return data as Data
+        }
+        let original: Data, other: Data
+        if rawInput {
+            let raw = fixtures.appendingPathComponent("pair.dng").resolvingSymlinksInPath()
+            guard RawPairSelfTest.contains(raw, in: fixtures) else { throw Failure("unsafe fixture") }
+            original = try Data(contentsOf: raw)
+            if edit == .dng {
+                let rotated = directory.appendingPathComponent("other.dng")
+                guard RawOrientation.write(url: raw, clockwiseTurns: 2, to: rotated) else { throw Failure("second DNG") }
+                other = try Data(contentsOf: rotated)
+                try fm.removeItem(at: rotated)
+            } else { other = try raster(240) }
+        } else {
+            original = try raster(180)
+            other = try raster(240)
+        }
+        try original.write(to: input)
+        let candidate = Straighten.copyURL(for: input, ext: ext, cropped: edit == .crop, border: edit == .border)
+        let previous = Straighten.profile
+        defer { Straighten.profile = previous }
+        var inserted = false
+        var forcedFallback = false
+        func insert() { inserted = (try? other.write(to: candidate, options: .withoutOverwriting)) != nil }
+        if !late { insert() }
+        Straighten.profile = { label, _ in
+            guard label == "rotation.willPublish" else { return }
+            if edit == .rawFallback && !forcedFallback {
+                // Lose the RAW staging file so save has to publish a fallback JPEG.
+                if let file = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                    .first(where: { $0.lastPathComponent.hasPrefix(".flipic-rotate-") }) {
+                    forcedFallback = (try? fm.removeItem(at: file)) != nil
+                }
+                return
+            }
+            if !inserted { insert() }
+            if edit == .staleSource { try? other.write(to: input, options: .atomic) }
+        }
+        let size = CGSize(width: 180, height: 120)
+        let crop = Straighten.CropSpec(crop: .init(center: .zero, size: CGSize(width: 90, height: 60)), space: size)
+        let turns = [CopyEdit.crop, .straighten, .border].contains(edit) ? 0 : 1
+        let result = Straighten.save(url: input, quarterTurns: turns, degrees: edit == .straighten ? 2.5 : 0,
+                                     crop: edit == .crop ? crop : nil, overwrite: false, maxLongEdge: edit == .rawJPEG ? 256 : nil,
+                                     border: edit == .border ? BorderSpec() : nil, source: edit == .border ? nil : Straighten.SaveSource(input))
+        if edit == .staleSource {
+            guard inserted, result.result == .failed, result.url == nil, result.error == RawFileSafety.unverifiedMessage,
+                  try Data(contentsOf: input) == other, try Data(contentsOf: candidate) == other,
+                  Set(try fm.contentsOfDirectory(atPath: directory.path)) == [input.lastPathComponent, candidate.lastPathComponent]
+            else { throw Failure("failed save changed files or leaked staging") }
+            return
+        }
+        guard inserted, try Data(contentsOf: input) == original, try Data(contentsOf: candidate) == other else {
+            throw Failure("input or competing file changed")
+        }
+        guard result.result != .failed, let saved = result.url, saved != candidate, saved.pathExtension == ext,
+              let output = ImageLoader.decodedFull(url: saved),
+              Set(try fm.contentsOfDirectory(atPath: directory.path)) == [input.lastPathComponent, candidate.lastPathComponent, saved.lastPathComponent]
+        else { throw Failure("missing output or leftover temporary file") }
+        let edited: Bool
+        switch edit {
+        case .crop: edited = output.width == 90 && output.height == 60
+        case .straighten: edited = CGSize(width: output.width, height: output.height) == Straighten.outputSize(turned: size, degrees: 2.5, crop: nil)
+        case .border: edited = output.width > 180 && output.height > 120
+        case .dng: edited = RawOrientation.fileOrientation(saved) == 3 && result.result == .lossless
+        case .rawJPEG: edited = max(output.width, output.height) == 256 && result.result == .reencoded
+        case .rawFallback: edited = forcedFallback && output.width == 768 && output.height == 512 && result.result == .reencoded
+        default: edited = output.width == 120 && output.height == 180
+        }
+        guard edited else { throw Failure("unexpected edit \(output.width) × \(output.height)") }
     }
 
     private static func wait(_ message: String, until ready: () -> Bool) throws {

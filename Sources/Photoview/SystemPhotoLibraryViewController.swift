@@ -261,8 +261,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             let offset = strip.contentView.bounds.minX
             strip.cancelCentering()
             thumbnails.reloadThumbnails()
-            if !strip.isHidden { stripHeight.constant = FilmstripView.stripHeight }
-            strip.applyThumbSize()
+            strip.applyThumbSize(height: stripHeight)
             view.layoutSubtreeIfNeeded()
             strip.restoreViewport(offset, for: index)
         case .rating: updateRatingBadge()

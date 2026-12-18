@@ -48,7 +48,16 @@ func cleanupKeepTitle(_ count: Int, compact: Bool = true, isPair: Bool = false) 
                    : L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", count)
 }
 
+/// The comparison keeps a row even between messages. Its empty area must pass clicks through.
+final class CleanupFeedbackRow: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+}
+
 final class CleanupFeedbackBar: NSStackView {
+    var visibilityChanged: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var timeout: Task<Void, Never>?
     private var started: ContinuousClock.Instant?
@@ -58,6 +67,7 @@ final class CleanupFeedbackBar: NSStackView {
     func show(for duration: Duration = .seconds(6)) {
         timeout?.cancel()
         isHidden = false
+        visibilityChanged?()
         remaining = duration
         resume()
     }
@@ -68,6 +78,7 @@ final class CleanupFeedbackBar: NSStackView {
         started = nil
         hovered = false
         isHidden = true
+        visibilityChanged?()
     }
 
     private func resume() {

@@ -636,13 +636,14 @@ extension ViewerViewController {
     /// 另存一份：屏幕上看到的样子（转过、裁过的照片 + 边框），拍摄信息保留，原图不动
     func saveBorder() {
         guard let b = border, let url = folder.current?.url, !isProcessing else { return }
+        guard let source = Straighten.SaveSource(url) else { flash(RawFileSafety.unverifiedMessage); return }
         let spec = b.spec, turns = imageView.rotationTurns, degrees = imageView.fineDegrees, crop = imageView.cropSpec
         closeBorder()
         isProcessing = true
         Self.folderWrites.enter()
         flash(L10n.t("msg.rotSaving", "保存中…"), seconds: 3600)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: false, border: spec)
+            let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: false, border: spec, source: source)
             DispatchQueue.main.async {
                 defer { ViewerViewController.folderWrites.leave() }
                 guard let self else { return }

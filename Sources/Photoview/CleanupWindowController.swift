@@ -53,6 +53,9 @@ private final class CleanupPanel: NSWindow {
     let notice = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
     private let indexHint = NSButton()
+    private let feedbackRow = CleanupFeedbackRow()
+    private lazy var feedbackHeight = feedbackRow.heightAnchor.constraint(equalToConstant: 0)
+    private var feedbackFonts = [NSKeyValueObservation]()
     private let feedbackBar = CleanupFeedbackBar()
     private let feedbackLabel = NSTextField(labelWithString: "")
     private let undoButton = NSButton()
@@ -67,8 +70,10 @@ private final class CleanupPanel: NSWindow {
         dark: .systemRed.blended(withFraction: 0.45, of: .white) ?? .systemRed,
         light: .systemRed.blended(withFraction: 0.25, of: .black) ?? .systemRed)])
     private let position = NSTextField(labelWithString: "")
+    // Keep this row visible during comparison so progress and safety messages never shift the canvas.
     private let tools = NSStackView()
     private let footer = NSStackView()
+    private lazy var footerMinimum = footer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     private let selectionCount = NSTextField(labelWithString: "")
     private let batchHint = NSTextField(labelWithString: "")
     private var reviewButtons = [String: NSButton]()
@@ -158,10 +163,11 @@ private final class CleanupPanel: NSWindow {
         undoButton.toolTip = cleanupToolTip(undoButton.title, shortcut: "⌘Z")
         undoButton.controlSize = .small
         undoButton.identifier = NSUserInterfaceItemIdentifier("cleanup.undo")
-        undoButton.isHidden = true
+        undoButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         feedbackBar.isHidden = true
         feedbackLabel.identifier = .init("cleanup.feedback")
         feedbackLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        feedbackLabel.usesSingleLineMode = true
         feedbackBar.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
         feedbackBar.spacing = 12
         Theme.paint(feedbackBar, background: Theme.overlay(0.075), border: .separatorColor)
@@ -169,7 +175,21 @@ private final class CleanupPanel: NSWindow {
         feedbackBar.layer?.borderWidth = 1
         feedbackBar.addArrangedSubview(feedbackLabel)
         feedbackBar.addArrangedSubview(undoButton)
-        feedbackBar.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        feedbackBar.setClippingResistancePriority(.required, for: .horizontal)
+        feedbackBar.translatesAutoresizingMaskIntoConstraints = false
+        feedbackRow.addSubview(feedbackBar)
+        NSLayoutConstraint.activate([feedbackHeight,
+            feedbackBar.leadingAnchor.constraint(equalTo: feedbackRow.leadingAnchor),
+            feedbackBar.trailingAnchor.constraint(lessThanOrEqualTo: feedbackRow.trailingAnchor),
+            feedbackBar.centerYAnchor.constraint(equalTo: feedbackRow.centerYAnchor)])
+        feedbackBar.visibilityChanged = { [weak self] in self?.updateFeedbackRow() }
+        feedbackFonts = ([feedbackLabel, undoButton] as [NSControl]).map { control in
+            control.observe(\.font) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.sizeFeedbackRow() }
+            }
+        }
+        sizeFeedbackRow()
+        undoButton.isHidden = true
         configure(indexHint, cleanupText("indexHint"), #selector(showIndexSettings))
         indexHint.isBordered = false
         indexHint.contentTintColor = .linkColor
@@ -224,6 +244,7 @@ private final class CleanupPanel: NSWindow {
             button.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         }
         footer.distribution = .fill
+        footerMinimum.isActive = true
         footer.setClippingResistancePriority(.defaultLow, for: .horizontal)
         selectionCount.lineBreakMode = .byTruncatingTail
         selectionCount.setContentCompressionResistancePriority(.init(200), for: .horizontal)
@@ -237,7 +258,8 @@ private final class CleanupPanel: NSWindow {
         let compactSymbols = ["clear": "xmark.circle", "lock": "lock", "unlock": "lock.open", "seen": "eye",
                               "later": "clock", "both": "heart", "ignore": "eye.slash", "complete": "checkmark.circle",
                               "stage": "trash", "unstage": "arrow.uturn.backward"]
-        for key in ["clear", "lock", "unlock", "seen", "expandPairs", "collapsePairs", "restore", "later", "ignore", "both", "complete", "keep", "stage", "unstage"] {
+        // Selection-specific actions grow towards the leading edge, leaving group actions anchored.
+        for key in ["clear", "lock", "unlock", "seen", "expandPairs", "collapsePairs", "restore", "keep", "stage", "unstage", "ignore", "later", "both", "complete"] {
             let button = NSButton()
             configure(button, key == "clear" ? L10n.t("cleanup.selectNone", "全不选") : cleanupText(key), #selector(reviewAction(_:)))
             button.identifier = NSUserInterfaceItemIdentifier("cleanup." + key)
@@ -298,7 +320,7 @@ private final class CleanupPanel: NSWindow {
         main.spacing = 16
         main.setHuggingPriority(.init(1), for: .vertical)
         body.heightAnchor.constraint(equalTo: main.heightAnchor).isActive = true
-        let stack = NSStackView(views: [top, tools, main, feedbackBar, footer])
+        let stack = NSStackView(views: [top, tools, main, feedbackRow, footer])
         stack.orientation = .vertical
         stack.distribution = .fill
         stack.alignment = .leading
@@ -310,8 +332,7 @@ private final class CleanupPanel: NSWindow {
         root.addSubview(progress)
         NSLayoutConstraint.activate([progress.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: stack.trailingAnchor), progress.centerYAnchor.constraint(equalTo: tools.bottomAnchor, constant: 4)])
-        for v in stack.arrangedSubviews where v !== feedbackBar { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        feedbackBar.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)])
@@ -338,8 +359,21 @@ private final class CleanupPanel: NSWindow {
     }
 
     func windowDidResize(_ notification: Notification) {
+        sizeFeedbackRow()
         layoutNavigation()
         layoutReviewActions()
+    }
+
+    private func sizeFeedbackRow() {
+        let insets = feedbackBar.edgeInsets
+        // Measure the controls independently, including Undo when detached by NSStackView.
+        let undoSize = undoButton.alignmentRect(forFrame: NSRect(origin: .zero, size: undoButton.fittingSize))
+        let height = ceil(max(feedbackLabel.fittingSize.height, undoSize.height) + insets.top + insets.bottom)
+        if feedbackHeight.constant != height { feedbackHeight.constant = height }
+    }
+
+    private func updateFeedbackRow() {
+        feedbackRow.isHidden = focused == nil && feedbackBar.isHidden
     }
 
     private func layoutReviewActions() {
@@ -348,6 +382,12 @@ private final class CleanupPanel: NSWindow {
             button.controlSize = width < 820 ? .small : .regular
         }
         footer.spacing = width < 820 ? 4 : 8
+        // A stale scan hides unsafe commands. Keep their alignment height for this comparison.
+        if (focused?.ids.count ?? 0) > 1, let button = reviewButtons["complete"] {
+            footerMinimum.constant = button.alignmentRect(forFrame: NSRect(origin: .zero, size: button.fittingSize)).height
+        } else {
+            footerMinimum.constant = 0
+        }
         let count = counts[.pending, default: 0]
         let pendingTitle = count > 0 ? L10n.f("cleanup.ui.pendingCount", "%d 张待删除", count) : cleanupText("pending")
         let compact = width < 820 && pendingButton.image != nil
@@ -362,8 +402,9 @@ private final class CleanupPanel: NSWindow {
         // the selected photo count down to a single digit.
         let buttons = footer.arrangedSubviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
         var needed = selectionCount.isHidden ? 0 : selectionCount.intrinsicContentSize.width + footer.spacing
+        let compactGroup = (focused?.ids.count ?? 0) > 2 && width < 820
         for button in buttons {
-            button.imagePosition = .noImage
+            button.imagePosition = compactGroup && button.image != nil ? .imageOnly : .noImage
             needed += button.intrinsicContentSize.width + footer.spacing
         }
         for button in buttons where needed > width && button.image != nil {
@@ -386,7 +427,6 @@ private final class CleanupPanel: NSWindow {
         indexHint.isHidden = section == .pending || run?.source.provider == nil || run?.namespace == nil ||
             run?.indexDisabled != true || stale || !notice.stringValue.isEmpty
         status.isHidden = !notice.stringValue.isEmpty || (focused != nil && isScanFinished && indexHint.isHidden)
-        tools.isHidden = focused != nil && status.isHidden && notice.stringValue.isEmpty && indexHint.isHidden
     }
     @objc private func chooseSection(_ sender: NSButton) {
         sectionButton.selectItem(at: sender.tag)
@@ -979,7 +1019,7 @@ private final class CleanupPanel: NSWindow {
             button.setAccessibilityLabel(title)
             button.isEnabled = idle
         }
-        footer.isHidden = selectionCount.isHidden && reviewButtons.values.allSatisfy(\.isHidden)
+        footer.isHidden = (focused?.ids.count ?? 0) < 2 && selectionCount.isHidden && reviewButtons.values.allSatisfy(\.isHidden)
         layoutReviewActions()
     }
 
@@ -1036,6 +1076,8 @@ private final class CleanupPanel: NSWindow {
         }
         let inGroup = focused != nil
         gallery.isHidden = inGroup
+        if inGroup && comparison.isHidden { sizeFeedbackRow() }
+        updateFeedbackRow()
         comparison.isHidden = !inGroup
         for view in [back, previous, position, next] as [NSView] { view.isHidden = !inGroup }
         if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {

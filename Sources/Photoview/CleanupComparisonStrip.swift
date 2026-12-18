@@ -180,6 +180,8 @@ private final class ThumbnailView: NSView {
 
 /// Show all status symbols even when there isn't room for a translated caption.
 final class CleanupComparisonBadges: NSView {
+    private static func iconWidth(_ count: Int) -> CGFloat { CGFloat(6 + count * 15) }
+    static let maximumIconWidth = iconWidth(3) // suggested, staged and locked
     private let caption = NSTextField(labelWithString: "")
     private var iconsWidth: CGFloat = 0
 
@@ -214,7 +216,7 @@ final class CleanupComparisonBadges: NSView {
         let summary = labels + [item.suggestionReason].compactMap { $0 }
         toolTip = summary.isEmpty ? nil : summary.joined(separator: ", ")
         setAccessibilityLabel(toolTip)
-        iconsWidth = CGFloat(6 + labels.count * 15)
+        iconsWidth = Self.iconWidth(labels.count)
         caption.stringValue = labels.joined(separator: " · ")
         caption.sizeToFit()
         caption.setFrameOrigin(NSPoint(x: iconsWidth, y: floor((18 - caption.frame.height) / 2)))

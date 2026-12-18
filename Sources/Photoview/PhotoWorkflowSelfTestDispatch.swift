@@ -138,7 +138,7 @@ extension AppDelegate {
             buildMenu()
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 MainActor.assumeIsolated {
-                    let failures = max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run())
+                    let failures = max(SystemPhotoLibrarySelfTest.run(in: fixtures), SystemPhotoLibraryRotationSelfTest.run(in: fixtures))
                     exit(failures == 0 ? 0 : 1)
                 }
             }
@@ -166,7 +166,7 @@ extension AppDelegate {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 let (host, viewer, rotation) = MainActor.assumeIsolated {
                     (SystemPhotoLibraryHostSelfTest.run(), SystemPhotoLibrarySelfTest.run(in: fixtures),
-                     SystemPhotoLibraryRotationSelfTest.run())
+                     SystemPhotoLibraryRotationSelfTest.run(in: fixtures))
                 }
                 Task { @MainActor in
                     let translation = await SystemPhotoLibraryToolsSelfTest.runHostedTranslationCancellation()

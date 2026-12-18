@@ -122,17 +122,19 @@ enum Straighten {
         return writable.contains(type as String)
     }
 
-    /// 另存的文件名：IMG_1234-旋转.jpg，裁过的是 IMG_1234-裁剪.jpg；重名就 IMG_1234-旋转 2.jpg
+    /// 副本的首选名称。是否重名只由最终的排他写入决定。
     static func copyURL(for url: URL, ext: String, cropped: Bool = false, border: Bool = false) -> URL {
         let dir = url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
             + (border ? L10n.t("border.suffix", "-边框") : cropped ? L10n.t("rot.cropSuffix", "-裁剪") : L10n.t("rot.copySuffix", "-旋转"))
-        var n = 1
-        while true {
-            let name = n == 1 ? base : "\(base) \(n)"
-            let candidate = dir.appendingPathComponent(name).appendingPathExtension(ext)
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-            n += 1
+        return dir.appendingPathComponent(base).appendingPathExtension(ext)
+    }
+
+    enum Destination {
+        case overwrite(URL), copy(URL)
+
+        var url: URL {
+            switch self { case .overwrite(let url), .copy(let url): return url }
         }
     }
 
@@ -208,7 +210,7 @@ enum Straighten {
             if CleanupUnit.isRaw(partner) {
                 guard RawOrientation.canRotate(partner) else { continue }
                 FolderWatcher.noteOwnWrite(partner)
-                if RawOrientation.writeWithError(url: partner, clockwiseTurns: turns, to: partner, source: snapshot).ok {
+                if RawOrientation.writeWithError(url: partner, clockwiseTurns: turns, to: .overwrite(partner), source: snapshot).result != .failed {
                     ImageLoader.shared.evict(url: partner)
                     done.append(partner)
                 }
@@ -241,26 +243,28 @@ enum Straighten {
         if let border {
             let writable = !CleanupUnit.isRaw(url) && canOverwrite(url)
             let out = copyURL(for: url, ext: writable ? FormatMismatch.preferredCopyExtension(for: url) : "jpg", border: true)
-            let r = reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: out, type: writable ? nil : UTType.jpeg.identifier, border: border, source: source)
-            return Outcome(result: r.result, url: r.result == .failed ? nil : out, pixelSize: r.size, error: r.error)
+            return reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: .copy(out), type: writable ? nil : UTType.jpeg.identifier, border: border, source: source)
         }
         let edge = overwrite ? nil : maxLongEdge
         // RAW 只转 90°：改方向标记，原图或副本都保持 RAW。改不了就退回另存 JPEG（另存要缩小时也直接存 JPEG）
         if CleanupUnit.isRaw(url), degrees == 0, !cropped, edge == nil, RawOrientation.canRotate(url) {
-            let out = overwrite ? url : copyURL(for: url, ext: url.pathExtension)
+            let out: Destination = overwrite ? .overwrite(url) : .copy(copyURL(for: url, ext: url.pathExtension))
             if overwrite { FolderWatcher.noteOwnWrite(url) }
-            let rw = RawOrientation.writeWithError(url: url, clockwiseTurns: turns, to: out, source: source)
-            if rw.ok {
-                if overwrite { ImageLoader.shared.evict(url: url) }
-                let synced = overwrite ? rotatePairedPartners(pairedPartners, turns: turns, source: source) : []
-                return Outcome(result: .lossless, url: out, syncedPartners: synced)
+            var rw = RawOrientation.writeWithError(url: url, clockwiseTurns: turns, to: out, source: source)
+            if rw.result != .failed {
+                if overwrite {
+                    ImageLoader.shared.evict(url: url)
+                    rw.syncedPartners = rotatePairedPartners(pairedPartners, turns: turns, source: source)
+                }
+                return rw
             }
             if let source, !source.stillMatches {
                 return Outcome(result: .failed, url: nil, error: RawFileSafety.unverifiedMessage)
             }
             let fallback = copyURL(for: url, ext: "jpg")
-            let r = reencode(url: url, turns: turns, degrees: degrees, to: fallback, type: UTType.jpeg.identifier, source: source)
-            return Outcome(result: r.result, url: r.result == .failed ? nil : fallback, pixelSize: r.size, error: r.result == .failed ? (rw.error ?? r.error) : nil)
+            var r = reencode(url: url, turns: turns, degrees: degrees, to: .copy(fallback), type: UTType.jpeg.identifier, source: source)
+            if r.result == .failed { r.error = rw.error ?? r.error }
+            return r
         }
         // RAW 走到这里说明裁剪或拉直过（或改不了方向标记）：只能另存 JPEG
         let writable = !CleanupUnit.isRaw(url) && canOverwrite(url)
@@ -271,25 +275,24 @@ enum Straighten {
                 let synced = w.result != .failed ? rotatePairedPartners(pairedPartners, turns: turns, source: source) : []
                 return Outcome(result: w.result, url: url, error: w.error, syncedPartners: synced)
             }
-            let r = reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: url, type: nil, source: source)
+            let r = reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: .overwrite(url), type: nil, source: source)
             if r.result != .failed {
                 FolderWatcher.noteOwnWrite(url)
                 ImageLoader.shared.evict(url: url)
             }
-            return Outcome(result: r.result, url: url, pixelSize: r.size, error: r.error)
+            return r
         }
         // 另存：能写回的格式用原格式（后缀与内容不符时改用真实格式后缀），RAW 等存成 JPEG
         let ext = writable ? FormatMismatch.preferredCopyExtension(for: url) : "jpg"
         let out = copyURL(for: url, ext: ext, cropped: cropped)
         if degrees == 0, !cropped, edge == nil, writable, let lossless = losslessCopy(url: url, turns: turns, to: out, source: source) {
-            return Outcome(result: lossless, url: out)
+            return lossless
         }
-        let r = reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: out, type: writable ? nil : UTType.jpeg.identifier, maxLongEdge: edge, source: source)
-        return Outcome(result: r.result, url: r.result == .failed ? nil : out, pixelSize: r.size, error: r.error)
+        return reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: .copy(out), type: writable ? nil : UTType.jpeg.identifier, maxLongEdge: edge, source: source)
     }
 
     /// 只转 90°、另存：原样拷贝数据，只改方向标记。格式不支持方向标记时返回 nil，改走重新编码
-    private static func losslessCopy(url: URL, turns: Int, to out: URL, source: SaveSource?) -> ImageLoader.RotationWriteResult? {
+    private static func losslessCopy(url: URL, turns: Int, to out: URL, source: SaveSource?) -> Outcome? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(src) else { return nil }
         var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]) ?? [:]
@@ -307,12 +310,13 @@ enum Straighten {
             try? FileManager.default.removeItem(at: tmp)
             return nil
         }
-        return placeWithError(tmp, at: out, source: source) == nil ? .lossless : .failed
+        return publish(tmp, to: .copy(out), source: source, result: .lossless)
     }
 
     /// 解全分辨率（已按方向校正）→ 转 + 裁 → 按 type（nil = 原格式）编码，拍摄信息带过去，方向改成正常
-    private static func reencode(url: URL, turns: Int, degrees: Double, crop: CropSpec? = nil, to out: URL, type: String?, maxLongEdge: Int? = nil, border: BorderSpec? = nil, source: SaveSource?) -> (result: ImageLoader.RotationWriteResult, size: CGSize?, error: String?) {
-        func fail(_ err: String? = nil) -> (ImageLoader.RotationWriteResult, CGSize?, String?) { (.failed, nil, err) }
+    private static func reencode(url: URL, turns: Int, degrees: Double, crop: CropSpec? = nil, to destination: Destination, type: String?, maxLongEdge: Int? = nil, border: BorderSpec? = nil, source: SaveSource?) -> Outcome {
+        func fail(_ err: String? = nil) -> Outcome { Outcome(result: .failed, url: nil, error: err) }
+        let out = destination.url
         // 点保存之前就在后台解好的全图（见 prewarm）：和下面自己解的是同一个调用，文件没动过才用
         let warmed = takeWarm(url)
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -363,8 +367,9 @@ enum Straighten {
             try? FileManager.default.removeItem(at: tmp)
             return fail(writeProbeError(in: out.deletingLastPathComponent()))
         }
-        if let err = stage("5.replace", { placeWithError(tmp, at: out, source: source) }) { return fail(err) }
-        return (.reencoded, CGSize(width: rendered.width, height: rendered.height), nil)
+        return stage("5.replace") {
+            publish(tmp, to: destination, source: source, result: .reencoded, size: CGSize(width: rendered.width, height: rendered.height))
+        }
     }
 
     // MARK: - 提前解码
@@ -499,14 +504,40 @@ enum Straighten {
         }
     }
 
-    /// 临时文件换到目标位置（覆盖时用 replaceFile，保留原文件的创建时间、标签等）
-    private static func placeWithError(_ tmp: URL, at out: URL, source: SaveSource?) -> String? {
+    /// 只有明确覆盖原图时才允许替换。副本始终用同一个已编码文件尝试新名称。
+    static func publish(_ tmp: URL, to destination: Destination, source: SaveSource?,
+                        result: ImageLoader.RotationWriteResult, size: CGSize? = nil) -> Outcome {
+        guard let staged = RawFileSafety.FileIdentity(at: tmp) else {
+            return Outcome(result: .failed, url: nil, error: RawFileSafety.unverifiedMessage)
+        }
         do {
-            try replaceFile(tmp, at: out, source: source)
-            return nil
+            switch destination {
+            case .overwrite(let url):
+                try replaceFile(tmp, at: url, source: source)
+                return Outcome(result: result, url: url, pixelSize: size)
+            case .copy(let preferred):
+                #if DEBUG
+                profile?("rotation.willPublish", 0)
+                #endif
+                let base = preferred.deletingPathExtension().lastPathComponent
+                for n in 1..<10_000 {
+                    let url = n == 1 ? preferred : preferred.deletingLastPathComponent()
+                        .appendingPathComponent("\(base) \(n)").appendingPathExtension(preferred.pathExtension)
+                    guard source?.stillMatches != false, staged.stillMatches(tmp) else {
+                        throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                    }
+                    do {
+                        try RawFileSafety.renameExclusively(tmp, to: url)
+                        return Outcome(result: result, url: url, pixelSize: size)
+                    } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == EEXIST {
+                        continue
+                    }
+                }
+                throw CocoaError(.fileWriteFileExists)
+            }
         } catch {
-            try? FileManager.default.removeItem(at: tmp)
-            return error.localizedDescription
+            if staged.stillMatches(tmp) { try? FileManager.default.removeItem(at: tmp) }
+            return Outcome(result: .failed, url: nil, error: error.localizedDescription)
         }
     }
 }

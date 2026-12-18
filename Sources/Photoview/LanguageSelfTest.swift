@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 
-enum LanguageSelfTest {
+@MainActor enum LanguageSelfTest {
     static func run(_ arguments: [String]) -> Never {
         let expectedSelection = arguments.first == "system" ? nil : arguments.first
         let expectedLanguage = expectedSelection ?? Bundle.main.preferredLocalizations.first
@@ -62,6 +62,20 @@ enum LanguageSelfTest {
         let viewer = ViewerViewController()
         viewer.showAbout(nil)
         check(NSApp.windows.contains { $0.isVisible && $0.title == expected("menu.about") }, "translated viewer dialog")
+        let about = AboutWindowController.shared.window
+        let text = (about?.contentView as? NSScrollView)?.documentView as? NSTextView
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        check(!version.isEmpty && text?.string.hasPrefix("\(AppInfo.name) \(version)\n") == true &&
+              text?.string.contains(expected("about.body")) == true, "About version and localized content")
+        func openAbout() -> Bool {
+            NSApp.mainMenu?.items.first?.submenu?.performActionForItem(at: 0)
+            let visible = NSApp.windows.filter { $0.isVisible && $0.title == expected("menu.about") }
+            return visible.count == 1 && visible.first === about
+        }
+        settings.window?.makeKeyAndOrderFront(nil)
+        check(openAbout(), "menu reuses the visible About window")
+        about?.performClose(nil)
+        check(about?.isVisible == false && openAbout(), "menu reopens the closed About window")
 
         if arguments.count > 1 {
             let next = arguments[1] == "system" ? nil : arguments[1]
