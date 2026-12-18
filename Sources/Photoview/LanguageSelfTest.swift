@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 
-enum LanguageSelfTest {
+@MainActor enum LanguageSelfTest {
     static func run(_ arguments: [String]) -> Never {
         let expectedSelection = arguments.first == "system" ? nil : arguments.first
         let expectedLanguage = expectedSelection ?? Bundle.main.preferredLocalizations.first
