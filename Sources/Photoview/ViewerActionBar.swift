@@ -155,7 +155,7 @@ final class ViewerControlVisibility {
     private let targets: (Zone) -> [NSView]
     private let requiredZones: () -> Set<Zone>
     private let keepsHoveredControls: () -> Bool
-    private let livePointer: () -> CGPoint?
+    private var livePointer: () -> CGPoint?
     private let targetFrame: @MainActor (NSView) -> NSRect
     private let onChange: (Set<Zone>, Set<Zone>) -> Void
     private(set) var shownZones = Set<Zone>()
@@ -165,6 +165,12 @@ final class ViewerControlVisibility {
 
     #if DEBUG
     static var debugTrace: ((NSWindow, String) -> Void)?
+
+    func useSyntheticPointer() {
+        // Sample the last simulated position even if another app changes focus.
+        livePointer = { nil }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    }
     #endif
 
     private func trace(_ event: @autoclosure () -> String) {

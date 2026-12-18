@@ -39,10 +39,34 @@ extension ViewerViewController {
         func state() -> String {
             ControlZone.allCases.map { "\($0)=\(groupVisible($0) ? 1 : 0)" }.joined(separator: " ")
         }
+        useSyntheticZonePointer()
+        let start = ProcessInfo.processInfo.systemUptime
+        func trace(_ event: String) {
+            guard let window = view.window else { return }
+            let controls = ControlZone.allCases.flatMap { zone in
+                zoneViewsForTest(zone).map { target in
+                    let point = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: view.superview)
+                    let hit = view.hitTest(point).map { String(describing: type(of: $0)) } ?? "nil"
+                    return "\(zone)=hidden:\(target.isHidden),alpha:\(target.alphaValue),hit:\(hit)"
+                }
+            }
+            print(String(format: "ZONE +%.3f ", ProcessInfo.processInfo.systemUptime - start) +
+                  "key=\(window.isKeyWindow) physical=\(window.mouseLocationOutsideOfEventStream) buttons=\(NSEvent.pressedMouseButtons) \(event) \(controls.joined(separator: " "))")
+        }
+        let previousTrace = ViewerControlVisibility.debugTrace
+        ViewerControlVisibility.debugTrace = { window, event in
+            if window === self.view.window { trace(event) }
+        }
         /// 只有这几组露出来
         func expect(_ want: Set<ControlZone>, _ what: String) {
+            trace(what)
             let got = Set(ControlZone.allCases.filter(groupVisible))
             check(got == want, "\(what): \(state())")
+            if want == [.left] || want == [.right], let zone = want.first, let arrow = zoneViewsForTest(zone).first {
+                let center = arrow.convert(NSPoint(x: arrow.bounds.midX, y: arrow.bounds.midY), to: view.superview)
+                let hit = view.hitTest(center) as? NSButton
+                check(hit?.isEnabled == true && hit?.isDescendant(of: arrow) == true, "\(zone) arrow receives clicks")
+            }
         }
         let area = { self.imageView.frame }
         func pt(_ name: String) -> CGPoint {
@@ -55,7 +79,10 @@ extension ViewerViewController {
             default: return CGPoint(x: a.midX, y: a.midY)
             }
         }
-        func move(_ name: String) { pointerMoved(to: pt(name)) }
+        func move(_ name: String) {
+            trace("simulate \(name)")
+            pointerMoved(to: pt(name), buttons: 0)
+        }
         func key(_ chars: String, _ code: UInt16) {
             guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                            windowNumber: view.window?.windowNumber ?? 0, context: nil,
@@ -81,8 +108,7 @@ extension ViewerViewController {
         }
 
         var steps: [(Double, () -> Void)] = []
-        var t = 0.0
-        func at(_ dt: Double, _ f: @escaping () -> Void) { t += dt; steps.append((t, f)) }
+        func at(_ dt: Double, _ f: @escaping () -> Void) { steps.append((dt, f)) }
 
         open(url: dir)
         at(2.0) {
@@ -127,7 +153,7 @@ extension ViewerViewController {
         at(3.6) { expect([], "3 s without movement in bottom zone (not over toolbar), hidden") }
         at(0.1) {
             let tb = self.toolbarForTest.frame
-            self.pointerMoved(to: CGPoint(x: tb.midX, y: tb.midY))
+            self.pointerMoved(to: CGPoint(x: tb.midX, y: tb.midY), buttons: 0)
         }
         at(3.6) { expect([.bottom], "pointer resting on the toolbar keeps it after 3 s") }
         at(0.1) { move("middle") }
@@ -159,6 +185,7 @@ extension ViewerViewController {
         at(0.1) { move("left") }
         at(1.6) { check(groupVisible(.left), "never mode: left arrow still appears") }
         at(0.3) {
+            ViewerControlVisibility.debugTrace = previousTrace
             if let v = savedMode { d.set(v, forKey: "toolbarMode") } else { d.removeObject(forKey: "toolbarMode") }
             if let v = savedHidden { d.set(v, forKey: "toolbarHidden") } else { d.removeObject(forKey: "toolbarHidden") }
             if let v = savedFileName { d.set(v, forKey: "showFileName") } else { d.removeObject(forKey: "showFileName") }
@@ -166,7 +193,17 @@ extension ViewerViewController {
             fflush(stdout)
             exit(failures == 0 ? 0 : 1)
         }
-        for (dt, f) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + dt, execute: f) }
+        // Start each interval at the preceding event. Slow screenshots or a busy
+        // main queue must not consume the following hover or fade interval.
+        func runStep(_ index: Int) {
+            guard index < steps.count else { return }
+            let (delay, action) = steps[index]
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                action()
+                runStep(index + 1)
+            }
+        }
+        runStep(0)
     }
 }
 #endif

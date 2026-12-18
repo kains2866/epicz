@@ -616,6 +616,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     var shownZones: Set<ControlZone> { controlVisibility.shownZones }
+    #if DEBUG
+    // --zonetest owns this window until the test process exits.
+    func useSyntheticZonePointer() {
+        (view as? DropView)?.onMouseMoved = nil
+        (view as? DropView)?.onMouseExited = nil
+        controlVisibility.useSyntheticPointer()
+    }
+    #endif
     /// 底部工具条（或视频控制条）出来了：星级要让到它上面
     private var bottomShown: Bool { shownZones.contains(.bottom) }
 
