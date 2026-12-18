@@ -161,6 +161,7 @@ Return  Переименовать текущее изображение
 "cleanup.ui.quality" = "Качество фото";
 "cleanup.ui.later" = "Позже";
 "cleanup.ui.kept" = "Сохранены";
+"cleanup.ui.keptHint" = "Чтобы отменить решение оставить фото, заново откройте все связанные сравнения в разделе «Сохранены».";
 "cleanup.ui.ignored" = "Игнорируются";
 "cleanup.ui.done" = "Просмотрены";
 "cleanup.ui.pending" = "К удалению";

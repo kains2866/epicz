@@ -161,6 +161,7 @@ Return  重新命名目前圖片
 "cleanup.ui.quality" = "照片品質";
 "cleanup.ui.later" = "稍後處理";
 "cleanup.ui.kept" = "已保留";
+"cleanup.ui.keptHint" = "若要取消保留，請在「已保留」中逐組重新打開相關比較。";
 "cleanup.ui.ignored" = "已忽略";
 "cleanup.ui.done" = "已審核";
 "cleanup.ui.pending" = "待刪除";

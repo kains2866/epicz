@@ -108,6 +108,24 @@ import PhotoKitProtocolCore
         let released = { [weak initial] in initial == nil }
         initial?.present()
         let image = LibraryImageResult.image(bitmap.cgImage!, final: true)
+        let readOnlyLibrary = SearchFakeLibrary()
+        readOnlyLibrary.identity = library.identity
+        readOnlyLibrary.analysisResult = image
+        let readOnly = CleanupWindowController(parent: parent, source: .photos(readOnlyLibrary, FakeAssets(count: 2), "Read only", nil, false)) { _ in }
+        readOnly.present()
+        let readOnlyDeadline = Date().addingTimeInterval(10)
+        while !readOnly.isScanFinished && Date() < readOnlyDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        readOnly.debugFocusFirst()
+        readOnly.debugTogglePreview()
+        readOnly.debugTogglePreview()
+        guard let readOnlyRoot = readOnly.window?.contentView else { return 1 }
+        let readOnlyActions = descendants(readOnlyRoot).compactMap { $0 as? NSButton }.filter {
+            ["cleanup.keep.0", "cleanup.stage.1"].contains($0.identifier?.rawValue ?? "")
+        }
+        check(readOnlyActions.count == 2 && readOnlyActions.allSatisfy {
+            !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled && $0.accessibilityHelp() == cleanupText("readOnly")
+        }, "read-only comparisons explain disabled actions")
+        readOnly.finish(nil)
         while library.requests.isEmpty && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         library.requests.first?.finish(image)
         while library.requests.count < 2 && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
@@ -413,8 +431,14 @@ import PhotoKitProtocolCore
         content.layoutSubtreeIfNeeded()
         let pinned = pair.photoID(side: 0), other = pair.photoID(side: 1)
         let frame = pair.convert(pair.bounds, to: nil)
+        let pairActions = descendants(pair).compactMap { $0 as? NSButton }.filter {
+            let id = $0.identifier?.rawValue ?? ""
+            return id.hasPrefix("cleanup.keep.") || id.hasPrefix("cleanup.stage.")
+        }
         liveWindow.libraryChanged()
         check(liveWindow.stale && !liveWindow.canDelete && !liveWindow.actionKeys.contains("keep"), "refresh revokes actions immediately")
+        check(pairActions.count == 4 && pairActions.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled },
+              "library refresh disables card actions in place")
         let late = liveLibrary.loads.last
         liveWindow.libraryChanged()
         liveLibrary.loads.last?.finish([], liveAssets(4, 2, ["3"]))
@@ -426,6 +450,7 @@ import PhotoKitProtocolCore
         check(liveWindow.run?.refreshedCount == 1 && liveWindow.focused?.ids.count == 3 && pinned != nil && other != nil &&
               pair.photoID(side: 0) == pinned && pair.photoID(side: 1) == other && pair.convert(pair.bounds, to: nil) == frame,
               "live delta retains both panes, their frame and the newest generation")
+        check(pairActions.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled }, "a current comparison regains its actions")
         let readCount = liveLibrary.requests.count
         pair.moveCandidate(by: 1)
         let liveDeadline = Date().addingTimeInterval(3)
@@ -853,6 +878,40 @@ import PhotoKitProtocolCore
                 window.setContentSize(size)
                 await capture("pair", name, size)
             }
+            // Keep-all decisions in other groups protect both versions, even after unlocking B.
+            guard let decisions = review.decisions, let pair = review.focused,
+                  let a = review.run?.photos[pair.ids[0]], let b = review.run?.photos[pair.ids[1]] else { return 1 }
+            let prior = decisions.staged
+            do {
+                let peer = CleanupKey(id: "files:other-group", version: "1")
+                try decisions.setDecision(.keepBoth, between: a.key, and: peer)
+                try decisions.setDecision(.keepBoth, between: b.key, and: peer)
+                try decisions.setLocked(true, for: b.key)
+            } catch { return 1 }
+            review.refresh()
+            check(badges.filter { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true }.count == 2,
+                  "both cards identify earlier keep decisions, including the locked photo")
+            for name in ["keep.0", "stage.0", "keep.1", "stage.1"] {
+                let button = action(name)
+                check(button?.isEnabled == false && button?.accessibilityHelp()?.contains(cleanupText("kept")) == true,
+                      "protected \(name) stays visible and explains the affected photo")
+            }
+            for (name, size) in layouts.prefix(4) {
+                window.appearance = NSAppearance(named: name)
+                window.setContentSize(size)
+                await capture("protected", name, size)
+            }
+            key(18, "1")
+            key(19, "2")
+            key(51, "\u{7f}")
+            check(decisions.staged == prior && review.focused?.ids == pair.ids, "disabled shortcuts leave protected photos alone")
+            action("unlock.1")?.performClick(nil)
+            check(!decisions.isLocked(b.key) && action("stage.1")?.isEnabled == false,
+                  "unlocking does not override an earlier keep decision")
+            do { try decisions.remove(decisions.history.filter { $0.kind == .keepBoth }) } catch { return 1 }
+            review.refresh()
+            check(action("stage.1")?.isEnabled == true && action("keep.0")?.isEnabled == true &&
+                  action("keep.0")?.toolTip?.hasSuffix("(1)") == true, "clearing protections restores actions and shortcuts")
             action("pending")?.performClick(nil)
             check(review.section == .pending && review.rows.count == 1, "direct access to pending deletion")
             review.selected = [group.ids[0]]
@@ -1032,8 +1091,15 @@ import PhotoKitProtocolCore
             live.checkpoint("scan-finished", capture: true)
             scanProbe = nil
             check(published == [2000, 4000, 4001] && scanning.focused?.ids.count == 2, "batch and scan completion preserve the pair")
+            let unavailable = scanning.window?.contentView.flatMap { root in
+                descendants(root).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.stage.1" }
+            }
+            check(unavailable?.isEnabled == false && unavailable?.isHiddenOrHasHiddenAncestor == false &&
+                  unavailable?.accessibilityHelp()?.contains(cleanupText("unverified")) == true,
+                  "an unverified original keeps its disabled stage button")
             scanning.invalidate()
             live.checkpoint("stale", capture: true)
+            check(unavailable?.accessibilityHelp() == cleanupText("changed"), "a stale comparison explains why it needs a rescan")
             check(scanning.notice.stringValue == cleanupText("changed") && !scanning.notice.isHiddenOrHasHiddenAncestor,
                   "a stale scan keeps its safety notice")
         }
@@ -1236,6 +1302,11 @@ import PhotoKitProtocolCore
         } catch { return 1 }
         multi.refresh()
         check(multi.keepImpact(for: keep) == 2, "a protected sidecar and locked photo both reduce the count")
+        multi.debugTogglePreview()
+        guard let multiRoot = multiWindow.contentView else { return 1 }
+        let sidecarButton = descendants(multiRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.stage.1" }
+        check(sidecarButton?.isHiddenOrHasHiddenAncestor == false && sidecarButton?.isEnabled == false,
+              "a protected companion disables only the affected card's stage button")
         let mixed: Set<String> = [group.ids[1], group.ids[2], group.ids[3]]
         let stageOne = cleanupText("stage") + " (1)"
         check(multi.reviewMenu(ids: mixed)?.items.contains { $0.title == stageOne } == true &&

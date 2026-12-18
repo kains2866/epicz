@@ -161,6 +161,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.quality" = "Fotoğraf kalitesi";
 "cleanup.ui.later" = "Daha sonra";
 "cleanup.ui.kept" = "Tutulanlar";
+"cleanup.ui.keptHint" = "Fotoğrafı tutma kararını geri almak için Tutulanlar’da ilgili her karşılaştırmayı yeniden açın.";
 "cleanup.ui.ignored" = "Yok sayılanlar";
 "cleanup.ui.done" = "İncelenenler";
 "cleanup.ui.pending" = "Silinecekler";

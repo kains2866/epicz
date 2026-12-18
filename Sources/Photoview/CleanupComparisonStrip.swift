@@ -181,7 +181,7 @@ private final class ThumbnailView: NSView {
 /// Show all status symbols even when there isn't room for a translated caption.
 final class CleanupComparisonBadges: NSView {
     private static func iconWidth(_ count: Int) -> CGFloat { CGFloat(6 + count * 15) }
-    static let maximumIconWidth = iconWidth(3) // suggested, staged and locked
+    static let maximumIconWidth = iconWidth(3) // kept or suggested, staged and locked
     private let caption = NSTextField(labelWithString: "")
     private var iconsWidth: CGFloat = 0
 
@@ -209,7 +209,8 @@ final class CleanupComparisonBadges: NSView {
             addSubview(icon)
             labels.append(label)
         }
-        if item.suggested { add("star.fill", L10n.t("cleanup.keep", "推荐保留"), .systemYellow) }
+        if item.kept { add("heart.fill", cleanupText("kept"), .white) }
+        else if item.suggested { add("star.fill", L10n.t("cleanup.keep", "推荐保留"), .systemYellow) }
         if item.staged { add("trash.fill", cleanupText("pending"), .systemOrange) }
         if item.locked { add("lock.fill", cleanupText("locked"), .white) }
         isHidden = labels.isEmpty

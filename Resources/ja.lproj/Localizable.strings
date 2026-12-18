@@ -161,6 +161,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.quality" = "写真の品質";
 "cleanup.ui.later" = "あとで";
 "cleanup.ui.kept" = "保持済み";
+"cleanup.ui.keptHint" = "保持を取り消すには、「保持済み」で関連する比較をすべて開き直してください。";
 "cleanup.ui.ignored" = "無視済み";
 "cleanup.ui.done" = "確認済み";
 "cleanup.ui.pending" = "削除予定";

@@ -161,6 +161,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.quality" = "جودة الصور";
 "cleanup.ui.later" = "لاحقًا";
 "cleanup.ui.kept" = "تم الاحتفاظ بها";
+"cleanup.ui.keptHint" = "لإلغاء قرار الاحتفاظ، أعد فتح كل مقارنة ذات صلة في «تم الاحتفاظ بها».";
 "cleanup.ui.ignored" = "تم تجاهلها";
 "cleanup.ui.done" = "تمت مراجعتها";
 "cleanup.ui.pending" = "بانتظار الحذف";

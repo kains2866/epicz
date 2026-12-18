@@ -161,6 +161,7 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.ui.quality" = "Calidad de las fotos";
 "cleanup.ui.later" = "Más tarde";
 "cleanup.ui.kept" = "Conservadas";
+"cleanup.ui.keptHint" = "Para deshacer la decisión de conservar la foto, vuelve a abrir cada comparación relacionada en «Conservadas».";
 "cleanup.ui.ignored" = "Ignoradas";
 "cleanup.ui.done" = "Revisadas";
 "cleanup.ui.pending" = "Pendientes de eliminar";

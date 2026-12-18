@@ -173,6 +173,7 @@ Drop a folder or image to open";
 "cleanup.ui.quality" = "Photo quality";
 "cleanup.ui.later" = "Later";
 "cleanup.ui.kept" = "Kept";
+"cleanup.ui.keptHint" = "To undo a keep decision, reopen each related comparison in Kept.";
 "cleanup.ui.ignored" = "Ignored";
 "cleanup.ui.done" = "Reviewed";
 "cleanup.ui.pending" = "Pending deletion";
