@@ -1110,13 +1110,16 @@ import PhotoKitProtocolCore
             probe.checkpoint("undo-lock", capture: true)
             probe.bar.dismiss()
         }
+        panel.setContentSize(NSSize(width: 1040, height: 720))
         press(18, "1")
         check(flow.focused?.id == groups[1].id && flow.decisions?.staged.count == 1, "1 advances before feedback")
         guard let next = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
         await next.measure("advance-timer") {
             next.checkpoint("advanced", capture: true)
-            next.bar.dismiss()
-            next.checkpoint("dismissed")
+            check(!next.bar.isHidden, "advancing shows Undo for the queued photo")
+            try? await Task.sleep(for: .seconds(7))
+            check(next.bar.isHidden && flow.focused?.ids == groups[1].ids, "Undo expires on the same next pair")
+            next.checkpoint("auto-dismissed", capture: true)
             flow.feedback("Queued sample.jpg", undoable: true)
             next.checkpoint("shown")
             await next.exerciseTimer(flow, realTime: false)
