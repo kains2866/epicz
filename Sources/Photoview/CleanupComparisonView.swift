@@ -402,9 +402,12 @@ final class CleanupComparisonView: NSView {
             if oldWidth != strip.view.bounds.width { strip.view.scrollTo(index: candidate) }
         }
         let half = floor((width - 8) / 2)
-        let detailWidth = (items.count > 1 ? half : width) - 8
+        // NSTextField reserves two points at each edge inside the label frame.
+        let detailWidth = (items.count > 1 ? half : width) - 8 - 4
         let font = panels[0].detail.font ?? NSFont.systemFont(ofSize: 12)
-        let singleLine = items.count <= 2 && items.allSatisfy { ($0.detail as NSString).size(withAttributes: [.font: font]).width <= detailWidth }
+        let singleLine = items.count <= 2 && items.allSatisfy {
+            !$0.detail.contains(where: \.isNewline) && ceil(($0.detail as NSString).size(withAttributes: [.font: font]).width) <= detailWidth
+        }
         let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font)) + 1
         let detailHeight = lineHeight * (singleLine || bounds.height - top < 196 ? 1 : 2)
         installing = true

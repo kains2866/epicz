@@ -381,6 +381,23 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertNil(view.activeID)
     }
 
+    @MainActor func testDetailReservesTextFieldPaddingAtTheSingleLineBoundary() throws {
+        _ = NSApplication.shared
+        let detail = String(repeating: "1234 × 5678 · ", count: 4) + "RAW"
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let textWidth = ceil((detail as NSString).size(withAttributes: [.font: font]).width)
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 2 * (textWidth + 9) + 8, height: 320))
+        let items = ["a", "b"].map { CleanupComparisonItem(id: $0, title: $0, detail: detail, crop: nil) }
+        view.show(items, selected: []) { _, _ in nil }
+        view.layoutSubtreeIfNeeded()
+        let field = try XCTUnwrap(view.subviews.flatMap(\.subviews).compactMap { $0 as? NSTextField }.first { $0.stringValue == detail })
+        let narrow = field.frame.height
+        XCTAssertEqual(field.frame.width, textWidth + 1)
+        view.setFrameSize(NSSize(width: view.bounds.width + 20, height: 320))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(narrow, 2 * field.frame.height)
+    }
+
     @MainActor func testEnglishActionTitlesFitCompactAndWideCards() throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 270))
