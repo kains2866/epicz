@@ -181,7 +181,9 @@ private final class CleanupPanel: NSWindow {
         feedbackBar.layer?.borderWidth = 1
         feedbackBar.addArrangedSubview(feedbackLabel)
         feedbackBar.addArrangedSubview(undoButton)
-        feedbackBar.setClippingResistancePriority(.required, for: .horizontal)
+        // Compress the message before clipping Undo, even when the stack
+        // switches between one and two visible controls.
+        feedbackBar.setClippingResistancePriority(.defaultHigh, for: .horizontal)
         feedbackBar.translatesAutoresizingMaskIntoConstraints = false
         feedbackRow.addSubview(feedbackBar)
         NSLayoutConstraint.activate([feedbackHeight,

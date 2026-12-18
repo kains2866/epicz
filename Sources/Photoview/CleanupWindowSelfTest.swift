@@ -1079,6 +1079,9 @@ import PhotoKitProtocolCore
                 await protectedProbe.measure(label) {
                     review.feedback(cleanupText("keptHint"))
                     protectedProbe.checkpoint(label, capture: true)
+                    review.feedback(String(repeating: cleanupText("keptHint") + " ", count: 6))
+                    protectedProbe.checkpoint("long-hint")
+                    check(content.bounds.size == size, "a long hint without Undo cannot grow the comparison window")
                     protectedProbe.bar.dismiss()
                 }
             }
