@@ -18,6 +18,18 @@ import PhotoKitProtocolCore
         }
     }
 
+    /// The changed positions are inconsistent with the ordered assets. A restored
+    /// preview must be dropped after processing the first two matching positions.
+    private struct InconsistentPositions: LibraryAssets {
+        let assets: FakeAssets
+        var count: Int { assets.count }
+        var cleanupHistory: CleanupHistory? { assets.cleanupHistory }
+        func item(at index: Int) -> LibraryImageItem { assets.item(at: index) }
+        func index(of id: String) -> Int? {
+            assets.index(of: id == "3" ? "4" : id == "4" ? "3" : id)
+        }
+    }
+
     private final class FocusButton: NSButton {
         override var acceptsFirstResponder: Bool { true }
         var keys = [UInt16]()
@@ -480,6 +492,28 @@ import PhotoKitProtocolCore
         }
         interrupted.finish(nil)
         partial.discard()
+        let mismatched = InconsistentPositions(assets: liveAssets(5, 3, ["1", "2", "3", "4"]))
+        let restore = CleanupLibraryReview(source: .photos(changing, mismatched, "All", nil, false), index: changingIndex)
+        let preview = CleanupWindowController(parent: parent, library: restore) { _ in }
+        changing.analysisResult = nil
+        preview.present()
+        await waitForChange { changing.requests.last?.asset == "2" }
+        guard let restoring = preview.run, restoring.restoring, restoring.completed == 1, restoring.reused == 1,
+              let request = changing.requests.last, request.asset == "2" else { check(false, "restored prefix before fallback"); return 1 }
+        preview.finish(nil)
+        let fallback = CleanupWindowController(parent: parent, library: restore) { _ in }
+        fallback.present()
+        let resumed = L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", 1)
+        check(fallback.run === restoring && fallback.debugProgressText.contains(resumed), "resume a restoring scan")
+        changing.analysisResult = image
+        request.finish(image)
+        await waitForChange { restoring.finished }
+        check(restoring.enumerating && restoring.completed == 5 && restoring.reused >= 2 &&
+              !fallback.debugProgressText.contains(resumed) &&
+              fallback.debugProgressText.contains(L10n.f("cleanup.ui.reused", "已复用 %d 张", restoring.reused)),
+              "a fallback walk counts every hit and discards the resumed prefix")
+        fallback.finish(nil)
+        restore.discard()
         let pausedChange = CleanupWindowController(parent: parent, library: partial) { _ in }
         pausedChange.present()
         await waitForChange { pausedChange.run?.indexDisabled == false }

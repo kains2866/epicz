@@ -897,9 +897,12 @@ private final class CleanupPanel: NSWindow {
             if scan.rebuilding { parts.append(cleanupText("checkAgain")) }
             parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
         }
-        let reused = scan.reused - resumedCounts.reused
-        let restored = scan.restored - resumedCounts.restored
-        let analyzed = scan.analyzed - resumedCounts.analyzed
+        // A rejected preview publishes zero progress before the fallback walk.
+        // An ordinary resumed enumeration still owns its completed prefix.
+        if count < resumedCounts.completed || (scan.enumerating && count == 0) { resumedCounts = (0, 0, 0, 0) }
+        let reused = max(0, scan.reused - resumedCounts.reused)
+        let restored = max(0, scan.restored - resumedCounts.restored)
+        let analyzed = max(0, scan.analyzed - resumedCounts.analyzed)
         if reused > 0 { parts.append(L10n.f("cleanup.ui.reused", "已复用 %d 张", reused)) }
         if restored > 0 { parts.append(L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored)) }
         if resumedCounts.completed > 0 { parts.append(L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", resumedCounts.completed)) }
