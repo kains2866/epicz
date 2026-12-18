@@ -15,7 +15,7 @@ enum CleanupSection: String, CaseIterable {
 
 struct CleanupRow {
     let id: String
-    let ids: [String]
+    var ids: [String]
     let title: String
     var keeper: String?
     var keeperVotes: Int?

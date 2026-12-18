@@ -573,11 +573,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             // Ordinary PhotoKit notifications can arrive while the user is
             // comparing. Invalidate immediately, then refresh the viewer on exit.
             // A narrowed permission still requires immediate scope revalidation.
-            if let review = self.reviewView, !self.source.hasLimitedAccess {
+            if let review = self.reviewView {
                 self.cleanupSnapshot?.discard()
                 self.reviewRefreshPending = true
                 review.libraryChanged()
-                return
+                if !self.source.hasLimitedAccess { return }
             }
             self.revalidateSnapshot(changedIDs: ids)
         }

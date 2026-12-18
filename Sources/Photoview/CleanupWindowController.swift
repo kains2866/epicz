@@ -33,7 +33,11 @@ private final class CleanupPanel: NSWindow {
     var librarySort = LibrarySortOrder()
     var filterLibrary: ((LibraryAssets) -> LibraryAssets)?
     private var generation = UUID()
-    private var resumedPhotos = 0
+    private var resumedCounts = (completed: 0, reused: 0, analyzed: 0, restored: 0)
+    private var reloadTask: Task<Void, Never>?
+    private var recoveryAttempts = 0
+    private var pausedForChange = false
+    private var deferredLibraryChange = false
     private var refreshQueued = false
     private var refreshingLibrary = false
     private var comparisonBeforeSync: [CleanupKey]?
@@ -427,7 +431,7 @@ private final class CleanupPanel: NSWindow {
         scope.isHidden = !initial.canExpand || (focused != nil && size.width < 920)
         indexHint.isHidden = section == .pending || run?.source.provider == nil || run?.namespace == nil ||
             run?.indexDisabled != true || stale || !notice.stringValue.isEmpty
-        status.isHidden = !notice.stringValue.isEmpty || (focused != nil && isScanFinished && indexHint.isHidden)
+        status.isHidden = status.stringValue.isEmpty || (focused != nil && isScanFinished && indexHint.isHidden && !stale)
     }
     @objc private func chooseSection(_ sender: NSButton) {
         sectionButton.selectItem(at: sender.tag)
@@ -529,6 +533,8 @@ private final class CleanupPanel: NSWindow {
     }
 
     private func stopLoader() {
+        reloadTask?.cancel()
+        reloadTask = nil
         loader?.stop()
         loader = nil
     }
@@ -542,16 +548,50 @@ private final class CleanupPanel: NSWindow {
 
     /// A Photos notification invalidates the displayed generation immediately.
     /// Only a fresh, unfiltered snapshot can reconnect the same comparison.
-    func libraryChanged() {
+    func libraryChanged() { recoverLibrary(.notification) }
+
+    private enum ChangeReason: String {
+        case notification, historyExpired, deletion, deferred
+    }
+
+    func finishLibraryCheck(deleted: Bool = false) {
+        guard deferredLibraryChange || deleted else { return }
+        deferredLibraryChange = false
+        guard !detached else { return }
+        recoverLibrary(deleted ? .deletion : .deferred)
+    }
+
+    private func recoverLibrary(_ reason: ChangeReason) {
         undoDestinations.removeAll()
-        guard let scan = run, !checking, !mutation.isBusy, !full, !changed,
+        guard !detached, let scan = run, !full,
               case let .photos(provider, assets, title, nil, false) = scan.source,
-              assets.cleanupHistory != nil,
+              let history = assets.cleanupHistory, provider.permission == .allowed,
+              !history.libraryIdentifier.isEmpty, !history.token.isEmpty,
+              history.scope == "all" || history.scope.hasPrefix("all:"),
               !provider.hasLimitedAccess, let namespace = scan.namespace, namespace == scan.source.namespace,
-              !scan.indexDisabled, !scan.indexFailed, !scan.paused, scan.finished || scan.restoring || refreshingLibrary else {
+              namespace == "photos:" + history.libraryIdentifier, !scan.pendingReview.requiresRescan,
+              (!scan.stopped && !stale) || refreshingLibrary || reason != .notification || deferredLibraryChange else {
             invalidate()
             return
         }
+        if scan.paused {
+            pausedForChange = true
+            invalidate()
+            return
+        }
+        if checking || mutation.isBusy {
+            // A modal confirmation can run the main loop. Revoke its queue now,
+            // but let the in-flight write finish before acquiring a new scope.
+            deferredLibraryChange = true
+            invalidate(message: cleanupText("syncing"))
+            return
+        }
+        // Coalesce bursts before fetching. A later notification after loading
+        // starts invalidates that fetch and must acquire a fresh generation.
+        if reloadTask != nil { return }
+        guard recoveryAttempts < 3 else { invalidate(message: cleanupText("changing")); return }
+        recoveryAttempts += 1
+        scan.logProgress(reason.rawValue)
         if let focused, comparisonBeforeSync == nil {
             comparisonBeforeSync = focused.ids.compactMap { scan.photoForReview($0)?.key }
         }
@@ -565,15 +605,26 @@ private final class CleanupPanel: NSWindow {
         notice.stringValue = cleanupText("syncing")
         controls()
         let token = generation
-        loader = (provider as? SystemPhotoLibrarySource)?.cleanupLoader()
-        let reader = loader ?? provider
-        reader.load(albumID: nil, sort: librarySort) { [weak self] _, fresh in
-            guard let self, self.generation == token else { return }
-            guard fresh.cleanupHistory?.isCurrent() == true, provider.cleanupNamespace.map({ "photos:" + $0 }) == namespace else {
-                self.invalidate()
-                return
+        reloadTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard let self, self.generation == token, !Task.isCancelled else { return }
+            self.reloadTask = nil
+            self.loader = (provider as? SystemPhotoLibrarySource)?.cleanupLoader()
+            let reader = self.loader ?? provider
+            reader.load(albumID: nil, sort: self.librarySort) { [weak self] _, fresh in
+                guard let self, self.generation == token else { return }
+                guard provider.permission == .allowed, !provider.hasLimitedAccess,
+                      provider.cleanupNamespace.map({ "photos:" + $0 }) == namespace else {
+                    self.invalidate(); return
+                }
+                guard let next = fresh.cleanupHistory, !next.token.isEmpty, next.isCurrent() else {
+                    self.recoverLibrary(.historyExpired); return
+                }
+                guard next.libraryIdentifier == history.libraryIdentifier, next.scope == history.scope else {
+                    self.invalidate(); return
+                }
+                self.begin(.photos(provider, fresh, title, nil, false))
             }
-            self.begin(.photos(provider, fresh, title, nil, false))
         }
     }
 
@@ -585,6 +636,9 @@ private final class CleanupPanel: NSWindow {
         run?.cancel(); run = nil
         stopLoader()
         stale = false
+        pausedForChange = false
+        deferredLibraryChange = false
+        recoveryAttempts = 0
         refreshingLibrary = false
         comparisonBeforeSync = nil
         selectionBeforeSync = nil
@@ -639,30 +693,53 @@ private final class CleanupPanel: NSWindow {
             }
         } catch { loadFailed(error.localizedDescription); return }
         if namespace == nil { notice.stringValue = cleanupText("readOnly") }
-        let resumed = libraryReview?.take()
+        let resumed = refreshingLibrary ? nil : libraryReview?.take()
         if resumed != nil, let libraryReview {
             full = libraryReview.full
             if libraryReview.entire && initial.canExpand { scope.selectItem(at: 1) }
         }
         let scan = resumed ?? CleanupRun(source, full: full, index: libraryReview?.index)
-        resumedPhotos = resumed.map { $0.completed - $0.reused } ?? 0
+        resumedCounts = (scan.completed, scan.reused, scan.analyzed, scan.restored)
         run = scan
         scan.update = { [weak self, weak scan] batch in
             guard let self, let scan, self.run === scan else { return }
-            if scan.pendingReview.requiresRescan ||
-                (scan.stopped && (!scan.historyCurrent || scan.source.namespace != scan.namespace)) {
+            if scan.pendingReview.requiresRescan {
+                self.invalidate(message: cleanupText("queueChanged"))
+                return
+            }
+            if scan.source.namespace != scan.namespace || scan.source.provider.map({ $0.permission != .allowed }) == true {
                 self.invalidate()
                 return
             }
+            if !scan.historyCurrent {
+                self.recoverLibrary(.historyExpired)
+                return
+            }
+            if scan.finished || (batch && scan.enumerating && scan.completed >= CleanupScanSession.batchSize) { self.recoveryAttempts = 0 }
             if self.refreshingLibrary {
-                guard scan.finished else { return }
+                // A full walk may take minutes. Publish the new scope in batches
+                // without ever enabling the old rows against the replacement run.
+                if !scan.finished {
+                    self.updateProgress(scan)
+                    guard scan.enumerating else { return }
+                    self.comparisonBeforeSync = nil
+                    self.selectionBeforeSync = nil
+                    self.focused = nil; self.current = nil; self.rows = []
+                    self.otherChecks.removeAll(); self.expanded.removeAll()
+                    self.comparison.clear(); self.gallery.clear()
+                    self.window?.makeFirstResponder(self.grid)
+                }
                 self.selected = Set((self.selectionBeforeSync ?? []).compactMap { key in
                     scan.photos[key.id]?.key == key ? key.id : nil
                 })
+                if self.focused != nil, self.selected.count != self.selectionBeforeSync?.count { self.comparisonBeforeSync = [] }
                 self.selectionBeforeSync = nil
                 self.refreshingLibrary = false
                 self.stale = false
                 self.notice.stringValue = ""
+                self.updateProgress(scan)
+                self.refresh()
+                return
             }
             self.updateProgress(scan)
             if batch {
@@ -719,12 +796,18 @@ private final class CleanupPanel: NSWindow {
             parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
         }
         let summary = parts.joined(separator: " · ")
-        let reused = min(count, scan.reused + resumedPhotos)
+        let reused = scan.reused - resumedCounts.reused
+        let restored = scan.restored - resumedCounts.restored
+        let analyzed = scan.analyzed - resumedCounts.analyzed
+        if resumedCounts.completed > 0 { parts.append(L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", resumedCounts.completed)) }
+        if restored > 0 { parts.append(L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored)) }
         if reused > 0 { parts.append(L10n.f("cleanup.ui.reused", "已复用 %d 张", reused)) }
+        if analyzed > 0 { parts.append(L10n.f("cleanup.ui.analyzed", "新分析 %d 张", analyzed)) }
         parts.append(L10n.f("cleanup.ui.progress", "已核对原件 %d · 跳过视频 %d · 不可用 %d", scan.verified, scan.session.skippedVideos, scan.unavailable))
         let details = parts.joined(separator: " · ")
         status.stringValue = hasQueueStatus ? summary : details
         status.toolTip = details + "\n" + cleanupText("unverified") + " \(count - scan.verified)"
+        status.setAccessibilityHelp(status.toolTip)
         if scan.indexFailed && !stale && notice.stringValue.isEmpty { notice.stringValue = L10n.t("set.cleanupIndex.failed", "") }
         scope.selectedItem?.title = "\(scan.source.title) (\(scan.total))"
         scopeTitle.stringValue = scope.title
@@ -745,7 +828,7 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc private func togglePause() {
-        guard let run, !isScanFinished else { restart(); return }
+        guard !pausedForChange, !stale, let run, !isScanFinished else { restart(); return }
         run.paused.toggle()
         updateProgress(run)
         controls()
@@ -797,10 +880,10 @@ private final class CleanupPanel: NSWindow {
         }
         let updated = refreshSections(run, decisions)
         if let focused {
-            if (run.refreshedCount != nil || run.rebuilding || comparisonBeforeSync != nil) && run.finished {
+            if comparisonBeforeSync != nil || (run.refreshedCount != nil && run.finished) {
                 rows = updated
                 let keys = focused.ids.compactMap { run.photoForReview($0)?.key }
-                let unchanged = comparisonBeforeSync == nil || comparisonBeforeSync == keys
+                let unchanged = keys.count == focused.ids.count && (comparisonBeforeSync == nil || comparisonBeforeSync == keys)
                 comparisonBeforeSync = nil
                 guard unchanged, let same = updated.first(where: { $0.id == focused.id && Set($0.ids) == Set(focused.ids) }) else {
                     self.focused = nil
@@ -810,7 +893,10 @@ private final class CleanupPanel: NSWindow {
                     showGrid(run, decisions)
                     return
                 }
-                self.focused = same
+                var pinned = same
+                pinned.ids = focused.ids
+                self.focused = pinned
+                comparison.updateSelection(selected)
             }
             // Keep the current comparison stable as more scan batches arrive.
             comparison.refreshItems(comparisonItems(self.focused ?? focused, run: run))
@@ -1079,6 +1165,8 @@ private final class CleanupPanel: NSWindow {
     }
 
     private var emptyText: String {
+        if stale { return notice.stringValue }
+        if run?.stopped == true { return cleanupText("stopped") }
         switch section {
         case .done: return L10n.f("cleanup.ui.emptyReviewed", "当前范围暂无审核记录。使用「%1$@」或「%2$@」后可在这里查看。", cleanupText("seen"), cleanupText("complete"))
         case .pending:
@@ -1102,9 +1190,10 @@ private final class CleanupPanel: NSWindow {
         for case let button as CleanupSectionButton in sidebar.arrangedSubviews {
             let category = CleanupSection.allCases[button.tag]
             let total = counts[category, default: 0]
-            button.update(current: section == category, count: total)
+            let awaiting = total == 0 && ![.later, .kept, .ignored, .done, .locked, .pending].contains(category) && (run?.finished != true || stale)
+            button.update(current: section == category, count: total, awaiting: awaiting)
             button.isEnabled = idle
-            sectionButton.item(at: button.tag)?.title = "\(category.title) (\(total))"
+            sectionButton.item(at: button.tag)?.title = "\(category.title) (\(awaiting ? "—" : String(total)))"
         }
         let inGroup = focused != nil
         gallery.isHidden = inGroup
@@ -1121,7 +1210,7 @@ private final class CleanupPanel: NSWindow {
         empty.isHidden = !rows.isEmpty || inGroup
         empty.stringValue = emptyText
         if let run, run.stopped { updateProgress(run) }
-        pause.title = cleanupText(isScanFinished || stale ? "retry" : run?.paused == true ? "resume" : "pause")
+        pause.title = cleanupText(pausedForChange ? "resume" : isScanFinished || stale ? "retry" : run?.paused == true ? "resume" : "pause")
         pause.setAccessibilityLabel(pause.title)
         pause.toolTip = pause.title
         pause.isEnabled = idle && (run != nil || stale)
@@ -1165,7 +1254,7 @@ private final class CleanupPanel: NSWindow {
         if let feedbackUndoTime, feedbackUndoTime != decisions?.lastUndoTime { clearFeedback() }
         undoButton.isEnabled = idle && run?.restoring != true && decisions?.canUndo == true
     }
-    func invalidate() {
+    func invalidate(message: String? = nil) {
         refreshingLibrary = false
         undoDestinations.removeAll()
         otherChecks.removeAll()
@@ -1174,9 +1263,14 @@ private final class CleanupPanel: NSWindow {
         clearFeedback()
         generation = UUID()
         stopLoader()
+        run?.logProgress("invalidated")
         run?.cancel(); stale = true
+        var explanation = message ?? cleanupText("changed")
+        if pausedForChange { explanation = cleanupText("paused") + " · " + cleanupText("interrupted") }
         if let run, run.source.provider != nil,
-           run.source.namespace != run.namespace || run.source.provider?.permission != .allowed {
+            run.source.namespace != run.namespace || run.source.provider?.permission != .allowed || run.source.provider?.hasLimitedAccess == true {
+            pausedForChange = false
+            explanation = run.source.provider?.permission != .allowed ? L10n.t("library.denied", "") : cleanupText("changed")
             focused = nil; current = nil; rows = []; selected = []; counts = [:]
             self.run = nil
             decisions = nil
@@ -1184,9 +1278,13 @@ private final class CleanupPanel: NSWindow {
             expanded.removeAll()
             status.stringValue = ""
             status.toolTip = nil
+            status.setAccessibilityHelp(nil)
+            scopeTitle.stringValue = ""
+            scopeTitle.toolTip = nil
+            scope.selectedItem?.title = cleanupText("scope")
             gallery.clear(); comparison.clear()
         }
-        notice.stringValue = cleanupText("changed"); controls()
+        notice.stringValue = explanation; notice.toolTip = explanation; controls()
     }
     private var detached = false
     @objc func parentClosed() {

@@ -82,6 +82,8 @@ import XCTest
         XCTAssertEqual(reopened.order, first.order)
         XCTAssertEqual(reopened.session.duplicates, first.session.duplicates)
         XCTAssertEqual(reopened.analyzed, 0)
+        XCTAssertEqual(reopened.restored, 64)
+        XCTAssertEqual(reopened.reused, 0, "restoring saved groups must not report per-photo cache lookups")
         XCTAssertTrue(library.requests.isEmpty)
         XCTAssertEqual(assets.reads - baseline, 0)
     }
@@ -391,6 +393,8 @@ import XCTest
         XCTAssertNotNil(preview)
         XCTAssertFalse(run.indexFailed)
         XCTAssertEqual(run.refreshedCount, 6)
+        XCTAssertEqual(run.restored, count - 6)
+        XCTAssertEqual(run.reused, 0)
         XCTAssertTrue(run.session.duplicates.isEmpty)
         XCTAssertEqual(run.order.count, count - 6)
         XCTAssertEqual(run.order.first, prefix + "6")

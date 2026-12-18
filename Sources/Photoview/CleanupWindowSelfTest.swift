@@ -9,9 +9,10 @@ import PhotoKitProtocolCore
 @MainActor enum CleanupWindowSelfTest {
     private final class PendingDeletionProbe: LibraryDeletionProviding {
         var calls = 0
+        var simulateSuccess = false
         func delete(_ items: [LibraryImageItem], completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
             calls += 1
-            completion(.failure(.cancelled))
+            completion(simulateSuccess ? .success(()) : .failure(.cancelled))
         }
     }
 
@@ -137,7 +138,8 @@ import PhotoKitProtocolCore
         let reopened = CleanupWindowController(parent: parent, library: libraryReview) { _ in }
         reopened.present()
         check(reopened.run?.session.checked == 1 && reopened.debugProgressText.contains("41097") &&
-              reopened.debugProgressText.contains(L10n.f("cleanup.ui.reused", "已复用 %d 张", 1)), "restore progress immediately")
+              reopened.debugProgressText.contains(L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", 1)) &&
+              !reopened.debugProgressText.contains(L10n.f("cleanup.ui.analyzed", "新分析 %d 张", 1)), "resume without double-counting analyses")
         func analysisRequests() -> [String] { library.requests.filter { $0.size.width == CleanupScanner.analysisMaxPixel }.map(\.asset) }
         while analysisRequests().count < 3 && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         check(snapshot.reads == snapshot.count && analysisRequests() == ["0", "1", "2"],
@@ -404,6 +406,111 @@ import PhotoKitProtocolCore
                                           changes: { _ in changes }, isCurrent: { true })
             return assets
         }
+        // Interrupt an ordinary scan before it has a complete snapshot. The second
+        // request stays pending until the first feature is available for reuse.
+        let changing = SearchFakeLibrary()
+        changing.cleanupNamespace = "fixture"
+        changing.identity = library.identity
+        let changingIndex = CleanupIndex(root: fixtures.appendingPathComponent("changing-index"), retention: .forever)
+        let partial = CleanupLibraryReview(source: .photos(changing, liveAssets(4, 1, []), "All", nil, false), index: changingIndex)
+        let interrupted = CleanupWindowController(parent: parent, library: partial) { _ in }
+        func waitForChange(_ condition: () -> Bool) async {
+            let end = Date().addingTimeInterval(4)
+            while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        interrupted.present()
+        await waitForChange { !changing.requests.isEmpty }
+        changing.requests.first?.finish(image)
+        await waitForChange { changing.requests.count == 2 }
+        let interruptedRun = interrupted.run
+        check(interruptedRun?.completed == 1, "ordinary scan has a cached prefix")
+        interrupted.libraryChanged()
+        interrupted.libraryChanged()
+        check(interrupted.stale && !interrupted.canDelete && interruptedRun?.stopped == true,
+              "immediately revoke the interrupted review")
+        await waitForChange { !changing.loads.isEmpty }
+        check(changing.loads.count == 1, "coalesce changes during ordinary scans without requiring a manual rescan")
+        if let load = changing.loads.last {
+            changing.analysisResult = image
+            load.finish([], liveAssets(2, 2, ["2", "3"]))
+            await waitForChange { interrupted.run?.finished == true }
+            check(interrupted.run !== interruptedRun && !interrupted.stale && interrupted.run?.completed == 2 &&
+                  interrupted.run?.reused == 1 && interrupted.run?.analyzed == 1 && interrupted.rows.first?.ids.count == 2,
+                  "rebuild from current assets and reuse the unchanged analysis")
+            check(interrupted.debugProgressText.contains(L10n.f("cleanup.ui.reused", "已复用 %d 张", 1)),
+                  "make actual cache hits visible after recovery")
+        }
+        interrupted.finish(nil)
+        partial.discard()
+        let pausedChange = CleanupWindowController(parent: parent, library: partial) { _ in }
+        pausedChange.present()
+        await waitForChange { pausedChange.run?.indexDisabled == false }
+        pausedChange.run?.paused = true
+        let beforePause = changing.loads.count
+        pausedChange.libraryChanged()
+        check(pausedChange.stale && pausedChange.notice.stringValue.contains(cleanupText("paused")) &&
+              changing.loads.count == beforePause, "changing a paused library keeps it paused and offers a manual continuation")
+        let pausedRun = pausedChange.run
+        if let root = pausedChange.window?.contentView {
+            descendants(root).compactMap { $0 as? NSButton }.first { $0.title == cleanupText("resume") }?.performClick(nil)
+        }
+        check(changing.loads.count == beforePause + 1 && pausedRun?.stopped == true, "Resume requests a new scope after a change")
+        pausedChange.finish(nil)
+        changing.loads.last?.finish([], liveAssets(4, 3, []))
+        check(pausedChange.run == nil, "a closed window ignores a late rescan")
+        let removing = SearchFakeLibrary()
+        removing.cleanupNamespace = "fixture"
+        removing.analysisResult = image
+        removing.identity = library.identity
+        let successful = PendingDeletionProbe()
+        successful.simulateSuccess = true
+        removing.deletionProvider = successful
+        var reportedChange = false
+        let deletion = CleanupWindowController(parent: parent, source: .photos(removing, liveAssets(3, 1, []), "All", nil, false)) { reportedChange = $0 }
+        deletion.present()
+        await waitForChange { deletion.run?.finished == true }
+        guard let deletionKey = deletion.run?.photos["photos:fixture:2"]?.key, let store = deletion.decisions else { return 1 }
+        do { try store.setStaged(true, for: [deletionKey]) } catch { return 1 }
+        deletion.section = .pending
+        deletion.refresh()
+        let acceptFake = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if NSApp.modalWindow != nil { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            }
+        }
+        RunLoop.main.add(acceptFake, forMode: .modalPanel)
+        deletion.debugTrash()
+        acceptFake.invalidate()
+        await waitForChange { !removing.loads.isEmpty }
+        check(successful.calls == 1 && store.staged.isEmpty && removing.loads.count == 1, "confirmed fake deletion refreshes All Photos once")
+        removing.loads.last?.finish([], liveAssets(2, 2, ["2"]))
+        await waitForChange { deletion.run?.completed == 2 && deletion.run?.finished == true }
+        deletion.debugSelect(.duplicate)
+        check(deletion.changed && !deletion.stale && deletion.rows.first?.ids.count == 2, "remaining groups support further review after deletion")
+        deletion.finish(nil)
+        check(reportedChange, "closing still refreshes the viewer")
+        let expiring = SearchFakeLibrary()
+        expiring.cleanupNamespace = "fixture"
+        let expired = liveAssets(1, 1, [])
+        expired.cleanupHistory = .init(scope: "all", libraryIdentifier: "fixture", token: Data([1]),
+                                       changes: { _ in nil }, isCurrent: { false })
+        let retrying = CleanupWindowController(parent: parent, source: .photos(expiring, expired, "All", nil, false)) { _ in }
+        retrying.present()
+        for attempt in 1...3 {
+            await waitForChange { expiring.loads.count == attempt }
+            check(expiring.loads.count == attempt, "expired token automatically retries without a notification")
+            expiring.loads.last?.finish([], expired)
+        }
+        check(retrying.stale && retrying.notice.stringValue == cleanupText("changing"), "retry limit leaves a manual recovery path")
+        retrying.finish(nil)
+        let stopSource = SearchFakeLibrary()
+        stopSource.cleanupNamespace = "fixture"
+        let stopped = CleanupWindowController(parent: parent, source: .photos(stopSource, liveAssets(1, 1, []), "All", nil, false)) { _ in }
+        stopped.present()
+        stopped.performReviewAction("stop")
+        stopped.libraryChanged()
+        check(stopped.run?.stopped == true && stopped.notice.stringValue != cleanupText("syncing"), "manual stop forbids automatic reload")
+        stopped.finish(nil)
         let liveLibrary = SearchFakeLibrary()
         liveLibrary.analysisResult = image
         liveLibrary.cleanupNamespace = "fixture"
@@ -439,8 +546,10 @@ import PhotoKitProtocolCore
         check(liveWindow.stale && !liveWindow.canDelete && !liveWindow.actionKeys.contains("keep"), "refresh revokes actions immediately")
         check(pairActions.count == 4 && pairActions.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled },
               "library refresh disables card actions in place")
+        await waitForChange { liveLibrary.loads.count == 1 }
         let late = liveLibrary.loads.last
         liveWindow.libraryChanged()
+        await waitForChange { liveLibrary.loads.count == 2 }
         liveLibrary.loads.last?.finish([], liveAssets(4, 2, ["3"]))
         late?.finish([], liveAssets(0, 3, ["0", "1", "2"]))
         await waitForSync()
@@ -460,12 +569,14 @@ import PhotoKitProtocolCore
         check(liveLibrary.requests.dropFirst(readCount).contains { $0.asset == "2" && $0.size.width >= 2048 },
               "the retained comparison loads its next candidate from the current run")
         liveWindow.libraryChanged()
+        await waitForChange { liveLibrary.loads.count == 3 }
         liveLibrary.loads.last?.finish([], liveAssets(4, 4, ["2"], live: ["2"]))
         await waitForSync()
         check(liveWindow.focused == nil && liveWindow.selected.isEmpty && liveWindow.notice.stringValue == cleanupText("updates"),
               "a changed candidate returns to the list without retargeting")
         liveWindow.selected = ["photos:fixture:0", "photos:fixture:1"]
         liveWindow.libraryChanged()
+        await waitForChange { liveLibrary.loads.count == 4 }
         liveLibrary.loads.last?.finish([], liveAssets(4, 5, ["1"], live: ["1", "2"]))
         await waitForSync()
         check(liveWindow.selected == ["photos:fixture:0"], "grid selection follows unchanged versions only")

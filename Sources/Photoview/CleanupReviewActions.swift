@@ -359,14 +359,18 @@ extension CleanupWindowController {
         let finish: (Set<String>, String?) -> Void = { [self] succeeded, message in
             checking = false
             defer { closeIfDetached() }
-            if !succeeded.isEmpty || mutation.fileRevision != revision { changed = true; invalidate() }
+            if !succeeded.isEmpty || mutation.fileRevision != revision {
+                changed = true
+                if files || albumOnly { invalidate() }
+            }
             if !run.pendingReview.unavailable.isEmpty, self.run === run, !stale {
                 updateProgress(run)
             } else if let message { notice.stringValue = message; notice.toolTip = message }
             if !succeeded.isEmpty {
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
-                do { try decisions.finishDeletion(of: keys) } catch { notice.stringValue = cleanupText("error") }
+                do { try decisions.finishDeletion(of: keys) } catch { invalidate(message: cleanupText("error")); return }
             }
+            finishLibraryCheck(deleted: !files && !albumOnly && !succeeded.isEmpty)
             refresh()
         }
         if !run.finished {
@@ -388,7 +392,7 @@ extension CleanupWindowController {
         }
         checking = true; controls()
         guard confirm(plan, title: title, warning: warning, run: run, destructive: true, albumOnly: albumOnly) else {
-            checking = false; controls(); closeIfDetached(); return
+            checking = false; finishLibraryCheck(); controls(); closeIfDetached(); return
         }
         let current = { [weak self] in
             sameQueue() && self?.canDelete == true &&

@@ -1,5 +1,6 @@
 import AppKit
 import CleanupCore
+import OSLog
 #if canImport(PhotoKitProtocolCore)
 import PhotoKitProtocolCore
 #endif
@@ -139,6 +140,13 @@ import PhotoKitProtocolCore
     private(set) var restoring = false
     private(set) var refreshedCount: Int?
     private(set) var rebuilding = false
+    private(set) var enumerating = false
+    private(set) var restored = 0
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "epicz", category: "Cleanup")
+    func logProgress(_ reason: String) {
+        let mode = refreshedCount != nil ? "snapshot" : rebuilding ? "rebuild" : full ? "verify" : "scan"
+        Self.log.info("\(reason, privacy: .public) mode=\(mode, privacy: .public) checked=\(self.completed) restored=\(self.restored) reused=\(self.reused) analyzed=\(self.analyzed) unavailable=\(self.unavailable)")
+    }
     private var capture: CleanupSavedLibrary?
     private let history: CleanupHistory?
     var historyCurrent: Bool {
@@ -199,6 +207,7 @@ import PhotoKitProtocolCore
             if await ready(), valid, historyCurrent {
                 restoring = false
                 finished = true
+                logProgress("finished")
                 update?(true)
             } else if !stopped {
                 stopped = true
@@ -244,6 +253,9 @@ import PhotoKitProtocolCore
 
     private func enumerate() async {
         guard await ready(), valid else { return }
+        enumerating = true
+        // Revoke any preview before walking the new scope, even an empty one.
+        if history != nil { update?(false) }
         let input: (Int) -> Input
         let workers: Int
         var videos = Set<URL>()
@@ -307,8 +319,12 @@ import PhotoKitProtocolCore
                         videos.subtract(prepared.photo.file?.urls ?? [])
                         await process(prepared)
                     } else { total -= 1 }
-                } else if case let .folder(unit, _) = input(next) {
-                    let id = unit.primary.absoluteString
+                } else {
+                    let id: String
+                    switch input(next) {
+                    case let .folder(unit, _): id = unit.primary.absoluteString
+                    case let .asset(item): id = (namespace ?? "photos") + ":" + item.id
+                    }
                     missing.insert(id)
                     for target in session.append(id: id, candidate: nil) { session.verify(id: target, digest: nil) }
                     await publish()
@@ -493,12 +509,16 @@ import PhotoKitProtocolCore
 
 extension CleanupRun {
     private func scanLibraryOrEnumerate() async {
-        guard !full, let lease = activeLease, let history, let namespace,
+        guard !full, let history, let namespace,
               case let .photos(_, assets, _, _, _) = source else { return await enumerate() }
+        guard let lease = activeLease else {
+            logProgress(indexFailed ? "index-unavailable" : "index-disabled")
+            return await enumerate()
+        }
         let scope = "cleanup-1/\(CleanupScanner.metricsVersion)/\(CleanupScanner.printRevision)/\(history.scope)"
         let previous: CleanupSnapshot?
         do { previous = try await index.snapshot(ticket: lease.ticket) }
-        catch { handleIndexError(error, for: lease); return await enumerate() }
+        catch { handleIndexError(error, for: lease); rebuilding = true; logProgress("snapshot-read-failed"); return await enumerate() }
         let prefix = namespace + ":"
         let next: CleanupSavedLibrary
         if let previous, previous.scope == scope,
@@ -514,27 +534,30 @@ extension CleanupRun {
                 session = CleanupScanSession()
                 photos = [:]; order = []; missing = []; matches = []
                 total = assets.count; completed = 0; verified = 0; unavailable = 0; reused = 0; analyzed = 0
-                update?(true)
+                restoring = false
+                restored = 0
             }
             refreshedCount = nil
-            rebuilding = previous != nil
+            rebuilding = true
+            logProgress(previous == nil ? "no-snapshot" : "snapshot-incompatible")
             capture = activeLease === lease ? CleanupSavedLibrary() : nil
             await enumerate()
             defer { capture = nil }
             guard await ready(), var saved = capture, saved.ids.count == assets.count,
-                  saved.entries.count == total, completed == total else { return }
+                  saved.entries.count == total, completed == total else { logProgress("snapshot-incomplete"); return }
             saved.matches = matches
             next = saved
         }
         saveCompleted()
         await saving?.value
-        guard activeLease === lease, await ready(), valid, historyCurrent else { return }
+        guard activeLease === lease, await ready(), valid, historyCurrent else { logProgress("snapshot-invalidated"); return }
         do {
             let data = try await next.encoded()
-            guard await ready(), activeLease === lease, valid, historyCurrent else { return }
+            guard await ready(), activeLease === lease, valid, historyCurrent else { logProgress("snapshot-invalidated"); return }
             let snapshot = CleanupSnapshot(scope: scope, token: history.token, contents: data)
-            _ = try await index.publish(snapshot, replacing: previous, ticket: lease.ticket)
-        } catch { if !Task.isCancelled { handleIndexError(error, for: lease) } }
+            let published = try await index.publish(snapshot, replacing: previous, ticket: lease.ticket)
+            logProgress(published ? "snapshot-saved" : "newer-snapshot-present")
+        } catch { if !Task.isCancelled { logProgress("snapshot-write-failed"); handleIndexError(error, for: lease) } }
     }
 
     private func adopt(_ result: CleanupSavedLibrary.Result, matches: [CleanupMatch]) {
@@ -547,7 +570,7 @@ extension CleanupRun {
         total = completed
         verified = session.verified
         unavailable = missing.count
-        reused = max(0, completed - analyzed - missing.count)
+        restored = max(0, result.analyzedCount - analyzed - reused)
     }
 
     private func synchronize(_ saved: CleanupSavedLibrary, changed: Set<String>, assets: LibraryAssets,
@@ -597,7 +620,8 @@ extension CleanupRun {
             guard let input = await prepare(.asset(item), lease: lease), await ready() else { return nil }
             let (photo, bucket) = describe(input)
             next.entries[photo.id] = .init(photo, asset: item, bucket: bucket, features: input.features)
-            if let features = input.features, !input.cacheHit {
+            if input.cacheHit { reused += 1 }
+            else if let features = input.features {
                 guard let entry = await features.entry(id: photo.id, version: input.version, adding: [:]) else { return nil }
                 analyzed += 1
                 pending.append(entry)

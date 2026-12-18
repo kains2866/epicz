@@ -169,10 +169,10 @@ final class CleanupSectionButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(current: Bool, count: Int) {
+    func update(current: Bool, count: Int, awaiting: Bool = false) {
         self.current = current
-        countLabel.stringValue = String(count)
-        toolTip = "\(nameLabel.stringValue) (\(count))"
+        countLabel.stringValue = awaiting ? "—" : String(count)
+        toolTip = "\(nameLabel.stringValue) (\(countLabel.stringValue))"
         setAccessibilityLabel(toolTip)
         setAccessibilityValue(current ? 1 : 0)
         nameLabel.textColor = current ? .alternateSelectedControlTextColor : .labelColor
