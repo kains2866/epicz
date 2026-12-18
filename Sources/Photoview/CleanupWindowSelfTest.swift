@@ -99,6 +99,22 @@ import PhotoKitProtocolCore
         while !review.isScanFinished && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         check(review.run?.session.checked == 3 && review.run?.session.skippedVideos == 1, "folder skips standalone video")
         check(review.rows.count == 1 && review.rows.first?.ids.count == 3, "all three resources grouped")
+        if let run = review.run, let decisions = review.decisions, let root = review.window?.contentView {
+            let keys = run.order.compactMap { run.photos[$0]?.key }
+            guard keys.count == 3, let shared = run.photos[keys[0].id] else { return 1 }
+            do { try decisions.setDecision(.later, between: keys[1], and: keys[2]) } catch { return 1 }
+            review.refresh()
+            review.debugFocusFirst()
+            review.debugTogglePreview(); review.debugTogglePreview()
+            review.performReviewAction("keep", targets: [shared.id])
+            let extra = L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", shared.name, 1)
+            let feedback = descendants(root).first { $0.identifier?.rawValue == "cleanup.feedback" } as? NSTextField
+            check(review.focused?.ids == [shared.id, keys[2].id] && feedback?.stringValue.contains(extra) == false,
+                  "only the comparison now on screen contains the retained photo")
+            review.undoReview()
+            review.undoReview()
+            review.leave()
+        }
         check(!source.requests.isEmpty && source.requests.allSatisfy { !$0.network }, "Photos is local only")
         photos.restart()
         photos.restart()
@@ -1663,6 +1679,10 @@ import PhotoKitProtocolCore
               "six choices leave four protected groups accessible without new decisions")
         check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.protectedGroups", "%d 组受保护", 4)) &&
               !skipping.debugReviewSummary.contains(cleanupText("reviewedAll")), "the grid still identifies protected groups")
+        skipping.window?.contentView?.layoutSubtreeIfNeeded()
+        let headers = skipping.grid.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader)
+        check(headers.contains { $0.toolTip?.contains(originalRows[1].title + " · " + cleanupText("protectedGroup")) == true },
+              "protected groups retain their match type")
         let queuedBytes = skipStore.staged.compactMap { skipRun.photos[$0.id]?.file?.bytes }.reduce(0, +)
         check(CleanupReviewState.pendingBytes(for: skipStore.staged, run: skipRun, decisions: skipStore) == queuedBytes && queuedBytes > 0,
               "only verified, distinct files contribute to the estimated pending size")

@@ -1075,7 +1075,7 @@ private final class CleanupPanel: NSWindow {
         otherChecks.removeAll()
         selected.formIntersection(rows.flatMap(\.ids))
         gallery.show(rows.enumerated().map { index, row in
-            let name = protectedGroups.contains(row.id) ? cleanupText("protectedGroup") : row.title
+            let name = protectedGroups.contains(row.id) ? row.title + " · " + cleanupText("protectedGroup") : row.title
             let title = row.ids.count > 1 ? "\(name)  ·  \(index + 1) / \(rows.count)  ·  " + L10n.f("cleanup.detail.count", "%d 张", row.ids.count) : name
             return CleanupGridGroup(id: row.id, title: title, items: row.ids.compactMap { id in
                 guard let photo = run.photoForReview(id) else { return nil }

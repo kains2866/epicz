@@ -269,7 +269,7 @@ extension CleanupWindowController {
             }
             continueReview(after: key)
             if key == "keep", selection.count == 1, let id = selection.first, let photo = run.photos[id] {
-                let remaining = relatedGroupCount(for: selection)
+                let remaining = relatedGroupCount(for: selection) - (focused?.ids.contains(id) == true ? 1 : 0)
                 if remaining > 0 { message += " · " + L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", photo.name, remaining) }
             }
             feedback(message, undoable: true)
