@@ -4,6 +4,56 @@ import XCTest
 @testable import Flipic
 
 final class CleanupComparisonTests: XCTestCase {
+    @MainActor func testOverlappingPairsNeverExtendTheFirstDecisionToTheThirdPhoto() throws {
+        let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C"].map { id in
+            (id, CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,
+                              name: id, pixels: .zero, date: nil))
+        })
+        let a = photos["A"]!.key, b = photos["B"]!.key, c = photos["C"]!.key
+        let matches = [CleanupMatch(a: "A", b: "B", evidence: nil, keeper: "B"),
+                       CleanupMatch(a: "B", b: "C", evidence: nil, keeper: "B")]
+        let decisions = try CleanupDecisions(directory: nil)
+        func rows() -> [CleanupRow] { CleanupReviewState.matchRows(.similar, matches: matches, photos: photos, decisions: decisions) }
+        XCTAssertEqual(rows().map(\.ids), [["A", "B"], ["B", "C"]])
+        try decisions.setStaged(true, for: [b])
+        XCTAssertTrue(rows().isEmpty)
+        XCTAssertFalse(decisions.isStaged(c))
+        try decisions.undo()
+        try decisions.setStaged(true, for: [a])
+        XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
+        XCTAssertFalse(decisions.isKept(b))
+        try decisions.undo()
+        for choice: CleanupPairDecision in [.later, .notSimilar, .keepBoth] {
+            try decisions.setDecision(choice, between: a, and: b)
+            XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
+            XCTAssertEqual(decisions.isKept(b), choice == .keepBoth)
+            XCTAssertNil(decisions.decision(b, c))
+            XCTAssertFalse(decisions.isKept(c))
+            XCTAssertTrue(decisions.staged.isEmpty)
+            try decisions.undo()
+            XCTAssertEqual(rows().count, 2)
+        }
+    }
+
+    @MainActor func testOnlyFullyProtectedComparisonsCanBePassedOver() throws {
+        let decisions = try CleanupDecisions(directory: nil)
+        let a = CleanupKey(id: "A", version: "1")
+        let b = CleanupKey(id: "B", version: "1")
+        let c = CleanupKey(id: "C", version: "1")
+        let photos = Dictionary(uniqueKeysWithValues: [a, b, c].map { key in
+            (key.id, CleanupPhoto(key: key, file: nil, unit: nil, asset: nil, name: key.id, pixels: .zero, date: nil))
+        })
+        let row = CleanupRow(id: "BC", ids: ["B", "C"], title: "")
+        try decisions.setDecision(.keepBoth, between: a, and: b)
+        XCTAssertFalse(row.fullyProtected(photos, missing: [], decisions: decisions))
+        try decisions.setLocked(true, for: c)
+        XCTAssertTrue(row.fullyProtected(photos, missing: [], decisions: decisions))
+        XCTAssertFalse(row.fullyProtected(photos, missing: ["C"], decisions: decisions))
+        XCTAssertNil(decisions.decision(b, c))
+        try decisions.undo()
+        XCTAssertFalse(row.fullyProtected(photos, missing: [], decisions: decisions))
+    }
+
     @MainActor func testPairRankingPersistsTheDecidingMetric() async throws {
         let proof = CleanupVisualEvidence(crop: nil, cropInFirst: false, quarterTurns: 0, mirrored: false,
             colorShift: false, compressed: true, coverage: 1, structuralSimilarity: 1, normalizedError: 0, meanColorOffset: 0)

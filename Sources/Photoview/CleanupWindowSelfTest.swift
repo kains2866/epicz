@@ -1445,6 +1445,51 @@ import PhotoKitProtocolCore
             check(decisions.staged.count == 9 && decisions.canUndo, "stale feedback cannot undo an unrelated earlier draft")
         }
         flow.finish(nil)
+        let skipping = CleanupWindowController(parent: owner, source: .folder(sample)) { _ in }
+        skipping.present()
+        let skipDeadline = Date().addingTimeInterval(40)
+        while !skipping.isScanFinished && Date() < skipDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        guard let skipRun = skipping.run, let skipStore = skipping.decisions, skipping.rows.count == 10 else {
+            check(false, "independent ten-pair scan: \(skipping.debugSummary)"); return 1
+        }
+        let originalRows = skipping.rows
+        skipping.debugFocusFirst()
+        skipping.debugTogglePreview(); skipping.debugTogglePreview()
+        if let root = skipping.window?.contentView {
+            for (i, target) in originalRows.enumerated() {
+                let side = i % 2
+                let button = descendants(root).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.keep.\(side)" }
+                check(skipping.focused?.id == target.id && button?.isEnabled == true, "mouse review reaches pair \(i + 1)")
+                button?.performClick(nil)
+                check(skipStore.staged.count == i + 1 && skipStore.staged.contains { $0.id == target.ids[1 - side] }, "click queues just the opposite photo")
+            }
+            for _ in originalRows { skipping.undoReview() }
+            check(skipStore.staged.isEmpty && skipping.focused?.id == originalRows.first?.id, "ten mouse choices undo in order")
+            skipping.leave()
+        }
+        let lockedKeys = [1, 3, 5, 7].flatMap { originalRows[$0].ids }.compactMap { skipRun.photos[$0]?.key }
+        do { try skipStore.setLocked(true, for: Set(lockedKeys)) } catch { check(false, "lock four pairs: \(error)"); return 1 }
+        skipping.refresh()
+        skipping.debugFocusFirst()
+        skipping.debugTogglePreview(); skipping.debugTogglePreview()
+        for index in [0, 2, 4, 6, 8, 9] {
+            check(skipping.focused?.id == originalRows[index].id, "skip protected rows before group \(index + 1)")
+            if index == 2, let panel = skipping.window {
+                for code: UInt16 in [123, 124] {
+                    if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                        windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
+                        panel.sendEvent(event)
+                    }
+                    check(skipping.focused?.id == originalRows[code == 123 ? 1 : 2].id, "manual browsing includes protected rows")
+                }
+            }
+            skipping.performReviewAction("keep", targets: [originalRows[index].ids[0]])
+        }
+        check(skipping.focused == nil && skipping.rows.count == 4 && skipStore.staged.count == 6,
+              "six choices leave four protected groups accessible without new decisions")
+        skipping.undoReview()
+        check(skipping.focused?.id == originalRows[9].id && skipStore.staged.count == 5, "undo targets the actual last decision")
+        skipping.finish(nil)
         // A locked sidecar can belong to a photo outside the currently visible scope.
         let bundles = fixtures.appendingPathComponent("bundles")
         do {

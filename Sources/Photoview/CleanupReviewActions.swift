@@ -268,6 +268,10 @@ extension CleanupWindowController {
                 try decisions.setDecision(choice, among: members, exact: section == .duplicate)
             }
             continueReview(after: key)
+            if key == "keep", selection.count == 1, let id = selection.first, let photo = run.photos[id] {
+                let remaining = relatedGroupCount(for: selection)
+                if remaining > 0 { message += " · " + L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", photo.name, remaining) }
+            }
             feedback(message, undoable: true)
         } catch { feedback(cleanupText("error")) }
     }

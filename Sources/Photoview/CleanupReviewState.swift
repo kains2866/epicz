@@ -4,6 +4,7 @@ import CleanupCore
 enum CleanupSection: String, CaseIterable {
     case duplicate, visual, similar, quality, later, kept, ignored, done, locked, pending
     var flat: Bool { self == .quality || self == .pending || self == .locked }
+    var groupsPhotos: Bool { self == .duplicate || self == .visual || self == .similar }
     var title: String {
         switch self {
         case .duplicate: return CleanupCategory.duplicate.title
@@ -24,6 +25,14 @@ struct CleanupRow {
     var records: [CleanupReviewRecord] = []
     var pendingPrefix = ""
     var record: CleanupReviewRecord? { records.first }
+
+    @MainActor func fullyProtected(_ photos: [String: CleanupPhoto], missing: Set<String>, decisions: CleanupDecisions) -> Bool {
+        guard record == nil, ids.count > 1 else { return false }
+        return ids.allSatisfy { id in
+            guard let key = photos[id]?.key, !key.version.isEmpty, !missing.contains(id), !decisions.isStaged(key) else { return false }
+            return decisions.isKept(key) || decisions.isLocked(key)
+        }
+    }
 
     func keeperExplanation(photos: [String: CleanupPhoto]) -> String? {
         guard let votes = keeperVotes else { return nil }
