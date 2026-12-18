@@ -483,9 +483,11 @@ enum SystemPhotoLibraryHostSelfTest {
             defer { library.reviewView?.finish(nil) }
             try expect(library.reviewView != nil && !library.helpContext.tooltip.contains(cleanupText("keepOnly")),
                        "the Photos viewer must not advertise commands from a separate cleanup panel")
-            try expect(Set(library.helpContext.lines).isDisjoint(with: ContextHelp.keys([.thumbnailGallery, .playLive, .lutPanel])) &&
-                       Set(ContextHelp.keys([.prev, .next])).isSubset(of: library.helpContext.lines),
-                       "viewer help retains navigation and omits commands disabled during review")
+            let lut = NSMenuItem(title: "", action: #selector(SystemPhotoLibraryViewController.toggleLUTPanel(_:)), keyEquivalent: "")
+            try expect(library.validateMenuItem(lut) &&
+                       Set(library.helpContext.lines).isDisjoint(with: ContextHelp.keys([.thumbnailGallery, .playLive])) &&
+                       Set(ContextHelp.keys([.prev, .next, .lutPanel])).isSubset(of: library.helpContext.lines),
+                       "still photo help matches navigation and LUT availability during review")
         }
         try withKeyWindow(folderWindow) {
             viewer.toggleCleanup(nil)

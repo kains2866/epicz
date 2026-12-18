@@ -1157,6 +1157,24 @@ import PhotoKitProtocolCore
                         window.setContentSize(size)
                         await capture(category.rawValue, name, size)
                     }
+                    if category == .locked || category == .quality {
+                        review.debugFocusFirst()
+                        key(36, "\r")
+                        let hints = review.helpContext.lines
+                        let lockAction = cleanupText(category == .locked ? "unlock" : "lock")
+                        check(review.focused?.ids == [keys[0].id] && hints.contains("L   " + lockAction) &&
+                              !hints.contains { $0.hasPrefix("␣") || $0.hasPrefix("1 ") || $0.hasPrefix("2 ") },
+                              "single-photo help describes only the active photo in \(category)")
+                        if category == .locked {
+                            key(37, "l")
+                            check(!decisions.isLocked(keys[0]), "L unlocks the photo named by locked preview help")
+                        } else {
+                            check(hints.contains("⌫   " + cleanupText("stage")), "quality preview offers to queue an eligible photo")
+                            cancelConfirmation("quality preview last copy", destructive: false) { key(51, "\u{7f}") }
+                            check(!decisions.isStaged(keys[0]), "cancelling the quality shortcut leaves the remaining copy untouched")
+                        }
+                        if review.focused != nil { review.leave() }
+                    }
                     review.selected = []
                 }
             }

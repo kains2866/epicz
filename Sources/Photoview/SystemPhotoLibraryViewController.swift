@@ -33,14 +33,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return .commands(lines)
         }
         if selected.isVideo { return viewerHelp(.video(library: true, gallery: canEnterGallery)) }
+        func available(_ action: Selector) -> Bool {
+            validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: ""))
+        }
         var actions: [ShortcutAction] = []
-        if livePhotoAvailable && reviewView == nil { actions.append(.playLive) }
-        if canUseSavedStill && reviewView == nil { actions.append(.lutPanel) }
+        if available(#selector(playLivePhoto(_:))) { actions.append(.playLive) }
+        if available(#selector(toggleLUTPanel(_:))) { actions.append(.lutPanel) }
         if exportCommands(nil).isEnabled(.export) { actions.append(.exportAs) }
         if canZoomToEye { actions.append(.zoomEye) }
-        func available(_ action: Selector) -> Bool {
-            validateComparison(NSMenuItem(title: "", action: action, keyEquivalent: "")) == true
-        }
         if available(#selector(toggleCompare(_:))) { actions.append(.compare) }
         if available(#selector(toggleBeforeAfter(_:))) { actions.append(.beforeAfter) }
         return viewerHelp(.browse(actions, multiple: available(#selector(compareSelection(_:))),
