@@ -47,6 +47,11 @@ def read_strings(path):
 
 @unittest.skipUnless(__name__ == "__main__", "run with a signing profile and a signed app")
 class PackagingTests(unittest.TestCase):
+    def test_sparkle_license(self):
+        if (app / "Contents/Frameworks/Sparkle.framework").is_dir():
+            notice = app / "Contents/Resources/Sparkle-LICENSE"
+            self.assertEqual(notice.read_text().split(), (ROOT / "Sparkle-LICENSE").read_text().split())
+
     def test_usage_description(self):
         with (app / "Contents/Info.plist").open("rb") as stream:
             description = plistlib.load(stream).get(USAGE, "")

@@ -66,6 +66,8 @@ targets:
       - path: Sources/Photoview
       - path: LICENSE
         buildPhase: resources
+      - path: Resources/Sparkle-LICENSE
+        buildPhase: resources
       - path: Resources/epicz.icns
         buildPhase: resources
       - path: Resources/ContentLabels.json
