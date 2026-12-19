@@ -87,6 +87,8 @@ These are the default keys. Press `⌘/` to review or change them, or search **S
 
 Photo commands follow the focused viewer. Return to it after using a tool window. When copying files from Photos, paste within 30 minutes, before the temporary copies expire.
 
+While you record a shortcut, the global shortcut for showing or hiding epicz pauses. Press `Esc` to stop recording without changing the binding.
+
 ## Edit a photo in the System Photo Library
 
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.

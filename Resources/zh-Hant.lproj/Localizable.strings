@@ -419,6 +419,7 @@ Return  重新命名目前圖片
 "sc.group.global" = "全域（在其他軟體裡也能用）";
 "sc.a.toggleApp" = "顯示 / 隱藏 Flipic";
 "sc.needsModifier" = "全域快速鍵要帶 ⌘、⌥ 或 ⌃，單個鍵會和別的軟體衝突";
+"sc.registrationFailed" = "全域快速鍵無法使用，請換個組合。";
 "set.default" = "預設看圖：";
 "set.makeDefault" = "設為預設看圖軟體";
 "set.isDefault" = "Flipic 已是預設看圖軟體";
@@ -1948,6 +1949,7 @@ Return  重新命名目前圖片
 "guide.repair" = "修復完成後才能關閉視窗或切換檔案夾。";
 "guide.repairSearch" = "修復後保留搜尋和選取範圍，改名後仍相符的照片會繼續選取。";
 "guide.commandWindow" = "先切回看圖視窗再操作照片。從圖庫拷貝檔案後，請在 30 分鐘內貼上。";
+"guide.recordShortcut" = "錄製快速鍵時暫停全域快速鍵，按 Esc 取消。";
 "guide.libraryStart" = "允許取用照片後，打開相簿並點選照片。";
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";

@@ -431,6 +431,7 @@ Esc  先关掉右上角的照片信息
 "sc.group.global" = "全局（在其他软件里也能用）";
 "sc.a.toggleApp" = "显示 / 隐藏 Flipic";
 "sc.needsModifier" = "全局快捷键要带 ⌘、⌥ 或 ⌃，单个键会和别的软件冲突";
+"sc.registrationFailed" = "全局快捷键不可用，请换一个组合。";
 "set.default" = "默认看图：";
 "set.makeDefault" = "设为默认看图软件";
 "set.isDefault" = "Flipic 已是默认看图软件";
@@ -1960,6 +1961,7 @@ Esc  先关掉右上角的照片信息
 "guide.repair" = "修复完成后才能关闭窗口或切换文件夹。";
 "guide.repairSearch" = "修复后保留搜索和选区，改名后仍匹配的照片会继续选中。";
 "guide.commandWindow" = "先切回看图窗口再操作照片。从图库拷贝文件后，请在 30 分钟内粘贴。";
+"guide.recordShortcut" = "录制快捷键时暂停全局快捷键，按 Esc 取消录制。";
 "guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";

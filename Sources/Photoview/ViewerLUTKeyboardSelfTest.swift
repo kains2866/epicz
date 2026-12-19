@@ -8,6 +8,7 @@ enum ViewerLUTKeyboardSelfTest {
 
     static func run(in directory: URL) async -> Int32 {
         let checks: [(String, () async throws -> Void)] = [
+            ("shortcut recorder", { try await recorder() }),
             ("folder", { try await folder(in: directory) }),
             ("Photos", { try await photos(in: directory) }),
         ]
@@ -23,6 +24,53 @@ enum ViewerLUTKeyboardSelfTest {
         }
         NSLog("LUTKEYBOARD summary %d viewers, %d failures", checks.count, failures)
         return failures == 0 ? 0 : 1
+    }
+
+    private static func recorder() async throws {
+        let previous = Shortcuts.combo(for: .toggleApp), press = HotKey.onPress
+        let window = NSPanel(contentRect: .init(x: 0, y: 0, width: 220, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        var registrations: [UInt16] = [], fired = 0
+        HotKey.simulateRegistration = { registrations.append($0.keyCode); return true }
+        HotKey.onPress = { fired += 1 }
+        defer {
+            window.close()
+            HotKey.simulateRegistration = nil
+            Shortcuts.set(previous, for: .toggleApp)
+            HotKey.onPress = press
+        }
+        let binding = KeyCombo(keyCode: 44, mods: [.control, .option, .shift, .command], chars: "/")
+        Shortcuts.set(binding, for: .toggleApp)
+        try expect(HotKey.isRegistered, "isolated combination not registered")
+        let recorder = ShortcutRecorder(action: .toggleApp)
+        window.contentView?.addSubview(recorder)
+        window.makeKeyAndOrderFront(nil)
+        HotKey.enqueue(HotKey.generation)
+        recorder.performClick(nil)
+        try expect(recorder.isRecording && !HotKey.isRegistered, "recording kept the global registration")
+        await Task.yield()
+        try expect(fired == 0, "stale Carbon callback reached the application")
+        let next = KeyCombo(keyCode: 40, mods: [.control, .option], chars: "k")
+        Shortcuts.transaction { Shortcuts.set(nil, for: .toggleApp); Shortcuts.set(next, for: .toggleApp) }
+        window.makeFirstResponder(nil)
+        try expect(!recorder.isRecording && HotKey.isRegistered && registrations == [44, 40], "focus loss did not restore the latest binding once")
+        HotKey.enqueue(HotKey.generation)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try expect(fired == 1, "restored registration did not fire once")
+        recorder.performClick(nil)
+        let escape = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53), "missing escape")
+        recorder.keyDown(with: escape)
+        try expect(!recorder.isRecording && HotKey.isRegistered, "escape left the recorder active")
+        recorder.performClick(nil)
+        recorder.removeFromSuperview()
+        try expect(!recorder.isRecording && HotKey.isRegistered, "pane replacement left the recorder active")
+        window.contentView?.addSubview(recorder)
+        recorder.performClick(nil)
+        window.close()
+        try expect(!recorder.isRecording && HotKey.isRegistered, "close did not restore registration")
+        HotKey.simulateRegistration = { _ in false }
+        HotKey.update()
+        try expect(HotKey.registrationFailed && !HotKey.isRegistered, "registration failure not reported")
     }
 
     private static func folder(in directory: URL) async throws {

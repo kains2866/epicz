@@ -1663,9 +1663,28 @@ private final class MouseSettingsPane: NSViewController, SettingsPane {
 final class ShortcutRecorder: NSButton {
     var shortcut: ShortcutAction!
     var onRecord: ((KeyCombo?) -> Void)?
+    private var suspension: HotKey.Suspension?
     private(set) var isRecording = false {
-        didSet { refresh() }
+        didSet {
+            guard isRecording != oldValue else { return }
+            suspension = isRecording ? HotKey.suspend() : nil
+            refresh()
+        }
     }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window {
+            isRecording = false
+            let center = NotificationCenter.default
+            for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+                center.removeObserver(self, name: name, object: window)
+                if let newWindow { center.addObserver(self, selector: #selector(stopRecording), name: name, object: newWindow) }
+            }
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    @objc private func stopRecording() { isRecording = false }
 
     convenience init(action: ShortcutAction) {
         self.init(frame: .zero)
@@ -1715,8 +1734,8 @@ final class ShortcutRecorder: NSButton {
     }
 
     @objc private func clicked() {
-        isRecording = true
-        window?.makeFirstResponder(self)
+        guard let window, window.makeFirstResponder(self) else { return }
+        isRecording = window.firstResponder === self
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -1745,14 +1764,18 @@ final class ShortcutRecorder: NSButton {
             isRecording = false
             return
         }
-        isRecording = false
-        onRecord?(combo)
+        withExtendedLifetime(suspension) {
+            isRecording = false
+            onRecord?(combo)
+        }
     }
 
     /// 「清除」：这一项不再有快捷键
     func clear() {
-        isRecording = false
-        onRecord?(nil)
+        withExtendedLifetime(suspension) {
+            isRecording = false
+            onRecord?(nil)
+        }
     }
 }
 
@@ -1807,6 +1830,17 @@ final class ShortcutClearButton: NSButton {
 }
 
 private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    @objc private func updateRegistrationStatus() {
+        let warning = L10n.t("sc.registrationFailed", "全局快捷键不可用，请换一个组合。")
+        if HotKey.registrationFailed { status.stringValue = warning }
+        else if status.stringValue == warning { status.stringValue = "" }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateRegistrationStatus), name: HotKey.registrationChanged, object: nil)
+        updateRegistrationStatus()
+    }
     private enum Row { case header(ShortcutAction.Group), item(ShortcutAction) }
     private var rows: [Row] = []
     private let search = NSSearchField()
@@ -1902,6 +1936,7 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
         }
         fixed.stringValue = ContextHelp.fixed
         status.stringValue = rows.isEmpty ? "0   ·   “\(query)”" : ""
+        updateRegistrationStatus()
         table.reloadData()
     }
 
@@ -1963,8 +1998,10 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
             return
         }
         guard let combo else {
-            Shortcuts.set(nil, for: action)
-            let restored = freed.flatMap { Shortcuts.restoreDefaultOwner(of: $0, excluding: action) }
+            let restored = Shortcuts.transaction {
+                Shortcuts.set(nil, for: action)
+                return freed.flatMap { Shortcuts.restoreDefaultOwner(of: $0, excluding: action) }
+            }
             reload()
             if let restored, let freed {
                 status.stringValue = L10n.f("sc.restored", "%1$@ 已还给「%2$@」", freed.display, restored.title)
@@ -1984,11 +2021,12 @@ private final class ShortcutSettingsPane: NSViewController, SettingsPane, NSTabl
             return
         }
         let previous = Shortcuts.owner(of: combo, excluding: action)
-        if let previous { Shortcuts.set(nil, for: previous) }
-        Shortcuts.set(combo, for: action)
-        // 这一项原来的键空出来了：如果它本来是别的操作的默认键、那一项现在又空着，就还回去
-        if let freed, !(freed.keyCode == combo.keyCode && freed.mods == combo.mods) {
-            _ = Shortcuts.restoreDefaultOwner(of: freed)
+        Shortcuts.transaction {
+            if let previous { Shortcuts.set(nil, for: previous) }
+            Shortcuts.set(combo, for: action)
+            if let freed, !(freed.keyCode == combo.keyCode && freed.mods == combo.mods) {
+                _ = Shortcuts.restoreDefaultOwner(of: freed)
+            }
         }
         reload()
         if let previous {
