@@ -1950,6 +1950,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.searchFocus" = "Küçük resme tıkladığınızda arama alanındaki imleç ve seçim korunur.";
 "guide.infoFocus" = "Bilgi metninde ok tuşlarını kullanın. Etkin fotoğrafa dönmek için Esc tuşuna basın.";
 "guide.freezeResults" = "Galeri, Karşılaştırma ve Temizleme geçerli sonuçları kullanır. Geri dönünce arama sonlanır, diğer filtreler korunur.";
+"guide.stripKeys" = "Tab ile film şeridine gidin. ← ve → ile birer öğe ilerleyin. Seçimi genişletmek için Shift tuşunu basılı tutun.";
 "guide.searchStop" = "Klasör aramasını durdurduğunuzda görünen sonuçlar korunur. İlk seçime dönmek için filtreyi temizleyin veya aramadan çıkın.";
 
 "exp.f.scope" = "Tek bir fotoğraf seçildiğinde görünen tüm fotoğraflar dışa aktarılır. Birden fazla fotoğraf seçildiğinde yalnızca seçilenler dışa aktarılır.";

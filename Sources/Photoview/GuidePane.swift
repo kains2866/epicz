@@ -142,6 +142,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             ShortcutAction.Group.pick.title,
             [
                 t("guide.pick", "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。标记和颜色标签仅用于文件夹。"),
+                t("guide.stripKeys", "按 Tab 聚焦胶片条。按 ← 或 → 移动一项，按住 Shift 扩选。"),
                 ratings ?? "", t("lib.rating.requiresSupport", "需要 macOS 27+ 的照片评分支持"),
                 folder + photo + t("menu.nameMatch", "按文件名清单挑图…") + "  " + t("nameSelect.hint", "输入文件名或完整尾号。")
                     + "  IMG_0021.JPG, 0042  ⌘↩  ·  " + t("nameSelect.videos", "视频，暂不支持"),

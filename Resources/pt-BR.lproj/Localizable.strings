@@ -1950,6 +1950,7 @@ Arraste uma pasta ou imagem para abrir";
 "guide.searchFocus" = "Clicar em uma miniatura mantém o cursor e a seleção no campo de busca.";
 "guide.infoFocus" = "Use as setas no texto das informações. Pressione Esc para voltar à foto ativa.";
 "guide.freezeResults" = "Galeria, Comparação e Limpeza usam os resultados atuais. Ao voltar, a busca termina e os demais filtros são mantidos.";
+"guide.stripKeys" = "Use Tab para ir à tira de miniaturas. Use ← e → para avançar um item de cada vez. Segure Shift para ampliar a seleção.";
 "guide.searchStop" = "Parar a busca na pasta mantém os resultados exibidos. Limpe o filtro ou saia da busca para restaurar a seleção original.";
 
 "exp.f.scope" = "Ao selecionar uma foto, você exporta todas as fotos visíveis. Ao selecionar várias, você exporta apenas as selecionadas.";

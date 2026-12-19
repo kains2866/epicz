@@ -298,6 +298,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func setFilename(_ name: String?) {
         filenameHUD.setDisplayedName(name)
+        if name != nil, view.window?.firstResponder === strip.collectionView {
+            NSAccessibility.post(element: strip.collectionView, notification: .valueChanged)
+        }
         view.needsLayout = true
     }
     private var membershipAlbums: [LibraryAlbum] = []
@@ -897,6 +900,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
         strip.onWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
+        strip.collectionView.keyboardCanvas = canvas
+        strip.collectionView.keyboardPosition = { [weak self] in
+            guard let self, self.selectionAvailable, self.stripVisible, self.comparison == nil, !self.gallery.active,
+                  !self.isEditingLibraryPhoto, !self.isPeeking, !self.slideshow.active, self.selected != nil else { return nil }
+            return self.index
+        }
+        strip.collectionView.keyboardName = { [weak self] in self?.filename.stringValue }
         strip.collectionView.onClick = { [weak self] index, modifiers in
             self?.select(index, modifiers: modifiers)
             self?.focusCanvas()

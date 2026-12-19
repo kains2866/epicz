@@ -1950,6 +1950,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.searchFocus" = "Beim Klick auf eine Miniatur bleiben Cursor und Textauswahl im Suchfeld erhalten.";
 "guide.infoFocus" = "Mit den Pfeiltasten navigierst du im Infotext. Esc kehrt zum aktiven Foto zurück.";
 "guide.freezeResults" = "Galerie, Vergleich und Bereinigung verwenden die aktuellen Treffer. Bei der Rückkehr endet die Suche. Andere Filter bleiben aktiv.";
+"guide.stripKeys" = "Mit Tab zum Filmstreifen wechseln. Mit ← und → ein Bild weitergehen, mit gedrückter Umschalttaste die Auswahl erweitern.";
 "guide.searchStop" = "Beim Stoppen der Ordnersuche bleiben die angezeigten Treffer erhalten. Löschen Sie den Filter oder beenden Sie die Suche, um die ursprüngliche Auswahl wiederherzustellen.";
 
 "exp.f.scope" = "Bei einer einzelnen Auswahl werden alle sichtbaren Fotos exportiert. Bei Mehrfachauswahl wird nur die Auswahl exportiert.";

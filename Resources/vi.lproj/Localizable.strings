@@ -1950,6 +1950,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.searchFocus" = "Khi bấm hình thu nhỏ, con trỏ và văn bản được chọn trong ô tìm kiếm vẫn được giữ nguyên.";
 "guide.infoFocus" = "Dùng phím mũi tên trong văn bản thông tin. Nhấn Esc để quay lại ảnh đang chọn.";
 "guide.freezeResults" = "Thư viện ảnh thu nhỏ, so sánh và dọn dẹp dùng kết quả hiện tại. Khi quay lại, tìm kiếm kết thúc và các bộ lọc khác được giữ lại.";
+"guide.stripKeys" = "Nhấn Tab để chuyển đến dải ảnh. Dùng ← và → để di chuyển từng ảnh. Giữ Shift để mở rộng vùng chọn.";
 "guide.searchStop" = "Dừng tìm trong thư mục sẽ giữ các kết quả đã hiển thị. Xóa bộ lọc hoặc thoát tìm kiếm để khôi phục vùng chọn ban đầu.";
 
 "exp.f.scope" = "Nếu chọn một ảnh, tất cả ảnh đang hiển thị sẽ được xuất. Nếu chọn nhiều ảnh, chỉ những ảnh đã chọn mới được xuất.";

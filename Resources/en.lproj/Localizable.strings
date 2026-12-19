@@ -1962,6 +1962,7 @@ Drop a folder or image to open";
 "guide.searchFocus" = "Clicking a thumbnail keeps the cursor and selection in the search field.";
 "guide.infoFocus" = "Use arrows within Info text. Press Esc to return to the active photo.";
 "guide.freezeResults" = "Gallery, Compare and Cleanup use the current results. Returning ends the search and keeps other filters.";
+"guide.stripKeys" = "Tab to the filmstrip. Use ← and → to move one item at a time. Hold Shift to extend the selection.";
 "guide.searchStop" = "Stopping folder search keeps the results already shown. Clear Filter or exit search to restore the original selection.";
 
 "exp.f.scope" = "With one photo selected, all visible photos are exported. Select multiple photos to export only those.";

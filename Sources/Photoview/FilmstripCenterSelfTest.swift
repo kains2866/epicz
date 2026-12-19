@@ -46,6 +46,9 @@ enum FilmstripCenterSelfTest {
         folder.open(url: dir.appendingPathComponent("photos"))
         if folder.filmstripHeight.constant == 0 { folder.toggleFilmstrip(nil) }
         folder.view.layoutSubtreeIfNeeded()
+        exerciseKeys(folder.filmstrip, window: folderWindow, canvas: folder.imageView,
+                     position: { folder.folder.index }, check: check)
+        folder.goFirst(nil)
         exercise("folder", folder.filmstrip, displayed: { folder.folder.index }, refresh: {
             folder.showImage(resetToFit: false)
         }, navigate: { folder.goFirst(nil) }, check: check)
@@ -104,6 +107,9 @@ enum FilmstripCenterSelfTest {
         let snapshot = FakeAssets(count: 32)
         source.loads.last?.finish([], snapshot)
         photos.view.layoutSubtreeIfNeeded()
+        exerciseKeys(photos.strip, window: photosWindow, canvas: photos.canvas,
+                     position: { Int(photos.displayedAsset?.id ?? "") ?? -1 }, check: check)
+        photos.goFirst(nil)
         folder.open(url: dir.appendingPathComponent("photos"))
         exerciseStationaryPointer(folder, photos, check: check)
         exercise("Photos", photos.strip, displayed: { Int(photos.displayedAsset?.id ?? "") ?? -1 }, refresh: {
@@ -931,6 +937,58 @@ enum FilmstripCenterSelfTest {
         while (window.attachedSheet != nil || viewer.actionURLs == original) && Date() < completed { spin(0.01) }
         check(window.attachedSheet == nil && viewer.actionURLs == [urls[1], urls[3]] && viewer.folder.index == 1,
               "confirmed names select visible photos once in filmstrip order and focus the first match")
+    }
+
+    private static func exerciseKeys(_ strip: FilmstripView, window: NSWindow, canvas: NSView,
+                                     position: () -> Int, check: (Bool, String) -> Void) {
+        let collection = strip.collectionView
+        func press(_ code: UInt16, shift: Bool = false, repeating: Bool = false) {
+            let text = code == 48 ? "\t" : (code == 123 ? "\u{f702}" : "\u{f703}")
+            guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, characters: text,
+                                             charactersIgnoringModifiers: text, isARepeat: repeating, keyCode: code) else { return }
+            window.firstResponder?.keyDown(with: key)
+        }
+        collection.onClick?(0, [])
+        window.makeFirstResponder(canvas)
+        window.recalculateKeyViewLoop()
+        for _ in 0..<32 where window.firstResponder !== collection { press(48) }
+        check(window.firstResponder === collection, "Tab reaches the filmstrip")
+        guard window.makeFirstResponder(collection) else { check(false, "strip accepts keyboard focus"); return }
+        press(123)
+        check(position() == 0, "left arrow stops at the first thumbnail")
+        let click = collection.onClick
+        var attempts = 0
+        collection.onClick = { _, _ in attempts += 1 }
+        press(124)
+        check(attempts == 1 && position() == 0 && collection.selectionIndexPaths == [IndexPath(item: 0, section: 0)],
+              "a declined click delegate leaves the viewer and collection at the original item")
+        collection.onClick = click
+        press(124)
+        press(124, shift: true)
+        press(124, shift: true, repeating: true)
+        check(position() == 3 && Set(collection.selectionIndexPaths.map(\.item)) == [1, 2, 3] && window.firstResponder === collection,
+              "one navigation per arrow, with repeat extending from the stable anchor")
+        press(123, shift: true)
+        check(position() == 2 && Set(collection.selectionIndexPaths.map(\.item)) == [1, 2],
+              "Shift-Left contracts from the same anchor")
+        let count = collection.numberOfItems(inSection: 0)
+        for _ in 0..<count { press(124, repeating: true) }
+        spin(0.25)
+        check(position() == count - 1 && collection.selectionIndexPaths.count == 1 && strip.debugScrollX >= strip.debugMaxScrollX - 1,
+              "right repeat stops at the last visible item and reveals it")
+        check((collection.accessibilityValue() as? String)?.isEmpty == false, "strip announces the current thumbnail")
+        let field = NSSearchField(frame: NSRect(x: 4, y: 4, width: 160, height: 24))
+        window.contentView?.addSubview(field)
+        field.stringValue = "search"
+        window.makeFirstResponder(field)
+        let editor = field.currentEditor()
+        editor?.selectedRange = NSRange(location: 4, length: 0)
+        press(123)
+        check(editor != nil && window.firstResponder === editor && editor?.selectedRange.location == 3 && position() == count - 1,
+              "an arrow in the search field edits text without navigating")
+        window.makeFirstResponder(canvas)
+        field.removeFromSuperview()
     }
 
     private static func spin(_ seconds: TimeInterval) {

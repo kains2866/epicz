@@ -20,6 +20,8 @@ Version 1.0.77 carries an Apple Development signature and has not been notarized
 
 Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel to move through the photos. Hold `⌘` while scrolling to zoom. To work with albums, choose **Open System Photo Library** on the start screen.
 
+In a folder or album, press `Tab` until the filmstrip has focus. Use `←` and `→` to move one thumbnail at a time. Hold `Shift` to extend or shrink the selection.
+
 ## Narrow down a shoot
 
 Click a folder thumbnail while typing a search to view it without losing the cursor or text selection.

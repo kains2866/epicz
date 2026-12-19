@@ -1950,6 +1950,7 @@ Arrastra una carpeta o imagen para abrir";
 "guide.searchFocus" = "Al pulsar una miniatura, se conservan el cursor y la selección del campo de búsqueda.";
 "guide.infoFocus" = "Usa las flechas en el texto de Información. Pulsa Esc para volver a la foto activa.";
 "guide.freezeResults" = "Galería, Comparación y Limpieza usan los resultados actuales. Al volver, termina la búsqueda y se mantienen los demás filtros.";
+"guide.stripKeys" = "Pulsa Tab para ir a la tira de miniaturas. Con ← y → avanzas de una en una. Mantén Mayús para ampliar la selección.";
 "guide.searchStop" = "Al detener la búsqueda en una carpeta se conservan los resultados visibles. Borra el filtro o sal de la búsqueda para restaurar la selección inicial.";
 
 "exp.f.scope" = "Si seleccionas una sola foto, se exportan todas las visibles. Si seleccionas varias, solo se exportan las seleccionadas.";

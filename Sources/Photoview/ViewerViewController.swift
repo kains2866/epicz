@@ -473,6 +473,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         filmstrip.onScrollSettled = { [weak self] in self?.loadVisibleFilmstripThumbs() }
         filmstrip.collectionView.onClick = { [weak self] i, mods in self?.filmstripClicked(i, mods) }
+        filmstrip.collectionView.keyboardCanvas = imageView
+        filmstrip.collectionView.keyboardPosition = { [weak self] in
+            guard let self, self.mainViewerActive, !self.gallery.active, self.cleanup == nil, !self.isPeeking,
+                  !self.slideshowActive, !self.isProcessing, !self.photoSearchProtectsCurrentEdit,
+                  !self.rotationPromptOpen, self.folder.current != nil else { return nil }
+            return self.folder.index
+        }
+        filmstrip.collectionView.keyboardName = { [weak self] in self?.folder.current?.url.lastPathComponent }
         filmstrip.collectionView.onBlankClick = { [weak self] in
             guard let self, self.filmstrip.collectionView.selectionIndexPaths.count > 1 else { return }
             self.collapseFilmstripSelection()
