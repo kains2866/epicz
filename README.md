@@ -10,13 +10,13 @@ English · [简体中文](README.zh-CN.md)
 
 When two portraits look equally sharp at first glance, put them side by side and zoom in on the same detail. Once the edits come back, slide a divider across the original and the finished image to see what changed.
 
-[Download 1.0.78 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.78/epicz-1.0.78.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.78) · [Report an issue](https://github.com/kains2866/epicz/issues)
+[Download 1.0.79 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.79/epicz-1.0.79.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.79) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
 ## Open your first folder or album
 
 The same disk image runs on Apple silicon and Intel Macs with macOS 13 or later. Open the DMG and drag **epicz** into Applications.
 
-Version 1.0.78 carries an Apple Development signature and has not been notarized by Apple. If macOS blocks the first launch, verify where you downloaded the app before choosing **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+Version 1.0.79 carries an Apple Development signature and has not been notarized by Apple. If macOS blocks the first launch, verify where you downloaded the app before choosing **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
 Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel to move through the photos. Hold `⌘` while scrolling to zoom. To work with albums, choose **Open System Photo Library** on the start screen.
 
