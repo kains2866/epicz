@@ -77,9 +77,10 @@ private final class CleanupPanel: NSWindow {
     private let pause = NSButton()
     private let actions = NSPopUpButton(frame: .zero, pullsDown: true)
     private let pendingButton = NSButton()
-    private let pendingSymbol = NSImage.SymbolConfiguration(paletteColors: [Theme.color(
+    private let pendingTint = Theme.color(
         dark: .systemRed.blended(withFraction: 0.45, of: .white) ?? .systemRed,
-        light: .systemRed.blended(withFraction: 0.25, of: .black) ?? .systemRed)])
+        light: .systemRed.blended(withFraction: 0.25, of: .black) ?? .systemRed)
+    private lazy var pendingSymbol = NSImage.SymbolConfiguration(paletteColors: [pendingTint])
     private let position = NSTextField(labelWithString: "")
     // Keep this row visible during comparison so progress and safety messages never shift the canvas.
     private let tools = NSStackView()
@@ -280,9 +281,10 @@ private final class CleanupPanel: NSWindow {
                               "later": "clock", "both": "heart", "ignore": "eye.slash", "complete": "checkmark.circle",
                               "stage": "trash", "unstage": "arrow.uturn.backward"]
         // Selection-specific actions grow towards the leading edge, leaving group actions anchored.
-        for key in ["clear", "lock", "unlock", "seen", "expandPairs", "collapsePairs", "restore", "keep", "stage", "unstage", "ignore", "later", "both", "complete"] {
+        for key in ["clear", "lock", "unlock", "seen", "expandPairs", "collapsePairs", "restore", "keep", "stage", "unstage", "ignore", "later", "both", "complete", "deleteAll"] {
             let button = NSButton()
             configure(button, key == "clear" ? L10n.t("cleanup.selectNone", "全不选") : cleanupText(key), #selector(reviewAction(_:)))
+            button.hasDestructiveAction = key == "deleteAll"
             button.identifier = NSUserInterfaceItemIdentifier("cleanup." + key)
             if let symbol = compactSymbols[key] {
                 button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.title)
@@ -378,6 +380,15 @@ private final class CleanupPanel: NSWindow {
         comparison.keepImpact = { [weak self] id in self?.keepImpact(for: id) ?? 0 }
         comparison.restriction = { [weak self] key, id in self?.reviewRestriction(key, selection: [id]) ?? cleanupText("changed") }
         comparison.contextMenu = { [weak self] id in self?.reviewMenu(ids: [id]) }
+        comparison.previewKey = { [weak self] id in
+            // Use the active snapshot. Checking run.valid/historyCurrent for every
+            // candidate would synchronously fetch Photos collections on the UI thread.
+            guard let self, !self.stale, let run = self.run, !run.stopped,
+                  (run.source.provider?.permission ?? .allowed) == .allowed,
+                  let key = run.photoForReview(id)?.key, !key.version.isEmpty else { return nil }
+            return key
+        }
+        comparison.upcoming = { [weak self] in self?.upcomingPhotos() ?? [] }
         comparison.showKept = { [weak self] id, badge in self?.showKeptMenu(id, at: badge) }
         controls()
     }
@@ -419,7 +430,13 @@ private final class CleanupPanel: NSWindow {
             button.imagePosition = compact && button.image != nil ? .imageOnly : .noImage
         }
         pendingButton.imagePosition = compact ? .imageLeading : .noImage
-        // Bordered buttons ignore contentTintColor. Color only the trash symbol.
+        // Bordered buttons ignore contentTintColor. Keep the group action distinct
+        // from the trash symbol for the selection, even in compact windows.
+        if let button = reviewButtons["deleteAll"], !button.isHidden {
+            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+                .foregroundColor: button.isEnabled ? pendingTint : NSColor.disabledControlTextColor,
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: button.controlSize))])
+        }
         pendingButton.symbolConfiguration = compact && count > 0 ? pendingSymbol : nil
         pendingButton.title = compact ? String(count) : pendingTitle
         let pendingDetail = [pendingTitle, stale ? nil : pendingSize].compactMap { $0 }.joined(separator: " · ")
@@ -658,6 +675,7 @@ private final class CleanupPanel: NSWindow {
     }
 
     private func recoverLibrary(_ reason: ChangeReason) {
+        comparison.invalidatePreviews()
         undoDestinations.removeAll()
         guard !detached, let scan = run, !full,
               case let .photos(provider, assets, title, nil, false) = scan.source,
@@ -1135,6 +1153,18 @@ private final class CleanupPanel: NSWindow {
         if focused == nil { showGrid(run, decisions) }
     }
 
+    private func upcomingPhotos() -> [String] {
+        guard let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) else { return [] }
+        let following = rows.dropFirst(index + 1)
+        // The arrow includes protected groups. Automatic advance skips them.
+        var ids = [String]()
+        if let next = following.first, protectedGroups.contains(next.id) { ids += next.ids.prefix(2) }
+        for row in following.lazy.filter({ !self.protectedGroups.contains($0.id) }).prefix(3) {
+            ids += row.ids.prefix(2)
+        }
+        return ids
+    }
+
     private func reader() -> @MainActor (String, Int) async -> CGImage? {
         // A surviving comparison and its thumbnail strip retain this closure
         // across runs. Resolve each new request against the active snapshot.
@@ -1176,7 +1206,8 @@ private final class CleanupPanel: NSWindow {
         row.ids.compactMap { id in
             guard let photo = run.photoForReview(id) else { return nil }
             return CleanupComparisonItem(id: id, title: row.pendingPrefix + photo.name, detail: photo.detail,
-                crop: id == row.ids.first ? nil : row.crop, locked: decisions?.isLocked(photo.key) == true,
+                crop: id == row.ids.first ? nil : row.crop, sourceLongEdge: max(photo.pixels.width, photo.pixels.height),
+                locked: decisions?.isLocked(photo.key) == true,
                 kept: decisions?.isKept(photo.key) == true, staged: decisions?.isStaged(photo.key) == true, suggested: row.keeper == id,
                 suggestionReason: suggestionReason(for: photo, in: row))
         }
@@ -1307,6 +1338,7 @@ private final class CleanupPanel: NSWindow {
         var visible = Set<String>()
         if inGroup {
             visible = ["complete", "later", "both", "ignore"]
+            if section.groupsPhotos, !groupedHistory, (focused?.ids.count ?? 0) > 1 { visible.insert("deleteAll") }
             if multi && selected.count > 1 { visible.formUnion(["keep", "stage"]) }
             if let focused {
                 var slots = Set<String>()
@@ -1337,14 +1369,19 @@ private final class CleanupPanel: NSWindow {
         let shortcuts = ["both": "B", "later": "S", "ignore": "X", "unstage": "⌫"]
         for (key, button) in reviewButtons {
             let available = key == "clear" || keys.contains(key)
-            let reserved = reviewing && (key == "stage" || key == "keep")
+            let reserved = reviewing && (key == "stage" || key == "keep" || key == "deleteAll")
             button.isHidden = !visible.contains(key) || (!available && !reserved)
             guard !button.isHidden else { continue }
             let title = key == "clear" ? L10n.t("cleanup.selectNone", "全不选") : available ? actionTitle(key, ids: selected) : cleanupText(key)
             button.title = title
-            let restriction = reserved && (!available || !idle) ? reviewRestriction(key, selection: selected) : nil
-            button.toolTip = restriction.map { title + "\n" + $0 } ?? cleanupToolTip(title, shortcut: shortcuts[key])
-            button.setAccessibilityHelp(restriction)
+            let help: String?
+            if reserved && (!available || !idle) {
+                help = reviewRestriction(key, selection: key == "deleteAll" ? Set(focused?.ids ?? []) : selected)
+            } else if ["both", "ignore", "deleteAll"].contains(key) {
+                help = cleanupText(key + "Hint")
+            } else { help = nil }
+            button.toolTip = cleanupToolTip(help.map { title + "\n" + $0 } ?? title, shortcut: available && idle ? shortcuts[key] : nil)
+            button.setAccessibilityHelp(help)
             button.setAccessibilityLabel(title)
             button.isEnabled = idle && available
         }
@@ -1480,6 +1517,7 @@ private final class CleanupPanel: NSWindow {
         undoButton.isEnabled = idle && run?.restoring != true && decisions?.canUndo == true
     }
     func invalidate(message: String? = nil) {
+        comparison.invalidatePreviews()
         usesPairActions = false
         protectedGroups.removeAll()
         keptRows.removeAll()

@@ -209,7 +209,11 @@ Return  重新命名目前圖片
 "cleanup.ui.unstage" = "移出待刪除清單";
 "cleanup.ui.keep" = "保留所選照片";
 "cleanup.ui.both" = "都保留";
+"cleanup.ui.bothHint" = "保護本組所有照片的目前版本。其他群組也無法將它們加入待刪除清單。";
+"cleanup.ui.deleteAll" = "都刪除";
+"cleanup.ui.deleteAllHint" = "將本組所有符合條件的照片加入待刪除清單，包括未勾選的照片。暫時保留原始檔。";
 "cleanup.ui.ignore" = "不相似";
+"cleanup.ui.ignoreHint" = "不再將這兩張照片視為相似。仍可在其他群組中刪除它們。";
 "cleanup.ui.seen" = "標示為已看過";
 "cleanup.ui.complete" = "完成本組";
 "cleanup.ui.undo" = "復原審核決定";
@@ -218,6 +222,7 @@ Return  重新命名目前圖片
 "cleanup.ui.actions" = "動作";
 "cleanup.ui.changed" = "照片已變更。請重新掃描後再繼續。";
 "cleanup.ui.updates" = "有新結果";
+"cleanup.ui.stageLast" = "如果之後確認刪除，至少有一組將不再保留任何照片。";
 "cleanup.ui.last" = "將移除某組的最後一張照片。要繼續嗎？";
 "cleanup.ui.remove" = "僅從此相簿移除";
 "cleanup.ui.delete" = "從整個圖庫刪除";

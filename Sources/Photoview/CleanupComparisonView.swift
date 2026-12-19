@@ -1,4 +1,5 @@
 import AppKit
+import CleanupCore
 
 struct CleanupComparisonItem {
     let id: String
@@ -6,6 +7,7 @@ struct CleanupComparisonItem {
     let detail: String
     /// Top-left normalized coordinates in the first item's oriented image.
     let crop: CGRect?
+    var sourceLongEdge: CGFloat = 0
     var locked = false
     var kept = false
     var staged = false
@@ -21,10 +23,13 @@ final class CleanupComparisonView: NSView {
     var keepImpact: ((String) -> Int)?
     var restriction: ((String, String) -> String)?
     var contextMenu: ((String) -> NSMenu?)?
+    var previewKey: ((String) -> CleanupKey?)?
+    var upcoming: (() -> [String])?
     var activeID: String? { photoID(side: active) }
 
     private typealias Loader = @MainActor (String, Int) async -> CGImage?
     private var loader: Loader?
+    private let previews = CleanupPreviewBuffer()
     private var items: [CleanupComparisonItem] = []
     private var actions: [String: [String]] = [:]
     private var allowKeptSources = false
@@ -108,8 +113,8 @@ final class CleanupComparisonView: NSView {
 
     func show(_ items: [CleanupComparisonItem], selected: Set<String>, preferred: String? = nil,
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
-        clear()
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else { clear(); return }
+        resetPanels()
         self.items = items
         loader = image
         let target = preferred ?? (selected.count == 1 ? selected.first : nil)
@@ -128,11 +133,22 @@ final class CleanupComparisonView: NSView {
         display(items.count == 1 ? 0 : nil)
         load(side: 0)
         if items.count > 1 { load(side: 1) }
+        preparePreviews()
         updateSelection(selected)
         if items.count > 2 { strip.view.scrollTo(index: candidate) }
     }
 
     func clear() {
+        previews.clear()
+        resetPanels()
+    }
+
+    func invalidatePreviews() {
+        previews.clear()
+        for panel in panels { panel.task?.cancel() }
+    }
+
+    private func resetPanels() {
         loader = nil
         items.removeAll()
         actions.removeAll()
@@ -208,7 +224,13 @@ final class CleanupComparisonView: NSView {
             guard ordered.count == items.count else { return }
             self.items = ordered
         }
-        for side in panels.indices where photoID(side: side) != nil { configure(side: side) }
+        for (side, panel) in panels.enumerated() {
+            guard let id = photoID(side: side) else { continue }
+            if panel.task?.isCancelled == true || panel.loadedKey != previewKey?(id) {
+                load(side: side)
+            } else { configure(side: side) }
+        }
+        preparePreviews()
         updateCrop()
         if items.count > 2 { strip.refresh(self.items) }
     }
@@ -254,6 +276,7 @@ final class CleanupComparisonView: NSView {
         if side == 1 && candidate != index {
             candidate = index
             load(side: 1)
+            preparePreviews()
         }
         if preview != nil && preview != side { display(side) } else { activate(side) }
         var ids = selected
@@ -346,26 +369,66 @@ final class CleanupComparisonView: NSView {
         panel.badges.configure(item)
     }
 
+    private func preparePreviews() {
+        guard let loader, let previewKey else { return }
+        let visible = Set(panels.indices.compactMap { photoID(side: $0).flatMap(previewKey) })
+        let candidates = items.dropFirst(candidate + 1).prefix(2).map(\.id)
+        let next = (candidates + (upcoming?() ?? [])).compactMap(previewKey)
+        previews.prepare(next, visible: visible) { key, pixels in
+            guard previewKey(key.id) == key else { return nil }
+            let result = await loader(key.id, pixels)
+            return previewKey(key.id) == key ? result : nil
+        }
+    }
+
+    private func install(_ image: CGImage, side: Int, preview: Bool) {
+        let target = panels[side]
+        target.status.isHidden = true
+        let sourceEdge = photo(side: side)?.sourceLongEdge ?? 0
+        let fullSize = sourceEdge > 0 && CGFloat(max(image.width, image.height)) >= sourceEdge
+        installing = true
+        target.image.set(image: image, resetToFit: true, isNew: target.image.currentImage == nil,
+                         draft: preview && !fullSize, initialViewState: viewport)
+        installing = false
+        positionOutline()
+    }
+
     private func load(side: Int) {
         guard let loader, let id = photoID(side: side) else { return }
         let panel = panels[side]
         panel.reset()
         configure(side: side)
-        panel.status.stringValue = L10n.t("wb.loading", "正在加载…")
-        panel.status.isHidden = false
         updateCrop()
+        let key = previewKey?(id)
+        panel.loadedKey = key
+        let ready = key.flatMap(previews.cached)
+        let pending = key.flatMap(previews.pending)
+        if let ready {
+            install(ready, side: side, preview: true)
+            if !panel.image.isShowingDraft { return }
+        } else {
+            panel.status.stringValue = L10n.t("wb.loading", "正在加载…")
+            panel.status.isHidden = false
+        }
         let pixels = min(6144, max(2048, Int(max(bounds.width, bounds.height) * (window?.backingScaleFactor ?? 2) * 2)))
-        panel.task = Task { [weak self] in
+        panel.task = Task(priority: .userInitiated) { [weak self] in
+            defer { if !Task.isCancelled { self?.panels[side].task = nil } }
+            guard !Task.isCancelled else { return }
+            if let pending, let draft = await pending.value {
+                guard !Task.isCancelled, let self, self.previewKey?(id) == key else { return }
+                self.install(draft, side: side, preview: true)
+                if !self.panels[side].image.isShowingDraft { return }
+            }
             guard !Task.isCancelled else { return }
             let result = await loader(id, pixels)
-            guard !Task.isCancelled, let self, self.photoID(side: side) == id else { return }
-            let target = self.panels[side]
-            target.status.stringValue = result == nil ? L10n.t("cleanup.compare.unavailable", "图片不可用") : ""
-            target.status.isHidden = result != nil
-            self.installing = true
-            target.image.set(image: result, resetToFit: true, isNew: true, initialViewState: self.viewport)
-            self.installing = false
-            self.positionOutline()
+            guard !Task.isCancelled, let self, self.photoID(side: side) == id, self.previewKey?(id) == key else { return }
+            let hadPreview = self.panels[side].image.currentImage != nil
+            guard let result else {
+                if !hadPreview { self.panels[side].status.stringValue = L10n.t("cleanup.compare.unavailable", "图片不可用") }
+                return
+            }
+            self.install(result, side: side, preview: false)
+            if !hadPreview, let key { await self.previews.store(result, for: key) }
         }
     }
 
@@ -447,6 +510,7 @@ final class CleanupComparisonView: NSView {
         var detailHeight: CGFloat = 0
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
+        var loadedKey: CleanupKey?
         override var isFlipped: Bool { true }
         override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
 
@@ -534,6 +598,7 @@ final class CleanupComparisonView: NSView {
         func reset() {
             task?.cancel()
             task = nil
+            loadedKey = nil
             image.set(image: nil, resetToFit: true, isNew: false)
         }
 

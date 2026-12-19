@@ -40,7 +40,7 @@ import AppKit
         for button in views.compactMap({ $0 as? NSButton }) {
             guard let id = button.identifier?.rawValue, id.hasPrefix("cleanup.") else { continue }
             let key = String(id.dropFirst(8))
-            if ["actions", "later", "both", "ignore", "complete", "keep", "stage"].contains(key) || key.hasSuffix(".0") || key.hasSuffix(".1") {
+            if ["actions", "later", "both", "deleteAll", "ignore", "complete", "keep", "stage"].contains(key) || key.hasSuffix(".0") || key.hasSuffix(".1") {
                 controls.append((key.replacingOccurrences(of: "unlock", with: "lock"), button))
             }
         }

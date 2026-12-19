@@ -153,6 +153,7 @@ import PhotoKitProtocolCore
         let readOnlyActions = descendants(readOnlyRoot).compactMap { $0 as? NSButton }.filter {
             ["cleanup.keep.0", "cleanup.keep.1"].contains($0.identifier?.rawValue ?? "")
         }
+        check(!readOnly.actionKeys.contains("deleteAll"), "read-only comparisons cannot queue the group")
         check(readOnlyActions.count == 2 && readOnlyActions.allSatisfy {
             !$0.isHiddenOrHasHiddenAncestor && !$0.isEnabled && $0.accessibilityHelp() == cleanupText("readOnly")
         }, "read-only comparisons explain disabled actions")
@@ -638,6 +639,11 @@ import PhotoKitProtocolCore
               let pair = descendants(content).compactMap({ $0 as? CleanupComparisonView }).first else { return 1 }
         pair.togglePreview()
         content.layoutSubtreeIfNeeded()
+        await waitForChange { liveLibrary.requests.contains { $0.asset == "2" && $0.size.width > CleanupScanner.analysisMaxPixel && $0.size.width < 2048 } }
+        let candidateView = pair.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }.last?.imageView
+        pair.moveCandidate(by: 1)
+        check(candidateView?.currentImage != nil, "a prepared B appears before the next run loop turn")
+        pair.moveCandidate(by: -1)
         let pinned = pair.photoID(side: 0), other = pair.photoID(side: 1)
         let frame = pair.convert(pair.bounds, to: nil)
         let pairActions = descendants(pair).compactMap { $0 as? NSButton }.filter {
@@ -703,6 +709,12 @@ import PhotoKitProtocolCore
                context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
             check(liveWindow.helpContext.lines.contains { $0.hasPrefix("X ") && $0.contains(first.name) && $0.contains(second.name) },
                   "ignore names both displayed targets")
+            let ignore = descendants(content).first { $0.identifier?.rawValue == "cleanup.ignore" } as? NSButton
+            check(ignore?.isHiddenOrHasHiddenAncestor == false && ignore?.toolTip?.contains(cleanupText("ignoreHint")) == true,
+                  "Not similar explains pair scope")
+            panel.appearance = NSAppearance(named: .darkAqua)
+            try? await Task.sleep(for: .milliseconds(150))
+            capturePanel(panel, "similar-comparison")
             panel.sendEvent(x)
             check(store.decision(first.key, second.key) == .notSimilar && store.staged.isEmpty, "X ignores exactly the displayed versions")
             liveWindow.undoReview()
@@ -731,7 +743,12 @@ import PhotoKitProtocolCore
                     if let expected {
                         let labels = descendants(content).compactMap { ($0 as? NSTextField)?.stringValue }
                         check(labels.contains { $0.contains(expected) }, "\(label) explains the affected photos")
-                        capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : "keep-conflict")
+                        if expected == cleanupText("deleteAllHint") {
+                            check(labels.contains { $0.contains(cleanupText("stageLast")) && !$0.contains(cleanupText("last")) },
+                                  "the last-copy warning distinguishes queuing from final deletion")
+                        }
+                        let capture = expected == cleanupText("deleteAllHint") ? "delete-all" : "keep-conflict"
+                        capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : capture)
                         if controller !== review {
                             let names = descendants(content).compactMap { $0 as? NSTextView }.first { $0.string.contains("IMG_") }
                             check(names?.string == "#1 · IMG_0003.JPG\n#2 · IMG_0003.JPG", "the confirmation identifies the two same-name photos in grid order")
@@ -909,6 +926,12 @@ import PhotoKitProtocolCore
                 }
             }
             view.cacheDisplay(in: view.bounds, to: rep)
+            if ["pair", "compare", "batch"].contains(mode) {
+                let button = descendants(view).first { $0.identifier?.rawValue == "cleanup.deleteAll" } as? NSButton
+                check(button.map { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled && $0.imagePosition != .imageOnly &&
+                    $0.title == cleanupText("deleteAll") && hasRedSymbol($0, in: view, bitmap: rep) } == true,
+                    "Delete all has visible red text in \(mode) at \(size.width) in \(name.rawValue)")
+            }
             if size.width == 640 && (mode == "compare" || mode == "pair") {
                 let pending = descendants(view).compactMap { $0 as? NSButton }.first {
                     $0.identifier?.rawValue == "cleanup.pending" && !$0.isHiddenOrHasHiddenAncestor
@@ -1002,6 +1025,25 @@ import PhotoKitProtocolCore
                 }
             }
             check(action("keep.0")?.isEnabled == true && action("stage.1")?.isEnabled == true, "direct comparison actions")
+            check(action("both")?.accessibilityHelp() == cleanupText("bothHint"), "Keep all explains protection across groups")
+            func queueGroup(_ ids: [String]) {
+                let before = review.decisions?.staged ?? []
+                let keys = Set(ids.compactMap { review.run?.photos[$0]?.key })
+                let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+                    MainActor.assumeIsolated {
+                        guard let content = NSApp.modalWindow?.contentView else { return }
+                        let buttons = descendants(content).compactMap { $0 as? NSButton }
+                        check(buttons.contains { $0.title == cleanupText("stage") }, "Delete all confirms staging only")
+                        NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .modalPanel)
+                action("deleteAll")?.performClick(nil)
+                timer.invalidate()
+                check(review.decisions?.staged == before.union(keys), "queue only the eligible group including offscreen photos")
+                if review.decisions?.staged != before { review.undoReview() }
+                check(review.decisions?.staged == before && review.focused?.ids == group.ids, "one undo restores the group")
+            }
             check(batchHint(in: content) != nil, "one check in a larger group explains how to keep multiple photos")
             check(action("keep") == nil && action("keep.0")?.title.contains("2") == true,
                   "one checked photo has no duplicate keep button and the card shows its impact")
@@ -1038,6 +1080,8 @@ import PhotoKitProtocolCore
             action("undo")?.performClick(nil)
             check(review.focused?.id == group.id && review.decisions?.staged.isEmpty == true,
                   "Undo returns to the three-photo comparison")
+            cancelConfirmation("Delete all", destructive: false, expected: cleanupText("deleteAllHint")) { action("deleteAll")?.performClick(nil) }
+            queueGroup(group.ids)
             for (code, character, category) in [(UInt16(1), "s", CleanupSection.later), (11, "b", .kept)] {
                 check(review.helpContext.lines.contains { $0.hasPrefix("↑") } && !review.helpContext.lines.contains { $0.hasPrefix("X ") },
                       "three exact copies offer candidate navigation, not ignore")
@@ -1061,6 +1105,7 @@ import PhotoKitProtocolCore
             check(review.rows.count == 1 && review.rows.first?.ids.count == 3 && review.decisions?.history.count == 3
                   && review.decisions?.staged.isEmpty == true, "finish shows one batch and preserves the three underlying pairs")
             key(36, "\r")
+            check(action("deleteAll") == nil, "history never offers group deletion")
             check(!review.helpContext.lines.contains { line in ["1 ", "2 ", "L ", "B ", "⌫"].contains(where: line.hasPrefix) },
                   "history comparison advertises no editing commands")
             key(51, "\u{7f}")
@@ -1110,6 +1155,7 @@ import PhotoKitProtocolCore
             action("undo")?.performClick(nil)
             check(review.focused?.ids == group.ids && review.decisions?.staged.isEmpty == true && compare?.activeID == group.ids[0],
                   "undo restores the three-photo group with A still active")
+            queueGroup(Array(group.ids.dropFirst()))
             key(37, "l")
             check(hasFeedback(firstName) && action("keep.1")?.title.contains("2") == true, "unlock refreshes the count and names the file")
             key(51, "\u{7f}")
@@ -1159,6 +1205,8 @@ import PhotoKitProtocolCore
             review.refresh()
             if let oldCommand { pairMenu.performActionForItem(at: oldCommand) }
             check(decisions.staged == prior, "an already-open menu cannot queue a newly protected version")
+            check(action("deleteAll")?.isEnabled == false && !review.actionKeys.contains("deleteAll"),
+                  "a fully protected group keeps Delete all disabled")
             check(badges.filter { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true }.count == 2,
                   "both cards identify earlier keep decisions, including the locked photo")
             func stageCommand(_ side: Int) -> NSMenuItem? {
@@ -1534,8 +1582,25 @@ import PhotoKitProtocolCore
             probe.bar.dismiss()
         }
         panel.setContentSize(NSSize(width: 1040, height: 720))
+        let displayed = comparison.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }.map(\.imageView)
+        func ready(_ row: CleanupRow) -> Bool {
+            guard displayed.count == 2, flow.focused?.id == row.id else { return false }
+            return zip(displayed, row.ids).allSatisfy { view, id in
+                guard let image = view.currentImage, let size = flow.run?.photos[id]?.pixels else { return false }
+                return image.width == Int(size.width) && image.height == Int(size.height)
+            }
+        }
+        for (key, indices) in [(UInt16(124), [1, 2, 3]), (UInt16(123), [2, 1, 0])] {
+            let start = ProcessInfo.processInfo.systemUptime
+            for index in indices {
+                press(key, "")
+                check(ready(groups[index]), "immediate folder preview on sequential and reverse navigation to \(index)")
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            NSLog("CLEANUP prepared %@, 3 groups in %.2f ms", key == 124 ? "forward" : "backward", elapsed * 1000)
+        }
         press(18, "1")
-        check(flow.focused?.id == groups[1].id && flow.decisions?.staged.count == 1, "1 advances before feedback")
+        check(ready(groups[1]) && flow.decisions?.staged.count == 1, "1 advances with a ready preview before feedback")
         guard let next = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
         await next.measure("advance-timer") {
             next.checkpoint("advanced", capture: true)

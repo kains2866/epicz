@@ -276,7 +276,7 @@ extension CleanupWindowController: NSMenuDelegate {
 
     func reviewMenu(ids: Set<String>) -> NSMenu? {
         guard !ids.isEmpty, !checking, !mutation.isBusy else { return nil }
-        let keys = availableActions(for: ids).filter { !["stop", "full", "undo", "suggested", "remove", "staleDrafts"].contains($0) }
+        let keys = availableActions(for: ids).filter { !["stop", "full", "undo", "suggested", "deleteAll", "remove", "staleDrafts"].contains($0) }
         let menu = NSMenu()
         if ids.count == 1, let id = ids.first { addKeptSources(id, to: menu) }
         addCommands(keys, to: menu, ids: ids)
