@@ -1897,6 +1897,7 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.edit.reverted" = "Fotoğraf özgün haline döndürüldü";
 "photoLibrary.edit.encoding" = "Düzenlenen görüntü kaydedilemedi.";
 "photoLibrary.sortOrder" = "Fotoğraflar sırası";
+"photoLibrary.viewDefaults" = "Bu pencerede bir sıralama seçene kadar ad, çekim veya değişiklik tarihi ayarları kullanılır. HDR için uyumlu görüntü ve ekran gerekir.";
 "photoLibrary.reverseOrder" = "Sıralamayı tersine çevir";
 
 "photoLibrary.copyFolder" = "Fotoğrafın kopyasını saklamak için bir klasör seçin.";

@@ -60,6 +60,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// Production presents a sheet alert; tests inject a recorder instead of UI.
     var presentWriteFailure: ((String) -> Void)?
     private var sort = LibrarySortOrder()
+    private var hasExplicitSort = false
+    private var pendingSort: LibrarySortOrder?
+    private var requestedHDR = false
+    private var pendingHDRAsset: String?
     private let nameSortProgress = NSProgressIndicator()
     private var showsInfo = false
     private var suspendsOverlays = false
@@ -193,6 +197,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         controller.onUnmount = { [weak self] in
             guard let self else { return }
             self.updateSearchLayout()
+            // Restore the pre-search selection before a deferred sort takes its snapshot.
+            DispatchQueue.main.async { [weak self] in self?.applyPendingSort() }
             if !self.stopped { self.focusCanvas() }
         }
         return controller
@@ -257,8 +263,48 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         didSet { if selected != oldValue { refreshFilename() } }
     }
 
+    private var sharedSort: LibrarySortOrder? {
+        let followsFinder = preferences.object(forKey: "sortFollowsFinder") as? Bool ?? (preferences.object(forKey: "sortKey") == nil)
+        if followsFinder { return LibrarySortOrder() }
+        guard let key = sortKey(tag: preferences.integer(forKey: "sortKey")) else { return nil }
+        return LibrarySortOrder(key: key, reversed: preferences.bool(forKey: "sortReversed"))
+    }
+
+    private var prefersHDR: Bool {
+        guard #available(macOS 14, *), ImageLoader.hdrActive, let screen = view.window?.screen else { return false }
+        return screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+    }
+
+    private func adoptPendingSort() -> Bool {
+        guard !stopped, !hasExplicitSort, !isEditingLibraryPhoto, !searchController.isMounted,
+              !slideshow.active, !isPeeking, let pendingSort else { return false }
+        self.pendingSort = nil
+        guard pendingSort != sort else { return false }
+        sort = pendingSort
+        return true
+    }
+
+    func applyPendingSort() {
+        if adoptPendingSort() { reload() }
+    }
+
     @objc private func settingsDidChange(_ note: Notification) {
         switch ViewerSettingsChange.read(note) {
+        case .sort:
+            guard !hasExplicitSort else { return }
+            pendingSort = sharedSort
+            applyPendingSort()
+        case .backdrop:
+            canvas.monoBackdrop = ZoomableImageView.backdropStyle == .glass
+            canvas.refreshBackdrop()
+        case .hdr:
+            if isEditingLibraryPhoto {
+                pendingHDRAsset = requestedHDR != prefersHDR ? selected?.id : nil
+                return
+            }
+            guard requestedHDR != prefersHDR, libraryToolsAvailable, preview.member == nil, mediaScopeReady,
+                  status == .ready || status == .loading else { return }
+            requestImage(network: false, automaticDownload: false, localOnly: true)
         case .fileName: refreshFilename()
         case .toolbar: updateLayout()
         case .thumbs:
@@ -400,6 +446,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         position.alignment = .center
         positionHUD.identifier = NSUserInterfaceItemIdentifier("photoLibrary.positionHUD")
         canvas.wantsLayer = true
+        canvas.monoBackdrop = ZoomableImageView.backdropStyle == .glass
+        canvas.allowsBackdrop = true
         canvas.layer?.backgroundColor = NSColor.black.cgColor
         message.textColor = .white
         message.alignment = .center
@@ -560,6 +608,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                name: NSApplication.didResignActiveNotification, object: nil)
         guard hasAccess() else { return }
         albumID = preferences.string(forKey: Self.recentAlbumKey)
+        sort = sharedSort ?? LibrarySortOrder()
         refreshBrowsingPicks()
         picksObserver = NotificationCenter.default.addObserver(forName: LibraryPicksStore.didChangeNotification,
                                                                object: nil, queue: .main) { [weak self] notification in
@@ -1612,6 +1661,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func reload(preservingSearch: Bool = false, preservingCleanup: Bool = false) {
+        if !preservingSearch { _ = adoptPendingSort() }
         gallery.panel?.suspend()
         guard hasAccess() else { return }
         // Limited access can change the accessible assets without changing permission.
@@ -1959,13 +2009,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // A remembered selection keeps the local-only display across a
         // refresh, so a retried review result never downloads behind the
         // user's back.
-        let keepLocal = localOnly || searchViewport != nil || ((sameStill || restoredVersion) && keepsDisplayLocal)
+        let refreshHDR = pendingHDRAsset == item.id && !isEditingLibraryPhoto && preview.member == nil
+        if !isEditingLibraryPhoto { pendingHDRAsset = nil }
+        let keepLocal = localOnly || refreshHDR || searchViewport != nil || ((sameStill || restoredVersion) && keepsDisplayLocal)
             || searchRemembered != nil || reviewView != nil
         if sameVersion, keepLocal { keepsDisplayLocal = true }
         guard editor == nil, comparison == nil, !restoreMember else { return }
         if item.isVideo {
             if !sameVersion || refreshed { requestVideoPoster(for: item) }
-        } else if !sameVersion || restoreSaved || (refreshed && preview.member != nil) ||
+        } else if !sameVersion || refreshHDR || restoreSaved || (refreshed && preview.member != nil) ||
                     (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
             let pause = searchViewport?.paused ?? (sameVersion ? preview.pausedStatus(for: preview.member) : paused)
             requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal,
@@ -2499,7 +2551,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard mediaScopeReady else { return }
             preview.request(item, network: network, progress: progress, completion: finish)
         } else {
-            let token = source.request(item: item, size: PHImageManagerMaximumSize, network: network, progress: progress, completion: finish)
+            requestedHDR = prefersHDR
+            let token = source.requestDisplay(item, hdr: requestedHDR, network: network, progress: progress, completion: finish)
             if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
         }
     }
@@ -3086,14 +3139,19 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func setSortKey(_ sender: NSMenuItem) {
-        guard editor == nil, hasAccess(), let key = sortKey(tag: sender.tag), key != sort.key else { return }
+        guard !isEditingLibraryPhoto, hasAccess(), let key = sortKey(tag: sender.tag) else { return }
+        hasExplicitSort = true
+        pendingSort = nil
+        guard key != sort.key else { return }
         sort.key = key
         updateToolButtons()
         reload()
     }
 
     @objc func toggleSortReversed(_ sender: Any?) {
-        guard editor == nil, hasAccess() else { return }
+        guard !isEditingLibraryPhoto, hasAccess() else { return }
+        hasExplicitSort = true
+        pendingSort = nil
         sort.reversed.toggle()
         updateToolButtons()
         reload()

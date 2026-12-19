@@ -1897,6 +1897,7 @@ Return  إعادة تسمية الصورة الحالية
 "photoLibrary.edit.reverted" = "تمت استعادة الصورة الأصلية";
 "photoLibrary.edit.encoding" = "تعذّر حفظ الصورة المعدّلة.";
 "photoLibrary.sortOrder" = "ترتيب مكتبة الصور";
+"photoLibrary.viewDefaults" = "تتبع المكتبة ترتيب الاسم أو تاريخ الالتقاط أو التعديل حتى تختار ترتيبًا لهذه النافذة. يتطلب HDR صورة وشاشة متوافقتين.";
 "photoLibrary.reverseOrder" = "عكس الترتيب";
 
 "photoLibrary.copyFolder" = "اختر مجلدًا للاحتفاظ بنسخة الصورة.";

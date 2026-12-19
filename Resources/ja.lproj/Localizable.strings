@@ -1897,6 +1897,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.reverted" = "元の写真に戻しました";
 "photoLibrary.edit.encoding" = "編集した画像を保存できませんでした。";
 "photoLibrary.sortOrder" = "「写真」の並び順";
+"photoLibrary.viewDefaults" = "このウインドウで並び順を選ぶまで、名前、撮影日、変更日の設定に従います。HDR には対応する画像と画面が必要です。";
 "photoLibrary.reverseOrder" = "逆順にする";
 
 "photoLibrary.copyFolder" = "写真のコピーを保存するフォルダを選択してください。";

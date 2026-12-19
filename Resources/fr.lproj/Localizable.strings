@@ -1897,6 +1897,7 @@ Déposez un dossier ou une image pour ouvrir";
 "photoLibrary.edit.reverted" = "Original restauré";
 "photoLibrary.edit.encoding" = "Impossible d’enregistrer l’image retouchée.";
 "photoLibrary.sortOrder" = "Ordre dans Photos";
+"photoLibrary.viewDefaults" = "Photos suit le tri par nom, date de prise de vue ou de modification jusqu’au choix d’un tri dans cette fenêtre. Le HDR exige une image et un écran compatibles.";
 "photoLibrary.reverseOrder" = "Inverser l’ordre";
 
 "photoLibrary.copyFolder" = "Choisissez un dossier où conserver la copie de la photo.";

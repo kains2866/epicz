@@ -117,6 +117,7 @@ extension SystemPhotoLibraryViewController {
         peek = nil
         window.minSize = saved.minimum
         presentation?.restore(saved.frame)
+        applyPendingSort()
         updateLayout()
         guard restoresPeekItem, !stopped, hasAccess() else { return }
         if displayedAsset == nil {
@@ -284,6 +285,7 @@ extension SystemPhotoLibraryViewController {
         default: break
         }
         presentation?.stopSlideshow()
+        applyPendingSort()
         updateToolButtons()
     }
 

@@ -1897,6 +1897,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "photoLibrary.edit.reverted" = "Original wiederhergestellt";
 "photoLibrary.edit.encoding" = "Das bearbeitete Bild konnte nicht gesichert werden.";
 "photoLibrary.sortOrder" = "Reihenfolge in Fotos";
+"photoLibrary.viewDefaults" = "Die Mediathek folgt der Sortierung nach Name, Aufnahme- oder Änderungsdatum, bis du in diesem Fenster eine eigene wählst. HDR benötigt ein kompatibles Foto und Display.";
 "photoLibrary.reverseOrder" = "Reihenfolge umkehren";
 
 "photoLibrary.copyFolder" = "Wähle einen Ordner für die Kopie des Fotos.";

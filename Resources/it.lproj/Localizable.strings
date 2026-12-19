@@ -1897,6 +1897,7 @@ Trascina una cartella o un'immagine per aprire";
 "photoLibrary.edit.reverted" = "Foto originale ripristinata";
 "photoLibrary.edit.encoding" = "Non è stato possibile salvare l’immagine modificata.";
 "photoLibrary.sortOrder" = "Ordine di Foto";
+"photoLibrary.viewDefaults" = "Foto segue l’ordine per nome, data di scatto o modifica finché non lo cambi in questa finestra. L’HDR richiede immagine e schermo compatibili.";
 "photoLibrary.reverseOrder" = "Inverti ordine";
 
 "photoLibrary.copyFolder" = "Scegli una cartella in cui conservare la copia della foto.";

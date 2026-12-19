@@ -1914,6 +1914,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.reverted" = "已恢复图库原片";
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
+"photoLibrary.viewDefaults" = "图库跟随名称、拍摄和修改时间排序，直到在本窗口另选顺序。HDR 需要兼容的照片和屏幕。";
 "photoLibrary.reverseOrder" = "反向排序";
 
 "photoLibrary.copyFolder" = "选择保存照片副本的文件夹。";

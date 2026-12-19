@@ -1902,6 +1902,7 @@ Return  重新命名目前圖片
 "photoLibrary.edit.reverted" = "已回復圖庫原始照片";
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
+"photoLibrary.viewDefaults" = "圖庫跟隨名稱、拍攝和修改時間排序，直到在本視窗另選順序。HDR 需要相容的照片和螢幕。";
 "photoLibrary.reverseOrder" = "反向排序";
 
 "photoLibrary.copyFolder" = "選擇儲存照片副本的檔案夾。";

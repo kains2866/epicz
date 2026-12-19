@@ -1909,6 +1909,7 @@ Drop a folder or image to open";
 "photoLibrary.edit.reverted" = "Original photo restored";
 "photoLibrary.edit.encoding" = "The edited image could not be saved.";
 "photoLibrary.sortOrder" = "Photos Order";
+"photoLibrary.viewDefaults" = "Photos follows name, capture date and modification date until you choose a sort in this window. HDR requires a compatible image and display.";
 "photoLibrary.reverseOrder" = "Reverse Order";
 
 "photoLibrary.copyFolder" = "Choose a folder to keep the photo copy.";

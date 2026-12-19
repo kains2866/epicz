@@ -113,6 +113,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             file + t("library.open", "打开系统照片图库"),
             [
                 t("guide.libraryStart", "允许访问照片后，打开相簿，点选照片。"),
+                t("photoLibrary.viewDefaults", "图库跟随名称、拍摄和修改时间排序，直到在本窗口另选顺序。HDR 需要兼容的照片和屏幕。"),
                 t("menu.view", "显示") + " → " + t("lut.panel.title", "LUT 滤镜") + " → " + t("photoLibrary.edit.apply", "应用到当前照片"),
                 "✎ " + t("menu.edit", "编辑") + " → " + ShortcutAction.straighten.title,
                 SystemPhotoLibraryEditView.saveTitle + " · " + t("photoLibrary.edit.updateTip", "更新当前照片，可恢复原片"),

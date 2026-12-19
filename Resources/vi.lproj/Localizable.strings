@@ -1897,6 +1897,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.edit.reverted" = "Đã khôi phục ảnh gốc";
 "photoLibrary.edit.encoding" = "Không thể lưu ảnh đã chỉnh sửa.";
 "photoLibrary.sortOrder" = "Thứ tự trong Ảnh";
+"photoLibrary.viewDefaults" = "Thư viện theo thứ tự tên, ngày chụp hoặc ngày sửa đến khi bạn chọn cách sắp xếp trong cửa sổ này. HDR cần ảnh và màn hình tương thích.";
 "photoLibrary.reverseOrder" = "Đảo ngược thứ tự";
 
 "photoLibrary.copyFolder" = "Chọn thư mục để lưu bản sao của ảnh.";
