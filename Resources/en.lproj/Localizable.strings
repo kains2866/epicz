@@ -1452,6 +1452,8 @@ Drop a folder or image to open";
 "info.map.session" = "Show Map allows Apple Maps requests for this folder in this window, or just this photo in Photos. Always Show applies to all windows.";
 "info.map.always" = "Always show";
 "info.map.failed" = "Can’t load the map";
+"info.map.retry" = "Retry Map";
+"guide.mapRetry" = "If the map fails to load, retry for this photo without changing automatic loading.";
 "info.map.label" = "Map of where the photo was taken";
 "wb.key.space" = "Space";
 "wb.showCaption" = "Show Dimensions and File Size";

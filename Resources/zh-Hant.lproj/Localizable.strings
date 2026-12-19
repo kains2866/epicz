@@ -1445,6 +1445,8 @@ Return  重新命名目前圖片
 "info.map.session" = "「顯示地圖」允許此視窗在目前的檔案夾向 Apple 地圖提出要求。在系統照片圖庫僅限目前照片。「自動顯示」適用於所有視窗。";
 "info.map.always" = "以後自動顯示";
 "info.map.failed" = "地圖載入不了";
+"info.map.retry" = "重試載入地圖";
+"guide.mapRetry" = "地圖載入失敗時，可僅為目前照片重試，不會更改自動載入設定。";
 "info.map.label" = "拍攝地點地圖";
 "wb.key.space" = "空白鍵";
 "wb.showCaption" = "顯示尺寸和檔案大小";

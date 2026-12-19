@@ -131,7 +131,8 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         #endif
         section(
             ShortcutAction.Group.browse.title, [t("sc.fixed", "⌘O"), t("set.trackpadNote", "双指左右滑翻页"),
-                t("info.map.session", "显示地图仅限当前文件夹和窗口，在系统照片图库中仅限当前照片。以后自动显示适用于所有窗口。")],
+                t("info.map.session", "显示地图仅限当前文件夹和窗口，在系统照片图库中仅限当前照片。以后自动显示适用于所有窗口。"),
+                t("guide.mapRetry", "地图加载失败时，可仅为当前照片重试，不会更改自动加载设置。")],
             [.filmstrip, .info, .zoomEye, .histogram, .clipping, .focusPeaking, .afPoint])
         section(t("menu.view", "显示") + " → " + ShortcutAction.thumbnailGallery.title,
                 ContextHelp.gallerySteps, [.thumbnailGallery])

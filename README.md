@@ -109,6 +109,8 @@ Live Photos have a separate exposure editor. Choose **File → Share Complete Li
 
 **Show Map** lets Apple Maps load the area around photos in this window’s current folder until you close or reopen the source. In the System Photo Library it applies to one photo. **Always show** enables automatic loading in every window. Turning it off in **Settings → Viewing** also ends temporary automatic loading.
 
+If a map fails to load, choose **Retry Map** to try again for this photo. Automatic loading stays as you set it.
+
 Apple Vision identifies subjects and reads text on your Mac. Photos stay on the device during recognition. The local search index keeps recognized words and categories. It excludes image pixels, queries and search history.
 
 By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Feedback and crash reporting have no server configured.

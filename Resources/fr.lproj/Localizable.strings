@@ -1440,6 +1440,8 @@ Déposez un dossier ou une image pour ouvrir";
 "info.map.session" = "Afficher la carte autorise les requêtes à Plans pour ce dossier dans cette fenêtre, ou seulement pour cette photo dans Photos. Toujours afficher vaut pour toutes les fenêtres.";
 "info.map.always" = "Toujours afficher";
 "info.map.failed" = "Impossible de charger la carte";
+"info.map.retry" = "Réessayer de charger la carte";
+"guide.mapRetry" = "Si la carte ne se charge pas, réessayez pour cette photo sans modifier le chargement automatique.";
 "info.map.label" = "Carte du lieu de prise de vue";
 "wb.key.space" = "Espace";
 "wb.showCaption" = "Afficher les dimensions et la taille du fichier";

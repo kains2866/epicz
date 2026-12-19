@@ -1440,6 +1440,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "info.map.session" = "„Karte anzeigen“ erlaubt Anfragen an Apple Karten für diesen Ordner in diesem Fenster, in Fotos nur für dieses Bild. „Immer anzeigen“ gilt für alle Fenster.";
 "info.map.always" = "Künftig automatisch anzeigen";
 "info.map.failed" = "Karte kann nicht geladen werden";
+"info.map.retry" = "Karte erneut laden";
+"guide.mapRetry" = "Laden Sie die Karte bei einem Fehler für dieses Foto erneut. Die automatische Einstellung bleibt unverändert.";
 "info.map.label" = "Karte des Aufnahmeorts";
 "wb.key.space" = "Leertaste";
 "wb.showCaption" = "Abmessungen und Dateigröße anzeigen";

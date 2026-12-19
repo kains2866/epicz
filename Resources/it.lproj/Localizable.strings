@@ -1440,6 +1440,8 @@ Trascina una cartella o un'immagine per aprire";
 "info.map.session" = "Mostra mappa consente richieste a Mappe per questa cartella in questa finestra o solo per questa foto in Foto. Mostra sempre vale per tutte le finestre.";
 "info.map.always" = "Mostra sempre";
 "info.map.failed" = "Impossibile caricare la mappa";
+"info.map.retry" = "Riprova a caricare la mappa";
+"guide.mapRetry" = "Se il caricamento della mappa non riesce, riprova per questa foto senza cambiare il caricamento automatico.";
 "info.map.label" = "Mappa del luogo dello scatto";
 "wb.key.space" = "Spazio";
 "wb.showCaption" = "Mostra dimensioni e peso del file";

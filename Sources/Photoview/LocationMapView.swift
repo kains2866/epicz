@@ -101,6 +101,7 @@ final class LocationMapView: NSView {
     private let pin = PinView()
     private let spinner = NSProgressIndicator()
     private let failedLabel = NSTextField(labelWithString: L10n.t("info.map.failed", "地图加载不了"))
+    private var retryButton: NSButton?
     private let showButton = NSButton(title: L10n.t("info.map.show", "显示地图"), target: nil, action: nil)
     private let noteLabel = NSTextField(wrappingLabelWithString: L10n.t("info.map.note", "地图来自 Apple 地图，需要联网加载"))
     private let alwaysButton = NSButton(title: L10n.t("info.map.always", "以后自动显示"), target: nil, action: nil)
@@ -176,7 +177,7 @@ final class LocationMapView: NSView {
             spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
             failedLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            failedLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            failedLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -15),
             placeholder.centerXAnchor.constraint(equalTo: centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
             placeholder.widthAnchor.constraint(lessThanOrEqualToConstant: width - 24),
@@ -310,6 +311,25 @@ final class LocationMapView: NSView {
         imageView.isHidden = state != .loaded
         pin.isHidden = state != .loaded
         failedLabel.isHidden = state != .failed
+        retryButton?.isEnabled = false
+        retryButton?.removeFromSuperview()
+        retryButton = nil
+        if state == .failed, let key = targetKey {
+            let retry = NSButton(title: L10n.t("info.map.retry", "重试加载地图"), target: self, action: #selector(retryClicked(_:)))
+            retry.identifier = .init("info.map.retry")
+            retry.controlSize = .small
+            retry.setAccessibilityLabel(retry.title)
+            retry.translatesAutoresizingMaskIntoConstraints = false
+            retryButton = retry
+            retryKey = key
+            addSubview(retry)
+            NSLayoutConstraint.activate([
+                retry.centerXAnchor.constraint(equalTo: centerXAnchor),
+                retry.topAnchor.constraint(equalTo: failedLabel.bottomAnchor, constant: 8),
+                retry.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -12),
+            ])
+        }
+        setAccessibilityRole(state == .loaded ? .image : .group)
         placeholder.isHidden = state != .placeholder
         if state == .loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         toolTip = state == .loaded ? L10n.t("exif.openMaps", "在「地图」中打开") : nil
@@ -317,6 +337,13 @@ final class LocationMapView: NSView {
     }
 
     // MARK: - 操作
+
+    private var retryKey: String?
+    @objc private func retryClicked(_ sender: NSButton) {
+        guard sender === retryButton, state == .failed, retryKey == targetKey, !isHiddenOrHasHiddenAncestor else { return }
+        manuallyRequested = true
+        startLoading(after: 0)
+    }
 
     @objc private func showClicked() {
         guard state == .placeholder else { return }
@@ -369,7 +396,7 @@ final class LocationMapView: NSView {
         applyColors()
         // 深浅色换了：地图也要换一张；还在占位的不用管
         guard window != nil, targetKey != nil, shouldLoad,
-              state == .loaded || state == .loading || state == .failed else { return }
+              state == .loaded || state == .loading else { return }
         if let cached = LocationMap.cache.object(forKey: cacheKey() as NSString) {
             cancelWork()
             display(cached)

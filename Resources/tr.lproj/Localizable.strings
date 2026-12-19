@@ -1440,6 +1440,8 @@ Açmak için klasör veya resim sürükleyin";
 "info.map.session" = "Haritayı Göster, bu pencerede bu klasör için, Fotoğraflar’da ise yalnızca bu fotoğraf için Apple Haritalar isteklerine izin verir. Her Zaman Göster tüm pencereler için geçerlidir.";
 "info.map.always" = "Her zaman göster";
 "info.map.failed" = "Harita yüklenemedi";
+"info.map.retry" = "Haritayı yeniden yükle";
+"guide.mapRetry" = "Harita yüklenmezse otomatik yükleme ayarını değiştirmeden bu fotoğraf için yeniden deneyin.";
 "info.map.label" = "Fotoğrafın çekildiği yerin haritası";
 "wb.key.space" = "Boşluk";
 "wb.showCaption" = "Boyutları ve dosya boyutunu göster";

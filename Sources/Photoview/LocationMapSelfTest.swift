@@ -347,6 +347,31 @@ extension ViewerViewController {
         at(1.2) {
             T.check(calls.count - n0 == 1, "failure: no retry loop (calls \(calls.count - n0))")
             failNext = false
+            let retry = map?.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "info.map.retry" }
+            T.check(retry?.isHidden == false && retry?.accessibilityLabel()?.isEmpty == false && retry?.refusesFirstResponder == false,
+                    "failed map has an accessible keyboard retry")
+            retry?.performClick(nil)
+            retry?.performClick(nil)
+            T.check(calls.count - n0 == 2 && retry?.isEnabled == false && !LocationMap.autoShow, "double retry starts only one manual request")
+        }
+        at(0.5) { T.check(map?.state == .loaded && !LocationMap.autoShow, "retry succeeds without changing preferences") }
+        at(0) {
+            let provider = LocationMap.provider
+            defer { LocationMap.provider = provider }
+            var replies: [(NSImage?) -> Void] = []
+            LocationMap.provider = { _, finish in replies.append(finish); return {} }
+            other.usesFolderSessionPreference = false
+            other.show(latitude: 15, longitude: 16, link: nil)
+            other.debugShowClicked()
+            replies.first?(nil)
+            let button = other.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "info.map.retry" }
+            button?.performClick(nil)
+            other.show(latitude: 16, longitude: 17, link: nil)
+            replies.last?(NSImage(size: other.bounds.size))
+            T.check(replies.count == 2 && other.state == .placeholder && other.shownCoordinateKey == nil && !other.sessionAuto,
+                    "Photos retry is limited to the failed target and late success cannot replace the new photo")
+            other.reset()
+            other.usesFolderSessionPreference = true
         }
 
         // 10 设置里打开了自动显示：直接加载
@@ -412,7 +437,7 @@ extension ViewerViewController {
         at(0.8) {
             T.check(calls.count == n0, "panel hidden before the debounce ended: zero requests (\(calls.count - n0))")
             T.check((map?.state ?? .idle) == .idle, "hidden panel: map is idle (no pending work)")
-            self.toggleInfoPanel(nil)
+            self.exifPanel.isHidden = false
         }
         at(0.9) {
             T.check(map?.state == .loaded && map?.shownCoordinateKey == tokyo && calls.count - n0 == 1, "reopened panel loads the map once (calls \(calls.count - n0))")

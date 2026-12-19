@@ -1440,6 +1440,8 @@ Arrastra una carpeta o imagen para abrir";
 "info.map.session" = "Mostrar mapa permite consultas a Mapas de Apple para esta carpeta en esta ventana o solo para esta foto en Fotos. Mostrar siempre se aplica a todas las ventanas.";
 "info.map.always" = "Mostrar siempre";
 "info.map.failed" = "No se puede cargar el mapa";
+"info.map.retry" = "Volver a cargar el mapa";
+"guide.mapRetry" = "Si el mapa falla, vuelve a intentarlo para esta foto sin cambiar la carga automática.";
 "info.map.label" = "Mapa del lugar donde se tomó la foto";
 "wb.key.space" = "Espacio";
 "wb.showCaption" = "Mostrar dimensiones y tamaño de archivo";

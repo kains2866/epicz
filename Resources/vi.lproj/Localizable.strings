@@ -1440,6 +1440,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "info.map.session" = "Hiện bản đồ cho phép gửi yêu cầu đến Bản đồ Apple cho thư mục này trong cửa sổ này, hoặc chỉ cho ảnh này trong Ảnh. Luôn hiện áp dụng cho mọi cửa sổ.";
 "info.map.always" = "Luôn hiện tự động";
 "info.map.failed" = "Không tải được bản đồ";
+"info.map.retry" = "Thử tải lại bản đồ";
+"guide.mapRetry" = "Nếu không tải được bản đồ, hãy thử lại cho ảnh này mà không đổi cài đặt tải tự động.";
 "info.map.label" = "Bản đồ nơi chụp ảnh";
 "wb.key.space" = "Phím cách";
 "wb.showCaption" = "Hiện kích thước ảnh và dung lượng tệp";

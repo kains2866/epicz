@@ -1457,6 +1457,8 @@ Esc  先关掉右上角的照片信息
 "info.map.session" = "「显示地图」允许本窗口在当前文件夹内向 Apple 地图请求地图。在系统照片图库中仅限当前照片。「以后自动显示」适用于所有窗口。";
 "info.map.always" = "以后自动显示";
 "info.map.failed" = "地图加载不了";
+"info.map.retry" = "重试加载地图";
+"guide.mapRetry" = "地图加载失败时，可仅为当前照片重试，不会更改自动加载设置。";
 "info.map.label" = "拍摄地点地图";
 "wb.key.space" = "空格";
 "wb.showCaption" = "显示尺寸和文件大小";
