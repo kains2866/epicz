@@ -715,13 +715,13 @@ final class EpiczLUTPanel: NSWindowController {
             guard let presets = library.presets, (remove ? library.assets : library.archived).contains(asset) else {
                 throw EpiczLUTError.invalidPresetStore
             }
-            if remove {
-                let exports = try EpiczExportPresetStore(directory: store.rootDirectory.deletingLastPathComponent()).list()
+            guard remove else { return try store.setArchived(false, asset: asset) }
+            let exports = EpiczExportPresetStore(directory: store.rootDirectory.deletingLastPathComponent(), lutStore: store)
+            try exports.archiveLUT(asset) { references in
                 let names = presets.filter { $0.lut.id == asset.id }.map { "LUT · " + $0.name }
-                    + exports.filter { $0.lut?.assetID == asset.id }.map { L10n.t("exp.preset.menu", "导出预设") + " · " + $0.name }
+                    + references.map { L10n.t("exp.preset.menu", "导出预设") + " · " + $0 }
                 guard names.isEmpty && !inUse else { throw PanelError.referenced(names) }
             }
-            try store.setArchived(remove, asset: asset)
         }
 
         func load(_ asset: EpiczLUTAsset, store injected: EpiczLUTStore?) throws -> EpiczLUT {

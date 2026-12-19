@@ -305,7 +305,11 @@ package struct EpiczLUTStore: Sendable {
         }
         let appDirectory = base.appendingPathComponent(directoryName,
                                                        isDirectory: true)
-        return Self(rootDirectory: appDirectory.appendingPathComponent("LUTs", isDirectory: true))
+        return Self(applicationDirectory: appDirectory)
+    }
+
+    package init(applicationDirectory: URL) {
+        self.init(rootDirectory: applicationDirectory.appendingPathComponent("LUTs", isDirectory: true))
     }
 
     package func importCube(from source: URL, reusing candidates: [EpiczLUTAsset] = [],
@@ -384,6 +388,9 @@ package struct EpiczLUTStore: Sendable {
         try EpiczLUT.validateIntensity(intensity)
         _ = try load(lut)
         return try withPresetLock { directory in
+            guard try !archive(at: directory).contains(where: { $0.asset.id == lut.id }) else {
+                throw EpiczLUTError.missingLUT(lut.id)
+            }
             var presets = try readPresets(at: directory)
             let match = presets.firstIndex(where: { $0.name == name })
             let preset = EpiczLUTPreset(id: match.map { presets[$0].id } ?? UUID(), name: name,

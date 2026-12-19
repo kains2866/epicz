@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 import EpiczLUTCore
@@ -102,13 +103,13 @@ package struct ExportPresetRecord: Equatable {
 }
 
 package struct ExportPresetFile {
-    private static let writeLock = NSLock()
-
     package let directory: URL
+    private let lutStore: EpiczLUTStore
     package var fileURL: URL { directory.appendingPathComponent("ExportPresets.json") }
 
-    package init(directory: URL) {
+    package init(directory: URL, lutStore: EpiczLUTStore? = nil) {
         self.directory = directory
+        self.lutStore = lutStore ?? EpiczLUTStore(applicationDirectory: directory)
     }
 
     package func list() throws -> [ExportPresetRecord] {
@@ -142,6 +143,9 @@ package struct ExportPresetFile {
 
     package func save(_ preset: ExportPresetRecord, replacingExisting: Bool = false) throws {
         try write { presets in
+            if let id = preset.lut?.assetID, try lutStore.archivedAssets().contains(where: { $0.id == id }) {
+                throw EpiczLUTError.missingLUT(id)
+            }
             if replacingExisting {
                 let index = try Self.requiredIndex(of: preset.name, in: presets)
                 var updated = presets
@@ -193,15 +197,36 @@ package struct ExportPresetFile {
         return index
     }
 
-    private func write(_ update: ([ExportPresetRecord]) throws -> [ExportPresetRecord]) throws {
-        Self.writeLock.lock()
-        defer { Self.writeLock.unlock() }
-        let presets = try update(list())
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Document(presets: presets.map(StoredPreset.init)))
+    // Lock the directory because atomic replacement changes the JSON file's inode.
+    // Always take this lock before the LUT preset lock, including across app instances.
+    private func withLockedPresets(_ body: ([ExportPresetRecord]) throws -> Void) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: fileURL, options: .atomic)
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw EpiczLUTError.fileAccess(directory, errno) }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            if errno != EINTR { throw EpiczLUTError.fileAccess(directory, errno) }
+        }
+        try body(list())
+    }
+
+    package func archiveLUT(_ asset: EpiczLUTAsset, validate: ([String]) throws -> Void) throws {
+        try withLockedPresets { presets in
+            let names = presets.filter { $0.lut?.assetID == asset.id }.map(\.name)
+            try validate(names)
+            guard names.isEmpty else { throw EpiczLUTError.invalidPreset }
+            try lutStore.setArchived(true, asset: asset)
+        }
+    }
+
+    private func write(_ update: ([ExportPresetRecord]) throws -> [ExportPresetRecord]) throws {
+        try withLockedPresets { current in
+            let presets = try update(current)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(Document(presets: presets.map(StoredPreset.init)))
+            try data.write(to: fileURL, options: .atomic)
+        }
     }
 
     private struct Document: Codable {
