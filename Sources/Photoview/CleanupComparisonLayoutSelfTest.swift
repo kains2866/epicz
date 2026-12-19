@@ -40,17 +40,14 @@ import AppKit
         for button in views.compactMap({ $0 as? NSButton }) {
             guard let id = button.identifier?.rawValue, id.hasPrefix("cleanup.") else { continue }
             let key = String(id.dropFirst(8))
-            if ["actions", "later", "both", "deleteAll", "ignore", "complete", "keep", "stage"].contains(key) || key.hasSuffix(".0") || key.hasSuffix(".1") {
-                controls.append((key.replacingOccurrences(of: "unlock", with: "lock"), button))
+            if ["actions", "later", "retain", "deleteAll", "keep", "stage"].contains(key) || key.hasSuffix(".0") || key.hasSuffix(".1") {
+                controls.append((key, button))
             }
         }
         for (side, pane) in panes.enumerated() {
             guard let panel = pane.superview, let id = comparison.photoID(side: side), let name = flow.run?.photos[id]?.name,
                   let label = panel.subviews.first(where: { !$0.isHidden && ($0.toolTip == name || ($0 as? NSButton)?.action == NSSelectorFromString("selectPhoto:")) }) else { return nil }
             controls.append(("name.\(side)", label))
-            if let badge = panel.subviews.compactMap({ $0 as? CleanupComparisonBadges }).first, badge.onPress != nil {
-                controls.append(("source.\(side)", badge))
-            }
         }
         targets = controls
     }

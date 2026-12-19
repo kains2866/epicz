@@ -216,8 +216,6 @@ extension CleanupWindowController: NSMenuDelegate {
         let section: CleanupSection
         weak var run: CleanupRun?
         var versions = [CleanupKey]()
-        var source: CleanupKeptSource?
-        var keptKey: CleanupKey?
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -233,52 +231,15 @@ extension CleanupWindowController: NSMenuDelegate {
                 }
             }
         }
-        if let focused, focused.record == nil {
-            for id in focused.ids { addKeptSources(id, to: menu) }
-        }
         let maintenance = actionKeys.filter { ["full", "stop", "undo", "staleDrafts"].contains($0) }
         if menu.numberOfItems > 1 && !maintenance.isEmpty { menu.addItem(.separator()) }
         addCommands(maintenance, to: menu, ids: selected)
-    }
-
-    func showKeptMenu(_ id: String, at badge: NSView) {
-        let menu = NSMenu()
-        addKeptSources(id, to: menu)
-        if menu.numberOfItems > 0 { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: badge.bounds.maxY), in: badge) }
-    }
-
-    private func addKeptSources(_ id: String, to menu: NSMenu) {
-        guard !stale, !checking, !mutation.isBusy, let run, run.valid, run.historyCurrent,
-              let photo = run.photos[id], decisions?.isKept(photo.key) == true else { return }
-        let sources = keptSources(for: photo.key)
-        guard !sources.isEmpty else { return }
-        let side = comparisonSide(id).map { $0 == 0 ? "A · " : "B · " } ?? ""
-        let label = cleanupText("keptSources") + " · " + side + photo.name
-        let target: NSMenu
-        if sources.count > 1 {
-            target = NSMenu()
-            menu.addItem(withTitle: label, action: nil, keyEquivalent: "").submenu = target
-        } else { target = menu }
-        for source in sources {
-            var detail = cleanupText(source.canRemove ? "removeKeep" : "noSource")
-            if let row = source.row {
-                let others = row.ids.filter { $0 != id }.compactMap { run.photos[$0]?.name }
-                detail = others.prefix(2).joined(separator: ", ") + (others.count > 2 ? "…" : "")
-            }
-            if let date = source.records.first?.date { detail += " · " + date.formatted(date: .numeric, time: .standard) }
-            let title = sources.count > 1 ? detail : label + " · " + detail
-            let item = target.addItem(withTitle: title, action: #selector(performAction(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = Command(key: "keptSources", ids: [id], rowID: row?.id, section: section,
-                                             run: run, source: source, keptKey: photo.key)
-        }
     }
 
     func reviewMenu(ids: Set<String>) -> NSMenu? {
         guard !ids.isEmpty, !checking, !mutation.isBusy else { return nil }
         let keys = availableActions(for: ids).filter { !["stop", "full", "undo", "suggested", "deleteAll", "remove", "staleDrafts"].contains($0) }
         let menu = NSMenu()
-        if ids.count == 1, let id = ids.first { addKeptSources(id, to: menu) }
         addCommands(keys, to: menu, ids: ids)
         return menu.numberOfItems == 0 ? nil : menu
     }
@@ -322,7 +283,6 @@ extension CleanupWindowController: NSMenuDelegate {
     @objc private func performAction(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? Command, let scan = action.run, scan === run,
               action.section == section, action.rowID == row?.id else { return }
-        if let key = action.keptKey, let source = action.source { showKeptSource(source, key: key); return }
         if !action.versions.isEmpty {
             guard action.versions.count == focused?.ids.count,
                   action.versions == focused?.ids.compactMap({ scan.photoForReview($0)?.key }) else { return }

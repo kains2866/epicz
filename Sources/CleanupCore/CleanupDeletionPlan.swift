@@ -4,11 +4,13 @@ public struct CleanupResource: Hashable, Sendable {
     public let id: String
     public let bytes: Int64?
     public let hardLink: Bool
+    package let standaloneVersion: String?
 
-    public init(id: String, bytes: Int64? = nil, hardLink: Bool = false) {
+    public init(id: String, bytes: Int64? = nil, hardLink: Bool = false, standaloneVersion: String? = nil) {
         self.id = id
         self.bytes = bytes
         self.hardLink = hardLink
+        self.standaloneVersion = standaloneVersion
     }
 }
 
@@ -51,7 +53,7 @@ package struct CleanupFileProtections {
     private var keptLinks = Set<CleanupKey>()
 
     package init(history: [CleanupReviewRecord]) {
-        for record in history where record.kind == .locked || record.kind == .keepBoth {
+        for record in history where record.kind == .locked || record.kind == .keepBoth || record.kind == .retained {
             for key in record.keys {
                 let inode = CleanupResourceIdentity.inodeID(forLink: key.id)
                 if record.kind == .locked {
@@ -103,6 +105,7 @@ public struct CleanupDeletionPlan: Sendable {
     public let keys: Set<CleanupKey>
     public let items: [CleanupDeletionItem]
     public let retained: Set<CleanupKey>
+    public let overriddenKeeps: Set<CleanupKey>
     public let requiresConfirmation: Bool
     public let bytes: Int64
     public let unknownCount: Int
@@ -113,7 +116,8 @@ public struct CleanupDeletionPlan: Sendable {
     /// Pass all current group memberships, including overlaps, and only explicitly
     /// accepted exact suggestions in automatic mode. Source order breaks ties.
     @MainActor public init(items input: [CleanupDeletionItem], groups: [Set<CleanupKey>],
-                           requested: Set<CleanupKey>, decisions: CleanupDecisions, mode: Mode = .manual) {
+                           requested: Set<CleanupKey>, decisions: CleanupDecisions, mode: Mode = .manual,
+                           allowKeepOverride: Bool = false) {
         self.mode = mode
         revision = decisions.revision
         var unique = [String: CleanupDeletionItem]()
@@ -150,10 +154,11 @@ public struct CleanupDeletionPlan: Sendable {
             for key in members { memberships[key, default: []].append(index) }
         }
         var selected = Set<CleanupKey>()
+        let mayOverride = mode == .manual && allowKeepOverride
         for item in ordered {
             let key = item.key
             guard decisions.canDelete, requested.contains(key), verified.contains(key), !excluded.contains(key),
-                  !decisions.isLocked(key), !decisions.isKept(key),
+                  mayOverride || !decisions.isProtected(key),
                   decisions.isStaged(key) == (mode == .review) else { continue }
             let indices = memberships[key] ?? []
             if mode == .exactSuggestion && (indices.isEmpty || indices.contains(where: { remaining[$0] <= 1 })) {
@@ -167,13 +172,19 @@ public struct CleanupDeletionPlan: Sendable {
         // other owners, including transitive overlaps through RAW/MOV/XMP files.
         var owners = [String: [CleanupKey]]()
         var protected = Set<String>()
+        let overridable = mayOverride ? selected.filter(decisions.isProtected) : []
         for item in input {
             for resource in item.allResources {
                 if selected.contains(item.key) {
                     owners[resource.id, default: []].append(item.key)
-                    // A paired file can itself be a locked photo outside this scope.
-                    if decisions.isLocked(CleanupKey(id: resource.id, version: item.key.version)) {
+                    // A RAW may have been kept before it became a JPEG companion.
+                    let resourceKey = unique[resource.id]?.key ?? CleanupKey(id: resource.id, version: resource.standaloneVersion ?? "")
+                    if decisions.isProtected(resourceKey), !overridable.contains(resourceKey) {
                         protected.insert(resource.id)
+                    }
+                    if let version = resource.standaloneVersion, version != resourceKey.version {
+                        let standalone = CleanupKey(id: resource.id, version: version)
+                        if decisions.isProtected(standalone), !overridable.contains(standalone) { protected.insert(resource.id) }
                     }
                 } else {
                     protected.insert(resource.id)
@@ -188,6 +199,7 @@ public struct CleanupDeletionPlan: Sendable {
             }
         }
         keys = selected
+        overriddenKeeps = selected.intersection(overridable)
         items = ordered.filter { selected.contains($0.key) }
         retained = Set(input.map(\.key)).subtracting(selected).subtracting(existing)
         requiresConfirmation = selected.contains { key in
@@ -216,10 +228,11 @@ public struct CleanupDeletionPlan: Sendable {
         hardLinks = links
     }
 
-    @MainActor public func stage(in decisions: CleanupDecisions, confirmedLast: Bool = false) throws {
+    @MainActor public func stage(in decisions: CleanupDecisions, confirmedLast: Bool = false, confirmedKeepOverride: Bool = false) throws {
         guard mode != .review else { throw CleanupReviewError.invalidDecision }
         try check(decisions, confirmedLast: confirmedLast)
-        try decisions.setStaged(true, for: keys)
+        guard overriddenKeeps.isEmpty || confirmedKeepOverride else { throw CleanupReviewError.confirmationRequired }
+        try decisions.setStaged(true, for: keys, overriding: overriddenKeeps)
     }
 
     /// Check immediately before acting on an explicitly confirmed final review.

@@ -2,9 +2,10 @@ import AppKit
 import CleanupCore
 
 enum CleanupSection: String, CaseIterable {
-    case duplicate, visual, similar, quality, later, kept, ignored, done, locked, pending
-    var flat: Bool { self == .quality || self == .pending || self == .locked }
+    case duplicate, visual, similar, quality, kept, pending
+    var flat: Bool { !groupsPhotos }
     var groupsPhotos: Bool { self == .duplicate || self == .visual || self == .similar }
+    var toReview: Bool { groupsPhotos || self == .quality }
     var title: String {
         switch self {
         case .duplicate: return CleanupCategory.duplicate.title
@@ -22,17 +23,7 @@ struct CleanupRow {
     var keeperVotes: Int?
     var keeperReasons = [String: CleanupBurst.Reason]()
     var crop: CGRect?
-    var records: [CleanupReviewRecord] = []
     var pendingPrefix = ""
-    var record: CleanupReviewRecord? { records.first }
-
-    @MainActor func fullyProtected(_ photos: [String: CleanupPhoto], missing: Set<String>, decisions: CleanupDecisions) -> Bool {
-        guard record == nil, ids.count > 1 else { return false }
-        return ids.allSatisfy { id in
-            guard let key = photos[id]?.key, !key.version.isEmpty, !missing.contains(id), !decisions.isStaged(key) else { return false }
-            return decisions.isKept(key) || decisions.isLocked(key)
-        }
-    }
 
     func keeperExplanation(photos: [String: CleanupPhoto]) -> String? {
         guard let votes = keeperVotes else { return nil }
@@ -44,7 +35,7 @@ struct CleanupRow {
             guard let reason = keeperReasons[id], let photo = photos[id] else { continue }
             let label: String
             switch reason {
-            case .locked, .kept: label = cleanupText(reason.rawValue)
+            case .locked, .kept: label = cleanupText("kept")
             default: label = cleanupText("reason." + reason.rawValue)
             }
             if ids.count == 2 { lines.append(label); continue }
@@ -56,46 +47,7 @@ struct CleanupRow {
     }
 }
 
-struct CleanupKeptSource {
-    let row: CleanupRow?
-    let records: [CleanupReviewRecord]
-    let canRemove: Bool
-}
-
 @MainActor enum CleanupReviewState {
-    static func keptSources(for key: CleanupKey, in rows: [CleanupRow], history: [CleanupReviewRecord],
-                            fullScope: Bool) -> [CleanupKeptSource] {
-        let visible = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-        let related = history.filter { record in
-            guard record.kind == .keepBoth else { return false }
-            if record.keys.contains(key) { return true }
-            return key.id.hasPrefix("files:") && CleanupFileProtections(history: [record]).isKept(key)
-        }
-        var sources = [CleanupKeptSource]()
-        for (batch, records) in Dictionary(grouping: related, by: { $0.batchID ?? $0.id }) {
-            let row = visible[batch.uuidString]
-            let visiblePairs = Set(row?.records ?? [])
-            if let row, !visiblePairs.isDisjoint(with: records) {
-                sources.append(CleanupKeptSource(row: row, records: row.records, canRemove: false))
-            }
-            // A partially visible batch can still protect this photo through
-            // unmatched pairs. Never remove an unrelated pair in that batch.
-            let missing = records.filter { !visiblePairs.contains($0) }
-            if !missing.isEmpty { sources.append(CleanupKeptSource(row: nil, records: missing, canRemove: fullScope)) }
-        }
-        return sources.sorted { ($0.records.first?.date ?? .distantPast) > ($1.records.first?.date ?? .distantPast) }
-    }
-
-    static func keptKeys(in photos: [String: CleanupPhoto], decisions: CleanupDecisions,
-                         history: [CleanupReviewRecord]? = nil) -> Set<CleanupKey> {
-        let kept = (history ?? decisions.history).filter { $0.kind == .keepBoth }
-        guard !kept.isEmpty else { return [] }
-        // Folder keys can inherit protection when the link count changes.
-        if photos.first?.key.hasPrefix("files:") == true {
-            return Set(photos.values.lazy.map(\.key).filter { decisions.isKept($0) })
-        }
-        return Set(kept.lazy.flatMap(\.keys).filter { photos[$0.id]?.key == $0 })
-    }
 
     static func pendingBytes(for keys: Set<CleanupKey>, run: CleanupRun, decisions: CleanupDecisions) -> Int64? {
         guard case .folder = run.source, run.valid, run.finished, run.photos.count == run.total,
@@ -106,7 +58,7 @@ struct CleanupKeptSource {
                   decisions.isStaged(key), !decisions.isKept(key), !decisions.isLocked(key),
                   !run.missing.contains(key.id), photo.digest != nil, let file = photo.file else { return nil }
             items.append(.init(key: key, bytes: file.bytes, hardLink: file.hardLink,
-                               resources: file.companionIDs.map { CleanupResource(id: $0, bytes: 0) }))
+                               resources: file.companionResources))
         }
         return bundleBytes(items, companionOwners: run.companionOwners, decisions: decisions) { run.photos[$0] != nil }
     }
@@ -115,15 +67,19 @@ struct CleanupKeptSource {
     // may itself be the primary file of a photo that stays in the folder.
     static func bundleBytes(_ items: [CleanupDeletionItem], companionOwners: [String: [String]],
                             decisions: CleanupDecisions, isPrimary: (String) -> Bool) -> Int64? {
-        let ids = Set(items.map(\.key.id))
+        let keys = Dictionary(items.map { ($0.key.id, $0.key) }, uniquingKeysWith: { first, _ in first })
         var resources = Set<String>()
         var total: Int64 = 0
         for item in items {
             guard let bytes = item.bytes, bytes >= 0, !item.hardLink else { return nil }
+            for companion in item.resources {
+                if let version = companion.standaloneVersion,
+                   decisions.isProtected(.init(id: companion.id, version: version)) { return nil }
+            }
             for resource in [item.key.id] + item.resources.map(\.id) {
-                guard resources.insert(resource).inserted, ids.contains(resource) || !isPrimary(resource),
-                      !(companionOwners[resource] ?? []).contains(where: { !ids.contains($0) }),
-                      !decisions.isLocked(.init(id: resource, version: "")) else { return nil }
+                guard resources.insert(resource).inserted, keys[resource] != nil || !isPrimary(resource),
+                      !(companionOwners[resource] ?? []).contains(where: { keys[$0] == nil }),
+                      !decisions.isProtected(keys[resource] ?? .init(id: resource, version: "")) else { return nil }
             }
             let (next, overflow) = total.addingReportingOverflow(bytes)
             guard !overflow else { return nil }
@@ -153,13 +109,12 @@ struct CleanupKeptSource {
         return store.makeSession()
     }
 
-    static func rows(_ section: CleanupSection, run: CleanupRun, decisions: CleanupDecisions,
-                     history: [CleanupReviewRecord]? = nil, expanded: Set<UUID> = []) -> [CleanupRow] {
+    static func rows(_ section: CleanupSection, run: CleanupRun, decisions: CleanupDecisions) -> [CleanupRow] {
         let photos = run.photos
         var rows = [CleanupRow]()
         switch section {
         case .duplicate:
-            let decided = Set((history ?? decisions.history).lazy.filter { $0.keys.count == 2 }.flatMap(\.keys))
+            let decided = Set(decisions.keptPairKeys)
             for (digest, ids) in run.session.duplicates.sorted(by: { $0.key < $1.key }) {
                 // All members have the same digest. Separate already decided
                 // pairs when a later batch introduces a new member.
@@ -167,22 +122,22 @@ struct CleanupKeptSource {
                 guard available.count > 1 else { continue }
                 if decided.isDisjoint(with: available) {
                     rows.append(CleanupRow(id: digest, ids: available.map(\.id), title: section.title,
-                        keeper: available.first(where: decisions.isLocked)?.id ?? available[0].id))
+                        keeper: available.first(where: decisions.isProtected)?.id ?? available[0].id))
                     continue
                 }
                 var groups = [[CleanupKey]]()
                 for key in available {
                     if let index = groups.firstIndex(where: { group in
-                        group.allSatisfy { decisions.isPending($0, key, exact: true) }
+                        group.allSatisfy { decisions.isPending($0, key, honorLegacyReviews: false) }
                     }) { groups[index].append(key) } else { groups.append([key]) }
                 }
                 for (i, group) in groups.enumerated() {
                     if group.count > 1 {
                         rows.append(CleanupRow(id: i == 0 ? digest : digest + group[0].id, ids: group.map(\.id), title: section.title,
-                                               keeper: group.first(where: decisions.isLocked)?.id ?? group[0].id))
+                                               keeper: group.first(where: decisions.isProtected)?.id ?? group[0].id))
                     }
                     for prior in groups.prefix(i) {
-                        for a in prior { for b in group where decisions.isPending(a, b, exact: true) {
+                        for a in prior { for b in group where decisions.isPending(a, b, honorLegacyReviews: false) {
                             rows.append(CleanupRow(id: digest + a.id + b.id, ids: [a.id, b.id], title: section.title))
                         } }
                     }
@@ -206,39 +161,13 @@ struct CleanupKeptSource {
                     rows[index].pendingPrefix = "#\(index + 1) · "
                 } else { firstByName[photo.name] = index }
             }
-        case .quality, .locked:
+        case .quality, .kept:
             for id in run.order {
                 guard let photo = photos[id] else { continue }
-                let include = section == .locked ? decisions.isLocked(photo.key)
-                    : (photo.closed || photo.blurry) && !decisions.isSeen(photo.key) && !decisions.isStaged(photo.key)
+                let kept = decisions.isProtected(photo.key)
+                let include = section == .kept ? kept
+                    : (photo.closed || photo.blurry) && !kept && !decisions.isStaged(photo.key)
                 if include { rows.append(CleanupRow(id: id, ids: [id], title: section.title)) }
-            }
-        default:
-            var batches = [UUID: Int]()
-            for record in history ?? decisions.history {
-                switch (section, record.kind) {
-                case (.later, .later), (.kept, .keepBoth), (.ignored, .notSimilar), (.done, .completed), (.done, .seen):
-                    break
-                default: continue
-                }
-                guard record.keys.allSatisfy({ photos[$0.id]?.key == $0 }) else { continue }
-                let batch = record.batchID ?? record.id
-                if let index = batches[batch] {
-                    rows[index].records.append(record)
-                } else {
-                    batches[batch] = rows.count
-                    rows.append(CleanupRow(id: batch.uuidString, ids: record.keys.map(\.id), title: section.title, records: [record]))
-                }
-            }
-            return rows.flatMap { row -> [CleanupRow] in
-                guard row.records.count > 1, let batch = row.record?.batchID else { return [row] }
-                let ids = Set(row.records.flatMap(\.keys).map(\.id)).sorted()
-                let count = L10n.f("cleanup.ui.pairCount", "%d 对", row.records.count)
-                let summary = CleanupRow(id: row.id, ids: ids, title: "\(section.title) · \(count)", records: row.records)
-                guard expanded.contains(batch) else { return [summary] }
-                return [summary] + row.records.map {
-                    CleanupRow(id: $0.id.uuidString, ids: $0.keys.map(\.id), title: section.title, records: [$0])
-                }
             }
         }
         return rows
@@ -251,7 +180,7 @@ struct CleanupKeptSource {
         var edges = [(String, String)]()
         for match in matches where (match.evidence == nil) == (section == .similar) {
             guard let a = photos[match.a], let b = photos[match.b], a.digest == nil || a.digest != b.digest,
-                  decisions.isPending(a.key, b.key) else { continue }
+                  decisions.isPending(a.key, b.key, honorLegacyReviews: false) else { continue }
             pairs[[a.id, b.id]] = match
             // Crop coordinates are specific to one ordered pair. Keep its wider frame pinned.
             if let evidence = match.evidence, evidence.crop == nil { edges.append((a.id, b.id)) }
@@ -274,7 +203,7 @@ struct CleanupKeptSource {
             if evidence.contains(where: \.colorShift) { labels.append(cleanupText("color")) }
             if evidence.contains(where: \.transformed) { labels.append(cleanupText("transform")) }
             if evidence.contains(where: \.compressed) { labels.append(cleanupText("compression")) }
-            let protected = ids.compactMap { photos[$0]?.key }.first { decisions.isLocked($0) || decisions.isKept($0) }
+            let protected = ids.compactMap { photos[$0]?.key }.first(where: decisions.isProtected)
             let keeper = protected?.id ?? ids.max { votes[$0, default: 0] < votes[$1, default: 0] }
             var reasons = [String: CleanupBurst.Reason]()
             if protected == nil, let keeper {

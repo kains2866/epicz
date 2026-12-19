@@ -227,12 +227,11 @@ import PhotoKitProtocolCore
         photos.present()
         if let content = photos.window?.contentView {
             let views = descendants(content)
-            let reviewed = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.section.done" }
-            reviewed?.performClick(nil)
-            check(photos.section == .done && !photos.isScanFinished && photos.rows.isEmpty, "empty review during an active scan")
-            check(views.compactMap { $0 as? NSTextField }.contains {
-                !$0.isHidden && $0.stringValue.contains(cleanupText("seen")) && $0.stringValue.contains(cleanupText("complete"))
-            }, "empty reviewed section explains how to review while scanning")
+            check(CleanupSection.allCases == [.duplicate, .visual, .similar, .quality, .kept, .pending],
+                  "Cleanup exposes only matching, quality, kept and pending sections")
+            let keptButton = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.section.kept" }
+            keptButton?.performClick(nil)
+            check(photos.section == .kept && !photos.isScanFinished && photos.rows.isEmpty, "empty Kept list during an active scan")
             let pendingButton = views.compactMap { $0 as? NSButton }.first {
                 $0.identifier?.rawValue == "cleanup.pending" && !$0.isHiddenOrHasHiddenAncestor
             }
@@ -247,21 +246,18 @@ import PhotoKitProtocolCore
         while !review.isScanFinished && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
         check(review.run?.session.checked == 3 && review.run?.session.skippedVideos == 1, "folder skips standalone video")
         check(review.rows.count == 1 && review.rows.first?.ids.count == 3, "all three resources grouped")
-        if let run = review.run, let decisions = review.decisions, let root = review.window?.contentView {
+        if let run = review.run, let decisions = review.decisions {
             let keys = run.order.compactMap { run.photos[$0]?.key }
-            guard keys.count == 3, let shared = run.photos[keys[0].id] else { return 1 }
-            do { try decisions.setDecision(.later, between: keys[1], and: keys[2]) } catch { return 1 }
+            guard keys.count == 3 else { return 1 }
+            do {
+                try decisions.setDecision(.later, between: keys[0], and: keys[1])
+                try decisions.setDecision(.completed, between: keys[1], and: keys[2], exact: true)
+            } catch { return 1 }
             review.refresh()
-            review.debugFocusFirst()
-            review.debugTogglePreview(); review.debugTogglePreview()
-            review.performReviewAction("keep", targets: [shared.id])
-            let extra = L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", shared.name, 1)
-            let feedback = descendants(root).first { $0.identifier?.rawValue == "cleanup.feedback" } as? NSTextField
-            check(review.focused?.ids == [shared.id, keys[2].id] && feedback?.stringValue.contains(extra) == false,
-                  "only the comparison now on screen contains the retained photo")
-            review.undoReview()
-            review.undoReview()
-            review.leave()
+            check(review.rows.count == 1 && Set(review.rows.flatMap(\.ids)) == Set(keys.map(\.id)) &&
+                  decisions.history.count == 2, "legacy Later and Finished records leave the exact group intact")
+            do { try decisions.undo(); try decisions.undo() } catch { return 1 }
+            review.refresh()
         }
         check(!source.requests.isEmpty && source.requests.allSatisfy { !$0.network }, "Photos is local only")
         photos.restart()
@@ -861,23 +857,22 @@ import PhotoKitProtocolCore
             $0.toolTip?.contains(tie) == true && $0.accessibilityLabel()?.contains(tie) == true
         }, "the comparison star exposes the same deciding metric")
         if let target = liveWindow.focused, let panel = liveWindow.window, let store = liveWindow.decisions,
-           let first = pair.photoID(side: 0).flatMap({ liveWindow.run?.photos[$0] }),
-           let second = pair.photoID(side: 1).flatMap({ liveWindow.run?.photos[$0] }),
+           target.ids.count >= 2, let first = liveWindow.run?.photos[target.ids[0]], let second = liveWindow.run?.photos[target.ids[1]],
            let x = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
-               context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
-            check(liveWindow.helpContext.lines.contains { $0.hasPrefix("X ") && $0.contains(first.name) && $0.contains(second.name) },
-                  "ignore names both displayed targets")
-            let ignore = descendants(content).first { $0.identifier?.rawValue == "cleanup.ignore" } as? NSButton
-            check(ignore?.isHiddenOrHasHiddenAncestor == false && ignore?.toolTip?.contains(cleanupText("ignoreHint")) == true,
-                  "Not similar explains pair scope")
+                context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
+            check(!liveWindow.helpContext.lines.contains { $0.hasPrefix("X ") } && !liveWindow.actionKeys.contains("ignore"),
+                  "similar comparisons omit the old dismissal command")
             panel.appearance = NSAppearance(named: .darkAqua)
             try? await Task.sleep(for: .milliseconds(150))
             capturePanel(panel, "similar-comparison")
+            let before = store.history
             panel.sendEvent(x)
-            check(store.decision(first.key, second.key) == .notSimilar && store.staged.isEmpty, "X ignores exactly the displayed versions")
-            liveWindow.undoReview()
-            check(liveWindow.focused?.id == target.id && store.decision(first.key, second.key) == nil, "undo returns to that comparison")
-        } else { check(false, "two current candidates for X") }
+            check(store.history == before && liveWindow.focused?.id == target.id, "X leaves the current comparison and decisions intact")
+            do { try store.setDecision(.notSimilar, between: first.key, and: second.key) } catch { return 1 }
+            liveWindow.refresh()
+            check(liveWindow.rows.contains { $0.id == target.id } && store.decision(first.key, second.key) == .notSimilar,
+                  "a stored Not similar decision leaves the matching result available")
+        } else { check(false, "two current candidates for legacy dismissal compatibility") }
         liveLibrary.cleanupNamespace = "another-library"
         liveWindow.libraryChanged()
         liveWindow.refresh()
@@ -927,6 +922,23 @@ import PhotoKitProtocolCore
             operation()
             timer.invalidate()
             check(presented && controller.decisions?.staged == before && !controller.checking, "\(label) can be cancelled without changing the draft")
+        }
+        func confirmKeepOverride(accept: Bool, operation: () -> Void) {
+            var presented = false
+            let warning = L10n.f("cleanup.ui.overrideKeep", "%d 张照片已保留。将它们加入待删除会覆盖之前的保留决定。", 1)
+            let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let root = NSApp.modalWindow?.contentView else { return }
+                    presented = true
+                    check(descendants(root).compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains(warning) },
+                          "manually queuing a protected photo warns that its keep decision will be replaced")
+                    if accept { NSApp.stopModal(withCode: .alertFirstButtonReturn) } else { NSApp.abortModal() }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            operation()
+            timer.invalidate()
+            check(presented, "manual staging asks before overriding protection")
         }
         let albumSource = SearchFakeLibrary()
         albumSource.cleanupNamespace = "fixture"
@@ -1028,14 +1040,14 @@ import PhotoKitProtocolCore
         window.makeFirstResponder(review.grid)
         button.removeFromSuperview()
         if let decisions = review.decisions, let first = review.run?.photos.values.first {
-            do { try decisions.setSeen(true, for: first.key) } catch { return 1 }
+            do { try decisions.retain([first.key]) } catch { return 1 }
             let undo = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
             do {
                 try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                     let target = NSApp.target(forAction: undo.action!, to: nil, from: undo) as? NSMenuItemValidation
                     check(target?.validateMenuItem(undo) == true, "undo initially available")
                     check(NSApp.sendAction(undo.action!, to: nil, from: undo), "send Edit menu undo")
-                    check(!decisions.isSeen(first.key) && target?.validateMenuItem(undo) == false, "undo reverts the active review once")
+                    check(!decisions.isProtected(first.key) && target?.validateMenuItem(undo) == false, "undo reverts the active review once")
                 }
             } catch { check(false, "focus cleanup for menu routing") }
         }
@@ -1138,10 +1150,8 @@ import PhotoKitProtocolCore
                         check(review.selected == Set(group.ids.prefix(2)), "select two photos")
                         probe.checkpoint(label + "-two", capture: true)
                         box.performClick(nil)
-                        review.performReviewAction("lock", targets: [group.ids[1]])
-                        probe.checkpoint("locked")
-                        review.undoReview()
-                        probe.checkpoint("undo")
+                        review.feedback("sample.jpg", undoable: true)
+                        probe.checkpoint("feedback")
                         probe.bar.dismiss()
                     }
                 }
@@ -1194,7 +1204,7 @@ import PhotoKitProtocolCore
                 }
             }
             check(action("keep.0")?.isEnabled == true && action("stage.1")?.isEnabled == true, "direct comparison actions")
-            check(action("both")?.accessibilityHelp() == cleanupText("bothHint"), "Keep all explains protection across groups")
+            check(action("retain")?.accessibilityHelp() == cleanupText("retainHint"), "Keep explains where to find the retained photos")
             func queueGroup(_ ids: [String]) {
                 let before = review.decisions?.staged ?? []
                 let keys = Set(ids.compactMap { review.run?.photos[$0]?.key })
@@ -1219,8 +1229,8 @@ import PhotoKitProtocolCore
             check(action("keep") == nil && action("keep.0")?.title.contains("2") == true,
                   "one checked photo has no duplicate keep button and the card shows its impact")
             check(action("keep.0")?.toolTip?.hasSuffix("(1)") == true && action("keep.1")?.toolTip?.hasSuffix("(2)") == true &&
-                  action("lock.0")?.toolTip?.hasSuffix("(L)") == true && action("stage.1")?.toolTip?.hasSuffix("(⌫)") == true &&
-                  action("both")?.toolTip?.hasSuffix("(B)") == true && action("later")?.toolTip?.hasSuffix("(S)") == true,
+                  action("stage.1")?.toolTip?.hasSuffix("(⌫)") == true &&
+                  action("retain")?.toolTip?.hasSuffix("(B)") == true && action("later")?.toolTip?.hasSuffix("(S)") == true,
                   "card and group tooltips show their shortcuts")
             boxes.last?.performClick(nil)
             check(batchHint(in: content) == nil && action("keep")?.title.contains("2") == true && review.selected.count == 2,
@@ -1299,42 +1309,29 @@ import PhotoKitProtocolCore
                 return (try? Data(contentsOf: url)) == data
             }, "cancelled and stale group staging make no file or library writes")
             queueGroup(group.ids)
-            for (code, character, category) in [(UInt16(1), "s", CleanupSection.later), (11, "b", .kept)] {
-                check(review.helpContext.lines.contains { $0.hasPrefix("↑") } && !review.helpContext.lines.contains { $0.hasPrefix("X ") },
-                      "three exact copies offer candidate navigation, not ignore")
-                key(code, character)
-                guard let run = review.run, let decisions = review.decisions else { return 1 }
-                let history = CleanupReviewState.rows(category, run: run, decisions: decisions)
-                if category == .kept {
-                    let expected = Set(group.ids.compactMap { run.photos[$0]?.key })
-                    check(CleanupReviewState.keptKeys(in: run.photos, decisions: decisions) == expected &&
-                          review.debugReviewSummary.contains(L10n.f("cleanup.ui.keptPhotos", "已保留 %d 张", 3)),
-                          "the summary counts each kept version once")
-                }
-                check(review.rows.isEmpty && history.count == 1 && Set(history[0].ids) == Set(group.ids) && decisions.staged.isEmpty,
-                      "\(character) moves the whole group to \(category) without queuing photos")
-                action("undo")?.performClick(nil)
-                check(review.focused?.id == group.id && decisions.history.isEmpty, "undo \(category) returns to the same group")
-            }
-            action("complete")?.performClick(nil)
-            review.section = .done
-            review.refresh()
-            check(review.rows.count == 1 && review.rows.first?.ids.count == 3 && review.decisions?.history.count == 3
-                  && review.decisions?.staged.isEmpty == true, "finish shows one batch and preserves the three underlying pairs")
-            key(36, "\r")
-            check(action("deleteAll") == nil, "history never offers group deletion")
-            check(!review.helpContext.lines.contains { line in ["1 ", "2 ", "L ", "B ", "⌫"].contains(where: line.hasPrefix) },
-                  "history comparison advertises no editing commands")
-            key(51, "\u{7f}")
-            check(review.decisions?.staged.isEmpty == true, "Delete cannot queue a photo behind the read-only history cards")
-            if review.focused != nil { review.leave() }
-            review.performReviewAction("expandPairs")
-            check(review.rows.count == 4, "one batch summary expands into three individual pairs")
-            review.performReviewAction("collapsePairs")
-            check(review.rows.count == 1, "collapse restores one summary")
-            review.performReviewAction("restore")
-            check(review.focused?.id == group.id && review.section == .duplicate && review.decisions?.history.isEmpty == true,
-                  "reopening a review jumps to the matching comparison and removes its pairs")
+            guard let retainRun = review.run, let retainComparison = views.compactMap({ $0 as? CleanupComparisonView }).first,
+                  let aID = retainComparison.photoID(side: 0), let bID = retainComparison.photoID(side: 1),
+                  let aKey = retainRun.photos[aID]?.key, let bKey = retainRun.photos[bID]?.key,
+                  let remaining = group.ids.first(where: { $0 != aID && $0 != bID }) else { return 1 }
+            check(review.helpContext.lines.contains { $0.hasPrefix("↑") } &&
+                  !review.helpContext.lines.contains { $0.hasPrefix("X ") || $0.hasPrefix("L ") } &&
+                  Set(review.actionKeys).isDisjoint(with: ["both", "complete", "ignore", "lock", "seen", "restore"]),
+                   "three exact copies offer candidate navigation and the current review commands")
+            key(49, " ")
+            key(11, "b")
+            check(action("retain") == nil && groupStore.history.isEmpty, "single-pane preview cannot keep a hidden photo")
+            key(49, " ")
+            key(11, "b")
+            let keptRows = CleanupReviewState.rows(.kept, run: retainRun, decisions: groupStore)
+            check(keptRows.allSatisfy { $0.ids.count == 1 } && keptRows.count == 2 &&
+                  Set(keptRows.flatMap(\.ids)) == [aID, bID], "B keeps the two displayed photos and lists each once")
+            check(groupStore.history.count == 1 && groupStore.decision(aKey, bKey) == .keepBoth && groupStore.staged.isEmpty,
+                   "keeping A and B records just their pair decision without queuing any photos")
+            let availableMatches = CleanupReviewState.rows(.duplicate, run: retainRun, decisions: groupStore).map { Set($0.ids) }
+            check(Set(availableMatches) == Set([Set([aID, remaining]), Set([bID, remaining])]),
+                   "each match with the third photo remains available")
+            action("undo")?.performClick(nil)
+            check(review.focused?.id == group.id && groupStore.history.isEmpty, "undo Keep returns to the same group")
             review.leave()
             review.debugSelect(.duplicate)
             review.selected = [group.ids[2]]
@@ -1350,31 +1347,47 @@ import PhotoKitProtocolCore
             panes.first?.imageView.onMouseDown?()
             check(compare?.activeID == group.ids[0], "clicking A moves the keyboard target to A")
             key(37, "l")
-            check(review.focused != nil && review.run?.photos[group.ids[0]].map { review.decisions?.isLocked($0.key) == true } == true,
-                  "locking the active photo keeps the comparison open")
-            check(badges.contains { !$0.isHiddenOrHasHiddenAncestor && $0.toolTip?.contains(cleanupText("locked")) == true && $0.toolTip?.contains(firstCopy) == false },
-                  "a manual lock replaces the default suggestion reason")
-            let firstName = review.run?.photos[group.ids[0]]?.name ?? "missing photo"
-            let singleQueued = L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", 1)
-            check(hasFeedback(firstName) && action("keep.1")?.title.contains("1") == true && action("keep.0")?.title.contains("2") == true &&
-                  action("keep.1")?.accessibilityLabel()?.contains(singleQueued) == true,
-                  "keeping B with A locked shows that only one of three photos will be queued")
-            check(review.reviewMenu(ids: [group.ids[1]])?.items.contains { $0.title == singleQueued } == true,
-                  "the B menu also counts only the unprotected third photo")
+            check(review.focused?.id == group.id && groupStore.history.isEmpty, "L leaves the active comparison and decisions intact")
+            let firstName = member.name
+            do { try groupStore.setLocked(true, for: member.key) } catch { return 1 }
+            review.refresh()
+            check(groupStore.isProtected(member.key) && badges.contains {
+                !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true
+            }, "an old lock appears as Kept in comparison")
+            let twoQueued = L10n.f("cleanup.ui.keepQueue", "保留这张（%d 张待删）", 2)
+            check(action("keep.1")?.accessibilityLabel()?.contains(twoQueued) == true &&
+                  review.reviewMenu(ids: [group.ids[1]])?.items.contains { $0.title == twoQueued } == true,
+                   "the card and menu count both photos affected by an explicit comparison choice")
             for (name, size) in layouts.prefix(4) {
                 window.appearance = NSAppearance(named: name)
                 window.setContentSize(size)
                 await capture("keep-locked", name, size)
             }
-            key(19, "2")
-            check(review.decisions?.staged.map(\.id) == [group.ids[2]] && review.focused?.ids == Array(group.ids.prefix(2)),
-                  "keeping B leaves A locked and queues only the third photo")
-            action("undo")?.performClick(nil)
-            check(review.focused?.ids == group.ids && review.decisions?.staged.isEmpty == true && compare?.activeID == group.ids[0],
-                  "undo restores the three-photo group with A still active")
-            queueGroup(Array(group.ids.dropFirst()))
-            key(37, "l")
-            check(hasFeedback(firstName) && action("keep.1")?.title.contains("2") == true, "unlock refreshes the count and names the file")
+            confirmKeepOverride(accept: false) { key(19, "2") }
+            check(groupStore.staged.isEmpty && groupStore.isProtected(member.key), "cancelling the comparison choice preserves the old lock")
+            guard let keptCopy = retainRun.photos[group.ids[1]]?.key, let candidate = retainRun.photos[group.ids[2]]?.key else { return 1 }
+            do { try groupStore.retain([keptCopy]) } catch { return 1 }
+            review.leave()
+            let suggestions = Timer(timeInterval: 0.1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard NSApp.modalWindow != nil else { return }
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                }
+            }
+            RunLoop.main.add(suggestions, forMode: .modalPanel)
+            review.performReviewAction("suggested")
+            suggestions.invalidate()
+            guard groupStore.staged == [candidate] else {
+                check(false, "automatic suggestions queue only the unprotected exact duplicate"); return 1
+            }
+            check(groupStore.isProtected(member.key) && groupStore.isProtected(keptCopy),
+                   "automatic suggestions preserve both the old lock and the keep decision")
+            do { try groupStore.undo(); try groupStore.undo(); try groupStore.undo() } catch { return 1 }
+            review.refresh()
+            review.selected = [member.id]
+            review.debugFocusFirst()
+            key(36, "\r")
+            panes.first?.imageView.onMouseDown?()
             key(51, "\u{7f}")
             check(review.decisions?.staged.map(\.id) == [group.ids[0]], "stage moves only the selected photo to the draft")
             check(review.focused?.ids.count == 2, "continue comparing remaining candidates in place")
@@ -1386,7 +1399,6 @@ import PhotoKitProtocolCore
                 window.setContentSize(size)
                 await capture("pair", name, size)
             }
-            // Keep-all decisions in other groups protect both versions, even after unlocking B.
             guard let decisions = review.decisions, let pair = review.focused,
                   let a = review.run?.photos[pair.ids[0]], let b = review.run?.photos[pair.ids[1]] else { return 1 }
             let prior = decisions.staged
@@ -1411,79 +1423,57 @@ import PhotoKitProtocolCore
                 review.undoReview()
                 check(review.focused?.ids == pair.ids && decisions.staged == prior, "undo restores the pair after a menu choice")
             }
-            review.menuNeedsUpdate(pairMenu)
-            let oldCommand = pairMenu.items.firstIndex { $0.title == review.actionTitle("stage", ids: [a.id]) }
             do {
-                let peer = CleanupKey(id: "files:other-group", version: "1")
-                try decisions.setDecision(.keepBoth, between: a.key, and: peer)
-                try decisions.setDecision(.keepBoth, between: b.key, and: peer)
+                try decisions.retain([a.key])
                 try decisions.setLocked(true, for: b.key)
             } catch { return 1 }
             review.refresh()
-            if let oldCommand { pairMenu.performActionForItem(at: oldCommand) }
-            check(decisions.staged == prior, "an already-open menu cannot queue a newly protected version")
-            check(action("deleteAll")?.isEnabled == false && !review.actionKeys.contains("deleteAll"),
-                  "a fully protected group keeps Delete all disabled")
-            check(badges.filter { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true }.count == 2,
-                  "both cards identify earlier keep decisions, including the locked photo")
-            func stageCommand(_ side: Int) -> NSMenuItem? {
-                review.menuNeedsUpdate(pairMenu)
-                return pairMenu.items.first { $0.title == review.actionTitle("stage", ids: [pair.ids[side]]) }
+            let keptBadges = badges.filter {
+                !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true
             }
-            for side in 0...1 {
-                let item = stageCommand(side)
-                check(item?.isEnabled == false && item?.toolTip?.contains(cleanupText("kept")) == true,
-                      "unavailable pair menu commands explain cross-group protection")
-            }
-            for name in ["keep.0", "keep.1"] {
-                let button = action(name)
-                check(button?.isEnabled == false && button?.accessibilityHelp()?.contains(cleanupText("kept")) == true,
-                      "protected \(name) stays visible and explains the affected photo")
-            }
+            check(keptBadges.count == 2 && keptBadges.allSatisfy { $0.accessibilityRole() == .staticText },
+                   "both kept and legacy locked photos have static Kept badges")
+            check(review.reviewMenu(ids: [a.id])?.items.contains {
+                $0.title.contains(cleanupText("keptSources")) || $0.title.contains(cleanupText("removeKeep"))
+            } != true, "the photo menu offers no history or keep-source commands")
             guard let protectedProbe = CleanupComparisonLayoutSelfTest(review, directory: screenshots, check: check) else { return 1 }
             for (name, size) in layouts {
                 window.appearance = NSAppearance(named: name)
                 window.setContentSize(size)
                 await capture("protected", name, size)
-                let label = "sources-\(Int(size.width))-\(name == .aqua ? "light" : "dark")"
+                let label = "protected-feedback-\(Int(size.width))-\(name == .aqua ? "light" : "dark")"
                 await protectedProbe.measure(label) {
-                    review.feedback(cleanupText("keptHint"))
+                    review.feedback(cleanupText("retainHint"))
                     protectedProbe.checkpoint(label, capture: true)
-                    review.feedback(String(repeating: cleanupText("keptHint") + " ", count: 6))
+                    review.feedback(String(repeating: cleanupText("retainHint") + " ", count: 6))
                     protectedProbe.checkpoint("long-hint")
                     check(content.bounds.size == size, "a long hint without Undo cannot grow the comparison window")
                     protectedProbe.bar.dismiss()
                 }
             }
-            key(18, "1")
-            key(19, "2")
-            key(51, "\u{7f}")
-            check(decisions.staged == prior && review.focused?.ids == pair.ids, "disabled shortcuts leave protected photos alone")
-            check(!review.helpContext.lines.contains { $0.hasPrefix("1 ") || $0.hasPrefix("2 ") || $0.hasPrefix("⌫") },
-                  "help omits unavailable keep and pending shortcuts")
-            action("unlock.1")?.performClick(nil)
-            check(!decisions.isLocked(b.key) && stageCommand(1)?.isEnabled == false,
-                  "unlocking does not override an earlier keep decision")
-            check(action("complete")?.isEnabled == true, "protected pairs can be completed without creating new protections")
-            if let menu = review.reviewMenu(ids: [b.id]), let index = menu.items.firstIndex(where: { $0.title.contains(cleanupText("removeKeep")) }) {
-                let other = decisions.makeSession()
-                do {
-                    let peer = CleanupKey(id: "files:other-group", version: "1")
-                    try other.setDecision(nil, between: b.key, and: peer)
-                    try other.setDecision(.keepBoth, between: b.key, and: peer)
-                } catch { return 1 }
-                menu.performActionForItem(at: index)
-                check(decisions.isKept(b.key), "a stale menu cannot remove the replacement decision from a second window")
-                guard let fresh = review.reviewMenu(ids: [b.id]), let remove = fresh.items.firstIndex(where: { $0.title.contains(cleanupText("removeKeep")) }) else { return 1 }
-                fresh.performActionForItem(at: remove)
-                check(!decisions.isKept(b.key) && decisions.isKept(a.key) && decisions.staged == prior, "release just the unmatched keep decision")
-                review.undoReview()
-                check(decisions.isKept(b.key), "an orphaned keep decision can be restored")
-            } else { check(false, "an unfiltered folder offers a way to resolve an unmatched keep record") }
-            do { try decisions.remove(decisions.history.filter { $0.kind == .keepBoth }) } catch { return 1 }
+            review.menuNeedsUpdate(pairMenu)
+            let title = review.actionTitle("stage", ids: [a.id])
+            guard let stageA = pairMenu.items.firstIndex(where: { $0.title == title && $0.isEnabled }) else { return 1 }
+            confirmKeepOverride(accept: false) { pairMenu.performActionForItem(at: stageA) }
+            check(decisions.staged == prior && decisions.isProtected(a.key), "cancelling from the comparison preserves Kept")
+            confirmKeepOverride(accept: true) { pairMenu.performActionForItem(at: stageA) }
+            check(decisions.staged == prior.union([a.key]) && !decisions.isProtected(a.key) && decisions.isProtected(b.key),
+                   "confirming from the comparison queues only the named photo")
+            review.undoReview()
+            check(decisions.staged == prior && decisions.isProtected(a.key), "undo restores protection and the comparison")
+            review.section = .kept
+            review.leave()
+            check(review.rows.count == 2 && review.rows.allSatisfy { $0.ids.count == 1 },
+                   "Kept presents retained and old locked photos as single rows")
+            review.selected = [b.id]
             review.refresh()
-            check(stageCommand(1)?.isEnabled == true && action("keep.0")?.isEnabled == true &&
-                  action("keep.0")?.toolTip?.hasSuffix("(1)") == true, "clearing protections restores actions and shortcuts")
+            confirmKeepOverride(accept: true) { action("stage")?.performClick(nil) }
+            check(decisions.staged == prior.union([b.key]) && !decisions.isProtected(b.key) &&
+                  review.rows.flatMap(\.ids) == [a.id], "explicit staging from Kept overrides the legacy lock and refreshes the list")
+            review.undoReview()
+            check(decisions.staged == prior && decisions.isProtected(b.key), "undo restores the legacy lock to Kept")
+            do { try decisions.undo(); try decisions.undo() } catch { return 1 }
+            review.refresh()
             action("pending")?.performClick(nil)
             check(review.section == .pending && review.rows.count == 1, "direct access to pending deletion")
             review.selected = [group.ids[0]]
@@ -1502,22 +1492,30 @@ import PhotoKitProtocolCore
             check(review.decisions?.staged == [outside], "a partial scope cannot discard unrelated drafts")
             if let decisions = review.decisions, let run = review.run {
                 let keys = group.ids.compactMap { run.photos[$0]?.key }
+                guard keys.count == 3 else { return 1 }
                 do {
-                    try decisions.setDecision(.completed, among: keys, exact: true)
+                    try decisions.setSeen(true, for: keys[0])
                     try decisions.setLocked(true, for: keys[0])
                     try decisions.setStaged(true, for: Set(keys.dropFirst()))
                 } catch { return 1 }
-                for category in [CleanupSection.done, .locked, .pending, .quality] {
+                for category in [CleanupSection.kept, .pending, .quality] {
+                    if category == .quality {
+                        do { try decisions.setLocked(false, for: keys[0]) } catch { return 1 }
+                    }
                     review.section = category
-                    review.refresh()
+                    review.leave()
+                    if category == .quality {
+                        check(decisions.isSeen(keys[0]) && review.rows.flatMap(\.ids) == [keys[0].id],
+                               "a legacy seen record leaves a quality issue available")
+                    }
                     check(!review.rows.isEmpty, "\(category) contains fixture photos")
-                    if category == .quality || category == .locked {
+                    if category == .quality || category == .kept {
                         check(action("primary")?.title == cleanupText("view") && action("primary")?.toolTip?.contains("↩") == true,
-                              "single-photo grids offer View and its shortcut")
+                               "single-photo grids offer View and its shortcut")
                     }
                     if category == .pending {
                         check(review.grid.numberOfSections == 1 && review.grid.numberOfItems(inSection: 0) == 2,
-                              "two pending photos share a single grid")
+                               "two pending photos share a single grid")
                         review.selected = [keys[1].id]
                         review.refresh()
                         let trash = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.primary" }
@@ -1530,22 +1528,20 @@ import PhotoKitProtocolCore
                         window.setContentSize(size)
                         await capture(category.rawValue, name, size)
                     }
-                    if category == .locked || category == .quality {
+                    if category == .quality {
                         review.debugFocusFirst()
                         key(36, "\r")
                         let hints = review.helpContext.lines
-                        let lockAction = cleanupText(category == .locked ? "unlock" : "lock")
-                        check(review.focused?.ids == [keys[0].id] && hints.contains("L   " + lockAction) &&
-                              !hints.contains { $0.hasPrefix("␣") || $0.hasPrefix("1 ") || $0.hasPrefix("2 ") },
-                              "single-photo help describes only the active photo in \(category)")
-                        if category == .locked {
-                            key(37, "l")
-                            check(!decisions.isLocked(keys[0]), "L unlocks the photo named by locked preview help")
-                        } else {
-                            check(hints.contains("⌫   " + cleanupText("stage")), "quality preview offers to queue an eligible photo")
-                            cancelConfirmation("quality preview last copy", destructive: false) { key(51, "\u{7f}") }
-                            check(!decisions.isStaged(keys[0]), "cancelling the quality shortcut leaves the remaining copy untouched")
-                        }
+                        check(review.focused?.ids == [keys[0].id] && hints.contains { $0.hasPrefix("B ") } &&
+                              !hints.contains { $0.hasPrefix("L ") || $0.hasPrefix("␣") || $0.hasPrefix("1 ") || $0.hasPrefix("2 ") },
+                               "single-photo quality help offers Keep and describes the active photo")
+                        check(hints.contains("⌫   " + cleanupText("stage")), "quality preview offers to queue an eligible photo")
+                        cancelConfirmation("quality preview last copy", destructive: false) { key(51, "\u{7f}") }
+                        check(!decisions.isStaged(keys[0]), "cancelling the quality shortcut leaves the remaining copy untouched")
+                        key(11, "b")
+                        check(decisions.isProtected(keys[0]) && !decisions.isStaged(keys[0]) &&
+                              CleanupReviewState.rows(.kept, run: run, decisions: decisions).flatMap(\.ids) == [keys[0].id],
+                               "B keeps a single quality photo and lists it in Kept")
                         if review.focused != nil { review.leave() }
                     }
                     review.selected = []
@@ -1755,14 +1751,13 @@ import PhotoKitProtocolCore
         check(panes.count == 2 && panel.firstResponder === panes[0].imageView && !panes[0].isHiddenOrHasHiddenAncestor,
               "Space focuses the visible A image")
         press(37, "l")
-        check(flow.run?.photos[firstID].map { flow.decisions?.isLocked($0.key) == true } == true,
-              "L locks the photo opened from the grid")
-        press(6, "z", modifiers: .command)
+        check(flow.decisions?.history.isEmpty == true && comparison.activeID == firstID,
+               "the old lock shortcut leaves single-photo preview and decisions intact")
         press(53, "\u{1b}")
         check(panel.firstResponder === flow.grid && flow.current == flow.rows.first?.id, "Escape focuses the originating grid group")
         selectGrid([a, secondB], last: secondB)
         let checked = flow.selected
-        check(checked.count == 2 && Set(flow.actionKeys).isDisjoint(with: ["both", "later", "complete", "ignore"]),
+        check(checked.count == 2 && Set(flow.actionKeys).isDisjoint(with: ["retain", "later"]),
               "a cross-group selection cannot apply a decision to just the last group")
         press(36, "\r")
         check(comparison.activeID == flow.rows[1].ids[1] && flow.selected == [flow.rows[1].ids[1]],
@@ -1806,14 +1801,26 @@ import PhotoKitProtocolCore
         defer { modalCheck.invalidate() }
         guard let root = panel.contentView, let first = groups.first,
               let probe = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
-        await probe.measure("lock-timer") {
-            probe.checkpoint("before-lock", capture: true)
-            press(37, "l")
-            check(flow.focused?.ids == first.ids && !probe.bar.isHidden, "lock stays on the pair")
-            probe.checkpoint("lock-feedback", capture: true)
+        guard let flowDecisions = flow.decisions, let firstKey = flow.run?.photos[first.ids[0]]?.key else { return 1 }
+        let beforeLater = flowDecisions.history
+        let beforeLaterUndo = flowDecisions.lastUndoTime
+        check(flow.helpContext.lines.contains { $0.hasPrefix("S ") }, "comparison help advertises Later")
+        press(1, "s")
+        check(flow.focused?.id == groups[1].id && flow.rows.map(\.id) == groups.map(\.id) &&
+              flowDecisions.history == beforeLater && flowDecisions.lastUndoTime == beforeLaterUndo,
+               "S opens the next comparison and leaves the skipped group and decisions intact")
+        press(53, "\u{1b}")
+        check(flow.rows.contains { $0.id == first.id } && flow.grid.numberOfSections == groups.count,
+               "the skipped comparison stays in its original grid")
+        flow.current = first.id
+        press(36, "\r")
+        do { try flowDecisions.retain([firstKey]) } catch { return 1 }
+        await probe.measure("feedback-timer") {
+            flow.feedback("sample.jpg", undoable: true)
+            probe.checkpoint("keep-feedback", capture: true)
             await probe.exerciseTimer(flow, realTime: true)
             press(6, "z", modifiers: .command)
-            probe.checkpoint("undo-lock", capture: true)
+            probe.checkpoint("undo-keep", capture: true)
             probe.bar.dismiss()
         }
         panel.setContentSize(NSSize(width: 1040, height: 720))
@@ -1870,10 +1877,8 @@ import PhotoKitProtocolCore
                     sample.checkpoint(label + "-empty", capture: true)
                     flow.feedback("sample.jpg")
                     sample.checkpoint("short")
-                    flow.performReviewAction("lock", targets: [row.ids[1]])
-                    sample.checkpoint(label + "-locked", capture: true)
-                    flow.undoReview()
-                    sample.checkpoint("undo")
+                    flow.feedback(String(repeating: "sample.jpg ", count: 10))
+                    sample.checkpoint(label + "-long", capture: true)
                     sample.bar.dismiss()
                     flow.run?.update?(true)
                     sample.checkpoint("published")
@@ -1920,11 +1925,13 @@ import PhotoKitProtocolCore
         check(flow.focused?.id == groups[8].id && flow.decisions?.staged.count == 8,
               "a second undo follows the preceding decision back to its pair")
         press(18, "1")
-        if let decisions = flow.decisions, let group = flow.rows.first, let photo = flow.run?.photos[group.ids[0]], let content = panel.contentView {
-            flow.performReviewAction("lock", targets: [photo.id])
+        if let decisions = flow.decisions, let group = flow.focused, let content = panel.contentView {
+            flow.performReviewAction("retain", targets: Set(group.ids))
             let feedback = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.undo" }
             check(feedback?.isHiddenOrHasHiddenAncestor == false, "feedback offers to undo the latest decision")
-            do { try decisions.makeSession().setLocked(false, for: photo.key) } catch { return 1 }
+            let records = decisions.history.filter { $0.kind == .keepBoth && Set($0.keys.map(\.id)) == Set(group.ids) }
+            guard records.count == 1 else { return 1 }
+            do { try decisions.makeSession().remove(records) } catch { return 1 }
             feedback?.performClick(nil)
             check(decisions.staged.count == 9 && decisions.canUndo, "stale feedback cannot undo an unrelated earlier draft")
             let staged = decisions.staged, last = decisions.lastUndoTime
@@ -1935,6 +1942,7 @@ import PhotoKitProtocolCore
             check(decisions.staged == staged && decisions.lastUndoTime == last, "neither Command-Z nor delayed feedback can change stale decisions")
         }
         flow.finish(nil)
+        modalCheck.invalidate() // The remaining tests exercise intentional confirmations.
         let skipping = CleanupWindowController(parent: owner, source: .folder(sample)) { _ in }
         skipping.present()
         let skipDeadline = Date().addingTimeInterval(40)
@@ -1957,57 +1965,42 @@ import PhotoKitProtocolCore
             check(skipStore.staged.isEmpty && skipping.focused?.id == originalRows.first?.id, "ten mouse choices undo in order")
             skipping.leave()
         }
-        let lockedKeys = [1, 3, 5, 7].flatMap { originalRows[$0].ids }.compactMap { skipRun.photos[$0]?.key }
-        do { try skipStore.setLocked(true, for: Set(lockedKeys)) } catch { check(false, "lock four pairs: \(error)"); return 1 }
+        let lockedGroups: Set<Int> = [1, 3, 5, 7]
+        let lockedKeys = lockedGroups.sorted().flatMap { originalRows[$0].ids }.compactMap { skipRun.photos[$0]?.key }
+        do { try skipStore.setLocked(true, for: Set(lockedKeys)) } catch { check(false, "seed four legacy locked pairs: \(error)"); return 1 }
         skipping.refresh()
         skipping.debugFocusFirst()
         skipping.debugTogglePreview(); skipping.debugTogglePreview()
-        for index in [0, 2, 4, 6, 8, 9] {
-            check(skipping.focused?.id == originalRows[index].id, "skip protected rows before group \(index + 1)")
-            if index == 2, let panel = skipping.window {
-                for code: UInt16 in [123, 124] {
-                    if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                        windowNumber: panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
-                        panel.sendEvent(event)
-                    }
-                    check(skipping.focused?.id == originalRows[code == 123 ? 1 : 2].id, "manual browsing includes protected rows")
-                }
+        for index in originalRows.indices {
+            check(skipping.focused?.id == originalRows[index].id, "review reaches group \(index + 1) in grid order")
+            if lockedGroups.contains(index) {
+                let before = skipStore.history
+                guard let content = skipping.window?.contentView,
+                      let later = descendants(content).compactMap({ $0 as? NSButton }).first(where: {
+                          $0.identifier?.rawValue == "cleanup.later" && !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled
+                      }) else { return 1 }
+                later.performClick(nil)
+                check(skipStore.history == before, "Later leaves the existing protection intact")
+            } else {
+                skipping.performReviewAction("keep", targets: [originalRows[index].ids[0]])
             }
-            skipping.performReviewAction("keep", targets: [originalRows[index].ids[0]])
         }
-        check(skipping.focused == nil && skipping.rows.count == 4 && skipStore.staged.count == 6,
-              "six choices leave four protected groups accessible without new decisions")
-        check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.protectedGroups", "%d 组受保护", 4)) &&
-              !skipping.debugReviewSummary.contains(cleanupText("reviewedAll")), "the grid still identifies protected groups")
-        skipping.window?.contentView?.layoutSubtreeIfNeeded()
-        let headers = skipping.grid.visibleSupplementaryViews(ofKind: NSCollectionView.elementKindSectionHeader)
-        check(headers.contains { $0.toolTip?.contains(originalRows[1].title + " · " + cleanupText("protectedGroup")) == true },
-              "protected groups retain their match type")
+        check(skipping.focused == nil && skipping.rows.map(\.id) == lockedGroups.sorted().map { originalRows[$0].id } &&
+              skipStore.staged.count == 6, "the four skipped pairs remain accessible after reviewing the other six")
+        check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.remaining", "还需对比 %d 组", 4)),
+              "the grid counts the skipped comparisons as remaining")
         let queuedBytes = skipStore.staged.compactMap { skipRun.photos[$0.id]?.file?.bytes }.reduce(0, +)
         check(CleanupReviewState.pendingBytes(for: skipStore.staged, run: skipRun, decisions: skipStore) == queuedBytes && queuedBytes > 0,
               "only verified, distinct files contribute to the estimated pending size")
         skipping.undoReview()
         check(skipping.focused?.id == originalRows[9].id && skipStore.staged.count == 5, "undo targets the actual last decision")
-        check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.remaining", "还需对比 %d 组", 1)), "undo restores remaining group count")
+        check(skipping.debugReviewSummary.contains(L10n.f("cleanup.ui.remaining", "还需对比 %d 组", 5)), "undo restores remaining group count")
         if let key = skipRun.photos[originalRows[9].ids[0]]?.key, let peer = skipRun.photos[originalRows[1].ids[0]]?.key {
-            do { try skipStore.setDecision(.keepBoth, between: key, and: peer) } catch { check(false, "make keep record: \(error)"); return 1 }
+            do { try skipStore.retain([key, peer]) } catch { return 1 }
             skipping.refresh()
-            guard let root = skipping.window?.contentView else { return 1 }
-            func hearts() -> [CleanupComparisonBadges] {
-                descendants(root).compactMap { $0 as? CleanupComparisonBadges }.filter {
-                    !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.contains(cleanupText("kept")) == true
-                }
-            }
-            check(hearts().contains { $0.onPress != nil }, "a current comparison links to the keep source")
-            let keptMenu = skipping.reviewMenu(ids: [key.id])
-            let command = keptMenu?.items.first { $0.title.contains(cleanupText("keptSources")) }
-            check(command != nil, "a protected photo links to the decision that protects it")
-            if let keptMenu, let command { keptMenu.performActionForItem(at: keptMenu.index(of: command)) }
-            check(skipping.section == .kept && skipping.focused?.records.contains { $0.keys.contains(key) } == true &&
-                  skipStore.isKept(key) && skipStore.staged.count == 5, "viewing the source leaves every decision intact")
-            check(hearts().count == 2 && hearts().allSatisfy { $0.onPress == nil && $0.toolTip?.contains(cleanupText("keptSources")) != true },
-                  "history hearts are static")
-            guard let source = skipping.keptSources(for: key).first else { return 1 }
+            let kept = CleanupReviewState.rows(.kept, run: skipRun, decisions: skipStore).flatMap(\.ids)
+            check(kept.count == lockedKeys.count + 1 && Set(kept) == Set(lockedKeys.map(\.id) + [key.id]),
+                   "Kept deduplicates a photo with both a legacy lock and a keep decision")
             let obsolete = CleanupKey(id: originalRows[9].ids[1], version: "obsolete")
             do { try skipStore.setStaged(true, for: [obsolete]) } catch { return 1 }
             skipping.section = .pending
@@ -2015,15 +2008,10 @@ import PhotoKitProtocolCore
             skipping.updateProgress(skipRun)
             let queueStatus = skipping.actionTitle("staleDrafts", ids: [])
             check(skipping.debugProgressText.contains(queueStatus), "pending status describes obsolete drafts")
-            skipping.showKeptSource(source, key: key)
-            check(skipping.focused?.record != nil && !skipping.debugProgressText.contains(queueStatus), "opening keep history replaces queue progress")
-            skipping.debugSelect(.duplicate)
-            skipping.current = originalRows[9].id
-            skipping.debugTogglePreview(); skipping.debugTogglePreview()
-            check(hearts().contains { $0.onPress != nil }, "returning to the current pair restores the link")
-            skipping.invalidate()
-            check(!hearts().isEmpty && hearts().allSatisfy { $0.onPress == nil && $0.toolTip?.contains(cleanupText("keptSources")) != true },
-                  "invalidation revokes existing heart actions and their hints")
+            skipping.section = .kept
+            skipping.leave()
+            skipping.updateProgress(skipRun)
+            check(!skipping.debugProgressText.contains(queueStatus), "opening Kept updates the pending status")
         }
         skipping.finish(nil)
         // A locked sidecar can belong to a photo outside the currently visible scope.
@@ -2046,7 +2034,6 @@ import PhotoKitProtocolCore
               let locked = run.photos[group.ids[2]]?.key, let multiWindow = multi.window else {
             check(false, "five matching photos with sidecars"); return 1
         }
-        modalCheck.invalidate() // The following confirmations are intentional.
         await checkPendingScope(multi, check: check)
         multi.debugFocusFirst()
         multi.debugTogglePreview()
@@ -2057,50 +2044,35 @@ import PhotoKitProtocolCore
             try decisions.setLocked(true, for: locked)
         } catch { return 1 }
         multi.refresh()
-        check(multi.keepImpact(for: keep) == 2, "a protected sidecar and locked photo both reduce the count")
+        check(multi.keepImpact(for: keep) == 3, "the protected sidecar stays excluded from manual staging")
         multi.debugTogglePreview()
         guard let multiRoot = multiWindow.contentView else { return 1 }
         let sidecarButton = descendants(multiRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.stage.1" }
         check(sidecarButton?.isHiddenOrHasHiddenAncestor == false && sidecarButton?.isEnabled == false,
               "a protected companion disables only the affected card's stage button")
-        if let kept = run.photos[keep]?.key, let staged = run.photos[group.ids[3]]?.key, let fifth = run.photos[group.ids[4]]?.key {
-            do {
-                try decisions.setDecision(.keepBoth, between: kept, and: locked)
-                try decisions.setStaged(true, for: [staged])
-                try decisions.setLocked(true, for: fifth)
-            } catch { return 1 }
+        if let staged = run.photos[group.ids[3]]?.key {
+            do { try decisions.setStaged(true, for: [staged]) } catch { return 1 }
             multi.refresh()
-            let all = Set(group.ids)
-            let deleteAll = descendants(multiRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.deleteAll" }
-            let reason = multi.reviewRestriction("deleteAll", selection: all)
-            check(multi.stageImpact(for: all) == 0 && deleteAll?.isEnabled == false && deleteAll?.accessibilityHelp() == reason &&
-                  deleteAll?.toolTip?.contains(reason) == true, "a blocked group explains the same exclusions to VoiceOver and pointer users")
-            for (name, count) in [("locked", 2), ("kept", 1), ("pending", 1), ("protectedCompanion", 1)] {
-                check(reason.contains("\(cleanupText(name)) (\(count))"), "one reason per member, including overlapping protections: \(name)")
-            }
-            let missing = multi.reviewRestriction("deleteAll", selection: all.union(["missing"]))
-            check(missing.contains("\(cleanupText("unverified")) (1)"), "missing review versions have a separate count")
+            let counts = CleanupWindowController.stagingCounts(for: Set(group.ids).union(["missing"]), run: run, decisions: decisions)
+            check(counts.eligible == 3 && counts.excluded == ["pending": 1, "protectedCompanion": 1, "unverified": 1],
+                   "manual staging counts pending, dependent and unverified photos separately")
             do { try decisions.undo() } catch { return 1 }
-            multi.refresh()
-            check(deleteAll?.isEnabled == true && multi.stageImpact(for: all) == 1 && decisions.staged == [staged],
-                  "unlocking one eligible photo restores the action without staging it")
-            do { try decisions.undo(); try decisions.undo() } catch { return 1 }
             multi.refresh()
         }
 
-        let mixed: Set<String> = [group.ids[1], group.ids[2], group.ids[3]]
+        let mixed: Set<String> = [group.ids[1], group.ids[3]]
         let stageOne = cleanupText("stage") + " (1)"
         check(multi.reviewMenu(ids: mixed)?.items.contains { $0.title == stageOne } == true &&
               !multi.availableActions(for: [group.ids[1]]).contains("stage"),
-              "the stage count excludes a locked photo and a protected sidecar before clicking")
+              "the stage count excludes the photo with a protected sidecar before clicking")
         multi.performReviewAction("stage", targets: mixed)
         check(decisions.staged.map(\.id) == [group.ids[3]], "only the unprotected photo is staged")
         multi.undoReview()
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: multiWindow.windowNumber, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
-            multiWindow.sendEvent(event)
+            confirmKeepOverride(accept: true) { multiWindow.sendEvent(event) }
         }
-        check(Set(decisions.staged.map(\.id)) == Set(group.ids.suffix(2)), "the shortcut queues exactly the two advertised photos")
+        check(Set(decisions.staged.map(\.id)) == Set(group.ids.suffix(3)), "the shortcut queues the confirmed photos and preserves the companion")
         multi.undoReview()
         guard let replaced = run.photos[keep]?.file?.urls.first else { return 1 }
         let priorHistory = decisions.history

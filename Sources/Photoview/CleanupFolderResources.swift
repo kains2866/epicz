@@ -78,7 +78,8 @@ struct CleanupFolderResources {
     let candidate: String
     let identities: [URL: RawFileSafety.FileIdentity]
     private let resources: [CleanupResourceIdentity]
-    var companionIDs: [String] { resources.dropFirst().map { "files:" + $0.id } }
+    let companionResources: [CleanupResource]
+    var companionIDs: [String] { companionResources.map(\.id) }
     private let unit: CleanupUnit
     private let directoryModified: Date
 
@@ -113,6 +114,12 @@ struct CleanupFolderResources {
         hardLink = resources.contains(where: \.hardLink)
         self.identities = identities
         self.resources = resources
+        let sidecars = resources.filter { RawFileSafety.isSidecar($0.url) }
+        companionResources = resources.dropFirst().map { resource in
+            let standaloneVersion = CleanupUnit.isRaw(resource.url)
+                ? CleanupResourceIdentity.groupKey([resource.version] + sidecars.map(\.version)) : nil
+            return CleanupResource(id: "files:" + resource.id, bytes: 0, standaloneVersion: standaloneVersion)
+        }
         self.unit = unit
         directoryModified = modified
     }

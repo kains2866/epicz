@@ -7,6 +7,47 @@ final class CleanupDecisionTests: XCTestCase {
     private let a = CleanupKey(id: "library/A", version: "1")
     private let b = CleanupKey(id: "library/B", version: "1")
 
+    @MainActor func testOverridingKeepStagesOnlyTheChosenPhotoAndCanBeUndone() throws {
+        let model = try CleanupDecisions(directory: directory)
+        let c = CleanupKey(id: "library/C", version: "1")
+        try model.setDecision(.keepBoth, between: a, and: b)
+        let items = [a, b, c].map { CleanupDeletionItem(key: $0, bytes: 1) }
+        let plan = CleanupDeletionPlan(items: items, groups: [[b, c]], requested: [b], decisions: model, allowKeepOverride: true)
+        XCTAssertEqual(plan.keys, [b])
+        XCTAssertEqual(plan.overriddenKeeps, [b])
+        XCTAssertThrowsError(try plan.stage(in: model))
+        XCTAssertTrue(model.staged.isEmpty)
+        try plan.stage(in: model, confirmedKeepOverride: true)
+        XCTAssertTrue(model.isKept(a))
+        XCTAssertFalse(model.isKept(b))
+        XCTAssertTrue(model.isStaged(b))
+        try model.undo()
+        XCTAssertTrue(model.isKept(b))
+        XCTAssertFalse(model.isStaged(b))
+    }
+
+    @MainActor func testRetainAndOverrideSurviveReopeningDecisions() throws {
+        let c = CleanupKey(id: "library/C", version: "1")
+        do {
+            let model = try CleanupDecisions(directory: directory)
+            try model.retain([a])
+            try model.setLocked(true, for: b)
+            let items = [b, c].map { CleanupDeletionItem(key: $0, bytes: 1) }
+            let suggested = CleanupDeletionPlan(items: items, groups: [[b, c]], requested: [b], decisions: model, mode: .exactSuggestion)
+            XCTAssertTrue(suggested.keys.isEmpty)
+            let manual = CleanupDeletionPlan(items: items, groups: [[b, c]], requested: [b], decisions: model, allowKeepOverride: true)
+            try manual.stage(in: model, confirmedKeepOverride: true)
+        }
+        let reopened = try CleanupDecisions(directory: directory)
+        XCTAssertTrue(reopened.isKept(a))
+        XCTAssertFalse(reopened.isProtected(b))
+        XCTAssertTrue(reopened.isStaged(b))
+        try reopened.retain([b, c])
+        XCTAssertTrue(reopened.isKept(b))
+        XCTAssertFalse(reopened.isStaged(b))
+        XCTAssertFalse(reopened.isPending(b, c, honorLegacyReviews: false))
+    }
+
     @MainActor func testReviewOperationSurvivesReopenWithoutGuessingLegacyBatches() throws {
         let photos = (0..<16).map { CleanupKey(id: "library/\($0)", version: "1") }
         do {

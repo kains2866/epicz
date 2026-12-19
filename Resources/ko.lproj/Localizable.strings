@@ -161,7 +161,10 @@ Return  현재 이미지 이름 변경
 "cleanup.ui.quality" = "사진 품질";
 "cleanup.ui.later" = "나중에";
 "cleanup.ui.kept" = "보관됨";
-"cleanup.ui.keptHint" = "보관을 취소하려면 ‘보관됨’에서 관련된 비교를 각각 다시 여세요.";
+"cleanup.ui.keptHint" = "이 사진은 ‘보관됨’에 표시됩니다. 삭제 예정에 추가하면 이전 보관 결정이 바뀝니다.";
+"cleanup.ui.retain" = "보관";
+"cleanup.ui.retainHint" = "현재 비교의 사진 A와 B 또는 ‘사진 품질’에서 보고 있는 사진을 보관합니다. ‘보관됨’에서 확인하고, 다른 일치 항목을 검토하거나 나중에 결정을 바꿀 수 있습니다.";
+"cleanup.ui.overrideKeep" = "이미 보관한 사진 %d장을 삭제 예정에 추가합니다. 이전 보관 결정은 이번 작업으로 대체됩니다.";
 "cleanup.ui.ignored" = "무시됨";
 "cleanup.ui.done" = "검토 완료";
 "cleanup.ui.pending" = "삭제 예정";
@@ -196,7 +199,7 @@ Return  현재 이미지 이름 변경
 "cleanup.ui.batchHint" = "한 장 더 선택하면 함께 보관할 수 있습니다";
 "cleanup.ui.keepPair" = "%1$@ 유지, %2$@ 삭제 예정에 추가…";
 "cleanup.ui.keepRest" = "선택한 사진만 보관하고 나머지는 삭제 예정에 추가";
-"cleanup.ui.protected" = "추가할 수 있는 사진이 없습니다. 잠금, 보관 및 원본 사용 가능 여부를 확인하세요.";
+"cleanup.ui.protected" = "삭제 예정에 추가할 수 있는 사진이 없습니다. 원본을 사용할 수 있는지, 보호된 동반 파일이 추가를 막고 있지 않은지 확인하세요.";
 "cleanup.ui.emptyReviewed" = "이 범위에 표시할 검토 기록이 아직 없습니다. ‘%1$@’ 또는 ‘%2$@’을 선택하면 여기에 표시됩니다.";
 "cleanup.ui.emptyPending" = "표시할 삭제 예정 사진이 아직 없습니다. 사진을 선택하고 ‘%@’을 클릭하세요.";
 "cleanup.ui.pause" = "일시 정지";

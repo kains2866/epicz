@@ -414,7 +414,7 @@ import XCTest
     }
 
     func testChangesDuringConfirmationRejectEntireQueue() async throws {
-        for scenario in ["lock", "replace", "stale", "permission", "limited", "library", "history", "bytes", "cloud", "unavailable", "cancel"] {
+        for scenario in ["keep", "replace", "stale", "permission", "limited", "library", "history", "bytes", "cloud", "unavailable", "cancel"] {
             let source = try Source()
             let assets = FakeAssets(count: 3, modificationDate: stamp)
             assets.cleanupHistory = history()
@@ -429,7 +429,7 @@ import XCTest
                 confirmed = true
                 XCTAssertTrue(plan.requiresConfirmation)
                 switch scenario {
-                case "lock": try other.setLocked(true, for: key)
+                case "keep": try other.retain([key])
                 case "replace":
                     try other.setStaged(false, for: [key])
                     try other.setStaged(true, for: [CleanupKey(id: "photos:fixture:2", version: key.version)])

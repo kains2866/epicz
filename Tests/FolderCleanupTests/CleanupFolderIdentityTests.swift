@@ -49,6 +49,28 @@ final class CleanupFolderIdentityTests: XCTestCase {
         XCTAssertNil(group.digest())
     }
 
+    @MainActor func testKeptStandaloneRAWProtectsItsLaterBundle() throws {
+        for withSidecar in [false, true] {
+            let stem = withSidecar ? "with-sidecar" : "without-sidecar"
+            let raw = try file(stem + ".nef")
+            if withSidecar { _ = try file(stem + ".xmp", "metadata") }
+            let standalone = try snapshot(raw)
+            let rawKey = CleanupKey(id: "files:" + standalone.id, version: standalone.version)
+            let bundle = try snapshot(file(stem + ".jpg"), [raw])
+            let bundleKey = CleanupKey(id: "files:" + bundle.id, version: bundle.version)
+            let item = CleanupDeletionItem(key: bundleKey, bytes: bundle.bytes, resources: bundle.companionResources)
+            let decisions = try CleanupDecisions(directory: nil)
+            try decisions.setStaged(true, for: [bundleKey])
+            try decisions.retain([rawKey])
+            let final = CleanupDeletionPlan(items: [item], groups: [], requested: [bundleKey], decisions: decisions, mode: .review)
+            XCTAssertTrue(final.keys.isEmpty)
+            try decisions.setStaged(false, for: [bundleKey])
+            let manual = CleanupDeletionPlan(items: [item], groups: [], requested: [bundleKey], decisions: decisions, allowKeepOverride: true)
+            XCTAssertTrue(manual.keys.isEmpty)
+            XCTAssertTrue(decisions.isKept(rawKey))
+        }
+    }
+
     func testAmbiguousAndMissingResourcesFailClosed() throws {
         let image = try file("a.jpg"), raw = try file("a.nef"), xmp = try file("a.xmp")
         let unit = CleanupUnit(primary: image, companions: [raw], fileSize: 0, modified: nil)
@@ -128,7 +150,7 @@ final class CleanupFolderIdentityTests: XCTestCase {
         XCTAssertNil(CleanupReviewState.pendingBytes(for: decisions.staged, run: scan, decisions: decisions))
     }
 
-    @MainActor func testStagingCountsEveryBlockedPhotoOnceIncludingLockedCompanions() async throws {
+    @MainActor func testStagingCountsIncludeKeptPhotosAndExcludeLockedCompanions() async throws {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
             bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -147,20 +169,19 @@ final class CleanupFolderIdentityTests: XCTestCase {
         guard run.finished, keys.count == 5 else { return XCTFail("Expected five verified bundles") }
         let sidecar = try XCTUnwrap(run.photos[keys[0].id]?.file?.companionIDs.first)
         let store = try CleanupDecisions(directory: nil)
-        try store.setLocked(true, for: CleanupKey(id: sidecar, version: "prior"))
         try store.setDecision(.keepBoth, between: keys[1], and: keys[2])
         try store.setLocked(true, for: keys[2])
         try store.setStaged(true, for: [keys[3]])
         try store.setLocked(true, for: keys[4])
+        try store.setLocked(true, for: CleanupKey(id: sidecar, version: "prior"))
         let ids = Set(run.order).union(["missing"])
         let blocked = CleanupWindowController.stagingCounts(for: ids, run: run, decisions: store)
-        XCTAssertEqual(blocked.eligible, 0)
-        XCTAssertEqual(blocked.excluded, ["unverified": 1, "locked": 2, "kept": 1, "pending": 1, "protectedCompanion": 1])
+        XCTAssertEqual(blocked.eligible, 3)
+        XCTAssertEqual(blocked.excluded, ["unverified": 1, "pending": 1, "protectedCompanion": 1])
         try store.undo()
-        let unlocked = CleanupWindowController.stagingCounts(for: ids, run: run, decisions: store)
-        XCTAssertEqual(unlocked.eligible, 1)
-        XCTAssertEqual(unlocked.excluded["locked"], 1)
-        XCTAssertEqual(unlocked.eligible + unlocked.excluded.values.reduce(0, +), ids.count)
+        let available = CleanupWindowController.stagingCounts(for: ids, run: run, decisions: store)
+        XCTAssertEqual(available.eligible, 4)
+        XCTAssertEqual(available.excluded, ["unverified": 1, "pending": 1])
         XCTAssertEqual(store.staged, [keys[3]])
     }
 

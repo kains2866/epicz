@@ -161,7 +161,10 @@ Return  表示中の画像を名称変更
 "cleanup.ui.quality" = "写真の品質";
 "cleanup.ui.later" = "あとで";
 "cleanup.ui.kept" = "保持済み";
-"cleanup.ui.keptHint" = "保持を取り消すには、「保持済み」で関連する比較をすべて開き直してください。";
+"cleanup.ui.keptHint" = "この写真は「保持済み」に表示されます。削除予定に追加すると、以前の判断が置き換わります。";
+"cleanup.ui.retain" = "残す";
+"cleanup.ui.retainHint" = "この比較の写真 A と B、または「写真の品質」で表示中の写真を残します。「保持済み」で確認できます。ほかの候補も引き続き確認でき、あとから判断を変更できます。";
+"cleanup.ui.overrideKeep" = "保持済みの写真を %d 枚、削除予定に追加します。以前の判断は今回の操作で置き換わります。";
 "cleanup.ui.ignored" = "無視済み";
 "cleanup.ui.done" = "確認済み";
 "cleanup.ui.pending" = "削除予定";
@@ -196,7 +199,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.batchHint" = "もう1枚選ぶとまとめて残せます";
 "cleanup.ui.keepPair" = "%1$@ を残して %2$@ を削除予定に追加…";
 "cleanup.ui.keepRest" = "選択した写真だけを残し、ほかを削除予定に追加";
-"cleanup.ui.protected" = "追加できる写真がありません。ロック、保持、オリジナルの状態を確認してください。";
+"cleanup.ui.protected" = "削除予定に追加できる写真がありません。オリジナルが利用できるか、保護された同伴ファイルが追加を妨げていないか確認してください。";
 "cleanup.ui.emptyReviewed" = "この範囲に表示できる確認履歴はまだありません。「%1$@」または「%2$@」を選ぶとここに表示されます。";
 "cleanup.ui.emptyPending" = "表示できる削除予定の写真はまだありません。写真を選び「%@」をクリックします。";
 "cleanup.ui.pause" = "一時停止";
