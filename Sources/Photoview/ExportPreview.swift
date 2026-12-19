@@ -77,11 +77,20 @@ final class ExportPreviewPane: NSView {
         let batchIndex: Int?
     }
 
-    private struct PhotoSource {
+    struct PhotoSource {
         let url: URL
         let turns: Int
         let degrees: Double
         let crop: Straighten.CropSpec?
+        let version: Straighten.SaveSource?
+
+        init(url: URL, turns: Int = 0, degrees: Double = 0, crop: Straighten.CropSpec? = nil) {
+            self.url = url
+            self.turns = turns
+            self.degrees = degrees
+            self.crop = crop
+            version = Straighten.SaveSource(url)
+        }
 
         func decode(maxPixel: CGFloat? = nil) -> (image: CGImage, decodedLongEdge: Int)? {
             guard let decoded = ImageLoader.decodedFull(url: url, maxPixel: maxPixel),
@@ -90,6 +99,39 @@ final class ExportPreviewPane: NSView {
             }
             return (image, max(decoded.width, decoded.height))
         }
+    }
+
+    /// Capture the panel's selected look at open time, with the photo version pinned at export start.
+    struct WatermarkSource {
+        let photo: PhotoSource
+        let options: ExportOptions
+        let lutStore: @Sendable () throws -> EpiczLUTStore?
+
+        init(photo: PhotoSource, options: ExportOptions = ExportOptions(),
+             lutStore: @escaping @Sendable () throws -> EpiczLUTStore? = { nil }) {
+            self.photo = photo
+            self.options = options
+            self.lutStore = lutStore
+        }
+
+        func base(cancelled: () -> Bool) throws -> CGImage? {
+            let usesLUT = options.effect.map(EpiczLUTRendering.handlesExportToken) == true
+            guard !cancelled(), photo.version?.stillMatches == true, WatermarkEligibility.isStill(photo.url),
+                  let decoded = photo.decode(maxPixel: usesLUT ? nil : CGFloat(ExportPreviewRender.maxBase)),
+                  !cancelled() else { return nil }
+            var unmarked = options
+            unmarked.watermark = nil
+            // The final sRGB conversion belongs after the editor's own mark.
+            unmarked.toSRGB = false
+            return try ExportPreviewRender.render(base: decoded.image, options: unmarked, fileName: nil,
+                                                  source: photo.url, lutStore: usesLUT ? try lutStore() : nil,
+                                                  cancelled: cancelled)
+        }
+    }
+
+    var watermarkSource: WatermarkSource? {
+        guard !closed, let photo else { return nil }
+        return WatermarkSource(photo: photo, options: optionsProvider()) { [lutStoreProvider] in try lutStoreProvider() }
     }
 
     private let canvas = WatermarkPreviewView()
@@ -170,7 +212,11 @@ final class ExportPreviewPane: NSView {
     /// 设预览用的照片：旋转、拉直、裁剪按「导出为…」会用的那一份。在后台读，读完自动画一次
     func setSource(url: URL, turns: Int = 0, degrees: Double = 0, crop: Straighten.CropSpec? = nil) {
         guard !closed else { return }
-        let photo = PhotoSource(url: url, turns: turns, degrees: degrees, crop: crop)
+        load(PhotoSource(url: url, turns: turns, degrees: degrees, crop: crop))
+    }
+
+    private func load(_ photo: PhotoSource) {
+        let url = photo.url
         hasSource = true
         self.photo = photo
         base = nil
@@ -212,7 +258,7 @@ final class ExportPreviewPane: NSView {
         guard closed else { return }
         closed = false
         if let photo, hasSource, base == nil {
-            setSource(url: photo.url, turns: photo.turns, degrees: photo.degrees, crop: photo.crop)
+            load(photo)
         } else {
             scheduleUpdate()
         }

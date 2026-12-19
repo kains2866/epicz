@@ -1400,8 +1400,9 @@ Açmak için klasör veya resim sürükleyin";
 "wm.chooseImage.message" = "Filigran olarak kullanılacak bir resim seçin (saydam arka planlı PNG en uygunudur)";
 "wm.chooseImage.prompt" = "Seç";
 "wm.imageFail" = "Bu resim açılamıyor";
-"wm.preview.placeholder" = "Açık fotoğraf yok, önizleme örnek bir resim kullanıyor.";
-"wm.preview.photo" = "Önizleme şu an baktığınız fotoğrafı kullanıyor: %@";
+"wm.preview.placeholder" = "Örnek resim. Önizleme için fotoğraf yok.";
+"wm.preview.photo" = "%@ önizlemesi";
+"wm.guide.preview" = "Filigran düzenleyicisinde dışa aktarım için seçilen kırpma ve filtreyi görebilirsiniz. Fotoğrafa erişilemiyorsa örnek resim gösterilir.";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic geçen sefer beklenmedik şekilde kapandı. Çökme raporu geliştiriciye gönderilsin mi?";

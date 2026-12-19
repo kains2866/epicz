@@ -6242,6 +6242,16 @@ final class ViewerViewController: NSViewController, GalleryHost {
         presentExport(.export)
     }
 
+    var standaloneWatermarkSource: ExportPreviewPane.WatermarkSource? {
+        guard mainViewerActive, !gallery.active, cleanup == nil, !imageView.isHiddenOrHasHiddenAncestor,
+              let url = folder.current?.url, !Video.isVideo(url), viewerLUT.panel?.exportBlockReason == nil else { return nil }
+        let photo = ExportPreviewPane.PhotoSource(url: url, turns: imageView.rotationTurns,
+                                                   degrees: imageView.fineDegrees, crop: imageView.cropSpec)
+        var options = ExportOptions()
+        options.effect = activeExportLUT.map(EpiczExportLUTToken.encode)
+        return .init(photo: photo, options: options)
+    }
+
     @objc func showExportPresets(_ sender: Any?) {
         presentExport(.presets)
     }

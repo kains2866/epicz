@@ -6,18 +6,21 @@ import ImageIO
 final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate, NSWindowDelegate {
     static let shared = WatermarkEditor()
 
-    /// 预览用哪张照片：默认是看图窗口里正在看的那张；没有就用示意图
-    static var photoProvider: () -> URL? = {
-        for w in NSApp.windows {
-            if let v = w.contentViewController as? ViewerViewController, let u = v.folder.current?.url, !Video.isVideo(u) { return u }
+    typealias PreviewSource = ExportPreviewPane.WatermarkSource
+
+    static func standaloneSource(from parent: NSWindow?) -> PreviewSource? {
+        var candidate = parent ?? NSApp.keyWindow
+        while let window = candidate, window.isVisible {
+            if let viewer = window.contentViewController as? ViewerViewController { return viewer.standaloneWatermarkSource }
+            candidate = window.sheetParent ?? window.parent
         }
         return nil
     }
 
     /// 弹出编辑窗口，关掉再回来（从导出窗口里的菜单进来，导出窗口还开着）
-    static func runModal(from parent: NSWindow?, selecting id: UUID?) {
+    static func runModal(from parent: NSWindow?, selecting id: UUID?, source: PreviewSource?) {
         let e = shared
-        e.prepare(selecting: id)
+        e.prepare(selecting: id, source: source)
         guard let w = e.window else { return }
         if let parent { w.setFrameOrigin(NSPoint(x: parent.frame.midX - w.frame.width / 2, y: max(40, parent.frame.midY - w.frame.height / 2))) }
         NSApp.runModal(for: w)
@@ -70,6 +73,8 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     // 预览
     private var previewBase: CGImage?
+    private var previewSource: PreviewSource?
+    private var baseLoad: AtomicFlag?
     private var previewName: String?
     private var previewIsPlaceholder = true
     private var previewGeneration = 0
@@ -102,18 +107,20 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) {
+        invalidatePreview()
         if NSApp.modalWindow === window { NSApp.stopModal() }
     }
 
     /// 打开前：读列表、选中、取预览用的照片
-    func prepare(selecting id: UUID?) {
+    func prepare(selecting id: UUID?, source: PreviewSource? = nil) {
+        invalidatePreview()
         store.reload()
         reloadList(select: id ?? selectedID ?? store.styles.first?.id)
-        loadPreviewBase()
+        loadPreviewBase(source)
     }
 
-    func show(selecting id: UUID? = nil) {
-        prepare(selecting: id)
+    func show(selecting id: UUID? = nil, from parent: NSWindow? = nil) {
+        prepare(selecting: id, source: Self.standaloneSource(from: parent))
         window?.center()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -642,31 +649,46 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     // MARK: - 预览
 
-    private func loadPreviewBase() {
+    private func invalidatePreview() {
+        baseLoad?.set()
+        baseLoad = nil
+        previewGeneration += 1
+        previewSource = nil
         previewBase = nil
+        lastPreview = nil
+        previewView.image = nil
+        previewCaption.stringValue = ""
         previewDecoded = false
         previewName = nil
         previewIsPlaceholder = true
-        guard let url = Self.photoProvider() else {
-            previewBase = Self.placeholderImage()
-            previewCaption.stringValue = L10n.t("wm.preview.placeholder", "现在没有打开照片，这里用示意图预览。")
-            refreshPreview()
-            return
-        }
-        previewName = url.deletingPathExtension().lastPathComponent
-        previewIsPlaceholder = false
-        previewCaption.stringValue = L10n.f("wm.preview.photo", "预览用的是现在这张照片：%@", url.lastPathComponent)
+    }
+
+    private func showSample() {
+        invalidatePreview()
         previewBase = Self.placeholderImage()
+        previewCaption.stringValue = L10n.t("wm.preview.placeholder", "当前照片不可用于预览，这里显示示意图。")
         refreshPreview()
-        previewQueue.async { [weak self] in
-            let img = ImageLoader.decodedFull(url: url, maxPixel: 1100)
+    }
+
+    private func loadPreviewBase(_ source: PreviewSource?) {
+        guard let source else { showSample(); return }
+        let load = AtomicFlag()
+        baseLoad = load
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let image = try? source.base(cancelled: { load.isSet })
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.previewDecoded = true
-                if let img { self.previewBase = img } else {
-                    self.previewIsPlaceholder = true
-                    self.previewCaption.stringValue = L10n.t("wm.preview.placeholder", "现在没有打开照片，这里用示意图预览。")
+                guard let self, self.baseLoad === load else { return }
+                self.baseLoad = nil
+                guard let image, source.photo.version?.stillMatches == true else {
+                    self.showSample()
+                    return
                 }
+                self.previewDecoded = true
+                self.previewSource = source
+                self.previewBase = image
+                self.previewName = source.photo.url.deletingPathExtension().lastPathComponent
+                self.previewIsPlaceholder = false
+                self.previewCaption.stringValue = L10n.f("wm.preview.photo", "预览 %@", source.photo.url.lastPathComponent)
                 self.refreshPreview()
             }
         }
@@ -695,20 +717,25 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     func refreshPreview() {
+        previewGeneration += 1
+        lastPreview = nil
         guard let base = previewBase, let s = current else {
+            if let previewSource, previewSource.photo.version?.stillMatches != true { showSample(); return }
             previewView.image = previewBase.map { NSImage(cgImage: $0, size: .zero) }
             return
         }
-        previewGeneration += 1
         let gen = previewGeneration
+        let source = previewSource
         let name = previewName ?? "IMG_0421"
         let logo = s.kind == .image ? store.logoImage(s.imageFile) : nil
         previewQueue.async { [weak self] in
             let t0 = CFAbsoluteTimeGetCurrent()
-            let out = WatermarkRenderer.render(base, style: s.frozen(), text: nil, fileName: name, logo: logo)
+            let rendered = WatermarkRenderer.render(base, style: s.frozen(), text: nil, fileName: name, logo: logo)
+            let out = source?.options.toSRGB == true ? ImageExporter.converted(rendered ?? base) ?? rendered : rendered
             let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
             DispatchQueue.main.async {
                 guard let self, self.previewGeneration == gen else { return }
+                if let source, source.photo.version?.stillMatches != true { self.showSample(); return }
                 self.lastPreview = out
                 self.deliveredGeneration = gen
                 self.lastPreviewMillis = ms

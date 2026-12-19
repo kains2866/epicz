@@ -1400,8 +1400,9 @@ Kéo thư mục hoặc ảnh vào để mở";
 "wm.chooseImage.message" = "Chọn một hình ảnh làm hình mờ (PNG nền trong suốt là phù hợp nhất)";
 "wm.chooseImage.prompt" = "Chọn";
 "wm.imageFail" = "Không mở được hình ảnh này";
-"wm.preview.placeholder" = "Chưa mở ảnh nào nên bản xem trước dùng ảnh mẫu.";
-"wm.preview.photo" = "Bản xem trước dùng ảnh bạn đang xem: %@";
+"wm.preview.placeholder" = "Ảnh mẫu. Không có ảnh để xem trước.";
+"wm.preview.photo" = "Xem trước %@";
+"wm.guide.preview" = "Khi sửa hình mờ, bạn có thể xem trước vùng cắt và bộ lọc khi xuất. Nếu ảnh không khả dụng, bạn sẽ thấy ảnh mẫu.";
 
 /* crash report (opt-in) */
 "crash.title" = "Lần trước Flipic đã thoát đột ngột. Gửi báo cáo sự cố cho nhà phát triển?";

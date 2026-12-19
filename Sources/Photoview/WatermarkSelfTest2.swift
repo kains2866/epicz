@@ -207,10 +207,10 @@ extension ViewerViewController {
         #endif
 
         // ---- 编辑窗口
-        WatermarkEditor.photoProvider = { idcard }
         let ed = WatermarkEditor.shared
         ed.skipDeleteConfirm = true
-        ed.show(selecting: id.id)
+        ed.prepare(selecting: id.id, source: .init(photo: .init(url: idcard)))
+        ed.showWindow(nil)
         ed.debugFlushPreview()
         T.spin(8) { ed.debugPreviewDecoded }
         ed.debugFlushPreview()
@@ -272,7 +272,6 @@ extension ViewerViewController {
         T.check(T.shootWindow(ed.window, shots.appendingPathComponent("editor-image-\(lang).png")), "shot: editor with a picture watermark")
         if let sid { store.remove(id: sid) }
         // 没有打开照片：中性占位图
-        WatermarkEditor.photoProvider = { nil }
         ed.prepare(selecting: id.id)
         T.spin(0.5)
         ed.debugFlushPreview()

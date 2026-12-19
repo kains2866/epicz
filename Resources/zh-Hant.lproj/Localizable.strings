@@ -1405,8 +1405,9 @@ Return  重新命名目前圖片
 "wm.chooseImage.message" = "選一張圖片做浮水印（帶透明背景的 PNG 最合適）";
 "wm.chooseImage.prompt" = "選擇";
 "wm.imageFail" = "這張圖片打不開";
-"wm.preview.placeholder" = "現在沒有開啟照片，這裡用示意圖預覽。";
-"wm.preview.photo" = "預覽用的是現在這張照片：%@";
+"wm.preview.placeholder" = "目前的照片無法預覽，這裡顯示範例圖片。";
+"wm.preview.photo" = "預覽 %@";
+"wm.guide.preview" = "「編輯浮水印」會預覽輸出的裁切和濾鏡效果。無法讀取照片時顯示範例圖片。";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic 上次意外結束了。要把崩潰報告傳給開發者嗎？";

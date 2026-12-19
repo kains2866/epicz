@@ -417,6 +417,10 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         }
         preview.inputError = { [weak self] in self?.presetControls.inputError }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
+        options.watermarkRow.previewSource = { [weak self] in
+            guard let self, self.presetControls.confirmationError == nil else { return nil }
+            return self.preview.watermarkSource
+        }
         preview.encodingProvider = { [weak self] in
             guard let self, let format = BatchConvert.formats.first(where: { $0.name == self.popup.titleOfSelectedItem }) else {
                 return nil
@@ -606,6 +610,10 @@ final class BatchAccessory: NSObject {
         presetControls.onValidationChange = { [weak self] _ in self?.refresh() }
         preview.inputError = { [weak self] in self?.presetControls.inputError }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
+        options.watermarkRow.previewSource = { [weak self] in
+            guard let self, self.presetControls.confirmationError == nil else { return nil }
+            return self.preview.watermarkSource
+        }
         preview.encodingProvider = { [weak self] in
             guard let self, BatchConvert.formats.indices.contains(self.formatIndex) else { return nil }
             return .init(uti: BatchConvert.formats[self.formatIndex].uti, quality: self.slider.doubleValue, batchIndex: 1)

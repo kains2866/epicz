@@ -1400,8 +1400,9 @@ Arrastra una carpeta o imagen para abrir";
 "wm.chooseImage.message" = "Elige una imagen para usar como marca de agua (lo mejor es un PNG con fondo transparente)";
 "wm.chooseImage.prompt" = "Elegir";
 "wm.imageFail" = "No se puede abrir esta imagen";
-"wm.preview.placeholder" = "No hay ninguna foto abierta; la vista previa usa una imagen de ejemplo.";
-"wm.preview.photo" = "La vista previa usa la foto que estás viendo: %@";
+"wm.preview.placeholder" = "Imagen de ejemplo. No hay ninguna foto disponible para esta vista previa.";
+"wm.preview.photo" = "Vista previa de %@";
+"wm.guide.preview" = "Al editar marcas de agua se muestran el recorte y el filtro de la exportación. Si la foto no está disponible, verás una imagen de ejemplo.";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic se cerró de forma inesperada la última vez. ¿Enviar el informe de fallos al desarrollador?";

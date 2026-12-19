@@ -1400,8 +1400,9 @@ Déposez un dossier ou une image pour ouvrir";
 "wm.chooseImage.message" = "Choisissez une image à utiliser comme filigrane (un PNG à fond transparent convient le mieux)";
 "wm.chooseImage.prompt" = "Choisir";
 "wm.imageFail" = "Impossible d’ouvrir cette image";
-"wm.preview.placeholder" = "Aucune photo n’est ouverte : l’aperçu utilise une image d’exemple.";
-"wm.preview.photo" = "L’aperçu utilise la photo affichée : %@";
+"wm.preview.placeholder" = "Image de démonstration. Aucune photo disponible pour cet aperçu.";
+"wm.preview.photo" = "Aperçu de %@";
+"wm.guide.preview" = "L’éditeur de filigranes affiche le recadrage et le filtre choisis pour l’exportation. Si la photo est indisponible, une image d’exemple s’affiche.";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic s’est fermé de façon inattendue la dernière fois. Envoyer le rapport de plantage au développeur ?";

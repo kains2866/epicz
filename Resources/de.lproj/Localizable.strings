@@ -1400,8 +1400,9 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "wm.chooseImage.message" = "Wähle ein Bild als Wasserzeichen (ein PNG mit transparentem Hintergrund eignet sich am besten)";
 "wm.chooseImage.prompt" = "Wählen";
 "wm.imageFail" = "Dieses Bild lässt sich nicht öffnen";
-"wm.preview.placeholder" = "Es ist kein Foto geöffnet, die Vorschau zeigt ein Beispielbild.";
-"wm.preview.photo" = "Die Vorschau zeigt das Foto, das du gerade ansiehst: %@";
+"wm.preview.placeholder" = "Beispielbild. Für diese Vorschau ist kein Foto verfügbar.";
+"wm.preview.photo" = "Vorschau von %@";
+"wm.guide.preview" = "Beim Bearbeiten von Wasserzeichen zeigt die Vorschau den Zuschnitt und den Filter für den Export. Ist das Foto nicht verfügbar, erscheint ein Beispielbild.";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic wurde beim letzten Mal unerwartet beendet. Den Absturzbericht an den Entwickler senden?";

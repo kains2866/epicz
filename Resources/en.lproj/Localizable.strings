@@ -1412,8 +1412,9 @@ Drop a folder or image to open";
 "wm.chooseImage.message" = "Choose a picture to use as a watermark (a PNG with a transparent background works best)";
 "wm.chooseImage.prompt" = "Choose";
 "wm.imageFail" = "This picture can’t be opened";
-"wm.preview.placeholder" = "No photo is open, so the preview uses a sample picture.";
-"wm.preview.photo" = "The preview uses the photo you are viewing: %@";
+"wm.preview.placeholder" = "Sample image. No photo is available for this preview.";
+"wm.preview.photo" = "Preview of %@";
+"wm.guide.preview" = "Edit Watermarks previews the export crop and filter. If the photo is unavailable, you’ll see a sample image.";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic quit unexpectedly last time. Send the crash report to the developer?";

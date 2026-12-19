@@ -1400,8 +1400,9 @@ Return  현재 이미지 이름 변경
 "wm.chooseImage.message" = "워터마크로 쓸 이미지를 고르세요(배경이 투명한 PNG가 가장 좋습니다)";
 "wm.chooseImage.prompt" = "선택";
 "wm.imageFail" = "이 이미지를 열 수 없습니다";
-"wm.preview.placeholder" = "열려 있는 사진이 없어 샘플 이미지로 미리 봅니다.";
-"wm.preview.photo" = "지금 보고 있는 사진으로 미리 봅니다: %@";
+"wm.preview.placeholder" = "미리 볼 사진이 없어 예시 이미지를 표시합니다.";
+"wm.preview.photo" = "%@ 미리보기";
+"wm.guide.preview" = "워터마크 편집 시 내보낼 사진의 자르기와 필터 효과를 미리 볼 수 있습니다. 사진을 사용할 수 없으면 예시 이미지가 표시됩니다.";
 
 /* crash report (opt-in) */
 "crash.title" = "지난번에 앱(Flipic)이 예기치 않게 종료되었습니다. 충돌 보고서를 개발자에게 보낼까요?";

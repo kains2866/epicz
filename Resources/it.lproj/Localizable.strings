@@ -1400,8 +1400,9 @@ Trascina una cartella o un'immagine per aprire";
 "wm.chooseImage.message" = "Scegli un’immagine da usare come filigrana (un PNG con sfondo trasparente funziona meglio)";
 "wm.chooseImage.prompt" = "Scegli";
 "wm.imageFail" = "Impossibile aprire questa immagine";
-"wm.preview.placeholder" = "Nessuna foto aperta: l’anteprima usa un’immagine di esempio.";
-"wm.preview.photo" = "L’anteprima usa la foto che stai guardando: %@";
+"wm.preview.placeholder" = "Immagine di esempio. Nessuna foto disponibile per questa anteprima.";
+"wm.preview.photo" = "Anteprima di %@";
+"wm.guide.preview" = "L’editor delle filigrane mostra il ritaglio e il filtro di esportazione. Se la foto non è disponibile, vedrai un’immagine di esempio.";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic si è chiuso in modo imprevisto l’ultima volta. Inviare la segnalazione di arresto allo sviluppatore?";

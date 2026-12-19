@@ -1400,8 +1400,9 @@ Return  表示中の画像を名称変更
 "wm.chooseImage.message" = "透かしに使う画像を選んでください（背景が透明な PNG が最適です）";
 "wm.chooseImage.prompt" = "選択";
 "wm.imageFail" = "この画像は開けません";
-"wm.preview.placeholder" = "写真が開かれていないため、サンプル画像でプレビューしています。";
-"wm.preview.photo" = "プレビューには表示中の写真を使っています：%@";
+"wm.preview.placeholder" = "写真をプレビューできないため、サンプル画像を表示しています。";
+"wm.preview.photo" = "%@ のプレビュー";
+"wm.guide.preview" = "透かしの編集時には書き出し用の切り取りとフィルタが反映されます。写真が利用できない場合はサンプル画像が表示されます。";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic は前回、予期せず終了しました。クラッシュレポートを開発者に送信しますか？";

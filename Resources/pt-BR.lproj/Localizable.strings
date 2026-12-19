@@ -1400,8 +1400,9 @@ Arraste uma pasta ou imagem para abrir";
 "wm.chooseImage.message" = "Escolha uma imagem para usar como marca-d’água (um PNG com fundo transparente funciona melhor)";
 "wm.chooseImage.prompt" = "Escolher";
 "wm.imageFail" = "Não foi possível abrir esta imagem";
-"wm.preview.placeholder" = "Nenhuma foto aberta; a pré-visualização usa uma imagem de exemplo.";
-"wm.preview.photo" = "A pré-visualização usa a foto que você está vendo: %@";
+"wm.preview.placeholder" = "Imagem de exemplo. Não há foto disponível para esta prévia.";
+"wm.preview.photo" = "Prévia de %@";
+"wm.guide.preview" = "Ao editar marcas-d’água, confira o recorte e o filtro da exportação. Se a foto estiver indisponível, você verá uma imagem de exemplo.";
 
 /* crash report (opt-in) */
 "crash.title" = "O Flipic foi encerrado inesperadamente da última vez. Enviar o relatório de falha ao desenvolvedor?";

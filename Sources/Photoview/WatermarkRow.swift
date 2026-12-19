@@ -15,6 +15,7 @@ final class WatermarkRowView: NSStackView {
     var activeID: UUID? { active?.id }
     /// 下面那一行出现或消失了，外面的窗口要重新量一下大小
     var onLayout: (() -> Void)?
+    var previewSource: (() -> ExportPreviewPane.WatermarkSource?)?
 
     let popup = NSPopUpButton(frame: .zero)
     /// 本次文字：多行，约三行高
@@ -150,7 +151,7 @@ final class WatermarkRowView: NSStackView {
         let i = sender.indexOfSelectedItem
         if i == editIndex {
             popup.selectItem(at: lastIndex)
-            WatermarkEditor.runModal(from: window, selecting: active?.id)
+            WatermarkEditor.runModal(from: window, selecting: active?.id, source: previewSource?())
             return
         }
         // 点的还是现在这一项：不动（预设里存的那份样式不会被列表里现在的样子换掉）
