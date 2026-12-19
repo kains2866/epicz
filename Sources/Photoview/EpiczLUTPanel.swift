@@ -55,6 +55,7 @@ final class EpiczLUTPanel: NSWindowController {
     }
 
     func showSelection(_ selection: Selection) {
+        invalidateSelection()
         if !assets.contains(where: { $0.id == selection.asset.id }) { assets.append(selection.asset) }
         rebuildMenu(selecting: .asset(selection.asset.id))
         apply(selection, choice: .asset(selection.asset.id))
@@ -341,33 +342,28 @@ final class EpiczLUTPanel: NSWindowController {
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
+        let revision = selectionRevision
         panel.beginSheetModal(for: window) { [weak self, weak panel] response in
-            if response == .OK, let url = panel?.url { self?.importCube(from: url) }
+            if response == .OK, self?.selectionRevision == revision, let url = panel?.url { self?.importCube(from: url) }
         }
     }
 
     func importCube(from url: URL) {
         guard !isUpdatingLibrary else { return }
         isUpdatingLibrary = true
-        errorMessage = nil
-        selectionFailure = nil
-        selectionTask?.cancel()
-        selectionTask = nil
-        let revision = UUID()
-        selectionRevision = revision
+        invalidateSelection()
+        let revision = selectionRevision
         importingSelectionRevision = revision
         refreshControls()
         Task { [weak self, store] in
             let result = await Self.capture { try await StoreAccess.shared.importCube(from: url, store: store) }
             guard let self else { return }
             isUpdatingLibrary = false
-            importingSelectionRevision = nil
+            if importingSelectionRevision == revision { importingSelectionRevision = nil }
             switch result {
             case .success(let imported):
                 assets.append(imported.asset)
                 if selectionRevision == revision {
-                    selectionTask?.cancel()
-                    selectionTask = nil
                     rebuildMenu(selecting: .asset(imported.asset.id))
                     apply(Selection(asset: imported.asset, lut: imported.lut, intensity: 1),
                           choice: .asset(imported.asset.id))
@@ -375,8 +371,7 @@ final class EpiczLUTPanel: NSWindowController {
                     rebuildMenu()
                 }
             case .failure(let error):
-                let message = Self.importError(error, fileName: url.lastPathComponent)
-                if selectionRevision == revision { failSelection(message) } else { showError(message) }
+                if selectionRevision == revision { failSelection(Self.importError(error, fileName: url.lastPathComponent)) }
             }
             refreshControls()
         }
@@ -389,12 +384,16 @@ final class EpiczLUTPanel: NSWindowController {
         select(choice)
     }
 
-    private func select(_ choice: Choice) {
+    private func invalidateSelection() {
         selectionRevision = UUID()
         selectionTask?.cancel()
         selectionTask = nil
         errorMessage = nil
         selectionFailure = nil
+    }
+
+    private func select(_ choice: Choice) {
+        invalidateSelection()
         let asset: EpiczLUTAsset?
         let intensity: Double
         switch choice {
@@ -417,9 +416,10 @@ final class EpiczLUTPanel: NSWindowController {
             apply(Selection(asset: asset, lut: selected.lut, intensity: intensity), choice: choice)
             return
         }
+        let revision = selectionRevision
         selectionTask = Task { [weak self, store] in
             let result = await Self.capture { try await StoreAccess.shared.load(asset, store: store) }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, selectionRevision == revision else { return }
             selectionTask = nil
             switch result {
             case .success(let lut):
@@ -494,11 +494,17 @@ final class EpiczLUTPanel: NSWindowController {
         isEditingPreset = true
         errorMessage = nil
         refreshControls()
+        let revision = selectionRevision
         Task { [weak self, store] in
             let result = await Self.capture { try await StoreAccess.shared.editPreset(edit, store: store) }
             guard let self else { return }
             isUpdatingLibrary = false
             isEditingPreset = false
+            guard selectionRevision == revision else {
+                if case .success(let update) = result { presets = update.presets; rebuildMenu() }
+                refreshControls()
+                return
+            }
             switch result {
             case .success(let update):
                 presets = update.presets

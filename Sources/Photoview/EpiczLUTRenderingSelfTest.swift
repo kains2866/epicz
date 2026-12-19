@@ -246,6 +246,36 @@ enum EpiczLUTRenderingSelfTest {
         try expect(viewer.exportAccessory != nil, "Off did not clear the failed import")
         try await dismissSavePanel()
         try expect(failures.isEmpty, "export did not block and explain: \(failures.joined(separator: ", "))")
+
+        let supplied = EpiczLUTPanel.Selection(asset: next.lut, lut: try store.load(next.lut), intensity: 0.75)
+        let slider = try unwrap(descendants(content).compactMap { $0 as? NSSlider }.first)
+        let originalChange = lutPanel.onChange
+        var changes = 0
+        lutPanel.onChange = { changes += 1; originalChange?($0) }
+        try choose(first.name)
+        lutPanel.showSelection(supplied)
+        try expect(lutPanel.exportBlockReason == nil && slider.isEnabled, "supplied selection remained blocked by the previous load")
+        try choose(missing.name)
+        panel.close()
+        viewer.toggleLUTPanel(nil)
+        lutPanel.onChange = { changes += 1; originalChange?($0) }
+        lutPanel.showSelection(supplied)
+        let imported = root.appendingPathComponent("Deferred.cube")
+        try cube("1 1 0").write(to: imported)
+        let importButton = try unwrap(descendants(content).compactMap { $0 as? NSButton }.first { $0.title == L10n.t("lut.panel.import", "导入 .cube…") })
+        try await waitForPreview("library did not reopen") { importButton.isEnabled }
+        lutPanel.importCube(from: imported)
+        lutPanel.showSelection(supplied)
+        try await waitForPreview("superseded import did not populate the library") { importButton.isEnabled && popup.itemTitles.contains("Deferred") }
+        lutPanel.importCube(from: invalidCube)
+        lutPanel.showSelection(supplied)
+        try await waitForPreview("superseded failed import did not finish") { importButton.isEnabled && viewer.imageView.lutPreviewImage != nil }
+        try expect(changes == 4 && popup.title == next.lut.name && slider.doubleValue == 0.75 && lutPanel.exportBlockReason == nil
+                   && !descendants(content).contains { ($0 as? NSTextField)?.stringValue == importFailed }, "stale work overwrote the supplied filter or error state")
+        viewer.selectAll(nil)
+        batch = nil
+        viewer.exportAs(nil)
+        try await waitForPreview("supplied selection did not reach export") { batch?.options.selectedLUT == supplied.exportReference }
     }
 
     @MainActor
