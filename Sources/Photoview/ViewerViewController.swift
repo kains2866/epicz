@@ -6535,25 +6535,26 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let generation = folderGeneration, focused = folder.current?.url
         isProcessing = true
         Task { @MainActor [weak self] in
-            let (reviewed, metas) = await Task.detached(priority: .userInitiated) {
-                (BatchRenameEngine.review(items), items.prefix(3).map { BatchRenameEngine.readMeta(url: $0.url, fallbackDate: $0.modified) })
+            let (reviewed, metas, names) = await Task.detached(priority: .userInitiated) {
+                (BatchRenameEngine.review(items), items.prefix(3).map { BatchRenameEngine.readMeta(url: $0.url, fallbackDate: $0.modified) },
+                 BatchRenameEngine.ExistingNames(in: directory))
             }.value
             guard let self else { return }
             self.isProcessing = false
             guard self.folderGeneration == generation, self.folder.current?.url == focused,
                   self.actionURLs == items.map(\.url) else { return }
-            self.confirmBatchRename(items, in: directory, metas: metas, reviewed: reviewed)
+            self.confirmBatchRename(items, in: directory, metas: metas, reviewed: reviewed, names: names)
         }
     }
 
-    private func confirmBatchRename(_ items: [ImageItem], in directory: URL, metas: [BatchRenameEngine.Meta], reviewed: BatchRenameEngine.Review) {
+    private func confirmBatchRename(_ items: [ImageItem], in directory: URL, metas: [BatchRenameEngine.Meta], reviewed: BatchRenameEngine.Review, names: BatchRenameEngine.ExistingNames) {
         let focused = folder.current?.url, generation = folderGeneration
         let alert = NSAlert()
         alert.messageText = L10n.t("br.title", "批量重命名")
         alert.informativeText = L10n.f("msg.picked", "已选中 %d 张", items.count)
-        let acc = BatchRenameAccessory(items: items, folderName: directory.lastPathComponent, sampleMetas: metas)
+        let acc = BatchRenameAccessory(items: items, folderName: directory.lastPathComponent, sampleMetas: metas, existingNames: names)
         alert.accessoryView = acc
-        alert.addButton(withTitle: L10n.t("br.button", "重命名"))
+        acc.confirmButton = alert.addButton(withTitle: L10n.t("br.button", "重命名"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         alert.window.initialFirstResponder = acc.templateField
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -6564,7 +6565,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         guard folderGeneration == generation, folder.current?.url == focused, folder.folderURL == directory,
               actionURLs == items.map(\.url), !isProcessing else { return }
-        let start = acc.startNumber, known = folder.knownPhotoFiles
+        guard let start = acc.startNumber else { flash(BatchRenameEngine.invalidStart); return }
+        let known = folder.knownPhotoFiles
         runBatchRename(in: directory) {
             BatchRenameEngine.execute(items: items, template: tpl, startSeq: start, known: known, reviewed: reviewed)
         }

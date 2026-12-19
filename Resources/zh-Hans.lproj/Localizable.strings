@@ -1189,6 +1189,8 @@ Esc  先关掉右上角的照片信息
 "exp.longEdge" = "长边不超过";
 "exp.pixels" = "像素";
 "exp.maxSize" = "文件不超过";
+"exp.invalidEdge" = "请输入至少 64 像素的整数，或取消长边限制。";
+"exp.invalidFormat" = "请选择有效的导出格式。";
 "exp.invalidMaxSize" = "请输入有效的文件大小上限，或取消勾选限制。";
 "exp.srgb" = "转换为 sRGB";
 "exp.sizePngNote" = "PNG 是无损格式，不能按大小限制；JPEG 和 HEIC 可以";
@@ -1565,6 +1567,7 @@ Esc  先关掉右上角的照片信息
 "br.preset.dateTimeCam" = "日期_时间_相机_序号";
 "br.preset.camFocal" = "相机_焦距_序号";
 "br.preset.nameSeq" = "原名_序号";
+"br.invalidStart" = "起始编号须为 0 到 2147483647 之间的整数。";
 "br.start" = "起始";
 "br.template" = "模板";
 "br.tplPlaceholder" = "前缀或模板，如 {date}_{camera}_{seq}";

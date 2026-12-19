@@ -752,8 +752,16 @@ enum ExportSelfTest {
             check(xmpString(ur, "xmp:Rating") == "4", "raw: sidecar rating carried into xmp:Rating")
             check(exif(ur)["IFD0:Orientation"] as? Int ?? 1 == 1 && profile(er) != "-", "raw: orientation 1, profile \(profile(er))")
             let ur2 = out("raw-srgb.jpg")
-            _ = uiExport(rcopy, ur2, ExportOptions(maxLongEdge: 1600, toSRGB: true))
-            check(max(size(ur2).0, size(ur2).1) == 1600 && profile(exif(ur2)).contains("sRGB"), "raw: long edge + sRGB \(size(ur2)) \(profile(exif(ur2)))")
+            let originalEdge = max(shown?.width ?? 0, shown?.height ?? 0)
+            let result = uiExport(rcopy, ur2, ExportOptions(maxLongEdge: 1600, toSRGB: true))
+            check(result != nil && max(size(ur2).0, size(ur2).1) == min(1600, originalEdge) && profile(exif(ur2)).contains("sRGB"),
+                  "raw: long edge capped at 1600 without upscaling + sRGB \(size(ur2)) \(profile(exif(ur2)))")
+            if originalEdge <= 1600 {
+                let smaller = out("raw-smaller.jpg"), limit = max(64, originalEdge / 2)
+                let scaled = uiExport(rcopy, smaller, ExportOptions(maxLongEdge: limit, toSRGB: true))
+                check(scaled != nil && max(size(smaller).0, size(smaller).1) == limit && profile(exif(smaller)).contains("sRGB"),
+                      "raw: downsize a small fixture to \(limit) + sRGB \(size(smaller))")
+            }
         } else { info("raw: no RAW file given") }
     }
 }
@@ -1169,7 +1177,7 @@ extension ViewerViewController {
                             let (alert, bacc) = self.debugBatchAlert()
                             alert.layout()
                             T.check(alert.informativeText.contains("\(self.folder.count)") && self.folder.count >= 2, "ui: batch dialog states the count: '\(alert.informativeText)'")
-                            T.check(bacc.settings.options == saved, "ui: batch dialog starts from remembered options")
+                            T.check((try? bacc.settings.options) == saved, "ui: batch dialog starts from remembered options")
                             // ⌘S 面板的附件：三种状态各截一张（放进一个普通窗口里抓；保存面板本身是 sheet，抓不到）
                             func shootAccessory(_ o: ExportOptions, _ format: Int, _ estimate: String, _ name: String, _ next: @escaping () -> Void) {
                                 ExportOptions.saved = o

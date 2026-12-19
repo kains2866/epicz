@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 
 @MainActor
 enum SystemPhotoLibraryLUTSelfTest {
@@ -372,6 +373,8 @@ enum SystemPhotoLibraryLUTSelfTest {
             sheet.panel.url?.deletingLastPathComponent().resolvingSymlinksInPath().path == scratch.resolvingSymlinksInPath().path
         }
         guard let output = sheet.panel.url else { throw Failure(description: "missing destination") }
+        try expect(output.pathExtension == "png" && sheet.panel.allowedContentTypes == [.png],
+                   "the first suggested destination must match the inherited PNG format")
         try sheet.accessory.panel(sheet.panel, validate: output)
         window.endSheet(sheet.panel, returnCode: .OK)
         try wait("export did not finish") { viewer.photoExport == nil }

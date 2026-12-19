@@ -1177,6 +1177,8 @@ Return  重新命名目前圖片
 "exp.longEdge" = "長邊不超過";
 "exp.pixels" = "像素";
 "exp.maxSize" = "檔案不超過";
+"exp.invalidEdge" = "請輸入至少 64 像素的整數，或取消長邊限制。";
+"exp.invalidFormat" = "請選擇有效的輸出格式。";
 "exp.invalidMaxSize" = "請輸入有效的檔案大小上限，或取消勾選限制。";
 "exp.srgb" = "轉換為 sRGB";
 "exp.sizePngNote" = "PNG 是無損格式，不能按大小限制；JPEG 和 HEIC 可以";
@@ -1553,6 +1555,7 @@ Return  重新命名目前圖片
 "br.preset.dateTimeCam" = "日期_時間_相機_序號";
 "br.preset.camFocal" = "相機_焦距_序號";
 "br.preset.nameSeq" = "原名_序號";
+"br.invalidStart" = "起始編號須為 0 到 2147483647 之間的整數。";
 "br.start" = "起始";
 "br.template" = "範本";
 "br.tplPlaceholder" = "前綴或範本，如 {date}_{camera}_{seq}";

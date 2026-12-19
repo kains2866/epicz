@@ -149,7 +149,7 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
 
     private func populatePresets(_ menu: NSMenu) {
         let save = item(L10n.t("exp.preset.save", "保存当前设置…"), #selector(savePreset))
-        save.isEnabled = currentFormat != nil && confirmationError == nil
+        save.isEnabled = inputError == nil && confirmationError == nil
         menu.addItem(save)
         menu.addItem(.separator())
         do {
@@ -200,7 +200,22 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
 
     private var currentFormat: EpiczExportPreset.Format? {
         let index = formatPopup.indexOfSelectedItem
-        return formats.indices.contains(index) ? formats[index] : nil
+        guard formats.indices.contains(index), let format = formats[index],
+              BatchConvert.formats.contains(where: { $0.uti == format.rawValue && $0.name == formatPopup.titleOfSelectedItem }) else { return nil }
+        return format
+    }
+
+    var inputError: ExportConfirmationError? {
+        currentFormat == nil ? .invalidFormat : options.limitError
+    }
+
+    func validateInput() throws {
+        if let confirmationError { throw confirmationError }
+        guard currentFormat != nil else {
+            formatPopup.window?.makeFirstResponder(formatPopup)
+            throw ExportConfirmationError.invalidFormat
+        }
+        try options.validateLimits()
     }
 
     private func item(_ title: String, _ action: Selector, _ value: Any? = nil) -> NSMenuItem {
@@ -217,11 +232,11 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
     }
 
     @objc private func savePreset() {
-        guard confirmationError == nil, let format = currentFormat,
+        guard confirmationError == nil, inputError == nil, let format = currentFormat,
               let name = promptName(title: L10n.t("exp.preset.save", "保存当前设置…")) else { return }
         do {
-            if let confirmationError { throw confirmationError }
-            try options.validateByteLimit()
+            try validateInput()
+            guard format == currentFormat else { throw ExportConfirmationError.invalidFormat }
             let quality = slider.doubleValue
             var snapshot = options.options
             let lut = options.selectedLUT

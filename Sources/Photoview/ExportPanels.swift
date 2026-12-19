@@ -5,6 +5,8 @@ enum ExportConfirmationError: LocalizedError {
     case pendingLUT
     case interruptedLUT
     case invalidByteLimit
+    case invalidLongEdge
+    case invalidFormat
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +22,10 @@ enum ExportConfirmationError: LocalizedError {
             return "\(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用"))\n\(recovery)"
         case .invalidByteLimit:
             return L10n.t("exp.invalidMaxSize", "请输入有效的文件大小上限，或取消勾选限制。")
+        case .invalidLongEdge:
+            return L10n.t("exp.invalidEdge", "请输入至少 64 像素的整数，或取消长边限制。")
+        case .invalidFormat:
+            return L10n.t("exp.invalidFormat", "请选择有效的导出格式。")
         }
     }
 }
@@ -202,10 +208,24 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         return Int64(exactly: (megabytes * 1_048_576).rounded(.towardZero))
     }
 
-    func validateByteLimit() throws {
-        if sizeCheck.state == .on, !isPNG, byteLimit == nil {
-            throw ExportConfirmationError.invalidByteLimit
-        }
+    private var longEdge: Int? {
+        guard longCheck.state == .on,
+              let edge = Int(longField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+              edge > 0, edge >= SaveSize.minEdge || edge == appliedLongEdge else { return nil }
+        return edge
+    }
+
+    var limitError: ExportConfirmationError? {
+        if longCheck.state == .on && longEdge == nil { return .invalidLongEdge }
+        if sizeCheck.state == .on && !isPNG && byteLimit == nil { return .invalidByteLimit }
+        return nil
+    }
+
+    func validateLimits() throws {
+        guard let error = limitError else { return }
+        let field = error == .invalidLongEdge ? longField : sizeField
+        field.selectText(nil)
+        throw error
     }
 
     var options: ExportOptions {
@@ -213,10 +233,7 @@ final class ExportOptionsView: NSStackView, NSTextFieldDelegate {
         o.keepMetadata = keepMeta.state == .on
         o.stripGPS = o.keepMetadata && stripGPS.state == .on
         o.stripSerial = o.keepMetadata && stripSerial.state == .on
-        if longCheck.state == .on, let edge = Int(longField.stringValue.trimmingCharacters(in: .whitespaces)),
-           edge > 0, edge >= 64 || edge == appliedLongEdge {
-            o.maxLongEdge = edge
-        }
+        o.maxLongEdge = longEdge
         if sizeCheck.state == .on, !isPNG { o.maxBytes = byteLimit }
         o.toSRGB = srgb.state == .on
         if let selectedLUT {
@@ -304,6 +321,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     let slider: NSSlider
     let qualityLabel: NSTextField
     let estimateLabel: NSTextField
+    let lutStoreProvider: EpiczExportPresetUI.LUTStoreProvider
     let options: ExportOptionsView
     private let presetControls: EpiczExportPresetUI
     private var sourceURL: URL?
@@ -322,10 +340,11 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
         let quality = EpiczExportPresetUI.initialQuality(quality)
         let qualityRange = EpiczExportPreset.qualityRange
         let lutStore = EpiczExportPresetUI.debugLUTStore ?? lutStore
+        lutStoreProvider = lutStore
         preview = ExportPreviewPane(width: Self.previewWidth, lutStoreProvider: lutStore)
         popup = NSPopUpButton(frame: .zero)
         popup.addItems(withTitles: formats)
-        popup.selectItem(at: formats.indices.contains(formatIndex) ? formatIndex : 0)
+        popup.selectItem(at: formats.indices.contains(formatIndex) ? formatIndex : -1)
         qualityLabel = NSTextField(labelWithString: L10n.f("exp.quality", "质量 %d", Int(quality)))
         qualityLabel.font = .systemFont(ofSize: 12)
         slider = NSSlider(value: quality, minValue: qualityRange.lowerBound, maxValue: qualityRange.upperBound, target: nil, action: nil)
@@ -391,10 +410,12 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
             self.slider.isEnabled = !self.options.isPNG
         }
         options.onChange = { [weak self] in
+            self?.confirmedDestination = nil
             self?.preview.scheduleUpdate()
             self?.presetControls.interruptValidationForEdit()
             self?.onChange?()
         }
+        preview.inputError = { [weak self] in self?.presetControls.inputError }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
         preview.encodingProvider = { [weak self] in
             guard let self, let format = BatchConvert.formats.first(where: { $0.name == self.popup.titleOfSelectedItem }) else {
@@ -417,8 +438,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     }
 
     func validateConfirmation() throws {
-        if let error = presetControls.confirmationError { throw error }
-        try options.validateByteLimit()
+        do { try presetControls.validateInput() }
+        catch { confirmedDestination = nil; throw error }
     }
 
     var allowsReplacement = true
@@ -427,8 +448,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
 
     func panel(_ sender: Any, validate url: URL) throws {
         confirmedDestination = nil
-        try checkDestination?(url)
         try validateConfirmation()
+        try checkDestination?(url)
         if let sourceURL { confirmedDestination = try ImageExporter.confirmDestination(url, source: sourceURL, allowReplacement: allowsReplacement) }
     }
 
@@ -440,12 +461,15 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
 
     private var onChange: (() -> Void)?
     @objc private func sliderMoved(_ s: NSSlider) {
+        confirmedDestination = nil
         preview.scheduleUpdate()
         presetControls.interruptValidationForEdit()
         qualityLabel.stringValue = L10n.f("exp.quality", "质量 %d", Int(s.doubleValue))
         onChange?()
     }
     @objc private func popupMoved(_ s: NSPopUpButton) {
+        confirmedDestination = nil
+        options.isPNG = s.titleOfSelectedItem == "PNG"
         preview.scheduleUpdate()
         presetControls.interruptValidationForEdit()
         onChange?()
@@ -454,7 +478,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     #if FLIPIC_PRO
     /// 「存为预设…」：按现在的格式、质量和选项建一个预设，保存位置是「每次问」
     @objc private func saveAsPreset(_ sender: NSButton) {
-        PresetSaveAs.run(from: sender, format: popup.titleOfSelectedItem ?? "JPEG", quality: slider.integerValue,
+        guard (try? validateConfirmation()) != nil, let format = popup.titleOfSelectedItem else { return }
+        PresetSaveAs.run(from: sender, format: format, quality: slider.integerValue,
                          options: options.options, destination: PresetDestination(kind: .ask))
     }
     #endif
@@ -497,7 +522,7 @@ final class BatchAccessory: NSObject {
         self.mode = mode
         self.source = source
         popup.addItems(withTitles: BatchConvert.formats.map(\.name))
-        popup.selectItem(at: BatchConvert.formats.indices.contains(formatIndex) ? formatIndex : 0)
+        popup.selectItem(at: BatchConvert.formats.indices.contains(formatIndex) ? formatIndex : -1)
         qualityLabel = NSTextField(labelWithString: L10n.f("bc.quality", "质量 %d", Int(quality)))
         qualityLabel.font = .systemFont(ofSize: 12)
         slider = NSSlider(value: quality, minValue: qualityRange.lowerBound, maxValue: qualityRange.upperBound, target: nil, action: nil)
@@ -512,8 +537,8 @@ final class BatchAccessory: NSObject {
             EpiczExportPreset.Format(rawValue: $0.uti)
         })
         let prefix = mode == .convert ? "Converted" : "Exported"
-        if let source {
-            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(formatIndex, 2))].ext, prefix: prefix)
+        if let source, BatchConvert.formats.indices.contains(formatIndex) {
+            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[formatIndex].ext, prefix: prefix)
             outDir = d.url
             redirected = d.redirected
         } else {
@@ -578,10 +603,8 @@ final class BatchAccessory: NSObject {
             self.sliderMoved(self.slider)
             self.formatMoved(self.popup)
         }
-        presetControls.onValidationChange = { [weak self] blocksConfirmation in
-            guard let self else { return }
-            self.alert?.buttons.first?.isEnabled = !blocksConfirmation && (self.source != nil || self.userChose)
-        }
+        presetControls.onValidationChange = { [weak self] _ in self?.refresh() }
+        preview.inputError = { [weak self] in self?.presetControls.inputError }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
         preview.encodingProvider = { [weak self] in
             guard let self, BatchConvert.formats.indices.contains(self.formatIndex) else { return nil }
@@ -604,19 +627,23 @@ final class BatchAccessory: NSObject {
 
     var formatIndex: Int { popup.indexOfSelectedItem }
     private var shouldReencode: Bool {
-        mode != .convert || (appliedPresetFormatIndex == formatIndex && ImageExporter.isLossy(BatchConvert.formats[formatIndex].uti))
+        guard BatchConvert.formats.indices.contains(formatIndex) else { return false }
+        return mode != .convert || (appliedPresetFormatIndex == formatIndex && ImageExporter.isLossy(BatchConvert.formats[formatIndex].uti))
     }
 
     var settings: BatchConvert.Settings {
-        let f = BatchConvert.formats[formatIndex]
-        return BatchConvert.Settings(uti: f.uti, ext: f.ext, quality: slider.doubleValue, options: options.options, outDir: outDir,
-                                     forceReencode: shouldReencode)
+        get throws {
+            guard BatchConvert.formats.indices.contains(formatIndex) else { throw ExportConfirmationError.invalidFormat }
+            if let error = presetControls.inputError { throw error }
+            let f = BatchConvert.formats[formatIndex]
+            return BatchConvert.Settings(uti: f.uti, ext: f.ext, quality: slider.doubleValue, options: options.options, outDir: outDir,
+                                         forceReencode: shouldReencode)
+        }
     }
 
     func confirmedSettings() throws -> BatchConvert.Settings {
-        if let error = presetControls.confirmationError { throw error }
-        try options.validateByteLimit()
-        return settings
+        try presetControls.validateInput()
+        return try settings
     }
 
     fileprivate func validateInheritedLUT(_ lut: EpiczExportPreset.LUT) {
@@ -627,12 +654,16 @@ final class BatchAccessory: NSObject {
         presetControls.focusPresetMenu()
     }
 
-    private func refresh() {
+    fileprivate func refresh() {
         pathLabel.stringValue = (outDir.path as NSString).abbreviatingWithTildeInPath
         pathLabel.toolTip = outDir.path
-        let ext = BatchConvert.formats[max(0, min(popup.indexOfSelectedItem, 2))].ext
+        let error = presetControls.inputError
+        alert?.buttons.first?.isEnabled = (source != nil || userChose) && presetControls.confirmationError == nil && error == nil
+        noteLabel.textColor = error == nil ? .secondaryLabelColor : .systemRed
+        if let error { noteLabel.stringValue = error.localizedDescription; return }
+        guard BatchConvert.formats.indices.contains(formatIndex) else { return }
+        let ext = BatchConvert.formats[formatIndex].ext
         if source == nil {
-            alert?.buttons.first?.isEnabled = userChose && presetControls.confirmationError == nil
             noteLabel.stringValue = L10n.t("photoLibrary.batch.collision", "同名文件将自动编号。")
         } else if mode == .convert {
             var note = redirected && !userChose
@@ -661,7 +692,8 @@ final class BatchAccessory: NSObject {
     }
 
     @objc private func saveAsPreset(_ sender: NSButton) {
-        PresetSaveAs.run(from: sender, format: BatchConvert.formats[max(0, min(formatIndex, 2))].name, quality: Int(slider.doubleValue),
+        guard (try? confirmedSettings()) != nil else { return }
+        PresetSaveAs.run(from: sender, format: BatchConvert.formats[formatIndex].name, quality: Int(slider.doubleValue),
                          options: options.options, destination: presetDestination)
     }
     #endif
@@ -676,15 +708,16 @@ final class BatchAccessory: NSObject {
     }
 
     @objc private func formatMoved(_ s: NSPopUpButton) {
-        preview.scheduleUpdate()
+        defer { preview.scheduleUpdate() }
         presetControls.interruptValidationForEdit()
         let selectedIndex = s.indexOfSelectedItem
         if appliedPresetFormatIndex != selectedIndex { appliedPresetFormatIndex = nil }
-        let png = selectedIndex == 1
+        guard BatchConvert.formats.indices.contains(selectedIndex) else { slider.isEnabled = false; refresh(); return }
+        let png = BatchConvert.formats[selectedIndex].uti == UTType.png.identifier
         slider.isEnabled = !png
         options.isPNG = png
         if !userChose, let source {
-            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[max(0, min(selectedIndex, 2))].ext, prefix: folderPrefix)
+            let d = BatchConvert.defaultOutputFolder(for: source, ext: BatchConvert.formats[selectedIndex].ext, prefix: folderPrefix)
             outDir = d.url
             redirected = d.redirected
         }
@@ -746,6 +779,7 @@ enum BatchExportUI {
         if mode == .resize { acc.options.focusLongEdge() }
         alert.addButton(withTitle: mode == .convert ? L10n.t("bc.start", "开始转换") : L10n.t("exp.batch.start", "开始导出"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
+        acc.refresh()
         if let initialLUT { acc.validateInheritedLUT(initialLUT) }
         return (alert, acc)
     }

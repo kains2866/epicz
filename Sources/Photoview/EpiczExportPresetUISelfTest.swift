@@ -439,7 +439,7 @@ enum EpiczExportPresetUISelfTest {
         let batch = BatchAccessory(source: directory.appendingPathComponent("photo.jpg"), formatIndex: 0, quality: 85,
                                    mode: .export, presetStore: store, lutStore: { lutStore })
         let initial = single.options.options
-        let beforeBatch = batch.settings
+        let beforeBatch = try batch.settings
         for panel in [single.view, batch.view] {
             let actions = try submenu("Missing", in: openMenu(in: panel, label: presetLabel))
             try withModal(reply: .alertFirstButtonReturn, containing: lut.assetName) {
@@ -658,7 +658,7 @@ enum EpiczExportPresetUISelfTest {
         let metadataTitle = L10n.t("exp.keepMeta", "保留拍摄信息、说明和版权")
         let metadata = try require(batch.options.arrangedSubviews.compactMap { $0 as? NSButton }
             .first { $0.title == metadataTitle }, "could not find the batch metadata checkbox")
-        let keepMetadata = batch.settings.options.keepMetadata
+        let keepMetadata = try batch.settings.options.keepMetadata
         metadata.performClick(nil)
         try expect(single.slider.doubleValue == 82 && batch.settings.options.keepMetadata != keepMetadata,
                    "the quality and metadata edits were not applied")

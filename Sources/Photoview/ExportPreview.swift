@@ -101,6 +101,7 @@ final class ExportPreviewPane: NSView {
 
     /// 现在要用的选项（每次渲染前取）
     var optionsProvider: () -> ExportOptions = { ExportOptions() }
+    var inputError: () -> ExportConfirmationError? = { nil }
     var encodingProvider: () -> Encoding? = { nil }
     /// 防抖
     var delay: TimeInterval = 0.1
@@ -224,10 +225,24 @@ final class ExportPreviewPane: NSView {
         guard !closed else { return }
         _ = generation.next()
         debounce?.cancel()
+        if let error = inputError() {
+            debounceScheduled = false
+            clearResult(error.localizedDescription)
+            return
+        }
         debounceScheduled = true
         let work = DispatchWorkItem { [weak self] in self?.render() }
         debounce = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func clearResult(_ message: String) {
+        lastKey = nil
+        lastImage = nil
+        canvas.image = nil
+        debugOutputSize = nil
+        caption.stringValue = message
+        caption.toolTip = message
     }
 
     /// 马上画一次（跳过防抖）。画面相关的选项没变就什么都不做
@@ -238,6 +253,7 @@ final class ExportPreviewPane: NSView {
         debounceScheduled = false
         guard sourceLoad == nil else { return }
         let gen = generation.next()
+        if let error = inputError() { clearResult(error.localizedDescription); return }
         let opts = optionsProvider()
         let photo = photo
         let usesLUT = opts.effect.map(EpiczLUTRendering.handlesExportToken) == true

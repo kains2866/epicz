@@ -1172,6 +1172,8 @@ Return  表示中の画像を名称変更
 "exp.longEdge" = "長辺を次以下に";
 "exp.pixels" = "px";
 "exp.maxSize" = "ファイルサイズを次以下に";
+"exp.invalidEdge" = "64 ピクセル以上の整数を入力するか、制限を解除してください。";
+"exp.invalidFormat" = "有効な書き出し形式を選択してください。";
 "exp.invalidMaxSize" = "有効なファイルサイズの上限を入力するか、制限をオフにしてください。";
 "exp.srgb" = "sRGB に変換";
 "exp.sizePngNote" = "PNG は可逆形式のため容量で制限できません。JPEG と HEIC は可能です";
@@ -1548,6 +1550,7 @@ Return  表示中の画像を名称変更
 "br.preset.dateTimeCam" = "日付_時刻_カメラ_連番";
 "br.preset.camFocal" = "カメラ_焦点距離_連番";
 "br.preset.nameSeq" = "元の名前_連番";
+"br.invalidStart" = "開始番号には 0～2147483647 の整数を入力してください。";
 "br.start" = "開始";
 "br.template" = "テンプレート";
 "br.tplPlaceholder" = "例: {date}_{camera}_{seq}";
