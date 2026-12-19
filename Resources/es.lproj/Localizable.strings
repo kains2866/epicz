@@ -479,6 +479,7 @@ Arrastra una carpeta o imagen para abrir";
 "update.quitAfterVerification" = "Cancelar y salir";
 "update.deferred" = "Primero debe terminar la verificación. Después se cancelará la actualización.";
 "update.stay" = "Quedarse en la app";
+"update.browserFailed" = "No se pudo abrir el navegador. Vuelve a intentarlo o cierra esta ventana.";
 "update.restart" = "Salir y actualizar";
 "update.ready" = "Actualización verificada. Al salir se instalará la actualización y la app volverá a abrirse.";
 "update.title" = "Actualizando a Flipic %@";

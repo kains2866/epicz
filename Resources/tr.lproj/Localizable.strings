@@ -479,6 +479,7 @@ Açmak için klasör veya resim sürükleyin";
 "update.quitAfterVerification" = "İptal et ve çık";
 "update.deferred" = "Önce doğrulama tamamlanmalı. Ardından güncelleme iptal edilecek.";
 "update.stay" = "Uygulamada kal";
+"update.browserFailed" = "Tarayıcı açılamadı. Tekrar deneyin veya bu pencereyi kapatın.";
 "update.restart" = "Çık ve Güncelle";
 "update.ready" = "Güncelleme doğrulandı. Çıktığınızda güncelleme yüklenecek ve uygulama yeniden açılacak.";
 "update.title" = "Flipic %@ sürümüne güncelleniyor";

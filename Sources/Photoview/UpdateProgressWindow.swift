@@ -174,6 +174,30 @@ final class UpdateProgressWindow: NSWindow {
         onInstall = retry
     }
 
+    func failed(_ message: String, dismiss: @escaping () -> Void, open: @escaping () -> Bool) {
+        resetActions()
+        activity.stopAnimation(nil)
+        activity.isHidden = true
+        bar.isHidden = true
+        label.isSelectable = true
+        label.stringValue = message
+        cancel.title = L10n.t("alert.close", "关闭")
+        cancel.identifier = .init("update.dismiss")
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.isHidden = false
+        cancel.isEnabled = true
+        onCancel = dismiss
+        install.title = L10n.t("update.useBrowser", "用浏览器下载")
+        install.identifier = .init("update.browser")
+        install.isHidden = false
+        install.isEnabled = true
+        onInstall = { [weak self] in
+            if open() { dismiss() }
+            else { self?.failed(L10n.t("update.browserFailed", "无法打开浏览器。请重试或关闭此窗口。"), dismiss: dismiss, open: open) }
+        }
+        makeKeyAndOrderFront(nil)
+    }
+
     func progress(done: Int64, total: Int64) {
         guard total > 0 else { return }
         showProgress(min(Double(done) / Double(total), 1))

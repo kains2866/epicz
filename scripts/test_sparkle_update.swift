@@ -8,6 +8,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
     private var declined = false
     private var retried = false
     private var observedError = false
+    private lazy var other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
     private var readySince: Date?
     private var mode = ""
     private var blockers = ["Folder edit", "Photos draft", "Live Photo", "Cleanup", "Pending write"]
@@ -32,6 +33,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         }
         let args = CommandLine.arguments
         mode = args[1]
+        if mode == "wrong-feed" { exerciseBrowserFailure() }
         if mode == "blocked" {
             AppUpdate.preflight = { [weak self] in
                 guard let self, let first = self.blockers.first else { return nil }
@@ -69,17 +71,26 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
+    private func exerciseBrowserFailure() {
+        let test = UpdateProgressWindow(version: "2.0.0", onCancel: {})
+        var attempts = 0, dismissals = 0
+        test.failed("Fixture failure", dismiss: { dismissals += 1 }, open: { attempts += 1; return false })
+        func button(_ id: String, in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
+            return view.subviews.compactMap { button(id, in: $0) }.first
+        }
+        let browser = button("update.browser", in: test.contentView!)!
+        browser.performClick(nil)
+        precondition(browser.isEnabled && attempts == 1 && dismissals == 0)
+        let dismiss = button("update.dismiss", in: test.contentView!)!
+        dismiss.performClick(nil)
+        precondition(dismissals == 1 && !dismiss.isEnabled)
+        test.close()
+    }
+
     @objc private func inspect() {
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
-        if let modal = NSApp.modalWindow, let content = modal.contentView {
-            let views = descendants(content)
-            let text = views.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ")
-            NSLog("Fixture dialog: %@", text)
-            guard ["tamper", "wrong-feed", "downgrade", "wrong-app", "broken-app"].contains(mode) else { exit(3) }
-            observedError = true
-            NSApp.stopModal(withCode: .alertFirstButtonReturn)
-            return
-        }
+        precondition(NSApp.modalWindow == nil, "An update must not block the application")
         if !AppUpdate.inProgress {
             if mode == "verify-quit" { return } // Only the driver's deferred quit may finish this run.
             if mode == "blocked" && pressed {
@@ -96,6 +107,16 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         let views = descendants(content)
         let buttons = views.compactMap { $0 as? NSButton }.filter { !$0.isHidden && $0.isEnabled }
         let cancel = buttons.first(where: { $0.identifier?.rawValue == "update.cancel" })
+        if let dismiss = buttons.first(where: { $0.identifier?.rawValue == "update.dismiss" }) {
+            precondition(!observedError && ["tamper", "wrong-feed", "downgrade", "wrong-app", "broken-app"].contains(mode))
+            precondition(buttons.contains { $0.identifier?.rawValue == "update.browser" })
+            other.makeKeyAndOrderFront(nil)
+            precondition(other.isVisible && NSApp.modalWindow == nil)
+            observedError = true
+            dismiss.performClick(nil)
+            precondition(!window.isVisible)
+            return
+        }
         let indicators = views.compactMap { $0 as? NSProgressIndicator }.filter { !$0.isHidden }
         if mode == "verify-quit", !pressed,
            views.contains(where: { ($0 as? NSTextField)?.stringValue == L10n.t("update.verifying", "") }) {

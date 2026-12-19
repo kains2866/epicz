@@ -491,6 +491,7 @@ Esc  先关掉右上角的照片信息
 "update.quitAfterVerification" = "取消更新并退出";
 "update.deferred" = "需要先完成验证，随后将取消更新。";
 "update.stay" = "留在应用中";
+"update.browserFailed" = "无法打开浏览器。请重试或关闭此窗口。";
 "update.restart" = "退出并更新";
 "update.ready" = "新版已验证。退出后将安装更新并重新打开应用。";
 "update.title" = "正在更新到 Flipic %@";

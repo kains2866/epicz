@@ -479,6 +479,7 @@ Return  表示中の画像を名称変更
 "update.quitAfterVerification" = "キャンセルして終了";
 "update.deferred" = "検証の完了後にアップデートをキャンセルします。";
 "update.stay" = "アプリを終了しない";
+"update.browserFailed" = "ブラウザを開けませんでした。もう一度試すか、このウインドウを閉じてください。";
 "update.restart" = "終了してアップデート";
 "update.ready" = "検証が完了しました。終了するとアップデートをインストールしてアプリを再度開きます。";
 "update.title" = "Flipic %@ にアップデート中";

@@ -95,6 +95,8 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     private var readyReply: ((SPUUserUpdateChoice) -> Void)?
     private var attempt = UUID()
     private var retryQuit: (() -> Void)?
+    private var errorAcknowledgement: (() -> Void)?
+    private var showingError = false
     private var quitPending = false
     private var terminated = false
     private lazy var window = UpdateProgressWindow(version: offer.version) { [weak self] in
@@ -145,8 +147,8 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
               let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
               offer.accepts(version: item.displayVersionString, build: item.versionString, currentBuild: build,
                             url: item.fileURL, size: item.contentLength) else {
-            reply(state.stage == .installing ? .skip : .dismiss)
             if !cancelled { fail(L10n.t("update.errSignature", "更新验证失败，未安装新版。")) }
+            reply(state.stage == .installing ? .skip : .dismiss)
             return
         }
         if state.stage == .installing {
@@ -164,8 +166,9 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
-        if !cancelled { fail(error.localizedDescription) }
-        acknowledgement()
+        guard Self.active === self, !cancelled, !showingError else { acknowledgement(); return }
+        errorAcknowledgement = acknowledgement
+        fail(error.localizedDescription)
     }
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
@@ -297,6 +300,12 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
 
     func dismissUpdateInstallation() {
         guard Self.active === self, phase != .finished else { return }
+        // Rejecting an offer can synchronously end the Sparkle session before
+        // the user has read the error. Keep only our error presentation alive.
+        if showingError {
+            if errorAcknowledgement == nil { updater = nil }
+            return
+        }
         phase = .finished
         attempt = UUID()
         readyReply = nil
@@ -314,15 +323,28 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     private func fail(_ message: String) {
+        guard Self.active === self, !showingError else { return }
         phase = .failed
-        window.orderOut(nil)
-        let alert = NSAlert()
-        alert.messageText = L10n.t("update.failedTitle", "没能自动更新")
-        alert.informativeText = message
-        alert.addButton(withTitle: L10n.t("update.later", "以后再说"))
-        alert.addButton(withTitle: L10n.t("update.useBrowser", "用浏览器下载"))
-        if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(manualDownload) }
-        dismissUpdateInstallation()
+        attempt = UUID()
+        readyReply = nil
+        cancelDownload = nil
+        retryQuit = nil
+        showingError = true
+        window.failed(message) { [weak self] in
+            guard let self, self.showingError else { return }
+            self.showingError = false
+            let acknowledge = self.errorAcknowledgement
+            self.errorAcknowledgement = nil
+            if let acknowledge {
+                self.window.orderOut(nil)
+                acknowledge() // Sparkle owns dismissal, including synchronous reentry.
+            } else {
+                self.dismissUpdateInstallation()
+            }
+        } open: { [manualDownload] in
+            // Use only the DMG that passed UpdateChecker's exact release validation.
+            NSWorkspace.shared.open(manualDownload)
+        }
     }
 }
 #endif
