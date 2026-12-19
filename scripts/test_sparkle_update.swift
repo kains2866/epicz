@@ -10,6 +10,8 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
     private var observedError = false
     private var readySince: Date?
     private var mode = ""
+    private var blockers = ["Folder edit", "Photos draft", "Live Photo", "Cleanup", "Pending write"]
+    private var staleResolution: (() -> Void)?
 
     static func main() {
         let delegate = UpdateFixture()
@@ -30,6 +32,16 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         }
         let args = CommandLine.arguments
         mode = args[1]
+        if mode == "blocked" {
+            AppUpdate.preflight = { [weak self] in
+                guard let self, let first = self.blockers.first else { return nil }
+                return AppUpdate.Blocker(reason: first) { done in
+                    self.blockers.removeFirst()
+                    self.staleResolution = done
+                    done()
+                }
+            }
+        }
         UserDefaults.standard.set("fixture", forKey: "preserved")
         NSApp.appearance = NSAppearance(named: mode == "cancel" ? .darkAqua : .aqua)
         let base = URL(string: args[2])!
@@ -46,8 +58,10 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if AppUpdate.deferQuitForConfirmation() { return .terminateCancel }
+        if mode == "blocked", AppUpdate.inProgress { fatalError("Installed before resolving blockers") }
         if mode == "retry", !declined {
             declined = true
+            AppUpdate.quitDeclined()
             return .terminateCancel
         }
         if mode == "retry" { precondition(retried) }
@@ -66,6 +80,11 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
             return
         }
         if !AppUpdate.inProgress {
+            if mode == "blocked" && pressed {
+                precondition(applicationShouldTerminate(NSApp) == .terminateNow)
+                NSApp.terminate(nil)
+                return
+            }
             guard (pressed && ["cancel", "interrupt"].contains(mode)) || observedError else { exit(4) }
             exit(0)
         }
@@ -84,10 +103,14 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         }
         guard let restart = buttons.first(where: { $0.identifier?.rawValue == "update.restart" }) else { return }
         if pressed {
-            if declined && !retried { retried = true; restart.performClick(nil) }
+            if declined && !retried {
+                retried = true
+                restart.performClick(nil)
+                precondition(!restart.isEnabled, "Retry rearmed while an attempt was in flight")
+            }
             return
         }
-        guard mode == "cancel" || mode == "retry" else { exit(5) }
+        guard ["cancel", "retry", "blocked"].contains(mode) else { exit(5) }
         guard let readySince else { readySince = Date(); return }
         guard Date().timeIntervalSince(readySince) > 0.35 else { return }
         precondition(indicators.count == 1)
@@ -103,7 +126,19 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
             try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
         }
         NSLog("Verified, ready for user choice: %@", mode)
-        if mode == "cancel" {
+        if mode == "blocked" {
+            restart.performClick(nil)
+            let resolve = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "update.resolve" }!
+            for reason in blockers.dropLast() {
+                precondition(!resolve.isHidden && views.compactMap { ($0 as? NSTextField)?.stringValue }.contains(reason))
+                resolve.performClick(nil)
+            }
+            precondition(blockers == ["Pending write"] && applicationShouldTerminate(NSApp) == .terminateCancel)
+            restart.performClick(nil)
+            precondition(cancel?.isEnabled == true, "An unresolved blocker must leave Cancel available")
+            cancel!.performClick(nil)
+            staleResolution?()
+        } else if mode == "cancel" {
             cancel!.performClick(nil)
         } else { restart.performClick(nil) }
     }

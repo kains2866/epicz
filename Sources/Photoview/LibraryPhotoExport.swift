@@ -121,9 +121,13 @@ final class LibraryPhotoExport {
                         do {
                             guard let choice = try result.get() else { completion(.success(nil)); return }
                             let publication = self.publication
+                            SystemPhotoLibraryEditing.writes.enter()
                             DispatchQueue.global(qos: .userInitiated).async {
                                 let result = Result { try Self.write(prepared, choice: choice, publication: publication, validate: validate) }
-                                DispatchQueue.main.async { if !publication.isCancelled && isCurrent() { completion(result) } }
+                                DispatchQueue.main.async {
+                                    defer { SystemPhotoLibraryEditing.writes.leave() }
+                                    if !publication.isCancelled && isCurrent() { completion(result) }
+                                }
                             }
                         } catch { completion(.failure(error)) }
                     }

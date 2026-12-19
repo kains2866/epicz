@@ -78,6 +78,7 @@ struct SystemPhotoLibraryDeletion<Access: LibraryDeletionAccess>: LibraryDeletio
 
     func delete(_ items: [LibraryImageItem], whileCurrent: @escaping () -> Bool,
                 completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
+        SystemPhotoLibraryEditing.writes.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<Void, LibraryDeletionError>
             do {
@@ -102,7 +103,10 @@ struct SystemPhotoLibraryDeletion<Access: LibraryDeletionAccess>: LibraryDeletio
                 default: result = .failure(hasAccess ? .failed : .permission)
                 }
             }
-            DispatchQueue.main.async { completion(result) }
+            DispatchQueue.main.async {
+                defer { SystemPhotoLibraryEditing.writes.leave() }
+                completion(result)
+            }
         }
     }
 

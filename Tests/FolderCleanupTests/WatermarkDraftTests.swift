@@ -23,6 +23,31 @@ final class WatermarkDraftTests: XCTestCase {
         XCTAssertNotEqual(store.styles.last?.id, local.id)
     }
 
+    func testUpdateResolutionKeepsWatermarkDraftUntilExplicitDiscard() throws {
+        let store = try fixture()
+        let original = store.styles
+        let editor = WatermarkEditor(store: store)
+        editor.prepare(selecting: nil)
+        editor.showWindow(nil)
+        let window = try XCTUnwrap(editor.window)
+        defer { window.close() }
+        editor.debugType("Pending watermark")
+        var resumes = 0
+        let resolve = try XCTUnwrap(AppDelegate.updateBlocker(in: NSApp)?.resolve)
+        resolve { resumes += 1 }
+        let prompt = try XCTUnwrap(window.attachedSheet)
+        window.endSheet(prompt, returnCode: .alertSecondButtonReturn)
+        WatermarkSelfTest.spin(0.45)
+        XCTAssertTrue(editor.hasChanges)
+        XCTAssertEqual(resumes, 0)
+        resolve { resumes += 1 }
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertThirdButtonReturn)
+        WatermarkSelfTest.spin(2) { resumes == 1 }
+        XCTAssertEqual(resumes, 1)
+        XCTAssertNil(AppDelegate.updateBlocker(in: NSApp))
+        XCTAssertEqual(store.styles, original)
+    }
+
     func testFailureDoesNotPublishDraftOrChangeSavedStyle() throws {
         let store = try fixture()
         let editor = WatermarkEditor(store: store)

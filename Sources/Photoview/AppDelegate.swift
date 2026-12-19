@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        AppUpdate.preflight = { Self.updateBlocker(in: NSApp) }
         ImageLoader.refreshHDRSupport()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -1241,7 +1242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runTagTest(outDir: outDir, photos: photos)
             }
         } else if CommandLine.arguments.contains("--updatestattest") {
-            UpdateStatSelfTest.run()   // 核对应用标识、更新源及自动检查设置
+            MainActor.assumeIsolated { UpdateStatSelfTest.run() }
         } else if let i = CommandLine.arguments.firstIndex(of: "--exportopttest"), i + 1 < CommandLine.arguments.count {
             // --exportopttest <工作文件夹> [RAW 文件]：导出选项（元数据、长边、大小限制、sRGB、批量转换）的自测，最后一行 EXPORTTEST summary
             let outDir = CommandLine.arguments[i + 1]
@@ -1758,34 +1759,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.post(name: Recents.didChange, object: nil)
     }
 
-    @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
-        for window in app.windows {
-            let retry = { DispatchQueue.main.async { app.terminate(nil) } }
-            if let editor = window.windowController as? WatermarkEditor, editor.hasChanges {
-                window.makeKeyAndOrderFront(nil)
-                editor.confirmClose(then: retry)
-                return false
-            }
-            guard let viewer = window.contentViewController as? ViewerCommandHandling,
-                  viewer.protectsEditDraft else { continue }
-            window.makeKeyAndOrderFront(nil)
-            DispatchQueue.main.async { [weak self, weak viewer] in
-                guard self != nil else { return }
-                viewer?.requestQuit(retry)
-            }
-            return false
+    @MainActor private static var pendingWrites: [(DispatchGroup, String)] {
+        [(ViewerViewController.folderWrites, L10n.t("guide.folder", "文件夹")),
+         (SystemPhotoLibraryEditing.writes, L10n.t("guide.library", "系统照片图库")),
+         (LibraryFilePromise.writes, L10n.t("msg.exporting", "正在导出…")),
+         (Trash.writes, L10n.t("trashbrowse.title", "废纸篓里的照片"))]
+    }
+
+    @MainActor static func updateBlocker(in app: NSApplication) -> AppUpdate.Blocker? {
+        func writing(_ name: String) -> AppUpdate.Blocker {
+            .init(reason: L10n.f("update.writing", "请等待写入完成（%@）。", name), resolve: nil)
         }
-        return true
+        if CleanupMutation.busy {
+            let owner = app.windows.compactMap { $0.windowController as? CleanupWindowController }.first { $0.mutation.isBusy }
+            return .init(reason: writing(L10n.t("menu.cleanup", "清理模式")).reason,
+                         resolve: owner.map { controller in { [weak controller] _ in controller?.present() } })
+        }
+        if Straighten.hasActiveSave { return writing(L10n.t("rot.bar.straighten", "校正")) }
+        if let write = pendingWrites.first(where: { $0.0.wait(timeout: .now()) == .timedOut }) {
+            return writing(write.1)
+        }
+        return draftBlocker(in: app, updating: true)
+    }
+
+    @MainActor private static func draftBlocker(in app: NSApplication, updating: Bool) -> AppUpdate.Blocker? {
+        func reveal(_ window: NSWindow) {
+            var front = window
+            while let child = front.attachedSheet { front = child }
+            window.makeKeyAndOrderFront(nil)
+            if front !== window { front.makeKeyAndOrderFront(nil) }
+        }
+        for window in app.windows {
+            let title = window.title.isEmpty ? AppInfo.name : window.title
+            func reason() -> String { L10n.f("update.draft", "请先处理「%@」中未保存的修改。", title) }
+            if let editor = window.windowController as? WatermarkEditor, editor.hasChanges {
+                return .init(reason: reason()) { [weak editor, weak window] proceed in
+                    guard let window, let editor, window.windowController === editor, editor.hasChanges else {
+                        proceed()
+                        return
+                    }
+                    reveal(window)
+                    editor.confirmClose(then: proceed)
+                }
+            }
+            guard let viewer = window.contentViewController as? ViewerCommandHandling else { continue }
+            if updating, let folder = viewer as? ViewerViewController, folder.protectsUpdateDraft {
+                return .init(reason: reason()) { [weak folder, weak window] proceed in
+                    guard let window, let folder, window.contentViewController === folder, folder.protectsUpdateDraft else {
+                        proceed()
+                        return
+                    }
+                    reveal(window)
+                    folder.resolveUpdateDraft(proceed)
+                }
+            }
+            guard viewer.protectsEditDraft else { continue }
+            return .init(reason: reason()) { [weak viewer, weak window] proceed in
+                guard let window, let viewer, window.contentViewController === viewer, viewer.protectsEditDraft else {
+                    proceed()
+                    return
+                }
+                reveal(window)
+                viewer.requestQuit(proceed)
+            }
+        }
+        return nil
+    }
+
+    @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
+        guard let blocker = Self.draftBlocker(in: app, updating: AppUpdate.inProgress) else { return true }
+        DispatchQueue.main.async { [weak self] in
+            guard self != nil else { return }
+            blocker.resolve? { DispatchQueue.main.async { app.terminate(nil) } }
+        }
+        return false
     }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        checkTermination(sender) { sender.reply(toApplicationShouldTerminate: $0) }
+    }
+
+    @MainActor func checkTermination(_ sender: NSApplication, reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         guard !AppUpdate.deferQuitForConfirmation() else { return .terminateCancel }
-        guard !CleanupMutation.busy else { return .terminateCancel }
+        guard !CleanupMutation.busy else { AppUpdate.quitDeclined(); return .terminateCancel }
         // Include time spent queued before rendering and delivering results to the UI.
-        let writes = [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes,
-                      LibraryFilePromise.writes, Trash.writes]
+        let writes = Self.pendingWrites.map(\.0)
         guard Straighten.hasActiveSave || writes.contains(where: { $0.wait(timeout: .now()) == .timedOut }) else {
-            return resolveDraftBeforeQuit(sender) ? .terminateNow : .terminateCancel
+            if resolveDraftBeforeQuit(sender) { return .terminateNow }
+            AppUpdate.quitDeclined()
+            return .terminateCancel
         }
         let pending = DispatchGroup()
         for group in writes {
@@ -1797,7 +1859,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pending.notify(queue: .main) {
             let idle = !CleanupMutation.busy && !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
             // The update may have finished downloading while a file was being saved.
-            sender.reply(toApplicationShouldTerminate: idle && !AppUpdate.deferQuitForConfirmation() && self.resolveDraftBeforeQuit(sender))
+            let allow = idle && !AppUpdate.deferQuitForConfirmation() && self.resolveDraftBeforeQuit(sender)
+            if !allow { AppUpdate.quitDeclined() }
+            reply(allow)
         }
         return .terminateLater
     }

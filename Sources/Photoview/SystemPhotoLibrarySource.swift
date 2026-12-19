@@ -1141,6 +1141,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     func performProductionWrite(items: [LibraryImageItem], completion: @escaping (Bool) -> Void,
                                 changes: @escaping ([PHAsset]) throws -> Void) {
+        SystemPhotoLibraryEditing.writes.enter()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let result = Result {
                 guard canPerform(.properties, on: items) else { throw CocoaError(.fileWriteNoPermission) }
@@ -1150,6 +1151,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
             DispatchQueue.main.async {
+                defer { SystemPhotoLibraryEditing.writes.leave() }
                 switch result {
                 case .success: completion(true)
                 case .failure: completion(false)

@@ -87,6 +87,8 @@ final class LiveEditingTests: XCTestCase {
         viewer.viewDidAppear()
         XCTAssertTrue(viewer.protectsEditDraft)
         XCTAssertEqual(sheet.draft.exposure.ev, 0.7)
+        let review = try XCTUnwrap(AppDelegate.updateBlocker(in: NSApp)?.resolve)
+        review { XCTFail("Choosing Stay must not resume the update") }
         XCTAssertFalse(viewer.allowWindowClose())
         let panel = try XCTUnwrap(window.attachedSheet)
         let decision = try XCTUnwrap(panel.attachedSheet)
@@ -104,6 +106,7 @@ final class LiveEditingTests: XCTestCase {
         for _ in 0..<150 where next.authorizations == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(next.authorizations, 1)
         XCTAssertFalse(viewer.protectsEditDraft)
+        XCTAssertNil(AppDelegate.updateBlocker(in: NSApp))
         XCTAssertTrue(renderer.saves.isEmpty)
     }
     #endif

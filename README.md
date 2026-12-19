@@ -144,7 +144,7 @@ If you’re using 1.0.75 or earlier, install 1.0.76 or later manually from [GitH
 Choose **epicz → Check for Updates…** to check at any time, view release notes or revisit a version you skipped by closing its banner.
 
 - **Download** opens the DMG in your browser. Quit epicz, open the DMG and drag the new app into Applications. Versions through 1.0.77 need this manual step to get the first build with in-app updates. The same option remains available when the release only provides a DMG.
-- **Update Now** downloads the update in epicz and shows its progress. After verification, choose **Quit and Update** to install and reopen the app. If you have unsaved changes, respond to the editor first. You can cancel during download or at the confirmation step. A failed verification leaves the current app in place.
+- **Update Now** downloads the update in epicz and shows its progress. After verification, choose **Quit and Update**. If a photo is still being saved, wait and choose **Check Again**. Use **Review Changes** to handle unfinished edits, then confirm again. Cancelling here keeps the current version and leaves your edits alone. Once installation is scheduled, quitting installs the update even if you hide the progress window.
 
 In-app updates use [Sparkle](https://sparkle-project.org/) to verify the signed feed and ZIP against a public key embedded in epicz. Apple notarization is separate. The first installation may still require approval in System Settings.
 

@@ -306,6 +306,36 @@ final class ViewerModeTests: XCTestCase {
         try body(viewer, window)
     }
 
+    func testUpdatePreflightProtectsOpenToolsAndRotationWithoutReminders() throws {
+        try withViewer { viewer, window in
+            let remind = Straighten.remindUnsaved, target = Straighten.saveTarget
+            defer { Straighten.remindUnsaved = remind; Straighten.saveTarget = target }
+            Straighten.remindUnsaved = false
+            Straighten.saveTarget = .ask
+            var resumes = 0
+            viewer.addBorder(nil)
+            let border = try XCTUnwrap(viewer.border)
+            let reviewBorder = try XCTUnwrap(AppDelegate.updateBlocker(in: NSApp)?.resolve)
+            reviewBorder { resumes += 1 }
+            XCTAssertTrue(viewer.border === border)
+            viewer.closeBorder()
+            viewer.straighten(nil)
+            let reviewCrop = try XCTUnwrap(AppDelegate.updateBlocker(in: NSApp)?.resolve)
+            reviewCrop { resumes += 1 }
+            XCTAssertTrue(viewer.isStraightening)
+            viewer.finishStraighten(apply: false)
+            viewer.rotateCW(nil)
+            let reviewRotation = try XCTUnwrap(AppDelegate.updateBlocker(in: NSApp)?.resolve)
+            reviewRotation { resumes += 1 }
+            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertThirdButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            XCTAssertTrue(viewer.imageView.hasPendingRotation)
+            XCTAssertEqual(resumes, 0)
+            viewer.imageView.resetRotation()
+            XCTAssertNil(AppDelegate.updateBlocker(in: NSApp))
+        }
+    }
+
     func testCropGuardsMenusAndDirectTransitions() throws {
         try withViewer { v, _ in
             v.straighten(nil)

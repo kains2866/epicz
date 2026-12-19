@@ -277,9 +277,16 @@ extension ViewerViewController {
                 check(host.isVisible && active.running && host.attachedSheet === active.window && folder.folderURL?.path == uiDir.path,
                       "write blocks dismissal, parent close and source replacement")
                 check(Self.folderWrites.wait(timeout: .now()) == .timedOut, "quit and update can see the write")
+                let app = AppDelegate()
+                var replies = [Bool]()
+                let termination = app.checkTermination(NSApp) { replies.append($0) }
+                check(termination == .terminateLater && replies.isEmpty && AppDelegate.updateBlocker(in: NSApp) != nil,
+                      "ordinary quit waits and update confirmation remains cancellable")
                 gate.signal()
                 let until = Date().addingTimeInterval(4)
-                while Date() < until, mismatchSheet != nil { pump() }
+                while Date() < until, mismatchSheet != nil || replies.isEmpty { pump() }
+                check(replies == [true] && AppDelegate.updateBlocker(in: NSApp) == nil,
+                      "settling the repair answers the deferred quit once and releases the update")
                 check(mismatchSheet == nil && Self.folderWrites.wait(timeout: .now()) == .success && host.sheets.isEmpty,
                       "write and sheet ownership settle exactly once")
             }

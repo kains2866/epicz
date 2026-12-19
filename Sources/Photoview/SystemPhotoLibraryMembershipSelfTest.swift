@@ -181,7 +181,9 @@ enum SystemPhotoLibraryMembershipSelfTest {
                        && add.alert.informativeText.contains("2"), "confirmation shows album, scope of 3 and delta of 2")
             add.finish(.alertFirstButtonReturn)
             add.finish(.alertFirstButtonReturn)
+            try expect(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .timedOut, "album transaction blocks quit")
             try wait("destination refreshed") { destination.source.lastIDs == ["1", "2", "3"] }
+            try expect(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .success, "album change settled once")
             try expect(fixture.store.writes == 1 && unrelated.source.loads == 2 && source.source.loads == 1,
                        "applies once and reloads only the destination")
             try expect(source.viewer.membershipCommands.reversal?.intent.selection.map(\.id) == ["2", "3"], "only new members enter reversal")

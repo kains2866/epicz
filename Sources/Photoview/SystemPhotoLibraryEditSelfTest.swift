@@ -690,6 +690,8 @@ enum SystemPhotoLibraryEditSelfTest {
             }
         }
         window.setContentSize(NSSize(width: 640, height: 420))
+        check(AppDelegate.updateBlocker(in: NSApp)?.resolve != nil && viewer.protectsEditDraft,
+              "update preflight locates a library draft without discarding or saving it")
         check(viewer.protectsEditDraft && AppDelegate().applicationShouldTerminate(NSApp) == .terminateCancel,
               "Quit cannot discard a dirty library draft")
         let saveAction = #selector(ViewerViewController.saveRotation(_:))
@@ -1372,6 +1374,7 @@ enum SystemPhotoLibraryEditSelfTest {
             let previousChecks = details.validation.withLock { $0.gate = gate; return $0.checked.count }
             let staleURL = try confirm(stale, name: "stale.jpg")
             let reachedPublication = wait { details.validation.withLock { $0.checked.count > previousChecks } }
+            check(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .timedOut, "draft publication blocks quit")
             if let cancel = find(NSButton.self, in: draft, key: "photoLibrary.edit.cancelExport") {
                 _ = cancel.sendAction(cancel.action, to: cancel.target)
                 _ = cancel.sendAction(cancel.action, to: cancel.target)
@@ -1387,6 +1390,7 @@ enum SystemPhotoLibraryEditSelfTest {
             guard let successful = try sheet(for: draft, name: "confirmed.jpg") else { return failures + 1 }
             let output = try confirm(successful, name: "confirmed.jpg")
             check(wait { draft.draftExport == nil } && !manager.fileExists(atPath: staleURL.path), "cancelled older export cannot publish during retry")
+            check(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .success, "both publication attempts settled")
             let props = ExportSelfTest.props(output)
             check(ExportSelfTest.size(output) == (40, 56) &&
                   (props[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1 &&

@@ -3471,7 +3471,9 @@ extension SystemPhotoLibraryViewController {
             self.batchRunning = true
             let copyToken: Int?
             if case .names = choice { copyToken = self.clipboard.trackBatch(operation) } else { copyToken = nil }
+            if case .export = choice { SystemPhotoLibraryEditing.writes.enter() }
             Task { @MainActor [self] in
+                defer { if case .export = choice { SystemPhotoLibraryEditing.writes.leave() } }
                 let result = await operation.run(choice, items: items, albumID: currentAlbum, provider: self.details) { index in
                     self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
                     self.show(self.status)

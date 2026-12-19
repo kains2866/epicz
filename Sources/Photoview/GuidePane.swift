@@ -231,6 +231,13 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         section(
             ShortcutAction.playVideo.title,
             [ContextHelp.transport, t("set.tab.viewing", "看图") + " → " + t("set.videosCheck", "在文件夹里显示视频")])
+        if AppUpdate.enabled {
+            section(AppInfo.name + " → " + t("menu.checkUpdates", "检查更新…"), [
+                t("update.now", "立即更新") + " → " + t("update.restart", "退出并更新"),
+                t("photoLibrary.edit.unsaved", "未保存的修改") + " → " + t("update.resolve", "前往处理")
+                    + " → " + t("update.recheck", "重新检查") + " → " + t("update.restart", "退出并更新"),
+            ])
+        }
         if result.length == 0 {
             result.append(
                 NSAttributedString(string: "0   ·   “\(query)”", attributes: [.foregroundColor: NSColor.secondaryLabelColor])

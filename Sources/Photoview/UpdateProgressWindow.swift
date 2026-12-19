@@ -9,6 +9,8 @@ final class UpdateProgressWindow: NSWindow {
     private let label = NSTextField(wrappingLabelWithString: "")
     private var onCancel: (() -> Void)?
     private var onInstall: (() -> Void)?
+    private var onResolve: (() -> Void)?
+    private let resolve = NSButton(title: L10n.t("update.resolve", "前往处理"), target: nil, action: nil)
     private let cancel = NSButton(title: L10n.t("update.cancel", "取消"), target: nil, action: nil)
     private let install = NSButton(title: L10n.t("update.restart", "退出并更新"), target: nil, action: nil)
 
@@ -32,7 +34,7 @@ final class UpdateProgressWindow: NSWindow {
         label.font = .systemFont(ofSize: 12)
         label.textColor = .secondaryLabelColor
         label.stringValue = L10n.t("update.starting", "正在连接…")
-        let row = NSStackView(views: [NSView(), cancel, install])
+        let row = NSStackView(views: [NSView(), resolve, cancel, install])
         let stack = NSStackView(views: [title, bar, activity, label, NSView(), row])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -52,6 +54,10 @@ final class UpdateProgressWindow: NSWindow {
             row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44),
         ])
         cancel.identifier = .init("update.cancel")
+        resolve.identifier = .init("update.resolve")
+        resolve.target = self
+        resolve.action = #selector(resolveClicked)
+        resolve.isHidden = true
         cancel.target = self
         cancel.action = #selector(cancelClicked)
         cancel.keyEquivalent = "\u{1b}"
@@ -65,7 +71,10 @@ final class UpdateProgressWindow: NSWindow {
     func show() { makeKeyAndOrderFront(nil) }
     func endDownload() { cancel.isEnabled = false }
 
+    @objc private func resolveClicked() { onResolve?() }
+
     @objc private func cancelClicked() {
+        if cancel.identifier?.rawValue == "update.hide" { orderOut(nil); return }
         let action = onCancel
         resetActions()
         action?()
@@ -80,6 +89,8 @@ final class UpdateProgressWindow: NSWindow {
     private func resetActions() {
         onCancel = nil
         onInstall = nil
+        onResolve = nil
+        resolve.isHidden = true
         install.isEnabled = false
         cancel.isEnabled = false
     }
@@ -90,6 +101,8 @@ final class UpdateProgressWindow: NSWindow {
     }
 
     func ready(_ reply: @escaping (Bool) -> Void) {
+        resetActions()
+        install.title = L10n.t("update.restart", "退出并更新")
         showProgress(1)
         label.stringValue = L10n.t("update.ready", "新版已验证。退出后将安装更新并重新打开应用。")
         cancel.isEnabled = true
@@ -100,15 +113,33 @@ final class UpdateProgressWindow: NSWindow {
         makeKeyAndOrderFront(nil)
     }
 
-    func installing(retry: (() -> Void)?) {
-        status(L10n.t("update.installing", "正在安装…"))
-        cancel.isHidden = true
+    func blocked(_ reason: String, resolve action: (() -> Void)?, recheck: @escaping () -> Void, abandon: @escaping () -> Void) {
+        resetActions()
+        label.stringValue = reason
+        resolve.isHidden = action == nil
+        onResolve = action
+        cancel.isEnabled = true
+        onCancel = abandon
+        install.isEnabled = true
+        install.title = L10n.t("update.recheck", "重新检查")
+        onInstall = recheck
+    }
+
+    func installing(reason: String?, resolve action: (() -> Void)?, retry: (() -> Void)?) {
+        resetActions()
+        let scheduled = L10n.t("update.scheduled", "更新已安排，将在退出时安装。")
+        status(retry == nil ? L10n.t("update.installing", "正在安装…") : [scheduled, reason].compactMap { $0 }.joined(separator: "\n"))
+        resolve.isHidden = action == nil
+        onResolve = action
+        cancel.isHidden = retry == nil
+        cancel.identifier = .init("update.hide")
+        cancel.title = L10n.t("update.hide", "收起")
+        cancel.isEnabled = retry != nil
+        cancel.keyEquivalent = ""
+        install.title = L10n.t("photoLibrary.retry", "重试")
         install.isHidden = retry == nil
         install.isEnabled = retry != nil
-        onInstall = { [weak self] in
-            retry?()
-            self?.installing(retry: retry)
-        }
+        onInstall = retry
     }
 
     func progress(done: Int64, total: Int64) {

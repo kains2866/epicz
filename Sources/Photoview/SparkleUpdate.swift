@@ -6,6 +6,20 @@ import Sparkle
 /// GitHub discovery owns the schedule and skip preference. Sparkle runs only after consent.
 @MainActor
 enum AppUpdate {
+    struct Blocker {
+        let reason: String
+        let resolve: ((@escaping () -> Void) -> Void)?
+    }
+
+    // The standalone signed fixture injects its own blockers without linking the viewer.
+    static var preflight: () -> Blocker? = { nil }
+
+    static func quitDeclined() {
+        #if EPICZ_SPARKLE
+        SparkleUpdate.active?.quitDeclined()
+        #endif
+    }
+
     static var enabled: Bool {
         #if EPICZ_SPARKLE
         return true
@@ -70,6 +84,12 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     private var received: UInt64 = 0
     private var expected: UInt64 = 0
     private var cancelled = false
+    private var readyReply: ((SPUUserUpdateChoice) -> Void)?
+    private var attempt = UUID()
+    private var retryQuit: (() -> Void)?
+    private var committed = false
+    private var quitPending = false
+    private var terminated = false
     private(set) var waitingForConsent = false
     private lazy var window = UpdateProgressWindow(version: offer.version) { [weak self] in
         guard let self, let cancel = self.cancelDownload else { return }
@@ -167,17 +187,87 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     func showExtractionReceivedProgress(_ progress: Double) {}
 
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        guard Self.active === self, !cancelled, !committed, readyReply == nil else { reply(.skip); return }
         waitingForConsent = true
-        window.ready { [weak self] install in
-            if install { self?.waitingForConsent = false }
-            // At this stage .skip cancels the pending install without skipping this version.
-            reply(install ? .install : .skip)
+        readyReply = reply
+        presentChoice()
+    }
+
+    private func presentChoice() {
+        guard let reply = readyReply else { return }
+        attempt = UUID()
+        window.ready { [weak self, attempt] install in
+            guard let self, self.attempt == attempt, self.readyReply != nil else { return }
+            if !install { self.cancelInstallation(); return }
+            // Resolve drafts before consuming Sparkle's last cancellable reply.
+            if let blocker = AppUpdate.preflight() { self.showBlocker(blocker); return }
+            self.readyReply = nil
+            self.committed = true
+            self.waitingForConsent = false
+            self.quitPending = true
+            reply(.install)
         }
     }
 
+    private func cancelInstallation() {
+        guard let reply = readyReply else { return }
+        readyReply = nil
+        attempt = UUID()
+        cancelled = true
+        // .dismiss could install on a later normal quit. Remain gated until teardown.
+        reply(.skip)
+    }
+
+    private func showBlocker(_ blocker: AppUpdate.Blocker) {
+        attempt = UUID()
+        window.blocked(blocker.reason, resolve: resolution(for: blocker), recheck: { [weak self] in
+            self?.recheck()
+        }, abandon: { [weak self] in self?.cancelInstallation() })
+    }
+
+    private func resolution(for blocker: AppUpdate.Blocker?) -> (() -> Void)? {
+        guard let resolve = blocker?.resolve else { return nil }
+        return { [weak self, attempt] in
+            guard let self, self.attempt == attempt else { return }
+            resolve { [weak self] in
+                guard let self, self.attempt == attempt, Self.active === self else { return }
+                if self.committed { self.showRetry() } else { self.recheck() }
+            }
+        }
+    }
+
+    private func recheck() {
+        guard readyReply != nil else { return }
+        if let blocker = AppUpdate.preflight() { showBlocker(blocker) } else { presentChoice() }
+    }
+
     func showInstallingUpdate(withApplicationTerminated terminated: Bool, retryTerminatingApplication retry: @escaping () -> Void) {
-        // Quit may be deferred for writes or cancelled by an unsaved edit. Never force termination.
-        window.installing(retry: terminated ? nil : retry)
+        guard Self.active === self, committed, !self.terminated else { return }
+        self.terminated = terminated
+        retryQuit = terminated ? nil : retry
+        showRetry()
+    }
+
+    func quitDeclined() {
+        guard committed, !terminated else { return }
+        quitPending = false
+        showRetry()
+    }
+
+    private func showRetry() {
+        attempt = UUID()
+        guard !quitPending, !terminated, let retry = retryQuit else {
+            window.installing(reason: nil, resolve: nil, retry: nil)
+            return
+        }
+        let blocker = AppUpdate.preflight()
+        window.installing(reason: blocker?.reason, resolve: resolution(for: blocker)) { [weak self, attempt] in
+            guard let self, self.attempt == attempt, !self.quitPending, !self.terminated else { return }
+            if AppUpdate.preflight() != nil { self.showRetry(); return }
+            self.quitPending = true
+            self.showRetry()
+            retry()
+        }
     }
 
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
@@ -187,6 +277,9 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     func showUpdateInFocus() { window.makeKeyAndOrderFront(nil) }
 
     func dismissUpdateInstallation() {
+        attempt = UUID()
+        readyReply = nil
+        retryQuit = nil
         window.close()
         cancelDownload = nil
         if Self.active === self { Self.active = nil }

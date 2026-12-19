@@ -5,6 +5,23 @@ import XCTest
 @testable import Flipic
 
 final class CleanupHistoryTests: XCTestCase {
+    @MainActor func testDeniedLibraryPropertyWriteHoldsQuitThroughCompletion() async {
+        let access = Library()
+        access.status = .denied
+        let source = SystemPhotoLibrarySource(access: access)
+        let writes = SystemPhotoLibraryEditing.writes
+        let item = LibraryImageItem(id: "fixture", pixelSize: .zero, modificationDate: nil)
+        let accepted = await withCheckedContinuation { continuation in
+            source.setFavorites(true, items: [item]) { success in
+                XCTAssertEqual(writes.wait(timeout: .now()), .timedOut)
+                continuation.resume(returning: success)
+            }
+            XCTAssertEqual(writes.wait(timeout: .now()), .timedOut)
+        }
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(writes.wait(timeout: .now()), .success)
+    }
+
     // Like PHPersistentChangeToken, NSUUID is a securely archived value object.
     private struct Change {
         let token: NSUUID

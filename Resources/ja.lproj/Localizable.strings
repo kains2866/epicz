@@ -469,6 +469,12 @@ Return  表示中の画像を名称変更
 "update.now" = "今すぐアップデート";
 "update.availableInfoAuto" = "現在のバージョンは %@ です。ダウンロードと検証が終わったら、終了してアップデートできます。";
 "set.updateInApp" = "起動時に GitHub で更新を確認します。ダウンロードと再起動のタイミングは自分で選べます。";
+"update.writing" = "書き込みが完了するまでお待ちください（%@）。";
+"update.draft" = "更新前に「%@」の未保存の変更を確認してください。";
+"update.resolve" = "変更を確認";
+"update.recheck" = "再確認";
+"update.scheduled" = "終了時にアップデートがインストールされます。";
+"update.hide" = "隠す";
 "update.restart" = "終了してアップデート";
 "update.ready" = "検証が完了しました。終了するとアップデートをインストールしてアプリを再度開きます。";
 "update.title" = "Flipic %@ にアップデート中";

@@ -3,7 +3,7 @@ import AppKit
 
 /// `Flipic --updatestattest` checks the packaged update source without making a network request.
 enum UpdateStatSelfTest {
-    static func run() {
+    @MainActor static func run() {
         var checks = 0
         var failures = 0
         func check(_ ok: Bool, _ what: String) {
@@ -31,6 +31,14 @@ enum UpdateStatSelfTest {
         defaults.set(false, forKey: "autoCheckUpdates")
         check(!UpdateChecker.autoCheckEnabled(defaults), "autoCheck: false -> off")
         defaults.removePersistentDomain(forName: suite)
+        for group in [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes, LibraryFilePromise.writes, Trash.writes] {
+            group.enter()
+            let blocker = AppUpdate.preflight()
+            check(blocker?.reason.isEmpty == false && blocker?.resolve == nil, "pending write prevents installation")
+            check(group.wait(timeout: .now()) == .timedOut, "preflight leaves writes untouched")
+            group.leave()
+            check(AppUpdate.preflight() == nil, "resolved write releases the update gate")
+        }
         print("UPDATESTAT checks=\(checks) failures=\(failures)")
         exit(failures == 0 ? 0 : 1)
     }

@@ -5995,6 +5995,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
              (Straighten.remindUnsaved || autoSavesRotation || rotationAutoSaveFailed != nil))
     }
 
+    var protectsUpdateDraft: Bool {
+        protectsEditDraft || border != nil || (imageView.hasPendingRotation && rotationJustSaved != folder.current?.url)
+    }
+
+    func resolveUpdateDraft(_ proceed: @escaping () -> Void) {
+        // Reviewing an update must not apply a crop or close an active border editor.
+        guard !isStraightening, border == nil, !rotationPromptOpen, view.window?.attachedSheet == nil,
+              !isProcessing, savingURL == nil else { return }
+        if !holdForUnsavedRotation(forcePrompt: true, proceed) { proceed() }
+    }
+
     func holdForWindowExit(_ proceed: @escaping () -> Void) -> Bool {
         guard protectsEditDraft else { return false }
         guard !rotationPromptOpen, view.window?.attachedSheet == nil else { return true }

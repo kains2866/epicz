@@ -469,6 +469,12 @@ Return  重新命名目前圖片
 "update.now" = "立即更新";
 "update.availableInfoAuto" = "目前版本為 %@。下載並驗證完成後，你可以選擇結束並更新。";
 "set.updateInApp" = "啟動時從 GitHub 檢查新版本。你可以選擇何時下載和重新啟動。";
+"update.writing" = "請等待寫入完成（%@）。";
+"update.draft" = "請先處理「%@」中未儲存的變更。";
+"update.resolve" = "前往處理";
+"update.recheck" = "重新檢查";
+"update.scheduled" = "更新已排程，將在結束時安裝。";
+"update.hide" = "收合";
 "update.restart" = "結束並更新";
 "update.ready" = "新版已驗證。結束後將安裝更新並重新開啟應用程式。";
 "update.title" = "正在更新到 Flipic %@";
