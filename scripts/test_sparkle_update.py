@@ -68,7 +68,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
             run('ditto', '-c', '-k', '--keepParent', app, root / 'new.zip')
     old = binary.read_bytes()
     (root / 'sample.xmp').write_text('fixture metadata')
-    for mode in ['blocked', 'wrong-feed', 'downgrade', 'wrong-app', 'tamper', 'broken-app', 'interrupt', 'cancel', 'retry']:
+    for mode in ['verify-quit', 'blocked', 'wrong-feed', 'downgrade', 'wrong-app', 'tamper', 'broken-app', 'interrupt', 'cancel', 'retry']:
         folder = root / 'http' / mode
         folder.mkdir()
         address = f'http://127.0.0.1:{server.server_port}/{mode}/'
@@ -108,7 +108,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         run(binary, mode, address, str(archive.stat().st_size), timeout=60)
         assert f'/{mode}/appcast.xml' in server.requests
         downloaded = f'/{mode}/{archive.name}' in server.requests
-        assert downloaded == (mode in ['tamper', 'broken-app', 'interrupt', 'cancel', 'blocked', 'retry']), server.requests
+        assert downloaded == (mode in ['tamper', 'broken-app', 'interrupt', 'cancel', 'blocked', 'verify-quit', 'retry']), server.requests
         if mode == 'retry':
             deadline = time.monotonic() + 30
             while not (root / 'reopened').exists() and time.monotonic() < deadline:

@@ -475,6 +475,10 @@ Return  현재 이미지 이름 변경
 "update.recheck" = "다시 확인";
 "update.scheduled" = "종료할 때 업데이트가 설치됩니다.";
 "update.hide" = "가리기";
+"update.afterVerification" = "확인 후 취소";
+"update.quitAfterVerification" = "취소하고 종료";
+"update.deferred" = "확인이 끝난 후 업데이트가 취소됩니다.";
+"update.stay" = "앱에 머무르기";
 "update.restart" = "종료 및 업데이트";
 "update.ready" = "업데이트를 검증했습니다. 앱을 종료하면 업데이트를 설치한 후 다시 엽니다.";
 "update.title" = "Flipic %@(으)로 업데이트 중";

@@ -475,6 +475,10 @@ Return  إعادة تسمية الصورة الحالية
 "update.recheck" = "تحقق مجددًا";
 "update.scheduled" = "تمت جدولة التحديث وسيُثبّت عند الخروج.";
 "update.hide" = "إخفاء";
+"update.afterVerification" = "إلغاء بعد التحقق";
+"update.quitAfterVerification" = "إلغاء التحديث والخروج";
+"update.deferred" = "يجب إكمال التحقق أولاً، ثم سيُلغى التحديث.";
+"update.stay" = "البقاء في التطبيق";
 "update.restart" = "إنهاء وتحديث";
 "update.ready" = "تم التحقق من التحديث. عند الإنهاء، سيُثبّت التحديث ويُفتح التطبيق من جديد.";
 "update.title" = "جارٍ التحديث إلى Flipic %@";

@@ -54,7 +54,10 @@ enum AppUpdate {
     // Quit from accepting it while the user is still deciding or cancelling.
     static func deferQuitForConfirmation() -> Bool {
         #if EPICZ_SPARKLE
-        if SparkleUpdate.active?.waitingForConsent == true { return focusCurrent() }
+        if let driver = SparkleUpdate.active, driver.holdsQuit {
+            driver.showUpdateInFocus()
+            return true
+        }
         #endif
         return false
     }
@@ -83,17 +86,21 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     private var cancelDownload: (() -> Void)?
     private var received: UInt64 = 0
     private var expected: UInt64 = 0
-    private var cancelled = false
+    private enum Phase { case checking, downloading, verifying, ready, cancelling, installing, failed, finished }
+    private enum Cancellation { case stay, quit }
+    private var phase = Phase.checking
+    private var cancellation: Cancellation?
+    private var cancelled: Bool { cancellation != nil }
+    var holdsQuit: Bool { phase == .verifying || phase == .ready || phase == .cancelling }
     private var readyReply: ((SPUUserUpdateChoice) -> Void)?
     private var attempt = UUID()
     private var retryQuit: (() -> Void)?
-    private var committed = false
     private var quitPending = false
     private var terminated = false
-    private(set) var waitingForConsent = false
     private lazy var window = UpdateProgressWindow(version: offer.version) { [weak self] in
         guard let self, let cancel = self.cancelDownload else { return }
-        self.cancelled = true
+        self.cancellation = .stay
+        self.phase = .cancelling
         self.cancelDownload = nil
         cancel()
     }
@@ -162,6 +169,7 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        phase = .downloading
         received = 0
         expected = offer.bytes
         cancelDownload = cancellation
@@ -178,18 +186,29 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showDownloadDidStartExtractingUpdate() {
-        waitingForConsent = true
+        guard Self.active === self, phase == .checking || phase == .downloading else { return }
+        phase = .verifying
         cancelDownload = nil
-        window.endDownload()
-        window.status(L10n.t("update.verifying", "正在验证更新…"))
+        window.verifying { [weak self] quit in
+            guard let self, self.phase == .verifying else { return }
+            self.cancellation = quit ? .quit : .stay
+            self.window.verificationCancelled(quit: quit) { [weak self] in self?.cancellation = .stay }
+        }
     }
 
-    func showExtractionReceivedProgress(_ progress: Double) {}
+    func showExtractionReceivedProgress(_ progress: Double) {
+        guard phase == .verifying, !cancelled else { return }
+        window.verificationProgress(progress)
+    }
 
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        guard Self.active === self, !cancelled, !committed, readyReply == nil else { reply(.skip); return }
-        waitingForConsent = true
+        guard Self.active === self, phase == .verifying || phase == .checking || phase == .downloading else {
+            reply(.skip)
+            return
+        }
+        phase = .ready
         readyReply = reply
+        if cancelled { cancelInstallation(); return }
         presentChoice()
     }
 
@@ -202,8 +221,7 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
             // Resolve drafts before consuming Sparkle's last cancellable reply.
             if let blocker = AppUpdate.preflight() { self.showBlocker(blocker); return }
             self.readyReply = nil
-            self.committed = true
-            self.waitingForConsent = false
+            self.phase = .installing
             self.quitPending = true
             reply(.install)
         }
@@ -213,7 +231,8 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         guard let reply = readyReply else { return }
         readyReply = nil
         attempt = UUID()
-        cancelled = true
+        phase = .cancelling
+        if cancellation == nil { cancellation = .stay }
         // .dismiss could install on a later normal quit. Remain gated until teardown.
         reply(.skip)
     }
@@ -231,7 +250,7 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
             guard let self, self.attempt == attempt else { return }
             resolve { [weak self] in
                 guard let self, self.attempt == attempt, Self.active === self else { return }
-                if self.committed { self.showRetry() } else { self.recheck() }
+                if self.phase == .installing { self.showRetry() } else { self.recheck() }
             }
         }
     }
@@ -242,14 +261,14 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showInstallingUpdate(withApplicationTerminated terminated: Bool, retryTerminatingApplication retry: @escaping () -> Void) {
-        guard Self.active === self, committed, !self.terminated else { return }
+        guard Self.active === self, phase == .installing, !self.terminated else { return }
         self.terminated = terminated
         retryQuit = terminated ? nil : retry
         showRetry()
     }
 
     func quitDeclined() {
-        guard committed, !terminated else { return }
+        guard phase == .installing, !terminated else { return }
         quitPending = false
         showRetry()
     }
@@ -277,17 +296,25 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     func showUpdateInFocus() { window.makeKeyAndOrderFront(nil) }
 
     func dismissUpdateInstallation() {
+        guard Self.active === self, phase != .finished else { return }
+        phase = .finished
         attempt = UUID()
         readyReply = nil
         retryQuit = nil
         window.close()
         cancelDownload = nil
-        if Self.active === self { Self.active = nil }
+        Self.active = nil
         updater = nil
+        if cancellation == .quit {
+            DispatchQueue.main.async {
+                guard Self.active == nil else { return }
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     private func fail(_ message: String) {
-        waitingForConsent = false
+        phase = .failed
         window.orderOut(nil)
         let alert = NSAlert()
         alert.messageText = L10n.t("update.failedTitle", "没能自动更新")

@@ -16,7 +16,7 @@ final class UpdateProgressWindow: NSWindow {
 
     init(version: String, onCancel: @escaping () -> Void) {
         self.onCancel = onCancel
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 424, height: 164), styleMask: [.titled, .fullSizeContentView],
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 510, height: 186), styleMask: [.titled, .fullSizeContentView],
                    backing: .buffered, defer: false)
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
@@ -100,8 +100,40 @@ final class UpdateProgressWindow: NSWindow {
         super.close()
     }
 
+    func verifying(_ request: @escaping (Bool) -> Void) {
+        resetActions()
+        status(L10n.t("update.verifying", "正在验证更新…"))
+        cancel.title = L10n.t("update.afterVerification", "验证后取消")
+        cancel.isEnabled = true
+        onCancel = { request(false) }
+        install.title = L10n.t("update.quitAfterVerification", "取消更新并退出")
+        install.identifier = .init("update.quitAfterVerification")
+        install.isHidden = false
+        install.isEnabled = true
+        onInstall = { request(true) }
+    }
+
+    func verificationProgress(_ fraction: Double) {
+        guard fraction.isFinite && (0...1).contains(fraction) else { return }
+        showProgress(fraction)
+    }
+
+    func verificationCancelled(quit: Bool, stay: @escaping () -> Void) {
+        status(L10n.t("update.deferred", "需要先完成验证，随后将取消更新。"))
+        install.isHidden = true
+        cancel.title = L10n.t("update.stay", "留在应用中")
+        cancel.isEnabled = quit
+        cancel.isHidden = !quit
+        onCancel = { [weak self] in
+            self?.cancel.isHidden = true
+            stay()
+        }
+    }
+
     func ready(_ reply: @escaping (Bool) -> Void) {
         resetActions()
+        cancel.title = L10n.t("update.cancel", "取消")
+        install.identifier = .init("update.restart")
         install.title = L10n.t("update.restart", "退出并更新")
         showProgress(1)
         label.stringValue = L10n.t("update.ready", "新版已验证。退出后将安装更新并重新打开应用。")

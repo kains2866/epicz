@@ -475,6 +475,10 @@ Return  重新命名目前圖片
 "update.recheck" = "重新檢查";
 "update.scheduled" = "更新已排程，將在結束時安裝。";
 "update.hide" = "收合";
+"update.afterVerification" = "驗證後取消";
+"update.quitAfterVerification" = "取消更新並結束";
+"update.deferred" = "需要先完成驗證，隨後將取消更新。";
+"update.stay" = "留在 App 中";
 "update.restart" = "結束並更新";
 "update.ready" = "新版已驗證。結束後將安裝更新並重新開啟應用程式。";
 "update.title" = "正在更新到 Flipic %@";

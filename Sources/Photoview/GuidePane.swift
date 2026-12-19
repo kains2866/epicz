@@ -234,6 +234,8 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         if AppUpdate.enabled {
             section(AppInfo.name + " → " + t("menu.checkUpdates", "检查更新…"), [
                 t("update.now", "立即更新") + " → " + t("update.restart", "退出并更新"),
+                t("update.verifying", "正在验证更新…") + "  " + t("update.afterVerification", "验证后取消")
+                    + " / " + t("update.quitAfterVerification", "取消更新并退出"),
                 t("photoLibrary.edit.unsaved", "未保存的修改") + " → " + t("update.resolve", "前往处理")
                     + " → " + t("update.recheck", "重新检查") + " → " + t("update.restart", "退出并更新"),
             ])

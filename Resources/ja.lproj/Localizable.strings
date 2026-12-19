@@ -475,6 +475,10 @@ Return  表示中の画像を名称変更
 "update.recheck" = "再確認";
 "update.scheduled" = "終了時にアップデートがインストールされます。";
 "update.hide" = "隠す";
+"update.afterVerification" = "検証後にキャンセル";
+"update.quitAfterVerification" = "キャンセルして終了";
+"update.deferred" = "検証の完了後にアップデートをキャンセルします。";
+"update.stay" = "アプリを終了しない";
 "update.restart" = "終了してアップデート";
 "update.ready" = "検証が完了しました。終了するとアップデートをインストールしてアプリを再度開きます。";
 "update.title" = "Flipic %@ にアップデート中";

@@ -51,13 +51,14 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         let release = UpdateChecker.Release(version: update.version, download: base, notes: base, installation: update)
         precondition(AppUpdate.start(release))
         precondition(AppUpdate.focusCurrent())
-        let timer = Timer(timeInterval: 0.1, target: self, selector: #selector(inspect), userInfo: nil, repeats: true)
+        let timer = Timer(timeInterval: mode == "verify-quit" ? 0.005 : 0.1, target: self, selector: #selector(inspect), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         RunLoop.main.add(timer, forMode: .modalPanel)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if AppUpdate.deferQuitForConfirmation() { return .terminateCancel }
+        if mode == "verify-quit" { precondition(pressed && !AppUpdate.inProgress) }
         if mode == "blocked", AppUpdate.inProgress { fatalError("Installed before resolving blockers") }
         if mode == "retry", !declined {
             declined = true
@@ -80,6 +81,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
             return
         }
         if !AppUpdate.inProgress {
+            if mode == "verify-quit" { return } // Only the driver's deferred quit may finish this run.
             if mode == "blocked" && pressed {
                 precondition(applicationShouldTerminate(NSApp) == .terminateNow)
                 NSApp.terminate(nil)
@@ -95,6 +97,16 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         let buttons = views.compactMap { $0 as? NSButton }.filter { !$0.isHidden && $0.isEnabled }
         let cancel = buttons.first(where: { $0.identifier?.rawValue == "update.cancel" })
         let indicators = views.compactMap { $0 as? NSProgressIndicator }.filter { !$0.isHidden }
+        if mode == "verify-quit", !pressed,
+           views.contains(where: { ($0 as? NSTextField)?.stringValue == L10n.t("update.verifying", "") }) {
+            precondition(applicationShouldTerminate(NSApp) == .terminateCancel)
+            let quit = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "update.quitAfterVerification" }
+            precondition(quit?.isEnabled == true && cancel?.isEnabled == true, "No choice during verification")
+            pressed = true
+            quit!.performClick(nil)
+            precondition(applicationShouldTerminate(NSApp) == .terminateCancel)
+            return
+        }
         if mode == "interrupt", !pressed, let bar = indicators.first,
            !bar.isIndeterminate, bar.doubleValue > 0, bar.doubleValue < 1 {
             pressed = true
