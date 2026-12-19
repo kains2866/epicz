@@ -183,6 +183,7 @@ final class LiveEditingTests: XCTestCase {
         sheet.draft.preview(0.2)
         renderer.previews.last?(.success { _ in })
         sheet.draft.save()
+        host.attachedSheet?.performClose(nil)
         sheet.requestQuit { XCTAssertTrue(saved); finished.fulfill() }
         sheet.requestQuit { XCTFail("second request replaced the first") }
         renderer.saves.last?(.success {})

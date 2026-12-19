@@ -120,9 +120,13 @@ final class LiveEditSheet: NSObject {
     }
 
     func requestQuit(_ proceed: @escaping () -> Void) {
+        requestLeave(then: proceed)
+    }
+
+    private func requestLeave(then proceed: (() -> Void)?) {
         if let child = decision ?? panel.attachedSheet { child.makeKeyAndOrderFront(nil); return }
         guard pendingLeave == nil else { return }
-        if draft.phase == .rendering || draft.phase == .committing || outcome == true {
+        if draft.phase == .rendering || draft.phase == .committing || outcome != nil {
             pendingLeave = proceed
             return
         }
@@ -196,7 +200,7 @@ final class LiveEditSheet: NSObject {
         if draft.phase == .cloud { downloadApproved = true }
         draft.prepare(network: downloadApproved)
     }
-    @objc private func discard() { requestQuit {} }
+    @objc private func discard() { requestLeave(then: nil) }
     @objc private func submit() { draft.save() }
     @objc private func replay() { if draft.phase == .ready, draft.revalidate() { player.startPlayback(with: .full) } }
     @objc private func adjust() {
