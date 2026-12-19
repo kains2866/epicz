@@ -606,6 +606,10 @@ Return  重新命名目前圖片
 "delivery.remove" = "從常用資料夾移除";
 "delivery.confirm" = "拷貝所選的 %d 個項目？";
 "delivery.note" = "一併拷貝配對和附屬檔案。同名檔案會自動編號，不會覆寫現有檔案。";
+"delivery.checking" = "正在檢查…";
+"delivery.offline" = "無法存取";
+"delivery.readOnly" = "唯讀";
+"delivery.accessHint" = "唯讀目錄仍可用來比較。無法存取的目錄也能從常用檔案夾中移除。";
 "delivery.unavailable" = "無法存取常用資料夾。請檢查磁碟連線或重新加入資料夾。";
 "pro.f.split" = "按星級分到子資料夾";
 "pro.key" = "啟用碼：";

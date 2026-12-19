@@ -7370,10 +7370,11 @@ extension ViewerViewController: NSMenuItemValidation {
         #if !FLIPIC_PRO
         if menuItem.action == #selector(zoomToEye(_:)) { return canZoomToEye }
         if menuItem.action == #selector(compareDelivery(_:)) {
-            return canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
+            return DeliveryAvailability.shared.allows(menuItem) && canOpenBeforeAfterComparison && !beforeAfterComparison.isActive && stripPicked.isEmpty
         }
         #endif
-        if menuItem.action == #selector(copyToFavorite(_:)) { return canCopyToFavorite }
+        if menuItem.action == #selector(copyToFavorite(_:)) { return DeliveryAvailability.shared.allows(menuItem) && canCopyToFavorite }
+        if menuItem.action == #selector(removeFavoriteFolder(_:)) { return true }
         if menuItem.action == #selector(copyByRating(_:)) { return canCopyToFavorite && folder.folderURL != nil }
         if menuItem.action == #selector(reviewFolderCleanup(_:)) { return canReviewFolderCleanup(menuItem) }
         if menuItem.action == #selector(selectByFilename(_:)) {

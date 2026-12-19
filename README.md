@@ -89,6 +89,7 @@ When a photo has the wrong extension, choose **Fix Folder…** on its warning to
 | Troubleshoot a missing export preview | Check the message above the preview and hover for details. If the photo’s color space is unsupported, use an RGB copy. |
 | Keep a look when converting or framing | Batch Convert inherits the active LUT. Choose another LUT or None to override it. Border copies apply the look after cropping and rotation, before adding the frame. |
 | Copy originals with their companion files | Add a destination under **File → Favorite folders**. Choose it to review the copy, including recognized pairs and eligible sidecars. |
+| Check a favorite folder | Wait for the access check. Read-only folders allow comparison. You can remove an unavailable folder from Favorites or reconnect its drive. |
 
 These are the default keys. Press `⌘/` to review or change them, or search **Settings → User Guide** by feature name. The interface is available in 14 languages.
 

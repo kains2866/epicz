@@ -606,6 +606,10 @@ Return  表示中の画像を名称変更
 "delivery.remove" = "よく使うフォルダから削除";
 "delivery.confirm" = "選択した%d項目をコピーしますか？";
 "delivery.note" = "ペアとサイドカーファイルもコピーします。同名のファイルは上書きせず、番号を付けます。";
+"delivery.checking" = "確認中…";
+"delivery.offline" = "アクセス不可";
+"delivery.readOnly" = "読み取り専用";
+"delivery.accessHint" = "読み取り専用でも比較できます。どのフォルダもよく使う項目から削除できます。";
 "delivery.unavailable" = "フォルダにアクセスできません。ドライブの接続を確認するか、フォルダを再度追加してください。";
 "pro.f.split" = "評価ごとにフォルダ分け";
 "pro.key" = "ライセンスキー：";

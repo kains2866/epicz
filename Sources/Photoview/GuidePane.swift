@@ -205,6 +205,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             folder + t("pro.f.sendTo", "常用文件夹"),
             [
                 delivery + t("delivery.add", "添加常用文件夹…"), t("delivery.note", "一并复制配对和附属文件。"),
+                t("delivery.accessHint", "只读目录仍可用于对比。无法访问的目录也能从常用文件夹中移除。"),
                 photo + ShortcutAction.splitByRating.title,
             ], [.splitByRating])
         section(
