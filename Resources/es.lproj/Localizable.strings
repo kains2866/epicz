@@ -2006,6 +2006,7 @@ Arrastra una carpeta o imagen para abrir";
 "guide.pauseLUT" = "La vista previa de la LUT se pausa en Galería, Comparación y Limpieza. Vuelve al regresar a una foto fija.";
 "guide.histogramSpace" = "El histograma se oculta temporalmente en la vista previa rápida o si no hay espacio suficiente.";
 "guide.pauseKeys" = "Durante una presentación, pulsa Espacio o Retorno para pausar o reanudar.";
+"guide.peekSize" = "La vista previa rápida conserva las proporciones de la foto. El lado más largo mide al menos 360 puntos si hay espacio.";
 "guide.closeLUT" = "Al cerrar las fotos, se borran el filtro, el zoom de ojos y los resultados de inspección.";
 "guide.repair" = "Espera a que termine la reparación para cerrar la ventana o cambiar de carpeta.";
 "guide.repairSearch" = "Se conservan la búsqueda y la selección. Las fotos renombradas que aún coincidan siguen seleccionadas.";

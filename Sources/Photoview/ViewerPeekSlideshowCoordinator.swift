@@ -50,21 +50,47 @@ import AppKit
     }
 
     static func fitPreviewWindow(_ window: NSWindow, pixels px: CGSize, anchor: NSRect, screen: NSScreen, animate: Bool) {
-        guard px.width > 0, px.height > 0 else { return }
         let visible = screen.visibleFrame
-        var w = px.width / screen.backingScaleFactor
-        var h = px.height / screen.backingScaleFactor
-        let k = min(1, visible.width * 0.9 / w, visible.height * 0.9 / h)
-        w *= k; h *= k
-        let minSide: CGFloat = 360
-        if max(w, h) < minSide {
-            let g = minSide / max(w, h)
-            w *= g; h *= g
-        }
-        var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: w, height: h))
+        let chrome = window.frameRect(forContentRect: .zero).size
+        guard let sizing = PreviewSizing(pixels: px, scale: screen.backingScaleFactor, visible: visible.size, chrome: chrome) else { return }
+        window.minSize = sizing.minimum
+        var frame = NSRect(origin: .zero, size: sizing.fitted)
         frame.origin = CGPoint(x: anchor.midX - frame.width / 2, y: anchor.midY - frame.height / 2)
         frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
         frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
         window.setFrame(frame, display: true, animate: animate)
+    }
+
+    /// All sizes are outer frames. The long-edge floor applies to the photo area alone.
+    struct PreviewSizing {
+        let minimum: NSSize
+        let fitted: NSSize
+        private let maximum: NSSize
+        private let chrome: NSSize
+        private let ratio: CGFloat
+
+        init?(pixels: CGSize, scale: CGFloat, visible: NSSize, chrome: NSSize) {
+            guard pixels.width > 0, pixels.height > 0, pixels.width.isFinite, pixels.height.isFinite,
+                  scale > 0, visible.width > chrome.width, visible.height > chrome.height else { return nil }
+            let available = NSSize(width: visible.width - chrome.width, height: visible.height - chrome.height)
+            let limit = min(available.width / pixels.width, available.height / pixels.height)
+            let floor = min(limit, 360 / max(pixels.width, pixels.height))
+            func frame(_ factor: CGFloat) -> NSSize {
+                NSSize(width: min(visible.width, pixels.width * factor + chrome.width),
+                       height: min(visible.height, pixels.height * factor + chrome.height))
+            }
+            minimum = frame(floor)
+            maximum = frame(limit)
+            fitted = frame(max(floor, min(1 / scale, 0.9 * limit)))
+            self.chrome = chrome
+            ratio = pixels.width / pixels.height
+        }
+
+        func resized(from current: NSSize, to proposed: NSSize) -> NSSize {
+            let byWidth = abs(proposed.width - current.width) >= abs(proposed.height - current.height)
+            let width = byWidth ? proposed.width - chrome.width : (proposed.height - chrome.height) * ratio
+            let bounded = min(maximum.width, max(minimum.width, width + chrome.width))
+            return NSSize(width: bounded, height: (bounded - chrome.width) / ratio + chrome.height)
+        }
     }
 }

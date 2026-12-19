@@ -95,7 +95,6 @@ extension SystemPhotoLibraryViewController {
         endPageFade()
         stopMotion()
         peek = (window.frame, window.minSize, selected.id, canvas.viewState)
-        window.minSize = NSSize(width: 160, height: 120)
         updateLayout()
         fitPeekWindow()
         return true

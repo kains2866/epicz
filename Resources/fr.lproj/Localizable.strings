@@ -2006,6 +2006,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.pauseLUT" = "L’aperçu LUT est suspendu dans la galerie, la comparaison et le nettoyage. Il reprend au retour sur une photo fixe.";
 "guide.histogramSpace" = "L’histogramme se masque temporairement en aperçu rapide ou si la fenêtre est trop petite.";
 "guide.pauseKeys" = "Pendant le diaporama, appuyez sur Espace ou Retour pour suspendre ou reprendre la lecture.";
+"guide.peekSize" = "L’aperçu rapide conserve les proportions de la photo. Le côté long mesure au moins 360 points si l’écran le permet.";
 "guide.closeLUT" = "Fermer les photos efface le filtre, le zoom sur les yeux et les résultats d’inspection.";
 "guide.repair" = "Attendez la fin de la réparation pour fermer la fenêtre ou changer de dossier.";
 "guide.repairSearch" = "La recherche et la sélection sont conservées. Les photos renommées qui correspondent encore restent sélectionnées.";

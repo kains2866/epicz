@@ -81,6 +81,23 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private var viewerVC: ViewerViewController? { contentViewController as? ViewerViewController }
+    private var peekCanvas: ZoomableImageView? {
+        guard !inFullScreenTransition, (contentViewController as? ViewerCommandHandling)?.isPeeking == true else { return nil }
+        return viewerVC?.imageView ?? (contentViewController as? SystemPhotoLibraryViewController)?.canvas
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard sender.inLiveResize, let canvas = peekCanvas, let screen = sender.screen,
+              let sizing = ViewerPeekSlideshowCoordinator.PreviewSizing(pixels: canvas.pixelSize, scale: screen.backingScaleFactor,
+                  visible: screen.visibleFrame.size, chrome: sender.frameRect(forContentRect: .zero).size) else { return frameSize }
+        return sizing.resized(from: sender.frame.size, to: frameSize)
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard let window, let screen = window.screen, let canvas = peekCanvas, !window.styleMask.contains(.fullScreen) else { return }
+        ViewerPeekSlideshowCoordinator.fitPreviewWindow(window, pixels: canvas.pixelSize, anchor: window.frame,
+                                                        screen: screen, animate: false)
+    }
     var isEmptyFolderViewer: Bool { viewerVC?.isEmpty == true }
 
     /// 正在看的照片，工作台从它所在的文件夹打开

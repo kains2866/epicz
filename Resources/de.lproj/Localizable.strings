@@ -2006,6 +2006,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.pauseLUT" = "Die LUT-Vorschau pausiert in Galerie, Vergleich und Bereinigung. Beim nächsten Einzelbild wird sie fortgesetzt.";
 "guide.histogramSpace" = "Das Histogramm wird in der Kurzvorschau oder bei Platzmangel vorübergehend ausgeblendet.";
 "guide.pauseKeys" = "Drücke während der Diashow die Leertaste oder die Eingabetaste, um sie anzuhalten oder fortzusetzen.";
+"guide.peekSize" = "Die Kurzvorschau behält das Seitenverhältnis bei. Die lange Seite misst mindestens 360 Punkte, wenn der Platz reicht.";
 "guide.closeLUT" = "Beim Schließen der Fotos werden Filter, Augenzoom und Prüfergebnisse zurückgesetzt.";
 "guide.repair" = "Erst nach der Reparatur kannst du das Fenster schließen oder den Ordner wechseln.";
 "guide.repairSearch" = "Suche und Auswahl bleiben erhalten. Umbenannte Treffer bleiben ausgewählt.";

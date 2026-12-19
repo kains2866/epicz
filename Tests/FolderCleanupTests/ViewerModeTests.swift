@@ -4,6 +4,57 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testPeekSizingClampsChromeAndManualResizeAcrossScales() throws {
+        typealias Sizing = ViewerPeekSlideshowCoordinator.PreviewSizing
+        let normal = CGSize(width: 1600, height: 900)
+        let chrome = CGSize(width: 8, height: 30)
+        for scale: CGFloat in [1, 2] {
+            let size = try XCTUnwrap(Sizing(pixels: CGSize(width: 1000, height: 500), scale: scale,
+                                           visible: normal, chrome: chrome))
+            XCTAssertEqual(size.fitted, CGSize(width: 1000 / scale + 8, height: 500 / scale + 30))
+            XCTAssertEqual(size.minimum, CGSize(width: 368, height: 210))
+            XCTAssertEqual(size.resized(from: size.fitted, to: .zero), size.minimum)
+            XCTAssertEqual(size.resized(from: size.fitted, to: CGSize(width: size.fitted.width, height: 330)),
+                           CGSize(width: 608, height: 330))
+            XCTAssertEqual(size.resized(from: size.fitted, to: CGSize(width: 2200, height: 1500)),
+                           CGSize(width: 1600, height: 826))
+        }
+        let tiny = try XCTUnwrap(Sizing(pixels: CGSize(width: 1, height: 3), scale: 2,
+                                        visible: CGSize(width: 270, height: 300), chrome: chrome))
+        XCTAssertEqual(tiny.minimum, CGSize(width: 98, height: 300))
+        XCTAssertEqual(tiny.fitted, tiny.minimum)
+        let panorama = try XCTUnwrap(Sizing(pixels: CGSize(width: 12000, height: 100), scale: 2,
+                                            visible: normal, chrome: .zero))
+        XCTAssertEqual(panorama.minimum, CGSize(width: 360, height: 3))
+        XCTAssertEqual(panorama.fitted, CGSize(width: 1440, height: 12))
+        XCTAssertNil(Sizing(pixels: .zero, scale: 1, visible: normal, chrome: chrome))
+    }
+
+    func testPeekFitsContentAndMinimumToEachPhoto() throws {
+        try withViewer { v, window in
+            window.minSize = NSSize(width: 640, height: 420)
+            let before = window.frame, minimum = window.minSize
+            let screen = try XCTUnwrap(window.screen ?? NSScreen.main)
+            for _ in 0..<2 {
+                v.imageView.enterPeek()
+                XCTAssertTrue(v.isPeeking)
+                for pixels in [CGSize(width: 8, height: 12), CGSize(width: 40, height: 4), CGSize(width: 64, height: 48)] {
+                    ViewerPeekSlideshowCoordinator.fitPreviewWindow(window, pixels: pixels, anchor: before, screen: screen, animate: false)
+                    let minContent = window.contentRect(forFrameRect: NSRect(origin: .zero, size: window.minSize))
+                    let scale = 360 / max(pixels.width, pixels.height)
+                    XCTAssertEqual(minContent.width, pixels.width * scale, accuracy: 1)
+                    XCTAssertEqual(minContent.height, pixels.height * scale, accuracy: 1)
+                    XCTAssertEqual(window.frame.width, window.minSize.width, accuracy: 1)
+                    XCTAssertEqual(window.frame.height, window.minSize.height, accuracy: 1)
+                    XCTAssertTrue(screen.visibleFrame.contains(window.frame))
+                }
+                v.imageView.endPeek()
+                XCTAssertEqual(window.minSize, minimum)
+                XCTAssertEqual(window.frame, before)
+            }
+        }
+    }
+
     func testSlideshowPauseKeysIndicatorAndDeadlines() throws {
         try withViewer { v, window in
             let saved = UserDefaults.standard.object(forKey: "slideshowInterval")

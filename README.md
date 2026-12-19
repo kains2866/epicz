@@ -74,6 +74,8 @@ In **Pending deletion**, press `⌫` to take only the selected photos off the li
 
 ## Find, edit and deliver photos
 
+In Peek, resizing follows the photo’s proportions. The longer side stays at least 360 points when the screen allows. Leaving Peek restores the previous window size and position.
+
 During a slideshow, press `Space` or `Return` to pause or resume. The pause indicator stays visible until you resume or stop.
 
 The histogram moves above visible controls. It hides during Peek or when space runs out and returns automatically.

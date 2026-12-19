@@ -116,9 +116,10 @@ enum SystemPhotoLibraryLUTSelfTest {
             if canvas.isPeeking {
                 if minimumHeight {
                     // Resize the full-size content window while Space preview owns its minimum frame.
-                    window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 160, height: 120)), display: true)
+                    window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: true)
                 }
-                checkLayout(scenario, width: 160, height: minimumHeight ? 120 : nil)
+                // The 4:9 fixture reaches the 360-point long-edge minimum at 160 × 360.
+                checkLayout(scenario, width: 160, height: minimumHeight ? 360 : nil)
                 canvas.endPeek()
             } else {
                 failures.append("could not enter Space preview")
@@ -140,7 +141,7 @@ enum SystemPhotoLibraryLUTSelfTest {
                                                close: NSButton, savedVersion: String, restorePreview: () throws -> Void) throws {
         let canvas = viewer.canvas
         let originalFrame = window.frame
-        let minimumSize = NSSize(width: 160, height: 120)
+        let minimumSize = NSSize(width: 160, height: 360)
         defer { canvas.endPeek() }
         func press(_ code: UInt16, _ chars: String) throws {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

@@ -2006,6 +2006,7 @@ Trascina una cartella o un'immagine per aprire";
 "guide.pauseLUT" = "L’anteprima LUT si sospende in Galleria, Confronto e Pulizia e riprende quando torni a una foto statica.";
 "guide.histogramSpace" = "L’istogramma si nasconde temporaneamente nell’anteprima rapida o quando lo spazio non basta.";
 "guide.pauseKeys" = "Durante la presentazione, premi Spazio o Invio per mettere in pausa o riprendere.";
+"guide.peekSize" = "L’anteprima rapida mantiene le proporzioni della foto. Il lato lungo misura almeno 360 punti se lo schermo lo consente.";
 "guide.closeLUT" = "La chiusura delle foto cancella il filtro, lo zoom sugli occhi e i risultati dell’ispezione.";
 "guide.repair" = "Attendi la fine della riparazione per chiudere la finestra o cambiare cartella.";
 "guide.repairSearch" = "Ricerca e selezione restano attive. Le foto rinominate ancora corrispondenti restano selezionate.";

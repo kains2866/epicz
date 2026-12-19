@@ -2006,6 +2006,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.pauseLUT" = "Galeri, Karşılaştırma ve Temizleme sırasında LUT önizlemesi duraklar. Fotoğrafa döndüğünüzde devam eder.";
 "guide.histogramSpace" = "Hızlı önizlemede veya yer yetersiz olduğunda histogram geçici olarak gizlenir.";
 "guide.pauseKeys" = "Slayt gösterisini duraklatmak veya sürdürmek için Boşluk ya da Return tuşuna basın.";
+"guide.peekSize" = "Önizleme fotoğrafın oranlarını korur. Ekranda yer varsa uzun kenar en az 360 punto olur.";
 "guide.closeLUT" = "Fotoğraflar kapatıldığında filtre, göz yakınlaştırması ve inceleme sonuçları temizlenir.";
 "guide.repair" = "Pencereyi kapatmak veya klasör değiştirmek için onarımın bitmesini bekleyin.";
 "guide.repairSearch" = "Arama ve seçim korunur. Yeni adıyla da eşleşen fotoğraflar seçili kalır.";

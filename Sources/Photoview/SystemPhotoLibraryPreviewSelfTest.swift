@@ -322,6 +322,9 @@ enum SystemPhotoLibraryPreviewSelfTest {
         let frame = window.frame
         let minimum = window.minSize
         press(.peek)
+        let landscapeMinimum = window.contentRect(forFrameRect: NSRect(origin: .zero, size: window.minSize))
+        check(abs(landscapeMinimum.width - 360) < 1 && abs(landscapeMinimum.height - 240) < 1,
+              "landscape Peek uses the photo aspect for its minimum")
         check(
             canvas.isPeeking && window.frame != frame && strip.isHidden && albums.isHiddenOrHasHiddenAncestor,
             "Space fits the window and hides browser controls")
@@ -336,6 +339,9 @@ enum SystemPhotoLibraryPreviewSelfTest {
         source.changed?()
         source.loads.last?.finish([album], FakeAssets(count: 3, size: .init(width: 1600, height: 2400)))
         finish()
+        let portraitMinimum = window.contentRect(forFrameRect: NSRect(origin: .zero, size: window.minSize))
+        check(abs(portraitMinimum.width - 240) < 1 && abs(portraitMinimum.height - 360) < 1,
+              "portrait Peek updates the minimum as well as the frame")
         check(
             canvas.isPeeking && abs(canvas.bounds.width / canvas.bounds.height - 2.0 / 3) < 0.01,
             "paging to portrait reshapes the actual canvas")

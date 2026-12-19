@@ -96,6 +96,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("guide.pauseLUT", "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。"),
                 t("guide.histogramSpace", "贴合预览或空间不足时，直方图会暂时隐藏。"),
                 t("guide.pauseKeys", "放映中按空格键或回车键暂停或继续。"),
+                t("guide.peekSize", "贴合预览按照片比例缩放。屏幕空间允许时，照片长边至少为 360 点。"),
                 t("guide.closeLUT", "关闭照片会清除滤镜、眼睛放大记录和检视结果。"),
                 t("mm.sheetTitle", "修复错误的图片后缀") + " · " + t("guide.repair", "修复完成后才能关闭窗口或切换文件夹。"),
                 t("guide.repairSearch", "修复后保留搜索和选区，改名后仍匹配的照片会继续选中。"),

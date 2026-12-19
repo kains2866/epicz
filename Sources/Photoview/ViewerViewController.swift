@@ -766,7 +766,6 @@ final class ViewerViewController: NSViewController, GalleryHost {
         updateFilmVisibility()
         #endif
         filmstripHeight.constant = 0
-        window.minSize = NSSize(width: 160, height: 120)
         imageView.fit()
         wrapWindowToImage()
         return true
@@ -776,13 +775,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard let window = view.window, let saved = peekSaved else { return }
         peekFromOpen = false
         peekSaved = nil
+        window.minSize = saved.minSize
         if peekEndingForFullScreen {
             // 点绿灯进全屏：窗口大小交给全屏，退出全屏后再回到预览前的普通大小
             frameAfterFullScreen = saved.frame
         } else {
             window.setFrame(saved.frame, display: true, animate: true)
         }
-        window.minSize = saved.minSize
         filmstrip.isHidden = saved.filmstripHidden
         filmstripHeight.constant = saved.filmstripHidden ? 0 : FilmstripView.stripHeight
         exifPanel.isHidden = saved.infoHidden
@@ -798,10 +797,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 窗口按图片比例重新取形：以原图 100% 的点尺寸为上限，超出屏幕可见区 90% 则等比缩小。
     /// 刚进入预览时中心对准进入前的窗口；翻页时按设置对准当前窗口（用户拖过去的位置）或进入前的窗口
     private func wrapWindowToImage(keepingCurrent: Bool = false) {
-        guard let window = view.window, let saved = peekSaved,
-              !window.styleMask.contains(.fullScreen),
-              let screen = window.screen ?? NSScreen.main else { return }
+        guard let window = view.window, let saved = peekSaved, !window.styleMask.contains(.fullScreen) else { return }
         let anchor = keepingCurrent ? window.frame : saved.frame
+        let center = NSPoint(x: anchor.midX, y: anchor.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? window.screen ?? NSScreen.main else { return }
         ViewerPeekSlideshowCoordinator.fitPreviewWindow(window, pixels: imageView.pixelSize, anchor: anchor, screen: screen, animate: true)
     }
 
@@ -4125,7 +4124,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
         contentSearchWindowWillClose()
         #endif
         // 贴合照片比例时关窗：先回到普通大小，记住的是普通窗口的位置和大小，不是那个照片形状的小窗
-        if let saved = peekSaved { view.window?.setFrame(saved.frame, display: false) }
+        if let saved = peekSaved {
+            view.window?.minSize = saved.minSize
+            view.window?.setFrame(saved.frame, display: false)
+        }
     }
 
     // MARK: - 交给后期软件
