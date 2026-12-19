@@ -9,6 +9,7 @@ final class WatermarkDraftTests: XCTestCase {
         let other = WatermarkStore(directory: store.directory)
         let draft = WatermarkStore(drafting: store)
         var local = draft.styles[0]
+        local.name = ""
         local.text = "My change"
         draft.update(local)
         var external = other.styles[0]
@@ -21,6 +22,7 @@ final class WatermarkDraftTests: XCTestCase {
         XCTAssertEqual(store.styles[0], external)
         XCTAssertEqual(store.styles.last?.text, local.text)
         XCTAssertNotEqual(store.styles.last?.id, local.id)
+        XCTAssertEqual(store.styles.last?.name, L10n.f("wm.copyName", "%@ 副本", local.displayName))
     }
 
     func testUpdateResolutionKeepsWatermarkDraftUntilExplicitDiscard() throws {

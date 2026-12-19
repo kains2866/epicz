@@ -279,7 +279,7 @@ final class WatermarkStore {
                 var copy = style.frozen()
                 copy.id = UUID()
                 copy.builtIn = nil
-                copy.name = L10n.f("wm.copyName", "%@ 副本", copy.name)
+                copy.name = L10n.f("wm.copyName", "%@ 副本", style.displayName)
                 next.append(copy)
             }
             guard next.count <= Self.maxCount else { throw DraftError.full }
