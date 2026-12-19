@@ -3212,8 +3212,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     var zoomTarget: ZoomableImageView {
-        guard let panes = compareView?.panes, panes.indices.contains(compareActive) else { return imageView }
-        return panes[compareActive].imageView
+        validPane(at: compareActive)?.imageView ?? imageView
     }
 
     @objc func zoomIn(_ sender: Any?) { if let panel = gallery.panel { panel.larger() } else { zoomTarget.zoomIn() } }
@@ -5451,6 +5450,16 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let cv: CompareView
         if let existing = compareView {
             cv = existing
+            let active = cv.panes.first(where: \.isActive)?.url ?? folder.current?.url
+            for i in cv.panes.indices.reversed() {
+                guard let url = cv.panes[i].url, let index = folder.index(of: url), folder.items[index].url == url else {
+                    cv.removePane(at: i)
+                    continue
+                }
+                cv.panes[i].photoIndex = index
+            }
+            compareActive = cv.panes.firstIndex(where: { $0.url == active }) ?? 0
+            for (i, pane) in cv.panes.enumerated() { configurePane(pane, at: i) }
         } else {
             cv = CompareView()
             cv.translatesAutoresizingMaskIntoConstraints = false
@@ -5531,13 +5540,20 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func configurePane(_ pane: ComparePane, at i: Int) {
         let iv = pane.imageView
-        iv.onMouseDown = { [weak self] in self?.compareActivate(i) }
-        iv.onNavigate = { [weak self] d in
-            self?.compareActivate(i)
-            self?.compareNavigate(d)
+        iv.onMouseDown = { [weak self, weak pane] in
+            guard let self, let pane, self.validPane(at: i) === pane else { return }
+            self.compareActivate(i)
+        }
+        iv.onNavigate = { [weak self, weak pane] d in
+            guard let self, let pane, self.validPane(at: i) === pane else { return }
+            self.compareActivate(i)
+            self.compareNavigate(d)
         }
         iv.onEscape = { [weak self] in self?.exitCompare() }
-        iv.onComparePane = { [weak self] in self?.compareCyclePane() }
+        iv.onComparePane = { [weak self, weak pane] in
+            guard let self, let pane, self.validPane(at: i) === pane else { return }
+            self.compareCyclePane()
+        }
         // 删除键设成单个键（比如 ⌫）时对比里也能删，和 ⌘⌫ 走菜单一样
         iv.onTrash = { [weak self] in self?.trashCurrent(nil) }
         iv.onCommand = { [weak self] action in self?.perform(action) }
@@ -5548,7 +5564,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             window.toggleFullScreen(window)
         }
         iv.onViewChange = { [weak self, weak pane] state, animated in
-            guard let self, let pane, let cv = self.compareView, !self.compareLoading, self.compareSynced else { return }
+            guard let self, let pane, let cv = self.compareView, self.validPane(at: i) === pane,
+                  !self.compareLoading, self.compareSynced else { return }
             let adjustOnly = NSEvent.modifierFlags.contains(.option) || self.debugOptionHeld
             cv.synchronize(from: pane, state: state, animated: animated, shared: &self.compareState, adjustOnly: adjustOnly)
             if adjustOnly { self.refreshCompareInfo() }
@@ -5625,8 +5642,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
     }
 
+    private func validPane(at index: Int) -> ComparePane? {
+        guard let cv = compareView, cv.panes.indices.contains(index) else { return nil }
+        let pane = cv.panes[index]
+        guard folder.items.indices.contains(pane.photoIndex), folder.items[pane.photoIndex].url == pane.url else { return nil }
+        return pane
+    }
+
     private func compareActivate(_ i: Int) {
-        guard let cv = compareView, cv.panes.indices.contains(i) else { return }
+        guard let cv = compareView, validPane(at: i) != nil else { return }
         compareActive = i
         for (j, p) in cv.panes.enumerated() { p.isActive = j == i }
         view.window?.makeFirstResponder(cv.panes[i].imageView)
@@ -5645,33 +5669,32 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 当前格换成前一张 / 后一张，跳过别的格已经在显示的
     private func compareNavigate(_ delta: Int) {
-        guard let cv = compareView else { return }
-        let pane = cv.panes[compareActive]
+        guard let cv = compareView, let pane = validPane(at: compareActive), delta != 0 else { return }
         let n = folder.count
         let others = Set(cv.panes.enumerated().filter { $0.offset != compareActive }.map(\.element.photoIndex))
         var i = pane.photoIndex
         for _ in 0..<n {
-            i = ((i + delta) % n + n) % n
+            i = (i + delta.signum() + n) % n
             if !others.contains(i) { break }
         }
-        guard i != pane.photoIndex else { return }
+        guard i != pane.photoIndex, !others.contains(i) else { return }
         loadPane(pane, index: i)
         compareActivate(compareActive)
     }
 
     /// 点缩略图：放进当前格
     private func compareShow(_ index: Int) {
-        guard let cv = compareView else { return }
-        loadPane(cv.panes[compareActive], index: index)
+        guard let pane = validPane(at: compareActive), folder.items.indices.contains(index) else { return }
+        loadPane(pane, index: index)
         compareActivate(compareActive)
     }
 
     /// 同步 / 各自独立。重新同步时以当前格为准，其他格保持现在看的位置，记成各自的偏差
     @objc func toggleCompareSync(_ sender: Any?) {
-        guard let cv = compareView else { return }
+        guard let cv = compareView, let pane = validPane(at: compareActive) else { return }
         compareSynced.toggle()
         if compareSynced {
-            compareState = cv.resumeSync(from: cv.panes[compareActive])
+            compareState = cv.resumeSync(from: pane)
         }
         flash(compareSynced ? L10n.t("msg.compareSyncOn", "各格一起缩放和拖动（按住 ⌥ 只动一格）")
                             : L10n.t("msg.compareSyncOff", "各格单独缩放和拖动"), seconds: 2)
@@ -5679,8 +5702,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func compareCyclePane() {
-        guard let cv = compareView else { return }
-        compareActivate((compareActive + 1) % cv.panes.count)
+        guard let cv = compareView, validPane(at: compareActive) != nil else { return }
+        for step in 1..<cv.panes.count {
+            let next = (compareActive + step) % cv.panes.count
+            if validPane(at: next) != nil { compareActivate(next); return }
+        }
     }
 
     /// 各格左下角的序号、文件名、星级、标记
@@ -7297,7 +7323,7 @@ extension ViewerViewController: NSMenuItemValidation {
             return folder.count > 0 && !needsReselection && !isProcessing
         } else if menuItem.action == #selector(toggleCompareSync(_:)) {
             menuItem.state = compareSynced ? .on : .off
-            return compareView != nil
+            return validPane(at: compareActive) != nil
         } else if menuItem.action == #selector(closePhotosOrWindow(_:)) {
             menuItem.title = folder.totalCount > 0 ? L10n.t("menu.closePhotos", "关闭照片") : L10n.t("menu.close", "关闭窗口")
         } else if menuItem.action == #selector(togglePinned(_:)) {

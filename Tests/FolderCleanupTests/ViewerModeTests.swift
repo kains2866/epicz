@@ -4,6 +4,34 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testComparisonRejectsStalePanesAndRetainsActivePhoto() throws {
+        try withViewer { v, _ in
+            let count = NSMenuItem()
+            count.tag = 9
+            v.compareCount(count)
+            let grid = try XCTUnwrap(v.compareView)
+            let removed = try XCTUnwrap(grid.panes.last)
+            removed.imageView.onMouseDown?()
+            let original = removed.url
+            count.tag = 2
+            v.compareCount(count)
+            XCTAssertEqual(v.folder.current?.url, original)
+            removed.imageView.onNavigate?(1)
+            XCTAssertEqual(v.folder.current?.url, original)
+            let sync = NSMenuItem(title: "", action: #selector(v.toggleCompareSync(_:)), keyEquivalent: "")
+            grid.panes[1].photoIndex = -1
+            XCTAssertFalse(v.validateMenuItem(sync))
+            v.toggleCompareSync(nil)
+            _ = v.validateMenuItem(sync)
+            XCTAssertEqual(sync.state, .on)
+            grid.setPaneCount(0)
+            XCTAssertFalse(v.validateMenuItem(sync))
+            v.toggleCompareSync(nil)
+            v.filmstripClicked(0, [])
+            v.exitCompare()
+        }
+    }
+
     func testInfoKeepsTextNavigationUntilEscape() throws {
         try withViewer { v, window in
             v.toggleCompare4(nil)
