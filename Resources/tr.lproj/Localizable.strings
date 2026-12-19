@@ -1995,6 +1995,7 @@ Açmak için klasör veya resim sürükleyin";
 "exp.f.summaryVisible" = "Görünen %d fotoğrafın tümünü dışa aktar";
 "photoSearch.submitHint" = "Sözcük yazıp Return tuşuna basın";
 "photoSearch.nextBatchHelp" = "Sonraki grubun arama sonuçları mevcut sonuçların yerini alır.";
+"guide.librarySearchBatch" = "Sonraki grupta ilk eşleşme bulunana veya arama eşleşme olmadan bitene kadar mevcut sonuçlar görünür kalır.";
 "guide.folder" = "Klasörler";
 "guide.library" = "Sistem Fotoğraf Arşivi";
 "guide.folderStart" = "Bir klasörü pencereye sürükleyin ve ok tuşlarıyla gezinin. Birden fazla fotoğraf seçmek için ⌘ tuşunu basılı tutarak küçük resimlere tıklayın.";

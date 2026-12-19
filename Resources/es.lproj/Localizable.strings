@@ -1995,6 +1995,7 @@ Arrastra una carpeta o imagen para abrir";
 "exp.f.summaryVisible" = "Exportar las %d fotos visibles";
 "photoSearch.submitHint" = "Escribe una palabra y pulsa Retorno";
 "photoSearch.nextBatchHelp" = "Los resultados del siguiente lote sustituyen a los actuales.";
+"guide.librarySearchBatch" = "Los resultados siguen visibles hasta que el siguiente lote encuentre una coincidencia o termine sin resultados.";
 "guide.folder" = "Carpetas";
 "guide.library" = "Fototeca del sistema";
 "guide.folderStart" = "Arrastra una carpeta y navega con las flechas. Mantén pulsada ⌘ y haz clic en las miniaturas para seleccionar varias fotos.";

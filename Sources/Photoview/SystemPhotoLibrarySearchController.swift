@@ -38,6 +38,8 @@ final class LibrarySearchController {
     private var scopeTotal = 0
     private var batchStart = 0
     private var batchItems: [LibraryImageItem] = []
+    private var nextBatch: (start: Int, items: [LibraryImageItem], skipped: Int)?
+    private var canRetryNextBatch = false
     private var scopeRefreshPending = false
     private var deferredQuery: (text: String, mode: EpiczPhotoSearch.Mode)?
     private var currentQuery: (text: String, mode: EpiczPhotoSearch.Mode)?
@@ -146,7 +148,8 @@ final class LibrarySearchController {
         scope = Scope(scopeID: scopeID, generation: generation, assets: assets)
         scopeRefreshPending = false
         guard currentQuery != nil else { return nil }
-        let wasRunning = progress != nil
+        let wasRunning = progress != nil && nextBatch == nil
+        nextBatch = nil
         endProgress()
         let wasStopped: Bool
         if case .stopped = bar.status { wasStopped = true } else { wasStopped = false }
@@ -170,7 +173,7 @@ final class LibrarySearchController {
         } else if let coverage {
             updateCoverage(coverage)
         }
-        bar.showNextBatch(progress == nil && !wasStopped && start + Self.indexLimit < scopeTotal, for: currentQuery?.text)
+        bar.showNextBatch(progress == nil && (!wasStopped || canRetryNextBatch) && start + Self.indexLimit < scopeTotal, for: currentQuery?.text)
         return visible
     }
 
@@ -200,35 +203,40 @@ final class LibrarySearchController {
 
     private func searchNextBatch() {
         let start = batchStart + Self.indexLimit
-        guard isMounted, !scopeRefreshPending, progress == nil, start < scopeTotal, let currentQuery else { return }
-        invalidateRequest()
-        self.currentQuery = currentQuery
-        published = 0
-        onResults([])
-        runBatch(start: start)
+        guard isMounted, !scopeRefreshPending, progress == nil, start < scopeTotal, currentQuery != nil else { return }
+        runBatch(start: start, advancing: true)
     }
 
     private func itemsForBatch(in assets: LibraryAssets, start: Int) -> [LibraryImageItem] {
         (start..<min(assets.count, start + Self.indexLimit)).map(assets.item(at:))
     }
 
-    private func runBatch(start: Int) {
+    private func runBatch(start: Int, advancing: Bool = false) {
         guard let currentQuery, let assets = scope.assets, assets.count > start else {
             bar.updateStatus(.failed())
+            bar.showNextBatch(advancing, for: currentQuery?.text)
             onError(.noScope)
             return
         }
         let id = UUID()
+        canRetryNextBatch = false
         requestID = id
         scopeTotal = assets.count
-        batchStart = start
         let items = itemsForBatch(in: assets, start: start)
-        batchItems = items
-        positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
-        skipped = 0
+        if advancing {
+            nextBatch = (start, items, 0)
+        } else {
+            batchStart = start
+            batchItems = items
+            positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
+            skipped = 0
+        }
         progress = (0, items.count)
         bar.showNextBatch(false)
-        publish(counts: progress) { .searching(processed: 0, total: items.count, matches: $0) }
+        if advancing {
+            bar.statusSuffix = ""
+            bar.updateStatus(.searching(processed: 0, total: items.count, matches: 0))
+        } else { publish(counts: progress) { .searching(processed: 0, total: items.count, matches: $0) } }
         engine.search(query: currentQuery.text, mode: currentQuery.mode, items: items, requestID: id) { [weak self] id, event in
             self?.receive(event, for: id)
         }
@@ -239,6 +247,7 @@ final class LibrarySearchController {
         if let currentQuery { bar.restoreQuery(currentQuery.text, mode: currentQuery.mode) }
         deferredQuery = nil
         engine.cancel()
+        if nextBatch != nil { restoreDisplayedBatch(); return }
         let counts = progress
         endProgress()
         if scopeRefreshPending { bar.updateStatus(.stopped(matches: published ?? 0)) }
@@ -277,14 +286,29 @@ final class LibrarySearchController {
         guard id == requestID, progress != nil, !scopeRefreshPending else { return }
         switch event {
         case let .progress(item, isMatch, processed, total, skippedCount):
+            let firstMatch = nextBatch != nil && isMatch
+            if nextBatch != nil, !isMatch {
+                nextBatch?.skipped = skippedCount
+                progress = (processed, total)
+                scheduleUpdate(for: id)
+                return
+            }
+            if firstMatch { adoptNextBatch() }
             if isMatch, !matches.contains(item.id) {
                 matches.insert(item.id)
                 matchedItems.append(item)
             }
             skipped = skippedCount
             progress = (processed, total)
-            scheduleUpdate(for: id)
+            if firstMatch {
+                publish(counts: progress) { .searching(processed: processed, total: total, matches: $0) }
+            } else { scheduleUpdate(for: id) }
+        case .failed:
+            if nextBatch != nil { restoreDisplayedBatch() }
+            else { endProgress() }
+            bar.updateStatus(.failed())
         case .finished:
+            adoptNextBatch()
             let counts = progress
             endProgress()
             publish(includeEmpty: true, counts: counts) { .finished(matches: $0) }
@@ -295,12 +319,37 @@ final class LibrarySearchController {
         }
     }
 
+    private func adoptNextBatch() {
+        guard let nextBatch else { return }
+        batchStart = nextBatch.start
+        batchItems = nextBatch.items
+        positions = Dictionary(uniqueKeysWithValues: batchItems.enumerated().map { ($1.id, $0) })
+        self.nextBatch = nil
+        matches = []
+        matchedItems = []
+        published = nil
+        skipped = nextBatch.skipped
+    }
+
+    private func restoreDisplayedBatch() {
+        nextBatch = nil
+        canRetryNextBatch = true
+        endProgress()
+        if let coverage { updateCoverage(coverage) }
+        bar.updateStatus(.stopped(matches: published ?? 0))
+        bar.showNextBatch(true, for: currentQuery?.text)
+    }
+
     private func scheduleUpdate(for id: UUID) {
         guard pendingUpdate == nil else { return }
         pendingUpdate = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled, let self, requestID == id, let progress else { return }
             pendingUpdate = nil
+            if nextBatch != nil {
+                bar.updateStatus(.searching(processed: progress.processed, total: progress.total, matches: 0))
+                return
+            }
             publish(counts: progress) { .searching(processed: progress.processed, total: progress.total, matches: $0) }
         }
     }
@@ -341,6 +390,8 @@ final class LibrarySearchController {
 
     private func invalidateRequest() {
         requestID = nil
+        nextBatch = nil
+        canRetryNextBatch = false
         if progress != nil { engine.cancel() }
         endProgress()
         matches = []

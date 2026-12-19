@@ -1995,6 +1995,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "exp.f.summaryVisible" = "Xuất tất cả %d ảnh đang hiển thị";
 "photoSearch.submitHint" = "Nhập từ khóa rồi nhấn Return";
 "photoSearch.nextBatchHelp" = "Kết quả tìm kiếm của nhóm tiếp theo sẽ thay thế kết quả hiện tại.";
+"guide.librarySearchBatch" = "Kết quả hiện tại vẫn hiển thị đến khi đợt tiếp theo tìm thấy ảnh hoặc kết thúc mà không có kết quả.";
 "guide.folder" = "Thư mục";
 "guide.library" = "Thư viện ảnh hệ thống";
 "guide.folderStart" = "Kéo thư mục vào cửa sổ và dùng các phím mũi tên để duyệt ảnh. Giữ ⌘ và bấm vào hình thu nhỏ để chọn nhiều ảnh.";

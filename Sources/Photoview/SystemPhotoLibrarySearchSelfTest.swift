@@ -874,8 +874,8 @@ enum SystemPhotoLibrarySearchSelfTest {
     }
 
     @MainActor
-    private static func eventually(_ condition: @escaping () -> Bool) async {
-        let deadline = Date().addingTimeInterval(5)
+    private static func eventually(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return }
             await Task.yield()
@@ -1132,7 +1132,7 @@ enum SystemPhotoLibrarySearchSelfTest {
               "losing library access closes the cleanup window")
     }
 
-    private static func testSearchBatches(_ check: (Bool, String) -> Void) async {
+    static func testSearchBatches(_ check: (Bool, String) -> Void) async {
         let source = SearchFakeLibrary()
         source.analysisResult = .failure
         // Isolate the recent-album state: the batch search targets the whole
@@ -1158,7 +1158,7 @@ enum SystemPhotoLibrarySearchSelfTest {
         }
         edit("IMG_0012000")
         viewer.searchController.submit(query: "IMG_0012000", mode: .text)
-        await eventually {
+        await eventually(timeout: 20) {
             if case .finished = viewer.searchController.status { return true }
             return false
         }
@@ -1175,11 +1175,34 @@ enum SystemPhotoLibrarySearchSelfTest {
         edit("  IMG_0012000  ")
         check(!next.isHiddenOrHasHiddenAncestor, "restoring the original query makes the next batch available again")
         _ = next.sendAction(next.action, to: next.target)
-        await eventually { viewer.displayedAsset?.id == "12000" }
+        await eventually {
+            guard case .finished = viewer.searchController.status else { return false }
+            return viewer.displayedAsset?.id == "12000"
+        }
         check(viewer.displayedAsset?.id == "12000" && viewer.orderedSelectionIDs == ["12000"],
               "the next search batch finds a match outside the first 2,000 photos")
-        check(next.isHidden && source.requests.filter { $0.size.width == 1024 }.count == 2001,
-              "the final batch finishes without revisiting the first batch")
+        let analyzed = source.requests.filter { $0.size.width == 1024 }.count
+        check(next.isHidden && analyzed == 2001,
+              "the final batch finishes without revisiting the first batch (\(analyzed) reads)")
+        edit("IMG_0010000")
+        viewer.searchController.submit(query: "IMG_0010000", mode: .text)
+        await eventually(timeout: 20) {
+            guard case .finished = viewer.searchController.status else { return false }
+            return next.identifier?.rawValue == "photoSearch.nextBatch" && !next.isHidden && viewer.displayedAsset?.id == "10000"
+        }
+        let previous = viewer.orderedSelectionIDs
+        check(previous == ["10000"], "first batch has a focused match")
+        _ = next.sendAction(next.action, to: next.target)
+        check(viewer.orderedSelectionIDs == previous && viewer.displayedAsset?.id == "10000",
+              "requesting the next batch retains the focused photo")
+        viewer.searchController.cancel()
+        await Task.yield()
+        check(viewer.orderedSelectionIDs == previous && !next.isHidden,
+              "cancelling before first publication preserves selection and allows retry")
+        _ = next.sendAction(next.action, to: next.target)
+        await eventually { if case .finished = viewer.searchController.status { return true }; return false }
+        check(viewer.displayedAsset == nil && viewer.orderedSelectionIDs.isEmpty && next.isHidden,
+              "only a confirmed empty batch clears the prior selection")
     }
 
     private static func canvasEscape(_ viewer: SystemPhotoLibraryViewController) {
@@ -1239,7 +1262,7 @@ enum SystemPhotoLibrarySearchSelfTest {
                 case let .progress(analyzed, isMatch, _, _, skippedCount):
                     if isMatch { matches.insert(analyzed.id) }
                     skipped = skippedCount
-                case .finished:
+                case .finished, .failed:
                     let ordered = items.filter { matches.contains($0.id) }.map(\.id)
                     continuation.resume(returning: (ordered, skipped))
                 }

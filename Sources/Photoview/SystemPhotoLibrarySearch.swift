@@ -29,6 +29,7 @@ struct LibrarySearchMetadata: Sendable {
 typealias LibrarySearchMetadataReader = @MainActor @Sendable (LibraryImageItem) async -> LibrarySearchMetadata?
 
 enum LibrarySearchEvent: Sendable {
+    case failed
     /// Reported once per inspected item. `skipped` counts items that could not
     /// be read locally and are therefore outside the indexed scope.
     case progress(item: LibraryImageItem, isMatch: Bool, processed: Int, total: Int, skipped: Int)
@@ -150,7 +151,8 @@ final class LibrarySearchEngine {
                 ? SearchLabels.shared
                 : [:]
             let matcher = LibrarySearchMatcher(raw: trimmed, mode: mode, labels: labels, analyzer: analyzer)
-            guard !Task.isCancelled, !matcher.isEmpty else { return }
+            guard !Task.isCancelled else { return }
+            guard !matcher.isEmpty else { onUpdate(requestID, .failed); return }
             let scan = await scanRequest?.prepared()
             guard !Task.isCancelled else { return }
 

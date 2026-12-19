@@ -2012,6 +2012,7 @@ Esc  先关掉右上角的照片信息
 "exp.f.summaryVisible" = "导出当前显示的全部 %d 张照片";
 "photoSearch.submitHint" = "输入关键词，按回车搜索";
 "photoSearch.nextBatchHelp" = "下一批的搜索结果会替换当前结果。";
+"guide.librarySearchBatch" = "下一批首次命中或确认无结果前，保留当前搜索结果。";
 "guide.folder" = "文件夹";
 "guide.library" = "系统照片图库";
 "guide.folderStart" = "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。";

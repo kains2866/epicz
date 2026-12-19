@@ -1995,6 +1995,7 @@ Déposez un dossier ou une image pour ouvrir";
 "exp.f.summaryVisible" = "Exporter les %d photos visibles";
 "photoSearch.submitHint" = "Saisissez un mot et appuyez sur Retour";
 "photoSearch.nextBatchHelp" = "Les résultats du lot suivant remplacent les résultats actuels.";
+"guide.librarySearchBatch" = "Les résultats restent visibles jusqu’à la première correspondance du lot suivant ou sa fin sans résultat.";
 "guide.folder" = "Dossiers";
 "guide.library" = "Photothèque système";
 "guide.folderStart" = "Déposez un dossier et parcourez les photos avec les flèches. Cliquez sur les vignettes en maintenant ⌘ pour sélectionner plusieurs photos.";

@@ -1995,6 +1995,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "exp.f.summaryVisible" = "Alle %d sichtbaren Fotos exportieren";
 "photoSearch.submitHint" = "Suchbegriff eingeben und Return drücken";
 "photoSearch.nextBatchHelp" = "Die Ergebnisse der nächsten Gruppe ersetzen die aktuellen Ergebnisse.";
+"guide.librarySearchBatch" = "Die bisherigen Treffer bleiben bis zum ersten neuen Treffer oder bis zum Abschluss ohne Treffer sichtbar.";
 "guide.folder" = "Ordner";
 "guide.library" = "Systemfotomediathek";
 "guide.folderStart" = "Ziehe einen Ordner ins Fenster und blättere mit den Pfeiltasten. Klicke bei gedrückter ⌘-Taste auf mehrere Miniaturen, um sie auszuwählen.";

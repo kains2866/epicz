@@ -2007,6 +2007,7 @@ Drop a folder or image to open";
 "exp.f.summaryVisible" = "Export all %d visible photos";
 "photoSearch.submitHint" = "Type a keyword and press Return";
 "photoSearch.nextBatchHelp" = "Results from the next batch replace the current results.";
+"guide.librarySearchBatch" = "Current results stay visible until the next batch finds a match or finishes with no matches.";
 "guide.folder" = "Folders";
 "guide.library" = "System Photo Library";
 "guide.folderStart" = "Drag in a folder and browse with the arrow keys. Hold ⌘ and click thumbnails to select multiple photos.";

@@ -113,6 +113,8 @@ Settings, Feedback, the watermark editor, Trash and Cleanup remember where you l
 
 ## Edit a photo in the System Photo Library
 
+**Search Next Batch** keeps the current selection visible until a match arrives or the batch finishes empty. Stop before the first match to retry the same batch.
+
 Use **File → Export Original Resources…** to copy the original and optional companion files into a new folder. Longer transfers show a Cancel button in the window that started the export.
 
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.

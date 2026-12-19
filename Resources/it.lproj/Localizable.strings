@@ -1995,6 +1995,7 @@ Trascina una cartella o un'immagine per aprire";
 "exp.f.summaryVisible" = "Esporta tutte le %d foto visibili";
 "photoSearch.submitHint" = "Scrivi una parola e premi Invio";
 "photoSearch.nextBatchHelp" = "I risultati del gruppo successivo sostituiscono quelli attuali.";
+"guide.librarySearchBatch" = "I risultati restano visibili fino alla prima corrispondenza del lotto successivo o alla sua conclusione senza risultati.";
 "guide.folder" = "Cartelle";
 "guide.library" = "Libreria foto di sistema";
 "guide.folderStart" = "Trascina una cartella nella finestra e sfoglia le foto con le frecce. Tieni premuto ⌘ e fai clic sulle miniature per selezionare più foto.";

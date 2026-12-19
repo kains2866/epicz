@@ -1995,6 +1995,7 @@ Arraste uma pasta ou imagem para abrir";
 "exp.f.summaryVisible" = "Exportar todas as %d fotos visíveis";
 "photoSearch.submitHint" = "Digite uma palavra e pressione Return";
 "photoSearch.nextBatchHelp" = "Os resultados do próximo lote substituem os atuais.";
+"guide.librarySearchBatch" = "Os resultados continuam visíveis até a próxima leva encontrar uma foto ou terminar sem resultados.";
 "guide.folder" = "Pastas";
 "guide.library" = "Fototeca do Sistema";
 "guide.folderStart" = "Arraste uma pasta e navegue com as setas. Mantenha ⌘ pressionada e clique nas miniaturas para selecionar várias fotos.";

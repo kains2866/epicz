@@ -2000,6 +2000,7 @@ Return  重新命名目前圖片
 "exp.f.summaryVisible" = "匯出目前顯示的全部 %d 張照片";
 "photoSearch.submitHint" = "輸入關鍵字，按 Return 搜尋";
 "photoSearch.nextBatchHelp" = "下一批的搜尋結果會取代目前的結果。";
+"guide.librarySearchBatch" = "下一批首次找到相符項目或確認無結果前，保留目前的搜尋結果。";
 "guide.folder" = "資料夾";
 "guide.library" = "系統照片圖庫";
 "guide.folderStart" = "拖入檔案夾，用方向鍵瀏覽。按住 ⌘ 點選多張縮圖。";

@@ -1995,6 +1995,7 @@ Return  表示中の画像を名称変更
 "exp.f.summaryVisible" = "表示中の写真全%d枚を書き出す";
 "photoSearch.submitHint" = "キーワードを入力してReturnキーを押す";
 "photoSearch.nextBatchHelp" = "次のグループの検索結果に置き換わります。";
+"guide.librarySearchBatch" = "次のグループで最初の一致が見つかるか、一致なしで検索が終わるまで現在の結果が表示されます。";
 "guide.folder" = "フォルダ";
 "guide.library" = "システム写真ライブラリ";
 "guide.folderStart" = "フォルダをドラッグし、矢印キーで写真を閲覧します。⌘キーを押しながらサムネールをクリックすると複数選択できます。";
