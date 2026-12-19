@@ -1723,6 +1723,10 @@ Return  إعادة تسمية الصورة الحالية
 "beforeAfter.close" = "إغلاق المقارنة";
 "beforeAfter.loading" = "جارٍ تحميل الصور للمقارنة…";
 "beforeAfter.guide.partner" = "للصور الثابتة فقط. إذا لم تتطابق الصور تلقائيًا، فاختر الصورة الأخرى.";
+"beforeAfter.guide.navigate" = "استخدم ← و→ لتغيير الأزواج التلقائية و↑ و↓ للتكبير والتصغير وEsc للعودة إلى صورة المجلد الحالية.";
+"beforeAfter.noSequence" = "لا توجد سلسلة لهذا الزوج.";
+"beforeAfter.boundary" = "لا توجد أزواج أخرى في هذا الاتجاه.";
+"beforeAfter.skipPair" = "تعذّر فتح الزوج. اضغط على السهم مرة أخرى لتخطيه.";
 "beforeAfter.chooseBefore" = "اختيار الصورة الأصلية";
 "beforeAfter.chooseAfter" = "اختيار الصورة المعدّلة";
 "beforeAfter.loadErrorTitle" = "تعذّرت مقارنة الصور";

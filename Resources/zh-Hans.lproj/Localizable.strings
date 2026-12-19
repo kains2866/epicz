@@ -1740,6 +1740,10 @@ Esc  先关掉右上角的照片信息
 "beforeAfter.close" = "关闭对比";
 "beforeAfter.loading" = "正在加载对比照片…";
 "beforeAfter.guide.partner" = "仅支持静态照片。无法自动配对时，请为当前照片选择另一张。";
+"beforeAfter.guide.navigate" = "← → 切换自动配对，↑ ↓ 缩放，Esc 返回当前组的文件夹照片。";
+"beforeAfter.noSequence" = "此配对没有可浏览的序列。";
+"beforeAfter.boundary" = "此方向没有更多配对。";
+"beforeAfter.skipPair" = "无法打开此配对。再按方向键可跳过。";
 "beforeAfter.chooseBefore" = "选择修图前照片";
 "beforeAfter.chooseAfter" = "选择修图后照片";
 "beforeAfter.loadErrorTitle" = "无法对比照片";

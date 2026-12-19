@@ -1723,6 +1723,10 @@ Return  Переименовать текущее изображение
 "beforeAfter.close" = "Закрыть сравнение";
 "beforeAfter.loading" = "Загрузка фото для сравнения…";
 "beforeAfter.guide.partner" = "Только статичные фото. Если пару нельзя определить однозначно, выберите второе фото.";
+"beforeAfter.guide.navigate" = "← → переключают найденные пары, ↑ ↓ меняют масштаб, Esc возвращает к фото текущей пары в папке.";
+"beforeAfter.noSequence" = "Эта пара не входит в серию.";
+"beforeAfter.boundary" = "В этом направлении больше нет пар.";
+"beforeAfter.skipPair" = "Не удалось открыть пару. Нажмите стрелку ещё раз, чтобы пропустить её.";
 "beforeAfter.chooseBefore" = "Выберите исходное фото";
 "beforeAfter.chooseAfter" = "Выберите обработанное фото";
 "beforeAfter.loadErrorTitle" = "Не удалось сравнить фото";

@@ -5481,7 +5481,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     #else
     private lazy var beforeAfterComparison: EpiczBeforeAfterController = {
         let controller = EpiczBeforeAfterController()
-        controller.onNavigate = { [weak self] delta in self?.navigate(delta) }
+        controller.onReturnToImage = { [weak self] url in
+            guard let self, let index = self.folder.items.firstIndex(where: { $0.url == url }), index != self.folder.index else { return }
+            self.goTo(index)
+        }
         controller.onFirst = { [weak self] in self?.goFirst(nil) }
         controller.onLast = { [weak self] in self?.goLast(nil) }
         controller.onClose = { [weak self] in
@@ -5501,7 +5504,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     @objc func toggleBeforeAfter(_ sender: Any?) {
         if beforeAfterComparison.isActive {
-            beforeAfterComparison.close()
+            beforeAfterComparison.close(returningToPair: true)
             return
         }
         openComparison(delivery: nil)
@@ -5519,7 +5522,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         stopSlideshow()
         imageView.endPeek()
         beforeAfterComparison.open(in: view, sourceImageView: imageView, current: current,
-                                   candidates: delivery == nil ? folder.allItems.map(\.url) : [], delivery: delivery)
+                                   visible: folder.items.map(\.url), candidates: delivery == nil ? folder.allItems.map(\.url) : [],
+                                   delivery: delivery)
         if beforeAfterComparison.isActive { suspendCanvasTools() }
     }
     #endif

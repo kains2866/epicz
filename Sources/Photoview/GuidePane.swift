@@ -236,6 +236,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             [
                 delivery + ShortcutAction.beforeAfter.title, "IMG_0021.jpg ↔ IMG_0021-edited.jpg",
                 t("beforeAfter.guide.partner", "仅支持静态照片。无法自动配对时，请为当前照片选择另一张。"),
+                t("beforeAfter.guide.navigate", "← → 切换自动配对，↑ ↓ 缩放，Esc 返回当前组的文件夹照片。"),
                 t("beforeAfter.split", "对比分割线") + " ↔   ·   " + t("beforeAfter.opacity", "修图后透明度"),
             ], [.beforeAfter])
         section(

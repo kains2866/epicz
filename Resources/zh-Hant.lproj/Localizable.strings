@@ -1728,6 +1728,10 @@ Return  重新命名目前圖片
 "beforeAfter.close" = "關閉對比";
 "beforeAfter.loading" = "正在載入要對比的照片…";
 "beforeAfter.guide.partner" = "僅支援靜態照片。無法自動配對時，請為目前照片選擇另一張。";
+"beforeAfter.guide.navigate" = "← → 切換自動配對，↑ ↓ 縮放，Esc 返回目前配對的資料夾照片。";
+"beforeAfter.noSequence" = "此配對沒有可瀏覽的序列。";
+"beforeAfter.boundary" = "此方向沒有更多配對。";
+"beforeAfter.skipPair" = "無法開啟此配對。再按方向鍵可略過。";
 "beforeAfter.chooseBefore" = "選擇修圖前的照片";
 "beforeAfter.chooseAfter" = "選擇修圖後的照片";
 "beforeAfter.loadErrorTitle" = "無法對比照片";

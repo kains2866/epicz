@@ -1723,6 +1723,10 @@ Return  表示中の画像を名称変更
 "beforeAfter.close" = "比較を閉じる";
 "beforeAfter.loading" = "比較する写真を読み込み中…";
 "beforeAfter.guide.partner" = "静止画のみ対応しています。自動でペアを決められない場合はもう一方の写真を選択してください。";
+"beforeAfter.guide.navigate" = "← → で自動ペアの切り替え、↑ ↓ でズーム、Esc で現在のペアのフォルダ内の写真に戻ります。";
+"beforeAfter.noSequence" = "このペアに対応する連続表示はありません。";
+"beforeAfter.boundary" = "この方向にほかのペアはありません。";
+"beforeAfter.skipPair" = "ペアを開けません。もう一度矢印キーを押すとスキップします。";
 "beforeAfter.chooseBefore" = "編集前の写真を選択";
 "beforeAfter.chooseAfter" = "編集後の写真を選択";
 "beforeAfter.loadErrorTitle" = "写真を比較できません";
