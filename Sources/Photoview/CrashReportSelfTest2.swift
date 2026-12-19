@@ -88,6 +88,26 @@ enum CrashReportLaunchTest {
                                                 ask: { _ in asked = true; return .init(send: false, note: "", dontAskAgain: false) },
                                                 sender: { _, done in done(false) })
         T.check(skipped == nil && !asked, "launch path: no prompt without a configured endpoint")
+        let late = fixture("launch-cutoff")
+        let future = T.nameFor(now.addingTimeInterval(10))
+        T.write(T.makeIPS(bundleID: bid), as: future, in: late.reportsDir)
+        T.check(CrashReporter.findPending(late)?.file.lastPathComponent != future, "discovery excludes reports created after launch")
+        let delayed = fixture("launch-delayed")
+        let start = Date()
+        var completed = false, prompts = 0, offMain = false
+        CrashReporter.discover(delayed, worker: { snapshot in
+            offMain = !Thread.isMainThread
+            Thread.sleep(forTimeInterval: 0.2)
+            return CrashReporter.findPending(snapshot)
+        }) { pending in
+            if pending != nil { prompts += 1 }
+            completed = true
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        delayed.store.set(false, forKey: delayed.enabledKey)
+        let deadline = Date().addingTimeInterval(3)
+        while !completed && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        T.check(offMain && elapsed < 0.18 && completed && prompts == 0, "background discovery returns in \(elapsed)s, offMain=\(offMain), completed=\(completed), prompts=\(prompts)")
         T.check(CrashReporter.Context.live.bundleID == Bundle.main.bundleIdentifier, "launch context uses the app identity without reading diagnostics")
 
         // 二、真的发一次

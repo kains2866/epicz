@@ -251,7 +251,8 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         spinner.startAnimation(nil)
         setStatus(L10n.t("feedback.sending", "正在发送…"), error: false)
         updateState()
-        URLSession(configuration: config).dataTask(with: request) { data, response, error in
+        let session = URLSession(configuration: config)
+        session.dataTask(with: request) { data, response, error in
             let http = response as? HTTPURLResponse
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             #if DEBUG
@@ -263,6 +264,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             let ok = error == nil && http?.statusCode == 200 && json?["ok"] as? Bool == true && json?["id"] != nil
             DispatchQueue.main.async { self.finish(ok: ok, http: http, json: json, error: error, raw: raw) }
         }.resume()
+        session.finishTasksAndInvalidate()
     }
 
     private func finish(ok: Bool, http: HTTPURLResponse?, json: [String: Any]?, error: Error?, raw: String) {

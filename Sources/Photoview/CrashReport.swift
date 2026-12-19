@@ -114,14 +114,22 @@ enum CrashReporter {
         }
         var cands: [(name: String, date: Date)] = []
         for n in names {
-            guard let d = date(fromName: n), d.timeIntervalSince1970 > last, d >= oldest, d <= c.now.addingTimeInterval(3600) else { continue }
+            guard let d = date(fromName: n), d.timeIntervalSince1970 > last, d >= oldest, d <= c.now else { continue }
             cands.append((n, d))
         }
         guard let newest = cands.map({ $0.date }).max() else { return nil }
-        for cand in cands.sorted(by: { $0.date > $1.date }) {
+        for cand in cands.sorted(by: { $0.date > $1.date }).prefix(32) {
             let url = c.reportsDir.appendingPathComponent(cand.name)
             let data: Data
-            do { data = try Data(contentsOf: url) }
+            do {
+                let limit = 16 * 1024 * 1024
+                guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                      info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size <= limit else { continue }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                guard let bytes = try file.read(upToCount: limit + 1), bytes.count == size else { continue }
+                data = bytes
+            }
             catch {
                 logger.error("Cannot read diagnostic report (code \((error as NSError).code))")
                 continue
@@ -377,13 +385,15 @@ enum CrashReporter {
     static let liveSender: Sender = { request, done in
         let config = URLSessionConfiguration.ephemeral   // 不存 cookie、不留缓存
         config.timeoutIntervalForRequest = 20
-        URLSession(configuration: config).dataTask(with: request) { data, response, error in
+        let session = URLSession(configuration: config)
+        session.dataTask(with: request) { data, response, error in
             let http = response as? HTTPURLResponse
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let ok = error == nil && http?.statusCode == 200 && json?["ok"] as? Bool == true
             if !ok { NSLog("CRASHREPORT send failed http=%d error=%@", http?.statusCode ?? 0, error.map { "\($0)" } ?? "-") }
             DispatchQueue.main.async { done(ok) }
         }.resume()
+        session.finishTasksAndInvalidate()
     }
 
     // MARK: - 流程
@@ -412,12 +422,64 @@ enum CrashReporter {
         return p
     }
 
-    /// 启动时调用（必须在打开任何照片之前）：没有待处理报告时只是列一次目录，没有任何延迟
+    private static var didStart = false
+    private static var terminating = false
+
+    /// Freeze eligibility before Finder opens its first URL, then offer consent on an idle viewer.
     static func checkOnLaunch() {
-        launchCheck(env: ProcessInfo.processInfo.environment, args: CommandLine.arguments, context: .live,
-                    ask: { CrashPrompt.ask($0) }, sender: liveSender) { ok in
-            if ok {
-                (NSApp.delegate as? AppDelegate)?.activeViewer?.flash(L10n.t("crash.sent", "崩溃报告已发送，谢谢"))
+        let env = ProcessInfo.processInfo.environment
+        guard !didStart, !disabledByEnvironment(env: env, args: CommandLine.arguments), let address = endpoint(env: env) else { return }
+        didStart = true
+        let context = Context.live
+        let language = AppLanguage.identifier ?? "", variant = FeedbackWindowController.variant
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: NSApp, queue: .main) { _ in
+            terminating = true
+        }
+        discover(context) { pending in
+            guard let pending else { return }
+            func offer() {
+                guard !terminating, enabled(in: context.store, key: context.enabledKey),
+                      (context.store.object(forKey: context.handledKey) as? Double ?? 0) < pending.date.timeIntervalSince1970 else { return }
+                guard NSApp.isActive, let window = NSApp.keyWindow, window.isVisible, window.attachedSheet == nil,
+                      window.windowController is ViewerWindowController else {
+                    if NSApp.windows.contains(where: { $0.isVisible && $0.windowController is ViewerWindowController }) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: offer)
+                    }
+                    return
+                }
+                CrashPrompt.present(pending, on: window) { [weak window] answer in
+                    guard !terminating else { return }
+                    markHandled(pending, in: context)
+                    if answer.dontAskAgain { context.store.set(false, forKey: context.enabledKey) }
+                    guard answer.send, let body = requestBody(pending.condensed, note: answer.note, lang: language, variant: variant, home: context.home),
+                          let request = makeRequest(body: body, address: address) else { return }
+                    liveSender(request) { ok in
+                        if ok { (window?.contentViewController as? ViewerViewController)?.flash(L10n.t("crash.sent", "崩溃报告已发送，谢谢")) }
+                    }
+                }
+            }
+            offer()
+        }
+    }
+
+    static func discover(_ context: Context, worker: @escaping (Context) -> Pending? = findPending,
+                         completion: @escaping (Pending?) -> Void) {
+        guard enabled(in: context.store, key: context.enabledKey) else { completion(nil); return }
+        let last = context.store.object(forKey: context.handledKey) as? Double ?? 0
+        let snapshot = MemoryCrashStore()
+        snapshot.set(last, forKey: context.handledKey)
+        var copy = context
+        copy.store = snapshot
+        let frozen = copy
+        DispatchQueue.global(qos: .utility).async {
+            let found = worker(frozen)
+            DispatchQueue.main.async {
+                guard enabled(in: context.store, key: context.enabledKey),
+                      (context.store.object(forKey: context.handledKey) as? Double ?? 0) == last else { completion(nil); return }
+                if found == nil, let handled = snapshot.object(forKey: context.handledKey) as? Double, handled > last {
+                    context.store.set(handled, forKey: context.handledKey)
+                }
+                completion(found)
             }
         }
     }
@@ -498,12 +560,23 @@ enum CrashPrompt {
     }
 
     static func ask(_ p: CrashReporter.Pending) -> CrashReporter.Answer {
+        let (alert, resolve) = prompt(p)
+        NSApp.activate(ignoringOtherApps: true)
+        return resolve(alert.runModal())
+    }
+
+    static func present(_ p: CrashReporter.Pending, on host: NSWindow, completion: @escaping (CrashReporter.Answer) -> Void) {
+        let (alert, resolve) = prompt(p)
+        alert.beginSheetModal(for: host) { response in completion(resolve(response)) }
+    }
+
+    private static func prompt(_ p: CrashReporter.Pending) -> (NSAlert, (NSApplication.ModalResponse) -> CrashReporter.Answer) {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = L10n.t("crash.title", "Flipic 上次意外退出了。把崩溃报告发给开发者吗？")
         alert.informativeText = L10n.t("crash.info", "报告里有崩在哪里、软件和系统的版本、Mac 的型号，不含照片、文件名和路径。点「发送」才会发出。")
         alert.addButton(withTitle: L10n.t("crash.send", "发送"))
-        alert.addButton(withTitle: L10n.t("crash.dontSend", "不发送"))
+        alert.addButton(withTitle: L10n.t("crash.dontSend", "不发送")).keyEquivalent = "\u{1b}"
 
         let limiter = Limiter()
         let note = NSTextField()
@@ -528,11 +601,11 @@ enum CrashPrompt {
         alert.accessoryView = stack
         viewer.host = alert.window
 
-        NSApp.activate(ignoringOtherApps: true)
-        let r = withExtendedLifetime((viewer, limiter)) { alert.runModal() }
-        viewer.host = nil
-        note.delegate = nil
-        view.target = nil
-        return CrashReporter.Answer(send: r == .alertFirstButtonReturn, note: note.stringValue, dontAskAgain: dont.state == .on)
+        return (alert, { [viewer, limiter] response in
+            withExtendedLifetime(limiter) { note.delegate = nil }
+            viewer.host = nil
+            view.target = nil
+            return CrashReporter.Answer(send: response == .alertFirstButtonReturn, note: note.stringValue, dontAskAgain: dont.state == .on)
+        })
     }
 }
