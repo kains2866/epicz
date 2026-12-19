@@ -78,7 +78,7 @@ When a photo has the wrong extension, choose **Fix Folder…** on its warning to
 | --- | --- |
 | Find a shop sign you remember | Press `⌘F`, choose **Text** and enter the words on the sign. Choose **Content** to search by subject instead. |
 | Stop a folder search | Stop keeps the matches already shown. If none have appeared, the original list stays in place. Choose **Clear Filter** or leave search to restore your selection. |
-| Turn a client’s list into a selection | In a folder, choose **Photo → Match by File Name List…** and paste entries such as `IMG_0021.JPG, 0042`. Keep leading zeros and review the matches before selecting them. |
+| Turn a client’s list into a selection | In a folder, choose **Photo → Match by File Name List…** and paste entries such as `IMG_0021.JPG, 0042`. Keep leading zeros. The preview lists video-only matches in the current view separately from missing names. Only photos can be selected. |
 | Open the selection in an editor | Press `⌘E`. If a selected JPEG has exactly one RAW partner, epicz sends the RAW file to the editor. |
 | Copy several library photos at once | Command-click still photos, then right-click and choose **Copy Selected Images** to copy them to the clipboard in display order. |
 | Check a retouch against the original | Press `B`. Files such as `IMG_0021.jpg` and `IMG_0021-edited.jpg` in the same folder can match automatically. Choose the two images yourself if the match is ambiguous. |

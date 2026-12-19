@@ -1525,6 +1525,7 @@ Arrastra una carpeta o imagen para abrir";
 "nameSelect.hint" = "Introduce nombres de archivo o números finales completos, separados por comas o saltos de línea. Solo se busca en la lista actual.";
 "nameSelect.apply" = "Seleccionar (%d)";
 "nameSelect.ambiguous" = "Varias coincidencias";
+"nameSelect.videos" = "Vídeos no compatibles";
 "nameSelect.duplicates" = "Duplicados";
 "nameSelect.changed" = "La lista cambió. Revisa los resultados.";
 "pro.f.nameMatch" = "Filtrar por lista de nombres";

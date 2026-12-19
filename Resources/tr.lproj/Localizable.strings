@@ -1525,6 +1525,7 @@ Açmak için klasör veya resim sürükleyin";
 "nameSelect.hint" = "Dosya adlarını veya sondaki sayıların tamamını virgülle ya da yeni satırla ayırın. Yalnızca geçerli liste aranır.";
 "nameSelect.apply" = "Seç (%d)";
 "nameSelect.ambiguous" = "Birden çok eşleşme";
+"nameSelect.videos" = "Desteklenmeyen videolar";
 "nameSelect.duplicates" = "Yinelenenler";
 "nameSelect.changed" = "Liste değişti. Sonuçları tekrar kontrol edin.";
 "pro.f.nameMatch" = "Dosya Adı Listesiyle Eşleştir";

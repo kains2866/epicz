@@ -1537,6 +1537,7 @@ Drop a folder or image to open";
 "nameSelect.hint" = "Enter file names or complete trailing numbers, separated by commas or line breaks. Only photos in the current list are matched.";
 "nameSelect.apply" = "Select %d";
 "nameSelect.ambiguous" = "Multiple matches";
+"nameSelect.videos" = "Unsupported videos";
 "nameSelect.duplicates" = "Duplicates";
 "nameSelect.changed" = "The list changed. Review the new matches.";
 "pro.f.nameMatch" = "Match by File Name List";

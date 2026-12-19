@@ -1525,6 +1525,7 @@ Déposez un dossier ou une image pour ouvrir";
 "nameSelect.hint" = "Saisissez les noms ou numéros de fin complets, séparés par des virgules ou des sauts de ligne. Seule la liste actuelle est prise en compte.";
 "nameSelect.apply" = "Sélectionner (%d)";
 "nameSelect.ambiguous" = "Plusieurs correspondances";
+"nameSelect.videos" = "Vidéos non prises en charge";
 "nameSelect.duplicates" = "Doublons";
 "nameSelect.changed" = "La liste a changé. Vérifiez les résultats.";
 "pro.f.nameMatch" = "Filtrer par liste de noms";

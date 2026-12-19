@@ -1525,6 +1525,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "nameSelect.hint" = "Nhập tên tệp hoặc toàn bộ dãy số cuối tên, cách nhau bằng dấu phẩy hoặc xuống dòng. Chỉ tìm trong danh sách hiện tại.";
 "nameSelect.apply" = "Chọn %d ảnh";
 "nameSelect.ambiguous" = "Nhiều kết quả";
+"nameSelect.videos" = "Video không được hỗ trợ";
 "nameSelect.duplicates" = "Trùng lặp";
 "nameSelect.changed" = "Danh sách đã thay đổi. Hãy kiểm tra lại kết quả.";
 "pro.f.nameMatch" = "Lọc theo danh sách tên tệp";

@@ -1525,6 +1525,7 @@ Return  表示中の画像を名称変更
 "nameSelect.hint" = "ファイル名または末尾の数字全体を改行かカンマで区切って入力してください。現在のリストの写真だけが対象です。";
 "nameSelect.apply" = "%d 枚を選択";
 "nameSelect.ambiguous" = "複数の候補";
+"nameSelect.videos" = "ビデオは対象外です";
 "nameSelect.duplicates" = "重複";
 "nameSelect.changed" = "リストが変更されました。結果を再確認してください。";
 "pro.f.nameMatch" = "ファイル名リストで絞り込み";

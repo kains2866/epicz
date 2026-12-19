@@ -1530,6 +1530,7 @@ Return  重新命名目前圖片
 "nameSelect.hint" = "輸入檔名或完整尾號，以換行或逗號分隔。只比對目前清單中的照片。";
 "nameSelect.apply" = "選取 %d 張";
 "nameSelect.ambiguous" = "多筆符合";
+"nameSelect.videos" = "影片，暫不支援";
 "nameSelect.duplicates" = "重複";
 "nameSelect.changed" = "清單已變更，請重新核對。";
 "pro.f.nameMatch" = "依檔名清單挑圖";

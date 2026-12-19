@@ -1525,6 +1525,7 @@ Trascina una cartella o un'immagine per aprire";
 "nameSelect.hint" = "Inserisci nomi di file o numeri finali completi separati da virgole o a capo. La ricerca riguarda solo l’elenco attuale.";
 "nameSelect.apply" = "Seleziona (%d)";
 "nameSelect.ambiguous" = "Più corrispondenze";
+"nameSelect.videos" = "Video non supportati";
 "nameSelect.duplicates" = "Duplicati";
 "nameSelect.changed" = "L’elenco è cambiato. Ricontrolla i risultati.";
 "pro.f.nameMatch" = "Filtra per elenco nomi file";

@@ -1204,8 +1204,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     @objc func selectByFilename(_ sender: Any?) {
         guard canSelectByFilename, let window = view.window, window.attachedSheet == nil else { return }
-        FilenameSelectionSheet().present(in: window, snapshot: { [weak self] in
-            guard let self, self.canSelectByFilename, self.view.window === window else { return nil }
+        FilenameSelectionSheet().present(in: window, snapshot: { [weak self, weak window] in
+            guard let self, let window, self.canSelectByFilename, self.view.window === window else { return nil }
             return self.folder.items.map { FilenameSelectionSheet.Photo(url: $0.url, partner: self.folder.pairPartner(of: $0.url)) }
         }, select: { [weak self] indices in
             self?.selectFilmstripItems(indices)

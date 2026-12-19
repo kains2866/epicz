@@ -45,4 +45,17 @@ final class FilenameSelectionTests: XCTestCase {
         XCTAssertEqual(match("Day.01", ["Day.01.jpg"]).indices, [0])
         XCTAssertEqual(match("Day.jpg", ["Day.jpg.png", "Day.arw"]).indices, [1])
     }
+
+    func testVideosOnlyExplainMissingKeysAndNeverWinPhotoMatches() {
+        let result = FilenameSelection("0001.jpg,0001.mov,0001,0002.mp4,0002,2,missing,0003,0004", raw: [], jpeg: ["jpg"], videos: ["mov", "mp4"]) { add in
+            for (i, name) in ["0001.mov", "0001.jpg", "0002.MP4", "A0003.mov", "A0004.jpg", "B0004.jpg", "0004.mp4"].enumerated() {
+                add(i, name)
+            }
+        }
+        XCTAssertEqual(result.indices, [1])
+        XCTAssertEqual(result.duplicates, ["0001"])
+        XCTAssertEqual(result.videos, ["0001.mov", "0002.mp4", "0002", "0003"])
+        XCTAssertEqual(result.ambiguous, ["0004"])
+        XCTAssertEqual(result.missing, ["2", "missing"])
+    }
 }

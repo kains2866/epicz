@@ -1525,6 +1525,7 @@ Arraste uma pasta ou imagem para abrir";
 "nameSelect.hint" = "Digite nomes de arquivos ou números finais completos, separados por vírgulas ou quebras de linha. A busca usa apenas a lista atual.";
 "nameSelect.apply" = "Selecionar (%d)";
 "nameSelect.ambiguous" = "Várias correspondências";
+"nameSelect.videos" = "Vídeos não compatíveis";
 "nameSelect.duplicates" = "Duplicatas";
 "nameSelect.changed" = "A lista mudou. Confira os resultados novamente.";
 "pro.f.nameMatch" = "Filtrar por lista de nomes";

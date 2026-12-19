@@ -927,8 +927,9 @@ enum FilmstripCenterSelfTest {
         while !apply.isEnabled && Date() < deadline { spin(0.03) }
         check(apply.isEnabled && viewer.actionURLs == original, "preview preserves the existing selection")
         apply.performClick(nil)
-        spin(0.4)
-        check(viewer.actionURLs == [urls[1], urls[3]] && viewer.folder.index == 1,
+        let completed = Date().addingTimeInterval(3)
+        while (window.attachedSheet != nil || viewer.actionURLs == original) && Date() < completed { spin(0.01) }
+        check(window.attachedSheet == nil && viewer.actionURLs == [urls[1], urls[3]] && viewer.folder.index == 1,
               "confirmed names select visible photos once in filmstrip order and focus the first match")
     }
 

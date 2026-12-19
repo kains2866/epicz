@@ -1525,6 +1525,7 @@ Return  현재 이미지 이름 변경
 "nameSelect.hint" = "파일 이름이나 끝자리 숫자 전체를 쉼표 또는 줄바꿈으로 구분해 입력하세요. 현재 목록의 사진만 검색합니다.";
 "nameSelect.apply" = "%d장 선택";
 "nameSelect.ambiguous" = "여러 항목 일치";
+"nameSelect.videos" = "지원되지 않는 비디오";
 "nameSelect.duplicates" = "중복";
 "nameSelect.changed" = "목록이 변경되었습니다. 결과를 다시 확인하세요.";
 "pro.f.nameMatch" = "파일 이름 목록으로 찾기";

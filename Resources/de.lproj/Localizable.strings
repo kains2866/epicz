@@ -1525,6 +1525,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "nameSelect.hint" = "Dateinamen oder vollständige Endnummern mit Kommas oder Zeilenumbrüchen trennen. Nur die aktuelle Liste wird durchsucht.";
 "nameSelect.apply" = "%d auswählen";
 "nameSelect.ambiguous" = "Mehrere Treffer";
+"nameSelect.videos" = "Nicht unterstützte Videos";
 "nameSelect.duplicates" = "Doppelte Einträge";
 "nameSelect.changed" = "Die Liste hat sich geändert. Bitte Treffer erneut prüfen.";
 "pro.f.nameMatch" = "Nach Dateinamenliste filtern";
