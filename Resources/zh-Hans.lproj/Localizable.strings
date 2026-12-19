@@ -999,6 +999,7 @@ Esc  先关掉右上角的照片信息
 "trashhelp.openLocal" = "打开本机废纸篓";
 "trashhelp.openVolume" = "打开「%@」的废纸篓";
 "trashhelp.restoredTitle" = "已放回 %d 个文件";
+"trashhelp.noneRestored" = "没有文件被放回";
 "trashhelp.restoredBody" = "回到 Flipic 就能看到；列表会自动刷新。";
 "guide.restoreFolder" = "放回文件后，请重新扫描目标文件夹，再继续清理。";
 "trashhelp.ok" = "好";
@@ -1010,6 +1011,8 @@ Esc  先关掉右上角的照片信息
 "trashbrowse.scanning" = "正在找废纸篓里的照片…";
 "trashbrowse.restoring" = "正在放回文件…";
 "trashbrowse.empty" = "没找到能列出来的照片。本机废纸篓里的照片系统不让 App 读，可以在访达里直接看。";
+"trashbrowse.noRecent" = "最近 90 天内没有可列出的照片。可在访达中查看废纸篓。";
+"trashbrowse.scanFailed" = "部分位置无法读取，请检查访问权限后重新扫描。";
 "trashbrowse.found" = "找到 %d 张";
 "trashbrowse.colName" = "照片";
 "trashbrowse.colDate" = "删除时间";
@@ -1023,6 +1026,7 @@ Esc  先关掉右上角的照片信息
 "trashbrowse.originalMissing" = "不知道这几张原来在哪，用「放回到…」挑个文件夹";
 "trashbrowse.choose" = "放回到哪个文件夹";
 "trashbrowse.failed" = "%d 张没能放回";
+"trashbrowse.details" = "查看详情…";
 "video.position" = "播放位置";
 "video.volume" = "音量";
 "video.playTip" = "播放 / 暂停（回车）";

@@ -982,6 +982,7 @@ Return  Переименовать текущее изображение
 "trashhelp.openLocal" = "Открыть Корзину этого Mac";
 "trashhelp.openVolume" = "Открыть Корзину диска «%@»";
 "trashhelp.restoredTitle" = "Возвращено файлов: %d";
+"trashhelp.noneRestored" = "Файлы не восстановлены";
 "trashhelp.restoredBody" = "Они снова появятся в Flipic; список обновится сам.";
 "guide.restoreFolder" = "После восстановления повторно просканируйте папку назначения перед продолжением очистки.";
 "trashhelp.ok" = "OK";
@@ -993,6 +994,8 @@ Return  Переименовать текущее изображение
 "trashbrowse.scanning" = "Поиск фото в Корзине…";
 "trashbrowse.restoring" = "Восстановление файлов…";
 "trashbrowse.empty" = "Не удалось показать ни одного фото. macOS не разрешает приложениям читать Корзину этого Mac; откройте её в Finder.";
+"trashbrowse.noRecent" = "Нет доступных снимков за последние 90 дней. Проверьте Корзину в Finder.";
+"trashbrowse.scanFailed" = "Некоторые места недоступны. Проверьте права доступа и повторите сканирование.";
 "trashbrowse.found" = "Найдено %d фото";
 "trashbrowse.colName" = "Фото";
 "trashbrowse.colDate" = "Дата удаления";
@@ -1006,6 +1009,7 @@ Return  Переименовать текущее изображение
 "trashbrowse.originalMissing" = "Flipic не знает, откуда они появились; выберите папку через «Переместить обратно в…».";
 "trashbrowse.choose" = "Выберите папку, куда их вернуть";
 "trashbrowse.failed" = "%d фото не удалось вернуть";
+"trashbrowse.details" = "Подробнее…";
 "video.position" = "Позиция воспроизведения";
 "video.volume" = "Громкость";
 "video.playTip" = "Воспроизвести / Пауза (Return)";

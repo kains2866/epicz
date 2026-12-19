@@ -32,6 +32,7 @@ enum TrashSelfTest {
         }
         directory = dir
         defer { directory = nil }
+        try checkBrowser(in: parent)
         print("trashtest folder=\(dir.path) external=\(Trash.externalVolume(of: dir) != nil)")
         let missing = dir.appendingPathComponent("missing.jpg")
         for local in [false, true] {
@@ -93,6 +94,49 @@ enum TrashSelfTest {
         }
         try requireOwner()
         guard rmdir(dir.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    @MainActor private static func checkBrowser(in parent: URL) throws {
+        typealias Browser = TrashBrowserWindowController
+        var scans: [Browser.DetailedCompletion] = []
+        let browser = Browser(detailedScan: { scans.append($0) })
+        browser.show()
+        defer { browser.close() }
+        guard let window = browser.window, let view = window.contentView else { throw CocoaError(.fileReadUnknown) }
+        window.setContentSize(window.contentMinSize)
+        browser.startScan()
+        guard browser.state == .scanning else { throw CocoaError(.fileReadUnknown) }
+        scans[1]([], "denied")
+        scans[0]([], nil)
+        guard browser.state == .failed && browser.status.stringValue.contains("denied") else { throw CocoaError(.fileReadUnknown) }
+        let detail = String(repeating: "folder/very-long-name/", count: 150)
+        browser.finish(done: 0, total: 1, blockedReason: detail)
+        scans[2]([], nil)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            window.layoutIfNeeded()
+            guard browser.state == .empty, browser.status.isSelectable, browser.status.stringValue.contains(detail),
+                  !browser.detailsButton.isHidden, view.bounds.contains(browser.status.frame),
+                  !browser.detailsButton.frame.intersects(browser.status.frame) else { throw CocoaError(.fileReadUnknown) }
+            if CommandLine.arguments.contains("--trash-layout"), let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                let snapshot = NSImage(size: view.bounds.size)
+                view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    snapshot.lockFocus()
+                    window.backgroundColor.setFill()
+                    view.bounds.fill()
+                    bitmap.draw(in: view.bounds)
+                    snapshot.unlockFocus()
+                }
+                if let data = snapshot.tiffRepresentation, let output = NSBitmapImageRep(data: data) {
+                    try output.representation(using: .png, properties: [:])?.write(to: parent.appendingPathComponent(appearance.rawValue + ".png"), options: .withoutOverwriting)
+                }
+            }
+        }
+        browser.detailsButton.performClick(nil)
+        guard let sheet = window.attachedSheet else { throw CocoaError(.fileReadUnknown) }
+        window.endSheet(sheet)
+        print("trashtest browser scan generations, minimum layout and details passed")
     }
 
     static func scanOnly(limit: Int) {

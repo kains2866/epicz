@@ -982,6 +982,7 @@ Return  إعادة تسمية الصورة الحالية
 "trashhelp.openLocal" = "فتح سلة المهملات على هذا الـ Mac";
 "trashhelp.openVolume" = "فتح سلة مهملات «%@»";
 "trashhelp.restoredTitle" = "أُعيد %d ملف";
+"trashhelp.noneRestored" = "لم تتم استعادة أي ملفات";
 "trashhelp.restoredBody" = "ستعود إلى Flipic؛ وتُحدَّث القائمة تلقائيًا.";
 "guide.restoreFolder" = "بعد استعادة الملفات، أعد فحص المجلد الوجهة قبل مواصلة التنظيف.";
 "trashhelp.ok" = "حسنًا";
@@ -993,6 +994,8 @@ Return  إعادة تسمية الصورة الحالية
 "trashbrowse.scanning" = "جارٍ البحث عن صور في سلة المهملات…";
 "trashbrowse.restoring" = "تجري استعادة الملفات…";
 "trashbrowse.empty" = "تعذّر إدراج أي صورة. لا يسمح macOS للتطبيقات بقراءة سلة المهملات على هذا الـ Mac؛ افتحها في Finder.";
+"trashbrowse.noRecent" = "لا توجد صور متاحة للعرض من آخر 90 يومًا. يمكنك أيضًا فحص سلة المهملات في Finder.";
+"trashbrowse.scanFailed" = "تعذرت قراءة بعض المواقع. تحقق من صلاحيات الوصول وأعد الفحص.";
 "trashbrowse.found" = "عُثر على %d صورة";
 "trashbrowse.colName" = "الصورة";
 "trashbrowse.colDate" = "تاريخ الحذف";
@@ -1006,6 +1009,7 @@ Return  إعادة تسمية الصورة الحالية
 "trashbrowse.originalMissing" = "لا يعرف Flipic من أين جاءت؛ استخدم «نقل مجددًا إلى…» لاختيار مجلد.";
 "trashbrowse.choose" = "اختر مجلدًا لنقلها إليه مرة أخرى";
 "trashbrowse.failed" = "تعذّر إرجاع %d";
+"trashbrowse.details" = "إظهار التفاصيل…";
 "video.position" = "موضع التشغيل";
 "video.volume" = "مستوى الصوت";
 "video.playTip" = "تشغيل / إيقاف مؤقت (Return)";

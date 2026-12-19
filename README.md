@@ -56,7 +56,7 @@ When you select multiple items, the gallery shows how many are selected out of t
 
 For pairs, use **Actions** to queue A or B individually, right-click the photo, or press `⌫` to queue the active photo. Keeping A or B leaves that photo available for later comparisons. The kept count includes each version protected by **Keep all** once. Pending size estimates for folders include verified companion files. Files in the Trash still use disk space. Open Help to see the shortcuts available in the active window.
 
-Restoring files from the Trash refreshes open viewers of the destination folder. Rescan that folder in Cleanup before continuing. If only some files were restored, you can retry the remaining files.
+Restoring files from the Trash refreshes open viewers of the destination folder. Rescan that folder in Cleanup before continuing. If only some files were restored, you can retry the remaining files. Use **Scan Again** to refresh the Trash list or **Show Details** to read and copy long errors.
 
 Exact duplicates must match across all resources. Choose **Visual duplicates** to find crops, color edits and re-encoded copies. Check **Photo quality** for blur and closed eyes. Hover over a star to see why a photo is suggested. For identical files, epicz suggests a locked copy first, otherwise the first copy in the group. For visual duplicates and bursts, it prioritizes protected photos, then counts how often each photo was preferred in pairwise comparisons. New comparisons record what decided each choice, such as no detected closed eyes, higher sharpness or fewer clipped highlights and shadows. Older results may show only the count.
 

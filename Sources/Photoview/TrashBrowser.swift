@@ -72,25 +72,38 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     static let scanLimit = 400
 
     private let table = NSTableView()
-    let status = NSTextField(labelWithString: "")
+    enum State { case scanning, empty, failed, ready }
+    private(set) var state = State.empty
+    let status = NSTextField(wrappingLabelWithString: "")
+    let detailsButton = NSButton()
+    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
+    private let emptyStack = NSStackView()
+    private let retry = NSButton()
+    private let rescan = NSButton()
     private let restoreToButton = NSButton()
     private let restoreOriginalButton = NSButton()
     private let revealButton = NSButton()
     private(set) var items: [Found] = []
     /// 放回以后要显示的提示：重扫完再显示，免得被「正在找…」盖掉
-    private var pendingMessage: String?
+    private var pendingMessage: (text: String, hasDetails: Bool)?
     private var restoring = false
     private var scanGeneration: UInt64 = 0
     private(set) var thumbs: [URL: NSImage] = [:]
     private static let thumbQueue = DispatchQueue(label: "flipic.trashbrowser.thumbs", qos: .userInitiated)
     typealias ScanCompletion = @MainActor ([Found]) -> Void
+    typealias DetailedCompletion = @MainActor ([Found], String?) -> Void
     typealias ThumbnailCompletion = @MainActor (NSImage) -> Void
-    private let requestScan: (@escaping ScanCompletion) -> Void
+    private let requestScan: (@escaping DetailedCompletion) -> Void
     private let requestThumbnail: (URL, @escaping ThumbnailCompletion) -> Void
 
-    init(scan: @escaping (@escaping ScanCompletion) -> Void = TrashBrowserWindowController.scanAsync,
+    convenience init(scan: @escaping (@escaping ScanCompletion) -> Void,
+                     thumbnail: @escaping (URL, @escaping ThumbnailCompletion) -> Void = TrashBrowserWindowController.thumbnailAsync) {
+        self.init(detailedScan: { done in scan { done($0, nil) } }, thumbnail: thumbnail)
+    }
+
+    init(detailedScan: @escaping (@escaping DetailedCompletion) -> Void = TrashBrowserWindowController.scanAsync,
          thumbnail: @escaping (URL, @escaping ThumbnailCompletion) -> Void = TrashBrowserWindowController.thumbnailAsync) {
-        requestScan = scan
+        requestScan = detailedScan
         requestThumbnail = thumbnail
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 540),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -133,6 +146,11 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
         status.font = .systemFont(ofSize: 12)
+        status.isSelectable = true
+        status.maximumNumberOfLines = 2
+        status.lineBreakMode = .byWordWrapping
+        status.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.textColor = .secondaryLabelColor
         status.translatesAutoresizingMaskIntoConstraints = false
 
@@ -151,8 +169,30 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         revealButton.target = self
         revealButton.action = #selector(revealInFinder(_:))
 
-        let rescan = NSButton(title: L10n.t("trashbrowse.rescan", "重新扫描"), target: self, action: #selector(rescan(_:)))
+        rescan.title = L10n.t("trashbrowse.rescan", "重新扫描")
+        rescan.target = self
+        rescan.action = #selector(rescan(_:))
         rescan.bezelStyle = .rounded
+        detailsButton.title = L10n.t("trashbrowse.details", "查看详情…")
+        detailsButton.bezelStyle = .rounded
+        detailsButton.target = self
+        detailsButton.action = #selector(showDetails)
+        detailsButton.translatesAutoresizingMaskIntoConstraints = false
+        detailsButton.isHidden = true
+
+        emptyLabel.alignment = .center
+        emptyLabel.isSelectable = true
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyStack.orientation = .vertical
+        emptyStack.spacing = 12
+        emptyStack.addArrangedSubview(emptyLabel)
+        retry.title = rescan.title
+        retry.target = self
+        retry.action = #selector(rescan(_:))
+        retry.bezelStyle = .rounded
+        emptyStack.addArrangedSubview(retry)
+        emptyStack.translatesAutoresizingMaskIntoConstraints = false
+        emptyStack.isHidden = true
 
         let buttons = NSStackView(views: [restoreOriginalButton, restoreToButton, revealButton, rescan])
         buttons.orientation = .horizontal
@@ -160,19 +200,70 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         buttons.translatesAutoresizingMaskIntoConstraints = false
 
         content.addSubview(scroll)
+        content.addSubview(emptyStack)
+        content.addSubview(detailsButton)
         content.addSubview(buttons)
         content.addSubview(status)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: content.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -10),
+            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -52),
+            emptyStack.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            emptyStack.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            emptyStack.widthAnchor.constraint(equalToConstant: 400),
+            emptyLabel.widthAnchor.constraint(equalTo: emptyStack.widthAnchor),
             buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            status.leadingAnchor.constraint(greaterThanOrEqualTo: buttons.trailingAnchor, constant: 12),
-            status.centerYAnchor.constraint(equalTo: buttons.centerYAnchor),
+            status.leadingAnchor.constraint(equalTo: buttons.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: detailsButton.leadingAnchor, constant: -12),
+            status.centerYAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 26),
+            status.heightAnchor.constraint(lessThanOrEqualToConstant: 40),
+            detailsButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            detailsButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
         ])
+        window?.contentMinSize = NSSize(width: max(520, buttons.fittingSize.width + 40), height: 320)
+    }
+
+    @objc private func showDetails() {
+        guard let window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = window.title
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame: scroll.contentView.bounds)
+        text.isEditable = false
+        text.isSelectable = true
+        text.isVerticallyResizable = true
+        text.textContainer?.widthTracksTextView = true
+        text.autoresizingMask = [.width]
+        text.string = status.stringValue
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: L10n.t("trashhelp.ok", "好"))
+        alert.beginSheetModal(for: window)
+    }
+
+    private func display(_ next: State, message: String, details: Bool = false) {
+        state = next
+        emptyStack.isHidden = next == .ready
+        switch next {
+        case .failed: emptyLabel.stringValue = L10n.t("trashbrowse.scanFailed", "部分位置无法读取，请检查访问权限后重新扫描。")
+        case .empty: emptyLabel.stringValue = L10n.t("trashbrowse.noRecent", "最近 90 天内没有可列出的照片。可在访达中查看废纸篓。")
+        case .scanning: emptyLabel.stringValue = message
+        case .ready: emptyLabel.stringValue = ""
+        }
+        rescan.isEnabled = next != .scanning
+        rescan.isHidden = next == .empty || next == .failed
+        retry.isHidden = next == .scanning
+        detailsButton.isHidden = !details
+        status.stringValue = message
+        status.toolTip = message
+        status.setAccessibilityValue(message)
+        if window?.isVisible == true {
+            NSAccessibility.post(element: status, notification: .announcementRequested,
+                userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
     }
 
     // MARK: - 打开与扫描
@@ -195,32 +286,33 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         guard !restoring else { return }
         scanGeneration += 1
         let generation = scanGeneration
-        status.stringValue = L10n.t("trashbrowse.scanning", "正在找废纸篓里的照片…")
+        display(.scanning, message: L10n.t("trashbrowse.scanning", "正在找废纸篓里的照片…"))
         items = []
         thumbs = [:]
         table.reloadData()
         updateButtons()
-        requestScan { [weak self] found in
+        requestScan { [weak self] found, error in
             guard let self, generation == self.scanGeneration else { return }
             self.items = found
             self.table.reloadData()
-            if let msg = self.pendingMessage {
-                self.status.stringValue = msg
-                self.pendingMessage = nil
-            } else {
-                self.status.stringValue = found.isEmpty
-                    ? L10n.t("trashbrowse.empty", "没找到能列出来的照片。本机废纸篓里的照片系统不让 App 读，可以在访达里直接看。")
-                    : L10n.f("trashbrowse.found", "找到 %d 张", found.count)
-            }
+            let summary = self.pendingMessage?.text ?? L10n.f("trashbrowse.found", "找到 %d 张", found.count)
+            let message = [summary, error].compactMap { $0 }.joined(separator: "\n")
+            self.display(found.isEmpty ? (error == nil ? .empty : .failed) : .ready,
+                         message: message, details: error != nil || self.pendingMessage?.hasDetails == true)
+            self.pendingMessage = nil
             self.updateButtons()
         }
     }
 
-    private static func scanAsync(_ completion: @escaping ScanCompletion) {
+    private static func scanAsync(_ completion: @escaping DetailedCompletion) {
         let originals = originalMap()
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = Self.scan(days: Self.scanDays, limit: Self.scanLimit, originals: originals)
-            DispatchQueue.main.async { completion(found) }
+            var problems: [String] = []
+            let found = Self.scan(days: Self.scanDays, limit: Self.scanLimit, originals: originals) { reason in
+                if !problems.contains(reason) { problems.append(reason) }
+            }
+            let error = problems.isEmpty ? nil : problems.joined(separator: "\n")
+            DispatchQueue.main.async { completion(found, error) }
         }
     }
 
@@ -229,7 +321,8 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     /// 本机废纸篓 `~/.Trash` 系统不让 App 列目录（TCC 限制，只有访达能列），
     /// 所以本机的照片靠「最近一次删除」的记录找回：具体文件能查、能取回，只是没法扫全。
     /// 外置盘的 `.Trashes/501` 没有这个限制，能直接列出来。
-    static func scan(days: Int, limit: Int, originals: [URL: URL] = originalMap(), includeSystemTrash: Bool = true) -> [Found] {
+    static func scan(days: Int, limit: Int, originals: [URL: URL] = originalMap(), includeSystemTrash: Bool = true,
+                     report: ((String) -> Void)? = nil) -> [Found] {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(days) * 86400)
         let snapshot = Scan(originals: originals)
@@ -271,7 +364,13 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         for (root, place) in roots {
             guard let en = fm.enumerator(at: root,
                                          includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+                                         options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { url, error in
+                                             report?(url.path + "\n" + error.localizedDescription)
+                                             return true
+                                         }) else {
+                report?(place + " · " + L10n.t("trashbrowse.scanFailed", "部分位置无法读取，请检查访问权限后重新扫描。"))
+                continue
+            }
             var scanned = 0
             for case let url as URL in en {
                 scanned += 1
@@ -465,7 +564,8 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         guard !restoring, !picked.isEmpty else { return }
         restoring = true
         updateButtons()
-        status.stringValue = L10n.t("trashbrowse.restoring", "正在放回文件…")
+        display(.ready, message: L10n.t("trashbrowse.restoring", "正在放回文件…"))
+        rescan.isEnabled = false
         let generation = scanGeneration
         Self.recover(picked, to: directory) { [weak self] result in
             guard let self else { return }
@@ -624,7 +724,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         if done > 0 { messages.append(L10n.f("trashbrowse.restored", "已放回 %d 张", done)) }
         if done < total { messages.append(L10n.f("trashbrowse.failed", "%d 张没能放回", total - done)) }
         if let blockedReason { messages.append(blockedReason) }
-        pendingMessage = messages.joined(separator: " · ")
+        pendingMessage = (messages.joined(separator: " · "), blockedReason != nil)
         startScan()
     }
 }

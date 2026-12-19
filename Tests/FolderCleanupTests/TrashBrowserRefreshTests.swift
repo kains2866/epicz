@@ -6,6 +6,38 @@ import XCTest
 final class TrashBrowserRefreshTests: XCTestCase {
     private typealias Browser = TrashBrowserWindowController
 
+    func testScanStatesAndLongErrors() throws {
+        _ = NSApplication.shared
+        var scans: [Browser.DetailedCompletion] = []
+        let browser = Browser(detailedScan: { scans.append($0) })
+        let window = try XCTUnwrap(browser.window)
+        defer { browser.close() }
+        window.setContentSize(window.contentMinSize)
+        browser.startScan()
+        XCTAssertEqual(browser.state, .scanning)
+        browser.startScan()
+        scans[1]([], "denied")
+        scans[0]([], nil)
+        XCTAssertEqual(browser.state, .failed)
+        XCTAssertTrue(browser.status.isSelectable)
+        XCTAssertTrue(browser.status.stringValue.contains("denied"))
+        browser.startScan()
+        scans[2]([], nil)
+        XCTAssertEqual(browser.state, .empty)
+        let message = String(repeating: "folder/very-long-name/", count: 150)
+        browser.finish(done: 0, total: 1, blockedReason: message)
+        scans[3]([], nil)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            window.layoutIfNeeded()
+            XCTAssertTrue(browser.status.stringValue.contains(message))
+            XCTAssertFalse(browser.detailsButton.isHidden)
+            XCTAssertTrue(browser.detailsButton.isEnabled)
+            XCTAssertTrue(window.contentView!.bounds.contains(browser.status.frame))
+            XCTAssertFalse(browser.detailsButton.frame.intersects(browser.status.frame))
+        }
+    }
+
     private func fixture() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)

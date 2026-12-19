@@ -987,6 +987,7 @@ Return  重新命名目前圖片
 "trashhelp.openLocal" = "打開本機垃圾桶";
 "trashhelp.openVolume" = "打開「%@」的垃圾桶";
 "trashhelp.restoredTitle" = "已放回 %d 個檔案";
+"trashhelp.noneRestored" = "沒有檔案被放回";
 "trashhelp.restoredBody" = "回到 Flipic 就能看到；列表會自動重新整理。";
 "guide.restoreFolder" = "放回檔案後，請重新掃描目標資料夾再繼續清理。";
 "trashhelp.ok" = "好";
@@ -998,6 +999,8 @@ Return  重新命名目前圖片
 "trashbrowse.scanning" = "正在垃圾桶裡找照片…";
 "trashbrowse.restoring" = "正在放回檔案…";
 "trashbrowse.empty" = "沒找到能列出來的照片。本機垃圾桶裡的內容系統不讓 App 讀，可以在 Finder 裡直接看。";
+"trashbrowse.noRecent" = "最近 90 天內沒有可列出的照片。可在 Finder 中查看垃圾桶。";
+"trashbrowse.scanFailed" = "部分位置無法讀取，請檢查存取權限後重新掃描。";
 "trashbrowse.found" = "找到 %d 張";
 "trashbrowse.colName" = "照片";
 "trashbrowse.colDate" = "刪除時間";
@@ -1011,6 +1014,7 @@ Return  重新命名目前圖片
 "trashbrowse.originalMissing" = "不知道這幾張原本在哪裡，用「放回到…」挑一個資料夾";
 "trashbrowse.choose" = "放回到哪個資料夾";
 "trashbrowse.failed" = "%d 張沒能放回";
+"trashbrowse.details" = "查看詳細資訊…";
 "video.position" = "播放位置";
 "video.volume" = "音量";
 "video.playTip" = "播放 / 暫停（Return 鍵）";

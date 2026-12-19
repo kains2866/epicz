@@ -982,6 +982,7 @@ Return  表示中の画像を名称変更
 "trashhelp.openLocal" = "この Mac のゴミ箱を開く";
 "trashhelp.openVolume" = "「%@」のゴミ箱を開く";
 "trashhelp.restoredTitle" = "%d 個のファイルを戻しました";
+"trashhelp.noneRestored" = "ファイルは戻されませんでした";
 "trashhelp.restoredBody" = "Flipic に戻れば表示されます。リストは自動で更新されます。";
 "guide.restoreFolder" = "ファイルを戻した後は、保存先のフォルダを再スキャンしてから整理を続けてください。";
 "trashhelp.ok" = "OK";
@@ -993,6 +994,8 @@ Return  表示中の画像を名称変更
 "trashbrowse.scanning" = "ゴミ箱にある写真を探しています…";
 "trashbrowse.restoring" = "ファイルを戻しています…";
 "trashbrowse.empty" = "一覧にできる写真が見つかりませんでした。macOS ではアプリがこの Mac のゴミ箱を読めないため、Finder で直接開いて確認してください。";
+"trashbrowse.noRecent" = "過去90日間に表示できる写真はありません。Finderのゴミ箱も確認してください。";
+"trashbrowse.scanFailed" = "一部の場所を読み込めません。アクセス権を確認して再スキャンしてください。";
 "trashbrowse.found" = "%d 枚見つかりました";
 "trashbrowse.colName" = "写真";
 "trashbrowse.colDate" = "削除日時";
@@ -1006,6 +1009,7 @@ Return  表示中の画像を名称変更
 "trashbrowse.originalMissing" = "Flipic にはこれらの写真が元あった場所がわかりません。「別の場所に戻す…」でフォルダを選んでください。";
 "trashbrowse.choose" = "戻す先のフォルダを選択";
 "trashbrowse.failed" = "%d 枚を戻せませんでした";
+"trashbrowse.details" = "詳細を表示…";
 "video.position" = "再生位置";
 "video.volume" = "音量";
 "video.playTip" = "再生 / 一時停止（return）";

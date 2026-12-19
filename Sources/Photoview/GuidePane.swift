@@ -193,6 +193,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                     ].joined(separator: " / "), t("folderCleanup.scope", "请核对文件的标记和星级。"),
                 "⌘Z   " + t("trashhelp.undo", "撤销最近一次删除"),
                 t("guide.restoreFolder", "放回文件后，请重新扫描目标文件夹，再继续清理。"),
+                t("trashbrowse.title", "废纸篓里的照片") + " · " + t("trashbrowse.rescan", "重新扫描") + " / " + t("trashbrowse.details", "查看详情…"),
             ], [.cleanup])
         section(
             "RAW + JPEG · " + ShortcutAction.edit.title,
