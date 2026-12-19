@@ -2360,9 +2360,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
             return true
         case .resolveRotation: break
         }
-        guard let current = folder.current, let window = view.window,
-              let source = Straighten.SaveSource(current.url),
-              savingURL == current.url || current.thumbnailStamp == FolderWatcher.stamp(of: current.url) else { return true }
+        guard let current = folder.current, let window = view.window else { return true }
+        guard let source = Straighten.SaveSource(current.url),
+              savingURL == current.url || current.thumbnailStamp == FolderWatcher.stamp(of: current.url) else {
+            flash(L10n.t("mm.retry", "窗口或文件已变化，请重新检查文件夹。"))
+            return true
+        }
         let generation = folderGeneration
         let items = folder.items
         let selection = filmstrip.collectionView.selectionIndexPaths

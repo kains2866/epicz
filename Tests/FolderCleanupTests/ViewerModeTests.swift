@@ -582,6 +582,19 @@ final class ViewerModeTests: XCTestCase {
         }
     }
 
+    func testRotationExplainsReplacementBeforeModeChange() throws {
+        try withViewer { v, window in
+            let original = try XCTUnwrap(v.folder.current?.url)
+            v.rotateCW(nil)
+            try Data(contentsOf: original).write(to: original, options: .atomic)
+            v.toggleCompare(nil)
+            XCTAssertNil(v.compareView)
+            XCTAssertNil(window.attachedSheet)
+            XCTAssertTrue(v.imageView.hasPendingRotation)
+            XCTAssertEqual(v.debugLastFlash, L10n.t("mm.retry", "窗口或文件已变化，请重新检查文件夹。"))
+        }
+    }
+
     func testFilmstripRejectsReplacementDuringDecision() throws {
         try withViewer { v, window in
             let old = Straighten.saveTarget
