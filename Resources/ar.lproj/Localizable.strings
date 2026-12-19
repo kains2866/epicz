@@ -1953,7 +1953,9 @@ Return  إعادة تسمية الصورة الحالية
 "membership.previous" = "آخر تغيير في محتوى الألبوم";
 "membership.selection" = "الصور المحددة (%d)";
 "membership.confirmAdd" = "إضافة إلى «%2$@» (%1$d).";
+"membership.added" = "تمت إضافة %1$d من الصور إلى «%2$@»";
 "membership.confirmRemove" = "إزالة من «%2$@» (%1$d). ستبقى الصور في المكتبة.";
+"membership.removed" = "تمت إزالة %1$d من الصور من «%2$@» وبقيت في المكتبة";
 "membership.applyAdd" = "إضافة";
 "membership.applyRemove" = "إزالة";
 "membership.permission" = "يتطلب تغيير الألبومات وصولًا كاملًا إلى مكتبة الصور.";

@@ -1958,7 +1958,9 @@ Return  重新命名目前圖片
 "membership.previous" = "上一次相簿成員變更";
 "membership.selection" = "已選取照片（%d 張）";
 "membership.confirmAdd" = "將 %1$d 張照片加入「%2$@」。";
+"membership.added" = "已將 %1$d 張照片加入「%2$@」";
 "membership.confirmRemove" = "從「%2$@」移除 %1$d 張照片。照片仍會保留在圖庫中。";
+"membership.removed" = "已從「%2$@」移除 %1$d 張照片，圖庫仍保留原始照片";
 "membership.applyAdd" = "加入";
 "membership.applyRemove" = "移除";
 "membership.permission" = "變更相簿需要完整的照片圖庫取用權限。";

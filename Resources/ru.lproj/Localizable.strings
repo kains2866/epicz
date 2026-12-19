@@ -1953,7 +1953,9 @@ Return  Переименовать текущее изображение
 "membership.previous" = "Последнее изменение содержимого альбома";
 "membership.selection" = "Выбрано фото: %d";
 "membership.confirmAdd" = "Добавить в «%2$@»: %1$d.";
+"membership.added" = "В альбом «%2$@» добавлено фото — %1$d";
 "membership.confirmRemove" = "Убрать из «%2$@»: %1$d. Фото останутся в медиатеке.";
+"membership.removed" = "Из альбома «%2$@» убрано фото — %1$d. Они остались в медиатеке.";
 "membership.applyAdd" = "Добавить";
 "membership.applyRemove" = "Убрать";
 "membership.permission" = "Для изменения альбомов нужен полный доступ к медиатеке приложения «Фото».";

@@ -121,6 +121,8 @@ Library windows follow the shared name, capture date and modification date setti
 
 Use **File → Export Original Resources…** to copy the original and optional companion files into a new folder. Longer transfers show a Cancel button in the window that started the export.
 
+After you add photos to an album, remove them or undo the change, the window that started the operation shows the album and the number of photos affected. Removing a photo from an album keeps it in the library.
+
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.
 
 Importing identical `.cube` files selects the existing filter, even if the filename changed. Different contents with the same name remain separate.

@@ -1953,7 +1953,9 @@ Return  表示中の画像を名称変更
 "membership.previous" = "直前のアルバムへの追加または取り除き";
 "membership.selection" = "選択した写真（%d 枚）";
 "membership.confirmAdd" = "%1$d 枚の写真を「%2$@」に追加します。";
+"membership.added" = "「%2$@」に%1$d枚追加しました";
 "membership.confirmRemove" = "%1$d 枚の写真を「%2$@」から取り除きます。写真はライブラリに残ります。";
+"membership.removed" = "「%2$@」から%1$d枚削除しました。ライブラリに残っています。";
 "membership.applyAdd" = "追加";
 "membership.applyRemove" = "取り除く";
 "membership.permission" = "アルバムの変更には写真ライブラリへのフルアクセスが必要です。";

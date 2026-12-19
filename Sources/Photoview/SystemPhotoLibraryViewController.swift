@@ -231,7 +231,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         didSet {
             lutPreviewHUD.usesPhotosPeekLayout = isPeeking
             lutPreviewTop.constant = isPeeking ? 6 : Self.lutPreviewOffset
-            writebackHint.isHidden = isPeeking || writebackAssetID == nil
+            writebackHint.isHidden = isPeeking || hideWritebackHint == nil
             updateToolButtons()
         }
     }
@@ -618,6 +618,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if store === self.picksStore { self.refreshPickViews() }
         }
         if let provider = membershipCommands.provider {
+            membershipCommands.didCommit = { [weak self] plan, window in
+                guard let self, !self.stopped, window.isVisible, self.view.window === window, window.contentViewController === self,
+                      plan.reversing != nil || plan.intent.sourceAlbumID == self.albumID,
+                      self.source.permission == .allowed, self.source.canEditAlbumMembership else { return }
+                self.showWritebackHint(for: nil, message: LibraryMembershipText.receipt(for: plan))
+            }
             membershipCommands.canPresent = { [weak self] window in
                 guard let self, !self.stopped, self.view.window === window, window.attachedSheet == nil else { return false }
                 return window === NSApp.keyWindow
@@ -779,8 +785,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.prepare()
     }
 
-    private func showWritebackHint(for assetID: String) {
-        let text = L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
+    private func showWritebackHint(for assetID: String?, message: String? = nil) {
+        let text = message ?? L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
         writebackAssetID = assetID
         writebackHint.message.stringValue = text
         writebackHint.isHidden = isPeeking
@@ -1596,6 +1602,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         let next = sender.selectedItem?.representedObject as? String
         guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
+        membershipCommands.invalidate()
         cancelCopyLookup()
         clearWritebackHint()
         stopSlideshow()

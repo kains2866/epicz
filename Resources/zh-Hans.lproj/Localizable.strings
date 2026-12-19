@@ -1970,7 +1970,9 @@ Esc  先关掉右上角的照片信息
 "membership.previous" = "上一次相簿成员变更";
 "membership.selection" = "已选照片（%d 张）";
 "membership.confirmAdd" = "将 %1$d 张照片添加到“%2$@”。";
+"membership.added" = "已将 %1$d 张照片添加到“%2$@”";
 "membership.confirmRemove" = "从“%2$@”移除 %1$d 张照片。照片仍会保留在图库中。";
+"membership.removed" = "已从“%2$@”移除 %1$d 张照片，图库仍保留原片";
 "membership.applyAdd" = "添加";
 "membership.applyRemove" = "移除";
 "membership.permission" = "更改相簿需要完整的照片图库访问权限。";

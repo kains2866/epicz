@@ -126,6 +126,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 tools + ShortcutAction.cleanup.title,
                 find, t("guide.librarySearchBatch", "下一批首次命中或确认无结果前，保留当前搜索结果。"),
                 file + LibraryOriginalPanel.title + " · " + t("photoLibrary.originals.companions", "包括备用照片（RAW/JPEG）和实况照片视频"),
+                [t("membership.add", "添加到相簿…"), t("membership.remove", "从相簿移除…"), t("membership.reverse", "撤销上次相簿变更…")].joined(separator: " · "),
             ])
         #if !FLIPIC_PRO
             section(

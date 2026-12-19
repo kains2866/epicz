@@ -10,6 +10,7 @@ final class LibraryMembershipCommands {
     private var dismissSheet: (() -> Void)?
     private(set) var reversal: LibraryMembershipReversal?
     var isBusy: Bool { pending != nil }
+    var didCommit: ((LibraryMembershipPlan, NSWindow) -> Void)?
     var canPresent: (NSWindow) -> Bool = { _ in false }
     var present: Presenter = { alert, window, finish in
         let sheet = alert.window
@@ -99,12 +100,13 @@ final class LibraryMembershipCommands {
             guard let self, let window else { return }
             guard response == .alertFirstButtonReturn else { self.pending = nil; return }
             guard !command.isCancelled else { self.reject(.stale, command: command, in: window); return }
-                provider.commit(plan, whileCurrent: { !command.isCancelled }) { [weak self, weak window] result in
+            provider.commit(plan, whileCurrent: { !command.isCancelled }) { [weak self, weak window] result in
                 guard let self, self.pending === command else { return }
                 switch result {
                 case .success(let reversal):
                     self.reversal = reversal
                     self.pending = nil
+                    if !command.isCancelled, let window { self.didCommit?(plan, window) }
                 case .failure(let error):
                     if !command.isCancelled, let window {
                         self.handle(error, reversing: plan.reversing != nil, command: command, in: window)
@@ -152,6 +154,13 @@ final class LibraryMembershipCommands {
 }
 
 enum LibraryMembershipText {
+    static func receipt(for plan: LibraryMembershipPlan) -> String {
+        let title = plan.intent.target.displayTitle
+        return plan.intent.action == .add
+            ? L10n.f("membership.added", "已将 %1$d 张照片添加到“%2$@”", plan.delta.count, title)
+            : L10n.f("membership.removed", "已从“%2$@”移除 %1$d 张照片，图库仍保留原片", plan.delta.count, title)
+    }
+
     static func title(for action: LibraryMembershipAction) -> String {
         switch action {
         case .add: return L10n.t("membership.add", "添加到相簿…")
