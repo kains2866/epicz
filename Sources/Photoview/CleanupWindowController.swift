@@ -1199,7 +1199,9 @@ private final class CleanupPanel: NSWindow {
         usesPairActions = row.record == nil && row.ids.count == 2 && section.groupsPhotos
         comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, image: reader())
         controls()
-        window?.makeFirstResponder(nil)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        guard self.run === run, focused?.id == row.id, focused?.ids == row.ids else { return }
+        comparison.focusActiveImage()
     }
 
     private func comparisonItems(_ row: CleanupRow, run: CleanupRun) -> [CleanupComparisonItem] {

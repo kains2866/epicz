@@ -297,6 +297,37 @@ final class CleanupComparisonTests: XCTestCase {
         }
     }
 
+    @MainActor func testOnlyARevealedComparisonCanFocusItsActiveImage() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.contentView = view
+        defer { view.clear(); window.orderOut(nil); window.contentView = nil }
+        let image = try photo()
+        let panes = view.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+        XCTAssertEqual(panes.count, 2)
+        view.show(group(2), selected: ["1"]) { _, _ in image }
+        view.focusActiveImage()
+        XCTAssertFalse(window.firstResponder === panes[1].imageView)
+        view.isHidden = true
+        window.orderBack(nil)
+        view.focusActiveImage()
+        XCTAssertFalse(window.firstResponder === panes[1].imageView)
+        view.isHidden = false
+        view.layoutSubtreeIfNeeded()
+        view.focusActiveImage()
+        XCTAssertTrue(window.firstResponder === panes[1].imageView)
+        try await waitUntil { panes[1].imageView.currentImage != nil }
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "=", charactersIgnoringModifiers: "=", isARepeat: false, keyCode: 24))
+        window.sendEvent(event)
+        XCTAssertFalse(panes[1].imageView.viewState.fit)
+        view.show(group(2), selected: ["0"]) { _, _ in image }
+        view.focusActiveImage()
+        XCTAssertTrue(window.firstResponder === panes[0].imageView)
+    }
+
     @MainActor func testCardFocusActionsAndRefreshPreserveImagesAndZoom() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 270))

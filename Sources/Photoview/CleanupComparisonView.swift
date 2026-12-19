@@ -134,7 +134,7 @@ final class CleanupComparisonView: NSView {
             strip.view.toolTip = candidateTip
             strip.show(items, image: image)
         }
-        display(items.count == 1 ? 0 : nil)
+        display(items.count == 1 ? 0 : nil, focus: false)
         load(side: 0)
         if items.count > 1 { load(side: 1) }
         preparePreviews()
@@ -304,7 +304,9 @@ final class CleanupComparisonView: NSView {
         active = side
         for index in panels.indices { panels[index].pane.isActive = index == side }
         strip.update(selected: selected, candidate: candidate, active: side)
-        if focus && !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(panels[side].image) }
+        if focus && !panels[side].isHiddenOrHasHiddenAncestor && window?.attachedSheet == nil {
+            window?.makeFirstResponder(panels[side].image)
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -320,9 +322,10 @@ final class CleanupComparisonView: NSView {
         }
     }
 
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        if activeID != nil { activate(active) }
+    func focusActiveImage() {
+        guard let window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
+              activeID != nil, !panels[active].isHiddenOrHasHiddenAncestor else { return }
+        window.makeFirstResponder(panels[active].image)
     }
 
     @objc private func changeComparisonMode() {
@@ -340,14 +343,14 @@ final class CleanupComparisonView: NSView {
         }
     }
 
-    private func display(_ side: Int?) {
+    private func display(_ side: Int?, focus: Bool = true) {
         preview = side
         modes.selectedSegment = side.map { $0 * 2 } ?? 1
         modes.isHidden = items.count < 2
         strip.view.isHidden = items.count < 3
         zoom.isHidden = false
         for (index, panel) in panels.enumerated() { panel.isHidden = side != nil && side != index }
-        activate(side ?? active)
+        activate(side ?? active, focus: focus)
         needsLayout = true
         layoutSubtreeIfNeeded()
     }

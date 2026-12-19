@@ -433,6 +433,8 @@ import PhotoKitProtocolCore
         previewFromList("IMG_0041087.JPG") { primary?.performClick(nil) }
         check(pending.focused?.id == "photos:fixture:41087" && !pending.checking && probe.calls == 0 &&
               queueDecisions.staged == drafts, "opening row 49 exits confirmation and previews only that photo")
+        check((pending.window?.firstResponder as? ZoomableImageView)?.isHiddenOrHasHiddenAncestor == false,
+              "a confirmation link focuses the visible pending photo")
         if pending.focused != nil {
             let hints = pending.helpContext.lines
             check(hints.contains("⌫   " + cleanupText("unstage")) && !hints.contains { $0.hasPrefix("␣") || $0.hasPrefix("L ") } &&
@@ -1189,6 +1191,8 @@ import PhotoKitProtocolCore
             action("undo")?.performClick(nil)
             check(review.focused?.id == group.id && review.decisions?.staged.isEmpty == true,
                   "Undo returns to the three-photo comparison")
+            check((window.firstResponder as? ZoomableImageView)?.isHiddenOrHasHiddenAncestor == false,
+                  "undo restores focus to the reopened image")
             cancelConfirmation("Delete all", destructive: true, expected: cleanupText("deleteAllHint")) { action("deleteAll")?.performClick(nil) }
             guard let groupStore = review.decisions, let member = review.run?.photos[group.ids[0]] else { return 1 }
             let other = groupStore.makeSession()
@@ -1687,11 +1691,15 @@ import PhotoKitProtocolCore
         let firstID = flow.rows[0].ids[0]
         press(49, " ")
         check(comparison.activeID == firstID, "Space previews the selected A instead of the opposite photo")
+        let panes = descendants(comparison).compactMap { $0 as? ComparePane }
+        check(panes.count == 2 && panel.firstResponder === panes[0].imageView && !panes[0].isHiddenOrHasHiddenAncestor,
+              "Space focuses the visible A image")
         press(37, "l")
         check(flow.run?.photos[firstID].map { flow.decisions?.isLocked($0.key) == true } == true,
               "L locks the photo opened from the grid")
         press(6, "z", modifiers: .command)
         press(53, "\u{1b}")
+        check(panel.firstResponder === flow.grid && flow.current == flow.rows.first?.id, "Escape focuses the originating grid group")
         selectGrid([a, secondB], last: secondB)
         let checked = flow.selected
         check(checked.count == 2 && Set(flow.actionKeys).isDisjoint(with: ["both", "later", "complete", "ignore"]),
@@ -1699,7 +1707,21 @@ import PhotoKitProtocolCore
         press(36, "\r")
         check(comparison.activeID == flow.rows[1].ids[1] && flow.selected == [flow.rows[1].ids[1]],
               "the comparison only acts on its own group")
+        guard panes.count == 2 else { return 1 }
+        check(panel.firstResponder === panes[1].imageView, "Return focuses the visible B image")
+        let zoomDeadline = Date().addingTimeInterval(4)
+        while panes[1].imageView.currentImage == nil && Date() < zoomDeadline { try? await Task.sleep(for: .milliseconds(10)) }
+        press(24, "=")
+        check(!panes[1].imageView.viewState.fit, "the focused image receives zoom directly")
+        let passive = FocusButton()
+        flowRoot.addSubview(passive)
+        panel.makeFirstResponder(passive)
+        flow.refresh(published: true)
+        check(panel.firstResponder === passive, "passive scan updates preserve control focus")
+        panel.makeFirstResponder(panes[1].imageView)
+        passive.removeFromSuperview()
         press(123, "\u{f702}")
+        check(panel.firstResponder === panes[0].imageView, "previous group focuses its checked reference")
         press(53, "\u{1b}")
         check(flow.selected == checked && flow.grid.selectionIndexPaths == [a, secondB],
               "browsing across groups and returning preserves both grid checks")
