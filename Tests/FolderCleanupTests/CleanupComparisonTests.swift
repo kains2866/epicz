@@ -652,6 +652,163 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertFalse(try button("unstage", 0).isHidden)
     }
 
+    @MainActor func testBackgroundReadsShareWorkAndRejectCancelledVersions() async throws {
+        let buffer = CleanupPreviewBuffer(byteLimit: 2 * 800 * 600 * 4)
+        let keys = (0...4).map { CleanupKey(id: String($0), version: "1") }
+        let changed = CleanupKey(id: "0", version: "2")
+        let draft = try photo()
+        var reads = [CleanupKey]()
+        var pending = [CleanupKey: CheckedContinuation<CGImage?, Never>]()
+        let load: CleanupPreviewBuffer.Loader = { key, _ in
+            reads.append(key)
+            return await withCheckedContinuation { pending[key] = $0 }
+        }
+        buffer.prepare([keys[0]] + keys, visible: [], load: load)
+        try await waitUntil { pending.count == 2 }
+        XCTAssertEqual(Set(reads), Set(keys.prefix(2)))
+        let promoted = try XCTUnwrap(buffer.pending(keys[1]))
+        buffer.prepare([changed, keys[2], keys[3]], visible: [keys[1]], load: load)
+        await Task.yield()
+        XCTAssertEqual(reads.count, 2, "non-cooperative work holds its slot")
+        pending.removeValue(forKey: keys[0])?.resume(returning: draft)
+        pending.removeValue(forKey: keys[1])?.resume(returning: draft)
+        let shared = await promoted.value
+        XCTAssertTrue(shared === draft)
+        try await waitUntil { pending.count == 2 }
+        XCTAssertNil(buffer.cached(keys[0]))
+        XCTAssertEqual(Set(pending.keys), [changed, keys[2]])
+        pending.removeValue(forKey: changed)?.resume(returning: draft)
+        try await waitUntil { pending[keys[3]] != nil }
+        pending.removeValue(forKey: keys[2])?.resume(returning: draft)
+        try await waitUntil { buffer.cached(keys[2]) != nil }
+        XCTAssertNil(buffer.cached(keys[1]), "evict old previews by decoded bytes")
+        XCTAssertTrue(buffer.cached(changed) === draft)
+        let late = try XCTUnwrap(buffer.pending(keys[3]))
+        buffer.clear()
+        pending.removeValue(forKey: keys[3])?.resume(returning: draft)
+        let cancelled = await late.value
+        XCTAssertNil(cancelled)
+        XCTAssertNil(buffer.cached(keys[3]))
+        XCTAssertNil(buffer.cached(changed))
+    }
+
+    @MainActor func testNextGroupCanJoinAnOversizedPreviewBeforeDetailArrives() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let small = try photo(), large = try photo(4096)
+        var preview: CheckedContinuation<CGImage?, Never>?
+        var detail: CheckedContinuation<CGImage?, Never>?
+        var items = group(2)
+        items[1].sourceLongEdge = CGFloat(large.width)
+        view.previewKey = { CleanupKey(id: $0, version: "1") }
+        view.upcoming = { ["1"] }
+        view.show([items[0]], selected: []) { id, pixels in
+            if id == "0" { return small }
+            XCTAssertEqual(pixels, 1536)
+            return await withCheckedContinuation { preview = $0 }
+        }
+        try await waitUntil { preview != nil }
+        view.show([items[1]], selected: []) { _, pixels in
+            XCTAssertGreaterThanOrEqual(pixels, 2048)
+            return await withCheckedContinuation { detail = $0 }
+        }
+        let pane = try XCTUnwrap(view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }.first)
+        preview?.resume(returning: large)
+        try await waitUntil { detail != nil }
+        XCTAssertEqual(pane.currentImage?.width, 1536)
+        XCTAssertTrue(pane.isShowingDraft)
+        detail?.resume(returning: large)
+        try await waitUntil { pane.currentImage === large }
+        XCTAssertFalse(pane.isShowingDraft)
+        view.clear()
+    }
+
+    @MainActor func testPreparedGroupReusesNativePixelsButNeverAnotherVersion() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let photo = try photo()
+        var changed = false
+        view.previewKey = { CleanupKey(id: $0, version: changed && $0 == "3" ? "2" : "1") }
+        view.upcoming = { ["2", "3"] }
+        var reads = [String]()
+        var items = group(4)
+        items[2].sourceLongEdge = CGFloat(photo.width)
+        items[3].sourceLongEdge = CGFloat(photo.width)
+        view.show(Array(items.prefix(2)), selected: []) { id, _ in reads.append(id); return photo }
+        try await waitUntil { reads.count == 4 }
+        changed = true
+        var requested = [String]()
+        view.show(Array(items.suffix(2)), selected: []) { id, _ in requested.append(id); return photo }
+        let images = view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
+        XCTAssertTrue(images[0].currentImage === photo)
+        XCTAssertFalse(images[0].isShowingDraft)
+        XCTAssertNil(images[1].currentImage)
+        try await waitUntil { images[1].currentImage != nil }
+        XCTAssertEqual(requested, ["3"])
+        view.clear()
+    }
+
+    @MainActor func testRefreshReplacesOnlyChangedVersionWhileDetailIsPending() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let draft = try photo(720), old = try photo(1080), fresh = try photo(1440)
+        var changed = false
+        view.previewKey = { CleanupKey(id: $0, version: changed && $0 == "2" ? "2" : "1") }
+        var detail: CheckedContinuation<CGImage?, Never>?
+        var reads = [String]()
+        let items = group(3)
+        view.show(items, selected: []) { id, pixels in
+            guard pixels > 160 else { return draft }
+            reads.append(id)
+            if pixels < 2048 { return draft }
+            if id != "2" { return old }
+            if changed { return fresh }
+            return await withCheckedContinuation { detail = $0 }
+        }
+        let images = view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
+        try await waitUntil { reads.contains("2") }
+        view.moveCandidate(by: 1)
+        try await waitUntil { detail != nil }
+        XCTAssertTrue(images[1].currentImage === draft)
+        changed = true
+        view.refreshItems(items)
+        XCTAssertNil(images[1].currentImage)
+        detail?.resume(returning: old)
+        try await waitUntil { images[1].currentImage === fresh }
+        XCTAssertEqual(reads.filter { $0 == "0" }.count, 1)
+        XCTAssertTrue(images[0].currentImage === old)
+        view.clear()
+    }
+
+    @MainActor func testPreparedCandidateSurvivesFailedDetailAndPreservesZoom() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let draft = try photo(720), detail = try photo(1440)
+        var requests = [String]()
+        view.previewKey = { CleanupKey(id: $0, version: "1") }
+        view.show(group(5), selected: []) { id, pixels in
+            guard pixels > 160 else { return draft }
+            requests.append(id)
+            if pixels < 2048 { return draft }
+            return id == "2" ? nil : detail
+        }
+        let images = view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
+        try await waitUntil { requests.contains("2") && requests.contains("3") }
+        XCTAssertEqual(Set(requests.prefix(2)), ["0", "1"])
+        XCTAssertFalse(requests.contains("4"))
+        images[0].zoomIn()
+        view.moveCandidate(by: 1)
+        XCTAssertEqual(images[1].currentImage?.width, 720)
+        try await waitUntil { requests.filter { $0 == "2" }.count == 2 }
+        XCTAssertEqual(images[1].currentImage?.width, 720)
+        view.moveCandidate(by: 1)
+        XCTAssertEqual(images[1].currentImage?.width, 720)
+        try await waitUntil { images[1].currentImage?.width == 1440 }
+        XCTAssertGreaterThan(images[0].viewState.zoom, 1)
+        XCTAssertEqual(images[0].viewState.zoom, images[1].viewState.zoom, accuracy: 0.001)
+        view.clear()
+    }
+
     @MainActor func testClearCancelsAndRejectsLateImages() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))

@@ -380,6 +380,15 @@ private final class CleanupPanel: NSWindow {
         comparison.keepImpact = { [weak self] id in self?.keepImpact(for: id) ?? 0 }
         comparison.restriction = { [weak self] key, id in self?.reviewRestriction(key, selection: [id]) ?? cleanupText("changed") }
         comparison.contextMenu = { [weak self] id in self?.reviewMenu(ids: [id]) }
+        comparison.previewKey = { [weak self] id in
+            // Use the active snapshot. Checking run.valid/historyCurrent for every
+            // candidate would synchronously fetch Photos collections on the UI thread.
+            guard let self, !self.stale, let run = self.run, !run.stopped,
+                  (run.source.provider?.permission ?? .allowed) == .allowed,
+                  let key = run.photoForReview(id)?.key, !key.version.isEmpty else { return nil }
+            return key
+        }
+        comparison.upcoming = { [weak self] in self?.upcomingPhotos() ?? [] }
         comparison.showKept = { [weak self] id, badge in self?.showKeptMenu(id, at: badge) }
         controls()
     }
@@ -666,6 +675,7 @@ private final class CleanupPanel: NSWindow {
     }
 
     private func recoverLibrary(_ reason: ChangeReason) {
+        comparison.invalidatePreviews()
         undoDestinations.removeAll()
         guard !detached, let scan = run, !full,
               case let .photos(provider, assets, title, nil, false) = scan.source,
@@ -1143,6 +1153,18 @@ private final class CleanupPanel: NSWindow {
         if focused == nil { showGrid(run, decisions) }
     }
 
+    private func upcomingPhotos() -> [String] {
+        guard let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) else { return [] }
+        let following = rows.dropFirst(index + 1)
+        // The arrow includes protected groups. Automatic advance skips them.
+        var ids = [String]()
+        if let next = following.first, protectedGroups.contains(next.id) { ids += next.ids.prefix(2) }
+        for row in following.lazy.filter({ !self.protectedGroups.contains($0.id) }).prefix(3) {
+            ids += row.ids.prefix(2)
+        }
+        return ids
+    }
+
     private func reader() -> @MainActor (String, Int) async -> CGImage? {
         // A surviving comparison and its thumbnail strip retain this closure
         // across runs. Resolve each new request against the active snapshot.
@@ -1184,7 +1206,8 @@ private final class CleanupPanel: NSWindow {
         row.ids.compactMap { id in
             guard let photo = run.photoForReview(id) else { return nil }
             return CleanupComparisonItem(id: id, title: row.pendingPrefix + photo.name, detail: photo.detail,
-                crop: id == row.ids.first ? nil : row.crop, locked: decisions?.isLocked(photo.key) == true,
+                crop: id == row.ids.first ? nil : row.crop, sourceLongEdge: max(photo.pixels.width, photo.pixels.height),
+                locked: decisions?.isLocked(photo.key) == true,
                 kept: decisions?.isKept(photo.key) == true, staged: decisions?.isStaged(photo.key) == true, suggested: row.keeper == id,
                 suggestionReason: suggestionReason(for: photo, in: row))
         }
@@ -1494,6 +1517,7 @@ private final class CleanupPanel: NSWindow {
         undoButton.isEnabled = idle && run?.restoring != true && decisions?.canUndo == true
     }
     func invalidate(message: String? = nil) {
+        comparison.invalidatePreviews()
         usesPairActions = false
         protectedGroups.removeAll()
         keptRows.removeAll()

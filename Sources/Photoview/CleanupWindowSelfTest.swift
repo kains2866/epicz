@@ -639,6 +639,11 @@ import PhotoKitProtocolCore
               let pair = descendants(content).compactMap({ $0 as? CleanupComparisonView }).first else { return 1 }
         pair.togglePreview()
         content.layoutSubtreeIfNeeded()
+        await waitForChange { liveLibrary.requests.contains { $0.asset == "2" && $0.size.width > CleanupScanner.analysisMaxPixel && $0.size.width < 2048 } }
+        let candidateView = pair.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }.last?.imageView
+        pair.moveCandidate(by: 1)
+        check(candidateView?.currentImage != nil, "a prepared B appears before the next run loop turn")
+        pair.moveCandidate(by: -1)
         let pinned = pair.photoID(side: 0), other = pair.photoID(side: 1)
         let frame = pair.convert(pair.bounds, to: nil)
         let pairActions = descendants(pair).compactMap { $0 as? NSButton }.filter {
@@ -1577,8 +1582,25 @@ import PhotoKitProtocolCore
             probe.bar.dismiss()
         }
         panel.setContentSize(NSSize(width: 1040, height: 720))
+        let displayed = comparison.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }.map(\.imageView)
+        func ready(_ row: CleanupRow) -> Bool {
+            guard displayed.count == 2, flow.focused?.id == row.id else { return false }
+            return zip(displayed, row.ids).allSatisfy { view, id in
+                guard let image = view.currentImage, let size = flow.run?.photos[id]?.pixels else { return false }
+                return image.width == Int(size.width) && image.height == Int(size.height)
+            }
+        }
+        for (key, indices) in [(UInt16(124), [1, 2, 3]), (UInt16(123), [2, 1, 0])] {
+            let start = ProcessInfo.processInfo.systemUptime
+            for index in indices {
+                press(key, "")
+                check(ready(groups[index]), "immediate folder preview on sequential and reverse navigation to \(index)")
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            NSLog("CLEANUP prepared %@, 3 groups in %.2f ms", key == 124 ? "forward" : "backward", elapsed * 1000)
+        }
         press(18, "1")
-        check(flow.focused?.id == groups[1].id && flow.decisions?.staged.count == 1, "1 advances before feedback")
+        check(ready(groups[1]) && flow.decisions?.staged.count == 1, "1 advances with a ready preview before feedback")
         guard let next = CleanupComparisonLayoutSelfTest(flow, directory: screenshots, check: check) else { return 1 }
         await next.measure("advance-timer") {
             next.checkpoint("advanced", capture: true)
