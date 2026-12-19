@@ -690,6 +690,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.compare.candidate" = "Photo à comparer";
 "cleanup.compare.select" = "Sélectionner la photo";
 "cleanup.compare.unavailable" = "Image indisponible";
+"cleanup.compare.detailRetry" = "Aperçu seul. Échec du chargement HD · Réessayer";
 "cleanup.compare.crop" = "Recadrage sur la référence";
 "menu.copyImage" = "Copier l’image";
 "menu.copySelectedImages" = "Copier les images sélectionnées (%d)";

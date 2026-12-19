@@ -88,6 +88,10 @@ final class CleanupComparisonView: NSView {
             panel.check.tag = side
             panel.check.target = self
             panel.check.action = #selector(selectPhoto(_:))
+            panel.retry.tag = side
+            panel.retry.identifier = .init("cleanup.retryDetail.\(side)")
+            panel.retry.target = self
+            panel.retry.action = #selector(retryDetail(_:))
             panel.configureButtons(side: side, target: self, action: #selector(performAction(_:)))
             panel.makeMenu = { [weak self] in
                 guard let self, let id = self.photoID(side: side) else { return nil }
@@ -145,7 +149,10 @@ final class CleanupComparisonView: NSView {
 
     func invalidatePreviews() {
         previews.clear()
-        for panel in panels { panel.task?.cancel() }
+        for panel in panels {
+            panel.task?.cancel()
+            panel.retry.isHidden = true
+        }
     }
 
     private func resetPanels() {
@@ -384,6 +391,7 @@ final class CleanupComparisonView: NSView {
     private func install(_ image: CGImage, side: Int, preview: Bool) {
         let target = panels[side]
         target.status.isHidden = true
+        target.retry.isHidden = true
         let sourceEdge = photo(side: side)?.sourceLongEdge ?? 0
         let fullSize = sourceEdge > 0 && CGFloat(max(image.width, image.height)) >= sourceEdge
         installing = true
@@ -393,38 +401,59 @@ final class CleanupComparisonView: NSView {
         positionOutline()
     }
 
-    private func load(side: Int) {
+    @objc private func retryDetail(_ sender: NSButton) {
+        let side = sender.tag
+        guard panels.indices.contains(side), !sender.isHiddenOrHasHiddenAncestor, let id = photoID(side: side),
+              panels[side].loadedKey == previewKey?(id), panels[side].task == nil else { return }
+        sender.isHidden = true
+        load(side: side, retry: true)
+    }
+
+    private func load(side: Int, retry: Bool = false) {
         guard let loader, let id = photoID(side: side) else { return }
         let panel = panels[side]
-        panel.reset()
-        configure(side: side)
-        updateCrop()
         let key = previewKey?(id)
-        panel.loadedKey = key
-        let ready = key.flatMap(previews.cached)
-        let pending = key.flatMap(previews.pending)
-        if let ready {
-            install(ready, side: side, preview: true)
-            if !panel.image.isShowingDraft { return }
-        } else {
-            panel.status.stringValue = L10n.t("wb.loading", "正在加载…")
-            panel.status.isHidden = false
-        }
-        let pixels = min(6144, max(2048, Int(max(bounds.width, bounds.height) * (window?.backingScaleFactor ?? 2) * 2)))
-        panel.task = Task(priority: .userInitiated) { [weak self] in
-            defer { if !Task.isCancelled { self?.panels[side].task = nil } }
-            guard !Task.isCancelled else { return }
-            if let pending, let draft = await pending.value {
-                guard !Task.isCancelled, let self, self.previewKey?(id) == key else { return }
-                self.install(draft, side: side, preview: true)
-                if !self.panels[side].image.isShowingDraft { return }
+        if !retry {
+            panel.reset()
+            configure(side: side)
+            updateCrop()
+            panel.loadedKey = key
+            if let ready = key.flatMap(previews.cached) {
+                install(ready, side: side, preview: true)
+                if !panel.image.isShowingDraft { return }
+            } else {
+                panel.status.stringValue = L10n.t("wb.loading", "正在加载…")
+                panel.status.isHidden = false
             }
-            guard !Task.isCancelled else { return }
+        }
+        let pending = retry ? nil : key.flatMap(previews.pending)
+        let pixels = min(6144, max(2048, Int(max(bounds.width, bounds.height) * (window?.backingScaleFactor ?? 2) * 2)))
+        let request = UUID()
+        panel.request = request
+        panel.task = Task(priority: .userInitiated) { [weak self] in
+            defer {
+                if !Task.isCancelled, self?.panels[side].request == request { self?.panels[side].task = nil }
+            }
+            @MainActor func current() -> Bool {
+                guard !Task.isCancelled, let self, self.panels[side].request == request else { return false }
+                return self.photoID(side: side) == id && self.previewKey?(id) == key
+            }
+            guard current() else { return }
+            if let pending {
+                let draft = await pending.value
+                guard current(), let self else { return }
+                if let draft {
+                    self.install(draft, side: side, preview: true)
+                    if !self.panels[side].image.isShowingDraft { return }
+                }
+            }
+            guard current() else { return }
             let result = await loader(id, pixels)
-            guard !Task.isCancelled, let self, self.photoID(side: side) == id, self.previewKey?(id) == key else { return }
+            guard current(), let self else { return }
             let hadPreview = self.panels[side].image.currentImage != nil
             guard let result else {
-                if !hadPreview { self.panels[side].status.stringValue = L10n.t("cleanup.compare.unavailable", "图片不可用") }
+                if hadPreview { self.panels[side].retry.isHidden = false }
+                else { self.panels[side].status.stringValue = L10n.t("cleanup.compare.unavailable", "图片不可用") }
                 return
             }
             self.install(result, side: side, preview: false)
@@ -502,6 +531,7 @@ final class CleanupComparisonView: NSView {
         let filename = NSTextField(labelWithString: "")
         let badges = CleanupComparisonBadges()
         let status = NSTextField(labelWithString: "")
+        let retry = NSButton(title: L10n.t("cleanup.compare.detailRetry", "仅预览，高清载入失败 · 重试"), target: nil, action: nil)
         let detail = NSTextField(wrappingLabelWithString: "")
         private var buttons: [(key: String, button: NSButton)] = []
         private var keepCount = -1
@@ -510,6 +540,7 @@ final class CleanupComparisonView: NSView {
         var detailHeight: CGFloat = 0
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
+        var request: UUID?
         var loadedKey: CleanupKey?
         override var isFlipped: Bool { true }
         override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
@@ -525,6 +556,12 @@ final class CleanupComparisonView: NSView {
             status.alignment = .center
             status.textColor = .white
             status.lineBreakMode = .byTruncatingTail
+            retry.bezelStyle = .regularSquare
+            retry.appearance = NSAppearance(named: .darkAqua)
+            retry.controlSize = .small
+            retry.cell?.wraps = true
+            retry.toolTip = retry.title
+            retry.setAccessibilityLabel(retry.title)
             detail.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             detail.maximumNumberOfLines = 2
             detail.lineBreakMode = .byTruncatingTail
@@ -533,6 +570,7 @@ final class CleanupComparisonView: NSView {
             addSubview(filename)
             addSubview(badges)
             addSubview(status)
+            addSubview(retry)
             addSubview(detail)
         }
 
@@ -598,6 +636,8 @@ final class CleanupComparisonView: NSView {
         func reset() {
             task?.cancel()
             task = nil
+            request = nil
+            retry.isHidden = true
             loadedKey = nil
             image.set(image: nil, resetToFit: true, isNew: false)
         }
@@ -609,6 +649,10 @@ final class CleanupComparisonView: NSView {
             let footer = 28 + detailHeight + (slots.isEmpty ? 0 : 34)
             pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - footer))
             status.frame = CGRect(x: 4, y: pane.frame.midY - 10, width: width, height: 20)
+            let retryWidth = min(width, ceil(retry.intrinsicContentSize.width) + 12)
+            let retryHeight: CGFloat = retryWidth < retry.intrinsicContentSize.width ? 44 : 28
+            retry.frame = CGRect(x: floor((bounds.width - retryWidth) / 2), y: max(0, pane.frame.maxY - retryHeight - 8),
+                                 width: retryWidth, height: retryHeight)
             let rtl = userInterfaceLayoutDirection == .rightToLeft
             check.controlSize = width < 360 ? .small : .regular
             // Badge text may collapse to icons, but must not move the filename or checkbox.

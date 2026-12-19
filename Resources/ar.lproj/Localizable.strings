@@ -690,6 +690,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.compare.candidate" = "صورة المقارنة";
 "cleanup.compare.select" = "تحديد الصورة";
 "cleanup.compare.unavailable" = "الصورة غير متاحة";
+"cleanup.compare.detailRetry" = "معاينة فقط. تعذّر تحميل الدقة العالية · إعادة المحاولة";
 "cleanup.compare.crop" = "منطقة الاقتصاص على الصورة المرجعية";
 "menu.copyImage" = "نسخ الصورة";
 "menu.copySelectedImages" = "نسخ الصور المحددة (%d)";

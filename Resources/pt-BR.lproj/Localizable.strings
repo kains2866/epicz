@@ -690,6 +690,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.compare.candidate" = "Foto de comparação";
 "cleanup.compare.select" = "Selecionar foto";
 "cleanup.compare.unavailable" = "Imagem indisponível";
+"cleanup.compare.detailRetry" = "Só prévia. Falha ao carregar em alta resolução · Tentar de novo";
 "cleanup.compare.crop" = "Recorte na referência";
 "menu.copyImage" = "Copiar imagem";
 "menu.copySelectedImages" = "Copiar imagens selecionadas (%d)";

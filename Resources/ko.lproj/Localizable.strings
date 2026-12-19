@@ -690,6 +690,7 @@ Return  현재 이미지 이름 변경
 "cleanup.compare.candidate" = "비교 사진";
 "cleanup.compare.select" = "사진 선택";
 "cleanup.compare.unavailable" = "이미지를 사용할 수 없음";
+"cleanup.compare.detailRetry" = "미리보기만 표시됨. 고화질 로드 실패 · 다시 시도";
 "cleanup.compare.crop" = "기준 사진의 자르기 영역";
 "menu.copyImage" = "이미지 복사";
 "menu.copySelectedImages" = "선택한 이미지 복사(총 %d장)";

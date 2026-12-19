@@ -163,6 +163,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 ].joined(separator: " · "), ContextHelp.cleanupKeys,
             ] + ContextHelp.reviewKeys + [
                 "⌘Z   " + cleanupText("undo"),
+                t("cleanup.compare.detailRetry", "仅预览，高清载入失败 · 重试"),
                 cleanupText("deleteAll") + " · " + cleanupText("deleteAllHint") + "   Esc → " + t("alert.cancel", "取消"),
                 cleanupText("stage") + " → " + cleanupText("pending") + " → " + cleanupText("confirm"),
                 cleanupText("pendingGuide"),

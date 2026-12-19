@@ -702,6 +702,7 @@ Drop a folder or image to open";
 "cleanup.compare.candidate" = "Comparison photo";
 "cleanup.compare.select" = "Select photo";
 "cleanup.compare.unavailable" = "Image unavailable";
+"cleanup.compare.detailRetry" = "Preview only. Detail failed to load · Retry";
 "cleanup.compare.crop" = "Crop on reference";
 "menu.copyImage" = "Copy Image";
 "menu.copySelectedImages" = "Copy Selected Images (%d)";

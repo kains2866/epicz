@@ -690,6 +690,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.compare.candidate" = "Vergleichsbild";
 "cleanup.compare.select" = "Foto auswählen";
 "cleanup.compare.unavailable" = "Bild nicht verfügbar";
+"cleanup.compare.detailRetry" = "Nur Vorschau. Details fehlen · Erneut laden";
 "cleanup.compare.crop" = "Ausschnitt im Referenzbild";
 "menu.copyImage" = "Bild kopieren";
 "menu.copySelectedImages" = "Ausgewählte Bilder kopieren (%d)";

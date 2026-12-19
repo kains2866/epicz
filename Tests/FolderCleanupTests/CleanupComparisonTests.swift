@@ -780,6 +780,51 @@ final class CleanupComparisonTests: XCTestCase {
         view.clear()
     }
 
+    @MainActor func testReplacedDraftCannotShowPixelsOrAnErrorAndOnlyVisibleDetailRetries() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let old = try photo(600), draft = try photo(720), detail = try photo(1440)
+        var drafts = [String: CheckedContinuation<CGImage?, Never>]()
+        var details = [String]()
+        var retrying = false
+        view.previewKey = { CleanupKey(id: $0, version: "1") }
+        view.show(group(4), selected: []) { id, pixels in
+            if pixels <= 160 { return nil }
+            if pixels == 1536 { return await withCheckedContinuation { drafts[id] = $0 } }
+            details.append(id)
+            return id == "3" && !retrying ? nil : detail
+        }
+        defer { drafts.values.forEach { $0.resume(returning: nil) }; view.clear() }
+        let images = view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
+        let retry = try XCTUnwrap(view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first {
+            $0.identifier?.rawValue == "cleanup.retryDetail.1"
+        })
+        try await waitUntil { drafts.count == 2 && images[0].currentImage != nil }
+        images[0].zoom(toFitMultiple: 2)
+        view.moveCandidate(by: 1)
+        await Task.yield()
+        view.moveCandidate(by: 1)
+        drafts.removeValue(forKey: "2")?.resume(returning: old)
+        await Task.yield()
+        XCTAssertNil(images[1].currentImage)
+        XCTAssertTrue(retry.isHidden)
+        drafts.removeValue(forKey: "3")?.resume(returning: draft)
+        try await waitUntil { !retry.isHidden }
+        XCTAssertTrue(images[1].currentImage === draft && images[1].isShowingDraft)
+        XCTAssertEqual(retry.title, L10n.t("cleanup.compare.detailRetry", "仅预览，高清载入失败 · 重试"))
+        XCTAssertEqual(details.sorted(), ["0", "1", "3"])
+        let zoom = images[1].viewState.zoom
+        retrying = true
+        retry.performClick(nil)
+        retry.performClick(nil)
+        XCTAssertTrue(images[1].currentImage === draft)
+        try await waitUntil { images[1].currentImage === detail }
+        XCTAssertTrue(retry.isHidden)
+        XCTAssertEqual(images[1].viewState.zoom, zoom, accuracy: 0.001)
+        XCTAssertEqual(details.sorted(), ["0", "1", "3", "3"])
+    }
+
+
     @MainActor func testPreparedCandidateSurvivesFailedDetailAndPreservesZoom() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
