@@ -5559,7 +5559,6 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func enterCompare(_ want: Int, selectionLimit: Int = CompareView.counts.upperBound) {
         if holdTransition(.compare, resume: { $0.enterCompare(want, selectionLimit: selectionLimit) }) { return }
-        freezeFolderSearch()
         #if FLIPIC_PRO
         exitBeforeAfter()
         #else
@@ -5569,6 +5568,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             flash(L10n.t("msg.compareNeedsTwo", "至少要两张照片才能并排对比"))
             return
         }
+        freezeFolderSearch()
         video.clear()
         if slideshowActive { stopSlideshow() }
         imageView.endPeek()

@@ -343,6 +343,28 @@ final class ViewerModeTests: XCTestCase {
         }
     }
 
+    func testRejectedComparisonLeavesSingleSearchMatchMounted() throws {
+        try withViewer { v, _ in
+            let first = try XCTUnwrap(v.folder.current?.url)
+            let engine = EpiczPhotoSearch(labelsURL: nil) { url, _ in
+                .init(categories: url == first ? ["dog"] : ["cat"])
+            }
+            let search = try XCTUnwrap(v.mountPhotoSearch(engine: engine))
+            search.submit(query: "dog", mode: .content)
+            let limit = Date(timeIntervalSinceNow: 10)
+            while search.status != .finished(matches: 1) && limit.timeIntervalSinceNow > 0 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            XCTAssertEqual(v.folder.items.map(\.url), [first])
+            v.toggleCompare(nil)
+            XCTAssertNil(v.compareView)
+            XCTAssertTrue(search.isMounted)
+            XCTAssertTrue(v.mountPhotoSearch() === search)
+            search.reset()
+            XCTAssertEqual(v.folder.count, 10)
+        }
+    }
+
     func testTemporaryModesFreezeAndReleaseSearch() throws {
         for compare in [false, true] {
             try withViewer { v, _ in
