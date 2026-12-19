@@ -1910,6 +1910,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.refresh" = "Cập nhật tiến độ";
 "guide.desk" = "Bấm + để thêm thư mục. Bấm đúp dự án hoặc bấm bút chì để đổi nhóm, màu và trạng thái. Chọn ảnh và bấm Mở. Sau khi chấm sao hoặc đánh dấu, quay lại bấm ↻.";
 "guide.pick" = "Trên dải ảnh, giữ ⌘ để chọn thêm hoặc ⇧ để chọn một dải. Lọc bằng nút sao. Thư viện Ảnh hỗ trợ chấm sao. Dấu và nhãn màu chỉ dùng trong thư mục.";
+"guide.searchFocus" = "Khi bấm hình thu nhỏ, con trỏ và văn bản được chọn trong ô tìm kiếm vẫn được giữ nguyên.";
 
 "exp.f.scope" = "Nếu chọn một ảnh, tất cả ảnh đang hiển thị sẽ được xuất. Nếu chọn nhiều ảnh, chỉ những ảnh đã chọn mới được xuất.";
 "exp.f.summaryVisible" = "Xuất tất cả %d ảnh đang hiển thị";

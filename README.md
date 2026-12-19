@@ -22,6 +22,8 @@ Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel t
 
 ## Narrow down a shoot
 
+Click a folder thumbnail while typing a search to view it without losing the cursor or text selection.
+
 In a folder, finish or cancel cropping or adding a border before changing photos or modes. Resolve any unsaved rotation when prompted. Cancelling keeps the current photo and selection.
 
 Choose **View → Thumbnail Gallery** (`⇧⌘T` by default) in a folder or album. **Fit** shows the whole photo. **Fill** crops thumbnail edges to fill each cell. Command-click individual photos or Shift-click a range. Press `Return` or release the gallery slider at the far end to open the focused photo and keep your selection. Press `Esc` to return with your previous selection. Under **Settings → Viewing**, the gallery size slider stops at the largest grid size.

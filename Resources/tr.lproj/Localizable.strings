@@ -1910,6 +1910,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.refresh" = "İlerlemeyi yenile";
 "guide.desk" = "+ ile klasör ekleyin. Grup, renk ve durum için projeye çift tıklayın veya kalemi kullanın. Fotoğrafları seçip Aç’a tıklayın. Puanlama veya işaretleme sonrası geri dönüp ↻ düğmesine basın.";
 "guide.pick" = "Şeritte ⌘ ile tıklayarak fotoğraf ekleyin, ⇧ ile aralık seçin. Yıldızla filtreleyin. Fotoğraflar puanları destekler. İşaret ve renk etiketleri yalnızca klasörler içindir.";
+"guide.searchFocus" = "Küçük resme tıkladığınızda arama alanındaki imleç ve seçim korunur.";
 
 "exp.f.scope" = "Tek bir fotoğraf seçildiğinde görünen tüm fotoğraflar dışa aktarılır. Birden fazla fotoğraf seçildiğinde yalnızca seçilenler dışa aktarılır.";
 "exp.f.summaryVisible" = "Görünen %d fotoğrafın tümünü dışa aktar";

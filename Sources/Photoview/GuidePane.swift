@@ -144,6 +144,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         section(
             ShortcutAction.photoSearch.title,
             [
+                folder + t("guide.searchFocus", "点击缩略图时，搜索框会保留光标和选中的文字。"),
                 t("photoSearch.mode", "搜索范围") + " → " + t("photoSearch.mode.content", "内容") + " / "
                     + t("photoSearch.mode.text", "文字"), t("set.searchIndex.note", "识别结果保存在本机。"),
             ], [.photoSearch, .copyText])

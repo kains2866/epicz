@@ -88,6 +88,30 @@ final class ViewerModeTests: XCTestCase {
         }
     }
 
+    func testFilmstripProtectsSelectionAndEditor() throws {
+        try withViewer { v, window in
+            v.filmstripClicked(0, [])
+            let prior = v.filmstrip.collectionView.selectionIndexPaths
+            v.straighten(nil)
+            for flags: NSEvent.ModifierFlags in [[], .command, .shift] {
+                v.filmstripClicked(3, flags)
+                XCTAssertEqual(v.filmstrip.collectionView.selectionIndexPaths, prior)
+                XCTAssertEqual(v.folder.index, 0)
+                XCTAssertTrue(v.isStraightening)
+            }
+            v.finishStraighten(apply: false)
+            let search = try XCTUnwrap(v.mountPhotoSearch())
+            XCTAssertTrue(search.bar.focusSearchField())
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            editor.string = "sunset"
+            editor.setSelectedRange(NSRange(location: 1, length: 3))
+            v.filmstripClicked(2, .command)
+            XCTAssertTrue(window.firstResponder === editor)
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 3))
+            XCTAssertEqual(v.stripPicked.count, 2)
+        }
+    }
+
     func testReplacedSourceAbortsQueuedModeAndPreservesDraft() throws {
         try withViewer { v, _ in
             let target = Straighten.saveTarget
@@ -107,6 +131,28 @@ final class ViewerModeTests: XCTestCase {
             XCTAssertNil(v.compareView)
             XCTAssertTrue(v.imageView.hasPendingRotation)
             XCTAssertEqual(v.folder.current?.url, url)
+        }
+    }
+
+    func testFilmstripRejectsReplacementDuringDecision() throws {
+        try withViewer { v, window in
+            let old = Straighten.saveTarget
+            defer { Straighten.saveTarget = old }
+            Straighten.saveTarget = .ask
+            v.filmstripClicked(0, [])
+            let before = v.filmstrip.collectionView.selectionIndexPaths
+            v.rotateCW(nil)
+            v.filmstripClicked(0, [])
+            XCTAssertNil(window.attachedSheet)
+            v.filmstripClicked(2, .shift)
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            let url = v.folder.items[2].url
+            try Data(contentsOf: url).write(to: url, options: .atomic)
+            window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertFalse(v.imageView.hasPendingRotation)
+            XCTAssertEqual(v.folder.index, 0)
+            XCTAssertEqual(v.filmstrip.collectionView.selectionIndexPaths, before)
         }
     }
 }

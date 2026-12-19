@@ -2797,7 +2797,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 和访达一样：⇧ 点击选中一段，⌘ 点击加上或去掉一张（⌃ 也算，照顾用惯 Windows 的人），⇧⌘ 再加一段
     func filmstripClicked(_ i: Int, _ mods: NSEvent.ModifierFlags) {
-        guard folder.items.indices.contains(i) else { return }
+        guard folder.items.indices.contains(i), !gallery.active, !rotationPromptOpen, view.window?.attachedSheet == nil else { return }
         if compareView != nil {
             compareShow(i)
             return
@@ -2805,38 +2805,67 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let cv = filmstrip.collectionView
         var sel: [Int: IndexPath] = [:]
         for path in cv.selectionIndexPaths where folder.items.indices.contains(path.item) { sel[path.item] = path }
-        let previous = sel
         let change = FilmstripSelectionRules.click(i, modifiers: cleanup == nil ? mods : [], selected: &sel,
                                                    anchor: stripAnchor, displayed: folder.index) { IndexPath(item: $0, section: 0) }
+        guard folder.items.indices.contains(change.display) else { return }
+        if change.display != folder.index {
+            let items = folder.items, original = folder.current?.url
+            if holdTransition(.page, resume: { viewer in
+                func resolve(_ index: Int) -> Int? {
+                    guard items.indices.contains(index) else { return nil }
+                    let item = items[index]
+                    guard let current = viewer.folder.index(of: item.url) else { return nil }
+                    if item.url != original {
+                        guard let stamp = item.thumbnailStamp, stamp == viewer.folder.items[current].thumbnailStamp,
+                              stamp == FolderWatcher.stamp(of: item.url) else { return nil }
+                    }
+                    return current
+                }
+                guard let show = resolve(change.display), resolve(i) != nil else { return }
+                let mapped = sel.keys.compactMap(resolve)
+                guard mapped.count == sel.count else { return }
+                viewer.commitStripClick(mapped, display: show, anchor: change.anchor.flatMap(resolve), modifiers: mods)
+            }) {
+                cv.cancelPendingClick()
+                return
+            }
+        }
+        commitStripClick(Array(sel.keys), display: change.display, anchor: change.anchor, modifiers: mods)
+    }
+
+    private func commitStripClick(_ indices: [Int], display show: Int, anchor: Int?, modifiers mods: NSEvent.ModifierFlags) {
+        let cv = filmstrip.collectionView
+        let previous = Set(cv.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
+        let selected = Set(indices)
         if !reviewedVersions.isEmpty, !mods.intersection([.command, .control, .shift]).isEmpty {
             selectionRevision &+= 1
             needsReselection = false
             let items = folder.items
-            for index in previous.keys where sel[index] == nil {
+            for index in previous.subtracting(selected) {
                 let url = items[index].url
                 reviewedVersions[url] = nil
                 reviewedGroups[url] = nil
             }
-            for index in sel.keys where previous[index] == nil {
+            for index in selected.subtracting(previous) {
                 let item = items[index]
                 reviewedVersions[item.url] = item.thumbnailStamp
                 reviewedGroups[item.url] = nil
             }
         } else { resetSelectionReview() }
-        let show = change.display
-        stripAnchor = change.anchor
-        keepStripSelection = sel.count > 1
-        cv.selectionIndexPaths = Set(sel.values)
+        stripAnchor = anchor
+        keepStripSelection = selected.count > 1
+        cv.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
         if show != folder.index {
             folder.jump(to: show)
             showImage(resetToFit: false)
-        } else if sel.count == 1 {
+        } else if selected.count == 1 {
             stripAnchor = nil
         }
         keepStripSelection = false
         refreshExportControl()
-        view.window?.makeFirstResponder(imageView)
-        if sel.count > 1 { flash(L10n.f("msg.picked", "已选 %d 张", sel.count), seconds: 1.2) }
+        // FilmstripCollectionView handles mouseDown without transferring first responder.
+        // Leave the field editor (including marked text) or any later responder untouched.
+        if selected.count > 1 { flash(L10n.f("msg.picked", "已选 %d 张", selected.count), seconds: 1.2) }
     }
 
     /// 从缩略图栏拖出去的文件：按在多选里就是整组，连同藏起来的同名 RAW / JPG
@@ -2852,7 +2881,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     func filmstripContextMenu(for i: Int) -> NSMenu? {
         guard cleanup == nil, compareView == nil, folder.items.indices.contains(i) else { return nil }
         let selected = Set(filmstrip.collectionView.selectionIndexPaths.map(\.item))
-        if !(selected.count > 1 && selected.contains(i)) { filmstripClicked(i, []) }
+        if !(selected.count > 1 && selected.contains(i)) {
+            filmstripClicked(i, [])
+            guard folder.index == i else { return nil }
+        }
         return imageView.menu
     }
 
@@ -6984,15 +7016,9 @@ extension ViewerViewController: NSCollectionViewDataSource, NSCollectionViewDele
         thumbQueue.addOperation(op)
     }
 
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        guard let ip = indexPaths.first else { return }
-        if compareView != nil {
-            compareShow(ip.item)
-            return
-        }
-        folder.jump(to: ip.item)
-        showImage(resetToFit: false)
-        view.window?.makeFirstResponder(imageView)
+    func collectionView(_ collectionView: NSCollectionView, shouldSelectItemsAt indexPaths: Set<IndexPath>) -> Set<IndexPath> {
+        if let path = indexPaths.min() { filmstripClicked(path.item, []) }
+        return []
     }
 }
 
