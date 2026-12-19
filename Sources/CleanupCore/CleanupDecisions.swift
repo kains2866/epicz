@@ -16,6 +16,7 @@ public enum CleanupPairDecision: String, Codable, Sendable {
 
 public enum CleanupReviewKind: String, Codable, Sendable {
     case locked, seen, staged, keepBoth, notSimilar, later, completed
+    case retained, released
 }
 
 public enum CleanupReviewError: LocalizedError {
@@ -49,7 +50,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     }
 
     fileprivate enum Slot: Hashable {
-        case lock(String), seen(CleanupKey), stage(String), pair(CleanupKey, CleanupKey)
+        case lock(String), seen(CleanupKey), stage(String), retention(CleanupKey), pair(CleanupKey, CleanupKey)
     }
 
     fileprivate var slot: Slot {
@@ -57,6 +58,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         case .locked: return .lock(keys[0].id)
         case .seen: return .seen(keys[0])
         case .staged: return .stage(keys[0].id)
+        case .retained, .released: return .retention(keys[0])
         default: return .pair(keys[0], keys[1])
         }
     }
@@ -64,7 +66,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     fileprivate var valid: Bool {
         guard keys.allSatisfy({ !$0.id.isEmpty && !$0.version.isEmpty }) else { return false }
         switch kind {
-        case .locked, .seen, .staged: return keys.count == 1
+        case .locked, .seen, .staged, .retained, .released: return keys.count == 1
         default: return keys.count == 2 && keys[0].id < keys[1].id
         }
     }
@@ -107,6 +109,7 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
     public var canDelete: Bool { state.unsaved.isEmpty }
     public var staged: Set<CleanupKey> { state.staged }
     public var canUndo: Bool { !undoStack.isEmpty }
+    package var keptPairKeys: Dictionary<CleanupKey, Int>.Keys { state.kept.keys }
     package var lastUndoTime: TimeInterval? { undoStack.last?.time }
     public var history: [CleanupReviewRecord] { records.values.sorted { $0.date > $1.date } }
 
@@ -117,7 +120,10 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
             guard record.valid, records[record.slot] == nil else { throw CleanupReviewError.invalidDecision }
             apply(record, adding: true)
         }
-        guard !staged.contains(where: { records[.lock($0.id)] != nil || state.kept[$0] != nil }) else {
+        guard !staged.contains(where: { key in
+            records[.retention(key)]?.kind != .released &&
+                (records[.lock(key.id)] != nil || state.kept[key] != nil || records[.retention(key)]?.kind == .retained)
+        }) else {
             throw CleanupReviewError.invalidDecision
         }
         state.register(self)
@@ -140,22 +146,28 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         return protections
     }
     public func isLocked(_ key: CleanupKey) -> Bool {
-        records[.lock(key.id)] != nil || (key.id.hasPrefix("files:") && fileProtections.isLocked(key))
+        guard records[.retention(key)]?.kind != .released else { return false }
+        return records[.lock(key.id)] != nil || (key.id.hasPrefix("files:") && fileProtections.isLocked(key))
     }
     public func isSeen(_ key: CleanupKey) -> Bool { records[.seen(key)] != nil }
     public func isStaged(_ key: CleanupKey) -> Bool { staged.contains(key) }
     public func isKept(_ key: CleanupKey) -> Bool {
-        state.kept[key] != nil || (key.id.hasPrefix("files:") && fileProtections.isKept(key))
+        if let record = records[.retention(key)] { return record.kind == .retained }
+        return state.kept[key] != nil || (key.id.hasPrefix("files:") && fileProtections.isKept(key))
     }
+    public func isProtected(_ key: CleanupKey) -> Bool { isKept(key) || isLocked(key) }
 
     public func decision(_ a: CleanupKey, _ b: CleanupKey) -> CleanupPairDecision? {
         let slot: Record.Slot = a.id < b.id ? .pair(a, b) : .pair(b, a)
         return records[slot].flatMap { CleanupPairDecision(rawValue: $0.kind.rawValue) }
     }
 
-    public func isPending(_ a: CleanupKey, _ b: CleanupKey, exact: Bool = false) -> Bool {
+    public func isPending(_ a: CleanupKey, _ b: CleanupKey, exact: Bool = false, honorLegacyReviews: Bool = true) -> Bool {
         guard a.id != b.id, !isStaged(a), !isStaged(b) else { return false }
         guard let choice = decision(a, b) else { return true }
+        if !honorLegacyReviews {
+            return choice != .keepBoth || !isProtected(a) || !isProtected(b)
+        }
         return exact && choice == .notSimilar
     }
 
@@ -170,7 +182,10 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         for key in targets where locked != isLocked(key) {
             if let old = records[.lock(key.id)] { change.remove.append(old) }
             if let draft = records[.stage(key.id)] { change.remove.append(draft) }
-            if locked { change.add.append(Record(.locked, [key])) }
+            if locked {
+                if let release = records[.retention(key)], release.kind == .released { change.remove.append(release) }
+                change.add.append(Record(.locked, [key]))
+            }
         }
         try commit(change)
     }
@@ -190,15 +205,37 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
 
     /// Draft storage only. Use CleanupDeletionPlan to validate group and resource constraints.
     public func setStaged(_ selected: Bool, for keys: Set<CleanupKey>) throws {
+        try setStaged(selected, for: keys, overriding: [])
+    }
+
+    package func setStaged(_ selected: Bool, for keys: Set<CleanupKey>, overriding confirmed: Set<CleanupKey>) throws {
         var change = Change()
         var ids = Set<String>()
         for key in keys {
             guard ids.insert(key.id).inserted else { throw CleanupReviewError.invalidDecision }
-            if selected && (isLocked(key) || isKept(key)) { throw CleanupReviewError.protectedItem }
+            if selected && isProtected(key) {
+                guard confirmed.contains(key) else { throw CleanupReviewError.protectedItem }
+                if let old = records[.retention(key)] { change.remove.append(old) }
+                change.add.append(Record(.released, [key]))
+            }
             if selected == isStaged(key) { continue }
             if let old = records[.stage(key.id)] { change.remove.append(old) }
             if selected { change.add.append(Record(.staged, [key])) }
         }
+        try commit(change)
+    }
+
+    public func retain(_ keys: [CleanupKey]) throws {
+        if keys.count > 1 {
+            try setDecision(.keepBoth, among: keys)
+            return
+        }
+        guard let key = keys.first else { throw CleanupReviewError.invalidDecision }
+        guard !isProtected(key) else { return }
+        var change = Change()
+        if let old = records[.retention(key)] { change.remove.append(old) }
+        if isStaged(key), let old = records[.stage(key.id)] { change.remove.append(old) }
+        change.add.append(Record(.retained, [key]))
         try commit(change)
     }
 
@@ -215,6 +252,10 @@ public struct CleanupReviewRecord: Hashable, Codable, Sendable, Identifiable {
         var change = Change()
         if choice == .keepBoth {
             change.remove = sorted.filter(isStaged).compactMap { records[.stage($0.id)] }
+            change.remove += sorted.compactMap { key in
+                guard let record = records[.retention(key)], record.kind == .released else { return nil }
+                return record
+            }
         }
         for (index, b) in sorted.enumerated() {
             for a in sorted.prefix(index) where decision(a, b) != choice {

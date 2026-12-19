@@ -6,13 +6,13 @@ import XCTest
 final class CleanupGridViewTests: XCTestCase {
     private func group(_ id: String) -> CleanupGridGroup {
         CleanupGridGroup(id: id, title: id, items: ["shared", id].map {
-            CleanupGridItem(id: $0, title: $0, detail: "", locked: false, staged: false, suggested: false)
+            CleanupGridItem(id: $0, title: $0, detail: "", staged: false, suggested: false)
         })
     }
 
     private func single(_ number: Int) -> CleanupGridGroup {
         let photo = CleanupGridItem(id: "photo-\(number)", title: "\(number).jpg", detail: "512 KB · 1200 × 800",
-                                    locked: false, staged: true, suggested: false)
+                                    staged: true, suggested: false)
         return CleanupGridGroup(id: "row-\(number)", title: "Pending", items: [photo])
     }
 
@@ -152,7 +152,10 @@ final class CleanupGridViewTests: XCTestCase {
         let (window, view) = makeGrid()
         let loaded = expectation(description: "Landscape and portrait previews")
         loaded.expectedFulfillmentCount = 2
-        view.show([single(0), single(1)], selected: ["photo-0"], flat: true) { id, _ in
+        let kept = CleanupGridItem(id: "photo-0", title: "0.jpg", detail: "512 KB · 1200 × 800",
+                                   kept: true, staged: false, suggested: true)
+        let rows = [CleanupGridGroup(id: "row-0", title: cleanupText("kept"), items: [kept]), single(1)]
+        view.show(rows, selected: ["photo-0"], flat: true) { id, _ in
             let landscape = id == "photo-0"
             let context = CGContext(data: nil, width: landscape ? 300 : 100, height: landscape ? 100 : 300,
                                     bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -168,6 +171,14 @@ final class CleanupGridViewTests: XCTestCase {
                 let cell = try XCTUnwrap(view.grid.item(at: IndexPath(item: index, section: 0))).view
                 let preview = try XCTUnwrap(cell.subviews.compactMap { $0 as? NSImageView }.first)
                 let badges = try XCTUnwrap(cell.subviews.compactMap { $0 as? NSStackView }.first)
+                let status = index == 0 ? cleanupText("kept") : L10n.t("cleanup.ui.pending", "待删除")
+                let labels = badges.arrangedSubviews.compactMap { $0 as? NSStackView }
+                    .flatMap(\.arrangedSubviews).compactMap { ($0 as? NSTextField)?.stringValue }
+                XCTAssertEqual(labels, [status])
+                let item = rows[index].items[0]
+                let summary = "\(item.title), \(item.detail), \(status)"
+                XCTAssertEqual(cell.accessibilityLabel(), summary)
+                XCTAssertEqual(cell.toolTip, summary)
                 XCTAssertEqual(preview.frame.width / preview.frame.height, index == 0 ? 3 : 1 / 3, accuracy: 0.03)
                 XCTAssertFalse(badges.isHidden || badges.frame.isEmpty)
                 XCTAssertTrue(preview.frame.contains(badges.frame), "\(badges.frame) outside \(preview.frame)")

@@ -173,7 +173,10 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.quality" = "照片质量";
 "cleanup.ui.later" = "稍后处理";
 "cleanup.ui.kept" = "已保留";
-"cleanup.ui.keptHint" = "要取消保留，请在「已保留」中逐组重新打开相关对比。";
+"cleanup.ui.keptHint" = "这张照片显示在「已保留」中。将它加入待删除会替换之前的保留决定。";
+"cleanup.ui.retain" = "保留";
+"cleanup.ui.retainHint" = "保留当前对比中的 A 和 B，或「照片质量」中的当前照片。可在「已保留」中查看，其他匹配仍可继续审核，也可以之后更改决定。";
+"cleanup.ui.overrideKeep" = "将有 %d 张已保留的照片加入待删除，并替换之前的保留决定。";
 "cleanup.ui.ignored" = "已忽略";
 "cleanup.ui.done" = "已审核";
 "cleanup.ui.pending" = "待删除";
@@ -208,7 +211,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.batchHint" = "再选 1 张可批量保留";
 "cleanup.ui.keepPair" = "保留 %1$@，将 %2$@ 加入待删除…";
 "cleanup.ui.keepRest" = "只留所选，其余加入待删除";
-"cleanup.ui.protected" = "没有可加入待删除的照片。请检查锁定、保留状态及原件是否可用。";
+"cleanup.ui.protected" = "没有可加入待删除的照片。请检查原件是否可用，以及是否有受保护的伴随文件。";
 "cleanup.ui.emptyReviewed" = "当前范围还未显示审核记录。点「%1$@」或「%2$@」后可在这里查看。";
 "cleanup.ui.emptyPending" = "当前范围还未显示待删除照片。勾选照片后，点「%@」。";
 "cleanup.ui.pause" = "暂停";

@@ -4,122 +4,66 @@ import XCTest
 @testable import Flipic
 
 final class CleanupComparisonTests: XCTestCase {
-    @MainActor func testInheritedAndOrphanedKeepSourcesRespectScopeAndVersion() throws {
-        let decisions = try CleanupDecisions(directory: nil)
-        let inode = CleanupKey(id: "files:vol:12", version: "v1")
-        let link = CleanupKey(id: inode.id + ":link:a", version: "v1")
-        let other = CleanupKey(id: "files:vol:35", version: "v1")
-        for (original, visible) in [(inode, link), (link, inode)] {
-            try decisions.setDecision(.keepBoth, between: original, and: other)
-            XCTAssertTrue(decisions.isKept(visible))
-            func sources(_ key: CleanupKey, _ full: Bool) -> [CleanupKeptSource] {
-                CleanupReviewState.keptSources(for: key, in: [], history: decisions.history, fullScope: full)
-            }
-            XCTAssertFalse(try XCTUnwrap(sources(visible, false).first).canRemove)
-            XCTAssertTrue(sources(.init(id: visible.id, version: "v2"), true).isEmpty)
-            let orphan = try XCTUnwrap(sources(visible, true).first)
-            XCTAssertTrue(orphan.canRemove)
-            XCTAssertNil(orphan.row)
-            try decisions.remove(orphan.records)
-            XCTAssertFalse(decisions.isKept(visible))
-            try decisions.undo()
-            XCTAssertTrue(decisions.isKept(visible))
-            try decisions.remove(orphan.records)
-        }
-    }
-
-    @MainActor func testKeepSourcesUseVersionAndBatchWithoutCountingPairsTwice() throws {
-        let decisions = try CleanupDecisions(directory: nil)
-        let keys = ["A", "B", "C", "D"].map { CleanupKey(id: $0, version: "1") }
-        let photos = Dictionary(uniqueKeysWithValues: keys.map { key in
-            (key.id, CleanupPhoto(key: key, file: nil, unit: nil, asset: nil, name: "same.jpg", pixels: .zero, date: nil))
-        })
-        try decisions.setDecision(.keepBoth, among: Array(keys.prefix(3)))
-        try decisions.setDecision(.keepBoth, between: keys[1], and: keys[3])
-        let batches = Dictionary(grouping: decisions.history) { $0.batchID ?? $0.id }
-        let rows = batches.map { CleanupRow(id: $0.key.uuidString, ids: $0.value.flatMap(\.keys).map(\.id), title: "", records: $0.value) }
-        let sources = CleanupReviewState.keptSources(for: keys[1], in: rows, history: decisions.history, fullScope: true).compactMap(\.row)
-        XCTAssertEqual(sources.count, 2)
-        XCTAssertEqual(CleanupReviewState.keptKeys(in: photos, decisions: decisions), Set(keys))
-        XCTAssertTrue(CleanupReviewState.keptSources(for: .init(id: "B", version: "0"), in: rows, history: decisions.history, fullScope: true).isEmpty)
-        for (i, row) in sources.enumerated() {
-            try decisions.remove(row.records)
-            XCTAssertEqual(decisions.isKept(keys[1]), i == 0)
-        }
-        try decisions.undo()
-        XCTAssertTrue(decisions.isKept(keys[1]))
-    }
-
-    @MainActor func testPartialKeepBatchSeparatesVisiblePairsFromUnmatchedProtection() throws {
-        let decisions = try CleanupDecisions(directory: nil)
-        let keys = ["A", "B", "C"].map { CleanupKey(id: $0, version: "1") }
-        try decisions.setDecision(.keepBoth, among: keys)
-        let history = decisions.history
-        let visible = try XCTUnwrap(history.first { !$0.keys.contains(keys[2]) })
-        let row = CleanupRow(id: try XCTUnwrap(visible.batchID).uuidString, ids: ["A", "B"], title: "", records: [visible])
-        func sources(_ full: Bool) -> [CleanupKeptSource] {
-            CleanupReviewState.keptSources(for: keys[1], in: [row], history: decisions.history, fullScope: full)
-        }
-        XCTAssertEqual(sources(false).count, 2)
-        XCTAssertFalse(sources(false).contains(where: \.canRemove))
-        let missing = try XCTUnwrap(sources(true).first(where: \.canRemove))
-        XCTAssertEqual(missing.records.map(\.keys), [[keys[1], keys[2]]])
-        try decisions.remove(missing.records)
-        XCTAssertTrue(decisions.isKept(keys[1]))
-        XCTAssertEqual(sources(true).compactMap(\.row).map(\.id), [row.id])
-        XCTAssertEqual(decisions.decision(keys[0], keys[2]), .keepBoth)
-        try decisions.undo()
-        XCTAssertEqual(Set(decisions.history), Set(history))
-    }
-
-    @MainActor func testOverlappingPairsNeverExtendTheFirstDecisionToTheThirdPhoto() throws {
-        let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C"].map { id in
+    @MainActor func testOverlappingPairRemainsVisibleWhenBothPhotosWereKeptElsewhere() throws {
+        let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C", "D"].map { id in
             (id, CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,
                               name: id, pixels: .zero, date: nil))
         })
-        let a = photos["A"]!.key, b = photos["B"]!.key, c = photos["C"]!.key
+        let a = photos["A"]!.key, b = photos["B"]!.key, c = photos["C"]!.key, d = photos["D"]!.key
         let matches = [CleanupMatch(a: "A", b: "B", evidence: nil, keeper: "B"),
-                       CleanupMatch(a: "B", b: "C", evidence: nil, keeper: "B")]
+                       CleanupMatch(a: "B", b: "C", evidence: nil, keeper: "B"),
+                       CleanupMatch(a: "C", b: "D", evidence: nil, keeper: "C")]
         let decisions = try CleanupDecisions(directory: nil)
         func rows() -> [CleanupRow] { CleanupReviewState.matchRows(.similar, matches: matches, photos: photos, decisions: decisions) }
-        XCTAssertEqual(rows().map(\.ids), [["A", "B"], ["B", "C"]])
+        let original = [["A", "B"], ["B", "C"], ["C", "D"]]
+        XCTAssertEqual(rows().map(\.ids), original)
         try decisions.setStaged(true, for: [b])
-        XCTAssertTrue(rows().isEmpty)
+        XCTAssertEqual(rows().map(\.ids), [["C", "D"]])
         XCTAssertFalse(decisions.isStaged(c))
         try decisions.undo()
         try decisions.setStaged(true, for: [a])
-        XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
+        XCTAssertEqual(rows().map(\.ids), [["B", "C"], ["C", "D"]])
         XCTAssertFalse(decisions.isKept(b))
         try decisions.undo()
-        for choice: CleanupPairDecision in [.later, .notSimilar, .keepBoth] {
+        for choice: CleanupPairDecision in [.later, .notSimilar, .completed] {
             try decisions.setDecision(choice, between: a, and: b)
-            XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
-            XCTAssertEqual(decisions.isKept(b), choice == .keepBoth)
-            XCTAssertNil(decisions.decision(b, c))
-            XCTAssertFalse(decisions.isKept(c))
-            XCTAssertTrue(decisions.staged.isEmpty)
-            try decisions.undo()
-            XCTAssertEqual(rows().count, 2)
+            XCTAssertEqual(rows().map(\.ids), original, choice.rawValue)
         }
+        try decisions.retain([a, b])
+        XCTAssertEqual(rows().map(\.ids), [["B", "C"], ["C", "D"]])
+        XCTAssertTrue(decisions.isKept(b))
+        XCTAssertFalse(decisions.isKept(c))
+        try decisions.retain([c, d])
+        XCTAssertTrue(decisions.isKept(c))
+        XCTAssertNil(decisions.decision(b, c))
+        XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
+        try decisions.setDecision(.keepBoth, between: b, and: c)
+        XCTAssertTrue(rows().isEmpty)
+        try decisions.undo()
+        XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
     }
 
-    @MainActor func testOnlyFullyProtectedComparisonsCanBePassedOver() throws {
+    @MainActor func testKeptPairReappearsAfterItsKeepIsReplacedAndPhotoIsUnstaged() throws {
         let decisions = try CleanupDecisions(directory: nil)
-        let a = CleanupKey(id: "A", version: "1")
-        let b = CleanupKey(id: "B", version: "1")
-        let c = CleanupKey(id: "C", version: "1")
-        let photos = Dictionary(uniqueKeysWithValues: [a, b, c].map { key in
+        let keys = ["A", "B"].map { CleanupKey(id: $0, version: "1") }
+        let photos = Dictionary(uniqueKeysWithValues: keys.map { key in
             (key.id, CleanupPhoto(key: key, file: nil, unit: nil, asset: nil, name: key.id, pixels: .zero, date: nil))
         })
-        let row = CleanupRow(id: "BC", ids: ["B", "C"], title: "")
-        try decisions.setDecision(.keepBoth, between: a, and: b)
-        XCTAssertFalse(row.fullyProtected(photos, missing: [], decisions: decisions))
-        try decisions.setLocked(true, for: c)
-        XCTAssertTrue(row.fullyProtected(photos, missing: [], decisions: decisions))
-        XCTAssertFalse(row.fullyProtected(photos, missing: ["C"], decisions: decisions))
-        XCTAssertNil(decisions.decision(b, c))
-        try decisions.undo()
-        XCTAssertFalse(row.fullyProtected(photos, missing: [], decisions: decisions))
+        let match = CleanupMatch(a: "A", b: "B", evidence: nil, keeper: "A")
+        func rows() -> [CleanupRow] {
+            CleanupReviewState.matchRows(.similar, matches: [match], photos: photos, decisions: decisions)
+        }
+        try decisions.retain(keys)
+        XCTAssertTrue(rows().isEmpty)
+        let plan = CleanupDeletionPlan(items: keys.map { CleanupDeletionItem(key: $0) }, groups: [Set(keys)],
+                                       requested: [keys[1]], decisions: decisions, allowKeepOverride: true)
+        try plan.stage(in: decisions, confirmedKeepOverride: true)
+        XCTAssertTrue(rows().isEmpty)
+        try decisions.setStaged(false, for: [keys[1]])
+        XCTAssertEqual(decisions.decision(keys[0], keys[1]), .keepBoth)
+        XCTAssertTrue(decisions.isKept(keys[0]))
+        XCTAssertFalse(decisions.isProtected(keys[1]))
+        XCTAssertEqual(rows().map(\.ids), [["A", "B"]])
     }
 
     @MainActor func testPairRankingPersistsTheDecidingMetric() async throws {
@@ -175,7 +119,7 @@ final class CleanupComparisonTests: XCTestCase {
         let text = try XCTUnwrap(row.keeperExplanation(photos: photos))
         XCTAssertTrue(text.contains("A.jpg") && text.contains("C.jpg"))
         XCTAssertFalse(text.contains("B.jpg"))
-        try decisions.setLocked(true, for: XCTUnwrap(photos["C"]?.key))
+        try decisions.retain([XCTUnwrap(photos["C"]?.key)])
         XCTAssertTrue(try group().keeperReasons.isEmpty)
         XCTAssertNil(try group().keeperExplanation(photos: photos))
 
@@ -199,16 +143,16 @@ final class CleanupComparisonTests: XCTestCase {
         }
         let crop = CGRect(x: 0.1, y: 0.2, width: 0.6, height: 0.5)
         let matches = [match("A", "B"), match("B", "C"), match("C", "A"), match("C", "D", crop: crop)]
-        try decisions.setLocked(true, for: photos["B"]!.key)
+        try decisions.retain([XCTUnwrap(photos["B"]?.key)])
         func rows() -> [CleanupRow] {
             CleanupReviewState.matchRows(.visual, matches: matches, photos: photos, decisions: decisions)
         }
         XCTAssertEqual(rows().count, 2)
         XCTAssertEqual(rows().first { Set($0.ids) == ["A", "B", "C"] }?.keeper, "B")
-        XCTAssertNil(rows().first { Set($0.ids) == ["A", "B", "C"] }?.keeperVotes, "The lock takes precedence over pair comparisons")
+        XCTAssertNil(rows().first { Set($0.ids) == ["A", "B", "C"] }?.keeperVotes, "Keeping a photo takes precedence over pair comparisons")
         XCTAssertEqual(rows().first { $0.ids == ["D", "C"] }?.keeperVotes, 1, "Only count comparisons in the displayed group")
         XCTAssertEqual(rows().first { $0.ids == ["D", "C"] }?.crop, crop)
-        try decisions.setDecision(.later, between: photos["A"]!.key, and: photos["C"]!.key)
+        try decisions.setDecision(.keepBoth, between: photos["A"]!.key, and: photos["C"]!.key)
         XCTAssertEqual(rows().count, 3)
         XCTAssertFalse(rows().contains { $0.ids.contains("A") && $0.ids.contains("C") })
     }
@@ -391,7 +335,7 @@ final class CleanupComparisonTests: XCTestCase {
                 $0.identifier?.rawValue == "cleanup.\(key).\(side)" && !$0.isHidden && $0.isEnabled
             })
         }
-        view.updateActions(["0": ["keep", "stage", "seen", "lock"], "3": ["keep", "stage", "seen", "lock"]])
+        view.updateActions(["0": ["keep", "stage"], "3": ["keep", "stage"]])
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             view.appearance = NSAppearance(named: appearance)
             view.layoutSubtreeIfNeeded()
@@ -401,7 +345,8 @@ final class CleanupComparisonTests: XCTestCase {
                 XCTAssertGreaterThan(pane.bounds.height, 100)
             }
             for side in 0...1 {
-                let buttons = try ["keep", "stage", "seen", "lock"].map { try button($0, side) }
+                let buttons = try ["keep", "stage"].map { try button($0, side) }
+                XCTAssertEqual(panels[side].subviews.compactMap { $0 as? CleanupActionButton }.count, 3)
                 XCTAssertTrue(buttons.allSatisfy { panels[side].bounds.contains($0.frame) && $0.frame.width >= 24 })
                 XCTAssertTrue(buttons.allSatisfy { $0.frame.minY == buttons[0].frame.minY && $0.frame.maxY == buttons[0].frame.maxY })
                 XCTAssertNotEqual(buttons[0].imagePosition, .imageOnly)
@@ -416,18 +361,23 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertEqual(view.activeID, "3")
         XCTAssertEqual(panes.map(\.isActive), [false, true])
         try button("keep", 0).performClick(nil)
-        try button("stage", 1).performClick(nil)
-        try button("lock", 1).performClick(nil)
-        XCTAssertEqual(actions, ["keep-0", "stage-3", "lock-3"])
+        XCTAssertEqual(actions, ["keep-0"])
+        XCTAssertTrue(window.makeFirstResponder(panes[1].imageView))
         panes[1].imageView.zoomIn()
         view.togglePreview()
         let zoom = panes[1].imageView.viewState.zoom
-        items[3] = .init(id: "3", title: "updated.jpg", detail: "4096 × 3072 · 5 MB", crop: nil, locked: true)
+        items[3] = .init(id: "3", title: "updated.jpg", detail: "4096 × 3072 · 5 MB", crop: nil, kept: true)
         view.refreshItems(items)
-        view.updateActions(["3": ["unlock"]])
+        view.updateActions(["3": ["keep", "stage"]])
         view.layoutSubtreeIfNeeded()
-        try button("unlock", 1).performClick(nil)
-        XCTAssertEqual(actions.last, "unlock-3")
+        let badges = try XCTUnwrap(panels[1].subviews.compactMap { $0 as? CleanupComparisonBadges }.first)
+        XCTAssertFalse(badges.isHidden)
+        XCTAssertEqual(badges.toolTip, cleanupText("kept"))
+        XCTAssertEqual(badges.accessibilityRole(), .staticText)
+        let stage = try button("stage", 1)
+        XCTAssertEqual(stage.toolTip, cleanupToolTip(stage.title, shortcut: "⌫"))
+        stage.performClick(nil)
+        XCTAssertEqual(actions, ["keep-0", "stage-3"])
         XCTAssertEqual(view.activeID, "3")
         XCTAssertTrue(panels[0].isHidden)
         XCTAssertTrue(panels[1].subviews.compactMap { $0 as? NSButton }.contains { $0.title.contains("updated.jpg") && $0.state == .on })
@@ -471,21 +421,21 @@ final class CleanupComparisonTests: XCTestCase {
     @MainActor func testEnglishActionTitlesFitCompactAndWideCards() throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 270))
-        view.show(group(2), selected: []) { _, _ in nil }
-        let titles = ["keep": "Keep only this photo", "stage": "Add to pending deletion", "seen": "Mark as seen"]
-        view.updateActions(["0": ["keep", "stage", "seen", "lock"]])
-        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
-        for (key, title) in titles {
+        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? CleanupActionButton }
+        for (key, title, count) in [("stage", "Add to pending deletion", 3), ("unstage", "Remove from pending deletion", 1)] {
+            view.show(group(count), selected: []) { _, _ in nil }
+            view.updateActions(["0": count == 3 ? ["keep", key] : [key]])
             let button = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.\(key).0" })
+            let card = try XCTUnwrap(button.superview)
             button.title = title // XCTest runs without the application's localization bundle.
-        }
-        for width in [1408, 608] {
-            view.setFrameSize(NSSize(width: width, height: 270))
-            view.layoutSubtreeIfNeeded()
-            for button in buttons where titles.values.contains(button.title) && !button.isHidden {
-                if width == 1408 || button.title == titles["keep"] { XCTAssertNotEqual(button.imagePosition, .imageOnly) }
+            for width in [1408, 608] {
+                view.setFrameSize(NSSize(width: width, height: 270))
+                view.layoutSubtreeIfNeeded()
+                XCTAssertFalse(button.isHidden)
+                XCTAssertTrue(card.bounds.contains(button.frame))
+                if width == 1408 || count == 1 { XCTAssertNotEqual(button.imagePosition, .imageOnly) }
                 if button.imagePosition != .imageOnly {
-                    XCTAssertGreaterThan(button.frame.width, button.attributedTitle.size().width + 26, button.title)
+                    XCTAssertGreaterThan(button.frame.width, button.attributedTitle.size().width + 26, title)
                 }
             }
         }
@@ -496,6 +446,7 @@ final class CleanupComparisonTests: XCTestCase {
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 300))
         let items = group(4)
         view.show(Array(items.prefix(2)), selected: ["0", "1"]) { _, _ in nil }
+        view.updateActions(["0": ["keep", "stage"], "1": ["keep", "stage"]], pair: true)
         view.layoutSubtreeIfNeeded()
         let children = view.subviews.flatMap(\.subviews)
         let buttons = children.compactMap { $0 as? NSButton }
@@ -503,9 +454,15 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertEqual(checks.count, 2)
         XCTAssertTrue(checks.allSatisfy(\.isHidden))
         XCTAssertEqual(children.compactMap { $0 as? NSTextField }.filter { !$0.isHidden && $0.stringValue == items[0].title }.count, 2)
+        let pairActions = buttons.compactMap { $0 as? CleanupActionButton }.filter { !$0.isHidden }
+        XCTAssertEqual(pairActions.compactMap { $0.identifier?.rawValue }.sorted(), ["cleanup.keep.0", "cleanup.keep.1"])
+        for button in pairActions {
+            let title = cleanupPairChoice(side: button.tag, compact: false)
+            XCTAssertEqual(button.toolTip, cleanupToolTip(title, shortcut: String(button.tag + 1)))
+        }
         view.show(items, selected: []) { _, _ in nil }
         view.keepImpact = { $0 == "2" ? 1 : 3 }
-        view.updateActions(Dictionary(uniqueKeysWithValues: items.map { ($0.id, ["keep", "stage", "lock"]) }))
+        view.updateActions(Dictionary(uniqueKeysWithValues: items.map { ($0.id, ["keep", "stage"]) }))
         let keep = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.keep.1" })
         XCTAssertTrue(checks.allSatisfy { !$0.isHidden })
         for width in [608, 1408, 608] {
@@ -518,7 +475,7 @@ final class CleanupComparisonTests: XCTestCase {
             XCTAssertGreaterThan(keep.frame.width, keep.attributedTitle.size().width)
         }
         view.moveCandidate(by: 1)
-        XCTAssertTrue(keep.title.contains("1"), "The other two photos are protected, so this is not an exclusive keep")
+        XCTAssertTrue(keep.title.contains("1"), "The title shows how many photos the action queues")
         XCTAssertTrue(keep.toolTip?.contains("1") == true)
         XCTAssertFalse(keep.toolTip?.contains("3") == true)
     }
@@ -552,6 +509,8 @@ final class CleanupComparisonTests: XCTestCase {
         var selections: [Set<String>] = []
         view.onSelection = { selections.append($0) }
         var items = group(2000)
+        items[1].kept = true
+        items[1].suggested = true
         items[2].staged = true
         view.show(items, selected: ["1"]) { _, size in
             guard size < 2048 else { return nil }
@@ -565,6 +524,10 @@ final class CleanupComparisonTests: XCTestCase {
         try await waitUntil { pending.count >= 3 }
         XCTAssertLessThanOrEqual(pending.count, 4)
         XCTAssertLessThan(grid.visibleItems().count, 30)
+        let kept = try XCTUnwrap(grid.item(at: IndexPath(item: 1, section: 0))).view
+        let keptLabel = "\(items[1].title), \(cleanupText("kept"))"
+        XCTAssertEqual(kept.accessibilityLabel(), keptLabel)
+        XCTAssertEqual(kept.toolTip, keptLabel)
         let staged = try XCTUnwrap(grid.item(at: IndexPath(item: 2, section: 0)))
         XCTAssertTrue(staged.view.accessibilityLabel()?.contains(cleanupText("pending")) == true)
         let click = try XCTUnwrap(grid.onClick)
@@ -582,13 +545,22 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertEqual(view.activeID, "1504")
         XCTAssertTrue(grid.visibleRect.intersects(try XCTUnwrap(grid.layoutAttributesForItem(at: IndexPath(item: 1504, section: 0))).frame))
         view.show(group(1), selected: []) { _, _ in nil }
-        view.updateActions(["0": ["unstage", "seen"]])
+        view.updateActions(["0": ["unstage"]])
         XCTAssertTrue(strip.isHidden)
         XCTAssertNil(view.photoID(side: 1))
         XCTAssertEqual(view.activeID, "0")
-        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
-        XCTAssertTrue(buttons.contains { $0.identifier?.rawValue == "cleanup.unstage.0" })
-        XCTAssertTrue(buttons.contains { $0.identifier?.rawValue == "cleanup.seen.0" })
+        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? CleanupActionButton }
+            .filter { !$0.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(buttons.compactMap { $0.identifier?.rawValue }, ["cleanup.unstage.0"])
+        let unstage = try XCTUnwrap(buttons.first)
+        XCTAssertEqual(unstage.toolTip, cleanupToolTip(unstage.title, shortcut: "⌫"))
+        var unstaged = [String]()
+        view.onAction = { action, id in
+            XCTAssertEqual(action, "unstage")
+            unstaged.append(id)
+        }
+        unstage.performClick(nil)
+        XCTAssertEqual(unstaged, ["0"])
         pending.forEach { $0.resume() }
         try await waitUntil { cancelled == pending.count }
         XCTAssertLessThanOrEqual(pending.count, 4)
@@ -622,7 +594,7 @@ final class CleanupComparisonTests: XCTestCase {
         images[1].onImageFrameChange = { [weak candidate = images[1]] in
             if let candidate, candidate.currentImage != nil { frames.append(candidate.viewState) }
         }
-        items[2].locked = true
+        items[2].kept = true
         view.refreshItems(items.reversed())
         pending.removeValue(forKey: "2")?.resume(returning: current)
         try await waitUntil { images[1].currentImage === current }
@@ -643,61 +615,59 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertTrue(images.allSatisfy { $0.viewState.fit })
     }
 
-    @MainActor func testCardTargetsStayPutWhenLockOrScanChangesAvailability() throws {
+    @MainActor func testCardTargetsStayPutWhenQueueCountOrAvailabilityChanges() throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 255))
         let items = group(3)
         var count = 2
         view.keepImpact = { _ in count }
         view.show(items, selected: []) { _, _ in nil }
-        let actions = ["keep", "stage", "lock"]
         let panel = try XCTUnwrap(view.subviews.first { $0.subviews.contains { $0 is ComparePane } })
         let pane = try XCTUnwrap(panel.subviews.first { $0 is ComparePane })
-        func frame(_ key: String) throws -> NSRect {
-            try XCTUnwrap(panel.subviews.first { $0.identifier?.rawValue == "cleanup.\(key).0" && !$0.isHidden }).frame
-        }
+        let buttons = panel.subviews.compactMap { $0 as? CleanupActionButton }
+        let keep = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.keep.0" })
+        let stage = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.stage.0" })
         for height in [255, 256] { // 195 and 196 pt panels straddle the detail-row breakpoint.
             view.setFrameSize(NSSize(width: 608, height: height))
             count = 2
-            view.updateActions(["0": actions, "1": actions])
+            view.updateActions(["0": ["keep", "stage"], "1": ["keep", "stage"]])
             view.layoutSubtreeIfNeeded()
-            let keep = try frame("keep"), stage = try frame("stage"), lock = try frame("lock"), canvas = pane.frame
+            let frames = [keep.frame, stage.frame, pane.frame]
             count = 1
-            view.updateActions(["0": ["keep", "stage", "lock"], "1": ["keep", "unlock"]])
+            view.updateActions(["0": ["keep"], "1": ["keep", "stage"]])
             view.layoutSubtreeIfNeeded()
-            XCTAssertEqual(try frame("keep"), keep)
-            XCTAssertEqual(try frame("stage"), stage)
-            view.updateActions(["0": ["keep", "unlock"], "1": actions])
-            view.layoutSubtreeIfNeeded()
-            XCTAssertEqual(try frame("unlock"), lock)
-            XCTAssertEqual(try frame("keep"), keep)
+            XCTAssertTrue(keep.isEnabled)
+            XCTAssertFalse(stage.isHidden || stage.isEnabled)
+            XCTAssertTrue(keep.toolTip?.contains("1") == true)
+            XCTAssertEqual([keep.frame, stage.frame, pane.frame], frames)
             view.updateActions([:])
             view.layoutSubtreeIfNeeded()
-            XCTAssertEqual(pane.frame, canvas)
+            XCTAssertEqual([keep.frame, stage.frame, pane.frame], frames)
         }
     }
 
-    @MainActor func testUnavailableActionsStayVisibleWithoutRetargetingOrLeakingIntoHistory() throws {
+    @MainActor func testUnavailableActionsStayVisibleAndResumeOnTheCurrentCandidate() throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 608, height: 300))
         let items = group(3)
         view.show(items, selected: []) { _, _ in nil }
-        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }
+        let buttons = view.subviews.flatMap(\.subviews).compactMap { $0 as? CleanupActionButton }
         func button(_ key: String, _ side: Int) throws -> NSButton {
             try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "cleanup.\(key).\(side)" })
         }
         var clicks = [String]()
         view.onAction = { clicks.append("\($0)-\($1)") }
-        let actions = ["0": ["stage", "lock"], "1": ["keep", "unlock"], "2": ["keep", "lock"]]
-        view.updateActions(actions)
+        view.restriction = { key, id in "\(key) unavailable for photo \(id)" }
+        view.updateActions(["0": ["stage"], "1": ["keep"], "2": ["keep"]])
         view.layoutSubtreeIfNeeded()
         let keep = try button("keep", 0), stage = try button("stage", 1)
         XCTAssertFalse(keep.isHidden || stage.isHidden)
         XCTAssertFalse(keep.isEnabled || stage.isEnabled)
         XCTAssertTrue(try button("stage", 0).isEnabled && button("keep", 1).isEnabled)
+        XCTAssertEqual(stage.accessibilityHelp(), "stage unavailable for photo 1")
         let frames = [keep.frame, stage.frame]
         view.moveCandidate(by: 1)
-        view.updateActions([:]) // A sync temporarily suspends all review commands.
+        view.updateActions([:], reserving: ["keep", "stage"]) // A sync temporarily suspends all review commands.
         view.layoutSubtreeIfNeeded()
         for side in 0...1 {
             for key in ["keep", "stage"] {
@@ -708,14 +678,15 @@ final class CleanupComparisonTests: XCTestCase {
             }
         }
         XCTAssertTrue(clicks.isEmpty)
-        view.updateActions(["0": ["keep", "stage", "lock"], "2": ["keep", "stage", "lock"]])
+        XCTAssertEqual(stage.accessibilityHelp(), "stage unavailable for photo 2")
+        XCTAssertTrue(stage.toolTip?.hasSuffix("stage unavailable for photo 2") == true)
+        view.updateActions(["0": ["keep", "stage"], "2": ["keep", "stage"]])
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual([keep.frame, stage.frame], frames)
+        XCTAssertNotEqual(stage.accessibilityHelp(), "stage unavailable for photo 2")
+        XCTAssertEqual(stage.toolTip, cleanupToolTip(stage.title, shortcut: "⌫"))
         stage.performClick(nil)
         XCTAssertEqual(clicks, ["stage-2"])
-        view.show(Array(items.prefix(2)), selected: []) { _, _ in nil }
-        view.updateActions([:]) // History has no per-photo decisions.
-        XCTAssertTrue(keep.isHidden && stage.isHidden)
         view.show([items[0]], selected: []) { _, _ in nil }
         view.updateActions(["0": ["unstage"]])
         XCTAssertTrue(try button("stage", 0).isHidden && keep.isHidden)

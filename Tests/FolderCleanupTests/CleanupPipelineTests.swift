@@ -380,6 +380,53 @@ import XCTest
         XCTAssertEqual(reopened.order, ["photos:fixture:0"])
     }
 
+    func testKeptRowsShowEachProtectedPhotoOnceInScanOrder() async throws {
+        let library = try provider()
+        let run = try await scan(library, FakeAssets(count: 7, modificationDate: stamp), index: CleanupIndex(root: nil))
+        let keys = try run.order.map { try XCTUnwrap(run.photos[$0]?.key) }
+        guard keys.count == 7 else { return XCTFail("Expected seven scanned photos") }
+        let decisions = try CleanupDecisions(directory: nil)
+        try decisions.retain([keys[4]])
+        try decisions.setDecision(.keepBoth, among: [keys[5], keys[3], keys[1]])
+        try decisions.setDecision(.keepBoth, between: keys[3], and: keys[4])
+        try decisions.setLocked(true, for: CleanupKey(id: keys[2].id, version: keys[2].version + "-old"))
+        try decisions.setLocked(true, for: keys[5])
+        try decisions.retain([CleanupKey(id: keys[0].id, version: keys[0].version + "-old")])
+        try decisions.retain([CleanupKey(id: "photos:fixture:outside-scope", version: "1")])
+        try decisions.setStaged(true, for: [keys[6]])
+
+        let expected = keys[1...5].map(\.id)
+        let kept = CleanupReviewState.rows(.kept, run: run, decisions: decisions)
+        XCTAssertTrue(CleanupSection.kept.flat)
+        XCTAssertEqual(kept.map(\.id), expected)
+        XCTAssertEqual(kept.map(\.ids), expected.map { [$0] })
+    }
+
+    func testSavedLegacyDecisionsLeaveExactDuplicatesToReview() async throws {
+        let (root, index) = try fixture()
+        let library = try provider()
+        let digest = SHA256.hash(data: Data("identical originals".utf8))
+        library.identity = { _ in LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)]) }
+        let run = try await scan(library, FakeAssets(count: 3, modificationDate: stamp), index: index)
+        let keys = try run.order.map { try XCTUnwrap(run.photos[$0]?.key) }
+        guard keys.count == 3 else { return XCTFail("Expected a scan of three identical photos") }
+        let directory = root.appendingPathComponent("decisions")
+        do {
+            let legacy = try CleanupDecisions(directory: directory)
+            try legacy.setDecision(.later, between: keys[0], and: keys[1])
+            try legacy.setDecision(.notSimilar, between: keys[0], and: keys[2])
+            try legacy.setDecision(.completed, between: keys[1], and: keys[2])
+        }
+        let reopened = try CleanupDecisions(directory: directory)
+        XCTAssertEqual(Set(reopened.history.map(\.kind)), [.later, .notSimilar, .completed])
+        func groups() -> Set<Set<String>> {
+            Set(CleanupReviewState.rows(.duplicate, run: run, decisions: reopened).map { Set($0.ids) })
+        }
+        XCTAssertEqual(groups(), [Set(run.order)])
+        try reopened.retain([keys[0], keys[1]])
+        XCTAssertEqual(groups(), [[keys[0].id, keys[2].id], [keys[1].id, keys[2].id]])
+    }
+
     func testLargeSavedResultDeletesSixWithoutReadingSurvivors() async throws {
         // Seed a completed scan rather than benchmarking Vision on identical images.
         let scale = ProcessInfo.processInfo.environment["EPICZ_CLEANUP_SCALE"] == "1"
@@ -430,13 +477,14 @@ import XCTest
         XCTAssertEqual(run.order.count, count - 6)
         XCTAssertEqual(run.order.first, prefix + "6")
         let decisions = try CleanupDecisions(directory: nil)
-        try decisions.setDecision(.keepBoth, between: run.photos[prefix + "6"]!.key, and: run.photos[prefix + "7"]!.key)
+        let expected = [prefix + "6", prefix + "7"]
+        try decisions.retain(expected.map { try XCTUnwrap(run.photos[$0]?.key) })
         var samples = [Double]()
         for _ in 0..<21 {
             let start = ProcessInfo.processInfo.systemUptime
-            let kept = CleanupReviewState.keptKeys(in: run.photos, decisions: decisions)
+            let kept = CleanupReviewState.rows(.kept, run: run, decisions: decisions)
             samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
-            XCTAssertEqual(kept.count, 2)
+            XCTAssertEqual(kept.map(\.ids), expected.map { [$0] })
         }
         samples.sort()
         print("Cleanup kept count=\(run.photos.count) medianMs=\(samples[10]) p95Ms=\(samples[19])")
