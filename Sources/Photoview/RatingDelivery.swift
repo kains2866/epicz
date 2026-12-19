@@ -139,6 +139,7 @@ enum RatingDelivery {
         let root: DeliveryFolder, target: URL, urls: [URL], stars: Int
         let existing: DeliveryFolder?
         let expected: [URL: RawFileSafety.FileIdentity]
+        let count: Int
 
         init(root: DeliveryFolder, stars: Int, urls: [URL]) throws {
             self.root = root
@@ -146,13 +147,12 @@ enum RatingDelivery {
             self.urls = urls
             target = root.url.appendingPathComponent(L10n.f("pro.splitFolder", "%d 星", stars), isDirectory: true)
             existing = RawFileSafety.pathExists(target) ? try DeliveryFolder(target) : nil
-            guard existing?.matches(target) != false, let snapshot = ViewerViewController.deliverySnapshot(urls) else {
+            guard existing?.matches(target) != false, let plan = ViewerViewController.deliveryPlan(urls) else {
                 throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
             }
-            expected = snapshot
+            expected = plan.snapshot
+            count = plan.groupCount
         }
-
-        var count: Int { Set(urls.map { $0.deletingPathExtension() }).count }
 
         func copy(job: Job? = nil) throws -> Int {
             guard root.available, expected.allSatisfy({ $0.value.stillMatches($0.key) }),

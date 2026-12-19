@@ -41,6 +41,20 @@ final class RatingDeliveryTests: XCTestCase {
         for file in files { XCTAssertEqual(try Data(contentsOf: file), Data(file.lastPathComponent.utf8)) }
     }
 
+    func testProgressMatchesTransferGroupsForCaseVariants() throws {
+        try fixture { root, _, _ in
+            let urls = ["Frame.dng", "frame.jpg"].map { root.appendingPathComponent($0) }
+            for file in urls { try Data(file.lastPathComponent.utf8).write(to: file) }
+            XCTAssertNil(RawFileSafety.uniquePair(in: urls))
+            let batch = try RatingDelivery.Batch(root: DeliveryFolder(root), stars: 4, urls: urls)
+            var updates = [Int]()
+            let result = RatingDelivery.run([batch], progress: { updates.append($0.remaining) })
+            XCTAssertEqual(result.failed, 0)
+            XCTAssertEqual(result.completed, batch.count)
+            XCTAssertEqual(updates, [1, 0])
+        }
+    }
+
     func testCancelBetweenGroupsKeepsTheWholeRenumberedPairAndOnlyRevealsSuccessfulFolders() throws {
         try fixture { root, files, batches in
             let stop = AtomicFlag()

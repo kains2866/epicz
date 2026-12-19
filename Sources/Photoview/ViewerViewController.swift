@@ -5278,11 +5278,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     static func deliverySnapshot(_ urls: [URL]) -> [URL: RawFileSafety.FileIdentity]? {
+        deliveryPlan(urls)?.snapshot
+    }
+
+    static func deliveryPlan(_ urls: [URL]) -> (snapshot: [URL: RawFileSafety.FileIdentity], groupCount: Int)? {
         let (groups, failed, _) = transferGroups(urls, move: false, knownGroups: [:], selectedCompanions: [:])
         guard failed == 0, !groups.isEmpty else { return nil }
         let files = Set(groups.flatMap(\.files))
         let snapshot = RawFileSafety.FileIdentity.snapshot(Array(files))
-        return snapshot.count == files.count ? snapshot : nil
+        return snapshot.count == files.count ? (snapshot, groups.count) : nil
     }
 
     static func transfer(_ urls: [URL], to target: URL, move: Bool,
