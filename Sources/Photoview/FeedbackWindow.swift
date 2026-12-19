@@ -48,13 +48,13 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         window.isReleasedWhenClosed = false
         super.init(window: window)
         build()
-        window.center()
         restoreDraft()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func show() {
+        UtilityWindowFrame.feedback.restore(window)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(textView)

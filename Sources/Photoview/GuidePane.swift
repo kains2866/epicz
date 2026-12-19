@@ -101,6 +101,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("guide.repairSearch", "修复后保留搜索和选区，改名后仍匹配的照片会继续选中。"),
                 t("guide.commandWindow", "先切回看图窗口再操作照片。从图库拷贝文件后，请在 30 分钟内粘贴。"),
                 t("guide.recordShortcut", "录制快捷键时暂停全局快捷键，按 Esc 取消录制。"),
+                t("guide.toolFrames", "工具窗口会记住位置，废纸篓和清理窗口还会记住大小。"),
                 tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
                 find,
                 t("guide.searchStop", "停止文件夹搜索会保留已显示的结果。清除筛选或退出搜索可恢复原选区。"),

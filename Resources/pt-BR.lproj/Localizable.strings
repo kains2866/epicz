@@ -2008,6 +2008,7 @@ Arraste uma pasta ou imagem para abrir";
 "guide.repairSearch" = "A busca e a seleção são mantidas. As fotos renomeadas que ainda correspondem continuam selecionadas.";
 "guide.commandWindow" = "Ative o visualizador para usar os comandos de foto. Cole os arquivos copiados do Fotos em até 30 minutos.";
 "guide.recordShortcut" = "O atalho global é pausado durante a gravação. Esc cancela.";
+"guide.toolFrames" = "As janelas de ferramentas lembram a posição. O Lixo e a Limpeza também lembram o tamanho.";
 "guide.libraryStart" = "Permita o acesso ao Fotos, abra um álbum e selecione uma foto.";
 "guide.libraryEditingPanels" = "Esc fecha primeiro o painel LUT. As informações voltam ao terminar a edição ou ao retornar de RAW/JPEG.";
 "cleanup.confirmAll" = "Mover %d fotos selecionadas para o Lixo?";

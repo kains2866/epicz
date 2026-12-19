@@ -2008,6 +2008,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.repairSearch" = "La recherche et la sélection sont conservées. Les photos renommées qui correspondent encore restent sélectionnées.";
 "guide.commandWindow" = "Activez la visionneuse pour agir sur les photos. Collez les fichiers copiés depuis Photos dans les 30 minutes.";
 "guide.recordShortcut" = "Le raccourci global est suspendu pendant l’enregistrement. Échap annule.";
+"guide.toolFrames" = "Les fenêtres d’outils conservent leur position. La Corbeille et le nettoyage conservent aussi leur taille.";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";
 "guide.libraryEditingPanels" = "Échap ferme d’abord le panneau LUT. Les informations réapparaissent après la retouche ou au retour de RAW/JPEG.";
 "cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";

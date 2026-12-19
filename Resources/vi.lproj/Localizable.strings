@@ -2008,6 +2008,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.repairSearch" = "Giữ nguyên tìm kiếm và lựa chọn. Ảnh đổi tên vẫn được chọn nếu còn khớp.";
 "guide.commandWindow" = "Kích hoạt trình xem để dùng lệnh ảnh. Dán tệp đã sao chép từ Ảnh trong vòng 30 phút.";
 "guide.recordShortcut" = "Tạm dừng phím tắt toàn cục khi ghi. Nhấn Esc để hủy.";
+"guide.toolFrames" = "Cửa sổ công cụ ghi nhớ vị trí. Thùng rác và Dọn dẹp cũng ghi nhớ kích thước.";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";
 "guide.libraryEditingPanels" = "Esc đóng bảng LUT trước. Thông tin hiện lại sau khi chỉnh sửa hoặc quay lại từ RAW/JPEG.";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";

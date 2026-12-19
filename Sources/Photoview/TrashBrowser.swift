@@ -269,7 +269,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     // MARK: - 打开与扫描
 
     func show() {
-        window?.center()
+        UtilityWindowFrame.trash.restore(window)
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         startScan()

@@ -2008,6 +2008,7 @@ Trascina una cartella o un'immagine per aprire";
 "guide.repairSearch" = "Ricerca e selezione restano attive. Le foto rinominate ancora corrispondenti restano selezionate.";
 "guide.commandWindow" = "Attiva il visualizzatore per usare i comandi delle foto. Incolla i file copiati da Foto entro 30 minuti.";
 "guide.recordShortcut" = "La scorciatoia globale è sospesa durante la registrazione. Esc annulla.";
+"guide.toolFrames" = "Le finestre degli strumenti ricordano la posizione. Cestino e Pulizia ricordano anche le dimensioni.";
 "guide.libraryStart" = "Consenti l’accesso a Foto, apri un album e seleziona una foto.";
 "guide.libraryEditingPanels" = "Esc chiude prima il pannello LUT. Le informazioni riappaiono dopo la modifica o al ritorno da RAW/JPEG.";
 "cleanup.confirmAll" = "Spostare %d foto selezionate nel Cestino?";

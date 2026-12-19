@@ -42,8 +42,9 @@ final class SettingsWindowController: NSWindowController {
     func show(_ pane: Pane? = nil) {
         let opening = window?.isVisible != true
         let screen = NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen ?? NSScreen.main
+        let restored = opening && UtilityWindowFrame.settings.restore(window, on: screen)
         root.select(pane.flatMap { p in root.panes.firstIndex { $0.id == p } } ?? root.selected,
-                    openingOn: opening ? screen : nil)
+                    openingOn: opening && !restored ? screen : nil)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -169,9 +170,10 @@ final class SettingsWindowController: NSWindowController {
                         capture(root.view, index == 0 ? "general-bottom" : "viewing-bottom")
                     }
                 }
+                let previous = w.frame
                 w.orderOut(nil)
                 show(.guide)
-                checkCenter()
+                precondition(visible.contains(w.frame) && abs(w.frame.minX - previous.minX) <= 1)
                 let field = root.panes[root.selected].vc.view.subviews.flatMap(\.subviews).compactMap { $0 as? NSSearchField }.first!
                 field.stringValue = "RAW"
                 field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))

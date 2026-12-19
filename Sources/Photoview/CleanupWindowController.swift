@@ -152,7 +152,6 @@ private final class CleanupPanel: NSWindow {
         window.title = L10n.t("cleanup.title", "清理模式")
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.delegate = self
-        window.center()
         window.contentView = CleanupBackground(frame: window.contentLayoutRect)
         build(window.contentView!)
         let notifications = NotificationCenter.default
@@ -621,6 +620,7 @@ private final class CleanupPanel: NSWindow {
     func windowDidMiniaturize(_ notification: Notification) { minimizedAt = ProcessInfo.processInfo.systemUptime }
 
     func present() {
+        UtilityWindowFrame.cleanup.restore(window, on: parent?.screen)
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         guard let panel = window as? CleanupPanel, panel.handleKey == nil else { return }
@@ -1612,6 +1612,10 @@ private final class CleanupPanel: NSWindow {
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {
+        if let window, window.frameAutosaveName == UtilityWindowFrame.cleanup.name {
+            window.saveFrame(usingName: UtilityWindowFrame.cleanup.name)
+            _ = window.setFrameAutosaveName("")
+        }
         clearFeedback()
         generation = UUID()
         if let libraryReview, let run, !stale, !detached, !changed {

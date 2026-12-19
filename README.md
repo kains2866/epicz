@@ -109,6 +109,8 @@ Photo commands follow the focused viewer. Return to it after using a tool window
 
 While you record a shortcut, the global shortcut for showing or hiding epicz pauses. Press `Esc` to stop recording without changing the binding.
 
+Settings, Feedback, the watermark editor, Trash and Cleanup remember where you left them. Trash and Cleanup also remember their size. Additional Cleanup windows open offset from one another.
+
 ## Edit a photo in the System Photo Library
 
 Use **File → Export Original Resources…** to copy the original and optional companion files into a new folder. Longer transfers show a Cancel button in the window that started the export.

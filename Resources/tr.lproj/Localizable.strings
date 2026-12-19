@@ -2008,6 +2008,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.repairSearch" = "Arama ve seçim korunur. Yeni adıyla da eşleşen fotoğraflar seçili kalır.";
 "guide.commandWindow" = "Fotoğraf komutları için görüntüleyiciyi etkinleştirin. Fotoğraflar’dan kopyalanan dosyaları 30 dakika içinde yapıştırın.";
 "guide.recordShortcut" = "Kayıt sırasında genel kestirme duraklar. Esc ile iptal edin.";
+"guide.toolFrames" = "Araç pencerelerinin konumu hatırlanır. Çöp Sepeti ve Temizleme pencerelerinin boyutu da hatırlanır.";
 "guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";
 "guide.libraryEditingPanels" = "Esc önce LUT panelini kapatır. Düzenleme bitince veya RAW/JPEG’den dönünce bilgiler yeniden görünür.";
 "cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";

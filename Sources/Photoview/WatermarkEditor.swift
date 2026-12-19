@@ -103,7 +103,6 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         build()
         history.groupsByEvent = false
         history.levelsOfUndo = 100
-        window.center()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -141,7 +140,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     func show(selecting id: UUID? = nil, from parent: NSWindow? = nil) {
         if window?.isVisible == true { window?.makeKeyAndOrderFront(nil); return }
         prepare(selecting: id, source: Self.standaloneSource(from: parent))
-        window?.center()
+        UtilityWindowFrame.watermark.restore(window, on: parent?.screen)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }

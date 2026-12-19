@@ -2008,6 +2008,7 @@ Return  表示中の画像を名称変更
 "guide.repairSearch" = "修復後も検索と選択は維持され、名前の変更後も一致する写真は選択されたままです。";
 "guide.commandWindow" = "写真を操作するにはビューアに戻ります。写真ライブラリからコピーしたファイルは30分以内にペーストしてください。";
 "guide.recordShortcut" = "記録中はグローバルショートカットが一時停止します。Esc でキャンセルします。";
+"guide.toolFrames" = "ツールウインドウの位置を記憶します。ゴミ箱と整理ウインドウはサイズも記憶します。";
 "guide.libraryStart" = "写真へのアクセスを許可し、アルバムを開いて写真を選択します。";
 "guide.libraryEditingPanels" = "Esc で先に LUT パネルを閉じます。編集を終了するか RAW/JPEG から戻ると情報が再表示されます。";
 "cleanup.confirmAll" = "チェックした%d枚の写真をゴミ箱に移動しますか？";

@@ -2020,6 +2020,7 @@ Drop a folder or image to open";
 "guide.repairSearch" = "Repairs keep your search and selection. Renamed photos stay selected if they still match.";
 "guide.commandWindow" = "Focus the viewer to use its photo commands. Paste copied Photos files within 30 minutes.";
 "guide.recordShortcut" = "The global shortcut pauses during recording. Press Esc to cancel.";
+"guide.toolFrames" = "Tool windows remember their positions. The Trash and Cleanup also remember their sizes.";
 "guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";
 "guide.libraryEditingPanels" = "Esc closes the LUT panel first. Info returns after editing or switching back from RAW/JPEG.";
 "cleanup.confirmAll" = "Move %d checked photos to the Trash?";

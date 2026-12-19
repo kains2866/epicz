@@ -33,6 +33,7 @@ enum TrashSelfTest {
         directory = dir
         defer { directory = nil }
         try checkBrowser(in: parent)
+        try checkFrameRestoration()
         print("trashtest folder=\(dir.path) external=\(Trash.externalVolume(of: dir) != nil)")
         let missing = dir.appendingPathComponent("missing.jpg")
         for local in [false, true] {
@@ -137,6 +138,40 @@ enum TrashSelfTest {
         guard let sheet = window.attachedSheet else { throw CocoaError(.fileReadUnknown) }
         window.endSheet(sheet)
         print("trashtest browser scan generations, minimum layout and details passed")
+    }
+
+    @MainActor private static func checkFrameRestoration() throws {
+        guard let visible = NSScreen.main?.visibleFrame else { throw CocoaError(.fileReadUnknown) }
+        guard Set(UtilityWindowFrame.allCases.map(\.name)).count == 5 else { throw CocoaError(.fileReadUnknown) }
+        let browser = TrashBrowserWindowController(scan: { $0([]) })
+        browser.show()
+        guard let window = browser.window else { throw CocoaError(.fileReadUnknown) }
+        let frame = NSRect(x: visible.minX + 13, y: visible.minY + 15,
+                           width: max(650, window.contentMinSize.width), height: 412)
+        window.setFrame(frame, display: true)
+        let saved = window.frame
+        browser.close()
+        browser.show()
+        defer { browser.close() }
+        print("trashtest frame before=\(saved) after=\(window.frame)")
+        guard saved == window.frame, visible.contains(window.frame) else { throw CocoaError(.fileReadUnknown) }
+        let fixed = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 240, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+        defer { fixed.close() }
+        let originalSize = fixed.frame.size
+        window.saveFrame(usingName: UtilityWindowFrame.feedback.name)
+        UtilityWindowFrame.feedback.restore(fixed)
+        guard fixed.frame.size == originalSize, abs(fixed.frame.minX - saved.minX) < 2,
+              abs(fixed.frame.maxY - saved.maxY) < 2 else { throw CocoaError(.fileReadUnknown) }
+        let first = CleanupWindowController(parent: window, source: .folder(FolderModel())) { _ in }
+        let second = CleanupWindowController(parent: window, source: .folder(FolderModel())) { _ in }
+        defer { second.close(); first.close() }
+        first.present()
+        second.present()
+        guard let a = first.window, let b = second.window, a.frame.origin != b.frame.origin,
+              a.frameAutosaveName != b.frameAutosaveName, visible.contains(a.frame), visible.contains(b.frame) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("trashtest concurrent Cleanup frames \(a.frame) and \(b.frame), fixed size \(fixed.frame.size)")
     }
 
     static func scanOnly(limit: Int) {

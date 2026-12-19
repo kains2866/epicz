@@ -2008,6 +2008,7 @@ Arrastra una carpeta o imagen para abrir";
 "guide.repairSearch" = "Se conservan la búsqueda y la selección. Las fotos renombradas que aún coincidan siguen seleccionadas.";
 "guide.commandWindow" = "Activa el visor para usar los comandos de foto. Pega los archivos copiados de Fotos en 30 minutos.";
 "guide.recordShortcut" = "El atajo global se pausa durante la grabación. Pulsa Esc para cancelar.";
+"guide.toolFrames" = "Las ventanas de herramientas recuerdan su posición. La Papelera y Limpieza también recuerdan su tamaño.";
 "guide.libraryStart" = "Permite el acceso a Fotos, abre un álbum y selecciona una foto.";
 "guide.libraryEditingPanels" = "Esc cierra primero el panel LUT. La información vuelve al terminar de editar o al volver de RAW/JPEG.";
 "cleanup.confirmAll" = "¿Mover %d fotos seleccionadas a la papelera?";
