@@ -481,6 +481,8 @@ Return  表示中の画像を名称変更
 "update.stay" = "アプリを終了しない";
 "update.browserFailed" = "ブラウザを開けませんでした。もう一度試すか、このウインドウを閉じてください。";
 "update.cancelling" = "キャンセル中…";
+"update.readyTitle" = "アップデート %@ の準備完了";
+"update.waitingTitle" = "%@ の終了を待っています";
 "update.restart" = "終了してアップデート";
 "update.ready" = "検証が完了しました。終了するとアップデートをインストールしてアプリを再度開きます。";
 "update.title" = "Flipic %@ にアップデート中";

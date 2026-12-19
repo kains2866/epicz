@@ -481,6 +481,8 @@ Return  현재 이미지 이름 변경
 "update.stay" = "앱에 머무르기";
 "update.browserFailed" = "브라우저를 열 수 없습니다. 다시 시도하거나 이 윈도우를 닫으세요.";
 "update.cancelling" = "취소하는 중…";
+"update.readyTitle" = "업데이트 %@ 준비 완료";
+"update.waitingTitle" = "%@ 종료 대기 중";
 "update.restart" = "종료 및 업데이트";
 "update.ready" = "업데이트를 검증했습니다. 앱을 종료하면 업데이트를 설치한 후 다시 엽니다.";
 "update.title" = "Flipic %@(으)로 업데이트 중";

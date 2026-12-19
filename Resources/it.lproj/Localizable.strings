@@ -481,6 +481,8 @@ Trascina una cartella o un'immagine per aprire";
 "update.stay" = "Rimani nell’app";
 "update.browserFailed" = "Impossibile aprire il browser. Riprova o chiudi questa finestra.";
 "update.cancelling" = "Annullamento…";
+"update.readyTitle" = "Aggiornamento %@ pronto";
+"update.waitingTitle" = "In attesa della chiusura di %@";
 "update.restart" = "Esci e aggiorna";
 "update.ready" = "Aggiornamento verificato. Esci per installarlo e riaprire l’app.";
 "update.title" = "Aggiornamento a Flipic %@";

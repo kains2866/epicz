@@ -148,6 +148,8 @@ Choose **epicz → Check for Updates…** to check at any time, view release not
 
 During verification, **Cancel After Verification** keeps epicz open. **Cancel and Quit** waits for verification to finish, cancels the update and then checks for unsaved work. Choose **Stay in App** while waiting to withdraw the quit request.
 
+`Return` confirms **Quit and Update** only when the update is ready and its window is in front. `Esc` cancels the download or the pending installation. During verification it requests cancellation after verification. If you have already requested a quit, `Esc` keeps epicz open. Once the update is scheduled, **Hide** leaves it scheduled.
+
 In-app updates use [Sparkle](https://sparkle-project.org/) to verify the signed feed and ZIP against a public key embedded in epicz. Apple notarization is separate. The first installation may still require approval in System Settings.
 
 ## Build and test

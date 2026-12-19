@@ -493,6 +493,8 @@ Drop a folder or image to open";
 "update.stay" = "Stay in App";
 "update.browserFailed" = "Couldn’t open the browser. Try again or close this window.";
 "update.cancelling" = "Cancelling…";
+"update.readyTitle" = "Update %@ is ready";
+"update.waitingTitle" = "Waiting for %@ to quit";
 "update.restart" = "Quit and Update";
 "update.ready" = "Update verified. Quit to install the update and reopen the app.";
 "update.title" = "Updating to Flipic %@";

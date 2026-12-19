@@ -55,7 +55,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         shutil.copytree(catalog, contents / 'Resources' / catalog.name)
     binary = contents / 'MacOS/Flipic'
     sources = ['AppInfo', 'L10n', 'UpdateChecker', 'UpdateProgressWindow', 'SparkleUpdate']
-    run('swiftc', '-swift-version', '5', '-DEPICZ_SPARKLE', '-F', artifact, '-Xlinker', '-rpath', '-Xlinker',
+    run('swiftc', '-swift-version', '5', '-DEPICZ_SPARKLE', '-DEPICZ_UPDATE_FIXTURE', '-F', artifact, '-Xlinker', '-rpath', '-Xlinker',
         '@executable_path/../Frameworks', *[f'Sources/Photoview/{name}.swift' for name in sources],
         'scripts/test_sparkle_update.swift', '-o', binary)
     run('bash', 'scripts/sign_sparkle.sh', app)

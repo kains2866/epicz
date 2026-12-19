@@ -458,6 +458,8 @@ enum CleanupMutationSelfTest {
         submit([item])
         try check(source.requests.count == 1 && source.requests[0].0 == [item] && results.count == 4)
         try check(mutation.isBusy && CleanupMutation.busy && !mutation.canUndo)
+        try check(AppDelegate.updateBlocker(in: NSApp) != nil)
+        try check(AppDelegate().applicationShouldTerminate(NSApp) == .terminateCancel && mutation.isBusy)
         guard let review = source.transactionCheck else { throw Failure.check(#line) }
         try testStalledReview(review)
         source.requests[0].1(.failure(.cancelled))

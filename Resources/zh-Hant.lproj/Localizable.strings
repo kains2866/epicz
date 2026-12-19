@@ -481,6 +481,8 @@ Return  重新命名目前圖片
 "update.stay" = "留在 App 中";
 "update.browserFailed" = "無法打開瀏覽器。請再試一次或關閉此視窗。";
 "update.cancelling" = "正在取消…";
+"update.readyTitle" = "更新 %@ 已就緒";
+"update.waitingTitle" = "正在等待 %@ 結束";
 "update.restart" = "結束並更新";
 "update.ready" = "新版已驗證。結束後將安裝更新並重新開啟應用程式。";
 "update.title" = "正在更新到 Flipic %@";

@@ -27,7 +27,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         if UpdateChecker.currentVersion == "2.0.0" {
             precondition(UserDefaults.standard.string(forKey: "preserved") == "fixture")
             UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
-            try! Data("reopened".utf8).write(to: root.appendingPathComponent("reopened"))
+            try! Data("reopened".utf8).write(to: root.appendingPathComponent("reopened"), options: .withoutOverwriting)
             NSApp.terminate(nil)
             return
         }
@@ -51,6 +51,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         let update = UpdateChecker.Installation(version: "2.0.0", feed: base.appendingPathComponent("appcast.xml"),
                                                 archive: archive, bytes: UInt64(args[3])!)
         let release = UpdateChecker.Release(version: update.version, download: base, notes: base, installation: update)
+        if mode == "blocked" { exerciseCallbacks(update, url: base) }
         precondition(AppUpdate.start(release))
         precondition(AppUpdate.focusCurrent())
         precondition(!AppUpdate.start(release), "Focusing a session must not accept another offer")
@@ -63,6 +64,11 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         if AppUpdate.deferQuitForConfirmation() { return .terminateCancel }
         if mode == "verify-quit" { precondition(pressed && !AppUpdate.inProgress) }
         if mode == "blocked", AppUpdate.inProgress { fatalError("Installed before resolving blockers") }
+        if mode == "blocked", !declined {
+            precondition(blockers == ["Pending write"])
+            declined = true
+            return .terminateCancel
+        }
         if mode == "retry", !declined {
             declined = true
             AppUpdate.quitDeclined()
@@ -72,10 +78,85 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
+    // Drive callbacks in a deterministic order before starting the real signed upgrade.
+    private func exerciseCallbacks(_ update: UpdateChecker.Installation, url: URL) {
+        let preflight = AppUpdate.preflight
+        defer { AppUpdate.preflight = preflight }
+        var cancels = 0, skips = 0, acknowledgements = 0, installs = 0, retries = 0
+        func button(_ id: String) -> NSButton {
+            func find(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            let windows = NSApp.windows.compactMap { $0 as? UpdateProgressWindow }.filter(\.isVisible)
+            precondition(windows.count == 1)
+            return find(windows[0].contentView!)!
+        }
+        let verify = SparkleUpdate.fixture(update, url)
+        verify.showUserInitiatedUpdateCheck { cancels += 1 }
+        verify.showDownloadInitiated { cancels += 1 }
+        verify.showDownloadDidStartExtractingUpdate()
+        button("update.quitAfterVerification").performClick(nil)
+        button("update.cancel").performClick(nil) // Stay in the app, but still cancel the update.
+        verify.showReady { choice in precondition(choice == .skip); skips += 1 }
+        precondition(AppUpdate.deferQuitForConfirmation() && skips == 1 && cancels == 0)
+        verify.dismissUpdateInstallation()
+        let failure = SparkleUpdate.fixture(update, url)
+        verify.dismissUpdateInstallation()
+        failure.showUpdaterError(CocoaError(.fileReadCorruptFile)) {
+            precondition(SparkleUpdate.active === failure)
+            acknowledgements += 1
+            failure.dismissUpdateInstallation()
+        }
+        precondition(acknowledgements == 0)
+        button("update.dismiss").performClick(nil)
+        precondition(acknowledgements == 1 && !AppUpdate.inProgress)
+        let download = SparkleUpdate.fixture(update, url)
+        download.showUserInitiatedUpdateCheck { cancels += 1 }
+        download.showDownloadInitiated { cancels += 1 }
+        let cancel = button("update.cancel")
+        cancel.performClick(nil)
+        cancel.performClick(nil)
+        download.showUpdaterError(CocoaError(.userCancelled)) { acknowledgements += 1 }
+        download.dismissUpdateInstallation()
+        precondition(cancels == 1 && acknowledgements == 2)
+        let pending = SparkleUpdate.fixture(update, url)
+        AppUpdate.preflight = { .init(reason: "Final draft", resolve: nil) }
+        pending.showReady { choice in precondition(choice == .install); installs += 1 }
+        button("update.restart").performClick(nil)
+        let recheck = button("update.recheck")
+        AppUpdate.preflight = { nil }
+        recheck.performClick(nil)
+        recheck.performClick(nil)
+        precondition(installs == 0, "Rechecking a draft must never consent to installation")
+        button("update.restart").performClick(nil)
+        AppUpdate.preflight = { .init(reason: "Late write", resolve: nil) }
+        pending.showInstallingUpdate(withApplicationTerminated: false) { retries += 1 }
+        precondition(button("update.hide").isEnabled)
+        AppUpdate.quitDeferred()
+        precondition(button("update.hide").isEnabled)
+        precondition(!button("update.restart").isEnabled)
+        pending.quitDeclined()
+        let retry = button("update.restart")
+        retry.performClick(nil)
+        precondition(retries == 0)
+        AppUpdate.preflight = { nil }
+        retry.performClick(nil)
+        retry.performClick(nil)
+        pending.showInstallingUpdate(withApplicationTerminated: true) { retries += 1 }
+        pending.quitDeclined()
+        precondition(!retry.isEnabled && retries == 1 && installs == 1)
+        pending.dismissUpdateInstallation()
+        NSLog("Fixture counts: skip=%d install=%d acknowledge=%d retry=%d cancellation=%d", skips, installs, acknowledgements, retries, cancels)
+    }
+
     private func exerciseBrowserFailure() {
         let test = UpdateProgressWindow(version: "2.0.0", onCancel: {})
         var attempts = 0, dismissals = 0
-        test.failed("Fixture failure", dismiss: { dismissals += 1 }, open: { attempts += 1; return false })
+        let originalHeight = test.frame.height
+        test.failed(String(repeating: "Fixture failure with a long description. ", count: 9),
+                    dismiss: { dismissals += 1 }, open: { attempts += 1; return false })
+        precondition(test.frame.height > originalHeight)
         func button(_ id: String, in view: NSView) -> NSButton? {
             if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
             return view.subviews.compactMap { button(id, in: $0) }.first
@@ -95,6 +176,9 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         if !AppUpdate.inProgress {
             if mode == "verify-quit" { return } // Only the driver's deferred quit may finish this run.
             if mode == "blocked" && pressed {
+                precondition(applicationShouldTerminate(NSApp) == .terminateCancel)
+                precondition(!AppUpdate.inProgress && declined && blockers == ["Pending write"])
+                blockers.removeAll()
                 precondition(applicationShouldTerminate(NSApp) == .terminateNow)
                 NSApp.terminate(nil)
                 return
@@ -109,6 +193,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         let buttons = views.compactMap { $0 as? NSButton }.filter { !$0.isHidden && $0.isEnabled }
         let cancel = buttons.first(where: { $0.identifier?.rawValue == "update.cancel" })
         if let dismiss = buttons.first(where: { $0.identifier?.rawValue == "update.dismiss" }) {
+            precondition(window.title.contains(AppInfo.name) && !buttons.contains { $0.keyEquivalent == "\r" })
             precondition(!observedError && ["tamper", "wrong-feed", "downgrade", "wrong-app", "broken-app"].contains(mode))
             precondition(buttons.contains { $0.identifier?.rawValue == "update.browser" })
             other.makeKeyAndOrderFront(nil)
@@ -143,6 +228,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         guard let restart = buttons.first(where: { $0.identifier?.rawValue == "update.restart" }) else { return }
         if pressed {
             if declined && !retried {
+                precondition(restart.keyEquivalent.isEmpty)
                 retried = true
                 restart.performClick(nil)
                 precondition(!restart.isEnabled, "Retry rearmed while an attempt was in flight")
@@ -158,6 +244,13 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         pressed = true
         precondition(applicationShouldTerminate(NSApp) == .terminateCancel && !declined)
         precondition(!content.hasAmbiguousLayout && restart.frame.width >= restart.fittingSize.width - 1)
+        precondition(window.title.contains(AppInfo.name) && window.title.contains("2.0.0"))
+        precondition(restart.keyEquivalent == (window.isKeyWindow ? "\r" : ""))
+        let repeated = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                       charactersIgnoringModifiers: "\r", isARepeat: true, keyCode: 36)!
+        window.sendEvent(repeated)
+        precondition(restart.isEnabled && !declined)
         if let output = ProcessInfo.processInfo.environment["EPICZ_FIXTURE_SCREENSHOTS"],
            let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
             content.cacheDisplay(in: content.bounds, to: bitmap)
@@ -167,13 +260,15 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         NSLog("Verified, ready for user choice: %@", mode)
         if mode == "blocked" {
             restart.performClick(nil)
+            precondition(restart.keyEquivalent.isEmpty)
             let resolve = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "update.resolve" }!
             for reason in blockers.dropLast() {
                 precondition(!resolve.isHidden && views.compactMap { ($0 as? NSTextField)?.stringValue }.contains(reason))
                 resolve.performClick(nil)
             }
             precondition(blockers == ["Pending write"] && applicationShouldTerminate(NSApp) == .terminateCancel)
-            restart.performClick(nil)
+            let recheck = descendants(content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "update.recheck" }!
+            recheck.performClick(nil)
             precondition(cancel?.isEnabled == true, "An unresolved blocker must leave Cancel available")
             cancel!.performClick(nil)
             staleResolution?()

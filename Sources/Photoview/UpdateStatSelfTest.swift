@@ -31,6 +31,33 @@ enum UpdateStatSelfTest {
         defaults.set(false, forKey: "autoCheckUpdates")
         check(!UpdateChecker.autoCheckEnabled(defaults), "autoCheck: false -> off")
         defaults.removePersistentDomain(forName: suite)
+        let progress = UpdateProgressWindow(version: "2.0.0", onCancel: {})
+        func checkWindow(_ state: String, primary: Bool = false) {
+            func buttons(_ view: NSView) -> [NSButton] {
+                if view.isHidden { return [] }
+                if let button = view as? NSButton { return [button] }
+                return view.subviews.flatMap(buttons)
+            }
+            guard let content = progress.contentView else { check(false, "missing update content"); return }
+            content.layoutSubtreeIfNeeded()
+            let visible = buttons(content)
+            check(progress.title.contains(AppInfo.name) && !progress.title.contains("Flipic"), "\(state) uses the packaged name")
+            check(visible.allSatisfy { $0.frame.width >= $0.fittingSize.width - 1 }, "\(state) actions fit")
+            check(visible.filter { $0.keyEquivalent == "\r" }.count == (primary && progress.isKeyWindow ? 1 : 0),
+                  "\(state) default key")
+        }
+        checkWindow("connecting")
+        progress.verifying { _ in }
+        checkWindow("verifying")
+        progress.ready { _ in }
+        checkWindow("ready", primary: true)
+        progress.blocked(L10n.f("update.draft", "请先处理「%@」中未保存的修改。", "Fixture"), resolve: {}, recheck: {}, abandon: {})
+        checkWindow("blocked")
+        progress.installing(reason: nil, resolve: nil, retry: {})
+        checkWindow("scheduled")
+        progress.failed("Fixture", dismiss: {}, open: { false })
+        checkWindow("failed")
+        progress.close()
         if let app = NSApp.delegate as? AppDelegate {
             let controllers = (0..<3).map { _ in app.newViewerWindow() }
             defer { controllers.forEach { $0.close() } }

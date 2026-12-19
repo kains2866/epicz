@@ -148,6 +148,15 @@ enum ViewerLUTKeyboardSelfTest {
         let source = viewer.folder.current?.url
         viewer.imageView.rotate(clockwise: 1)
         try expect(viewer.protectsEditDraft, "rotation did not protect the folder")
+        let blocker = AppDelegate.updateBlocker(in: NSApp)
+        try expect(blocker?.resolve != nil, "update missed the pending folder rotation")
+        var returnedToUpdate = false
+        blocker?.resolve? { returnedToUpdate = true }
+        let decision = try unwrap(window.attachedSheet, "update did not locate the folder draft")
+        window.endSheet(decision, returnCode: .alertThirdButtonReturn)
+        try await wait("update decision did not detach") { window.attachedSheet == nil }
+        try expect(!returnedToUpdate && viewer.protectsEditDraft && viewer.folder.current?.url == source,
+                   "staying in the editor advanced the update or changed the photo")
         Straighten.saveTarget = .copy
         Straighten.remindUnsaved = false
         viewer.isProcessing = true

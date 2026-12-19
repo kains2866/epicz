@@ -1849,6 +1849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             AppUpdate.quitDeclined()
             return .terminateCancel
         }
+        AppUpdate.quitDeferred()
         let pending = DispatchGroup()
         for group in writes {
             pending.enter()

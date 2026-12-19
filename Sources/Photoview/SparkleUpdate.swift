@@ -14,6 +14,12 @@ enum AppUpdate {
     // The standalone signed fixture injects its own blockers without linking the viewer.
     static var preflight: () -> Blocker? = { nil }
 
+    static func quitDeferred() {
+        #if EPICZ_SPARKLE
+        SparkleUpdate.active?.quitDeferred()
+        #endif
+    }
+
     static func quitDeclined() {
         #if EPICZ_SPARKLE
         SparkleUpdate.active?.quitDeclined()
@@ -96,7 +102,8 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     private var retryQuit: (() -> Void)?
     private var errorAcknowledgement: (() -> Void)?
     private var showingError = false
-    private var quitPending = false
+    private enum QuitState { case available, retrySent, deferred }
+    private var quitState = QuitState.available
     private var terminated = false
     private lazy var window = UpdateProgressWindow(version: offer.version) { [weak self] in
         self?.cancelTransfer()
@@ -116,6 +123,15 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         self.offer = offer
         self.manualDownload = manualDownload
     }
+
+    #if EPICZ_UPDATE_FIXTURE
+    static func fixture(_ offer: UpdateChecker.Installation, _ url: URL) -> SparkleUpdate {
+        precondition(active == nil)
+        let driver = SparkleUpdate(offer, manualDownload: url)
+        active = driver
+        return driver
+    }
+    #endif
 
     static func start(_ offer: UpdateChecker.Installation, manualDownload: URL) -> Bool {
         if let active { active.showUpdateInFocus(); return false }
@@ -149,7 +165,10 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        guard Self.active === self, phase == .checking || phase == .cancelling else { reply(.dismiss); return }
+        guard Self.active === self, phase == .checking || phase == .cancelling else {
+            reply(state.stage == .installing ? .skip : .dismiss)
+            return
+        }
         cancelDownload = nil
         guard !cancelled, state.userInitiated, item.signingValidationStatus == .succeeded,
               !item.isInformationOnlyUpdate, !item.isDeltaUpdate, item.installationType == "application",
@@ -239,7 +258,7 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
             if let blocker = AppUpdate.preflight() { self.showBlocker(blocker); return }
             self.readyReply = nil
             self.phase = .installing
-            self.quitPending = true
+            self.showRetry()
             reply(.install)
         }
     }
@@ -282,27 +301,44 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         guard Self.active === self, phase == .installing, !self.terminated else { return }
         self.terminated = terminated
         retryQuit = terminated ? nil : retry
+        if quitState == .retrySent { quitState = .available }
+        showRetry()
+    }
+
+    func quitDeferred() {
+        guard phase == .installing, !terminated else { return }
+        quitState = .deferred
         showRetry()
     }
 
     func quitDeclined() {
         guard phase == .installing, !terminated else { return }
-        quitPending = false
+        quitState = .available
         showRetry()
     }
 
     private func showRetry() {
         attempt = UUID()
-        guard !quitPending, !terminated, let retry = retryQuit else {
+        guard !terminated else {
             window.installing(reason: nil, resolve: nil, retry: nil)
             return
         }
         let blocker = AppUpdate.preflight()
+        guard quitState == .available, let retry = retryQuit else {
+            window.installing(reason: blocker?.reason, resolve: resolution(for: blocker), retry: nil, waiting: true)
+            return
+        }
         window.installing(reason: blocker?.reason, resolve: resolution(for: blocker)) { [weak self, attempt] in
-            guard let self, self.attempt == attempt, !self.quitPending, !self.terminated else { return }
+            guard let self, self.attempt == attempt, self.quitState == .available, !self.terminated else { return }
             if AppUpdate.preflight() != nil { self.showRetry(); return }
-            self.quitPending = true
+            self.quitState = .retrySent
             self.showRetry()
+            // A quit Apple event can be intercepted before AppKit calls the delegate.
+            // Only unlock a lost signal. A deferred AppKit reply owns its entire wait.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, attempt = self.attempt] in
+                guard let self, self.attempt == attempt, self.quitState == .retrySent else { return }
+                self.quitDeclined()
+            }
             retry()
         }
     }
