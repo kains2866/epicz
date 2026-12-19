@@ -100,9 +100,13 @@ final class EpiczPhotoSearchController {
         guard next != candidates else { return }
         candidates = next
         guard preservingQuery, let submitted else { reset(); return }
-        let cancelled = status == .cancelled
+        // Stop already ended progress. Keep the published projection and its reset
+        // token until the user clears it or explicitly submits a new query.
+        switch status {
+        case .cancelled, .stopped: return
+        default: break
+        }
         invalidateRequest()
-        if cancelled { requestID = UUID(); return }
         submit(query: submitted.0, mode: submitted.1, replacingResults: true)
     }
 

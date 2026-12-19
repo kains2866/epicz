@@ -301,6 +301,14 @@ enum EpiczPhotoSearchSelfTest {
         try await Task.sleep(for: .milliseconds(50))
         check(controller.status == .stopped(matches: 3) && published.last == Array(urls.prefix(3)),
               "stopping keeps exactly the published folder projection")
+        let stoppedClears = clears, stoppedResults = published
+        controller.setCandidates(urls, folderID: folder, generation: 2, preservingQuery: true)
+        check(controller.status == .stopped(matches: 3), "a directory refresh does not restart a stopped search")
+        let repaired = Array(urls.prefix(3)) + [folder.appendingPathComponent("repaired.jpg")]
+        controller.setCandidates(repaired, folderID: folder, generation: 3, preservingQuery: true)
+        try await Task.sleep(for: .milliseconds(50))
+        check(controller.status == .stopped(matches: 3) && clears == stoppedClears && published == stoppedResults,
+              "reconciling repaired URLs preserves the stopped projection without clearing or republishing it")
         _ = bar.fitLibraryToolbar(width: 360, floating: true, matchCapacity: 4)
         let before = clears
         if let button = descendants(bar).compactMap({ $0 as? NSButton }).first(where: { $0.identifier?.rawValue == "photoSearch.clear" }) {
@@ -308,7 +316,7 @@ enum EpiczPhotoSearchSelfTest {
             button.performClick(nil)
         }
         check(clears == before + 1 && controller.status == .idle, "Clear restores the entry selection once")
-        controller.setCandidates([urls[0]], folderID: folder, generation: 2)
+        controller.setCandidates([urls[0]], folderID: folder, generation: 4)
         controller.submit(query: "absent", mode: .text)
         for _ in 0..<100 where controller.status != .finished(matches: 0) { try await Task.sleep(for: .milliseconds(10)) }
         controller.cancel()
