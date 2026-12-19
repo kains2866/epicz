@@ -1713,6 +1713,7 @@ Return  Переименовать текущее изображение
 "lut.preview.titleCompact" = "Превью LUT";
 "menu.exportCopy" = "Экспортировать копию…";
 "exp.copy.lutHint" = "В меню LUT можно изменить или убрать фильтр для копии.";
+"lut.guide.reuse" = "При импорте одинаковых файлов .cube выбирается существующий фильтр.";
 "lut.panel.imported" = "Импортированные LUT";
 "lut.panel.presets" = "Пресеты";
 "lut.panel.working" = "Обработка LUT…";

@@ -267,6 +267,12 @@ final class EpiczLUTCoreTests: XCTestCase {
         try expect(first.asset.name == "Fixture Look" && first.lut.dimension == 17, "missing imported metadata")
         let managed = store.rootDirectory.appendingPathComponent("Cubes/\(first.asset.id.uuidString).cube")
         try expect(Data(contentsOf: managed) == original, "managed copy was altered")
+        let reused = try store.importCube(from: source, reusing: [second.asset, first.asset])
+        try expect([first.asset, second.asset].contains(reused.asset), "existing duplicates were not reused")
+        try expect(store.importCube(from: source, reusing: [first.asset, second.asset]).asset == reused.asset,
+                   "candidate iteration order changed the selected duplicate")
+        try expect(FileManager.default.contentsOfDirectory(atPath: managed.deletingLastPathComponent().path).count == 2,
+                   "reusing existing imports created a spare copy")
         try FileManager.default.removeItem(at: source)
         try expect(store.load(first.asset).title == "Fixture Look", "import still depends on source")
         try expect(store.load(second.asset).dimension == 17, "second import could not be loaded")

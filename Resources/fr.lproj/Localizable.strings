@@ -1713,6 +1713,7 @@ Déposez un dossier ou une image pour ouvrir";
 "lut.preview.titleCompact" = "Aperçu LUT";
 "menu.exportCopy" = "Exporter une copie…";
 "exp.copy.lutHint" = "Utilisez le menu LUT pour modifier ou supprimer le filtre de la copie.";
+"lut.guide.reuse" = "Importer un fichier .cube identique sélectionne le filtre existant.";
 "lut.panel.imported" = "LUT importées";
 "lut.panel.presets" = "Préréglages";
 "lut.panel.working" = "Traitement de la LUT…";

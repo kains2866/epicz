@@ -98,6 +98,8 @@ While you record a shortcut, the global shortcut for showing or hiding epicz pau
 
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.
 
+Importing identical `.cube` files selects the existing filter, even if the filename changed. Different contents with the same name remain separate.
+
 | What you want to keep | Choose | What happens |
 | --- | --- | --- |
 | An updated version of the current photo | Save | Photos records the edit. You can refine the settings later if epicz can verify the source image and LUT. |

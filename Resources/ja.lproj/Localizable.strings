@@ -1713,6 +1713,7 @@ Return  表示中の画像を名称変更
 "lut.preview.titleCompact" = "LUTプレビュー";
 "menu.exportCopy" = "コピーを書き出す…";
 "exp.copy.lutHint" = "コピーのフィルタを変更または削除するには、LUTメニューを使用します。";
+"lut.guide.reuse" = "同じ内容の .cube ファイルを読み込むと、既存のフィルタが選択されます。";
 "lut.panel.imported" = "読み込み済みの LUT";
 "lut.panel.presets" = "プリセット";
 "lut.panel.working" = "LUT を処理中…";

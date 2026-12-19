@@ -1713,6 +1713,7 @@ Return  إعادة تسمية الصورة الحالية
 "lut.preview.titleCompact" = "معاينة LUT";
 "menu.exportCopy" = "تصدير نسخة…";
 "exp.copy.lutHint" = "استخدم قائمة LUT لتغيير الفلتر في النسخة أو إزالته.";
+"lut.guide.reuse" = "إعادة استيراد ملف ‎.cube بالمحتوى نفسه تحدد الفلتر الموجود.";
 "lut.panel.imported" = "جداول LUT المستوردة";
 "lut.panel.presets" = "الإعدادات المسبقة";
 "lut.panel.working" = "جارٍ معالجة جدول LUT…";

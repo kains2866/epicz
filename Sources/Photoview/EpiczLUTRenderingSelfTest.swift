@@ -26,6 +26,7 @@ enum EpiczLUTRenderingSelfTest {
             ("dismissing batch export discards a pending source preview", { try await closeBatchExport(viewer) }),
             ("closing a viewer clears the displayed LUT and cancels pending work", { try await closedViewerPreview(in: directory) }),
             ("single and batch export wait for the requested viewer LUT", { try await pendingViewerLUTExport(in: directory) }),
+            ("interactive imports reuse verified bytes across windows", { try await interactiveImports(in: directory) }),
         ]
         var failures = 0
         for (name, check) in checks {
@@ -118,6 +119,46 @@ enum EpiczLUTRenderingSelfTest {
         await pending.value
         try expect(viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil,
                    "a cancelled LUT reappeared after closing")
+    }
+
+    @MainActor
+    private static func interactiveImports(in directory: URL) async throws {
+        let root = directory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = EpiczLUTStore(rootDirectory: root.appendingPathComponent("store"))
+        let a = EpiczLUTPanel(store: store), b = EpiczLUTPanel(store: store)
+        defer { a.close(); b.close() }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let views = try [a, b].map { descendants(try unwrap($0.window?.contentView)) }
+        let buttons = views.flatMap { $0.compactMap { $0 as? NSButton }.filter { $0.title == L10n.t("lut.panel.import", "导入 .cube…") } }
+        try await waitForPreview("library unavailable") { buttons.count == 2 && buttons.allSatisfy(\.isEnabled) }
+        var choices: [EpiczLUTAsset] = []
+        for panel in [a, b] { panel.onChange = { if let asset = $0?.asset { choices.append(asset) } } }
+        let source = root.appendingPathComponent("Sun.cube"), other = root.appendingPathComponent("Moon.cube")
+        let bytes = cube("0 1 0")
+        try bytes.write(to: source)
+        try bytes.write(to: other)
+        a.importCube(from: source)
+        b.importCube(from: other)
+        try await waitForPreview("parallel import failed") { choices.count == 2 && buttons.allSatisfy(\.isEnabled) }
+        let cubes = store.rootDirectory.appendingPathComponent("Cubes")
+        try expect(choices[0] == choices[1] && (try FileManager.default.contentsOfDirectory(atPath: cubes.path)).count == 1,
+                   "identical interactive imports allocated two files")
+        let first = choices[0]
+        let sameName = root.appendingPathComponent(first.name + ".cube")
+        try cube("1 1 0").write(to: sameName)
+        a.importCube(from: sameName)
+        try await waitForPreview("different bytes were ignored") { choices.count == 3 && buttons.allSatisfy(\.isEnabled) }
+        try expect(choices[2].name == first.name && choices[2].id != first.id, "same-name imports lost distinct content")
+        let broken = cubes.appendingPathComponent("\(first.id.uuidString).cube")
+        try Data("bad".utf8).write(to: broken)
+        try bytes.write(to: source)
+        let legacy = try store.importCube(from: source).asset
+        let preset = try store.savePreset(named: "Legacy", lut: legacy, intensity: 1)
+        b.importCube(from: source)
+        try await waitForPreview("legacy import did not complete") { choices.count == 4 }
+        try expect(choices.last == legacy && (try store.loadPresets()) == [preset] && (try Data(contentsOf: broken)) == Data("bad".utf8),
+                   "import reused corrupt data or rewrote an old ID")
     }
 
     @MainActor

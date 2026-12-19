@@ -1713,6 +1713,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "lut.preview.titleCompact" = "Xem LUT";
 "menu.exportCopy" = "Xuất bản sao…";
 "exp.copy.lutHint" = "Dùng menu LUT để đổi hoặc gỡ bộ lọc của bản sao.";
+"lut.guide.reuse" = "Nhập tệp .cube có cùng nội dung sẽ chọn bộ lọc hiện có.";
 "lut.panel.imported" = "LUT đã nhập";
 "lut.panel.presets" = "Cài đặt sẵn";
 "lut.panel.working" = "Đang xử lý LUT…";

@@ -191,6 +191,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             [
                 ShortcutAction.lutPanel.title + " → " + t("lut.panel.import", "导入 .cube…") + " → "
                     + t("lut.panel.intensity", "强度") + " → " + t("lut.panel.save", "保存预设"),
+                t("lut.guide.reuse", "重复导入内容相同的 .cube 文件会选中已有滤镜。"),
                 file + ShortcutAction.exportPresets.title + " → " + t("exp.preset.save", "保存当前设置…"), ContextHelp.presets,
                 t("exp.longEdge", "长边不超过") + " · " + t("exp.invalidEdge", "请输入至少 64 像素的整数，或取消长边限制。"),
                 t("br.title", "批量重命名") + " · " + t("br.invalidStart", "起始编号须为 0 到 2147483647 之间的整数。"),

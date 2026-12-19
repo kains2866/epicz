@@ -1725,6 +1725,7 @@ Drop a folder or image to open";
 "lut.preview.titleCompact" = "LUT Preview";
 "menu.exportCopy" = "Export Copy…";
 "exp.copy.lutHint" = "Use the LUT menu to change or remove the filter for the copy.";
+"lut.guide.reuse" = "Importing identical .cube files selects the existing filter.";
 "lut.panel.imported" = "Imported LUTs";
 "lut.panel.presets" = "Presets";
 "lut.panel.working" = "Processing LUT…";

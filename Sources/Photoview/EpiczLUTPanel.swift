@@ -362,7 +362,7 @@ final class EpiczLUTPanel: NSWindowController {
             if importingSelectionRevision == revision { importingSelectionRevision = nil }
             switch result {
             case .success(let imported):
-                assets.append(imported.asset)
+                if !assets.contains(where: { $0.id == imported.asset.id }) { assets.append(imported.asset) }
                 if selectionRevision == revision {
                     rebuildMenu(selecting: .asset(imported.asset.id))
                     apply(Selection(asset: imported.asset, lut: imported.lut, intensity: 1),
@@ -577,7 +577,9 @@ final class EpiczLUTPanel: NSWindowController {
 
         func importCube(from url: URL, store injected: EpiczLUTStore?) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
             let store = try resolvedStore(injected)
-            let imported = try store.importCube(from: url)
+            let library = try readLibrary(store)
+            guard library.presets != nil else { throw EpiczLUTError.invalidPresetStore }
+            let imported = try store.importCube(from: url, reusing: library.assets)
             remember(imported.asset, in: store)
             return imported
         }

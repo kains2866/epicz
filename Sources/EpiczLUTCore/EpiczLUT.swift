@@ -308,7 +308,8 @@ package struct EpiczLUTStore: Sendable {
         return Self(rootDirectory: appDirectory.appendingPathComponent("LUTs", isDirectory: true))
     }
 
-    package func importCube(from source: URL, validate: (Data) throws -> Void = { _ in }) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
+    package func importCube(from source: URL, reusing candidates: [EpiczLUTAsset] = [],
+                            validate: (Data) throws -> Void = { _ in }) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
         guard source.isFileURL, source.pathExtension.lowercased() == "cube" else {
             throw EpiczLUTError.invalidFile(source)
         }
@@ -317,6 +318,12 @@ package struct EpiczLUTStore: Sendable {
         let data = try Self.read(source, limit: EpiczLUT.maximumFileBytes)
         try validate(data)
         let lut = try EpiczLUT.parse(data)
+        for candidate in candidates.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            guard let bytes = try? cubeData(candidate), bytes.count == data.count,
+                  SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == lut.sourceSHA256,
+                  bytes == data else { continue }
+            return (candidate, lut)
+        }
         let title = lut.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let asset = EpiczLUTAsset(id: UUID(), name: title.flatMap { $0.isEmpty ? nil : $0 }
                                   ?? source.deletingPathExtension().lastPathComponent)
