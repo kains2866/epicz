@@ -121,7 +121,9 @@ With the default bindings, `⌘S` saves a still-photo edit and `⌥⌘S` exports
 
 **Discard Changes** drops the current draft. **Revert to Original** removes every saved edit to that photo, including work done in other apps. Sharing and copying from the library use the saved version.
 
-Live Photos have a separate exposure editor. Choose **File → Share Complete Live Photo…** to send the pair. If the system cannot share it as one item, you can confirm sending the still and video separately. These files can include location data or audio.
+In the still editor, `Esc` closes the LUT panel first. Undo and redo keep it open. Info returns when you leave the editor or switch back from a RAW or JPEG original.
+
+The Live Photo exposure editor asks you to save, discard or keep editing before closing, changing sources or quitting. After a failed revert, you can retry, close or stay. Choose **File → Share Complete Live Photo…** to send the pair. If the system cannot share it as one item, you can confirm sending the still and video separately. These files can include location data or audio.
 
 ## What stays on your Mac
 

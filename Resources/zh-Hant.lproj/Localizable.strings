@@ -1980,6 +1980,7 @@ Return  重新命名目前圖片
 "guide.commandWindow" = "先切回看圖視窗再操作照片。從圖庫拷貝檔案後，請在 30 分鐘內貼上。";
 "guide.recordShortcut" = "錄製快速鍵時暫停全域快速鍵，按 Esc 取消。";
 "guide.libraryStart" = "允許取用照片後，打開相簿並點選照片。";
+"guide.libraryEditingPanels" = "Esc 先關閉 LUT 面板。結束編輯或從 RAW/JPEG 返回後，資訊面板會恢復。";
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";
 "live.exposure" = "曝光";

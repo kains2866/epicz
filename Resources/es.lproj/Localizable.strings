@@ -1975,6 +1975,7 @@ Arrastra una carpeta o imagen para abrir";
 "guide.commandWindow" = "Activa el visor para usar los comandos de foto. Pega los archivos copiados de Fotos en 30 minutos.";
 "guide.recordShortcut" = "El atajo global se pausa durante la grabación. Pulsa Esc para cancelar.";
 "guide.libraryStart" = "Permite el acceso a Fotos, abre un álbum y selecciona una foto.";
+"guide.libraryEditingPanels" = "Esc cierra primero el panel LUT. La información vuelve al terminar de editar o al volver de RAW/JPEG.";
 "cleanup.confirmAll" = "¿Mover %d fotos seleccionadas a la papelera?";
 "cleanup.scope" = "Se incluyen todas las categorías. Las fotos de varias categorías solo se cuentan una vez en el total.";
 "live.exposure" = "Exposición";

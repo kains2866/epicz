@@ -1975,6 +1975,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.commandWindow" = "Aktiviere den Viewer für Fotobefehle. Füge kopierte Dateien aus Fotos innerhalb von 30 Minuten ein.";
 "guide.recordShortcut" = "Bei der Aufnahme pausiert der globale Kurzbefehl. Esc bricht ab.";
 "guide.libraryStart" = "Erlaube den Zugriff auf Fotos, öffne ein Album und wähle ein Foto aus.";
+"guide.libraryEditingPanels" = "Esc schließt zuerst das LUT-Fenster. Nach der Bearbeitung oder der Rückkehr von RAW/JPEG erscheint die Info wieder.";
 "cleanup.confirmAll" = "%d ausgewählte Fotos in den Papierkorb legen?";
 "cleanup.scope" = "Die Auswahl umfasst alle Kategorien. Fotos in mehreren Kategorien zählen insgesamt nur einmal.";
 "live.exposure" = "Belichtung";

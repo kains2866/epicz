@@ -1356,6 +1356,7 @@ final class FakeAssets: LibraryAssets {
 }
 
 class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
+    var liveEditingAccess: LiveEditingAccess?
     var changedThumbnailIDs: Set<String>?
     var pairAccess: LibraryOriginalAccess?
     struct LiveRequest {

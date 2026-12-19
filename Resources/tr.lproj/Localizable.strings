@@ -1975,6 +1975,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.commandWindow" = "Fotoğraf komutları için görüntüleyiciyi etkinleştirin. Fotoğraflar’dan kopyalanan dosyaları 30 dakika içinde yapıştırın.";
 "guide.recordShortcut" = "Kayıt sırasında genel kestirme duraklar. Esc ile iptal edin.";
 "guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";
+"guide.libraryEditingPanels" = "Esc önce LUT panelini kapatır. Düzenleme bitince veya RAW/JPEG’den dönünce bilgiler yeniden görünür.";
 "cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";
 "cleanup.scope" = "Tüm kategoriler dahildir. Birden fazla kategoride bulunan fotoğraflar toplamda yalnızca bir kez sayılır.";
 "live.exposure" = "Pozlama";

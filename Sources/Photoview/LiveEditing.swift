@@ -137,6 +137,8 @@ final class LiveDraft {
     var finish: (Bool) -> Void = { _ in }
     var size = CGSize(width: 960, height: 640)
     var canSave: Bool { phase == .ready && exposure.ev != 0 }
+    private var reverting = false
+    var canRetryRevert: Bool { phase == .failed && reverting }
 
     init(target: LiveEditTarget, current: @escaping () -> Bool) {
         self.target = target
@@ -188,7 +190,11 @@ final class LiveDraft {
                     self.cancelInput = nil
                     guard self.revalidate() else { return }
                     let error = info[PHContentEditingInputErrorKey] as? NSError
-                    if info[PHContentEditingInputCancelledKey] as? Bool == true { self.cancel(); return }
+                    if info[PHContentEditingInputCancelledKey] as? Bool == true {
+                        if self.exposure.ev == 0 { self.cancel() }
+                        else { self.transition(.failed, error: LibraryEditingError.invalidInput) }
+                        return
+                    }
                     if !network && input == nil && (info[PHContentEditingInputResultIsInCloudKey] as? Bool == true ||
                         (error?.domain == PHPhotosErrorDomain && error?.code == PHPhotosError.Code.networkAccessRequired.rawValue)) {
                         self.transition(.cloud)
@@ -239,7 +245,8 @@ final class LiveDraft {
     }
 
     func revert() {
-        guard phase == .ready, target.item.hasAdjustments, revalidate() else { return }
+        guard phase == .ready || canRetryRevert, target.item.hasAdjustments, revalidate() else { return }
+        reverting = true
         publish(target.revert)
     }
 

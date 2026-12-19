@@ -116,6 +116,7 @@ enum SystemPhotoLibraryEditSelfTest {
         func panel() -> EpiczLUTPanel? {
             window.childWindows?.compactMap { $0.windowController as? EpiczLUTPanel }.first { $0.window?.isVisible == true }
         }
+        viewer.toggleInfoPanel(nil)
         viewer.toggleLUTPanel(nil)
         guard let look = panel() else { return false }
         look.showSelection(selection)
@@ -130,6 +131,8 @@ enum SystemPhotoLibraryEditSelfTest {
         provider.saves.first?.finish(.success(()))
         source.loads.last?.finish([], original)
         guard viewer.displayedAsset?.id == "0" else { return false }
+        let info = NSMenuItem(title: "", action: #selector(viewer.toggleInfoPanel(_:)), keyEquivalent: "")
+        guard viewer.validateMenuItem(info), info.state == .on else { return false }
         viewer.beginEdit()
         provider.prepares.last?.finish(.success(.init(image: image, recipe: recipe, canRevert: true)))
         guard let reopened = editor(), wait({ reopened.toggleFilters(); return panel() != nil }),
@@ -139,6 +142,12 @@ enum SystemPhotoLibraryEditSelfTest {
         guard !reopened.canSaveDraft, reopened.canContinue(with: reopened.item), wait({ reopened.canSaveDraft }) else {
             NSLog("LIBRARYEDITTEST lost pending selection during validation"); return false
         }
+        reopened.undo()
+        guard panel() === controls, reopened.canRedo else { return false }
+        reopened.redo()
+        guard panel() === controls, wait({ reopened.canSaveDraft }) else { return false }
+        reopened.cancelOperation(nil)
+        guard panel() == nil, editor() === reopened, window.attachedSheet == nil else { return false }
         // A transient failure blocks publication until the next matching render succeeds.
         controls.onSelectionFailure?()
         guard !reopened.canSubmitDraft else { return false }

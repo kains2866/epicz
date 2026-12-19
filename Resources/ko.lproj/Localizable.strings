@@ -1975,6 +1975,7 @@ Return  현재 이미지 이름 변경
 "guide.commandWindow" = "사진 명령은 뷰어를 활성화한 뒤 사용하세요. 보관함에서 복사한 파일은 30분 이내에 붙여넣으세요.";
 "guide.recordShortcut" = "기록 중에는 전역 단축키가 일시 중지됩니다. Esc로 취소하세요.";
 "guide.libraryStart" = "사진 접근을 허용한 다음 앨범을 열고 사진을 선택하세요.";
+"guide.libraryEditingPanels" = "Esc를 누르면 LUT 패널이 먼저 닫힙니다. 편집을 마치거나 RAW/JPEG에서 돌아오면 정보가 다시 표시됩니다.";
 "cleanup.confirmAll" = "선택한 사진 %d장을 휴지통으로 이동할까요?";
 "cleanup.scope" = "모든 카테고리가 포함됩니다. 여러 카테고리에 속한 사진은 합계에 한 번만 포함됩니다.";
 "live.exposure" = "노출";

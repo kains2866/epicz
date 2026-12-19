@@ -1987,6 +1987,7 @@ Drop a folder or image to open";
 "guide.commandWindow" = "Focus the viewer to use its photo commands. Paste copied Photos files within 30 minutes.";
 "guide.recordShortcut" = "The global shortcut pauses during recording. Press Esc to cancel.";
 "guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";
+"guide.libraryEditingPanels" = "Esc closes the LUT panel first. Info returns after editing or switching back from RAW/JPEG.";
 "cleanup.confirmAll" = "Move %d checked photos to the Trash?";
 "cleanup.scope" = "This includes all categories. Photos in multiple categories count only once toward the total.";
 "live.exposure" = "Exposure";

@@ -112,6 +112,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 "✎ " + t("menu.edit", "编辑") + " → " + ShortcutAction.straighten.title,
                 SystemPhotoLibraryEditView.saveTitle + " · " + t("photoLibrary.edit.updateTip", "更新当前照片，可恢复原片"),
                 SystemPhotoLibraryEditView.createTitle + " · " + t("photoLibrary.edit.createTip", "在图库新增一张，保留当前版本"),
+                t("guide.libraryEditingPanels", "Esc 先关闭 LUT 面板。退出编辑或从 RAW/JPEG 返回后，信息面板会恢复。"),
                 file + SystemPhotoLibraryEditView.exportTitle,
                 SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
                 tools + ShortcutAction.cleanup.title,
@@ -224,6 +225,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             t("live.edit", "编辑实况照片…"),
             [
                 t("menu.view", "显示") + " → " + t("live.edit", "编辑实况照片…") + " → −2 … +2 EV",
+                t("photoLibrary.edit.leave", "要保存对这张照片的修改吗？") + " → " + [SystemPhotoLibraryEditView.saveTitle, t("photoLibrary.edit.discard", "放弃修改"), t("photoLibrary.edit.stay", "继续编辑")].joined(separator: " · "),
                 file + t("live.share", "分享完整实况照片…"), t("live.disclosure", "照片和视频可能包含位置和声音。"),
             ], [.playLive])
         section(

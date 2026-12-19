@@ -200,8 +200,15 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private func openFolder(_ urls: [URL], multiple: Bool = false, reveal: Bool = false) {
-        guard viewerVC?.mismatchSheet == nil else { return }
-        guard let first = urls.first, libraryVC?.isEditingLibraryPhoto != true else { return }
+        guard viewerVC?.mismatchSheet == nil, let first = urls.first else { return }
+        if let libraryVC, libraryVC.isEditingLibraryPhoto {
+            let revision = sourceRevision
+            libraryVC.requestQuit { [weak self, weak libraryVC] in
+                guard let self, let libraryVC, self.libraryVC === libraryVC, self.sourceRevision == revision else { return }
+                self.openFolder(urls, multiple: multiple, reveal: reveal)
+            }
+            return
+        }
         sourceRevision += 1
         guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return }
         if reveal, let viewerVC { viewerVC.show(photo: first); return }
@@ -275,7 +282,11 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     func openFolderPanel() {
-        guard libraryVC?.isEditingLibraryPhoto != true, let window, window.attachedSheet == nil else { return }
+        if let libraryVC, libraryVC.isEditingLibraryPhoto {
+            libraryVC.requestQuit { [weak self] in self?.openFolderPanel() }
+            return
+        }
+        guard let window, window.attachedSheet == nil else { return }
         sourceRevision += 1
         let revision = sourceRevision
         let panel = makeSourcePanel()
@@ -301,7 +312,14 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     func openSystemLibrary(using source: SystemLibraryProviding) {
         guard viewerVC?.mismatchSheet == nil else { return }
-        guard libraryVC?.isEditingLibraryPhoto != true else { return }
+        if let libraryVC, libraryVC.isEditingLibraryPhoto {
+            let revision = sourceRevision
+            libraryVC.requestQuit { [weak self, weak libraryVC] in
+                guard let self, let libraryVC, self.libraryVC === libraryVC, self.sourceRevision == revision else { return }
+                self.openSystemLibrary(using: source)
+            }
+            return
+        }
         sourceRevision += 1
         let revision = sourceRevision
         let folderRevision = viewerVC?.folderGeneration
@@ -333,7 +351,11 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
                 library.onAccessLost = { [weak self, weak library] permission in
                     guard let self, let library, self.libraryVC === library else { return }
                     self.closeLibrary(library)
-                    self.explainPermission(permission, using: source)
+                    if self.window?.attachedSheet != nil {
+                        // The revoked editor's sheet is still detaching. Keep the reason visible on the new canvas.
+                        self.viewerVC?.flash(permission == .restricted ? L10n.t("library.restricted", "照片图库访问受系统限制。")
+                                             : L10n.t("library.denied", "请在系统设置中允许 epicz 访问照片图库。"))
+                    } else { self.explainPermission(permission, using: source) }
                 }
                 self.display(library)
                 self.window?.isOpaque = true

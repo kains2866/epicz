@@ -130,7 +130,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var writebackAssetID: String?
     private var hideWritebackHint: DispatchWorkItem?
     var isEditingLibraryPhoto: Bool { liveEditor != nil || editorHost.isEditing }
-    private var liveEditor: LiveEditSheet?
+    private(set) var liveEditor: LiveEditSheet?
     var protectsEditDraft: Bool { liveEditor != nil || editor?.protectsDraft == true }
     let preferences: UserDefaults
     let source: SystemLibraryProviding
@@ -608,7 +608,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
-        liveEditor?.draft.cancel()
+        liveEditor?.pause()
         suspendsOverlays = true
         clearLUTPreview()
         clearWritebackHint()
@@ -675,7 +675,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func checkLiveEditor() -> Bool {
         guard let draft = liveEditor?.draft else { return false }
-        if draft.phase != .committing && !draft.revalidate() { draft.cancel() }
+        if hasAccess(), draft.phase != .committing { draft.revalidate() }
         return true
     }
 
@@ -700,7 +700,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         viewerLUT.reset()
         clearLUTPreview()
         filmstripMenuTarget = nil
-        showsInfo = false
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
         draft.refreshAfterConflict = { [weak self] in self?.revalidateSnapshot() }
@@ -934,7 +933,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         pendingSearchViewport = nil
         preview.rememberPause(status)
         preview.switchMember()
-        showsInfo = false
         clearDetails()
         cancelSharing()
         refreshDisplayedMember()
@@ -1159,7 +1157,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stopped = true
         strip.tearDown()
         liveEditor?.dismiss()
-        liveEditor?.draft.cancel()
         liveEditor = nil
         clearWritebackHint()
         viewerLUT.reset()
@@ -1190,23 +1187,30 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         source.stop()
     }
 
-    @objc func openFolderPanel(_ sender: Any?) { if editor == nil { onOpen?() } }
+    @objc func openFolderPanel(_ sender: Any?) {
+        requestQuit { [weak self] in self?.onOpen?() }
+    }
 
     func requestQuit(_ proceed: @escaping () -> Void) {
-        if let liveEditor { liveEditor.requestQuit(proceed) }
-        else if let editor { editor.requestLeave(then: proceed) }
-        else if !protectsEditDraft { proceed() }
+        guard !stopped else { return }
+        let resume = { [weak self, weak window = view.window] in
+            guard let self, !self.stopped, !self.isEditingLibraryPhoto, self.view.window === window,
+                  window?.contentViewController === self else { return }
+            proceed()
+        }
+        if let liveEditor { liveEditor.requestQuit(resume) }
+        else if let editor { editor.requestLeave(then: resume) }
+        else { proceed() }
     }
 
     func allowWindowClose() -> Bool {
-        guard let editor, editor.protectsDraft else { return !protectsEditDraft }
-        editor.requestLeave { [weak self] in self?.view.window?.close() }
+        guard protectsEditDraft else { return true }
+        requestQuit { [weak self] in self?.view.window?.close() }
         return false
     }
 
     @objc func closePhotosOrWindow(_ sender: Any?) {
-        if let editor { editor.requestLeave { [weak self] in self?.onClose?() } }
-        else if !protectsEditDraft { onClose?() }
+        requestQuit { [weak self] in self?.onClose?() }
     }
 
     @objc func createEditedPhoto(_ sender: Any?) { if editCommandsAvailable { editor?.saveAsNew() } }
@@ -1362,8 +1366,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return libraryToolsAvailable
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
-            return onClose != nil && liveEditor == nil && editor?.busy != true
-        case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
+            return onClose != nil && editor?.busy != true
+        case #selector(openFolderPanel(_:)): return onOpen != nil && editor?.busy != true
         case #selector(toggleToolbar(_:)):
             menuItem.state = ViewerViewController.showToolbar ? .on : .off
             return available

@@ -1975,6 +1975,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.commandWindow" = "Kích hoạt trình xem để dùng lệnh ảnh. Dán tệp đã sao chép từ Ảnh trong vòng 30 phút.";
 "guide.recordShortcut" = "Tạm dừng phím tắt toàn cục khi ghi. Nhấn Esc để hủy.";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";
+"guide.libraryEditingPanels" = "Esc đóng bảng LUT trước. Thông tin hiện lại sau khi chỉnh sửa hoặc quay lại từ RAW/JPEG.";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";
 "live.exposure" = "Phơi sáng";

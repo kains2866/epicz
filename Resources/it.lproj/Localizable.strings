@@ -1975,6 +1975,7 @@ Trascina una cartella o un'immagine per aprire";
 "guide.commandWindow" = "Attiva il visualizzatore per usare i comandi delle foto. Incolla i file copiati da Foto entro 30 minuti.";
 "guide.recordShortcut" = "La scorciatoia globale è sospesa durante la registrazione. Esc annulla.";
 "guide.libraryStart" = "Consenti l’accesso a Foto, apri un album e seleziona una foto.";
+"guide.libraryEditingPanels" = "Esc chiude prima il pannello LUT. Le informazioni riappaiono dopo la modifica o al ritorno da RAW/JPEG.";
 "cleanup.confirmAll" = "Spostare %d foto selezionate nel Cestino?";
 "cleanup.scope" = "Sono incluse tutte le categorie. Le foto presenti in più categorie vengono contate una sola volta nel totale.";
 "live.exposure" = "Esposizione";

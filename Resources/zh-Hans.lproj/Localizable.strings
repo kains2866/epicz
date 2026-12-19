@@ -1992,6 +1992,7 @@ Esc  先关掉右上角的照片信息
 "guide.commandWindow" = "先切回看图窗口再操作照片。从图库拷贝文件后，请在 30 分钟内粘贴。";
 "guide.recordShortcut" = "录制快捷键时暂停全局快捷键，按 Esc 取消录制。";
 "guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";
+"guide.libraryEditingPanels" = "Esc 先关闭 LUT 面板。退出编辑或从 RAW/JPEG 返回后，信息面板会恢复。";
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";
 "live.exposure" = "曝光";
