@@ -1968,6 +1968,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.finishFolderEdit" = "Dans un dossier, terminez ou annulez le recadrage ou l’ajout d’une bordure avant de changer de photo ou de mode.";
 "guide.cancelCrop" = "Dans un dossier, Échap ou Annuler demande confirmation avant d’abandonner ce recadrage. Les rotations précédentes sont conservées.";
 "guide.pauseLUT" = "L’aperçu LUT est suspendu dans la galerie, la comparaison et le nettoyage. Il reprend au retour sur une photo fixe.";
+"guide.histogramSpace" = "L’histogramme se masque temporairement en aperçu rapide ou si la fenêtre est trop petite.";
 "guide.closeLUT" = "Fermer les photos efface le filtre, le zoom sur les yeux et les résultats d’inspection.";
 "guide.repair" = "Attendez la fin de la réparation pour fermer la fenêtre ou changer de dossier.";
 "guide.repairSearch" = "La recherche et la sélection sont conservées. Les photos renommées qui correspondent encore restent sélectionnées.";

@@ -1968,6 +1968,7 @@ Arraste uma pasta ou imagem para abrir";
 "guide.finishFolderEdit" = "Em uma pasta, conclua ou cancele o recorte ou a adição de borda antes de mudar de foto ou modo.";
 "guide.cancelCrop" = "Em uma pasta, Esc ou Cancelar pede confirmação antes de descartar este corte. As rotações anteriores são mantidas.";
 "guide.pauseLUT" = "A prévia da LUT pausa na Galeria, na Comparação e na Limpeza. Ela é retomada ao voltar para uma foto estática.";
+"guide.histogramSpace" = "O histograma fica oculto temporariamente na prévia rápida ou quando falta espaço.";
 "guide.closeLUT" = "Fechar as fotos limpa o filtro, o zoom nos olhos e os resultados da inspeção.";
 "guide.repair" = "Aguarde o fim do reparo para fechar a janela ou mudar de pasta.";
 "guide.repairSearch" = "A busca e a seleção são mantidas. As fotos renomeadas que ainda correspondem continuam selecionadas.";

@@ -674,7 +674,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard !zones.isEmpty else { return }
         ViewerControlVisibility.animate(zones.flatMap(zoneTargets), visible: visible, canReveal: folder.current != nil, alongside: {
             if zones.contains(.bottom) { ratingBadgeBottom?.animator().constant = ratingBadgeOffset(controls: visible) }
-        })
+        }, completion: { [weak self] in self?.updateInspectLayout() })
+        updateInspectLayout()
     }
 
     /// 控件按现在该不该出来直接摆好（不叫出任何一组）：开了 / 关了照片、换了设置、开始放映时用
@@ -719,6 +720,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
               !window.styleMask.contains(.fullScreen) else { return false }
         if holdTransition(.peek, resume: { $0.imageView.enterPeek() }) { return false }
         peekSaved = (window.frame, window.minSize, filmstrip.isHidden, exifPanel.isHidden)
+        updateInspectLayout()
         refreshDefaultPrompt()
         setControlsVisible(false)
         hudView.isHidden = true
@@ -755,6 +757,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         updateHUD()
         updateRatingLabel()
         imageView.fit()
+        updateInspectLayout()
         refreshDefaultPrompt()
     }
 
@@ -3995,6 +3998,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             }, completionHandler: { [weak self] in
                 guard let self, self.filmstripFloating, !self.bottomShown else { return }
                 self.filmstrip.isHidden = true
+                self.updateInspectLayout()
             })
         }
     }
@@ -6475,11 +6479,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
         placeFileName()
     }
 
+    var histogramObstacles: [NSView] {
+        [filmstrip, toolbarView, ratingBadge, markBadge, rotationBar, exifPanel, hudView, titleGroup, liveBadge,
+         mismatchBanner] + imageView.subviews.filter { $0 is ViewerLUTPreviewHUD }
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         // 窗口拖窄到放不下面板旁边的照片时改回浮动，拖宽了再贴回去
         updateInfoDock(layoutNow: false)
         updateCropInset(layout: false)
+        updateInspectLayout()
     }
 
     /// 已经定好保存方式（不是每次询问），转了就自动保存。

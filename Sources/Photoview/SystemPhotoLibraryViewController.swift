@@ -113,7 +113,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var browseBar = buildBrowseBar()
     private let ratingBadge = ViewerRatingBadge()
     private lazy var ratingAboveBar = ratingBadge.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -8)
-    private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
     private lazy var editorHost = LibraryEditHost(browser: browser)
     private var editor: SystemPhotoLibraryEditView? { editorHost.current }
@@ -460,6 +459,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
         filenameWidth.priority = .defaultHigh + 1
         let histogramBottom = inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14)
+        inspect.bottomConstraint = histogramBottom
         histogramBottom.priority = .defaultHigh
         let ratingCenter = ratingBadge.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
         let ratingBottom = ratingBadge.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -14)
@@ -978,12 +978,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func updateHistogramVisibility() {
-        let histogram = inspect.histogramView
-        // Keep a floating histogram from covering the LUT controls in short Space previews.
-        let overlapsLUT = isPeeking && !lutPreviewHUD.isHiddenOrHasHiddenAncestor
-            && histogram.frame.intersects(lutPreviewHUD.convert(lutPreviewHUD.bounds, to: browser))
-        let hidden = !inspect.showHistogram || !canInspect || canvas.inspectedImage == nil || overlapsLUT
-        if histogram.isHidden != hidden { histogram.isHidden = hidden }
+        let controls: [NSView] = [strip, browseBar, ratingBadge, notice, pagingHint, lutPreviewHUD, writebackHint, titleBar, liveButton]
+        inspect.layoutHistogram(on: canvas, visible: canInspect && !isPeeking && canvas.inspectedImage != nil,
+                                avoiding: controls + [detailsPanel].compactMap { $0 })
     }
 
     func refreshInspection(notifyMissingFocus: Bool = false) {
@@ -2984,7 +2981,7 @@ extension SystemPhotoLibraryViewController {
     private func syncBrowseClearance() {
         pagingHintBelowLive.isActive = !liveButton.isHidden
         ratingAboveBar.isActive = !browseBar.isHidden
-        histogramAboveBar.isActive = !browseBar.isHidden
+        updateHistogramVisibility()
         updateDetailsClearance()
     }
 

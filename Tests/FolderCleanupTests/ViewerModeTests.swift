@@ -4,6 +4,52 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testHistogramAvoidsControlsAndReturnsAfterPeek() throws {
+        try withViewer { v, window in
+            v.open(url: try XCTUnwrap(v.folder.current?.url))
+            v.toggleHistogram(nil)
+            let histogram = v.inspect.histogramView
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while histogram.histogram == nil && Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            XCTAssertNotNil(histogram.histogram)
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                window.setContentSize(NSSize(width: 600, height: 480))
+                v.toolbarForTest.isHidden = false
+                v.toolbarForTest.alphaValue = 1
+                v.view.layoutSubtreeIfNeeded()
+                v.updateInspectLayout()
+                v.view.layoutSubtreeIfNeeded()
+                XCTAssertFalse(histogram.isHidden)
+                XCTAssertFalse(histogram.frame.intersects(v.toolbarForTest.frame))
+                XCTAssertTrue(v.imageView.frame.contains(histogram.frame))
+                XCTAssertFalse(histogram.frame.intersects(v.filmstrip.frame))
+                if let path = ProcessInfo.processInfo.environment["VIEWER_MODE_SCREENSHOTS"] {
+                    let bitmap = try XCTUnwrap(v.view.bitmapImageRepForCachingDisplay(in: v.view.bounds))
+                    v.view.cacheDisplay(in: v.view.bounds, to: bitmap)
+                    let file = URL(fileURLWithPath: path).appendingPathComponent("histogram-\(appearance.rawValue).png")
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+                }
+            }
+            window.setContentSize(NSSize(width: 480, height: 160))
+            v.view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(histogram.isHidden)
+            window.setContentSize(NSSize(width: 820, height: 600))
+            v.toggleFilmstrip(nil)
+            v.view.layoutSubtreeIfNeeded()
+            XCTAssertFalse(histogram.isHidden)
+            XCTAssertTrue(v.imageView.frame.contains(histogram.frame))
+            v.imageView.enterPeek()
+            XCTAssertTrue(v.isPeeking)
+            XCTAssertTrue(histogram.isHidden)
+            XCTAssertTrue(v.inspect.showHistogram)
+            v.imageView.endPeek()
+            v.view.layoutSubtreeIfNeeded()
+            XCTAssertFalse(histogram.isHidden)
+            XCTAssertTrue(v.imageView.frame.contains(histogram.frame))
+        }
+    }
+
     func testCropEscapeAndCancelConfirmOnlyCurrentChanges() throws {
         try withViewer { v, window in
             let target = Straighten.saveTarget

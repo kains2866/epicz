@@ -70,6 +70,8 @@ In **Pending deletion**, press `⌫` to take only the selected photos off the li
 
 ## Find, edit and deliver photos
 
+The histogram moves above visible controls. It hides during Peek or when space runs out and returns automatically.
+
 When selecting text in Info, use the arrow keys to move through the text. Press `Esc` to return to the active comparison pane before paging.
 
 Gallery, Compare and Cleanup close the floating filter panel. The selected LUT preview resumes when you return to a still photo. Closing the folder clears the filter and eye zoom. Inspection tools use fresh results for the next folder.

@@ -1968,6 +1968,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.finishFolderEdit" = "Klasörde fotoğrafı veya modu değiştirmeden önce kırpmayı veya kenarlık eklemeyi tamamlayın ya da iptal edin.";
 "guide.cancelCrop" = "Klasörde Esc veya İptal, geçerli kırpmayı silmeden önce onay ister. Önceki döndürmeler korunur.";
 "guide.pauseLUT" = "Galeri, Karşılaştırma ve Temizleme sırasında LUT önizlemesi duraklar. Fotoğrafa döndüğünüzde devam eder.";
+"guide.histogramSpace" = "Hızlı önizlemede veya yer yetersiz olduğunda histogram geçici olarak gizlenir.";
 "guide.closeLUT" = "Fotoğraflar kapatıldığında filtre, göz yakınlaştırması ve inceleme sonuçları temizlenir.";
 "guide.repair" = "Pencereyi kapatmak veya klasör değiştirmek için onarımın bitmesini bekleyin.";
 "guide.repairSearch" = "Arama ve seçim korunur. Yeni adıyla da eşleşen fotoğraflar seçili kalır.";

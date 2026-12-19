@@ -1968,6 +1968,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.finishFolderEdit" = "Beende den Zuschnitt oder Rahmen im Ordner oder brich ihn ab, bevor du das Foto oder den Modus wechselst.";
 "guide.cancelCrop" = "Nach Änderungen an Zuschnitt oder Ausrichtung im Ordner fragen Esc und „Abbrechen“ vor dem Verwerfen der aktuellen Änderungen nach.";
 "guide.pauseLUT" = "Die LUT-Vorschau pausiert in Galerie, Vergleich und Bereinigung. Beim nächsten Einzelbild wird sie fortgesetzt.";
+"guide.histogramSpace" = "Das Histogramm wird in der Kurzvorschau oder bei Platzmangel vorübergehend ausgeblendet.";
 "guide.closeLUT" = "Beim Schließen der Fotos werden Filter, Augenzoom und Prüfergebnisse zurückgesetzt.";
 "guide.repair" = "Erst nach der Reparatur kannst du das Fenster schließen oder den Ordner wechseln.";
 "guide.repairSearch" = "Suche und Auswahl bleiben erhalten. Umbenannte Treffer bleiben ausgewählt.";
