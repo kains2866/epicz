@@ -1341,6 +1341,14 @@ private final class CleanupPanel: NSWindow {
         if !decisions.canDelete { return cleanupText("error") }
         let targets = key == "keep" ? Set(row?.ids ?? []).subtracting(selection) : selection
         if targets.isEmpty { return cleanupText("keepRest") }
+        if key == "deleteAll" {
+            if !run.historyCurrent { return cleanupText("changed") }
+            let counts = Self.stagingCounts(for: targets, run: run, decisions: decisions).excluded
+            let reasons = ["unverified", "locked", "kept", "pending", "protectedCompanion"].compactMap { reason in
+                counts[reason].map { "\(cleanupText(reason)) (\($0))" }
+            }
+            if !reasons.isEmpty { return reasons.joined(separator: " · ") }
+        }
         guard targets.count == 1, let id = targets.first, let photo = run.photoForReview(id) else { return cleanupText("protected") }
         var reasons = [photo.name]
         if decisions.isLocked(photo.key) { reasons.append(cleanupText("locked")) }

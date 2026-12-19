@@ -274,6 +274,8 @@ Drop a folder or image to open";
 "cleanup.ui.selectPair" = "Select two photos";
 "cleanup.ui.skipped" = "Skipped";
 "cleanup.ui.unverified" = "Unverified";
+"cleanup.ui.protectedCompanion" = "Protected companion";
+"cleanup.ui.blockedGroupGuide" = "When “%@” is disabled, hover over it to see the photo count for each reason.";
 "cleanup.ui.preview" = "Preview";
 "cleanup.ui.previous" = "Previous group";
 "cleanup.ui.next" = "Next group";

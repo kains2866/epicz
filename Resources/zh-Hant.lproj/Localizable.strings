@@ -262,6 +262,8 @@ Return  重新命名目前圖片
 "cleanup.ui.selectPair" = "選取兩張照片";
 "cleanup.ui.skipped" = "已跳過";
 "cleanup.ui.unverified" = "未驗證";
+"cleanup.ui.protectedCompanion" = "伴隨檔案受保護";
+"cleanup.ui.blockedGroupGuide" = "「%@」無法使用時，將指標停在按鈕上可查看各項原因及對應的照片數量。";
 "cleanup.ui.preview" = "預覽";
 "cleanup.ui.previous" = "上一組";
 "cleanup.ui.next" = "下一組";

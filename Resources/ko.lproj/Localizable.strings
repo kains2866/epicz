@@ -262,6 +262,8 @@ Return  현재 이미지 이름 변경
 "cleanup.ui.selectPair" = "사진 두 장 선택";
 "cleanup.ui.skipped" = "건너뜀";
 "cleanup.ui.unverified" = "미검증";
+"cleanup.ui.protectedCompanion" = "연결 파일 보호됨";
+"cleanup.ui.blockedGroupGuide" = "‘%@’ 버튼이 비활성화되면 포인터를 올려 사유별 사진 수를 확인하세요.";
 "cleanup.ui.preview" = "미리보기";
 "cleanup.ui.previous" = "이전 그룹";
 "cleanup.ui.next" = "다음 그룹";

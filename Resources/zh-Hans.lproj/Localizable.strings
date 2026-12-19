@@ -274,6 +274,8 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.selectPair" = "选择两张照片";
 "cleanup.ui.skipped" = "已跳过";
 "cleanup.ui.unverified" = "未验证";
+"cleanup.ui.protectedCompanion" = "伴随文件受保护";
+"cleanup.ui.blockedGroupGuide" = "「%@」不可用时，将指针停在按钮上可查看各项原因及对应的照片数量。";
 "cleanup.ui.preview" = "预览";
 "cleanup.ui.previous" = "上一组";
 "cleanup.ui.next" = "下一组";

@@ -262,6 +262,8 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.ui.selectPair" = "Seleziona due foto";
 "cleanup.ui.skipped" = "Saltate";
 "cleanup.ui.unverified" = "Non verificate";
+"cleanup.ui.protectedCompanion" = "File associato protetto";
+"cleanup.ui.blockedGroupGuide" = "Se «%@» è disattivato, passa il puntatore sul pulsante per vedere il numero di foto per ciascun motivo.";
 "cleanup.ui.preview" = "Anteprima";
 "cleanup.ui.previous" = "Gruppo precedente";
 "cleanup.ui.next" = "Gruppo successivo";

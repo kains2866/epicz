@@ -262,6 +262,8 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.selectPair" = "Selecionar duas fotos";
 "cleanup.ui.skipped" = "Puladas";
 "cleanup.ui.unverified" = "Não verificadas";
+"cleanup.ui.protectedCompanion" = "Arquivo associado protegido";
+"cleanup.ui.blockedGroupGuide" = "Se “%@” estiver desativado, passe o cursor sobre o botão para ver a quantidade de fotos por motivo.";
 "cleanup.ui.preview" = "Prévia";
 "cleanup.ui.previous" = "Grupo anterior";
 "cleanup.ui.next" = "Próximo grupo";

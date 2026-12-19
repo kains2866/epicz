@@ -262,6 +262,8 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.ui.selectPair" = "Seleccionar dos fotos";
 "cleanup.ui.skipped" = "Omitidas";
 "cleanup.ui.unverified" = "Sin verificar";
+"cleanup.ui.protectedCompanion" = "Archivo asociado protegido";
+"cleanup.ui.blockedGroupGuide" = "Si «%@» está desactivado, pasa el puntero por el botón para ver cuántas fotos se excluyen por cada motivo.";
 "cleanup.ui.preview" = "Vista previa";
 "cleanup.ui.previous" = "Grupo anterior";
 "cleanup.ui.next" = "Grupo siguiente";

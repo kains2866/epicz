@@ -262,6 +262,8 @@ Return  Переименовать текущее изображение
 "cleanup.ui.selectPair" = "Выберите два фото";
 "cleanup.ui.skipped" = "Пропущены";
 "cleanup.ui.unverified" = "Не проверены";
+"cleanup.ui.protectedCompanion" = "Защищённый связанный файл";
+"cleanup.ui.blockedGroupGuide" = "Если кнопка «%@» недоступна, наведите на неё указатель, чтобы узнать число фото для каждой причины.";
 "cleanup.ui.preview" = "Предпросмотр";
 "cleanup.ui.previous" = "Предыдущая группа";
 "cleanup.ui.next" = "Следующая группа";

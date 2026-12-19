@@ -262,6 +262,8 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.selectPair" = "تحديد صورتين";
 "cleanup.ui.skipped" = "تم تخطيها";
 "cleanup.ui.unverified" = "لم يتم التحقق منها";
+"cleanup.ui.protectedCompanion" = "ملف مرافق محمي";
+"cleanup.ui.blockedGroupGuide" = "عند تعطيل زر «%@»، مرّر المؤشر فوقه لمعرفة عدد الصور لكل سبب.";
 "cleanup.ui.preview" = "معاينة";
 "cleanup.ui.previous" = "المجموعة السابقة";
 "cleanup.ui.next" = "المجموعة التالية";

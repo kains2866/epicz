@@ -2003,6 +2003,31 @@ import PhotoKitProtocolCore
         let sidecarButton = descendants(multiRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.stage.1" }
         check(sidecarButton?.isHiddenOrHasHiddenAncestor == false && sidecarButton?.isEnabled == false,
               "a protected companion disables only the affected card's stage button")
+        if let kept = run.photos[keep]?.key, let staged = run.photos[group.ids[3]]?.key, let fifth = run.photos[group.ids[4]]?.key {
+            do {
+                try decisions.setDecision(.keepBoth, between: kept, and: locked)
+                try decisions.setStaged(true, for: [staged])
+                try decisions.setLocked(true, for: fifth)
+            } catch { return 1 }
+            multi.refresh()
+            let all = Set(group.ids)
+            let deleteAll = descendants(multiRoot).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "cleanup.deleteAll" }
+            let reason = multi.reviewRestriction("deleteAll", selection: all)
+            check(multi.stageImpact(for: all) == 0 && deleteAll?.isEnabled == false && deleteAll?.accessibilityHelp() == reason &&
+                  deleteAll?.toolTip?.contains(reason) == true, "a blocked group explains the same exclusions to VoiceOver and pointer users")
+            for (name, count) in [("locked", 2), ("kept", 1), ("pending", 1), ("protectedCompanion", 1)] {
+                check(reason.contains("\(cleanupText(name)) (\(count))"), "one reason per member, including overlapping protections: \(name)")
+            }
+            let missing = multi.reviewRestriction("deleteAll", selection: all.union(["missing"]))
+            check(missing.contains("\(cleanupText("unverified")) (1)"), "missing review versions have a separate count")
+            do { try decisions.undo() } catch { return 1 }
+            multi.refresh()
+            check(deleteAll?.isEnabled == true && multi.stageImpact(for: all) == 1 && decisions.staged == [staged],
+                  "unlocking one eligible photo restores the action without staging it")
+            do { try decisions.undo(); try decisions.undo() } catch { return 1 }
+            multi.refresh()
+        }
+
         let mixed: Set<String> = [group.ids[1], group.ids[2], group.ids[3]]
         let stageOne = cleanupText("stage") + " (1)"
         check(multi.reviewMenu(ids: mixed)?.items.contains { $0.title == stageOne } == true &&

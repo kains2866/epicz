@@ -89,10 +89,13 @@ extension CleanupWindowController {
         }
     }
 
-    private func canStage(_ id: String) -> Bool {
-        guard !stale, let run, !run.stopped, !run.restoring, run.namespace != nil, let decisions, decisions.canDelete,
-              !run.missing.contains(id), let key = run.photos[id]?.key, !key.version.isEmpty else { return false }
-        return !decisions.isLocked(key) && !decisions.isKept(key) && !decisions.isStaged(key)
+    // A version can be both locked and kept. Count only its first applicable restriction.
+    private static func stageExclusion(_ id: String, run: CleanupRun, decisions: CleanupDecisions) -> String? {
+        guard let key = run.photos[id]?.key, !key.version.isEmpty, !run.missing.contains(id) else { return "unverified" }
+        if decisions.isLocked(key) { return "locked" }
+        if decisions.isKept(key) { return "kept" }
+        if decisions.isStaged(key) { return "pending" }
+        return nil
     }
 
     func keepImpact(for id: String) -> Int {
@@ -105,9 +108,19 @@ extension CleanupWindowController {
     }
 
     func stageImpact(for ids: Set<String>) -> Int {
-        guard let run, let decisions else { return 0 }
-        let candidates = ids.filter(canStage)
-        guard !run.companionOwners.isEmpty else { return candidates.count }
+        guard !stale, let run, let decisions else { return 0 }
+        return Self.stagingCounts(for: ids, run: run, decisions: decisions).eligible
+    }
+
+    static func stagingCounts(for ids: Set<String>, run: CleanupRun, decisions: CleanupDecisions) -> (eligible: Int, excluded: [String: Int]) {
+        guard !run.stopped, !run.restoring, run.namespace != nil, decisions.canDelete else { return (0, [:]) }
+        var excluded = [String: Int]()
+        let candidates = ids.filter { id in
+            guard let reason = stageExclusion(id, run: run, decisions: decisions) else { return true }
+            excluded[reason, default: 0] += 1
+            return false
+        }
+        guard !candidates.isEmpty, !run.companionOwners.isEmpty else { return (candidates.count, excluded) }
 
         // A retained owner of any requested RAW, MOV or XMP protects the entire bundle.
         // Group membership affects confirmation, not which manual requests can be staged.
@@ -121,13 +134,18 @@ extension CleanupWindowController {
         }
         let items = scope.compactMap { deletionItem($0, run: run) }
         let requested = Set(candidates.compactMap { run.photos[$0]?.key })
-        return CleanupDeletionPlan(items: items, groups: [], requested: requested, decisions: decisions).keys.count
+        let eligible = CleanupDeletionPlan(items: items, groups: [], requested: requested, decisions: decisions).keys.count
+        if eligible < candidates.count { excluded["protectedCompanion"] = candidates.count - eligible }
+        return (eligible, excluded)
     }
 
     func cardActions(for group: CleanupRow) -> [String: [String]] {
         guard let run, let decisions, group.record == nil else { return [:] }
         if run.restoring && section != .pending { return [:] }
-        let eligible = Set(group.ids.filter(canStage))
+        let eligible = Set(group.ids.filter { id in
+            !stale && !run.stopped && run.namespace != nil && decisions.canDelete &&
+                Self.stageExclusion(id, run: run, decisions: decisions) == nil
+        })
         var result = [String: [String]]()
         for id in group.ids {
             guard let photo = run.photoForReview(id) else { continue }
@@ -321,7 +339,7 @@ extension CleanupWindowController {
         return true
     }
 
-    private func deletionItem(_ id: String, run: CleanupRun) -> CleanupDeletionItem? {
+    private static func deletionItem(_ id: String, run: CleanupRun) -> CleanupDeletionItem? {
         guard let p = run.photos[id] else { return nil }
         return CleanupDeletionItem(key: p.key, bytes: p.file?.bytes, hardLink: p.file?.hardLink ?? false,
             favorite: p.asset?.isFavorite ?? false, edited: p.asset?.hasAdjustments ?? false,
@@ -330,7 +348,7 @@ extension CleanupWindowController {
     }
 
     private func deletionPlan(ids: Set<String>, final: Bool, run: CleanupRun, decisions: CleanupDecisions, automatic: Bool = false) -> CleanupDeletionPlan {
-        let items = run.order.compactMap { deletionItem($0, run: run) }
+        let items = run.order.compactMap { Self.deletionItem($0, run: run) }
         let groups = Array(run.session.duplicates.values) + run.matches.map { [$0.a, $0.b] }
         return CleanupDeletionPlan(items: items, groups: groups.map { ids in Set(ids.compactMap { run.photos[$0]?.key }) },
             requested: Set(ids.compactMap { run.photos[$0]?.key }), decisions: decisions, mode: final ? .review : automatic ? .exactSuggestion : .manual)

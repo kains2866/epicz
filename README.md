@@ -60,6 +60,8 @@ Restoring files from the Trash refreshes open viewers of the destination folder.
 
 Exact duplicates must match across all resources. Choose **Visual duplicates** to find crops, color edits and re-encoded copies. Check **Photo quality** for blur and closed eyes. Hover over a star to see why a photo is suggested. For identical files, epicz suggests a locked copy first, otherwise the first copy in the group. For visual duplicates and bursts, it prioritizes protected photos, then counts how often each photo was preferred in pairwise comparisons. New comparisons record what decided each choice, such as no detected closed eyes, higher sharpness or fewer clipped highlights and shadows. Older results may show only the count.
 
+If **Delete all** is disabled, hover over it or use VoiceOver help to see how many photos are unverified, locked, kept, already pending or linked to a protected companion file. Each photo counts once. Unlocking a photo leaves it off the deletion list.
+
 If a comparison shows **Preview only**, click **Retry** on that photo to reload its details locally at the same zoom. For an iCloud-only original, download it in Photos first.
 
 Choose **Verify all resources** to check every original, including those without a potential match. If you often rescan the same photos, enable **Settings → General → Cleanup Index**. The index is off by default. Clearing it preserves your review decisions.

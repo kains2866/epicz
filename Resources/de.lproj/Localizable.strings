@@ -262,6 +262,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.selectPair" = "Zwei Fotos auswählen";
 "cleanup.ui.skipped" = "Übersprungen";
 "cleanup.ui.unverified" = "Nicht verifiziert";
+"cleanup.ui.protectedCompanion" = "Geschützte Begleitdatei";
+"cleanup.ui.blockedGroupGuide" = "Ist „%@“ deaktiviert, bewege den Zeiger über die Taste, um die Anzahl der Fotos je Grund zu sehen.";
 "cleanup.ui.preview" = "Vorschau";
 "cleanup.ui.previous" = "Vorherige Gruppe";
 "cleanup.ui.next" = "Nächste Gruppe";

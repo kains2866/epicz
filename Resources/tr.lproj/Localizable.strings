@@ -262,6 +262,8 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.selectPair" = "İki fotoğraf seçin";
 "cleanup.ui.skipped" = "Atlandı";
 "cleanup.ui.unverified" = "Doğrulanmadı";
+"cleanup.ui.protectedCompanion" = "Korunan eşlikçi dosya";
+"cleanup.ui.blockedGroupGuide" = "“%@” devre dışıysa her neden için fotoğraf sayısını görmek üzere imleci düğmenin üzerine getirin.";
 "cleanup.ui.preview" = "Önizleme";
 "cleanup.ui.previous" = "Önceki grup";
 "cleanup.ui.next" = "Sonraki grup";

@@ -262,6 +262,8 @@ Return  表示中の画像を名称変更
 "cleanup.ui.selectPair" = "写真を2枚選択";
 "cleanup.ui.skipped" = "スキップ済み";
 "cleanup.ui.unverified" = "未検証";
+"cleanup.ui.protectedCompanion" = "関連ファイルが保護されています";
+"cleanup.ui.blockedGroupGuide" = "「%@」が無効な場合は、ボタンにポインタを合わせると理由ごとの写真の枚数が表示されます。";
 "cleanup.ui.preview" = "プレビュー";
 "cleanup.ui.previous" = "前のグループ";
 "cleanup.ui.next" = "次のグループ";

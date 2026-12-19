@@ -262,6 +262,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.selectPair" = "Chọn hai ảnh";
 "cleanup.ui.skipped" = "Đã bỏ qua";
 "cleanup.ui.unverified" = "Chưa xác minh";
+"cleanup.ui.protectedCompanion" = "Tệp đi kèm được bảo vệ";
+"cleanup.ui.blockedGroupGuide" = "Khi nút “%@” bị vô hiệu hóa, hãy di con trỏ lên nút để xem số ảnh theo từng lý do.";
 "cleanup.ui.preview" = "Xem trước";
 "cleanup.ui.previous" = "Nhóm trước";
 "cleanup.ui.next" = "Nhóm sau";

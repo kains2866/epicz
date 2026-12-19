@@ -262,6 +262,8 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.selectPair" = "Sélectionner deux photos";
 "cleanup.ui.skipped" = "Ignorées";
 "cleanup.ui.unverified" = "Non vérifiées";
+"cleanup.ui.protectedCompanion" = "Fichier associé protégé";
+"cleanup.ui.blockedGroupGuide" = "Si « %@ » est désactivé, survolez le bouton pour voir le nombre de photos par motif.";
 "cleanup.ui.preview" = "Aperçu";
 "cleanup.ui.previous" = "Groupe précédent";
 "cleanup.ui.next" = "Groupe suivant";
