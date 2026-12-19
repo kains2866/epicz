@@ -86,6 +86,7 @@ When a photo has the wrong extension, choose **Fix Folder…** on its warning to
 | Limit the long edge or rename a batch | Enter a whole number of at least 64 pixels. Smaller legacy presets work until edited. Batch Rename accepts a starting number from 0 to 2147483647 and previews numbering and name conflicts. |
 | Check a watermark before exporting | Choose **Watermark → Edit Watermarks…** in the export panel. The preview uses this export’s crop and filter, or a sample image if the photo is unavailable. |
 | Save a watermark style | Use `⌘Z` to undo changes. **Apply** saves all edits together. **Cancel** discards them. Existing export presets keep their own copy of the style and logo. |
+| Troubleshoot a missing export preview | Check the message above the preview and hover for details. If the photo’s color space is unsupported, use an RGB copy. |
 | Copy originals with their companion files | Add a destination under **File → Favorite folders**. Choose it to review the copy, including recognized pairs and eligible sidecars. |
 
 These are the default keys. Press `⌘/` to review or change them, or search **Settings → User Guide** by feature name. The interface is available in 14 languages.

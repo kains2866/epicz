@@ -1746,6 +1746,11 @@ Return  إعادة تسمية الصورة الحالية
 "exp.preset.lutReadError" = "تعذّرت قراءة إعدادات LUT المسبقة";
 "exp.preset.name" = "اسم الإعداد المسبق";
 "exp.preset.saveName" = "حفظ";
+"exp.preview.read" = "تعذرت قراءة الصورة. تحقق من الوصول.";
+"exp.preview.decode" = "تعذر فك ترميز الصورة. تحقق من الملف.";
+"exp.preview.geometry" = "تعذر قص الصورة أو تغيير حجمها. تحقق من الأبعاد.";
+"exp.preview.color" = "مساحة ألوان الصورة غير مدعومة. استخدم صورة RGB.";
+"exp.preview.encode" = "تعذر ترميز الصورة. جرّب تنسيقًا آخر.";
 "exp.preset.lutUnavailable" = "جدول LUT غير متاح";
 "exp.preset.lutValidating" = "جارٍ التحقّق من جدول LUT…";
 "exp.preset.lutRecovery" = "افتح قائمة «%1$@» واختر «%2$@» إن وُجد، أو أعد تحديد جدول LUT، أو اختر «%3$@». يمكنك أيضًا تطبيق إعداد تصدير مسبق آخر.";

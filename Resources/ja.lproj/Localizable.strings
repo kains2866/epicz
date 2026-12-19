@@ -1746,6 +1746,11 @@ Return  表示中の画像を名称変更
 "exp.preset.lutReadError" = "LUT プリセットを読み込めません";
 "exp.preset.name" = "プリセット名";
 "exp.preset.saveName" = "保存";
+"exp.preview.read" = "写真を読み取れません。アクセス権を確認してください。";
+"exp.preview.decode" = "写真をデコードできません。ファイルを確認してください。";
+"exp.preview.geometry" = "切り抜き・サイズ変更ができません。寸法を確認してください。";
+"exp.preview.color" = "非対応の色空間です。RGB 画像を使用してください。";
+"exp.preview.encode" = "エンコードできません。別の形式をお試しください。";
 "exp.preset.lutUnavailable" = "LUT を使用できません";
 "exp.preset.lutValidating" = "LUT を検証中…";
 "exp.preset.lutRecovery" = "「%1$@」メニューを開き、「%2$@」があれば選択するか、LUT を選び直すか、「%3$@」を選択してください。別の書き出しプリセットを適用することもできます。";

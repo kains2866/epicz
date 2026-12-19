@@ -1751,6 +1751,11 @@ Return  重新命名目前圖片
 "exp.preset.lutReadError" = "無法讀取 LUT 預設";
 "exp.preset.name" = "預設名稱";
 "exp.preset.saveName" = "儲存";
+"exp.preview.read" = "無法讀取照片，請檢查檔案和存取權限。";
+"exp.preview.decode" = "無法解碼照片，請檢查檔案是否損毀。";
+"exp.preview.geometry" = "無法裁切或縮放，請檢查尺寸。";
+"exp.preview.color" = "不支援這張照片的色彩空間，請使用 RGB 影像。";
+"exp.preview.encode" = "無法編碼照片，請嘗試其他格式。";
 "exp.preset.lutUnavailable" = "無法使用 LUT";
 "exp.preset.lutValidating" = "正在驗證 LUT…";
 "exp.preset.lutRecovery" = "開啟「%1$@」選單，選擇「%2$@」（如有）、重新選擇 LUT，或選擇「%3$@」。也可以套用其他匯出預設。";

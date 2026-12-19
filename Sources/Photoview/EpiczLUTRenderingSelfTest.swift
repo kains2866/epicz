@@ -804,7 +804,7 @@ enum EpiczLUTRenderingSelfTest {
             }),
             ("a missing LUT blocks single and batch exports", { try missingExport(in: directory) }),
             ("a batch export reports the reason a LUT failed", { try batchLUTError(in: directory) }),
-            ("the export pane keeps its last good image and retries a restored LUT", {
+            ("the export pane clears stale pixels and retries a restored LUT", {
                 try await missingExportPreview(in: directory)
             }),
             ("the export pane applies a nonlinear LUT before downsampling for display", {
@@ -1196,12 +1196,12 @@ enum EpiczLUTRenderingSelfTest {
         try FileManager.default.removeItem(at: fixture.managed)
         pane.render(force: true)
         try await waitForPreview { pane.lastImage !== good || pane.debugCaption != caption }
-        try expect(pane.lastImage === good, "a failed LUT replaced the last good image")
+        try expect(pane.lastImage == nil && pane.debugOutputSize == nil, "a failed LUT left stale pixels or dimensions")
         try expect(pane.debugCaption.contains(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")),
                    "the preview did not report the failed LUT")
         try cube("0 1 0").write(to: fixture.managed)
         pane.render()
-        try await waitForPreview { pane.lastImage !== good }
+        try await waitForPreview { pane.lastImage != nil && pane.lastImage !== good }
         try expect(pane.debugCaption == caption, "the failure caption survived a successful render")
     }
 

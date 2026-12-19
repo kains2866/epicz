@@ -2187,9 +2187,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
             switch result {
             case .success(let image):
                 self.imageView.setLUTPreview(image, for: source, intensity: selection.intensity)
-            case .failure:
+            case .failure(let error):
+                guard !(error is CancellationError) else { return }
                 self.imageView.setLUTPreview(nil, for: source)
-                self.flash("\(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")) · \(selection.asset.name)")
+                let failure = ExportPreviewFailure.viewer(error)
+                let name = failure.stage == .filter ? selection.asset.name : url.lastPathComponent
+                self.flash("\(failure.localizedDescription) · \(name)")
             }
         }
     }

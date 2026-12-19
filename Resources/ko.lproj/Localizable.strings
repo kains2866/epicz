@@ -1746,6 +1746,11 @@ Return  현재 이미지 이름 변경
 "exp.preset.lutReadError" = "LUT 프리셋을 읽을 수 없음";
 "exp.preset.name" = "프리셋 이름";
 "exp.preset.saveName" = "저장";
+"exp.preview.read" = "사진을 읽을 수 없습니다. 접근 권한을 확인하세요.";
+"exp.preview.decode" = "사진을 디코딩할 수 없습니다. 파일을 확인하세요.";
+"exp.preview.geometry" = "자르거나 크기를 변경할 수 없습니다. 치수를 확인하세요.";
+"exp.preview.color" = "지원하지 않는 사진 색상 공간입니다. RGB 이미지를 사용하세요.";
+"exp.preview.encode" = "인코딩할 수 없습니다. 다른 형식을 사용하세요.";
 "exp.preset.lutUnavailable" = "LUT를 사용할 수 없음";
 "exp.preset.lutValidating" = "LUT 확인 중…";
 "exp.preset.lutRecovery" = "‘%1$@’ 메뉴를 여세요. ‘%2$@’가 있으면 선택하거나, LUT를 다시 선택하거나, ‘%3$@’을 선택하세요. 다른 내보내기 프리셋을 적용할 수도 있습니다.";

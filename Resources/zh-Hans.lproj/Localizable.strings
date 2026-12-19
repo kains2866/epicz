@@ -1763,6 +1763,11 @@ Esc  先关掉右上角的照片信息
 "exp.preset.lutReadError" = "无法读取 LUT 预设";
 "exp.preset.name" = "预设名称";
 "exp.preset.saveName" = "保存";
+"exp.preview.read" = "无法读取照片，请检查文件和访问权限。";
+"exp.preview.decode" = "无法解码照片，请检查文件是否损坏。";
+"exp.preview.geometry" = "无法裁剪或缩放，请检查尺寸。";
+"exp.preview.color" = "不支持这张照片的色彩空间，请使用 RGB 图像。";
+"exp.preview.encode" = "无法编码照片，请尝试其他格式。";
 "exp.preset.lutUnavailable" = "LUT 无法使用";
 "exp.preset.lutValidating" = "正在验证 LUT…";
 "exp.preset.lutRecovery" = "打开“%1$@”菜单，选择“%2$@”（如有）、重选 LUT，或选择“%3$@”。也可以应用其他导出预设。";

@@ -160,7 +160,7 @@ final class SinglePhotoExportPanel {
             guard !flag.isSet else { return }
             let text: String
             let fmt = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-            if let failure { text = failure.localizedDescription }
+            if let failure { text = ExportPreviewFailure(.filter, failure).localizedDescription }
             else if let out, let limit = options.maxBytes, !out.limitMet {
                 text = L10n.f("exp.estimateOver", "预计大小： %1$@，仍超过 %2$@ 的限制", fmt(Int64(out.data.count)), fmt(limit))
             } else if let out, (options.maxBytes != nil && ImageExporter.isLossy(format.uti.identifier) && out.quality < Int(quality.rounded())) || options.maxLongEdge != nil {

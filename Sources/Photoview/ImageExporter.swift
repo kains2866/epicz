@@ -433,11 +433,14 @@ enum ImageExporter {
     /// source 是原文件，用来带元数据；batchIndex 给批量导出的 {index} 水印占位符；cancelled 在耗时的编码之间检查
     static func encode(_ image: CGImage, source: URL?, uti: String, quality: Double, options: ExportOptions,
                        batchIndex: Int? = nil, lutStore: EpiczLUTStore? = nil,
-                       onLUTError: ((Error) -> Void)? = nil, preview: Bool = false,
+                       onLUTError: ((Error) -> Void)? = nil, onPreparationError: ((ExportPreviewFailure) -> Void)? = nil, preview: Bool = false,
                        cancelled: () -> Bool = { false }) -> Outcome? {
         guard !cancelled() else { return nil }
         let hasStage = options.effect != nil || options.watermark != nil
-        let plain = prepareImage(image, options: options, source: source)
+        guard let plain = prepareImage(image, options: options, source: source) else {
+            onPreparationError?(.init(.geometry, CocoaError(.fileWriteUnknown)))
+            return nil
+        }
         let fileName = source?.deletingPathExtension().lastPathComponent
         func styled(_ img: CGImage) -> CGImage? {
             guard hasStage else { return img }
@@ -515,22 +518,25 @@ enum ImageExporter {
             let edge = Int((baseLong * factor).rounded())
             if edge < 200 { break }
             guard !cancelled() else { return nil }
-            guard let s = scaled(plain, longEdge: edge) else { break }
+            guard let s = scaled(plain, longEdge: edge) else {
+                onPreparationError?(.init(.geometry, CocoaError(.fileWriteUnknown)))
+                return nil
+            }
             guard let resized = styled(s) else { return nil }
             current = resized
         }
         return cancelled() ? nil : smallest
     }
 
-    static func prepareImage(_ image: CGImage, options: ExportOptions, source: URL?) -> CGImage {
+    static func prepareImage(_ image: CGImage, options: ExportOptions, source: URL?) -> CGImage? {
         let hasStage = options.effect != nil || options.watermark != nil
         let base = !hasStage && options.toSRGB ? converted(image) ?? image : image
         if let border = options.border {
             let exif = border.showExif ? source.map(BorderExif.read) : nil
-            return border.render(base, choice: options.maxLongEdge.map { .preset($0) } ?? .original, exif: exif) ?? base
+            return border.render(base, choice: options.maxLongEdge.map { .preset($0) } ?? .original, exif: exif)
         }
         guard let edge = options.maxLongEdge else { return base }
-        return scaled(base, longEdge: edge) ?? base
+        return scaled(base, longEdge: edge)
     }
 
     /// 缩小之后、编码之前的那几步：LUT 或胶片 → 水印 → 转 sRGB。LUT 加载或渲染失败时抛出错误。
