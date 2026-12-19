@@ -48,6 +48,14 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     private let preview = CompareView()
     private let thumbs = OperationQueue()
     private let images = OperationQueue()
+    private var previewGeneration = UUID()
+    lazy var requestPreview: (DeskPhoto, CGFloat, @escaping (CGImage?) -> Void) -> Void = { [images] item, limit, deliver in
+        images.addOperation {
+            guard item.isCurrent else { return }
+            let image = ImageLoader.decodedFull(url: item.url, maxPixel: limit)
+            DispatchQueue.main.async { deliver(image) }
+        }
+    }
     private var shared: ZoomableImageView.ViewState?
     private var photos: [DeskPhoto] = []
     private var urls: [URL] = []
@@ -183,6 +191,8 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     }
 
     private func updatePreview() {
+        let generation = UUID()
+        previewGeneration = generation
         images.cancelAllOperations()
         shared = nil
         preview.setPaneCount(0)
@@ -199,24 +209,26 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             pane.imageView.onEscape = { [weak self] in self?.show(.grid) }
             pane.imageView.onMouseDown = { [weak self] in self?.activate(url) }
             pane.imageView.onViewChange = { [weak self, weak pane] state, animated in
-                guard let self, let pane, self.mode == .compare else { return }
+                guard let self, let pane, self.mode == .compare,
+                      self.accepts(pane, url: url, generation: generation) else { return }
                 self.preview.synchronize(from: pane, state: state, animated: animated, shared: &self.shared, adjustOnly: NSEvent.modifierFlags.contains(.option))
             }
             let limit: CGFloat = targets.count > 2 ? 1600 : 3072
             let total = photos.count
-            images.addOperation { [weak pane, weak self] in
-                let image = ImageLoader.decodedFull(url: url, maxPixel: limit)
-                DispatchQueue.main.async {
-                    guard let pane, let self, self.preview.panes.contains(pane) else { return }
-                    pane.imageView.set(image: image, resetToFit: true, isNew: true)
-                    if let shared = self.shared { pane.imageView.applyViewState(pane.placed(shared)) }
-                    if image == nil {
-                        pane.setInfo(position: index + 1, total: total, name: url.lastPathComponent, rating: item.stars, marked: item.marked, status: "⚠︎")
-                    }
+            requestPreview(item, limit) { [weak pane, weak self] image in
+                guard let pane, let self, self.accepts(pane, url: url, generation: generation), item.isCurrent else { return }
+                pane.imageView.set(image: image, resetToFit: true, isNew: true)
+                if let shared = self.shared { pane.imageView.applyViewState(pane.placed(shared)) }
+                if image == nil {
+                    pane.setInfo(position: index + 1, total: total, name: url.lastPathComponent, rating: item.stars, marked: item.marked, status: "⚠︎")
                 }
             }
         }
         if scroll.isHidden { window?.makeFirstResponder(preview.panes.first?.imageView) }
+    }
+
+    private func accepts(_ pane: ComparePane, url: URL, generation: UUID) -> Bool {
+        previewGeneration == generation && pane.url == url && preview.panes.contains(pane)
     }
 
     private func activate(_ url: URL) {
@@ -265,7 +277,8 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         tile.view.toolTip = photo.url.path
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak tile, weak operation] in
-            guard let image = ImageLoader.renderThumbnail(url: photo.url, maxPixel: 320, allowEmbedded: true) else { return }
+            guard photo.isCurrent, let image = ImageLoader.renderThumbnail(url: photo.url, maxPixel: 320, allowEmbedded: true),
+                  photo.isCurrent else { return }
             DispatchQueue.main.async {
                 guard let tile, let operation, tile.request === operation, !operation.isCancelled else { return }
                 tile.imageView?.image = NSImage(cgImage: image, size: .zero)
