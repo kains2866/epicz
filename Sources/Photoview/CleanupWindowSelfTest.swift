@@ -126,6 +126,58 @@ import PhotoKitProtocolCore
         }
     }
 
+    private static func checkGroupDuringScan(_ review: CleanupWindowController, source: SearchFakeLibrary,
+                                             image: LibraryImageResult, check: @escaping (Bool, String) -> Void) async {
+        review.present()
+        defer { review.finish(nil) }
+        func analysisRequest(_ id: String) async -> SearchFakeLibrary.Request? {
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                if let request = source.requests.first(where: { $0.asset == id }) { return request }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return nil
+        }
+        await analysisRequest("0")?.finish(image)
+        await analysisRequest("1")?.finish(image)
+        guard let scan = review.run, let decisions = review.decisions, let third = await analysisRequest("2") else {
+            return check(false, "third photo waiting for analysis")
+        }
+        source.analysisResult = image
+        review.debugSelect(.duplicate)
+        review.debugFocusFirst()
+        review.debugTogglePreview()
+        review.debugTogglePreview()
+        let pair = Set(scan.order.compactMap { scan.photos[$0]?.key })
+        check(pair.count == 2 && review.focused?.ids == scan.order, "only the reviewed pair has been scanned")
+
+        let deadline = Date().addingTimeInterval(10)
+        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if scan.finished { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+                else if Date() >= deadline { NSApp.abortModal() }
+            }
+        }
+        // Enter the modal loop from an AppKit event so the scan can keep running on the main actor.
+        await withCheckedContinuation { done in
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    RunLoop.main.perform(inModes: [.modalPanel]) { third.finish(.cloud) }
+                    review.performReviewAction("deleteAll")
+                    done.resume()
+                }
+            }
+        }
+        timer.invalidate()
+        check(scan.order.count == 3 && scan.finished, "unrelated result arrived during group confirmation")
+        let pending = CleanupReviewState.rows(.pending, run: scan, decisions: decisions)
+        check(decisions.staged == pair && pending.count == 2 && !review.checking,
+              "Delete all queues only the confirmed pair as the scan advances")
+        review.undoReview()
+        check(decisions.staged.isEmpty && !review.changed, "one undo clears the pair without deleting originals")
+    }
+
     private final class FocusButton: NSButton {
         override var acceptsFirstResponder: Bool { true }
         var keys = [UInt16]()
@@ -328,12 +380,20 @@ import PhotoKitProtocolCore
         check(library.loads.last?.album == album.id, "switching back requests the original album")
         expanded.finish(nil)
         albumReview.discard()
+        let probe = PendingDeletionProbe()
+        let advancing = SearchFakeLibrary()
+        advancing.cleanupNamespace = "advancing"
+        advancing.identity = { $0.id == "2" ? nil : library.identity($0) }
+        advancing.deletionProvider = probe
+        let trio = FakeAssets(count: 3, modificationDate: updated)
+        let comparing = CleanupWindowController(parent: parent, source: .photos(advancing, trio, "All", nil, false)) { _ in }
+        await checkGroupDuringScan(comparing, source: advancing, image: image, check: check)
+        check(probe.calls == 0, "group staging never calls Photos deletion")
         // A saved draft near the end of All Photos must not wait for the scan
         // cursor. Exercise the actual window, including decision notifications.
         let queue = FakeAssets(count: 41_097, modificationDate: updated)
         queue.cleanupHistory = .init(scope: "all:libraryOrder:forward", libraryIdentifier: "fixture", token: Data([1]),
                                      changes: { _ in [] }, isCurrent: { true })
-        let probe = PendingDeletionProbe()
         library.deletionProvider = probe
         let pending = CleanupWindowController(parent: parent, source: .photos(library, queue, "All", nil, false)) { _ in }
         pending.present()
