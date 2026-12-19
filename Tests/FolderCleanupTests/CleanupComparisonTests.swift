@@ -231,6 +231,45 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertTrue(ready())
     }
 
+    @MainActor func testGridSpaceOnlyLoadsVisibleDetailAndReturnsWithZoom() async throws {
+        _ = NSApplication.shared
+        for (count, target) in [(3, "0"), (3, "2"), (1, "0")] {
+            let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+            let image = try photo(960)
+            let items = group(count)
+            var detail = [String](), prefetch = [String]()
+            view.previewKey = { CleanupKey(id: $0, version: "1") }
+            view.onSelection = { _ in XCTFail("Space cannot change the checked photos") }
+            view.show(items, selected: [target], single: true) { id, pixels in
+                if pixels >= 2048 { detail.append(id) }
+                if pixels == 1536 { prefetch.append(id) }
+                return image
+            }
+            let panes = view.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+            let active = target == "0" ? 0 : 1
+            try await waitUntil { panes[active].imageView.currentImage != nil }
+            view.refreshItems(items)
+            await Task.yield()
+            XCTAssertEqual(detail, [target])
+            XCTAssertEqual(prefetch, count == 3 && active == 0 ? ["2"] : [])
+            XCTAssertTrue(panes[1 - active].superview?.isHidden == true)
+            XCTAssertEqual(view.activeID, target)
+            panes[active].imageView.zoom(toFitMultiple: 2)
+            let state = panes[active].imageView.viewState
+            view.togglePreview()
+            if count == 3 {
+                try await waitUntil { panes[1 - active].imageView.currentImage != nil }
+                XCTAssertEqual(panes[1 - active].imageView.viewState.zoom, state.zoom, accuracy: 0.001)
+                view.togglePreview()
+                view.togglePreview()
+            }
+            await Task.yield()
+            XCTAssertEqual(view.activeID, target)
+            XCTAssertEqual(detail, count == 1 ? [target] : [target, active == 0 ? "1" : "0"])
+            view.clear()
+        }
+    }
+
     @MainActor func testZoomCropPreviewAndLargeGroupSelection() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))

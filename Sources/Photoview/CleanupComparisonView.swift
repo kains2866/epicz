@@ -115,7 +115,7 @@ final class CleanupComparisonView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ items: [CleanupComparisonItem], selected: Set<String>, preferred: String? = nil,
+    func show(_ items: [CleanupComparisonItem], selected: Set<String>, preferred: String? = nil, single: Bool = false,
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
         guard !items.isEmpty else { clear(); return }
         resetPanels()
@@ -134,9 +134,7 @@ final class CleanupComparisonView: NSView {
             strip.view.toolTip = candidateTip
             strip.show(items, image: image)
         }
-        display(items.count == 1 ? 0 : nil, focus: false)
-        load(side: 0)
-        if items.count > 1 { load(side: 1) }
+        display(single || items.count == 1 ? active : nil, focus: false)
         preparePreviews()
         updateSelection(selected)
         if items.count > 2 { strip.view.scrollTo(index: candidate) }
@@ -231,12 +229,7 @@ final class CleanupComparisonView: NSView {
             guard ordered.count == items.count else { return }
             self.items = ordered
         }
-        for (side, panel) in panels.enumerated() {
-            guard let id = photoID(side: side) else { continue }
-            if panel.task?.isCancelled == true || panel.loadedKey != previewKey?(id) {
-                load(side: side)
-            } else { configure(side: side) }
-        }
+        for side in panels.indices { refreshPanel(side: side) }
         preparePreviews()
         updateCrop()
         if items.count > 2 { strip.refresh(self.items) }
@@ -280,12 +273,15 @@ final class CleanupComparisonView: NSView {
     private func choose(_ index: Int, flags: NSEvent.ModifierFlags) {
         guard items.indices.contains(index) else { return }
         let side = index == 0 ? 0 : 1
-        if side == 1 && candidate != index {
-            candidate = index
-            load(side: 1)
-            preparePreviews()
+        let changed = side == 1 && candidate != index
+        if changed { candidate = index }
+        if preview != nil && preview != side {
+            display(side)
+        } else {
+            if changed { refreshPanel(side: side) }
+            activate(side)
         }
-        if preview != nil && preview != side { display(side) } else { activate(side) }
+        if changed { preparePreviews() }
         var ids = selected
         if flags.contains(.shift) {
             let range = min(selectionAnchor, index)...max(selectionAnchor, index)
@@ -353,6 +349,18 @@ final class CleanupComparisonView: NSView {
         activate(side ?? active, focus: focus)
         needsLayout = true
         layoutSubtreeIfNeeded()
+        for index in panels.indices { refreshPanel(side: index) }
+    }
+
+    private func refreshPanel(side: Int) {
+        let panel = panels[side]
+        guard let id = photoID(side: side) else { return }
+        // The key may be nil. Distinguish an unopened side from an unversioned photo.
+        if !panel.isHidden && (panel.loadedID != id || panel.loadedKey != previewKey?(id) || panel.task?.isCancelled == true) {
+            load(side: side)
+        } else {
+            configure(side: side)
+        }
     }
 
     private func configure(side: Int) {
@@ -420,6 +428,7 @@ final class CleanupComparisonView: NSView {
             panel.reset()
             configure(side: side)
             updateCrop()
+            panel.loadedID = id
             panel.loadedKey = key
             if let ready = key.flatMap(previews.cached) {
                 install(ready, side: side, preview: true)
@@ -544,6 +553,7 @@ final class CleanupComparisonView: NSView {
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
         var request: UUID?
+        var loadedID: String?
         var loadedKey: CleanupKey?
         override var isFlipped: Bool { true }
         override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
@@ -641,6 +651,7 @@ final class CleanupComparisonView: NSView {
             task = nil
             request = nil
             retry.isHidden = true
+            loadedID = nil
             loadedKey = nil
             image.set(image: nil, resetToFit: true, isNew: false)
         }

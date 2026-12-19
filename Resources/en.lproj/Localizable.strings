@@ -277,6 +277,7 @@ Drop a folder or image to open";
 "cleanup.ui.protectedCompanion" = "Protected companion";
 "cleanup.ui.blockedGroupGuide" = "When “%@” is disabled, hover over it to see the photo count for each reason.";
 "cleanup.ui.preview" = "Preview";
+"cleanup.ui.gridPreviewGuide" = "In the grid, press Space to preview one photo. Press Space again to compare at the same zoom.";
 "cleanup.ui.previous" = "Previous group";
 "cleanup.ui.next" = "Next group";
 "cleanup.ui.keepOnly" = "Keep only this photo";

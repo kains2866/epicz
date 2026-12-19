@@ -265,6 +265,7 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.ui.protectedCompanion" = "File associato protetto";
 "cleanup.ui.blockedGroupGuide" = "Se «%@» è disattivato, passa il puntatore sul pulsante per vedere il numero di foto per ciascun motivo.";
 "cleanup.ui.preview" = "Anteprima";
+"cleanup.ui.gridPreviewGuide" = "Nella griglia, premi Spazio per vedere una foto. Premilo di nuovo per confrontare con lo stesso zoom.";
 "cleanup.ui.previous" = "Gruppo precedente";
 "cleanup.ui.next" = "Gruppo successivo";
 "cleanup.ui.keepOnly" = "Tieni solo questa";

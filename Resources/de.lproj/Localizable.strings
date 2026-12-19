@@ -265,6 +265,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.protectedCompanion" = "Geschützte Begleitdatei";
 "cleanup.ui.blockedGroupGuide" = "Ist „%@“ deaktiviert, bewege den Zeiger über die Taste, um die Anzahl der Fotos je Grund zu sehen.";
 "cleanup.ui.preview" = "Vorschau";
+"cleanup.ui.gridPreviewGuide" = "Im Raster zeigt die Leertaste ein einzelnes Foto. Erneut drücken, um bei gleichem Zoom zu vergleichen.";
 "cleanup.ui.previous" = "Vorherige Gruppe";
 "cleanup.ui.next" = "Nächste Gruppe";
 "cleanup.ui.keepOnly" = "Nur dieses behalten";

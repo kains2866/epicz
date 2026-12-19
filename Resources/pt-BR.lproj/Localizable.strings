@@ -265,6 +265,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.protectedCompanion" = "Arquivo associado protegido";
 "cleanup.ui.blockedGroupGuide" = "Se “%@” estiver desativado, passe o cursor sobre o botão para ver a quantidade de fotos por motivo.";
 "cleanup.ui.preview" = "Prévia";
+"cleanup.ui.gridPreviewGuide" = "Na grade, pressione Espaço para ver uma foto. Pressione de novo para comparar com o mesmo zoom.";
 "cleanup.ui.previous" = "Grupo anterior";
 "cleanup.ui.next" = "Próximo grupo";
 "cleanup.ui.keepOnly" = "Manter só esta";

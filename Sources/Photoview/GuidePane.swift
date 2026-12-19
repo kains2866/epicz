@@ -177,6 +177,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             ] + ContextHelp.reviewKeys + [
                 "⌘Z   " + cleanupText("undo"),
                 "= / −   " + t("menu.zoomIn", "放大") + " / " + t("menu.zoomOut", "缩小"),
+                cleanupText("gridPreviewGuide"),
                 t("cleanup.compare.detailRetry", "仅预览，高清载入失败 · 重试"),
                 cleanupText("deleteAll") + " · " + cleanupText("deleteAllHint") + "   Esc → " + t("alert.cancel", "取消"),
                 L10n.f("cleanup.ui.blockedGroupGuide", "「%@」不可用时，将指针停在按钮上可查看各项原因及对应的照片数量。", cleanupText("deleteAll")),

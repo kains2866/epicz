@@ -265,6 +265,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.protectedCompanion" = "ملف مرافق محمي";
 "cleanup.ui.blockedGroupGuide" = "عند تعطيل زر «%@»، مرّر المؤشر فوقه لمعرفة عدد الصور لكل سبب.";
 "cleanup.ui.preview" = "معاينة";
+"cleanup.ui.gridPreviewGuide" = "في الشبكة، اضغط على مفتاح المسافة لمعاينة صورة واحدة. اضغط عليه مجددًا للمقارنة بنفس مستوى التكبير.";
 "cleanup.ui.previous" = "المجموعة السابقة";
 "cleanup.ui.next" = "المجموعة التالية";
 "cleanup.ui.keepOnly" = "الاحتفاظ بهذه فقط";

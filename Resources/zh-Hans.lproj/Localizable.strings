@@ -277,6 +277,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.protectedCompanion" = "伴随文件受保护";
 "cleanup.ui.blockedGroupGuide" = "「%@」不可用时，将指针停在按钮上可查看各项原因及对应的照片数量。";
 "cleanup.ui.preview" = "预览";
+"cleanup.ui.gridPreviewGuide" = "在网格中按空格预览单张照片，再按一次即可按当前缩放比例对比。";
 "cleanup.ui.previous" = "上一组";
 "cleanup.ui.next" = "下一组";
 "cleanup.ui.keepOnly" = "只留这张";

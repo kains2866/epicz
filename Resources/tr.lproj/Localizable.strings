@@ -265,6 +265,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.protectedCompanion" = "Korunan eşlikçi dosya";
 "cleanup.ui.blockedGroupGuide" = "“%@” devre dışıysa her neden için fotoğraf sayısını görmek üzere imleci düğmenin üzerine getirin.";
 "cleanup.ui.preview" = "Önizleme";
+"cleanup.ui.gridPreviewGuide" = "Izgarada bir fotoğrafı önizlemek için Boşluk tuşuna basın. Aynı yakınlaştırma düzeyinde karşılaştırmak için tekrar basın.";
 "cleanup.ui.previous" = "Önceki grup";
 "cleanup.ui.next" = "Sonraki grup";
 "cleanup.ui.keepOnly" = "Yalnızca bunu tut";

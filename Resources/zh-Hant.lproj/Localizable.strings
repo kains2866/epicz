@@ -265,6 +265,7 @@ Return  重新命名目前圖片
 "cleanup.ui.protectedCompanion" = "伴隨檔案受保護";
 "cleanup.ui.blockedGroupGuide" = "「%@」無法使用時，將指標停在按鈕上可查看各項原因及對應的照片數量。";
 "cleanup.ui.preview" = "預覽";
+"cleanup.ui.gridPreviewGuide" = "在格狀檢視中按空白鍵預覽單張照片，再按一次即可以目前的縮放比例比較。";
 "cleanup.ui.previous" = "上一組";
 "cleanup.ui.next" = "下一組";
 "cleanup.ui.keepOnly" = "只留這張";

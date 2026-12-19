@@ -265,6 +265,7 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.ui.protectedCompanion" = "Archivo asociado protegido";
 "cleanup.ui.blockedGroupGuide" = "Si «%@» está desactivado, pasa el puntero por el botón para ver cuántas fotos se excluyen por cada motivo.";
 "cleanup.ui.preview" = "Vista previa";
+"cleanup.ui.gridPreviewGuide" = "En la cuadrícula, pulsa Espacio para ver una foto. Pulsa otra vez para comparar con el mismo zoom.";
 "cleanup.ui.previous" = "Grupo anterior";
 "cleanup.ui.next" = "Grupo siguiente";
 "cleanup.ui.keepOnly" = "Conservar solo esta";

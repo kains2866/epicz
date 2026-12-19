@@ -265,6 +265,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.protectedCompanion" = "関連ファイルが保護されています";
 "cleanup.ui.blockedGroupGuide" = "「%@」が無効な場合は、ボタンにポインタを合わせると理由ごとの写真の枚数が表示されます。";
 "cleanup.ui.preview" = "プレビュー";
+"cleanup.ui.gridPreviewGuide" = "グリッドでスペースキーを押すと1枚をプレビューし、もう一度押すと同じ倍率で比較できます。";
 "cleanup.ui.previous" = "前のグループ";
 "cleanup.ui.next" = "次のグループ";
 "cleanup.ui.keepOnly" = "この1枚だけ残す";

@@ -1205,7 +1205,7 @@ private final class CleanupPanel: NSWindow {
         open(key.id, preferred: key.id)
     }
 
-    private func open(_ id: String?, preferred: String? = nil) {
+    private func open(_ id: String?, preferred: String? = nil, single: Bool = false) {
         guard !refreshingLibrary, let run, let row = rows.first(where: { $0.id == id }) else { return }
         sectionChosen = true
         // Only this group's checks can drive its actions. Keep other versions for the grid.
@@ -1217,7 +1217,7 @@ private final class CleanupPanel: NSWindow {
         }
         focused = row; current = id
         usesPairActions = row.record == nil && row.ids.count == 2 && section.groupsPhotos
-        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, image: reader())
+        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, single: single, image: reader())
         controls()
         window?.contentView?.layoutSubtreeIfNeeded()
         guard self.run === run, focused?.id == row.id, focused?.ids == row.ids else { return }
@@ -1632,6 +1632,9 @@ private final class CleanupPanel: NSWindow {
         changeSection()
     }
     func debugFocusFirst() { if let id = rows.first?.id { current = id; gallery.focus(group: id) } }
-    func debugTogglePreview() { if focused == nil { open(current) }; comparison.togglePreview() }
+    func debugTogglePreview() {
+        if focused == nil { open(current, single: true) }
+        else { comparison.togglePreview() }
+    }
     func debugTrash() { if section == .pending { applyDeletion(albumOnly: false) } }
 }
