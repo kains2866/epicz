@@ -1759,6 +1759,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
         for window in app.windows {
             let retry = { DispatchQueue.main.async { app.terminate(nil) } }
+            if let editor = window.windowController as? WatermarkEditor, editor.hasChanges {
+                window.makeKeyAndOrderFront(nil)
+                editor.confirmClose(then: retry)
+                return false
+            }
             guard let viewer = window.contentViewController as? ViewerCommandHandling,
                   viewer.protectsEditDraft else { continue }
             window.makeKeyAndOrderFront(nil)

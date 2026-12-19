@@ -184,6 +184,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("exp.longEdge", "长边不超过") + " · " + t("exp.invalidEdge", "请输入至少 64 像素的整数，或取消长边限制。"),
                 t("br.title", "批量重命名") + " · " + t("br.invalidStart", "起始编号须为 0 到 2147483647 之间的整数。"),
                 t("wm.guide.preview", "「编辑水印」会预览导出的裁剪和滤镜效果。无法读取照片时显示示意图。"),
+                t("wm.guide.draft", "按 ⌘Z 撤销修改。「应用」保存样式，「取消」放弃草稿。已有导出预设仍使用原来的副本。"),
             ], [.lutPanel, .exportAs, .exportPresets])
         section(
             folder + t("pro.f.sendTo", "常用文件夹"),

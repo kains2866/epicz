@@ -220,6 +220,21 @@ final class WatermarkStore {
 
     let directory: URL
     private(set) var styles: [WatermarkStyle] = []
+    private var original: [WatermarkStyle]?
+    private var pendingLogos = [String: Data]()
+
+    init(drafting library: WatermarkStore) {
+        directory = library.directory
+        original = library.styles
+        styles = library.styles
+    }
+
+    var hasChanges: Bool { original.map { $0 != styles } ?? false }
+
+    func restoreDraft(_ snapshot: [WatermarkStyle]) {
+        guard original != nil else { return }
+        styles = snapshot
+    }
 
     init(directory: URL) {
         self.directory = directory
@@ -239,11 +254,58 @@ final class WatermarkStore {
     }
 
     private func save(notify: Bool = true) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard original == nil, (try? write(styles)) != nil else { return }
+        if notify { NotificationCenter.default.post(name: Self.didChange, object: self) }
+    }
+
+    private func write(_ styles: [WatermarkStyle]) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys, .prettyPrinted]
-        if let data = try? enc.encode(File(styles: styles)) { try? data.write(to: listURL, options: .atomic) }
-        if notify { NotificationCenter.default.post(name: Self.didChange, object: self) }
+        try enc.encode(File(styles: styles)).write(to: listURL, options: .atomic)
+    }
+
+    enum DraftError: Error { case conflict, full }
+
+    /// All editor commits run on the main thread. Compare with disk as another editor may
+    /// use a different store instance. Never publish a style before its logo is available.
+    @MainActor func apply(_ draft: WatermarkStore, asCopies: Bool = false) throws {
+        guard let base = draft.original, draft.hasChanges else { return }
+        let saved = try JSONDecoder().decode(File.self, from: Data(contentsOf: listURL)).styles
+        var next = draft.styles
+        if asCopies {
+            next = saved
+            for style in draft.styles where !base.contains(style) {
+                var copy = style.frozen()
+                copy.id = UUID()
+                copy.builtIn = nil
+                copy.name = L10n.f("wm.copyName", "%@ 副本", copy.name)
+                next.append(copy)
+            }
+            guard next.count <= Self.maxCount else { throw DraftError.full }
+        } else if saved != base { throw DraftError.conflict }
+        guard next != saved else { return }
+        var created = [URL]()
+        do {
+            for name in Set(next.compactMap(\.imageFile)) {
+                guard let data = draft.pendingLogos[name] else { continue }
+                let url = logoURL(name)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    guard try Data(contentsOf: url) == data else { throw CocoaError(.fileWriteFileExists) }
+                } else {
+                    try data.write(to: url, options: .withoutOverwriting)
+                    created.append(url)
+                }
+            }
+            try write(next)
+        } catch {
+            for url in created where !saved.contains(where: { $0.imageFile == url.lastPathComponent }) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw error
+        }
+        styles = next
+        NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
     var isFull: Bool { styles.count >= Self.maxCount }
@@ -336,6 +398,10 @@ final class WatermarkStore {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let data = Self.normalizedLogoPNG(src) else { return nil }
         let name = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined() + ".png"
+        if original != nil {
+            pendingLogos[name] = data
+            return name
+        }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let dest = directory.appendingPathComponent(name)
         if !FileManager.default.fileExists(atPath: dest.path) {
@@ -374,6 +440,9 @@ final class WatermarkStore {
     /// 读 logo（按路径缓存；文件不在了返回 nil）
     func logoImage(_ file: String?) -> CGImage? {
         guard let file, !file.isEmpty else { return nil }
+        if let data = pendingLogos[file], let src = CGImageSourceCreateWithData(data as CFData, nil) {
+            return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        }
         let url = logoURL(file)
         Self.logoLock.lock()
         if let hit = Self.logoCache[url.path] { Self.logoLock.unlock(); return hit }

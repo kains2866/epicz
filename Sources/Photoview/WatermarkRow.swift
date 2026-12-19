@@ -94,7 +94,7 @@ final class WatermarkRowView: NSStackView {
         if job == nil, let a = active { field.stringValue = a.resolvedText }
         rebuildMenu()
         syncDetail(notify: false)
-        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged), name: WatermarkStore.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged), name: WatermarkStore.didChange, object: store)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -172,6 +172,7 @@ final class WatermarkRowView: NSStackView {
 
     @objc private func storeChanged() {
         guard let a = active, !isFrozenSelection, !forPreset else { rebuildMenu(); return }
+        guard store.style(id: a.id) != a else { rebuildMenu(); return }
         let typed = field.stringValue
         let wasDefault = typed == a.resolvedText
         if let s = store.style(id: a.id) {

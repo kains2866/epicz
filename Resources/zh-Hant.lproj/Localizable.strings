@@ -1407,6 +1407,13 @@ Return  重新命名目前圖片
 "wm.imageFail" = "這張圖片打不開";
 "wm.preview.placeholder" = "目前的照片無法預覽，這裡顯示範例圖片。";
 "wm.preview.photo" = "預覽 %@";
+"wm.draft.apply" = "套用";
+"wm.draft.close" = "關閉前要套用浮水印變更嗎？";
+"wm.draft.conflict" = "浮水印已在其他地方變更。重新載入會捨棄草稿，另存副本會保留新增和修改的樣式，且不會刪除已儲存的樣式。";
+"wm.draft.reload" = "重新載入";
+"wm.draft.copies" = "另存副本";
+"wm.draft.failed" = "無法儲存浮水印。你仍可繼續編輯。";
+"wm.guide.draft" = "按 ⌘Z 還原修改。「套用」儲存樣式，「取消」捨棄草稿。現有輸出預設仍使用原來的副本。";
 "wm.guide.preview" = "「編輯浮水印」會預覽輸出的裁切和濾鏡效果。無法讀取照片時顯示範例圖片。";
 
 /* crash report (opt-in) */

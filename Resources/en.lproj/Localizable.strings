@@ -1414,6 +1414,13 @@ Drop a folder or image to open";
 "wm.imageFail" = "This picture can’t be opened";
 "wm.preview.placeholder" = "Sample image. No photo is available for this preview.";
 "wm.preview.photo" = "Preview of %@";
+"wm.draft.apply" = "Apply";
+"wm.draft.close" = "Apply your watermark changes before closing?";
+"wm.draft.conflict" = "Watermarks changed elsewhere. Reload to discard your draft, or save new and edited styles as copies without deleting any saved styles.";
+"wm.draft.reload" = "Reload";
+"wm.draft.copies" = "Save Copies";
+"wm.draft.failed" = "Couldn’t save watermarks. Your edits are still here.";
+"wm.guide.draft" = "Use ⌘Z to undo edits. Apply saves your styles. Cancel discards the draft. Existing export presets keep their own copy.";
 "wm.guide.preview" = "Edit Watermarks previews the export crop and filter. If the photo is unavailable, you’ll see a sample image.";
 
 /* crash report (opt-in) */

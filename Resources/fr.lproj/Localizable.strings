@@ -1402,6 +1402,13 @@ Déposez un dossier ou une image pour ouvrir";
 "wm.imageFail" = "Impossible d’ouvrir cette image";
 "wm.preview.placeholder" = "Image de démonstration. Aucune photo disponible pour cet aperçu.";
 "wm.preview.photo" = "Aperçu de %@";
+"wm.draft.apply" = "Appliquer";
+"wm.draft.close" = "Appliquer les modifications des filigranes avant de fermer ?";
+"wm.draft.conflict" = "Les filigranes ont été modifiés ailleurs. Rechargez pour abandonner le brouillon ou enregistrez des copies des styles nouveaux et modifiés sans supprimer les styles enregistrés.";
+"wm.draft.reload" = "Recharger";
+"wm.draft.copies" = "Enregistrer des copies";
+"wm.draft.failed" = "Impossible d’enregistrer les filigranes. Vos modifications sont conservées.";
+"wm.guide.draft" = "⌘Z annule une modification. Appliquer enregistre les styles. Annuler abandonne le brouillon. Les préréglages d’exportation existants gardent leur copie.";
 "wm.guide.preview" = "L’éditeur de filigranes affiche le recadrage et le filtre choisis pour l’exportation. Si la photo est indisponible, une image d’exemple s’affiche.";
 
 /* crash report (opt-in) */

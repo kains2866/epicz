@@ -1402,6 +1402,13 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "wm.imageFail" = "Dieses Bild lässt sich nicht öffnen";
 "wm.preview.placeholder" = "Beispielbild. Für diese Vorschau ist kein Foto verfügbar.";
 "wm.preview.photo" = "Vorschau von %@";
+"wm.draft.apply" = "Anwenden";
+"wm.draft.close" = "Änderungen an den Wasserzeichen vor dem Schließen anwenden?";
+"wm.draft.conflict" = "Die Wasserzeichen wurden anderswo geändert. Beim Neuladen wird dein Entwurf verworfen. Du kannst neue und geänderte Stile als Kopien sichern, ohne gespeicherte Stile zu löschen.";
+"wm.draft.reload" = "Neu laden";
+"wm.draft.copies" = "Kopien sichern";
+"wm.draft.failed" = "Die Wasserzeichen konnten nicht gesichert werden. Deine Änderungen bleiben erhalten.";
+"wm.guide.draft" = "Mit ⌘Z machst du Änderungen rückgängig. „Anwenden“ sichert die Stile. „Abbrechen“ verwirft den Entwurf. Bestehende Exportvorgaben behalten ihre Kopie.";
 "wm.guide.preview" = "Beim Bearbeiten von Wasserzeichen zeigt die Vorschau den Zuschnitt und den Filter für den Export. Ist das Foto nicht verfügbar, erscheint ein Beispielbild.";
 
 /* crash report (opt-in) */

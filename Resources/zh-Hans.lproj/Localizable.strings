@@ -1419,6 +1419,13 @@ Esc  先关掉右上角的照片信息
 "wm.imageFail" = "这张图片打不开";
 "wm.preview.placeholder" = "当前照片不可用于预览，这里显示示意图。";
 "wm.preview.photo" = "预览 %@";
+"wm.draft.apply" = "应用";
+"wm.draft.close" = "关闭前要应用水印更改吗？";
+"wm.draft.conflict" = "水印已在别处更改。重新载入会放弃草稿，另存副本会保留新增和修改的样式，且不会删除已保存的样式。";
+"wm.draft.reload" = "重新载入";
+"wm.draft.copies" = "另存副本";
+"wm.draft.failed" = "无法保存水印。你的修改仍保留在这里。";
+"wm.guide.draft" = "按 ⌘Z 撤销修改。「应用」保存样式，「取消」放弃草稿。已有导出预设仍使用原来的副本。";
 "wm.guide.preview" = "「编辑水印」会预览导出的裁剪和滤镜效果。无法读取照片时显示示意图。";
 
 /* crash report (opt-in) */

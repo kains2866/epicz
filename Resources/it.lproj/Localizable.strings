@@ -1402,6 +1402,13 @@ Trascina una cartella o un'immagine per aprire";
 "wm.imageFail" = "Impossibile aprire questa immagine";
 "wm.preview.placeholder" = "Immagine di esempio. Nessuna foto disponibile per questa anteprima.";
 "wm.preview.photo" = "Anteprima di %@";
+"wm.draft.apply" = "Applica";
+"wm.draft.close" = "Applicare le modifiche alle filigrane prima di chiudere?";
+"wm.draft.conflict" = "Le filigrane sono cambiate altrove. Ricarica per scartare la bozza o salva gli stili nuovi e modificati come copie senza eliminare quelli salvati.";
+"wm.draft.reload" = "Ricarica";
+"wm.draft.copies" = "Salva copie";
+"wm.draft.failed" = "Impossibile salvare le filigrane. Le modifiche sono ancora disponibili.";
+"wm.guide.draft" = "Premi ⌘Z per annullare le modifiche. Applica salva gli stili. Annulla scarta la bozza. Le impostazioni di esportazione esistenti mantengono la propria copia.";
 "wm.guide.preview" = "L’editor delle filigrane mostra il ritaglio e il filtro di esportazione. Se la foto non è disponibile, vedrai un’immagine di esempio.";
 
 /* crash report (opt-in) */

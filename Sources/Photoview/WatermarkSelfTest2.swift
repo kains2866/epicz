@@ -226,7 +226,8 @@ extension ViewerViewController {
             T.check(T.shootWindow(ed.window, shots.appendingPathComponent("editor-\(n)-\(lang).png")), "shot: editor with \(n)")
             if i == 0 { T.layoutCheck(ed.window!.contentView!, "editor"); T.layoutCheck(ed.debugForm, "editor form") }
         }
-        // 改控件 → 存进样式 → 预览跟着变
+        // 编辑草稿，只刷新本地预览
+        let draft = ed.store
         ed.debugSelect(0)
         T.spin(0.3)
         ed.debugFlushPreview()
@@ -234,31 +235,35 @@ extension ViewerViewController {
         ed.opacitySlider.doubleValue = 0.9
         ed.debugCommit()
         ed.debugFlushPreview()
-        T.check(store.style(id: id.id)?.opacity == 0.9, "editor: moving the opacity slider updates the saved style")
+        T.check(draft.style(id: id.id)?.opacity == 0.9 && store.style(id: id.id) == id, "editor: moving the slider updates only the draft")
         if let a = beforePrev, let b = ed.lastPreview { T.check(T.changes(a, b, threshold: 3).count > 500, "editor: the preview re-renders when a control changes") } else { T.check(false, "editor: preview missing") }
         ed.debugType("Line A\nLine B")
-        T.check(store.style(id: id.id)?.text == "Line A\nLine B", "editor: multi-line text is saved")
+        T.check(draft.style(id: id.id)?.text == "Line A\nLine B", "editor: draft keeps multi-line text")
         ed.debugTypeName("自定义名")
-        T.check(store.style(id: id.id)?.name == "自定义名", "editor: renaming is saved")
+        T.check(draft.style(id: id.id)?.name == "自定义名", "editor: draft keeps a rename")
         ed.layoutSeg.selectedSegment = 1
         ed.debugCommit()
-        T.check(store.style(id: id.id)?.layout == .single, "editor: switching to a single mark is saved")
+        T.check(draft.style(id: id.id)?.layout == .single, "editor: draft switches to a single mark")
         if let b = ed.debugAnchorButtons.first(where: { $0.tag == 0 }) { b.performClick(nil) }
-        T.check(store.style(id: id.id)?.anchor == .topLeft, "editor: nine-position picker sets the anchor")
+        T.check(draft.style(id: id.id)?.anchor == .topLeft, "editor: nine-position picker sets the anchor")
         ed.tintSeg.selectedSegment = 2
         ed.colorWell.color = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
         ed.debugCommit()
-        T.check(store.style(id: id.id)?.tint == .custom && store.style(id: id.id)?.customColor == [1, 0, 0], "editor: custom colour is saved")
+        T.check(draft.style(id: id.id)?.tint == .custom && draft.style(id: id.id)?.customColor == [1, 0, 0], "editor: draft keeps a custom colour")
+        ed.applyChanges()
+        T.check(WatermarkStore(directory: store.directory).style(id: id.id) == draft.style(id: id.id), "editor: Apply writes all controls together")
+        ed.prepare(selecting: id.id, source: .init(photo: .init(url: idcard)))
+        ed.showWindow(nil)
         // 添加、复制、删除、恢复
         let nBefore = store.styles.count
         ed.addStyle()
-        T.check(store.styles.count == nBefore + 1, "editor: Add creates a style")
+        T.check(ed.store.styles.count == nBefore + 1, "editor: Add creates a style")
         ed.duplicateStyle()
-        T.check(store.styles.count == nBefore + 2, "editor: Duplicate adds another")
+        T.check(ed.store.styles.count == nBefore + 2, "editor: Duplicate adds another")
         ed.deleteStyle(); ed.deleteStyle()
-        T.check(store.styles.count == nBefore, "editor: Delete removes the selected style")
+        T.check(ed.store.styles.count == nBefore, "editor: Delete removes the selected style")
         ed.resetBuiltIns()
-        T.check(store.style(id: id.id)?.layout == .tiled && store.style(id: id.id)?.name == "" && store.style(id: id.id)?.opacity == id.opacity, "editor: Reset built-ins puts 证件用途 back as shipped")
+        T.check(ed.store.style(id: id.id) == id, "editor: Reset built-ins puts 证件用途 back as shipped")
         // 图片水印
         let logo = work.appendingPathComponent("editor-logo.png")
         T.makeLogoPNG(logo)
@@ -268,11 +273,14 @@ extension ViewerViewController {
         ed.debugSetImage(logo)
         ed.debugFlushPreview()
         let sid = ed.selectedID
-        T.check(sid.flatMap { store.style(id: $0) }?.imageFile != nil && sid.flatMap({ store.style(id: $0) })?.kind == .image, "editor: choosing a picture copies it into the store and switches the style to a picture")
+        T.check(sid.flatMap { ed.store.style(id: $0) }?.imageFile != nil && sid.flatMap({ ed.store.style(id: $0) })?.kind == .image, "editor: picture is available in the draft")
         T.check(T.shootWindow(ed.window, shots.appendingPathComponent("editor-image-\(lang).png")), "shot: editor with a picture watermark")
-        if let sid { store.remove(id: sid) }
+        ed.cancelChanges()
+        T.check(sid.flatMap { store.style(id: $0) } == nil && store.style(id: id.id) == draft.style(id: id.id), "editor: cancelling discards reset and logo")
+        store.resetBuiltIns()
         // 没有打开照片：中性占位图
         ed.prepare(selecting: id.id)
+        ed.showWindow(nil)
         T.spin(0.5)
         ed.debugFlushPreview()
         T.check(ed.debugPreviewIsPlaceholder && ed.lastPreview != nil, "editor: falls back to the placeholder picture when no photo is open (\(ed.debugPreviewCaption))")

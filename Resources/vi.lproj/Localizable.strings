@@ -1402,6 +1402,13 @@ Kéo thư mục hoặc ảnh vào để mở";
 "wm.imageFail" = "Không mở được hình ảnh này";
 "wm.preview.placeholder" = "Ảnh mẫu. Không có ảnh để xem trước.";
 "wm.preview.photo" = "Xem trước %@";
+"wm.draft.apply" = "Áp dụng";
+"wm.draft.close" = "Áp dụng thay đổi hình mờ trước khi đóng?";
+"wm.draft.conflict" = "Hình mờ đã được sửa ở nơi khác. Tải lại để bỏ bản nháp hoặc lưu bản sao của các kiểu mới và đã sửa mà không xóa kiểu đã lưu.";
+"wm.draft.reload" = "Tải lại";
+"wm.draft.copies" = "Lưu bản sao";
+"wm.draft.failed" = "Không thể lưu hình mờ. Các thay đổi của bạn vẫn còn ở đây.";
+"wm.guide.draft" = "Dùng ⌘Z để hoàn tác. Áp dụng sẽ lưu các kiểu. Hủy sẽ bỏ bản nháp. Các thiết lập xuất có sẵn vẫn giữ bản sao riêng.";
 "wm.guide.preview" = "Khi sửa hình mờ, bạn có thể xem trước vùng cắt và bộ lọc khi xuất. Nếu ảnh không khả dụng, bạn sẽ thấy ảnh mẫu.";
 
 /* crash report (opt-in) */

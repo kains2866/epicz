@@ -1402,6 +1402,13 @@ Arrastra una carpeta o imagen para abrir";
 "wm.imageFail" = "No se puede abrir esta imagen";
 "wm.preview.placeholder" = "Imagen de ejemplo. No hay ninguna foto disponible para esta vista previa.";
 "wm.preview.photo" = "Vista previa de %@";
+"wm.draft.apply" = "Aplicar";
+"wm.draft.close" = "¿Aplicar los cambios de las marcas de agua antes de cerrar?";
+"wm.draft.conflict" = "Las marcas de agua se modificaron en otro lugar. Recarga para descartar el borrador o guarda los estilos nuevos y editados como copias sin eliminar los guardados.";
+"wm.draft.reload" = "Recargar";
+"wm.draft.copies" = "Guardar copias";
+"wm.draft.failed" = "No se pudieron guardar las marcas de agua. Se conservan tus cambios.";
+"wm.guide.draft" = "Deshaz cambios con ⌘Z. Aplicar guarda los estilos. Cancelar descarta el borrador. Los ajustes de exportación existentes conservan su propia copia.";
 "wm.guide.preview" = "Al editar marcas de agua se muestran el recorte y el filtro de la exportación. Si la foto no está disponible, verás una imagen de ejemplo.";
 
 /* crash report (opt-in) */
