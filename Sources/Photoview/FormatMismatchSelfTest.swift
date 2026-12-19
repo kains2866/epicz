@@ -274,7 +274,8 @@ extension ViewerViewController {
                 host.close()
                 closePhotosOrWindow(nil)
                 open(url: root)
-                check(host.isVisible && active.running && host.attachedSheet === active.window && folder.folderURL?.path == uiDir.path,
+                check(host.isVisible && active.running && host.attachedSheet === active.window &&
+                      folder.folderURL?.standardizedFileURL.path == uiDir.standardizedFileURL.path,
                       "write blocks dismissal, parent close and source replacement")
                 check(Self.folderWrites.wait(timeout: .now()) == .timedOut, "quit and update can see the write")
                 let app = AppDelegate()
@@ -321,10 +322,12 @@ extension ViewerViewController {
         try? Data([19]).write(to: collision)
         mismatchSheet?.applyClicked()
         pump(1)
-        let expected = Set([review.appendingPathComponent("a.png"), chosen[1]])
-        check(folderGeneration == originalSession && search?.isMounted == true && folder.current?.url == review.appendingPathComponent("a.png"),
+        let renamed = review.appendingPathComponent("a.png").standardizedFileURL
+        let expected = Set([renamed, chosen[1].standardizedFileURL])
+        check(folderGeneration == originalSession && search?.isMounted == true && folder.current?.url.standardizedFileURL == renamed,
               "partial repair preserves the search and follows the renamed current photo")
-        check(Set(stripPicked) == expected && (try? Data(contentsOf: collision)) == Data([19]), "selection includes the unchanged failure")
+        check(Set(stripPicked.map(\.standardizedFileURL)) == expected && (try? Data(contentsOf: collision)) == Data([19]),
+              "selection includes the unchanged failure")
         search?.close()
 
         print("MISMATCH summary [\(lang)] checks=\(checks) failures=\(failures)")

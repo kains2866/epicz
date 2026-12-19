@@ -5134,11 +5134,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
         var moves: [RawFileSafety.FileMove] = []
         for f in files {
             let dest = base.deletingLastPathComponent().appendingPathComponent(companionName(f, main: old, newStem: base.lastPathComponent))
-            if dest.path == f.path && !includingUnchanged { continue }
-            guard dest.path == f.path || !RawFileSafety.pathExists(dest), let identity = RawFileSafety.FileIdentity(at: f) else {
+            // The inventory resolves directory aliases. Keep the exact entry name and never follow a leaf link.
+            let stationary = dest.lastPathComponent.utf8.elementsEqual(f.lastPathComponent.utf8) &&
+                RawFileSafety.parent(of: dest) == RawFileSafety.parent(of: f)
+            if stationary && !includingUnchanged { continue }
+            guard let identity = RawFileSafety.FileIdentity(at: f),
+                  stationary ? identity.stillMatches(dest) : !RawFileSafety.pathExists(dest) else {
                 throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
             }
-            moves.append(RawFileSafety.FileMove(source: f, destination: dest, identity: identity))
+            moves.append(RawFileSafety.FileMove(source: f, destination: stationary ? f : dest, identity: identity))
         }
         return moves
     }
