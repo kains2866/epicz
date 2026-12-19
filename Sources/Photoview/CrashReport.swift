@@ -463,7 +463,7 @@ enum CrashPrompt {
         init(text: String) { self.text = text }
 
         @objc func show(_ sender: Any?) {
-            guard let host else { return }
+            guard let host, host.attachedSheet == nil, panel == nil else { return }
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 44, width: 640, height: 396))
             scroll.hasVerticalScroller = true
             scroll.autoresizingMask = [.width, .height]
@@ -529,8 +529,10 @@ enum CrashPrompt {
         viewer.host = alert.window
 
         NSApp.activate(ignoringOtherApps: true)
-        let r = alert.runModal()
-        _ = limiter
+        let r = withExtendedLifetime((viewer, limiter)) { alert.runModal() }
+        viewer.host = nil
+        note.delegate = nil
+        view.target = nil
         return CrashReporter.Answer(send: r == .alertFirstButtonReturn, note: note.stringValue, dontAskAgain: dont.state == .on)
     }
 }
