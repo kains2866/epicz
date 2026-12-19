@@ -333,7 +333,8 @@ extension CleanupWindowController {
                   return run.source.provider?.isCurrent(asset) == true
               }) else { throw CleanupReviewError.stalePlan }
         let fresh = deletionPlan(ids: Set(group.ids), final: false, run: run, decisions: decisions)
-        guard plan.keys == fresh.keys, plan.items == fresh.items, plan.retained == fresh.retained,
+        // The scan can add unrelated photos to retained while the confirmation is open.
+        guard plan.keys == fresh.keys, plan.items == fresh.items,
               plan.requiresConfirmation == fresh.requiresConfirmation else { throw CleanupReviewError.stalePlan }
         try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
         return true
