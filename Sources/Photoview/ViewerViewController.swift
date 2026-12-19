@@ -1048,8 +1048,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private func buildExifPanel() {
         exifPanel.isHidden = true
         exifPanel.onReleaseFocus = { [weak self] in
-            guard let self else { return }
-            self.view.window?.makeFirstResponder(self.imageView)
+            guard let self, let window = self.view.window, let text = window.firstResponder as? InfoTextView,
+                  text.isDescendant(of: self.exifPanel), window.attachedSheet == nil, !self.gallery.active else { return }
+            let target = self.zoomTarget
+            guard target.window === window, !target.isHiddenOrHasHiddenAncestor,
+                  self.mainViewerActive || self.compareView?.panes.contains(where: {
+                      $0.isActive && $0.imageView === target && self.folder.items.indices.contains($0.photoIndex)
+                  }) == true else { return }
+            window.makeFirstResponder(target)
         }
         exifPanel.onFixExtension = { [weak self] info in
             self?.fixExtension(info)

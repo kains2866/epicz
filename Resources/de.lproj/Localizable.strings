@@ -1911,6 +1911,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.desk" = "Mit + Ordner hinzufügen. Doppelklick auf ein Projekt oder Klick auf den Stift ändert Gruppe, Farbe und Status. Fotos auswählen und öffnen. Nach dem Bewerten oder Markieren hier mit ↻ aktualisieren.";
 "guide.pick" = "In der Filmleiste mit ⌘ einzelne Fotos oder mit ⇧ einen Bereich auswählen. Mit dem Stern filtern. Bewertungen funktionieren auch in Fotos, Markierungen und Farbetiketten nur in Ordnern.";
 "guide.searchFocus" = "Beim Klick auf eine Miniatur bleiben Cursor und Textauswahl im Suchfeld erhalten.";
+"guide.infoFocus" = "Mit den Pfeiltasten navigierst du im Infotext. Esc kehrt zum aktiven Foto zurück.";
 "guide.freezeResults" = "Galerie, Vergleich und Bereinigung verwenden die aktuellen Treffer. Bei der Rückkehr endet die Suche. Andere Filter bleiben aktiv.";
 
 "exp.f.scope" = "Bei einer einzelnen Auswahl werden alle sichtbaren Fotos exportiert. Bei Mehrfachauswahl wird nur die Auswahl exportiert.";

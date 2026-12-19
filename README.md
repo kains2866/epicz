@@ -60,6 +60,8 @@ In **Pending deletion**, select photos and press `⌫` to take them off the list
 
 ## Find, edit and deliver photos
 
+When selecting text in Info, use the arrow keys to move through the text. Press `Esc` to return to the active comparison pane before paging.
+
 Gallery, Compare and Cleanup close the floating filter panel. The selected LUT preview resumes when you return to a still photo. Closing the folder clears the filter and eye zoom. Inspection tools use fresh results for the next folder.
 
 | When you want to… | Try this |

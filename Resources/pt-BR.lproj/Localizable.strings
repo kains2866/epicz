@@ -1911,6 +1911,7 @@ Arraste uma pasta ou imagem para abrir";
 "guide.desk" = "Adicione pastas com +. Clique duas vezes no projeto ou use o lápis para alterar grupo, cor e status. Selecione fotos e clique em Abrir. Depois de avaliar ou marcar, volte e clique em ↻.";
 "guide.pick" = "Na tira, ⌘-clique adiciona fotos e ⇧-clique seleciona um intervalo. Filtre pela estrela. Fotos aceita avaliações. Marcas e etiquetas de cor são exclusivas de pastas.";
 "guide.searchFocus" = "Clicar em uma miniatura mantém o cursor e a seleção no campo de busca.";
+"guide.infoFocus" = "Use as setas no texto das informações. Pressione Esc para voltar à foto ativa.";
 "guide.freezeResults" = "Galeria, Comparação e Limpeza usam os resultados atuais. Ao voltar, a busca termina e os demais filtros são mantidos.";
 
 "exp.f.scope" = "Ao selecionar uma foto, você exporta todas as fotos visíveis. Ao selecionar várias, você exporta apenas as selecionadas.";

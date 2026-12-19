@@ -2381,6 +2381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if NSApp.keyWindow?.firstResponder is InfoTextView,
+           [115, 116, 119, 121, 123, 124, 125, 126].contains(event.keyCode) { return false }
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
         if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),

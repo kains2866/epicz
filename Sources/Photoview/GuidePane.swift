@@ -142,6 +142,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             [
                 ShortcutAction.filmstrip.title + " → ⌘ / ⇧ → " + photo + t("wb.view.compare", "对比") + " 2–9",
                 ContextHelp.grids, "Esc   " + t("ba.exit", "退出对比"),
+                t("guide.infoFocus", "在信息面板文字中用方向键移动光标，按 Esc 回到当前照片。"),
             ], [.compare, .compare4, .comparePane, .compareSync])
         section(
             ShortcutAction.photoSearch.title,

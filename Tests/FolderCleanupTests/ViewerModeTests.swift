@@ -4,6 +4,34 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testInfoKeepsTextNavigationUntilEscape() throws {
+        try withViewer { v, window in
+            v.toggleCompare4(nil)
+            let pane = try XCTUnwrap(v.compareView?.panes[2].imageView)
+            pane.onMouseDown?()
+            let index = v.folder.index
+            let info = PhotoInfo(title: "Test caption")
+            let url = try XCTUnwrap(v.folder.current?.url)
+            v.exifPanel.isHidden = false
+            v.exifPanel.show(info, url: url, rating: 0, isVideo: false)
+            let text = try XCTUnwrap(v.exifPanel.debugFirstText)
+            XCTAssertTrue(window.makeFirstResponder(text))
+            text.setSelectedRange(NSRange(location: 1, length: 2))
+            v.exifPanel.show(info, url: url, rating: 1, isVideo: false)
+            let restored = try XCTUnwrap(window.firstResponder as? InfoTextView)
+            XCTAssertEqual(restored.selectedRange(), NSRange(location: 1, length: 2))
+            let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
+            restored.keyDown(with: right)
+            XCTAssertEqual(v.folder.index, index)
+            XCTAssertTrue(window.firstResponder === restored)
+            restored.onEscape?()
+            XCTAssertTrue(window.firstResponder === pane)
+            pane.onNavigate?(1)
+            XCTAssertNotEqual(v.folder.index, index)
+        }
+    }
+
     func testStartPageCancelsPendingInspection() throws {
         try withViewer { v, _ in
             v.inspect.queue.suspend()

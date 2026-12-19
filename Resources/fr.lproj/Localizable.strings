@@ -1911,6 +1911,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.desk" = "Ajoutez un dossier avec +. Double-cliquez sur le projet ou cliquez sur le crayon pour changer le groupe, la couleur et le statut. Ouvrez les photos pour les noter ou les marquer, puis revenez cliquer sur ↻.";
 "guide.pick" = "Dans le film fixe, ⌘-clic ajoute des photos et ⇧-clic sélectionne une plage. Filtrez avec l’étoile. Photos accepte les notes. Les marques et couleurs sont réservées aux dossiers.";
 "guide.searchFocus" = "Un clic sur une vignette conserve le curseur et la sélection du champ de recherche.";
+"guide.infoFocus" = "Utilisez les flèches dans le texte des informations. Échap ramène à la photo active.";
 "guide.freezeResults" = "Galerie, comparaison et nettoyage utilisent les résultats actuels. Au retour, la recherche se termine et les autres filtres restent actifs.";
 
 "exp.f.scope" = "Si une seule photo est sélectionnée, toutes les photos visibles sont exportées. Sélectionnez-en plusieurs pour exporter uniquement la sélection.";

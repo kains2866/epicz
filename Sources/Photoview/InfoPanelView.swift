@@ -377,7 +377,9 @@ final class InfoPanelView: NSVisualEffectView {
     }
 
     private func rebuild(keepScroll: Bool = false) {
-        if let w = window, let r = w.firstResponder as? NSView, r.isDescendant(of: self) { onReleaseFocus?() }
+        let host = window
+        let focused = (host?.firstResponder as? InfoTextView).flatMap { $0.isDescendant(of: stack) ? $0 : nil }
+        let selection = focused?.selectedRanges
         let offset = scroll.contentView.bounds.origin
         for v in stack.arrangedSubviews { v.removeFromSuperview() }
 
@@ -395,7 +397,18 @@ final class InfoPanelView: NSVisualEffectView {
             stack.addArrangedSubview(empty)
         }
         layoutSubtreeIfNeeded()
-        scroll.contentView.scroll(to: keepScroll ? offset : .zero)
+        if let focused, let selection, let host, window === host,
+           host.firstResponder === focused || host.firstResponder === host || host.firstResponder == nil {
+            func match(_ view: NSView) -> InfoTextView? {
+                if let text = view as? InfoTextView, text.string == focused.string,
+                   text.accessibilityLabel() == focused.accessibilityLabel() { return text }
+                return view.subviews.lazy.compactMap(match).first
+            }
+            if let replacement = match(stack), host.makeFirstResponder(replacement) {
+                replacement.selectedRanges = selection
+            }
+        }
+        scroll.contentView.scroll(to: keepScroll || focused != nil ? offset : .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -668,12 +681,9 @@ final class InfoPanelView: NSVisualEffectView {
     }
 
     private func wire(_ v: InfoTextView) {
-        v.onEscape = { [weak self] in self?.onReleaseFocus?() }
-        // 选了字以后再按方向键、I 这些：焦点还给照片，按键照常起作用
-        v.onKey = { [weak self] event in
-            guard let self else { return }
+        v.onEscape = { [weak self, weak v] in
+            guard let self, let v, let window = self.window, v.window === window, window.firstResponder === v else { return }
             self.onReleaseFocus?()
-            if let r = self.window?.firstResponder, !(r is InfoTextView) { r.keyDown(with: event) }
         }
     }
 
@@ -996,8 +1006,6 @@ final class CaptionBlockView: NSStackView {
 /// 文字原样显示，连着的空格、弯引号都不动
 final class InfoTextView: NSTextView {
     var onEscape: (() -> Void)?
-    /// 不带 ⌘ 的按键不归它管，交回去
-    var onKey: ((NSEvent) -> Void)?
     /// 最多显示几行，0 不限
     var maxLines = 0 {
         didSet {
@@ -1089,9 +1097,8 @@ final class InfoTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onEscape?(); return }
-        if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
-        onKey?(event)
+        if event.keyCode == 53, !hasMarkedText() { onEscape?(); return }
+        super.keyDown(with: event)
     }
 
     var debugLinks: [String] {

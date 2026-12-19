@@ -1911,6 +1911,7 @@ Trascina una cartella o un'immagine per aprire";
 "guide.desk" = "Aggiungi cartelle con +. Fai doppio clic sul progetto o usa la matita per cambiare gruppo, colore e stato. Seleziona le foto e fai clic su Apri. Dopo aver assegnato stelle o contrassegni, torna e premi ↻.";
 "guide.pick" = "Nella striscia usa ⌘-clic per aggiungere foto e ⇧-clic per un intervallo. Filtra con la stella. Foto accetta le valutazioni. Contrassegni e colori sono solo per le cartelle.";
 "guide.searchFocus" = "Un clic su una miniatura mantiene cursore e selezione nel campo di ricerca.";
+"guide.infoFocus" = "Usa le frecce nel testo delle informazioni. Premi Esc per tornare alla foto attiva.";
 "guide.freezeResults" = "Galleria, Confronto e Pulizia usano i risultati attuali. Al ritorno la ricerca termina e gli altri filtri restano attivi.";
 
 "exp.f.scope" = "Se selezioni una sola foto, vengono esportate tutte le foto visibili. Se ne selezioni più di una, vengono esportate solo quelle selezionate.";
