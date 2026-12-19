@@ -234,6 +234,7 @@ Drop a folder or image to open";
 "cleanup.ui.actions" = "Actions";
 "cleanup.ui.changed" = "Photos changed. Rescan before continuing.";
 "cleanup.ui.updates" = "New results available";
+"cleanup.ui.stageLast" = "If you confirm deletion later, at least one group will have no photos left.";
 "cleanup.ui.last" = "This will remove the last photo of a group. Continue?";
 "cleanup.ui.remove" = "Remove from this album only";
 "cleanup.ui.delete" = "Delete from entire library";

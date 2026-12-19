@@ -222,6 +222,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.actions" = "Ações";
 "cleanup.ui.changed" = "As fotos mudaram. Analise novamente antes de continuar.";
 "cleanup.ui.updates" = "Novos resultados disponíveis";
+"cleanup.ui.stageLast" = "Se você confirmar a exclusão mais tarde, pelo menos um grupo ficará sem fotos.";
 "cleanup.ui.last" = "A última foto de um grupo será removida. Continuar?";
 "cleanup.ui.remove" = "Remover apenas deste álbum";
 "cleanup.ui.delete" = "Apagar da fototeca inteira";

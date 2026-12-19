@@ -222,6 +222,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.actions" = "操作";
 "cleanup.ui.changed" = "写真が変更されました。再スキャンしてから続けてください。";
 "cleanup.ui.updates" = "新しい結果があります";
+"cleanup.ui.stageLast" = "後で削除を確定すると、少なくとも1つのグループで写真が1枚も残りません。";
 "cleanup.ui.last" = "グループ内の最後の写真が削除されます。続けますか？";
 "cleanup.ui.remove" = "このアルバムからのみ削除";
 "cleanup.ui.delete" = "ライブラリ全体から削除";

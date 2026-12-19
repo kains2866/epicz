@@ -222,6 +222,7 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.ui.actions" = "Azioni";
 "cleanup.ui.changed" = "Le foto sono cambiate. Ripeti la scansione prima di continuare.";
 "cleanup.ui.updates" = "Nuovi risultati disponibili";
+"cleanup.ui.stageLast" = "Se in seguito confermi l’eliminazione, almeno un gruppo resterà senza foto.";
 "cleanup.ui.last" = "Verrà rimossa l’ultima foto di un gruppo. Continuare?";
 "cleanup.ui.remove" = "Rimuovi solo da questo album";
 "cleanup.ui.delete" = "Elimina dall’intera libreria";

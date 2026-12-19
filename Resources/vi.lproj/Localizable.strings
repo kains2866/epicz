@@ -222,6 +222,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.actions" = "Tác vụ";
 "cleanup.ui.changed" = "Ảnh đã thay đổi. Hãy quét lại trước khi tiếp tục.";
 "cleanup.ui.updates" = "Có kết quả mới";
+"cleanup.ui.stageLast" = "Nếu sau đó bạn xác nhận xóa, ít nhất một nhóm sẽ không còn ảnh nào.";
 "cleanup.ui.last" = "Ảnh cuối cùng của một nhóm sẽ bị loại bỏ. Tiếp tục?";
 "cleanup.ui.remove" = "Chỉ gỡ khỏi album này";
 "cleanup.ui.delete" = "Xóa khỏi toàn bộ thư viện";

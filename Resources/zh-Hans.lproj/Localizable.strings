@@ -234,6 +234,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.actions" = "操作";
 "cleanup.ui.changed" = "照片已更改。请重新扫描后继续。";
 "cleanup.ui.updates" = "有新结果";
+"cleanup.ui.stageLast" = "如果之后确认删除，至少有一组将不再保留任何照片。";
 "cleanup.ui.last" = "将移除某组的最后一张照片。继续吗？";
 "cleanup.ui.remove" = "仅从此相簿移除";
 "cleanup.ui.delete" = "从整个图库删除";

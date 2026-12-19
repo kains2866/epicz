@@ -222,6 +222,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.actions" = "İşlemler";
 "cleanup.ui.changed" = "Fotoğraflar değişti. Devam etmeden önce yeniden tarayın.";
 "cleanup.ui.updates" = "Yeni sonuçlar var";
+"cleanup.ui.stageLast" = "Silmeyi daha sonra onaylarsanız en az bir grupta hiç fotoğraf kalmayacak.";
 "cleanup.ui.last" = "Bir grubun son fotoğrafı kaldırılacak. Devam edilsin mi?";
 "cleanup.ui.remove" = "Yalnızca bu albümden kaldır";
 "cleanup.ui.delete" = "Tüm arşivden sil";

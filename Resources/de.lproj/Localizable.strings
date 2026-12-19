@@ -222,6 +222,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.actions" = "Aktionen";
 "cleanup.ui.changed" = "Fotos wurden geändert. Vor dem Fortfahren erneut scannen.";
 "cleanup.ui.updates" = "Neue Ergebnisse verfügbar";
+"cleanup.ui.stageLast" = "Wenn du das Löschen später bestätigst, bleibt in mindestens einer Gruppe kein Foto übrig.";
 "cleanup.ui.last" = "Das letzte Foto einer Gruppe wird entfernt. Fortfahren?";
 "cleanup.ui.remove" = "Nur aus diesem Album entfernen";
 "cleanup.ui.delete" = "Aus gesamter Mediathek löschen";

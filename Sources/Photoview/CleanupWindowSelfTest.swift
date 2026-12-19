@@ -705,9 +705,11 @@ import PhotoKitProtocolCore
             check(liveWindow.helpContext.lines.contains { $0.hasPrefix("X ") && $0.contains(first.name) && $0.contains(second.name) },
                   "ignore names both displayed targets")
             let ignore = descendants(content).first { $0.identifier?.rawValue == "cleanup.ignore" } as? NSButton
-            if ignore?.isHidden == false {
-                check(ignore?.toolTip?.contains(cleanupText("ignoreHint")) == true, "Not similar explains pair scope")
-            }
+            check(ignore?.isHiddenOrHasHiddenAncestor == false && ignore?.toolTip?.contains(cleanupText("ignoreHint")) == true,
+                  "Not similar explains pair scope")
+            panel.appearance = NSAppearance(named: .darkAqua)
+            try? await Task.sleep(for: .milliseconds(150))
+            capturePanel(panel, "similar-comparison")
             panel.sendEvent(x)
             check(store.decision(first.key, second.key) == .notSimilar && store.staged.isEmpty, "X ignores exactly the displayed versions")
             liveWindow.undoReview()
@@ -736,7 +738,12 @@ import PhotoKitProtocolCore
                     if let expected {
                         let labels = descendants(content).compactMap { ($0 as? NSTextField)?.stringValue }
                         check(labels.contains { $0.contains(expected) }, "\(label) explains the affected photos")
-                        capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : "keep-conflict")
+                        if expected == cleanupText("deleteAllHint") {
+                            check(labels.contains { $0.contains(cleanupText("stageLast")) && !$0.contains(cleanupText("last")) },
+                                  "the last-copy warning distinguishes queuing from final deletion")
+                        }
+                        let capture = expected == cleanupText("deleteAllHint") ? "delete-all" : "keep-conflict"
+                        capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : capture)
                         if controller !== review {
                             let names = descendants(content).compactMap { $0 as? NSTextView }.first { $0.string.contains("IMG_") }
                             check(names?.string == "#1 · IMG_0003.JPG\n#2 · IMG_0003.JPG", "the confirmation identifies the two same-name photos in grid order")

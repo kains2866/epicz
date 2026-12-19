@@ -222,6 +222,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.actions" = "Actions";
 "cleanup.ui.changed" = "Les photos ont changé. Relancez l’analyse avant de continuer.";
 "cleanup.ui.updates" = "Nouveaux résultats disponibles";
+"cleanup.ui.stageLast" = "Si vous confirmez ensuite la suppression, au moins un groupe ne contiendra plus aucune photo.";
 "cleanup.ui.last" = "La dernière photo d’un groupe sera retirée. Continuer ?";
 "cleanup.ui.remove" = "Retirer de cet album uniquement";
 "cleanup.ui.delete" = "Supprimer de toute la photothèque";

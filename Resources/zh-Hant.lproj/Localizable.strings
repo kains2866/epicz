@@ -222,6 +222,7 @@ Return  重新命名目前圖片
 "cleanup.ui.actions" = "動作";
 "cleanup.ui.changed" = "照片已變更。請重新掃描後再繼續。";
 "cleanup.ui.updates" = "有新結果";
+"cleanup.ui.stageLast" = "如果之後確認刪除，至少有一組將不再保留任何照片。";
 "cleanup.ui.last" = "將移除某組的最後一張照片。要繼續嗎？";
 "cleanup.ui.remove" = "僅從此相簿移除";
 "cleanup.ui.delete" = "從整個圖庫刪除";

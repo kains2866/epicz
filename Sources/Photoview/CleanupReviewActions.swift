@@ -319,7 +319,8 @@ extension CleanupWindowController {
             ? L10n.f("photoLibrary.batch.all", "「%1$@」中的全部 %2$d 张照片", cleanupText("pending"), plan.keys.count)
             : L10n.f("cleanup.detail.count", "%d 张", plan.keys.count)
         if plan.unknownCount == 0 { scope += " · " + ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file) }
-        let last = plan.requiresConfirmation && !albumOnly ? cleanupText(destructive && !run.finished ? "pendingLast" : "last") : ""
+        let lastKey = !destructive ? "stageLast" : run.finished ? "last" : "pendingLast"
+        let last = plan.requiresConfirmation && !albumOnly ? cleanupText(lastKey) : ""
         alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last,
                                  destructive ? cleanupText("previewFromList") : ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
