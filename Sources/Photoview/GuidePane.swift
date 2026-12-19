@@ -202,6 +202,8 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 ShortcutAction.lutPanel.title + " → " + t("lut.panel.import", "导入 .cube…") + " → "
                     + t("lut.panel.intensity", "强度") + " → " + t("lut.panel.save", "保存预设"),
                 t("lut.guide.reuse", "重复导入内容相同的 .cube 文件会选中已有滤镜。"),
+                t("lut.panel.manage", "管理 LUT") + " → " + t("lut.panel.remove", "移除已导入的 LUT") + " / " + t("lut.panel.restore", "恢复 LUT"),
+                t("lut.panel.removeInfo", "原始文件和图库编辑会保留。可在“管理 LUT”中恢复此滤镜。"),
                 t("lut.guide.zero", "强度设为 0% 时保留所选滤镜，新导出不继承滤镜。"),
                 file + ShortcutAction.exportPresets.title + " → " + t("exp.preset.save", "保存当前设置…"), ContextHelp.presets,
                 t("exp.longEdge", "长边不超过") + " · " + t("exp.invalidEdge", "请输入至少 64 像素的整数，或取消长边限制。"),

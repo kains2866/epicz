@@ -1731,6 +1731,15 @@ Return  重新命名目前圖片
 
 /* LUT 滤镜 */
 "lut.panel.import" = "匯入 .cube…";
+"lut.panel.manage" = "管理 LUT";
+"lut.panel.remove" = "移除已匯入的 LUT";
+"lut.panel.restore" = "還原 LUT";
+"lut.panel.removeConfirm" = "從列表移除「%@」？";
+"lut.panel.removeInfo" = "原始檔案和照片編輯會保留。可在「管理 LUT」中還原此濾鏡。";
+"lut.panel.inUse" = "「%@」仍在使用中";
+"lut.panel.release" = "在各視窗關閉濾鏡，完成編輯或輸出。";
+"lut.panel.unlink" = "請先更改或刪除以下預設。";
+"lut.panel.archiveError" = "無法核實濾鏡或預設。請檢查儲存權限及受管檔案後重試。";
 "lut.panel.save" = "儲存預設";
 "lut.panel.rename" = "重新命名";
 "lut.panel.confirmDelete" = "刪除預設「%@」？";

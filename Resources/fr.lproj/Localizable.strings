@@ -1726,6 +1726,15 @@ Déposez un dossier ou une image pour ouvrir";
 
 /* LUT 滤镜 */
 "lut.panel.import" = "Importer un fichier .cube…";
+"lut.panel.manage" = "Gérer les LUT";
+"lut.panel.remove" = "Retirer une LUT importée";
+"lut.panel.restore" = "Restaurer une LUT";
+"lut.panel.removeConfirm" = "Retirer « %@ » de la liste ?";
+"lut.panel.removeInfo" = "Le fichier original et les retouches dans Photos sont conservés. Restaurez ce filtre dans Gérer les LUT.";
+"lut.panel.inUse" = "« %@ » est en cours d’utilisation";
+"lut.panel.release" = "Désactivez le filtre dans chaque fenêtre et terminez les retouches ou exports en cours.";
+"lut.panel.unlink" = "Modifiez ou supprimez d’abord ces préréglages.";
+"lut.panel.archiveError" = "Impossible de vérifier la LUT ou les préréglages. Vérifiez les fichiers et les autorisations.";
 "lut.panel.save" = "Enregistrer le préréglage";
 "lut.panel.rename" = "Renommer";
 "lut.panel.confirmDelete" = "Supprimer le préréglage « %@ » ?";

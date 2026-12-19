@@ -1726,6 +1726,15 @@ Return  表示中の画像を名称変更
 
 /* LUT 滤镜 */
 "lut.panel.import" = ".cube を読み込む…";
+"lut.panel.manage" = "LUT を管理";
+"lut.panel.remove" = "読み込んだ LUT を削除";
+"lut.panel.restore" = "LUT を復元";
+"lut.panel.removeConfirm" = "「%@」をリストから削除しますか？";
+"lut.panel.removeInfo" = "元のファイルと写真の編集内容は保持されます。「LUT を管理」でフィルタを復元できます。";
+"lut.panel.inUse" = "「%@」は使用中です";
+"lut.panel.release" = "各ウインドウでフィルタをオフにし、編集や書き出しを完了してください。";
+"lut.panel.unlink" = "先に次のプリセットを変更または削除してください。";
+"lut.panel.archiveError" = "LUT またはプリセットを確認できません。管理ファイルとアクセス権を確認してください。";
 "lut.panel.save" = "プリセットを保存";
 "lut.panel.rename" = "名称変更";
 "lut.panel.confirmDelete" = "プリセット「%@」を削除しますか？";

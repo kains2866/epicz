@@ -1726,6 +1726,15 @@ Ordner oder Bild hineinziehen zum Öffnen";
 
 /* LUT 滤镜 */
 "lut.panel.import" = ".cube importieren…";
+"lut.panel.manage" = "LUTs verwalten";
+"lut.panel.remove" = "Importierte LUT entfernen";
+"lut.panel.restore" = "LUT wiederherstellen";
+"lut.panel.removeConfirm" = "„%@“ aus der Liste entfernen?";
+"lut.panel.removeInfo" = "Originaldatei und Bearbeitungen in Fotos bleiben erhalten. Unter „LUTs verwalten“ kannst du den Filter wiederherstellen.";
+"lut.panel.inUse" = "„%@“ wird verwendet";
+"lut.panel.release" = "Deaktiviere den Filter in allen Fenstern und schließe Bearbeitungen oder Exporte ab.";
+"lut.panel.unlink" = "Ändere oder lösche zuerst diese Vorgaben.";
+"lut.panel.archiveError" = "Filter oder Vorgaben konnten nicht geprüft werden. Prüfe Dateien und Zugriffsrechte.";
 "lut.panel.save" = "Preset sichern";
 "lut.panel.rename" = "Umbenennen";
 "lut.panel.confirmDelete" = "Vorgabe „%@“ löschen?";

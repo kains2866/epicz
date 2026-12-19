@@ -1726,6 +1726,15 @@ Return  إعادة تسمية الصورة الحالية
 
 /* LUT 滤镜 */
 "lut.panel.import" = "استيراد ملف ‎.cube…";
+"lut.panel.manage" = "إدارة LUT";
+"lut.panel.remove" = "إزالة LUT المستورد";
+"lut.panel.restore" = "استعادة LUT";
+"lut.panel.removeConfirm" = "هل تريد إزالة «%@» من القائمة؟";
+"lut.panel.removeInfo" = "سيُحتفظ بالملف الأصلي وتعديلات الصور. يمكنك استعادة الفلتر من إدارة LUT.";
+"lut.panel.inUse" = "«%@» قيد الاستخدام";
+"lut.panel.release" = "أوقف الفلتر في كل النوافذ وأكمل التحرير أو التصدير.";
+"lut.panel.unlink" = "عدّل الإعدادات المسبقة التالية أو احذفها أولًا.";
+"lut.panel.archiveError" = "تعذّر التحقق من الفلتر أو الإعدادات المسبقة. تحقق من الملفات والأذونات.";
 "lut.panel.save" = "حفظ الإعداد المسبق";
 "lut.panel.rename" = "إعادة تسمية";
 "lut.panel.confirmDelete" = "هل تريد حذف الإعداد المسبق «%@»؟";

@@ -115,6 +115,8 @@ On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Fl
 
 Importing identical `.cube` files selects the existing filter, even if the filename changed. Different contents with the same name remain separate.
 
+Use **Manage LUTs** to remove or restore a filter in all windows. First switch it off in other views and update any presets that use it. Removing a filter hides it from the list. The imported copy stays on disk for saved Photos edits, and the original file stays untouched. **Delete Preset** only removes the preset.
+
 At 0% strength the filter stays selected. New exports from folders or Photos start without it. Saved presets keep their settings.
 
 | What you want to keep | Choose | What happens |

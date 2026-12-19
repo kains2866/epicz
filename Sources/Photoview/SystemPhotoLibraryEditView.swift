@@ -30,6 +30,9 @@ final class SystemPhotoLibraryEditView: NSView {
     private var pendingRenderAction: (() -> Void)?
     private typealias EditState = (recipe: LibraryEditRecipe, filter: EpiczLUTPanel.Selection?)
     private var currentEdit: EditState?
+    func usesLUT(_ id: UUID) -> Bool {
+        initialFilter?.asset.id == id || filter?.asset.id == id || editableInput?.recipe.lut?.assetID == id || currentEdit?.recipe.lut?.assetID == id
+    }
     private let history: UndoManager = {
         let manager = UndoManager()
         manager.groupsByEvent = false

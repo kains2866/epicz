@@ -145,19 +145,57 @@ enum EpiczLUTRenderingSelfTest {
         try expect(choices[0] == choices[1] && (try FileManager.default.contentsOfDirectory(atPath: cubes.path)).count == 1,
                    "identical interactive imports allocated two files")
         let first = choices[0]
+        let menus = try views.map { try unwrap($0.compactMap { $0 as? NSPopUpButton }.first) }
+        let field = try unwrap(views[0].compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        func press(_ key: String) throws {
+            let button = try unwrap(views[0].compactMap { $0 as? NSButton }.first { $0.title == L10n.t(key, "") })
+            try expect(button.isEnabled && button.sendAction(button.action, to: button.target), "preset command disabled")
+        }
+        field.stringValue = "Morning"
+        try press("lut.panel.save")
+        try await waitForPreview("saving did not refresh both panels") { menus.allSatisfy { $0.itemTitles.contains("Morning") } && buttons.allSatisfy(\.isEnabled) }
+        let saved = try unwrap(store.loadPresets().first)
+        field.stringValue = "Evening"
+        try press("lut.panel.rename")
+        try await waitForPreview("rename did not refresh both panels") { menus.allSatisfy { $0.itemTitles.contains("Evening") } && buttons.allSatisfy(\.isEnabled) }
+        try expect(store.loadPresets().map(\.id) == [saved.id], "renaming changed the preset identity")
         let sameName = root.appendingPathComponent(first.name + ".cube")
         try cube("1 1 0").write(to: sameName)
         a.importCube(from: sameName)
         try await waitForPreview("different bytes were ignored") { choices.count == 3 && buttons.allSatisfy(\.isEnabled) }
         try expect(choices[2].name == first.name && choices[2].id != first.id, "same-name imports lost distinct content")
+        let second = choices[2]
+        func archive(_ remove: Bool, _ asset: EpiczLUTAsset, blocked: Bool = false) async throws {
+            a.setArchived(remove, asset: asset)
+            try await waitForPreview("asset change never finished") { buttons.allSatisfy(\.isEnabled) }
+            try expect(store.archivedAssets().contains(asset) == (remove && !blocked), "asset guard or recovery failed")
+        }
+        try await archive(true, second, blocked: true)
+        a.clearSelection()
+        b.clearSelection()
+        try await archive(true, first, blocked: true)
+        let exports = EpiczExportPresetStore(directory: root)
+        try exports.save(EpiczExportPreset(name: "Test", format: .jpeg, quality: 85, options: .saved,
+                                          lut: .init(assetID: second.id, assetName: second.name, intensity: 0.4)))
+        try await archive(true, second, blocked: true)
+        try exports.delete(named: "Test")
+        let snapshot = try store.cubeData(second)
+        try await archive(true, second)
+        try expect(menus.allSatisfy { $0.itemTitles.filter { $0 == first.name }.count == 1 }, "peer retained archived item")
+        try expect(store.cubeData(second) == snapshot && (try Data(contentsOf: sameName)) == snapshot, "archive lost recipe or source bytes")
+        try await archive(false, second)
+        try expect(menus.allSatisfy { Set($0.itemTitles.filter { $0.hasPrefix(first.name + " · ") }).count == 2 }, "peer did not restore the asset")
+        try await archive(true, second)
+        b.importCube(from: sameName)
+        try await waitForPreview("reimport failed to restore same UUID") { choices.count == 4 && choices.last == second && buttons.allSatisfy(\.isEnabled) }
         let broken = cubes.appendingPathComponent("\(first.id.uuidString).cube")
         try Data("bad".utf8).write(to: broken)
         try bytes.write(to: source)
         let legacy = try store.importCube(from: source).asset
         let preset = try store.savePreset(named: "Legacy", lut: legacy, intensity: 1)
         b.importCube(from: source)
-        try await waitForPreview("legacy import did not complete") { choices.count == 4 }
-        try expect(choices.last == legacy && (try store.loadPresets()) == [preset] && (try Data(contentsOf: broken)) == Data("bad".utf8),
+        try await waitForPreview("legacy import did not complete") { choices.count == 5 }
+        try expect(choices.last == legacy && (try store.loadPresets()).contains(preset) && (try Data(contentsOf: broken)) == Data("bad".utf8),
                    "import reused corrupt data or rewrote an old ID")
     }
 

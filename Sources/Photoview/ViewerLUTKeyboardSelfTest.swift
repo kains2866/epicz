@@ -115,8 +115,12 @@ enum ViewerLUTKeyboardSelfTest {
         }
         let strip = try unwrap(descendant(FilmstripView.self, in: viewer.view), "missing folder filmstrip")
         try await verify(window: window, canvas: canvas, strip: strip, toggleGrid: { viewer.toggleCompare(nil) }, grid: { viewer.compareView }) { intensity in
-            let task = try unwrap(viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity)), "folder did not start rendering the LUT")
-            await task.value
+            let task = viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity))
+            if intensity == 0 {
+                try expect(task == nil && viewer.activeExportLUT == nil && canvas.lutPreviewImage == nil, "dormant LUT remained active")
+            } else {
+                await (try unwrap(task, "folder did not start rendering the LUT")).value
+            }
         }
         let rename = NSMenuItem(title: "", action: #selector(ViewerViewController.batchRename(_:)), keyEquivalent: "")
         try expect(!viewer.validateMenuItem(rename), "rename enabled during comparison")

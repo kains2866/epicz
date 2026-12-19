@@ -1743,6 +1743,15 @@ Esc  先关掉右上角的照片信息
 
 /* LUT 滤镜 */
 "lut.panel.import" = "导入 .cube…";
+"lut.panel.manage" = "管理 LUT";
+"lut.panel.remove" = "移除已导入的 LUT";
+"lut.panel.restore" = "恢复 LUT";
+"lut.panel.removeConfirm" = "从列表移除“%@”？";
+"lut.panel.removeInfo" = "原始文件和图库编辑会保留。可在“管理 LUT”中恢复此滤镜。";
+"lut.panel.inUse" = "“%@”仍在使用中";
+"lut.panel.release" = "在各窗口关闭滤镜，完成编辑或导出。";
+"lut.panel.unlink" = "请先更改或删除以下预设。";
+"lut.panel.archiveError" = "无法核实滤镜或预设。请检查存储权限及受管文件后重试。";
 "lut.panel.save" = "保存预设";
 "lut.panel.rename" = "重命名";
 "lut.panel.confirmDelete" = "删除预设“%@”？";

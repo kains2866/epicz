@@ -1726,6 +1726,15 @@ Açmak için klasör veya resim sürükleyin";
 
 /* LUT 滤镜 */
 "lut.panel.import" = ".cube içe aktar…";
+"lut.panel.manage" = "LUT’ları yönet";
+"lut.panel.remove" = "İçe aktarılan LUT’ı kaldır";
+"lut.panel.restore" = "LUT’ı geri yükle";
+"lut.panel.removeConfirm" = "“%@” listeden kaldırılsın mı?";
+"lut.panel.removeInfo" = "Özgün dosya ve Fotoğraflar’daki düzenlemeler korunur. Filtreyi LUT’ları yönet bölümünden geri yükleyebilirsiniz.";
+"lut.panel.inUse" = "“%@” kullanımda";
+"lut.panel.release" = "Tüm pencerelerde filtreyi kapatıp düzenleme veya dışa aktarmayı tamamlayın.";
+"lut.panel.unlink" = "Önce bu hazır ayarları değiştirin veya silin.";
+"lut.panel.archiveError" = "LUT veya hazır ayarlar doğrulanamadı. Dosyaları ve izinleri denetleyin.";
 "lut.panel.save" = "Ön ayarı kaydet";
 "lut.panel.rename" = "Yeniden Adlandır";
 "lut.panel.confirmDelete" = "“%@” ön ayarı silinsin mi?";

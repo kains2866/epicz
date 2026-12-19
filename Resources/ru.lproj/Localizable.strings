@@ -1726,6 +1726,15 @@ Return  Переименовать текущее изображение
 
 /* LUT 滤镜 */
 "lut.panel.import" = "Импортировать .cube…";
+"lut.panel.manage" = "Управление LUT";
+"lut.panel.remove" = "Убрать импортированную LUT";
+"lut.panel.restore" = "Восстановить LUT";
+"lut.panel.removeConfirm" = "Убрать «%@» из списка?";
+"lut.panel.removeInfo" = "Исходный файл и правки в «Фото» сохранятся. Фильтр можно восстановить в разделе «Управление LUT».";
+"lut.panel.inUse" = "«%@» используется";
+"lut.panel.release" = "Отключите фильтр во всех окнах и завершите правки или экспорт.";
+"lut.panel.unlink" = "Сначала измените или удалите эти пресеты.";
+"lut.panel.archiveError" = "Не удалось проверить LUT или пресеты. Проверьте файлы и права доступа.";
 "lut.panel.save" = "Сохранить пресет";
 "lut.panel.rename" = "Переименовать";
 "lut.panel.confirmDelete" = "Удалить пресет «%@»?";

@@ -411,6 +411,65 @@ package struct EpiczLUTStore: Sendable {
         }
     }
 
+    package func renamePreset(id: UUID, to name: String) throws -> EpiczLUTPreset {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try withPresetLock { directory in
+            var presets = try readPresets(at: directory)
+            guard !name.isEmpty, let index = presets.firstIndex(where: { $0.id == id }),
+                  !presets.contains(where: { $0.id != id && $0.name == name }) else { throw EpiczLUTError.invalidPreset }
+            let old = presets[index]
+            let updated = EpiczLUTPreset(id: id, name: name, lut: old.lut, intensity: old.intensity)
+            presets[index] = updated
+            try writePresets(presets, at: directory)
+            return updated
+        }
+    }
+
+    // Only visibility changes. Offline Photos recipes can still resolve the original UUID and bytes.
+    private struct Archived: Codable {
+        let asset: EpiczLUTAsset
+        let digest: String
+    }
+
+    private static let archiveName = "Archived.json"
+
+    private func archive(at directory: Int32) throws -> [Archived] {
+        let url = rootDirectory.appendingPathComponent(Self.archiveName)
+        do {
+            let data = try Self.read(url, at: directory, limit: Self.maximumPresetBytes)
+            let entries = try JSONDecoder().decode([Archived].self, from: data)
+            guard Set(entries.map(\.asset.id)).count == entries.count,
+                  entries.allSatisfy({ !$0.asset.name.isEmpty && $0.digest.count == 64 && $0.digest.allSatisfy(\.isHexDigit) })
+            else { throw EpiczLUTError.invalidPresetStore }
+            return entries
+        } catch EpiczLUTError.fileAccess(_, ENOENT) { return [] }
+    }
+
+    package func archivedAssets() throws -> [EpiczLUTAsset] {
+        do { return try withRoot(create: false) { try archive(at: $0).map(\.asset) } }
+        catch EpiczLUTError.fileAccess(_, ENOENT) { return [] }
+    }
+
+    package func setArchived(_ archived: Bool, asset: EpiczLUTAsset) throws {
+        try withPresetLock { directory in
+            var entries = try archive(at: directory)
+            let digest = try load(asset).sourceSHA256
+            if archived {
+                guard !entries.contains(where: { $0.asset.id == asset.id }),
+                      try !readPresets(at: directory).contains(where: { $0.lut.id == asset.id })
+                else { throw EpiczLUTError.invalidPreset }
+                entries.append(Archived(asset: asset, digest: digest))
+            } else {
+                guard let index = entries.firstIndex(where: { $0.asset == asset && $0.digest == digest })
+                else { throw EpiczLUTError.missingLUT(asset.id) }
+                entries.remove(at: index)
+            }
+            let data = try JSONEncoder().encode(entries)
+            guard data.count <= Self.maximumPresetBytes else { throw EpiczLUTError.fileTooLarge(limit: Self.maximumPresetBytes) }
+            try Self.write(data, named: Self.archiveName, at: directory, in: rootDirectory, replacing: true)
+        }
+    }
+
     private func writePresets(_ presets: [EpiczLUTPreset], at directory: Int32) throws {
         let data = try JSONEncoder().encode(PresetFile(version: 1, presets: presets))
         guard data.count <= Self.maximumPresetBytes else {

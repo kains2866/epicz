@@ -279,6 +279,33 @@ final class EpiczLUTCoreTests: XCTestCase {
         try expect(EpiczLUTStore.applicationSupport(directoryName: "app.test").rootDirectory.path.hasSuffix("/app.test/LUTs"), "wrong App Support directory")
     }
 
+    func testArchiveAndPresetFailuresPreserveOriginalIdentity() throws {
+        let (store, source) = try fixture(temporaryDirectory(), "archive")
+        let asset = try store.importCube(from: source).asset
+        let original = try Data(contentsOf: source)
+        let preset = try store.savePreset(named: "A", lut: asset, intensity: 0.25)
+        _ = try store.savePreset(named: "B", lut: asset, intensity: 1)
+        try rejects { _ = try store.renamePreset(id: preset.id, to: "B") }
+        try rejects { try store.setArchived(true, asset: asset) }
+        try expect(store.loadPresets().first == preset, "failed rename changed the original")
+        for entry in try store.loadPresets() { try store.removePreset(id: entry.id) }
+        let index = store.rootDirectory.appendingPathComponent("Archived.json")
+        try Data("invalid".utf8).write(to: index)
+        XCTAssertThrowsError(try store.setArchived(true, asset: asset))
+        try expect(Data(contentsOf: index) == Data("invalid".utf8), "damaged archive was overwritten")
+        try FileManager.default.removeItem(at: index)
+        try store.setArchived(true, asset: asset)
+        let reopened = EpiczLUTStore(rootDirectory: store.rootDirectory)
+        try expect(reopened.archivedAssets() == [asset] && (try reopened.cubeData(asset)) == original, "offline recipe lost its LUT")
+        let managed = store.rootDirectory.appendingPathComponent("Cubes/\(asset.id.uuidString).cube")
+        try (original + Data("\n".utf8)).write(to: managed)
+        try rejects { try reopened.setArchived(false, asset: asset) }
+        try expect(reopened.archivedAssets() == [asset], "restore of changed bytes erased recovery information")
+        try original.write(to: managed)
+        try reopened.setArchived(false, asset: asset)
+        try expect(reopened.archivedAssets().isEmpty && (try Data(contentsOf: source)) == original, "original was changed")
+    }
+
     func testRejectsInvalidImports() throws {
         let directory = try temporaryDirectory()
         let (store, source) = try fixture(directory, "invalid-import")

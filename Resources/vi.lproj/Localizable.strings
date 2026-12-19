@@ -1726,6 +1726,15 @@ Kéo thư mục hoặc ảnh vào để mở";
 
 /* LUT 滤镜 */
 "lut.panel.import" = "Nhập tệp .cube…";
+"lut.panel.manage" = "Quản lý LUT";
+"lut.panel.remove" = "Gỡ LUT đã nhập";
+"lut.panel.restore" = "Khôi phục LUT";
+"lut.panel.removeConfirm" = "Gỡ “%@” khỏi danh sách?";
+"lut.panel.removeInfo" = "Tệp gốc và các chỉnh sửa trong Ảnh được giữ nguyên. Khôi phục bộ lọc trong Quản lý LUT.";
+"lut.panel.inUse" = "“%@” đang được dùng";
+"lut.panel.release" = "Tắt bộ lọc ở mọi cửa sổ và hoàn tất việc sửa hoặc xuất ảnh.";
+"lut.panel.unlink" = "Hãy sửa hoặc xóa các thiết lập sẵn sau trước.";
+"lut.panel.archiveError" = "Không thể xác minh LUT hoặc thiết lập sẵn. Hãy kiểm tra tệp và quyền truy cập.";
 "lut.panel.save" = "Lưu cài đặt sẵn";
 "lut.panel.rename" = "Đổi tên";
 "lut.panel.confirmDelete" = "Xóa thiết lập sẵn “%@”?";

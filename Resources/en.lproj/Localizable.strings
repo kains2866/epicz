@@ -1738,6 +1738,15 @@ Drop a folder or image to open";
 
 /* LUT 滤镜 */
 "lut.panel.import" = "Import .cube…";
+"lut.panel.manage" = "Manage LUTs";
+"lut.panel.remove" = "Remove Imported LUT";
+"lut.panel.restore" = "Restore LUT";
+"lut.panel.removeConfirm" = "Remove “%@” from the list?";
+"lut.panel.removeInfo" = "The original file and Photos edits stay intact. Restore this filter under Manage LUTs.";
+"lut.panel.inUse" = "“%@” is in use";
+"lut.panel.release" = "Turn off the filter in each window and finish any edits or exports.";
+"lut.panel.unlink" = "Change or delete these presets first.";
+"lut.panel.archiveError" = "Can’t verify the LUT or presets. Check the managed files and storage permissions.";
 "lut.panel.save" = "Save Preset";
 "lut.panel.rename" = "Rename";
 "lut.panel.confirmDelete" = "Delete preset “%@”?";
