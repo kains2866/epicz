@@ -56,8 +56,14 @@ enum EpiczLUTRendering {
         private var waiting: CheckedContinuation<Bool, Never>?
         private var cache: ViewerCache?
 
+        #if DEBUG
+        var hasWaitingRequest: Bool { waiting != nil }
+        #endif
+
         deinit {
             pending?.cancel()
+            waiting?.resume(returning: false)
+            waiting = nil
         }
 
         @discardableResult
@@ -93,11 +99,6 @@ enum EpiczLUTRendering {
             }
         }
 
-        private func acquire() async -> Bool {
-            guard rendering else { rendering = true; return true }
-            return await withCheckedContinuation { waiting = $0 }
-        }
-
         private func release() {
             if let waiting {
                 self.waiting = nil
@@ -111,7 +112,18 @@ enum EpiczLUTRendering {
             self.cache = cache
             let requestGeneration = generation
             let task = Task { [weak self] in
-                guard !Task.isCancelled, await self?.acquire() == true else { return }
+                guard !Task.isCancelled else { return }
+                // An async instance method would retain the preview across suspension
+                // and prevent deinit from cancelling the queued request.
+                let acquired = await withCheckedContinuation { continuation in
+                    guard let self else { continuation.resume(returning: false); return }
+                    if self.rendering { self.waiting = continuation }
+                    else {
+                        self.rendering = true
+                        continuation.resume(returning: true)
+                    }
+                }
+                guard acquired else { return }
                 defer { self?.release() }
                 let result: Result<CGImage, Error>
                 do {

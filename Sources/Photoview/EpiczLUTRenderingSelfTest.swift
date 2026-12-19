@@ -25,6 +25,7 @@ enum EpiczLUTRenderingSelfTest {
             ("closing the save sheet discards its queued export preview", { try await closeExportSheet(viewer) }),
             ("dismissing batch export discards a pending source preview", { try await closeBatchExport(viewer) }),
             ("closing a viewer clears the displayed LUT and cancels pending work", { try await closedViewerPreview(in: directory) }),
+            ("a queued preview releases its owner during a blocked decode", { try await releaseWaitingPreview(in: directory) }),
             ("single and batch export wait for the requested viewer LUT", { try await pendingViewerLUTExport(in: directory) }),
             ("interactive imports reuse verified bytes across windows", { try await interactiveImports(in: directory) }),
         ]
@@ -914,6 +915,32 @@ enum EpiczLUTRenderingSelfTest {
             started.set()
             _ = resume.wait(timeout: .now() + 5)
         }
+    }
+
+    @MainActor
+    private static func releaseWaitingPreview(in directory: URL) async throws {
+        let file = try viewerPhotos(in: directory)[0]
+        let selection = try fixture(in: directory).selection(intensity: 0.8)
+        let source = EpiczLUTRendering.ViewerSource(url: file, revision: UUID(), turns: 0, degrees: 0,
+                                                    crop: nil, displayLongEdge: 32)
+        let gate = PreviewGate()
+        defer { gate.resume.signal() }
+        var preview: EpiczLUTRendering.Preview? = .init()
+        weak var owner = preview
+        var published = false
+        let running = try unwrap(preview).request(source: source, selection: selection, load: { _ in
+            gate.pause()
+            return nil
+        }, completion: { _ in published = true })
+        try await waitForPreview("decode never started") { gate.started.isSet }
+        let queued = try unwrap(preview).request(source: source, selection: selection) { _ in published = true }
+        try await waitForPreview("second request never queued") { preview?.hasWaitingRequest == true }
+        preview = nil
+        try expect(owner == nil && queued.isCancelled, "queued request kept its owner alive")
+        await queued.value
+        gate.resume.signal()
+        await running.value
+        try expect(!published, "a released preview delivered a stale result")
     }
 
     @MainActor
