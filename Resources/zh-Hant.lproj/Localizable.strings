@@ -1141,6 +1141,7 @@ Return  重新命名目前圖片
 "crop.original" = "原比例";
 "crop.free" = "自由";
 "crop.swap" = "橫直互換";
+"crop.discardPrompt" = "放棄這次裁切與拉直的修改？";
 "msg.editSaved" = "已儲存（高畫質重新編碼）";
 "info.translate" = "翻譯";
 "info.hideTranslation" = "隱藏譯文";
@@ -1940,6 +1941,7 @@ Return  重新命名目前圖片
 "guide.library" = "系統照片圖庫";
 "guide.folderStart" = "拖入檔案夾，用方向鍵瀏覽。按住 ⌘ 點選多張縮圖。";
 "guide.finishFolderEdit" = "在檔案夾中切換照片或模式前，請先完成或取消裁切、加邊框操作。";
+"guide.cancelCrop" = "在檔案夾中調整裁切或拉直後，按 Esc 或點「取消」會先詢問。放棄這次修改會保留先前的旋轉。";
 "guide.pauseLUT" = "進入圖庫、比較或清理模式時暫停 LUT 預覽，回到單張靜態照片後恢復。";
 "guide.closeLUT" = "關閉照片會清除濾鏡、眼睛放大記錄和檢視結果。";
 "guide.repair" = "修復完成後才能關閉視窗或切換檔案夾。";

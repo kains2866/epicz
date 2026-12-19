@@ -4,6 +4,50 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testCropEscapeAndCancelConfirmOnlyCurrentChanges() throws {
+        try withViewer { v, window in
+            let target = Straighten.saveTarget
+            defer { Straighten.saveTarget = target }
+            Straighten.saveTarget = .ask
+            let esc = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            v.rotateCW(nil)
+            v.straighten(nil)
+            v.nudgeStraighten(to: 0.1)
+            v.nudgeStraighten(to: 0)
+            v.imageView.keyDown(with: esc)
+            XCTAssertFalse(v.isStraightening)
+            XCTAssertNil(window.attachedSheet)
+            v.straighten(nil)
+            v.nudgeStraighten(to: 0.1)
+            v.imageView.keyDown(with: esc)
+            let first = try XCTUnwrap(window.attachedSheet)
+            v.rotationBar.onCancel?()
+            XCTAssertTrue(window.attachedSheet === first)
+            window.endSheet(first, returnCode: .alertFirstButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertTrue(v.isStraightening)
+            XCTAssertEqual(v.imageView.fineDegrees, 0.1)
+            v.rotationBar.onCancel?()
+            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertFalse(v.isStraightening)
+            XCTAssertEqual(v.imageView.fineDegrees, 0)
+            XCTAssertEqual(v.imageView.rotationTurns, 1)
+            v.straighten(nil)
+            v.nudgeStraighten(to: 0.2)
+            v.imageView.keyDown(with: esc)
+            let stale = try XCTUnwrap(window.attachedSheet)
+            v.finishStraighten(apply: false)
+            v.imageView.beginCrop(initialAspect: .original)
+            v.nudgeStraighten(to: 0.3)
+            window.endSheet(stale, returnCode: .alertSecondButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertTrue(v.isStraightening)
+            XCTAssertEqual(v.imageView.fineDegrees, 0.3)
+        }
+    }
+
     func testRatioIsBoundToOneCropSession() throws {
         try withViewer { v, window in
             let old = CropMemory.defaults

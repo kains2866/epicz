@@ -1153,6 +1153,7 @@ Esc  先关掉右上角的照片信息
 "crop.original" = "原比例";
 "crop.free" = "自由";
 "crop.swap" = "横竖互换";
+"crop.discardPrompt" = "放弃本次裁剪和拉直的修改？";
 "msg.editSaved" = "已保存（高画质重新编码）";
 "info.translate" = "翻译";
 "info.hideTranslation" = "隐藏译文";
@@ -1952,6 +1953,7 @@ Esc  先关掉右上角的照片信息
 "guide.library" = "系统照片图库";
 "guide.folderStart" = "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。";
 "guide.finishFolderEdit" = "在文件夹中切换照片或模式前，请先完成或取消裁剪、加边框操作。";
+"guide.cancelCrop" = "在文件夹中调整裁剪或拉直后，按 Esc 或点「取消」会先询问。放弃本次修改会保留之前的旋转。";
 "guide.pauseLUT" = "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。";
 "guide.closeLUT" = "关闭照片会清除滤镜、眼睛放大记录和检视结果。";
 "guide.repair" = "修复完成后才能关闭窗口或切换文件夹。";

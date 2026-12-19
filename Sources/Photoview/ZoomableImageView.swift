@@ -114,6 +114,22 @@ final class ZoomableImageView: NSView {
     private var cropNow = CropGeometry.Crop(center: .zero, size: .zero)
     /// 进裁剪前的状态，取消时回到这里
     private var cropEntry: (turns: Int, degrees: Double, crop: CropGeometry.Crop?, aspect: CropGeometry.Aspect, swapped: Bool)?
+    private struct CropState: Equatable {
+        let turns: Int
+        let degrees: Double
+        let frame: CropGeometry.Crop
+        let aspect: CropGeometry.Aspect
+        let swapped: Bool
+        let split: CropSplitSpec?
+    }
+    private var initialCrop: CropState?
+    private var cropState: CropState {
+        // During automatic positioning compare the destination, never an animation frame.
+        let frame = cropTween == nil ? cropNow : CropGeometry.fitted(cropWanted, image: turnedSize, degrees: fineDegrees, grow: cropGrows)
+        return CropState(turns: quarterTurns, degrees: fineDegrees, frame: frame, aspect: cropAspect,
+                         swapped: cropAspectSwapped, split: splitSpec)
+    }
+    var hasCropChanges: Bool { isCropping && initialCrop != cropState }
     private var fineGridHide: DispatchWorkItem?
     /// 切图（Pro）：设了就是在切图模式，框按整体比例锁定、框上画分格；nil = 普通裁剪
     private(set) var splitSpec: CropSplitSpec?
@@ -801,6 +817,7 @@ final class ZoomableImageView: NSView {
         CATransaction.commit()
         mode = .fit
         refitCrop()
+        initialCrop = cropState
         if !cropTouched { requestSubject() }
     }
 
@@ -882,6 +899,7 @@ final class ZoomableImageView: NSView {
 
     private func recenterOnSubject(animated: Bool) {
         guard isCropping, !cropTouched, subjectNorm != nil else { return }
+        let automatic = !hasCropChanges
         let ratio: CGFloat
         if let spec = splitSpec {
             ratio = spec.overallAspect(image: turnedSize)
@@ -891,6 +909,7 @@ final class ZoomableImageView: NSView {
         cropWanted = CropGeometry.Crop(center: framePlacement(ratio: ratio, keeping: cropNow.center, original: false), size: CGSize(width: ratio, height: 1))
         cropGrows = true
         refitCrop(animated: animated)
+        if automatic { initialCrop = cropState }
     }
 
     /// 结束裁剪与拉直：apply = false 回到进来之前的样子。之后显示裁好的图，和拉直一样算「改了还没保存」
@@ -934,6 +953,7 @@ final class ZoomableImageView: NSView {
         overlay.removeFromSuperview()
         cropOverlay = nil
         cropEntry = nil
+        initialCrop = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.setAffineTransform(.identity)

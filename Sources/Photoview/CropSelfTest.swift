@@ -437,6 +437,14 @@ extension ViewerViewController {
                                            context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { return }
             imageView.keyDown(with: e)
         }
+        func discardChangedCrop() {
+            key(53, "\u{1B}")
+            guard let host = view.window, let sheet = host.attachedSheet else {
+                expect(false, "Escape asks before discarding a changed crop")
+                return
+            }
+            host.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        }
         func px() -> CGSize { imageView.pixelSize }
         func sizeText(_ s: CGSize) -> String { "\(Int(s.width))x\(Int(s.height))" }
         func fileSize(_ name: String) -> CGSize {
@@ -545,7 +553,7 @@ extension ViewerViewController {
             expect(abs(px().width - px().height) <= 1, "free + shift keeps the ratio: \(sizeText(px()))")
             drag(.bottomRight, dx: -80, dy: 0)
             expect(px().width < px().height - 20, "free without shift changes it: \(sizeText(px()))")
-            key(53, "\u{1B}")
+            discardChangedCrop()
         }
         at(0.5) {
             expect(!self.isStraightening && !self.imageView.hasPendingRotation && px() == CGSize(width: 3000, height: 2000) && self.rotationBar.debugRow == "hidden",
@@ -559,7 +567,7 @@ extension ViewerViewController {
             drag(.left, dx: 300, dy: 0)
             drag(nil, dx: -2000, dy: 500)
             expect(inside() && abs(self.imageView.debugCropNow.rect.minX + 1500) < 0.01, "move clamps at the left edge: \(self.imageView.debugCropNow.rect)")
-            key(53, "\u{1B}")
+            discardChangedCrop()
         }
 
         // ---- 3. 裁剪 + 拉直 7.3° + 4:5，双击完成，再按 R；再进去接着调；另存一份
@@ -955,7 +963,7 @@ extension ViewerViewController {
                    && self.rotationBar.debugCrop.contains("aspect=4:5"), "memory: next entry starts 4:5 \(sizeText(px())) | \(self.rotationBar.debugCrop)")
             shot("memory-start-4x5")
             self.rotationBar.debugSelectAspect(.r3x2)
-            key(53, "\u{1B}")
+            discardChangedCrop()
         }
         at(0.4) {
             expect(CropMemory.aspect == .r4x5 && !self.imageView.hasPendingRotation, "memory: Esc leaves the remembered 4:5 alone")

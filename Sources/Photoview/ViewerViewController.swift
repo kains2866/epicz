@@ -6345,7 +6345,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         ])
         rotationBar.onDegrees = { [weak self] d in self?.imageView.setStraighten(degrees: d) }
         rotationBar.onReset = { [weak self] in self?.nudgeStraighten(to: 0) }
-        rotationBar.onCancel = { [weak self] in self?.finishStraighten(apply: false) }
+        rotationBar.onCancel = { [weak self] in self?.cancelStraighten() }
         rotationBar.onDone = { [weak self] in self?.finishStraighten(apply: true, explicit: true) }
         rotationBar.onRevert = { [weak self] in self?.imageView.resetRotation() }
         rotationBar.onSave = { [weak self] in self?.saveRotation(nil) }
@@ -6496,16 +6496,41 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
     }
 
+    private var cropDiscardPromptOpen = false
+
+    private func cancelStraighten() {
+        guard isStraightening, let host = view.window, host.isVisible, host.attachedSheet == nil,
+              !cropDiscardPromptOpen else { return }
+        guard imageView.hasCropChanges else { finishStraighten(apply: false); return }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("crop.discardPrompt", "放弃本次裁剪和拉直的修改？")
+        alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\r"
+        alert.addButton(withTitle: L10n.t("photoLibrary.edit.discard", "放弃修改")).keyEquivalent = ""
+        let session = imageView.cropSession, generation = folderGeneration, photo = folder.current
+        let version = photo.flatMap { FolderWatcher.stamp(of: $0.url) }
+        cropDiscardPromptOpen = true
+        alert.beginSheetModal(for: host) { [weak self, weak host] response in
+            guard let self else { return }
+            self.cropDiscardPromptOpen = false
+            guard response == .alertSecondButtonReturn, let host, self.view.window === host, host.isVisible,
+                  self.imageView.cropSession == session, self.folderGeneration == generation,
+                  self.folder.current?.url == photo?.url, self.folder.current?.thumbnailStamp == photo?.thumbnailStamp,
+                  photo.flatMap({ FolderWatcher.stamp(of: $0.url) }) == version else { return }
+            self.finishStraighten(apply: false)
+        }
+    }
+
     /// 拉直时的按键：← → 微调（⇧ 每次 1°），回车完成，Esc 取消；其余不带 ⌘ 的键吞掉，免得翻页、打星
     private func handleStraightenKey(_ event: NSEvent) -> Bool {
         guard isStraightening else { return false }
+        guard view.window?.attachedSheet == nil, !cropDiscardPromptOpen else { return true }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         switch event.keyCode {
         case 123, 124:
             let step = mods.contains(.shift) ? 1.0 : 0.1
             nudgeStraighten(to: imageView.fineDegrees + (event.keyCode == 123 ? -step : step))
         case 36, 76: finishStraighten(apply: true, explicit: true)
-        case 53: finishStraighten(apply: false)
+        case 53: cancelStraighten()
         default:
             return !mods.contains(.command)
         }
