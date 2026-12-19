@@ -40,6 +40,29 @@ enum SystemPhotoLibraryPreviewSelfTest {
         let suite = UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
         defer { preferences.removePersistentDomain(forName: suite) }
+        do {
+            let original = SystemPhotoLibraryViewController(source: FakeLibrary(), preferences: preferences)
+            let host = NSWindow(contentViewController: original)
+            defer { original.stop(); host.orderOut(nil) }
+            let transition = LibraryPresentationWindow(host)
+            transition.viewer = original
+            let frame = host.frame.offsetBy(dx: 18, dy: 12)
+            let center = NotificationCenter.default
+            center.post(name: NSWindow.willEnterFullScreenNotification, object: host)
+            transition.restore(frame)
+            transition.failedToEnter()
+            check(host.frame == frame, "failed entry restores the original viewer once")
+            center.post(name: NSWindow.willEnterFullScreenNotification, object: host)
+            transition.restore(frame)
+            let folder = NSViewController()
+            folder.view = NSView(frame: host.contentView!.bounds)
+            host.contentViewController = folder
+            host.setFrame(frame.offsetBy(dx: -20, dy: -14), display: false)
+            let replacement = host.frame
+            center.post(name: NSWindow.didExitFullScreenNotification, object: host)
+            transition.failedToEnter()
+            check(host.frame == replacement, "late fullscreen notifications preserve replacement content geometry")
+        }
         let source = FakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         let host = ViewerWindowController()
