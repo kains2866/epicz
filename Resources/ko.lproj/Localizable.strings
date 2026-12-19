@@ -1630,6 +1630,7 @@ Return  현재 이미지 이름 변경
 "mm.fixedOne" = "확장자를 %@(으)로 수정했습니다";
 "mm.fixFailed" = "복구 실패: %@";
 "mm.scanning" = "이미지 형식 확인 중…";
+"mm.retry" = "윈도우 또는 파일이 변경되었습니다. 폴더를 다시 확인하세요.";
 "mm.noneFound" = "이 폴더의 모든 이미지 확장자가 실제 형식과 일치합니다";
 "mm.fixedBatchRename" = "%d장의 확장자를 수정했습니다";
 "mm.fixedBatchJPEG" = "%d장을 표준 JPEG로 변환했습니다";
@@ -1936,6 +1937,7 @@ Return  현재 이미지 이름 변경
 "guide.finishFolderEdit" = "폴더에서 사진이나 모드를 바꾸기 전에 자르기 또는 테두리 추가를 완료하거나 취소하세요.";
 "guide.pauseLUT" = "갤러리, 비교, 정리에서 LUT 미리보기가 일시 정지되고 정지 사진으로 돌아가면 재개됩니다.";
 "guide.closeLUT" = "사진을 닫으면 필터, 눈 확대 기록 및 검사 결과가 지워집니다.";
+"guide.repair" = "복구가 끝나면 윈도우를 닫거나 폴더를 바꿀 수 있습니다.";
 "guide.libraryStart" = "사진 접근을 허용한 다음 앨범을 열고 사진을 선택하세요.";
 "cleanup.confirmAll" = "선택한 사진 %d장을 휴지통으로 이동할까요?";
 "cleanup.scope" = "모든 카테고리가 포함됩니다. 여러 카테고리에 속한 사진은 합계에 한 번만 포함됩니다.";

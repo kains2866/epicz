@@ -1,6 +1,12 @@
 import AppKit
 
 final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate, NSWindowDelegate {
+    private final class ViewerWindow: NSWindow {
+        override func close() {
+            guard (contentViewController as? ViewerViewController)?.repairWriting != true else { return }
+            super.close()
+        }
+    }
     private(set) lazy var libraryPresentation = window.map(LibraryPresentationWindow.init)
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
@@ -16,7 +22,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     static let frameName = "PixDeckMainWindow"
 
     convenience init() {
-        let window = NSWindow(
+        let window = ViewerWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -166,6 +172,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let viewerVC {
+            guard !viewerVC.repairWriting else { return false }
             return !viewerVC.holdForWindowExit { [weak sender] in sender?.performClose(nil) }
         }
         return libraryVC?.allowWindowClose() ?? true
@@ -192,6 +199,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private func openFolder(_ urls: [URL], multiple: Bool = false, reveal: Bool = false) {
+        guard viewerVC?.mismatchSheet == nil else { return }
         guard let first = urls.first, libraryVC?.isEditingLibraryPhoto != true else { return }
         sourceRevision += 1
         guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return }
@@ -291,12 +299,14 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     func openSystemLibrary(using source: SystemLibraryProviding) {
+        guard viewerVC?.mismatchSheet == nil else { return }
         guard libraryVC?.isEditingLibraryPhoto != true else { return }
         sourceRevision += 1
         let revision = sourceRevision
         let folderRevision = viewerVC?.folderGeneration
         source.authorize { [weak self] permission in
             guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                  self.viewerVC?.mismatchSheet == nil,
                   self.libraryVC?.isEditingLibraryPhoto != true else { return }
             guard permission == .allowed else {
                 self.explainPermission(permission, using: source)
@@ -304,6 +314,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
             }
             let enter = { [weak self] in
                 guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                      self.viewerVC?.mismatchSheet == nil,
                       self.libraryVC?.isEditingLibraryPhoto != true else { return }
                 let currentPermission = source.permission
                 guard currentPermission == .allowed else {

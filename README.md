@@ -64,6 +64,8 @@ When selecting text in Info, use the arrow keys to move through the text. Press 
 
 Gallery, Compare and Cleanup close the floating filter panel. The selected LUT preview resumes when you return to a still photo. Closing the folder clears the filter and eye zoom. Inspection tools use fresh results for the next folder.
 
+When a photo has the wrong extension, choose **Fix Folder…** on its warning to review the affected files. Wait for repairs to finish before closing the window, changing folders or quitting.
+
 | When you want to… | Try this |
 | --- | --- |
 | Find a shop sign you remember | Press `⌘F`, choose **Text** and enter the words on the sign. Choose **Content** to search by subject instead. |

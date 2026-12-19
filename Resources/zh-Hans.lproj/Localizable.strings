@@ -1647,6 +1647,7 @@ Esc  先关掉右上角的照片信息
 "mm.fixedOne" = "已修正后缀为 %@";
 "mm.fixFailed" = "修复失败：%@";
 "mm.scanning" = "正在检查图片格式…";
+"mm.retry" = "窗口或文件已变化，请重新检查文件夹。";
 "mm.noneFound" = "当前文件夹所有图片的后缀均与实际格式一致";
 "mm.fixedBatchRename" = "已修正 %d 张图片的后缀，访达缩略图已恢复";
 "mm.fixedBatchJPEG" = "已将 %d 张图片转为标准 JPEG";
@@ -1953,6 +1954,7 @@ Esc  先关掉右上角的照片信息
 "guide.finishFolderEdit" = "在文件夹中切换照片或模式前，请先完成或取消裁剪、加边框操作。";
 "guide.pauseLUT" = "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。";
 "guide.closeLUT" = "关闭照片会清除滤镜、眼睛放大记录和检视结果。";
+"guide.repair" = "修复完成后才能关闭窗口或切换文件夹。";
 "guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";

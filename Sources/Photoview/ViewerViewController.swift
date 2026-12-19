@@ -53,7 +53,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
     let mismatchBanner = FormatMismatchBannerView()
     private(set) var currentMismatch: FormatMismatch.Info?
     private var dismissedMismatchURLs = Set<URL>()
-    private var mismatchSheet: FormatMismatchWindowController?
+    private(set) var mismatchSheet: FormatMismatchWindowController?
+    var repairWriting: Bool { mismatchSheet?.running == true }
+    private var mismatchScan: UUID?
+    #if DEBUG
+    var beforeMismatchScan: (() -> Void)?
+    #endif
     private let mismatchQueue = DispatchQueue(label: "com.xmasdong.photoview.mismatch", qos: .utility)
     let emptyState = NSStackView()
     let emptyHint = NSTextField(labelWithString: "")
@@ -224,6 +229,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var fullRequested = false
     private(set) var folderGeneration = 0 {
         didSet {
+            if mismatchScan != nil { mismatchScan = nil; isProcessing = false }
             resetSelectionReview()
             session.resetScans()
             warmup?.cancel()
@@ -1354,6 +1360,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 从工作台回来：这张就在当前列表里时直接翻过去，不重新读文件夹
     func show(photo url: URL) {
+        guard mismatchSheet == nil else { return }
         let path = url.standardizedFileURL.path
         if let i = folder.items.firstIndex(where: { $0.url.standardizedFileURL.path == path }) {
             gallery.invalidate()
@@ -1366,6 +1373,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 从访达多选几张一起打开（同一个文件夹）：打开第一张，并在缩略图栏里选中这几张，← → 只在它们之间翻
     func open(urls: [URL], prepared: FolderModel? = nil) {
+        guard mismatchSheet == nil else { return }
         guard let first = urls.first else { return }
         let want = Set(urls.map(\.standardizedFileURL))
         open(url: first, preferring: want, prepared: prepared)
@@ -1398,6 +1406,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func open(url: URL, preferring explicit: Set<URL> = [], prepared: FolderModel? = nil) {
+        guard mismatchSheet == nil else { return }
         if ViewerWindowController.isPhotosPackage(url) {
             (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
             return
@@ -4012,6 +4021,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func stopFolderSession() {
+        guard !repairWriting else { return }
+        mismatchSheet?.closeDialog()
         gallery.invalidate()
         guard isViewLoaded else { return }
         NotificationCenter.default.removeObserver(self, name: Recents.didChange, object: nil)
@@ -5887,6 +5898,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 看照片时按 ⌘W 回到开始页，换个文件夹不用关窗口；已经在开始页时才关窗口。
     /// 从访达双击打开的也一样：以前这种情况 ⌘W 直接关窗口，用户以为软件退出了（1.0.48 反馈）。想一下关掉用 Esc
     @objc func closePhotosOrWindow(_ sender: Any?) {
+        guard mismatchSheet == nil else { return }
         guard let w = view.window else { return }
         if let cleanup {
             cleanup.finish(nil)
@@ -5925,6 +5937,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func showStartPage() {
+        guard mismatchSheet == nil else { return }
         gallery.invalidate()
         closeCleanupForTransition()
         closePhotoSearchForTransition()
@@ -6959,24 +6972,49 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func fixMismatchedExtensions(_ sender: Any?) {
-        guard !folder.items.isEmpty, !isProcessing, let current = folder.current else { return }
-        let urls = folder.items.map(\.url)
-        let folderURL = current.url.deletingLastPathComponent()
+        guard !isProcessing, mismatchSheet == nil, cleanup == nil, mainViewerActive, !gallery.active,
+              let current = folder.current, let host = view.window, host.isVisible,
+              let owner = host.windowController as? ViewerWindowController,
+              let folderURL = folder.folderURL,
+              let directory = RawFileSafety.FileIdentity(at: folderURL.resolvingSymlinksInPath(), directory: true) else { return }
+        let retry = L10n.t("mm.retry", "窗口或文件已变化，请重新检查文件夹。")
+        guard host.attachedSheet == nil else { flash(retry); return }
+        let items = folder.items, revision = folderGeneration, id = UUID()
+        let urls = items.map(\.url)
+        let matchesSource = { [weak self, weak host, weak owner] in
+            guard let self, let host, let owner, owner.window === host, owner.contentViewController === self,
+                  self.view.window === host, self.folderGeneration == revision, self.folder.folderURL == folderURL,
+                  let now = RawFileSafety.FileIdentity(at: folderURL.resolvingSymlinksInPath(), directory: true) else { return false }
+            return directory.isSameFile(as: now)
+        }
         let folderName = folderURL.lastPathComponent
         let oldCurrentURL = current.url
+        mismatchScan = id
         isProcessing = true
         flash(L10n.t("mm.scanning", "正在检查图片格式…"), seconds: 10)
-        mismatchQueue.async { [weak self] in
+        #if DEBUG
+        let before = beforeMismatchScan
+        #endif
+        mismatchQueue.async { [weak self, weak host] in
+            #if DEBUG
+            before?()
+            #endif
             let found = FormatMismatch.scan(urls)
+            let unchanged = items.allSatisfy { $0.thumbnailStamp == FolderWatcher.stamp(of: $0.url) }
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.mismatchScan == id else { return }
+                self.mismatchScan = nil
                 self.isProcessing = false
+                guard let host, matchesSource(), host.isVisible, !host.isMiniaturized else { return }
+                guard unchanged, self.folder.items.map(\.url) == urls, self.folder.current?.url == oldCurrentURL,
+                      self.mainViewerActive, !self.gallery.active, self.cleanup == nil,
+                      self.mismatchSheet == nil, host.attachedSheet == nil, host.sheets.isEmpty else { self.flash(retry); return }
                 if found.isEmpty {
                     self.flash(L10n.t("mm.noneFound", "当前文件夹所有图片的后缀均与实际格式一致"), seconds: 2.4)
                     return
                 }
                 let sheet = FormatMismatchWindowController(items: found, folderName: folderName) { [weak self] outcome, mode in
-                    guard let self else { return }
+                    guard let self, matchesSource() else { return }
                     self.closePhotoSearchForTransition()
                     self.folderGeneration += 1
                     self.folder.open(url: folderURL)
@@ -7000,9 +7038,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
                         self.flash(outcome.firstError.map { message + " · " + $0 } ?? message, seconds: 5)
                     }
                 }
-                sheet.onClose = { [weak self] in self?.mismatchSheet = nil }
+                sheet.canApply = { [weak self, weak host, weak sheet] in
+                    guard let self, let host, let sheet, self.mismatchSheet === sheet, host.isVisible,
+                          matchesSource(), !self.isProcessing else { self?.flash(retry); return false }
+                    return true
+                }
+                sheet.onClose = { [weak self, weak sheet] in
+                    guard let self, self.mismatchSheet === sheet else { return }
+                    self.mismatchSheet = nil
+                }
                 self.mismatchSheet = sheet
-                sheet.present(attachedTo: self.view.window)
+                sheet.present(attachedTo: host)
             }
         }
     }

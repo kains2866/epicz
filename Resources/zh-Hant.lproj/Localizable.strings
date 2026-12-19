@@ -1635,6 +1635,7 @@ Return  重新命名目前圖片
 "mm.fixedOne" = "已修正副檔名為 %@";
 "mm.fixFailed" = "修復失敗：%@";
 "mm.scanning" = "正在檢查圖片格式…";
+"mm.retry" = "視窗或檔案已變更，請重新檢查檔案夾。";
 "mm.noneFound" = "目前資料夾中所有圖片的副檔名皆與實際格式一致";
 "mm.fixedBatchRename" = "已修正 %d 張圖片的副檔名，Finder 縮覽圖已恢復";
 "mm.fixedBatchJPEG" = "已將 %d 張圖片轉為標準 JPEG";
@@ -1941,6 +1942,7 @@ Return  重新命名目前圖片
 "guide.finishFolderEdit" = "在檔案夾中切換照片或模式前，請先完成或取消裁切、加邊框操作。";
 "guide.pauseLUT" = "進入圖庫、比較或清理模式時暫停 LUT 預覽，回到單張靜態照片後恢復。";
 "guide.closeLUT" = "關閉照片會清除濾鏡、眼睛放大記錄和檢視結果。";
+"guide.repair" = "修復完成後才能關閉視窗或切換檔案夾。";
 "guide.libraryStart" = "允許取用照片後，打開相簿並點選照片。";
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";
