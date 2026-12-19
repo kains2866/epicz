@@ -916,6 +916,7 @@ Déposez un dossier ou une image pour ouvrir";
 "feedback.tooLong" = "C’est trop long. Restez sous 5000 caractères.";
 "feedback.errShort" = "C’est trop court. Écrivez au moins 5 caractères.";
 "feedback.badEmail" = "Cette adresse ne semble pas valide. Vérifiez-la ou laissez le champ vide.";
+"guide.feedbackDraft" = "Corrigez les erreurs signalées avant l’envoi. En cas d’échec, votre brouillon est conservé.";
 "feedback.errOffline" = "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.";
 "feedback.errRate" = "Trop d’envois en peu de temps. Réessayez dans dix minutes.";
 "feedback.errServer" = "Le serveur rencontre un problème (%@). Réessayez plus tard.";

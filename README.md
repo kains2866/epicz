@@ -139,6 +139,8 @@ Apple Vision identifies subjects and reads text on your Mac. Photos stay on the 
 
 By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Feedback and crash reporting have no server configured.
 
+In builds with feedback enabled, shorten messages to 5,000 characters or fewer and correct or clear an invalid email address to enable Send. Failed deliveries keep the draft.
+
 ## Check for updates
 
 If you’re using 1.0.75 or earlier, install 1.0.76 or later manually from [GitHub Releases](https://github.com/kains2866/epicz/releases/latest). After that, epicz checks GitHub for a new stable release at launch, at most once a day by default. Turn off automatic checks in **Settings → General**. The request includes no photos, file paths, installation age or activation status.

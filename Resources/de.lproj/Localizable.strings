@@ -916,6 +916,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "feedback.tooLong" = "Das ist zu lang. Bitte höchstens 5000 Zeichen.";
 "feedback.errShort" = "Das ist zu kurz. Bitte mindestens 5 Zeichen.";
 "feedback.badEmail" = "Diese E-Mail-Adresse sieht nicht richtig aus. Prüfen Sie sie oder lassen Sie das Feld leer.";
+"guide.feedbackDraft" = "Korrigiere die angezeigten Fehler vor dem Senden. Bei einem Fehler bleibt dein Entwurf erhalten.";
 "feedback.errOffline" = "Der Server ist nicht erreichbar. Prüfen Sie die Verbindung und versuchen Sie es erneut.";
 "feedback.errRate" = "Zu viele Nachrichten in kurzer Zeit. Bitte versuchen Sie es in zehn Minuten erneut.";
 "feedback.errServer" = "Auf dem Server ist ein Problem aufgetreten (%@). Bitte später erneut versuchen.";

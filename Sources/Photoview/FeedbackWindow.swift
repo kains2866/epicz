@@ -33,7 +33,10 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
     private let cancelButton = NSButton()
     private let copyButton = NSButton()
     private var sending = false
+    private enum Delivery { case idle, sent, failed(String) }
+    private var delivery: Delivery = .idle
     #if DEBUG
+    private var testSender: ((URLRequest, @escaping (Bool) -> Void) -> Void)?
     /// 测试用：每次发送结束回调（成功与否、给用户看的说明、服务器原始回应）
     var onResultForTest: ((Bool, String, String) -> Void)?
     #endif
@@ -169,12 +172,14 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         if contact.isEmpty { d.removeObject(forKey: contactKey) } else { d.set(contact, forKey: contactKey) }
     }
 
-    func textDidChange(_ notification: Notification) { saveDraft(); clearStatusAfterEdit(); updateState() }
-    func controlTextDidChange(_ obj: Notification) { saveDraft(); clearStatusAfterEdit(); updateState() }
+    func textDidChange(_ notification: Notification) { edited() }
+    func controlTextDidChange(_ obj: Notification) { edited() }
 
-    /// 发送失败后用户接着改，旧的提示就收起来；成功提示留着
-    private func clearStatusAfterEdit() {
-        if !copyButton.isHidden { setStatus("", error: false) }
+    private func edited() {
+        saveDraft()
+        if case .failed = delivery { delivery = .idle }
+        if !message.isEmpty { delivery = .idle }
+        updateState()
     }
 
     static func isValidEmail(_ s: String) -> Bool {
@@ -184,11 +189,21 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
     private func updateState() {
         placeholder.isHidden = !textView.string.isEmpty
         let n = message.count
-        sendButton.isEnabled = !sending && n >= Self.minLength && n <= Self.maxLength
+        let invalidEmail = !contact.isEmpty && !Self.isValidEmail(contact)
+        sendButton.isEnabled = !sending && n >= Self.minLength && n <= Self.maxLength && !invalidEmail
         textView.isEditable = !sending
         contactField.isEnabled = !sending
-        if n > Self.maxLength, !sending {
+        if sending { setStatus(L10n.t("feedback.sending", "正在发送…"), error: false) }
+        else if n > Self.maxLength {
             setStatus(L10n.t("feedback.tooLong", "内容太长了，请控制在 5000 字以内"), error: true, offerCopy: false)
+        } else if invalidEmail {
+            setStatus(L10n.t("feedback.badEmail", "邮箱格式不对，检查一下，或者留空"), error: true)
+        } else {
+            switch delivery {
+            case .idle: setStatus("", error: false)
+            case .sent: setStatus(L10n.t("feedback.sent", "已收到，谢谢"), error: false)
+            case .failed(let text): setStatus(text, error: true, offerCopy: true)
+            }
         }
     }
 
@@ -224,11 +239,6 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
 
     @objc private func send(_ sender: Any?) {
         guard !sending, sendButton.isEnabled, let endpoint else { return }
-        if !contact.isEmpty, !Self.isValidEmail(contact) {
-            setStatus(L10n.t("feedback.badEmail", "邮箱格式不对，检查一下，或者留空"), error: true)
-            window?.makeFirstResponder(contactField)
-            return
-        }
         let body: [String: String] = [
             "message": message,
             "contact": contact,
@@ -249,8 +259,15 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         sending = true
         spinner.isHidden = false
         spinner.startAnimation(nil)
-        setStatus(L10n.t("feedback.sending", "正在发送…"), error: false)
         updateState()
+        #if DEBUG
+        if let testSender {
+            testSender(request) { [weak self] ok in
+                self?.finish(ok: ok, http: nil, json: nil, error: ok ? nil : URLError(.notConnectedToInternet), raw: "stub")
+            }
+            return
+        }
+        #endif
         let session = URLSession(configuration: config)
         session.dataTask(with: request) { data, response, error in
             let http = response as? HTTPURLResponse
@@ -276,11 +293,11 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             text = L10n.t("feedback.sent", "已收到，谢谢")
             textView.string = ""
             saveDraft()
-            setStatus(text, error: false)
+            delivery = .sent
         } else {
             text = Self.failureReason(http: http, code: json?["error"] as? String, error: error)
                 + "\n" + L10n.t("feedback.keep", "写的内容还在，可以稍后再发，或者先复制下来。")
-            setStatus(text, error: true, offerCopy: true)
+            delivery = .failed(text)
         }
         updateState()
         #if DEBUG
@@ -328,6 +345,48 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         UserDefaults.standard.removeObject(forKey: contactKey)
         restoreDraft()
         setStatus("", error: false)
+        if QuietTest.on {
+            let change = Notification(name: NSText.didChangeNotification)
+            textView.string = String(repeating: "a", count: 5001)
+            textDidChange(change)
+            let tooLong = statusLabel.stringValue
+            contactField.stringValue = "invalid"
+            controlTextDidChange(change)
+            textView.string.removeLast()
+            textDidChange(change)
+            let badAddress = !sendButton.isEnabled && statusLabel.stringValue == L10n.t("feedback.badEmail", "")
+            contactField.stringValue = "tester@example.org"
+            controlTextDidChange(change)
+            let corrected = sendButton.isEnabled && statusLabel.stringValue.isEmpty
+            contactField.stringValue = ""
+            controlTextDidChange(change)
+            guard !tooLong.isEmpty, badAddress, corrected, sendButton.isEnabled, statusLabel.stringValue.isEmpty,
+                  UserDefaults.standard.string(forKey: draftKey) == message else {
+                NSLog("FEEDBACK FAIL validation persists after editing")
+                exit(1)
+            }
+            var attempts = 0
+            testSender = { request, complete in
+                guard request.url == good, request.httpMethod == "POST" else { exit(1) }
+                attempts += 1
+                complete(attempts == 2)
+            }
+            send(nil)
+            guard !copyButton.isHidden, message.count == 5000, !statusLabel.stringValue.isEmpty else { exit(1) }
+            contactField.stringValue = "bad"
+            controlTextDidChange(change)
+            guard copyButton.isHidden, !sendButton.isEnabled else { exit(1) }
+            contactField.stringValue = ""
+            controlTextDidChange(change)
+            guard statusLabel.stringValue.isEmpty, sendButton.isEnabled else { exit(1) }
+            send(nil)
+            guard attempts == 2, message.isEmpty, statusLabel.stringValue == L10n.t("feedback.sent", ""),
+                  UserDefaults.standard.string(forKey: draftKey) == nil else { exit(1) }
+            testSender = nil
+            NSLog("FEEDBACK validation, offline draft and success ok, two simulated submissions")
+            done()
+            return
+        }
         show()
         func shot(_ name: String) {
             guard let w = window, let img = CGWindowListCreateImage(.null, [.optionIncludingWindow], CGWindowID(w.windowNumber),

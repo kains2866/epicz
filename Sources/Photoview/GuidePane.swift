@@ -84,6 +84,9 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
         let delivery = file + t("pro.f.sendTo", "常用文件夹") + " → "
         let tools = t("menu.tools", "工具") + " → "
         let find = photo + t("photoSearch.field", "搜索照片") + " → " + EpiczPhotoSearchBar.submitHint
+        if FeedbackWindowController.configuredEndpoint != nil {
+            section(t("feedback.title", "反馈建议"), [t("guide.feedbackDraft", "修正提示的错误后再发送。发送失败会保留草稿。")])
+        }
         section(
             folder + file + t("menu.open", "打开…"),
             [

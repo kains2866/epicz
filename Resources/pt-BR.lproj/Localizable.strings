@@ -916,6 +916,7 @@ Arraste uma pasta ou imagem para abrir";
 "feedback.tooLong" = "Está longo demais. Use no máximo 5000 caracteres.";
 "feedback.errShort" = "Está curto demais. Escreva pelo menos 5 caracteres.";
 "feedback.badEmail" = "Esse e-mail não parece válido. Verifique ou deixe em branco.";
+"guide.feedbackDraft" = "Corrija os erros indicados antes de enviar. Se o envio falhar, o rascunho será mantido.";
 "feedback.errOffline" = "Não foi possível conectar ao servidor. Verifique sua conexão e tente de novo.";
 "feedback.errRate" = "Muitos envios em pouco tempo. Tente de novo em dez minutos.";
 "feedback.errServer" = "O servidor teve um problema (%@). Tente de novo mais tarde.";

@@ -916,6 +916,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "feedback.tooLong" = "Nội dung quá dài. Vui lòng dưới 5000 ký tự.";
 "feedback.errShort" = "Nội dung quá ngắn. Vui lòng viết ít nhất 5 ký tự.";
 "feedback.badEmail" = "Email có vẻ không đúng. Hãy kiểm tra lại hoặc để trống.";
+"guide.feedbackDraft" = "Sửa các lỗi được chỉ ra trước khi gửi. Bản nháp được giữ lại nếu gửi thất bại.";
 "feedback.errOffline" = "Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.";
 "feedback.errRate" = "Bạn gửi quá nhiều trong thời gian ngắn. Hãy thử lại sau mười phút.";
 "feedback.errServer" = "Máy chủ đang gặp sự cố (%@). Hãy thử lại sau.";

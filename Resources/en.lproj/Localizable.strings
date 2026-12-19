@@ -928,6 +928,7 @@ Drop a folder or image to open";
 "feedback.tooLong" = "That’s too long. Please keep it under 5000 characters.";
 "feedback.errShort" = "That’s too short. Please write at least 5 characters.";
 "feedback.badEmail" = "That email doesn’t look right. Check it, or leave it empty.";
+"guide.feedbackDraft" = "Correct any highlighted errors before sending. If delivery fails, your draft is saved.";
 "feedback.errOffline" = "Can’t reach the server. Check your connection and try again.";
 "feedback.errRate" = "Too many messages in a short time. Please try again in ten minutes.";
 "feedback.errServer" = "The server ran into a problem (%@). Please try again later.";

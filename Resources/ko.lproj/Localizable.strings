@@ -916,6 +916,7 @@ Return  현재 이미지 이름 변경
 "feedback.tooLong" = "내용이 너무 깁니다. 5000자 이내로 써 주세요.";
 "feedback.errShort" = "내용이 너무 짧습니다. 5자 이상 써 주세요.";
 "feedback.badEmail" = "이메일 형식이 올바르지 않습니다. 확인하거나 비워 두세요.";
+"guide.feedbackDraft" = "표시된 오류를 수정한 뒤 보내세요. 전송에 실패해도 초안이 저장됩니다.";
 "feedback.errOffline" = "서버에 연결할 수 없습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.";
 "feedback.errRate" = "너무 자주 보냈습니다. 10분 뒤에 다시 시도해 주세요.";
 "feedback.errServer" = "서버에 일시적인 문제가 있습니다(%@). 잠시 후 다시 시도해 주세요.";

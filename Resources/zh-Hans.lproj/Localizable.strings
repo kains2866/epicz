@@ -928,6 +928,7 @@ Esc  先关掉右上角的照片信息
 "feedback.tooLong" = "内容太长了，请控制在 5000 字以内";
 "feedback.errShort" = "内容太短了，至少写 5 个字";
 "feedback.badEmail" = "邮箱格式不对，检查一下，或者留空";
+"guide.feedbackDraft" = "修正提示的错误后再发送。发送失败会保留草稿。";
 "feedback.errOffline" = "连不上服务器，检查一下网络后再试";
 "feedback.errRate" = "发得太频繁了，过十分钟再试";
 "feedback.errServer" = "服务器暂时出了问题（%@），稍后再试";

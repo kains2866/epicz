@@ -916,6 +916,7 @@ Açmak için klasör veya resim sürükleyin";
 "feedback.tooLong" = "Çok uzun. Lütfen 5000 karakteri geçmeyin.";
 "feedback.errShort" = "Çok kısa. Lütfen en az 5 karakter yazın.";
 "feedback.badEmail" = "Bu e-posta adresi doğru görünmüyor. Kontrol edin ya da boş bırakın.";
+"guide.feedbackDraft" = "Göndermeden önce belirtilen hataları düzeltin. Gönderim başarısız olursa taslak saklanır.";
 "feedback.errOffline" = "Sunucuya ulaşılamıyor. Bağlantınızı kontrol edip tekrar deneyin.";
 "feedback.errRate" = "Kısa sürede çok fazla gönderim yapıldı. On dakika sonra tekrar deneyin.";
 "feedback.errServer" = "Sunucuda bir sorun oluştu (%@). Lütfen daha sonra tekrar deneyin.";
