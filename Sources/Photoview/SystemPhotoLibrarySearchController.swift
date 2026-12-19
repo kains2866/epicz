@@ -173,7 +173,7 @@ final class LibrarySearchController {
             bar.updateStatus(wasStopped ? .stopped(matches: matchedItems.count) : .finished(matches: matchedItems.count))
         } else if interruptedAdvance {
             restoreDisplayedBatch()
-        } else if let coverage {
+        } else if let coverage, !bar.statusSuffix.isEmpty {
             updateCoverage(coverage)
         }
         bar.showNextBatch(progress == nil && (!wasStopped || canRetryNextBatch) && start + Self.indexLimit < scopeTotal, for: currentQuery?.text)
@@ -285,6 +285,14 @@ final class LibrarySearchController {
         isMounted && bar.handleEscape()
     }
 
+    #if DEBUG
+    func debugFailCurrentBatch() {
+        guard let requestID else { return }
+        engine.cancel()
+        receive(.failed, for: requestID)
+    }
+    #endif
+
     private func receive(_ event: LibrarySearchEvent, for id: UUID) {
         guard id == requestID, progress != nil, !scopeRefreshPending else { return }
         switch event {
@@ -307,8 +315,9 @@ final class LibrarySearchController {
                 publish(counts: progress) { .searching(processed: processed, total: total, matches: $0) }
             } else { scheduleUpdate(for: id) }
         case .failed:
-            if nextBatch != nil { restoreDisplayedBatch() }
-            else { endProgress() }
+            if nextBatch != nil { restoreDisplayedBatch(failed: true); return }
+            endProgress()
+            bar.statusSuffix = ""
             bar.updateStatus(.failed())
         case .finished:
             adoptNextBatch()
@@ -334,12 +343,17 @@ final class LibrarySearchController {
         skipped = nextBatch.skipped
     }
 
-    private func restoreDisplayedBatch() {
+    private func restoreDisplayedBatch(failed: Bool = false) {
         nextBatch = nil
         canRetryNextBatch = true
         endProgress()
-        if let coverage { updateCoverage(coverage) }
-        bar.updateStatus(.stopped(matches: published ?? 0))
+        if failed {
+            bar.statusSuffix = ""
+            bar.updateStatus(.failed())
+        } else {
+            if let coverage { updateCoverage(coverage) }
+            bar.updateStatus(.stopped(matches: published ?? 0))
+        }
         bar.showNextBatch(true, for: currentQuery?.text)
     }
 

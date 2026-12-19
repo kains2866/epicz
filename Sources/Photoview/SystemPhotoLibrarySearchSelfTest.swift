@@ -1207,6 +1207,18 @@ enum SystemPhotoLibrarySearchSelfTest {
               && !previousRange.isEmpty && bar.statusSuffix == previousRange,
               "an unchanged scope refresh before the first new match restores the previous batch and retry")
         _ = next.sendAction(next.action, to: next.target)
+        viewer.searchController.debugFailCurrentBatch()
+        check(bar.status == .failed() && bar.statusSuffix.isEmpty && !next.isHidden && viewer.orderedSelectionIDs == previous,
+              "a failed advance offers retry without attaching the previous range to the error")
+        viewer.searchController.beginScopeRefresh()
+        _ = viewer.searchController.refreshScope(assets, scopeID: "all", generation: 43)
+        check(bar.status == .failed() && bar.statusSuffix.isEmpty && !next.isHidden,
+              "refreshing an unchanged failed advance keeps the error free of stale coverage")
+        _ = next.sendAction(next.action, to: next.target)
+        viewer.searchController.cancel()
+        check(bar.status == .stopped(matches: 1) && bar.statusSuffix == previousRange,
+              "cancelling a retry restores the retained range")
+        _ = next.sendAction(next.action, to: next.target)
         await eventually { if case .finished = viewer.searchController.status { return true }; return false }
         check(viewer.displayedAsset == nil && viewer.orderedSelectionIDs.isEmpty && next.isHidden,
               "only a confirmed empty batch clears the prior selection")
