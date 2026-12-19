@@ -1922,6 +1922,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.folderStart" = "Kéo thư mục vào cửa sổ và dùng các phím mũi tên để duyệt ảnh. Giữ ⌘ và bấm vào hình thu nhỏ để chọn nhiều ảnh.";
 "guide.finishFolderEdit" = "Trong thư mục, hãy hoàn tất hoặc hủy cắt ảnh hay thêm viền trước khi đổi ảnh hoặc chế độ.";
 "guide.pauseLUT" = "Bản xem trước LUT tạm dừng khi xem thư viện ảnh thu nhỏ, so sánh hoặc dọn dẹp và tiếp tục khi trở về ảnh tĩnh.";
+"guide.closeLUT" = "Đóng ảnh sẽ xóa bộ lọc, chế độ phóng to mắt và kết quả kiểm tra.";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";

@@ -4,6 +4,23 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testStartPageCancelsPendingInspection() throws {
+        try withViewer { v, _ in
+            v.inspect.queue.suspend()
+            v.toggleHistogram(nil)
+            v.toggleClipping(nil)
+            XCTAssertFalse(v.inspect.histogramView.isHidden)
+            v.showStartPage()
+            v.showStartPage()
+            v.inspect.queue.resume()
+            v.inspect.queue.sync {}
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            XCTAssertTrue(v.inspect.histogramView.isHidden)
+            XCTAssertNil(v.inspect.histogramView.histogram)
+            XCTAssertTrue(v.inspect.showHistogram && v.inspect.showClipping)
+        }
+    }
+
     func testTemporaryModesFreezeAndReleaseSearch() throws {
         for compare in [false, true] {
             try withViewer { v, _ in

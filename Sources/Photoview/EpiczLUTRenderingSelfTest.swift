@@ -100,6 +100,17 @@ enum EpiczLUTRenderingSelfTest {
         let fixture = try fixture(in: directory)
         await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.8)))).value
         try expect(lutPreviewHUD(in: viewer.view) != nil, "the rendered LUT did not show its canvas controls")
+        let leaving = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.4)))
+        viewer.showStartPage()
+        await leaving.value
+        try expect(leaving.isCancelled && viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil,
+                   "the start page retained a preview")
+        viewer.open(url: try viewerPhotos(in: directory)[1])
+        try await waitForPreview("next photo did not finish loading") {
+            viewer.imageView.unrotatedImage != nil && !viewer.imageView.isShowingDraft
+        }
+        try expect(viewer.imageView.lutPreviewImage == nil, "the new source inherited an old preview")
+        await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.8)))).value
         let pending = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.5)))
         window.close()
         try expect(pending.isCancelled && viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil,

@@ -1922,6 +1922,7 @@ Arraste uma pasta ou imagem para abrir";
 "guide.folderStart" = "Arraste uma pasta e navegue com as setas. Mantenha ⌘ pressionada e clique nas miniaturas para selecionar várias fotos.";
 "guide.finishFolderEdit" = "Em uma pasta, conclua ou cancele o recorte ou a adição de borda antes de mudar de foto ou modo.";
 "guide.pauseLUT" = "A prévia da LUT pausa na Galeria, na Comparação e na Limpeza. Ela é retomada ao voltar para uma foto estática.";
+"guide.closeLUT" = "Fechar as fotos limpa o filtro, o zoom nos olhos e os resultados da inspeção.";
 "guide.libraryStart" = "Permita o acesso ao Fotos, abra um álbum e selecione uma foto.";
 "cleanup.confirmAll" = "Mover %d fotos selecionadas para o Lixo?";
 "cleanup.scope" = "Todas as categorias estão incluídas. Fotos em várias categorias contam apenas uma vez no total.";

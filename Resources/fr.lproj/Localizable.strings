@@ -1922,6 +1922,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.folderStart" = "Déposez un dossier et parcourez les photos avec les flèches. Cliquez sur les vignettes en maintenant ⌘ pour sélectionner plusieurs photos.";
 "guide.finishFolderEdit" = "Dans un dossier, terminez ou annulez le recadrage ou l’ajout d’une bordure avant de changer de photo ou de mode.";
 "guide.pauseLUT" = "L’aperçu LUT est suspendu dans la galerie, la comparaison et le nettoyage. Il reprend au retour sur une photo fixe.";
+"guide.closeLUT" = "Fermer les photos efface le filtre, le zoom sur les yeux et les résultats d’inspection.";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";
 "cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";
 "cleanup.scope" = "Toutes les catégories sont incluses. Les photos présentes dans plusieurs catégories ne comptent qu’une fois dans le total.";

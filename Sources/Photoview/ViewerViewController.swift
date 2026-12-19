@@ -2949,11 +2949,6 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func leaveForLibrary() {
-        setViewerLUT(nil)
-        viewerLUT.reset()
-        #if !FLIPIC_PRO
-        beforeAfterComparison.close()
-        #endif
         showStartPage()
     }
 
@@ -4023,17 +4018,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         session.pendingRemovalCheck?.cancel()
         closeCleanupForTransition()
         liveShare?.cancel()
-        #if !FLIPIC_PRO
-        eyeZoom.reset()
-        #endif
         folderWatcher.stop()
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         folderGeneration += 1
         generation += 1
         endRapidPaging()
         imageView.stopAnimation()
-        clearLUTPreview()
-        viewerLUT.reset()
+        resetFolderCanvas()
         closePhotoSearchForTransition()
         folder.closePhotoSearchIndexSource()
         stopSlideshow()
@@ -5893,6 +5884,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return holdForUnsavedRotation(proceed)
     }
 
+    private func resetFolderCanvas() {
+        #if !FLIPIC_PRO
+        eyeZoom.reset()
+        #endif
+        invalidateLUTSource()
+        viewerLUT.reset()
+    }
+
     func showStartPage() {
         gallery.invalidate()
         closeCleanupForTransition()
@@ -5904,12 +5903,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         generation += 1
         session.cancelRendering()
         endRapidPaging()
+        resetFolderCanvas()
         folder.clear()
         folderWatcher.stop()
         session.pendingRemovalCheck?.cancel()
         video.clear()
         prefetchedURLs.removeAll()
         imageView.set(image: nil, resetToFit: true, isNew: true)
+        refreshInspectOverlays()
         hideExifPanel()
         emptyHint.stringValue = L10n.t("ui.emptyHint", "把文件夹或图片拖进这个窗口，或点击「打开…」")
         emptyState.isHidden = false
