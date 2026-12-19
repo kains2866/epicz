@@ -1186,6 +1186,8 @@ Trascina una cartella o un'immagine per aprire";
 "exp.maxSize" = "Dimensione massima";
 "exp.invalidEdge" = "Inserisci un numero intero di almeno 64 pixel o disattiva il limite.";
 "exp.invalidFormat" = "Scegli un formato di esportazione valido.";
+"exp.childOpen" = "Completa o annulla la modifica in corso prima di esportare.";
+"exp.guide.windows" = "Puoi usare le altre finestre mentre modifichi una filigrana o scegli una cartella. Se chiudi la finestra di esportazione in serie, le esportazioni rimanenti si interrompono. Le copie completate restano nella cartella di destinazione.";
 "exp.invalidMaxSize" = "Inserisci un limite valido per le dimensioni del file o disattiva il limite.";
 "exp.srgb" = "Converti in sRGB";
 "exp.sizePngNote" = "Il PNG è senza perdita e non può avere un limite di dimensione; JPEG e HEIC sì";

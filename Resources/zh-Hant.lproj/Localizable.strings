@@ -1191,6 +1191,8 @@ Return  重新命名目前圖片
 "exp.maxSize" = "檔案不超過";
 "exp.invalidEdge" = "請輸入至少 64 像素的整數，或取消長邊限制。";
 "exp.invalidFormat" = "請選擇有效的輸出格式。";
+"exp.childOpen" = "請先完成或取消目前的編輯，再輸出。";
+"exp.guide.windows" = "編輯浮水印或選擇檔案夾時，仍可使用其他視窗。關閉批次輸出所在的視窗會停止後續輸出，已完成的副本會保留在目標檔案夾中。";
 "exp.invalidMaxSize" = "請輸入有效的檔案大小上限，或取消勾選限制。";
 "exp.srgb" = "轉換為 sRGB";
 "exp.sizePngNote" = "PNG 是無損格式，不能按大小限制；JPEG 和 HEIC 可以";

@@ -7,6 +7,7 @@ enum ExportConfirmationError: LocalizedError {
     case invalidByteLimit
     case invalidLongEdge
     case invalidFormat
+    case childOpen
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +27,8 @@ enum ExportConfirmationError: LocalizedError {
             return L10n.t("exp.invalidEdge", "请输入至少 64 像素的整数，或取消长边限制。")
         case .invalidFormat:
             return L10n.t("exp.invalidFormat", "请选择有效的导出格式。")
+        case .childOpen:
+            return L10n.t("exp.childOpen", "请先完成或取消当前的编辑，再导出。")
         }
     }
 }
@@ -442,7 +445,10 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate {
     }
 
     func validateConfirmation() throws {
-        do { try presetControls.validateInput() }
+        do {
+            if options.watermarkRow.presentation.busy { throw ExportConfirmationError.childOpen }
+            try presetControls.validateInput()
+        }
         catch { confirmedDestination = nil; throw error }
     }
 
@@ -566,7 +572,7 @@ final class BatchAccessory: NSObject {
         pathLabel.font = .systemFont(ofSize: 12)
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let choose = NSButton(title: L10n.t("bc.choose", "选择…"), target: self, action: #selector(chooseFolder))
+        let choose = NSButton(title: L10n.t("bc.choose", "选择…"), target: self, action: #selector(chooseFolder(_:)))
         choose.controlSize = .small
         choose.bezelStyle = .rounded
         let pathRow = NSStackView(views: [saveTitle, pathLabel, choose])
@@ -609,6 +615,7 @@ final class BatchAccessory: NSObject {
         }
         presetControls.onValidationChange = { [weak self] _ in self?.refresh() }
         preview.inputError = { [weak self] in self?.presetControls.inputError }
+        options.watermarkRow.presentation.onChange = { [weak self] in self?.refresh() }
         preview.optionsProvider = { [weak self] in self?.options.options ?? ExportOptions() }
         options.watermarkRow.previewSource = { [weak self] in
             guard let self, self.presetControls.confirmationError == nil else { return nil }
@@ -650,6 +657,7 @@ final class BatchAccessory: NSObject {
     }
 
     func confirmedSettings() throws -> BatchConvert.Settings {
+        if options.watermarkRow.presentation.busy { throw ExportConfirmationError.childOpen }
         try presetControls.validateInput()
         return try settings
     }
@@ -666,7 +674,8 @@ final class BatchAccessory: NSObject {
         pathLabel.stringValue = (outDir.path as NSString).abbreviatingWithTildeInPath
         pathLabel.toolTip = outDir.path
         let error = presetControls.inputError
-        alert?.buttons.first?.isEnabled = (source != nil || userChose) && presetControls.confirmationError == nil && error == nil
+        alert?.buttons.first?.isEnabled = (source != nil || userChose) && !options.watermarkRow.presentation.busy
+            && presetControls.confirmationError == nil && error == nil
         noteLabel.textColor = error == nil ? .secondaryLabelColor : .systemRed
         if let error { noteLabel.stringValue = error.localizedDescription; return }
         guard BatchConvert.formats.indices.contains(formatIndex) else { return }
@@ -732,7 +741,7 @@ final class BatchAccessory: NSObject {
         refresh()
     }
 
-    @objc private func chooseFolder() {
+    @objc private func chooseFolder(_ sender: NSButton) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -740,10 +749,11 @@ final class BatchAccessory: NSObject {
         panel.allowsMultipleSelection = false
         panel.prompt = L10n.t("bc.choosePrompt", "选择")
         panel.directoryURL = outDir.deletingLastPathComponent()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        outDir = url
-        userChose = true
-        refresh()
+        options.watermarkRow.presentation.choose(panel, from: sender) { [weak self] url in
+            self?.outDir = url
+            self?.userChose = true
+            self?.refresh()
+        }
     }
 }
 
@@ -794,43 +804,24 @@ enum BatchExportUI {
 
     static func promptAndRun(urls: [URL], picked: Bool, mode: BatchAccessory.Mode, in window: NSWindow,
                              initialLUT: EpiczExportPreset.LUT? = nil, focusPresets: Bool = false, preselectWatermark: Bool = false,
+                             onDismiss: @escaping () -> Void = {},
                              setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
-        guard let first = urls.first else { return }
+        guard let first = urls.first, window.sheets.isEmpty else { onDismiss(); return }
         let (alert, acc) = buildAlert(source: first, count: urls.count, picked: picked, mode: mode, initialLUT: initialLUT,
                                      preselectWatermark: preselectWatermark)
-        let settings: BatchConvert.Settings
+        func start(_ settings: BatchConvert.Settings?) {
+            defer { onDismiss() }
+            guard let settings else { return }
+            runBatch(urls: urls, settings: settings, in: window, exported: mode != .convert,
+                     setProcessing: setProcessing, onComplete: onComplete)
+        }
         if let hook = debugBatchHandler {
             let selection = hook(urls, mode, acc)
             acc.preview.cancel()
-            guard let s = selection else { return }
-            settings = s
+            start(selection)
         } else {
-            let focusTimer = focusPresets ? Timer(timeInterval: 0, repeats: false) { [weak acc] _ in
-                acc?.focusPresetMenu()
-            } : nil
-            if let focusTimer { RunLoop.main.add(focusTimer, forMode: .modalPanel) }
-            while true {
-                let response = alert.runModal()
-                focusTimer?.invalidate()
-                acc.preview.cancel()
-                guard response == .alertFirstButtonReturn else { return }
-                do {
-                    settings = try acc.confirmedSettings()
-                    break
-                } catch {
-                    NSAlert(error: error).runModal()
-                    acc.preview.resume()
-                }
-            }
-            ExportOptions.saved = settings.options
-            acc.options.watermarkRow.rememberChoice()
-            let fmtKey = mode == .convert ? "batch.format" : "export.format"
-            let qualKey = mode == .convert ? "batch.quality" : "export.quality"
-            UserDefaults.standard.set(acc.formatIndex, forKey: fmtKey)
-            UserDefaults.standard.set(settings.quality, forKey: qualKey)
+            BatchExportConfirmation(window, alert: alert, accessory: acc, completion: start).show(focusPresets: focusPresets)
         }
-        runBatch(urls: urls, settings: settings, in: window, exported: mode != .convert,
-                 setProcessing: setProcessing, onComplete: onComplete)
     }
 
     /// 后台逐张转换 / 导出，窗口上挂一个带进度和「取消」的 sheet；完成后弹出小结
@@ -839,70 +830,41 @@ enum BatchExportUI {
                          setProcessing: @escaping (Bool) -> Void, onComplete: ((BatchConvert.Summary) -> Void)? = nil) {
         setProcessing(true)
         ViewerViewController.folderWrites.enter()
-        let progress = NSAlert()
-        let progressKey = exported ? "exp.batch.progress" : "bc.progress"
-        let progressFallback = exported ? "正在导出 %1$d / %2$d" : "正在转换 %1$d / %2$d"
-        progress.messageText = L10n.f(progressKey, progressFallback, 0, urls.count)
-        progress.informativeText = " "
-        let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 300, height: 14))
-        bar.isIndeterminate = false
-        bar.minValue = 0
-        bar.maxValue = Double(urls.count)
-        progress.accessoryView = bar
-        progress.addButton(withTitle: L10n.t("alert.cancel", "取消"))
-        let cancelled = AtomicFlag()
-        var finished = false
-        var sheetShown = false
-        // 极短的批量导出（几张小图 < 0.15s）不闪一下进度条，也避免 macOS beginSheetModal 进场动画未结束时 endSheet 失效导致 sheet 卡住窗口
-        let showSheet = DispatchWorkItem {
-            guard !finished else { return }
-            sheetShown = true
-            progress.beginSheetModal(for: window) { _ in
-                if !finished { cancelled.set() }
-                if finished && debugSkipDoneAlert { window.makeKey() }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: showSheet)
+        let progress = BatchExportProgress(in: window, count: urls.count, exported: exported)
+        let cancelled = progress.cancelled
         DispatchQueue.global(qos: .userInitiated).async {
             let sum = BatchConvert.run(urls, settings: settings, isCancelled: { cancelled.isSet }) { done in
-                DispatchQueue.main.async {
-                    bar.doubleValue = Double(done)
-                    progress.messageText = L10n.f(progressKey, progressFallback, done, urls.count)
-                }
+                DispatchQueue.main.async { progress.update(done) }
             }
             DispatchQueue.main.async {
-                finished = true
-                showSheet.cancel()
-                if sheetShown {
-                    if let sheet = window.attachedSheet {
-                        window.endSheet(sheet, returnCode: .OK)
-                    } else if let parent = progress.window.sheetParent {
-                        parent.endSheet(progress.window, returnCode: .OK)
-                    }
-                    window.makeKey()
-                }
-                setProcessing(false)
                 ViewerViewController.folderWrites.leave()
-                debugLastSummary = sum
-                onComplete?(sum)
-                guard !debugSkipDoneAlert else { return }
-                let done = NSAlert()
-                if sum.outputDirectoryChanged {
-                    done.alertStyle = .warning
-                    done.messageText = L10n.t("bc.outputDirectoryChangedTitle", "输出文件夹已变更")
-                } else if exported {
-                    done.messageText = sum.cancelled ? L10n.t("exp.batch.cancelledTitle", "导出已取消") : L10n.t("exp.batch.doneTitle", "导出完成")
-                } else {
-                    done.messageText = sum.cancelled ? L10n.t("bc.cancelledTitle", "转换已取消") : L10n.t("bc.doneTitle", "转换完成")
+                progress.finish {
+                    setProcessing(false)
+                    debugLastSummary = sum
+                    onComplete?(sum)
+                    guard !debugSkipDoneAlert, progress.canShowSummary else { return }
+                    showSummary(sum, in: window, exported: exported, limit: settings.options.maxBytes, note: summaryNote)
                 }
-                done.informativeText = BatchConvert.message(sum, limit: settings.options.maxBytes, exported: exported) + (summaryNote.map { "\n" + $0 } ?? "")
-                done.addButton(withTitle: L10n.t("bc.ok", "好"))
-                if !sum.outputs.isEmpty { done.addButton(withTitle: L10n.t("bc.reveal", "在访达中显示")) }
-                done.beginSheetModal(for: window) { resp in
-                    if resp == .alertSecondButtonReturn, let first = sum.outputs.first {
-                        NSWorkspace.shared.activateFileViewerSelecting([first])
-                    }
-                }
+            }
+        }
+    }
+
+    private static func showSummary(_ sum: BatchConvert.Summary, in window: NSWindow, exported: Bool, limit: Int64?, note: String?) {
+        let done = NSAlert()
+        if sum.outputDirectoryChanged {
+            done.alertStyle = .warning
+            done.messageText = L10n.t("bc.outputDirectoryChangedTitle", "输出文件夹已变更")
+        } else if exported {
+            done.messageText = sum.cancelled ? L10n.t("exp.batch.cancelledTitle", "导出已取消") : L10n.t("exp.batch.doneTitle", "导出完成")
+        } else {
+            done.messageText = sum.cancelled ? L10n.t("bc.cancelledTitle", "转换已取消") : L10n.t("bc.doneTitle", "转换完成")
+        }
+        done.informativeText = BatchConvert.message(sum, limit: limit, exported: exported) + (note.map { "\n" + $0 } ?? "")
+        done.addButton(withTitle: L10n.t("bc.ok", "好"))
+        if !sum.outputs.isEmpty { done.addButton(withTitle: L10n.t("bc.reveal", "在访达中显示")) }
+        done.beginSheetModal(for: window) { resp in
+            if resp == .alertSecondButtonReturn, let first = sum.outputs.first {
+                NSWorkspace.shared.activateFileViewerSelecting([first])
             }
         }
     }

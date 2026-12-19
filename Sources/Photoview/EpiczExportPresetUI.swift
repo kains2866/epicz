@@ -231,23 +231,26 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
         menu.addItem(item)
     }
 
+    private var presentation: ExportPresentation { options.watermarkRow.presentation }
+
     @objc private func savePreset() {
-        guard confirmationError == nil, inputError == nil, let format = currentFormat,
-              let name = promptName(title: L10n.t("exp.preset.save", "保存当前设置…")) else { return }
+        guard confirmationError == nil, inputError == nil, let format = currentFormat, !presentation.busy else { return }
+        let quality = slider.doubleValue
+        var snapshot = options.options
+        let lut = options.selectedLUT
+        if lut != nil { snapshot.effect = nil }
         do {
             try validateInput()
-            guard format == currentFormat else { throw ExportConfirmationError.invalidFormat }
-            let quality = slider.doubleValue
-            var snapshot = options.options
-            let lut = options.selectedLUT
-            if lut != nil { snapshot.effect = nil }
-            let preset = try EpiczExportPreset(name: name, format: format, quality: quality,
-                                              options: snapshot, lut: lut)
-            try store.save(preset)
-        } catch let error as ExportConfirmationError {
-            NSAlert(error: error).runModal()
         } catch {
-            explain(error)
+            presentation.present(NSAlert(error: error), from: presetButton)
+            return
+        }
+        promptName(title: L10n.t("exp.preset.save", "保存当前设置…")) { [weak self] name in
+            guard let self else { return }
+            try self.validateInput()
+            guard format == self.currentFormat else { throw ExportConfirmationError.invalidFormat }
+            let preset = try EpiczExportPreset(name: name, format: format, quality: quality, options: snapshot, lut: lut)
+            try self.store.save(preset)
         }
     }
 
@@ -276,12 +279,9 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
     }
 
     @objc private func renamePreset(_ sender: NSMenuItem) {
-        guard let oldName = sender.representedObject as? String,
-              let name = promptName(title: L10n.t("exp.preset.rename", "重命名…"), initial: oldName) else { return }
-        do {
+        guard let oldName = sender.representedObject as? String else { return }
+        promptName(title: L10n.t("exp.preset.rename", "重命名…"), initial: oldName) { [store] name in
             try store.rename(named: oldName, to: name)
-        } catch {
-            explain(error)
         }
     }
 
@@ -292,11 +292,9 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
         alert.informativeText = L10n.t("preset.deleteInfo", "只删除预设，已导出的照片不受影响。")
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         alert.addButton(withTitle: L10n.t("preset.delete", "删除"))
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        do {
-            try store.delete(named: name)
-        } catch {
-            explain(error)
+        presentation.present(alert, from: presetButton) { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn else { return }
+            do { try self.store.delete(named: name) } catch { self.explain(error) }
         }
     }
 
@@ -358,7 +356,7 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
         }
     }
 
-    private func promptName(title: String, initial: String = "") -> String? {
+    private func promptName(title: String, initial: String = "", save: @escaping (String) throws -> Void) {
         let alert = NSAlert()
         alert.messageText = title
         let label = L10n.t("exp.preset.name", "预设名称")
@@ -370,8 +368,10 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
         alert.addButton(withTitle: L10n.t("exp.preset.saveName", "保存"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return field.stringValue
+        presentation.present(alert, from: presetButton) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            do { try save(field.stringValue) } catch { self?.explain(error) }
+        }
     }
 
     private func explain(_ error: Error) {
@@ -395,6 +395,6 @@ final class EpiczExportPresetUI: NSObject, NSMenuDelegate {
             }
         }
         alert.addButton(withTitle: L10n.t("bc.ok", "好"))
-        alert.runModal()
+        presentation.present(alert, from: error is UnavailableLUT ? lutButton : presetButton)
     }
 }

@@ -202,6 +202,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("br.title", "批量重命名") + " · " + t("br.invalidStart", "起始编号须为 0 到 2147483647 之间的整数。"),
                 t("wm.guide.preview", "「编辑水印」会预览导出的裁剪和滤镜效果。无法读取照片时显示示意图。"),
                 t("wm.guide.draft", "按 ⌘Z 撤销修改。「应用」保存样式，「取消」放弃草稿。已有导出预设仍使用原来的副本。"),
+                t("exp.guide.windows", "编辑水印或选择文件夹时，其他窗口仍可使用。关闭批量导出所在的窗口会停止后续导出，已完成的副本会保留在目标文件夹中。"),
             ], [.lutPanel, .exportAs, .exportPresets])
         section(
             folder + t("pro.f.sendTo", "常用文件夹"),

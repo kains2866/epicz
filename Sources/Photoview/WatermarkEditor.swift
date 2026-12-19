@@ -17,15 +17,8 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         return nil
     }
 
-    /// 弹出编辑窗口，关掉再回来（从导出窗口里的菜单进来，导出窗口还开着）
-    static func runModal(from parent: NSWindow?, selecting id: UUID?, source: PreviewSource?) {
-        let e = shared
-        e.prepare(selecting: id, source: source)
-        guard let w = e.window else { return }
-        if let parent { w.setFrameOrigin(NSPoint(x: parent.frame.midX - w.frame.width / 2, y: max(40, parent.frame.midY - w.frame.height / 2))) }
-        NSApp.runModal(for: w)
-        w.orderOut(nil)
-    }
+    var didClose: (() -> Void)?
+    private var prompts = ExportPresentation()
 
     private let injectedLibrary: WatermarkStore?
     private var library: WatermarkStore { injectedLibrary ?? .shared }
@@ -116,10 +109,12 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) {
+        prompts.invalidate()
         colorWell.deactivate()
         discardDraft()
         invalidatePreview()
-        if NSApp.modalWindow === window { NSApp.stopModal() }
+        didClose?()
+        didClose = nil
         let completion = afterClose
         afterClose = nil
         completion?()
@@ -134,6 +129,8 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     /// 打开前：读列表、选中、取预览用的照片
     func prepare(selecting id: UUID?, source: PreviewSource? = nil) {
+        prompts.invalidate()
+        prompts = ExportPresentation()
         invalidatePreview()
         library.reload()
         discardDraft()
@@ -574,8 +571,9 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         alert.informativeText = L10n.t("wm.deleteInfo", "只删除这个样式，不影响已经导出的照片，已存进导出预设的也照常用。")
         alert.addButton(withTitle: L10n.t("wm.delete", "删除"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        remove()
+        prompts.present(alert, from: delButton) { response in
+            if response == .alertFirstButtonReturn { remove() }
+        }
     }
 
     @objc func resetBuiltIns() {
@@ -604,7 +602,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         alert.addButton(withTitle: L10n.t("wm.draft.apply", "应用"))
         alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: L10n.t("photoLibrary.edit.discard", "放弃更改")).hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { [weak self] response in
+        prompts.present(alert, from: table) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn || response == .alertThirdButtonReturn else { return }
             self.afterClose = completion
             if response == .alertFirstButtonReturn { self.applyChanges() } else { self.cancelChanges() }
@@ -625,7 +623,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
             alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\u{1b}"
             alert.addButton(withTitle: L10n.t("wm.draft.reload", "重新载入")).hasDestructiveAction = true
             alert.addButton(withTitle: L10n.t("wm.draft.copies", "另存副本"))
-            alert.beginSheetModal(for: window) { [weak self] response in
+            prompts.present(alert, from: table) { [weak self] response in
                 guard let self else { return }
                 if response == .alertSecondButtonReturn {
                     self.library.reload()
@@ -637,7 +635,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
             afterClose = nil
             let alert = NSAlert(error: error)
             alert.messageText = L10n.t("wm.draft.failed", "无法保存水印。你的修改仍保留在这里。")
-            alert.beginSheetModal(for: window)
+            prompts.present(alert, from: table)
         }
     }
 
@@ -742,8 +740,8 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         commit()
     }
 
-    @objc private func chooseImage() {
-        guard var s = current else { return }
+    @objc func chooseImage() {
+        guard let id = current?.id else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -751,8 +749,10 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .gif, .webP, .image]
         panel.message = L10n.t("wm.chooseImage.message", "选一张图片做水印（带透明背景的 PNG 最合适）")
         panel.prompt = L10n.t("wm.chooseImage.prompt", "选择")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        setImage(url, for: &s)
+        prompts.choose(panel, from: chooseImageButton) { [weak self] url in
+            guard let self, var s = self.current, s.id == id else { return }
+            self.setImage(url, for: &s)
+        }
     }
 
     /// 选定图片水印：复制进 Watermarks 文件夹
@@ -761,7 +761,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
             let a = NSAlert()
             a.messageText = L10n.t("wm.imageFail", "这张图片打不开")
             a.addButton(withTitle: L10n.t("bc.ok", "好"))
-            a.runModal()
+            prompts.present(a, from: chooseImageButton)
             return
         }
         s.imageFile = file

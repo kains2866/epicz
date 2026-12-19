@@ -1186,6 +1186,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "exp.maxSize" = "Dung lượng tối đa";
 "exp.invalidEdge" = "Nhập số nguyên từ 64 pixel trở lên hoặc tắt giới hạn.";
 "exp.invalidFormat" = "Chọn định dạng xuất hợp lệ.";
+"exp.childOpen" = "Hãy hoàn tất hoặc hủy chỉnh sửa hiện tại trước khi xuất.";
+"exp.guide.windows" = "Bạn vẫn có thể dùng các cửa sổ khác khi sửa hình mờ hoặc chọn thư mục. Đóng cửa sổ xuất hàng loạt sẽ dừng các lần xuất còn lại. Các bản sao đã hoàn tất vẫn nằm trong thư mục đích.";
 "exp.invalidMaxSize" = "Nhập giới hạn dung lượng tệp hợp lệ hoặc tắt giới hạn.";
 "exp.srgb" = "Chuyển sang sRGB";
 "exp.sizePngNote" = "PNG không nén mất dữ liệu nên không giới hạn dung lượng được; JPEG và HEIC thì được";

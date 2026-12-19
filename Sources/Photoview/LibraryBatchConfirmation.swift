@@ -23,6 +23,7 @@ extension LibrarySelectionBatch {
                                                             mode: mode == .resize ? .resize : .export, directory: directory,
                                                             preselectWatermark: mode == .watermark)
             panel.buttons.first?.isEnabled = options.userChose
+            options.options.watermarkRow.presentation.host = window
             if mode == .border { options.options.enableBorder() }
             if mode == .presets {
                 DispatchQueue.main.async { [weak window, weak panel] in
@@ -46,6 +47,7 @@ extension LibrarySelectionBatch {
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         sheet = alert.window
         alert.beginSheetModal(for: window) { [self] response in
+            defer { accessory?.options.watermarkRow.presentation.invalidate() }
             accessory?.preview.cancel()
             guard sheet === alert.window else { completion(nil); return }
             sheet = nil

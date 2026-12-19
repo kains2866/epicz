@@ -1186,6 +1186,8 @@ Açmak için klasör veya resim sürükleyin";
 "exp.maxSize" = "Dosya boyutu en fazla";
 "exp.invalidEdge" = "En az 64 piksellik bir tam sayı girin veya sınırı kapatın.";
 "exp.invalidFormat" = "Geçerli bir dışa aktarma biçimi seçin.";
+"exp.childOpen" = "Dışa aktarmadan önce geçerli düzenlemeyi bitirin veya iptal edin.";
+"exp.guide.windows" = "Filigranı düzenlerken veya klasör seçerken diğer pencereleri kullanabilirsiniz. Toplu dışa aktarma penceresini kapattığınızda kalan işlemler durur. Tamamlanan kopyalar hedef klasörde kalır.";
 "exp.invalidMaxSize" = "Geçerli bir dosya boyutu sınırı girin veya sınırı kapatın.";
 "exp.srgb" = "sRGB’ye dönüştür";
 "exp.sizePngNote" = "PNG kayıpsızdır, boyut sınırı konamaz; JPEG ve HEIC için konabilir";

@@ -1198,6 +1198,8 @@ Drop a folder or image to open";
 "exp.maxSize" = "File size at most";
 "exp.invalidEdge" = "Enter a whole number of at least 64 pixels or turn off the limit.";
 "exp.invalidFormat" = "Choose a valid export format.";
+"exp.childOpen" = "Finish or cancel the current edit before exporting.";
+"exp.guide.windows" = "You can use other windows while editing a watermark or choosing a folder. Closing the window running a batch stops the remaining exports. Completed copies stay in the destination folder.";
 "exp.invalidMaxSize" = "Enter a valid file size limit or turn off the limit.";
 "exp.srgb" = "Convert to sRGB";
 "exp.sizePngNote" = "PNG is lossless, so it can’t be limited by size; JPEG and HEIC can";

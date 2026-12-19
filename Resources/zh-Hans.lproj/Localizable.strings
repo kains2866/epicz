@@ -1203,6 +1203,8 @@ Esc  先关掉右上角的照片信息
 "exp.maxSize" = "文件不超过";
 "exp.invalidEdge" = "请输入至少 64 像素的整数，或取消长边限制。";
 "exp.invalidFormat" = "请选择有效的导出格式。";
+"exp.childOpen" = "请先完成或取消当前的编辑，再导出。";
+"exp.guide.windows" = "编辑水印或选择文件夹时，其他窗口仍可使用。关闭批量导出所在的窗口会停止后续导出，已完成的副本会保留在目标文件夹中。";
 "exp.invalidMaxSize" = "请输入有效的文件大小上限，或取消勾选限制。";
 "exp.srgb" = "转换为 sRGB";
 "exp.sizePngNote" = "PNG 是无损格式，不能按大小限制；JPEG 和 HEIC 可以";

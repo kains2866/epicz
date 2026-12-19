@@ -167,12 +167,16 @@ enum EpiczExportPresetUISelfTest {
         try expect(changes == 2, "single export did not receive one change per update")
 
         let singleMenu = try openMenu(in: single.view, label: presetLabel)
-        try withModal(reply: .alertFirstButtonReturn, text: "Client proof") {
+        try withPrompt(reply: .alertFirstButtonReturn, text: "Client proof") {
             try perform(L10n.t("exp.preset.save", "保存当前设置…"), in: singleMenu)
         }
         let saved = try store.preset(named: "Client proof")
         try expect(saved.format == .heic && saved.quality == 83.5 && saved.options == settings && saved.lut == lookup,
                    "the Save menu did not serialize the controls")
+        try withPrompt(reply: .alertFirstButtonReturn, text: "Client proof", followUp: "Client proof") {
+            try perform(L10n.t("exp.preset.save", "保存当前设置…"), in: singleMenu)
+        }
+        try expect(try store.list().count == 1, "duplicate name changed the preset store")
 
         let batchMenu = try openMenu(in: batch.view, label: presetLabel)
         let batchOptions = batch.options
@@ -190,7 +194,7 @@ enum EpiczExportPresetUISelfTest {
                    "batch did not apply the single panel's snapshot")
         try expect(batch.settings.outDir == chosen && batch.userChose, "applying changed the confirmed destination")
 
-        try withModal(reply: .alertFirstButtonReturn, text: "Renamed proof") {
+        try withPrompt(reply: .alertFirstButtonReturn, text: "Renamed proof") {
             try perform(L10n.t("exp.preset.rename", "重命名…"), in: savedActions)
         }
         try expect(try store.list().map(\.name) == ["Renamed proof"], "rename was not persisted")
@@ -207,9 +211,9 @@ enum EpiczExportPresetUISelfTest {
                    && single.qualityLabel.stringValue == L10n.f("exp.quality", "质量 %d", 83),
                    "single panel did not restore controls and notify its caller")
         let deleteTitle = L10n.t("exp.preset.delete", "删除…")
-        try withModal(reply: .alertFirstButtonReturn) { try perform(deleteTitle, in: renamed) }
+        try withPrompt(reply: .alertFirstButtonReturn) { try perform(deleteTitle, in: renamed) }
         try expect(try store.list().count == 1, "cancelling deletion changed the store")
-        try withModal(reply: .alertSecondButtonReturn) { try perform(deleteTitle, in: renamed) }
+        try withPrompt(reply: .alertSecondButtonReturn) { try perform(deleteTitle, in: renamed) }
         try expect(try store.list().isEmpty && batch.settings.outDir == chosen, "delete did not remove only the preset")
 
         let png = try EpiczExportPreset(name: "PNG", format: .png, quality: 40, options: ExportOptions())
@@ -425,7 +429,7 @@ enum EpiczExportPresetUISelfTest {
             try expect(readError?.isEnabled == false, "menu failed to report the invalid preset document")
             return
         }
-        try withModal(reply: .alertFirstButtonReturn, required: false) { try perform(applyTitle, in: actions) }
+        try withPrompt(reply: .alertFirstButtonReturn, required: false) { try perform(applyTitle, in: actions) }
     }
 
     private static func missingAsset(in directory: URL) throws {
@@ -442,7 +446,7 @@ enum EpiczExportPresetUISelfTest {
         let beforeBatch = try batch.settings
         for panel in [single.view, batch.view] {
             let actions = try submenu("Missing", in: openMenu(in: panel, label: presetLabel))
-            try withModal(reply: .alertFirstButtonReturn, containing: lut.assetName) {
+            try withPrompt(reply: .alertFirstButtonReturn, containing: lut.assetName) {
                 try perform(applyTitle, in: actions)
             }
         }
@@ -477,7 +481,7 @@ enum EpiczExportPresetUISelfTest {
 
         for view in [single.view, batch.view] {
             let menu = try openMenu(in: view, label: lutLabel)
-            try withModal(reply: .alertFirstButtonReturn, containing: asset.name) { try perform(name, in: menu) }
+            try withPrompt(reply: .alertFirstButtonReturn, containing: asset.name) { try perform(name, in: menu) }
         }
         let singleError = confirmationError(single.validateConfirmation)
         let batchError = confirmationError { _ = try batch.confirmedSettings() }
@@ -535,7 +539,7 @@ enum EpiczExportPresetUISelfTest {
             single.options.selectedLUT?.intensity == 0.75
         }
         probe.release.signal()
-        let showedStaleAlert = try withModal(reply: .alertFirstButtonReturn, required: false) {
+        let showedStaleAlert = try withPrompt(reply: .alertFirstButtonReturn, required: false) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         }
         try expect(single.options.selectedLUT?.intensity == 0.75 && changes == 1 && !showedStaleAlert,
@@ -592,22 +596,16 @@ enum EpiczExportPresetUISelfTest {
                    "pending confirmation: Save blocked \(saveBlocked), Start enabled \(start.isEnabled), Cancel enabled \(cancel.isEnabled)")
 
         singleProbe.release.signal()
-        var triedStart = false
-        let deadline = Date().addingTimeInterval(5)
-        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
-            if !triedStart {
-                triedStart = true
-                start.performClick(nil)
-                batchProbe.release.signal()
-            } else if batch.options.selectedLUT == lut {
-                start.performClick(nil)
-            } else if Date() > deadline {
-                NSApp.stopModal(withCode: .alertSecondButtonReturn)
-            }
-        }
-        RunLoop.main.add(timer, forMode: .modalPanel)
-        let response = alert.runModal()
-        timer.invalidate()
+        let host = promptHost()
+        defer { host.orderOut(nil) }
+        var response: NSApplication.ModalResponse?
+        alert.beginSheetModal(for: host) { response = $0 }
+        start.performClick(nil)
+        batchProbe.release.signal()
+        try waitFor("batch LUT did not validate") { batch.options.selectedLUT == lut && start.isEnabled }
+        try expect(response == nil, "Start completed during validation")
+        start.performClick(nil)
+        try waitFor("batch did not confirm after validation") { response != nil }
         try expect(response == .alertFirstButtonReturn && batch.options.selectedLUT == lut,
                    "Start completed before validation or did not resume after it")
         try waitFor("both panels did not apply the validated LUT") {
@@ -753,7 +751,7 @@ enum EpiczExportPresetUISelfTest {
     private static func unavailableInheritedLUTForSingle(in directory: URL) throws {
         let lut = EpiczExportPreset.LUT(assetID: UUID(), assetName: "Missing inherited single.cube", intensity: 1)
         var accessory: ExportAccessory?
-        try withModal(reply: .alertFirstButtonReturn, containing: lut.assetName) {
+        try withPrompt(reply: .alertFirstButtonReturn, containing: lut.assetName) {
             let single = ExportAccessory(formats: ["JPEG"], formatIndex: 0, quality: 85, initialLUT: lut,
                                          lutStore: { EpiczLUTStore(rootDirectory: directory.appendingPathComponent("MissingSingle")) }) {}
             accessory = single
@@ -772,7 +770,7 @@ enum EpiczExportPresetUISelfTest {
         let lut = EpiczExportPreset.LUT(assetID: UUID(), assetName: "Missing inherited batch.cube", intensity: 1)
         let source = directory.appendingPathComponent("input.jpg")
         var panel: (NSAlert, BatchAccessory)?
-        try withModal(reply: .alertFirstButtonReturn, containing: lut.assetName) {
+        try withPrompt(reply: .alertFirstButtonReturn, containing: lut.assetName) {
             let (alert, batch) = BatchExportUI.buildAlert(source: source, count: 2, picked: true,
                                                          mode: .export, initialLUT: lut)
             panel = (alert, batch)
@@ -938,13 +936,8 @@ enum EpiczExportPresetUISelfTest {
         var corrected = false
         var showedError = false
         var summary: BatchConvert.Summary?
-        let deadline = Date().addingTimeInterval(8)
         let timer = Timer(timeInterval: 0.15, repeats: true) { _ in
-            guard let modal = NSApp.modalWindow else { return }
-            if Date() > deadline {
-                NSApp.stopModal(withCode: .alertSecondButtonReturn)
-                return
-            }
+            guard let modal = window.attachedSheet else { return }
             guard let content = modal.contentView else { return }
             if let options: ExportOptionsView = findView(in: content) {
                 guard let start = modal.defaultButtonCell?.controlView as? NSButton else { return }
@@ -957,15 +950,15 @@ enum EpiczExportPresetUISelfTest {
                     options.debugSet(long: 64, megabytes: 0.5, srgb: false, strip: false)
                     start.performClick(nil)
                 }
-            } else if firstClick, !corrected {
+            } else if firstClick, !corrected, !showedError {
                 showedError = true
-                NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                window.endSheet(modal, returnCode: .alertFirstButtonReturn)
             }
         }
-        RunLoop.main.add(timer, forMode: .modalPanel)
+        RunLoop.main.add(timer, forMode: .common)
+        defer { timer.invalidate() }
         BatchExportUI.promptAndRun(urls: [source], picked: true, mode: .export, in: window,
                                    setProcessing: { _ in }, onComplete: { summary = $0 })
-        timer.invalidate()
         try waitFor("Start did not complete a batch export") { summary != nil }
         try expect(firstClick && showedError && corrected, "batch exported before the invalid size limit was corrected")
         try expect(summary?.converted == 1 && summary?.outputs.allSatisfy {
@@ -1057,43 +1050,49 @@ enum EpiczExportPresetUISelfTest {
         menu.performActionForItem(at: index)
     }
 
+    private static func promptHost() -> NSWindow {
+        let host = NSWindow(contentRect: .init(x: 0, y: 0, width: 680, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+        host.orderFront(nil)
+        return host
+    }
+
     @discardableResult
-    private static func withModal(reply: NSApplication.ModalResponse, text: String? = nil, containing: String? = nil,
-                                  required: Bool = true, action: () throws -> Void) throws -> Bool {
-        let state = ModalState()
-        let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
-            guard let window = NSApp.modalWindow else { return }
-            let fields = window.contentView.map { textFields(in: $0) } ?? []
-            if let text, let input = fields.first(where: { $0.accessibilityLabel() == nameLabel }) {
-                input.stringValue = text
-                (input.currentEditor() as? NSTextView)?.string = text
-                window.endEditing(for: input)
-                state.entered = true
-            }
-            state.message = fields.map(\.stringValue).joined(separator: " ")
-            state.shown = true
-            NSApp.stopModal(withCode: reply)
-            timer.invalidate()
-        }
-        RunLoop.main.add(timer, forMode: .modalPanel)
-        defer { timer.invalidate() }
+    private static func withPrompt(reply: NSApplication.ModalResponse, text: String? = nil, containing: String? = nil,
+                                   required: Bool = true, followUp: String? = nil, action: () throws -> Void) throws -> Bool {
+        let owner = promptHost()
+        ExportPresentation.testOwner = owner
+        defer { ExportPresentation.testOwner = nil; owner.orderOut(nil) }
         try action()
-        if required { try waitFor("expected an AppKit alert") { state.shown } }
-        if text != nil { try expect(state.entered, "name prompt did not expose an accessible input") }
-        if let containing {
-            try expect(state.message.contains(containing), "alert did not name the unavailable asset")
+        if required { try waitFor("expected a sheet on the export window") { owner.attachedSheet != nil } }
+        guard let window = owner.attachedSheet else { return false }
+        try expect(NSApp.modalWindow == nil, "preset prompt blocked the application")
+        let fields = window.contentView.map { textFields(in: $0) } ?? []
+        if let text {
+            let input = try require(fields.first { $0.accessibilityLabel() == nameLabel }, "missing name input")
+            input.stringValue = text
+            (input.currentEditor() as? NSTextView)?.string = text
+            window.endEditing(for: input)
         }
-        return state.shown
+        if let containing {
+            try expect(fields.contains { $0.stringValue.contains(containing) }, "alert did not name the unavailable asset")
+        }
+        owner.endSheet(window, returnCode: reply)
+        try waitFor("prompt did not detach") { !owner.sheets.contains(window) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        if let followUp {
+            try waitFor("duplicate name warning did not appear") { owner.attachedSheet != nil }
+            let warning = try require(owner.attachedSheet, "missing warning")
+            try expect(warning.contentView.map { textFields(in: $0).contains { $0.stringValue.contains(followUp) } } == true,
+                       "duplicate warning did not show the conflicting name")
+            owner.endSheet(warning, returnCode: .alertFirstButtonReturn)
+            try waitFor("warning did not detach") { owner.sheets.isEmpty }
+        }
+        return true
     }
 
     private static func textFields(in view: NSView) -> [NSTextField] {
         (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap { textFields(in: $0) }
     }
 
-    private final class ModalState {
-        var message = ""
-        var entered = false
-        var shown = false
-    }
 }
 #endif

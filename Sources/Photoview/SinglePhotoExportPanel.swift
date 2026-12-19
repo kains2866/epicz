@@ -63,6 +63,7 @@ final class SinglePhotoExportPanel {
         }
         if let directory { panel.directoryURL = directory }
         panel.accessoryView = accessory.view
+        accessory.options.watermarkRow.presentation.savePanel = panel
         panel.delegate = accessory
         // The save service can return the first suggested URL while a later name change is in flight.
         let index = accessory.popup.indexOfSelectedItem
@@ -80,10 +81,14 @@ final class SinglePhotoExportPanel {
     }
 
     func begin(in window: NSWindow, completion: @escaping (Result<Choice?, Error>) -> Void) {
+        accessory.options.watermarkRow.presentation.host = window
         panel.beginSheetModal(for: window) { [self] response in
+            let presentation = accessory.options.watermarkRow.presentation
+            let hadChild = presentation.busy
+            presentation.invalidate()
             accessory.preview.cancel()
             estimateCancellation?.set()
-            guard response == .OK, let destination = panel.url else { completion(.success(nil)); return }
+            guard !hadChild, response == .OK, let destination = panel.url else { completion(.success(nil)); return }
             do {
                 try accessory.validateConfirmation()
                 let index = accessory.popup.indexOfSelectedItem
@@ -107,6 +112,7 @@ final class SinglePhotoExportPanel {
     }
 
     func cancel() {
+        accessory.options.watermarkRow.presentation.invalidate()
         estimateCancellation?.set()
         accessory.preview.cancel()
         panel.cancel(nil)

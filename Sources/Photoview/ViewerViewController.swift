@@ -6136,13 +6136,15 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func batchConvert(_ sender: Any?) {
-        guard !folder.items.isEmpty, !isProcessing, let window = view.window else { return }
+        guard !folder.items.isEmpty, !isProcessing, !isConfirmingBatchExport, let window = view.window else { return }
         let (urls, picked) = batchTargets()
         guard !urls.isEmpty else { return }
         let look = exportLook
         if let reason = look.blocked { flash(reason, seconds: 4); return }
+        isConfirmingBatchExport = true
         BatchExportUI.promptAndRun(urls: urls, picked: picked, mode: .convert, in: window,
                                    initialLUT: look.lut,
+                                   onDismiss: { [weak self] in self?.isConfirmingBatchExport = false },
                                    setProcessing: { [weak self] in self?.isProcessing = $0 })
     }
 
@@ -6366,9 +6368,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         if targets.count > 1 {
             isConfirmingBatchExport = true
-            defer { isConfirmingBatchExport = false }
             BatchExportUI.promptAndRun(urls: targets, picked: true, mode: mode == .resize ? .resize : .export, in: window,
                                        initialLUT: activeExportLUT, focusPresets: mode == .presets, preselectWatermark: mode == .watermark,
+                                       onDismiss: { [weak self] in self?.isConfirmingBatchExport = false },
                                        setProcessing: { [weak self] in self?.isProcessing = $0 })
             return
         }

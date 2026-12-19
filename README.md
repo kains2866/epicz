@@ -90,6 +90,7 @@ When a photo has the wrong extension, choose **Fix Folder…** on its warning to
 | Save a watermark style | Use `⌘Z` to undo changes. **Apply** saves all edits together. **Cancel** discards them. Existing export presets keep their own copy of the style and logo. |
 | Troubleshoot a missing export preview | Check the message above the preview and hover for details. If the photo’s color space is unsupported, use an RGB copy. |
 | Keep a look when converting or framing | Batch Convert inherits the active LUT. Choose another LUT or None to override it. Border copies apply the look after cropping and rotation, before adding the frame. |
+| Work in another window during export | Other windows stay available while you choose a folder, edit a watermark or manage presets. Finish or cancel the open dialog before exporting. Closing the batch window stops remaining work and keeps completed copies. |
 | Copy originals with their companion files | Add a destination under **File → Favorite folders**. Choose it to review the copy, including recognized pairs and eligible sidecars. |
 | Check a favorite folder | Wait for the access check. Read-only folders allow comparison. You can remove an unavailable folder from Favorites or reconnect its drive. |
 

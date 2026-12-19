@@ -1034,7 +1034,7 @@ extension ViewerViewController {
                         NSApp.sendAction(NSSelectorFromString("showExportPresets:"), to: self, from: nil)
                     }
                 case .cancelBatch:
-                    guard let window = NSApp.modalWindow, let content = window.contentView,
+                    guard let window = self.view.window?.attachedSheet, let content = window.contentView,
                           let presetButton = inspector.popup(in: content), let cancel = inspector.cancelButton(in: content) else { return }
                     let focusDeadline = inspector.batchFocusDeadline ?? Date().addingTimeInterval(1)
                     inspector.batchFocusDeadline = focusDeadline
@@ -1050,7 +1050,7 @@ extension ViewerViewController {
                     inspector.phase = .verifyBatchCancel
                     cancel.performClick(nil)
                 case .verifyBatchCancel:
-                    guard NSApp.modalWindow == nil, !self.isProcessing else { return }
+                    guard self.view.window?.attachedSheet == nil, !self.isProcessing, self.validateMenuItem(exportItem) else { return }
                     let remaining = try? FileManager.default.contentsOfDirectory(atPath: cancelFolder.path)
                     T.check(remaining.map(Set.init) == Set([cancelSource.lastPathComponent, batchSource.lastPathComponent]),
                             "batch Cancel closes the existing export panel without writing output")

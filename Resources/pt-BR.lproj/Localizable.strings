@@ -1186,6 +1186,8 @@ Arraste uma pasta ou imagem para abrir";
 "exp.maxSize" = "Tamanho máximo";
 "exp.invalidEdge" = "Digite um número inteiro de pelo menos 64 pixels ou desative o limite.";
 "exp.invalidFormat" = "Escolha um formato de exportação válido.";
+"exp.childOpen" = "Conclua ou cancele a edição atual antes de exportar.";
+"exp.guide.windows" = "Você pode usar outras janelas enquanto edita uma marca-d’água ou escolhe uma pasta. Fechar a janela da exportação em lote interrompe as exportações restantes. As cópias concluídas ficam na pasta de destino.";
 "exp.invalidMaxSize" = "Insira um limite válido para o tamanho do arquivo ou desative o limite.";
 "exp.srgb" = "Converter para sRGB";
 "exp.sizePngNote" = "PNG é sem perdas e não aceita limite de tamanho; JPEG e HEIC aceitam";

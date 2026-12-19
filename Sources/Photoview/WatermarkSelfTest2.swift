@@ -48,6 +48,26 @@ extension ViewerViewController {
         let host = tv.window
         T.info("real panel: accessory window title=「\(host?.title ?? "-")」 class=\(host.map { String(describing: type(of: $0)) } ?? "-") isPanel=\(host === panel) sheet=\(panel.sheetParent != nil) accessory frame=\(acc.view.frame.size) windowFrame=\(host?.frame.size ?? .zero)")
         T.check(host?.firstResponder === tv, "real panel: the multi-line field can take focus inside the save panel")
+        let beforeEdit = row.job
+        row.debugSelect(row.popup.numberOfItems - 1)
+        if let editor = row.presentation.editor, let editorWindow = editor.window {
+            T.check(NSApp.modalWindow == nil && (try? acc.validateConfirmation()) == nil,
+                    "real panel: editing blocks only the parent Save action")
+            editor.debugFlushPreview()
+            T.check(editor.debugPreviewCaption.contains(shown.lastPathComponent), "real panel: editor uses the exporting photo")
+            editor.kindSeg.selectedSegment = 1
+            editor.debugCommit()
+            editor.chooseImage()
+            T.spin(3) { editorWindow.attachedSheet != nil }
+            let picker = editorWindow.attachedSheet as? NSOpenPanel
+            T.check(picker != nil && NSApp.modalWindow == nil, "logo picker belongs to the editor")
+            picker?.cancel(nil)
+            T.spin(3) { editorWindow.attachedSheet == nil }
+            editor.cancelChanges()
+            T.spin(3) { !row.presentation.busy }
+            T.check(!row.presentation.busy && panel.sheetParent != nil && row.job == beforeEdit && host?.firstResponder === tv,
+                    "real panel: cancelling the picker and draft restores focus and parent settings")
+        } else { T.check(false, "real panel: editor was not presented") }
         if let host {
             let before = tv.string
             for (code, chars) in [(UInt16(36), "\r"), (UInt16(0), "x")] {
@@ -172,6 +192,21 @@ extension ViewerViewController {
         T.spin(1.0)
         T.check(T.shootWindow(alert.window, shots.appendingPathComponent("batch-dialog-\(lang).png")), "shot: batch dialog with the watermark row")
         T.layoutCheck(alert.window.contentView!, "batch dialog")
+        func chooseButton(_ view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == L10n.t("bc.choose", "选择…") { return button }
+            return view.subviews.lazy.compactMap { chooseButton($0) }.first
+        }
+        let before = try? bacc.settings
+        chooseButton(bacc.view)?.performClick(nil)
+        T.spin(3) { alert.window.attachedSheet != nil }
+        let picker = alert.window.attachedSheet as? NSOpenPanel
+        T.check(picker?.canChooseDirectories == true && !alert.buttons[0].isEnabled && NSApp.modalWindow == nil,
+                "folder selection blocks only this batch")
+        picker?.cancel(nil)
+        T.spin(3) { !bacc.options.watermarkRow.presentation.busy }
+        let after = try? bacc.confirmedSettings()
+        T.check(alert.buttons[0].isEnabled && before != nil && bacc.outDir == before?.outDir && after?.options == before?.options,
+                "folder cancellation preserves the chosen destination and options")
         let heightWith = alert.window.frame.height
         bacc.options.watermarkRow.debugSelect(0)
         T.spin(0.4)
