@@ -719,6 +719,14 @@ enum SystemPhotoLibraryToolsSelfTest {
         current = false
         requests.last?(.success(["Outdated result"]))
         check(!local.debugText.contains("Outdated result"), "stale translation cannot land while replacement metadata is pending")
+        info.captionIsBoilerplate = true
+        local.show(info, url: url.appendingPathExtension("camera"), rating: 0, isVideo: false)
+        local.debugClickTranslate()
+        requests.last?(.success(["Camera caption"]))
+        check(local.debugText.contains("Camera caption"), "All shows the translation of a visible camera caption")
+        local.setLevel(.common)
+        check(local.debugTranslation == nil && !local.debugText.contains("Camera caption"),
+              "Common excludes hidden camera captions from translation")
     }
 
     static func run() -> Int32 {

@@ -26,6 +26,7 @@ final class InfoPanelView: NSVisualEffectView {
 
     func setLevel(_ value: InfoLevel) {
         levelOverride = value
+        syncTranslation()
         rebuild(keepScroll: true)
     }
     private static let inset: CGFloat = 16
@@ -364,6 +365,7 @@ final class InfoPanelView: NSVisualEffectView {
 
     @objc private func levelChanged() {
         guard levelOverride == nil else { return }
+        syncTranslation()
         rebuild(keepScroll: true)
     }
 
@@ -452,7 +454,7 @@ final class InfoPanelView: NSVisualEffectView {
     }
 
     private func buildCommon() {
-        let hasCaption = addCaptionBlock(showBoilerplate: false)
+        let hasCaption = addCaptionBlock()
         addFormatMismatchCard()
         addRating()
         addTags()
@@ -485,7 +487,7 @@ final class InfoPanelView: NSVisualEffectView {
         let hasCaptionText = info.title != nil || info.caption != nil
         if hasCaptionText || !info.captionRows.isEmpty || rating > 0 || !tags.isEmpty {
             addSectionHeader(L10n.t("exif.sec.caption", "说明"))
-            addCaptionBlock(showBoilerplate: true)
+            addCaptionBlock()
             info.captionRows.forEach(addPairRow)
             if rating > 0 {
                 let v = NSTextField(labelWithString: Rating.stars(rating))
@@ -519,10 +521,14 @@ final class InfoPanelView: NSVisualEffectView {
         }
     }
 
+    private var visibleCaption: String? {
+        !info.captionIsBoilerplate || (!info.isFlat && level == .all) ? info.caption : nil
+    }
+
     /// 标题粗体，说明占满面板宽度；都可以选中拷贝，说明里的网址可以点。返回有没有排出东西
     @discardableResult
-    private func addCaptionBlock(showBoilerplate: Bool) -> Bool {
-        let caption = info.caption.flatMap { showBoilerplate || !info.captionIsBoilerplate ? $0 : nil }
+    private func addCaptionBlock() -> Bool {
+        let caption = visibleCaption
         guard info.title != nil || caption != nil else { return false }
         let block = CaptionBlockView(width: Self.contentWidth)
         captionBlock = block
@@ -638,7 +644,7 @@ final class InfoPanelView: NSVisualEffectView {
         guard let block = captionBlock else { return }
         let offset = scroll.contentView.bounds.origin
         block.removeTranslation()
-        addTranslation(to: block, showsCaption: info.caption != nil && !info.captionIsBoilerplate)
+        addTranslation(to: block, showsCaption: visibleCaption != nil)
         layoutSubtreeIfNeeded()
         scroll.contentView.scroll(to: offset)
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -653,7 +659,7 @@ final class InfoPanelView: NSVisualEffectView {
         var texts: [String] = []
         if hasInfo, CaptionTranslation.isAvailable, !isHiddenOrHasHiddenAncestor {
             if let t = info.title { texts.append(t) }
-            if let c = info.caption, !info.captionIsBoilerplate { texts.append(c) }
+            if let c = visibleCaption { texts.append(c) }
         }
         let key = texts.isEmpty ? nil : CaptionTranslation.Key(texts: texts, target: CaptionTranslation.targetLanguage)
         guard force || key != translationKey else { return }
