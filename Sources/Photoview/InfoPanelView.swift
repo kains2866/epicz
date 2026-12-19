@@ -20,6 +20,14 @@ enum InfoLevel: Int {
 /// 右上角的照片信息面板：标题栏（常用 | 全部）固定，下面的内容比窗口高时可以滚
 final class InfoPanelView: NSVisualEffectView {
     static let width: CGFloat = 300
+    static let dockedTitleInset: CGFloat = 52
+    private var levelOverride: InfoLevel?
+    var level: InfoLevel { levelOverride ?? InfoLevel.current }
+
+    func setLevel(_ value: InfoLevel) {
+        levelOverride = value
+        rebuild(keepScroll: true)
+    }
     private static let inset: CGFloat = 16
     private static var contentWidth: CGFloat { width - inset * 2 }
     /// 说明超过这么多行就先收起
@@ -59,6 +67,18 @@ final class InfoPanelView: NSVisualEffectView {
     }
     /// 现在这段说明（标题、正文）和目标语言；换了照片就换，翻译状态跟着清掉
     private var translationKey: CaptionTranslation.Key?
+    private enum ItemVersion: Equatable {
+        case file(URL, FolderWatcher.Stamp?)
+        case library(LibraryImageItem)
+    }
+    private var itemVersion: ItemVersion?
+    private var isCurrent: () -> Bool = { true }
+    private var translationChoices: [CaptionTranslation.Key: (ItemVersion, Bool)] = [:]
+    private weak var captionBlock: CaptionBlockView?
+    private var translationChoice: Bool? {
+        guard let key = translationKey, let choice = translationChoices[key], choice.0 == itemVersion else { return nil }
+        return choice.1
+    }
     private var translationSource: String?
     private var translationPhase = TranslationPhase.none
     private var cancelTranslation: (() -> Void)?
@@ -116,7 +136,7 @@ final class InfoPanelView: NSVisualEffectView {
         } else {
             layer?.cornerRadius = docked ? 0 : 12
             layer?.cornerCurve = .circular
-            titleTop?.constant = docked ? 52 : 14
+            titleTop?.constant = docked ? Self.dockedTitleInset : 14
             edgeLine.isHidden = !docked
         }
     }
@@ -233,8 +253,11 @@ final class InfoPanelView: NSVisualEffectView {
         clear(isVideo: false)
     }
 
-    func showLibraryInfo(_ info: PhotoInfo, isVideo: Bool, summary: String = "") {
+    func showLibraryInfo(_ info: PhotoInfo, isVideo: Bool, summary: String = "", item: LibraryImageItem,
+                         isCurrent: @escaping () -> Bool = { true }) {
         clear(isVideo: isVideo)
+        itemVersion = .library(item)
+        self.isCurrent = isCurrent
         self.info = info
         librarySummary = summary
         showsLibraryInfo = true
@@ -245,17 +268,22 @@ final class InfoPanelView: NSVisualEffectView {
         syncMap()
     }
 
-    func show(_ info: PhotoInfo, url: URL, rating: Int, tags: [(name: String, color: TagColor?)] = [], isVideo: Bool) {
+    func show(_ info: PhotoInfo, url: URL, rating: Int, tags: [(name: String, color: TagColor?)] = [], isVideo: Bool,
+              stamp: FolderWatcher.Stamp? = nil, isCurrent: @escaping () -> Bool = { true }) {
         if showsLibraryInfo { clear(isVideo: isVideo) }
         mapView.usesFolderSessionPreference = true
         let sameFile = shownURL == url
+        let version = ItemVersion.file(url, stamp)
+        let changed = itemVersion != version
+        itemVersion = version
+        self.isCurrent = isCurrent
         if !sameFile { captionExpanded = false }
         self.info = info
         self.rating = rating
         self.tags = tags
         self.isVideo = isVideo
         shownURL = url
-        syncTranslation()
+        syncTranslation(force: changed)
         loadHistogram(url, sameFile: sameFile)
         rebuild(keepScroll: sameFile)
         syncMap()
@@ -265,15 +293,17 @@ final class InfoPanelView: NSVisualEffectView {
     override func viewDidHide() {
         super.viewDidHide()
         mapView.reset()
-        if showsLibraryInfo { syncTranslation() }
+        histogramTicket?.cancel()
+        histogramTicket = nil
+        syncTranslation()
     }
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        if showsLibraryInfo {
-            syncTranslation()
-            rebuild(keepScroll: true)
-        }
+        guard hasInfo, isCurrent() else { return }
+        syncTranslation()
+        if let shownURL { loadHistogram(shownURL, sameFile: true) }
+        rebuild(keepScroll: true)
         syncMap()
     }
 
@@ -298,6 +328,7 @@ final class InfoPanelView: NSVisualEffectView {
             histogramView.histogram = HistogramLoader.peek(url)
             histogramView.isHidden = false
         }
+        guard !isHiddenOrHasHiddenAncestor else { return }
         histogramTicket = HistogramLoader.load(url) { [weak self] h in
             guard let self, self.shownURL == url else { return }
             self.histogramView.histogram = h
@@ -316,6 +347,8 @@ final class InfoPanelView: NSVisualEffectView {
         tags = []
         self.isVideo = isVideo
         shownURL = nil
+        itemVersion = nil
+        isCurrent = { true }
         captionExpanded = false
         histogramTicket?.cancel()
         histogramTicket = nil
@@ -326,11 +359,12 @@ final class InfoPanelView: NSVisualEffectView {
     }
 
     @objc private func levelPicked(_ sender: NSSegmentedControl) {
-        InfoLevel.current = sender.selectedSegment == 1 ? .all : .common
+        setLevel(sender.selectedSegment == 1 ? .all : .common)
     }
 
     @objc private func levelChanged() {
-        rebuild()
+        guard levelOverride == nil else { return }
+        rebuild(keepScroll: true)
     }
 
     private func addFormatMismatchCard() {
@@ -386,10 +420,10 @@ final class InfoPanelView: NSVisualEffectView {
         let focused = (host?.firstResponder as? InfoTextView).flatMap { $0.isDescendant(of: stack) ? $0 : nil }
         let selection = focused?.selectedRanges
         let offset = scroll.contentView.bounds.origin
+        captionBlock = nil
         for v in stack.arrangedSubviews { v.removeFromSuperview() }
 
         titleLabel.stringValue = isVideo ? L10n.t("ui.videoInfoTitle", "视频信息") : L10n.t("ui.exifTitle", "照片信息")
-        let level = InfoLevel.current
         levelControl.selectedSegment = level == .all ? 1 : 0
         levelControl.isHidden = !hasInfo || isVideo || info.isFlat
 
@@ -491,6 +525,7 @@ final class InfoPanelView: NSVisualEffectView {
         let caption = info.caption.flatMap { showBoilerplate || !info.captionIsBoilerplate ? $0 : nil }
         guard info.title != nil || caption != nil else { return false }
         let block = CaptionBlockView(width: Self.contentWidth)
+        captionBlock = block
         captionIsLong = false
         if let t = info.title {
             let title = InfoTextView(text: t, font: .boldSystemFont(ofSize: 13), width: Self.contentWidth, linkify: false)
@@ -515,7 +550,7 @@ final class InfoPanelView: NSVisualEffectView {
                 b.font = .systemFont(ofSize: 11)
                 b.contentTintColor = .linkColor
                 b.refusesFirstResponder = true
-                block.addAction(b)
+                block.addExpansionButton(b)
             }
         }
         addTranslation(to: block, showsCaption: caption != nil)
@@ -599,15 +634,29 @@ final class InfoPanelView: NSVisualEffectView {
         }
     }
 
-    /// 现在排的这段说明该不该有「翻译」：换了说明就重新判断；缓存里有的直接显示
-    private func syncTranslation() {
+    private func refreshTranslation() {
+        guard let block = captionBlock else { return }
+        let offset = scroll.contentView.bounds.origin
+        block.removeTranslation()
+        addTranslation(to: block, showsCaption: info.caption != nil && !info.captionIsBoilerplate)
+        layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: offset)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func acceptsTranslation(_ key: CaptionTranslation.Key, token: Int) -> Bool {
+        translationToken == token && translationKey == key && key.target == CaptionTranslation.targetLanguage
+            && !isHiddenOrHasHiddenAncestor && hasInfo && isCurrent()
+    }
+
+    private func syncTranslation(force: Bool = false) {
         var texts: [String] = []
-        if hasInfo, CaptionTranslation.isAvailable, !showsLibraryInfo || !isHiddenOrHasHiddenAncestor {
+        if hasInfo, CaptionTranslation.isAvailable, !isHiddenOrHasHiddenAncestor {
             if let t = info.title { texts.append(t) }
             if let c = info.caption, !info.captionIsBoilerplate { texts.append(c) }
         }
         let key = texts.isEmpty ? nil : CaptionTranslation.Key(texts: texts, target: CaptionTranslation.targetLanguage)
-        guard key != translationKey else { return }
+        guard force || key != translationKey else { return }
         translationToken += 1
         let cancel = cancelTranslation
         cancelTranslation = nil
@@ -615,37 +664,38 @@ final class InfoPanelView: NSVisualEffectView {
         translationKey = key
         translationSource = nil
         translationPhase = .none
-        guard let key else { return }
+        guard let key, isCurrent() else { return }
+        let automatic = translationChoice ?? CaptionTranslation.autoTranslate
+        translationSource = CaptionTranslation.detectLanguage(texts)
         if let done = CaptionTranslation.cached(key) {
-            translationPhase = CaptionTranslation.isHidden(key) ? .idle(installed: true) : .shown(done)
+            translationPhase = automatic ? .shown(done) : .idle(installed: true)
             return
         }
-        guard let source = CaptionTranslation.detectLanguage(texts), !CaptionTranslation.sameLanguage(source, key.target) else { return }
-        translationSource = source
+        guard let source = translationSource, !CaptionTranslation.sameLanguage(source, key.target) else { return }
         let token = translationToken
         captionReadiness(source, key.target) { [weak self] r in
-            guard let self, self.translationToken == token else { return }
+            guard let self, self.acceptsTranslation(key, token: token) else { return }
             switch r {
             case .unavailable: return
             case .needsDownload: self.translationPhase = .idle(installed: false)
             case .installed:
                 self.translationPhase = .idle(installed: true)
                 // 自动翻译只在语言已经装好时做，不会自己弹出下载询问。稍等一下再开始：按住方向键连翻时不用每张都翻
-                if CaptionTranslation.autoTranslate { self.startTranslation(installed: true, delay: 0.2) }
+                if self.translationChoice ?? CaptionTranslation.autoTranslate { self.startTranslation(installed: true, delay: 0.2) }
             }
-            self.rebuild(keepScroll: true)
+            self.refreshTranslation()
         }
     }
 
     private func startTranslation(installed: Bool, delay: TimeInterval = 0) {
-        guard let key = translationKey, let source = translationSource else { return }
+        guard let key = translationKey, let source = translationSource, acceptsTranslation(key, token: translationToken) else { return }
         translationToken += 1
         let token = translationToken
         translationPhase = .running
         cancelTranslation?()
         cancelTranslation = nil
         let cancel = requestCaptionTranslation(key, source, installed, delay, self) { [weak self] outcome in
-            guard let self, self.translationToken == token, self.translationKey == key else { return }
+            guard let self, self.acceptsTranslation(key, token: token) else { return }
             self.translationToken += 1
             self.cancelTranslation = nil
             switch outcome {
@@ -654,19 +704,20 @@ final class InfoPanelView: NSVisualEffectView {
             case .interrupted: self.translationPhase = .idle(installed: installed)
             case .failed(let reason): self.translationPhase = .failed(reason, installed: installed)
             }
-            self.rebuild(keepScroll: true)
+            self.refreshTranslation()
         }
         if translationToken == token { cancelTranslation = cancel }
     }
 
     @objc private func translateClicked(_ sender: Any?) {
-        guard let key = translationKey else { return }
+        guard let key = translationKey, let itemVersion, acceptsTranslation(key, token: translationToken) else { return }
+        if translationChoices.count > 400 { translationChoices.removeAll() }
         switch translationPhase {
         case .shown:
-            CaptionTranslation.setHidden(key, true)
+            translationChoices[key] = (itemVersion, false)
             translationPhase = .idle(installed: true)
         case .idle(let installed), .failed(_, let installed):
-            CaptionTranslation.setHidden(key, false)
+            translationChoices[key] = (itemVersion, true)
             if let done = CaptionTranslation.cached(key) {
                 translationPhase = .shown(done)
             } else {
@@ -675,14 +726,23 @@ final class InfoPanelView: NSVisualEffectView {
         case .none, .running:
             return
         }
-        rebuild(keepScroll: true)
+        refreshTranslation()
     }
 
-    /// 设置里开了自动翻译：现在这张语言已经装好、还没翻的，马上翻
+    /// 全局设置只更新仍跟随默认值的说明，手动翻译和隐藏由当前窗口决定。
     @objc private func autoTranslateChanged() {
-        guard CaptionTranslation.autoTranslate, case .idle(true) = translationPhase, let key = translationKey, !CaptionTranslation.isHidden(key) else { return }
-        if let done = CaptionTranslation.cached(key) { translationPhase = .shown(done) } else { startTranslation(installed: true) }
-        rebuild(keepScroll: true)
+        guard translationChoice == nil, let key = translationKey, acceptsTranslation(key, token: translationToken) else { return }
+        switch (CaptionTranslation.autoTranslate, translationPhase) {
+        case (true, .idle(true)):
+            if let done = CaptionTranslation.cached(key) { translationPhase = .shown(done) } else { startTranslation(installed: true) }
+        case (false, .running), (false, .shown):
+            translationToken += 1
+            cancelTranslation?()
+            cancelTranslation = nil
+            translationPhase = .idle(installed: true)
+        default: return
+        }
+        refreshTranslation()
     }
 
     private func wire(_ v: InfoTextView) {
@@ -909,6 +969,11 @@ final class InfoPanelView: NSVisualEffectView {
     /// 位置小地图现在排在面板里才给（没有位置的照片、面板收起时是 nil）
     var debugMapView: LocationMapView? { mapView.superview != nil ? mapView : nil }
     var debugHistogram: Histogram? { histogramView.superview != nil && !histogramView.isHidden ? histogramView.histogram : nil }
+    #if DEBUG
+    var debugHistogramTicket: HistogramLoader.Ticket? { histogramTicket }
+    var debugScrollOffset: CGPoint { scroll.contentView.bounds.origin }
+    var debugTitleFrame: CGRect { titleLabel.convert(titleLabel.bounds, to: superview) }
+    #endif
 
     var debugOverflow: (content: CGFloat, visible: CGFloat) { (document.frame.height, scroll.contentView.bounds.height) }
 
@@ -993,6 +1058,19 @@ final class CaptionBlockView: NSStackView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// 说明下面的小按钮，从左往右排
+    private weak var expansionButton: NSButton?
+    func addExpansionButton(_ button: NSButton) {
+        expansionButton = button
+        addAction(button)
+    }
+
+    func removeTranslation() {
+        for view in actions.arrangedSubviews where view !== expansionButton { view.removeFromSuperview() }
+        for view in extras.arrangedSubviews { view.removeFromSuperview() }
+        actions.isHidden = expansionButton == nil
+        extras.isHidden = true
+    }
+
     func addAction(_ button: NSView) {
         actions.addArrangedSubview(button)
         actions.isHidden = false

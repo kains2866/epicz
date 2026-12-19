@@ -1081,6 +1081,7 @@ Return  重新命名目前圖片
 "msg.openedPicked" = "已選取開啟的 %d 張，← → 只在這幾張之間切換";
 "info.level.common" = "常用";
 "info.level.all" = "全部";
+"guide.infoWindow" = "在設定中選擇預設值。切換資訊層級、翻譯或隱藏照片說明的譯文只影響目前視窗。";
 "info.expand" = "展開";
 "info.collapse" = "收合";
 "menu.infoLevel" = "顯示全部照片資訊";
@@ -1492,6 +1493,7 @@ Return  重新命名目前圖片
 "set.hwheelNote" = "僅對附帶拇指滾輪或左右撥輪的滑鼠生效（如 MX Master）。";
 "set.infoDockLabel" = "照片資訊：";
 "set.infoDock" = "照片資訊貼在視窗右邊，不擋住照片";
+"set.infoLevelAll" = "預設顯示所有照片資訊";
 "set.fitFillLabel" = "符合視窗：";
 "set.fitFill" = "照片填滿視窗（比例不同時裁掉多出的邊）";
 "set.fitFillNote" = "照片和視窗比例不一樣時，放大到沒有黑邊，上下或左右多出來的一截看不到。適合放幻燈片、隨意瀏覽；挑片時要看整張，就別勾。裁切和拉直時照樣顯示整張。";

@@ -634,6 +634,93 @@ enum SystemPhotoLibraryToolsSelfTest {
               "native picker cancellation preserves an unrelated URL and releases the staged export")
     }
 
+    private static func exerciseInfoWindows(_ check: (Bool, String) -> Void) {
+        let saved = InfoLevel.current, auto = CaptionTranslation.autoTranslate
+        defer { InfoLevel.current = saved; CaptionTranslation.autoTranslate = auto }
+        InfoLevel.current = .common
+        CaptionTranslation.autoTranslate = false
+        let a = ViewerViewController(), b = ViewerViewController()
+        let first = NSWindow(contentViewController: a), second = NSWindow(contentViewController: b)
+        defer { a.stopFolderSession(); b.stopFolderSession(); first.orderOut(nil); second.orderOut(nil) }
+        let local = a.exifPanel, follower = b.exifPanel
+        local.isHidden = false
+        follower.isHidden = false
+        var info = PhotoInfo()
+        info.caption = CaptionTranslation.sameLanguage("fr", CaptionTranslation.targetLanguage)
+            ? "The harbor wakes just before the sun rises over the water." : "Le port se réveille au lever du soleil sur la mer."
+        info.common = (1...30).map { ExifEntry(label: "Field", value: String($0)) }
+        var requests: [(CaptionTranslation.Outcome) -> Void] = []
+        var cancelled = 0
+        for panel in [local, follower] {
+            panel.captionReadiness = { _, _, ready in ready(.installed) }
+            panel.requestCaptionTranslation = { _, _, _, _, _, finish in
+                requests.append(finish)
+                return { cancelled += 1 }
+            }
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-info.jpg")
+        local.show(info, url: url, rating: 0, isVideo: false)
+        follower.showLibraryInfo(info, isVideo: false, item: FakeAssets(count: 1).item(at: 0))
+        let text = follower.debugFirstText
+        second.makeFirstResponder(text)
+        let range = NSRange(location: 2, length: 5)
+        text?.setSelectedRange(range)
+        a.toggleInfoLevel(nil)
+        check(local.level == .all && follower.level == .common && InfoLevel.current == .common && follower.debugFirstText === text
+              && text?.selectedRange() == range && second.firstResponder === text,
+              "changing a window's Info level leaves the default and other caption intact")
+        InfoLevel.current = .all
+        check(follower.level == .all && InfoPanelView(frame: .zero).level == .all, "new and following panels use the saved default")
+        InfoLevel.current = .common
+        check(follower.level == .common && local.level == .all, "an explicit level survives subsequent Settings changes")
+        guard CaptionTranslation.isAvailable else { return }
+        let original = follower.debugFirstText
+        second.makeFirstResponder(original)
+        original?.setSelectedRange(range)
+        follower.debugScrollToBottom()
+        let offset = follower.debugScrollOffset
+        follower.debugClickTranslate()
+        requests.last?(.success(["Local translation"]))
+        check(follower.debugFirstText === original && original?.selectedRange() == range && second.firstResponder === original
+              && follower.debugScrollOffset == offset && follower.debugText.contains("Local translation"),
+              "translation updates only its fields, preserving the original text, selection, scroll and responder")
+        follower.debugClickTranslate()
+        CaptionTranslation.autoTranslate = true
+        check(local.debugTranslationState == "running" && follower.debugTranslationState == "idle",
+              "identical captions do not share a manual hide override")
+        let stale = requests.last
+        let stamp = FolderWatcher.Stamp(modified: Date(timeIntervalSince1970: 300), size: 20, fileID: 2)
+        local.show(info, url: url, rating: 0, isVideo: false, stamp: stamp)
+        stale?(.success(["Old item"]))
+        check(cancelled == 1 && local.debugTranslationState == "running" && !local.debugText.contains("Old item"),
+              "a new version at the same URL with an identical caption starts a new generation")
+        let ticket = local.debugHistogramTicket
+        local.isHidden = true
+        requests.last?(.success(["Hidden item"]))
+        check(cancelled == 2 && ticket?.isCancelled == true && local.debugHistogramTicket == nil && local.debugTranslation == nil,
+              "hiding folder Info cancels histogram and translation work")
+        local.isHidden = false
+        check(local.debugHistogramTicket != nil && local.debugTranslationState == "running", "unhiding restarts visible work")
+        CaptionTranslation.autoTranslate = false
+        check(cancelled == 3 && local.debugTranslationState == "idle", "opting out cancels automatic translation")
+        let field = NSSearchField(frame: NSRect(x: 4, y: 4, width: 200, height: 24))
+        field.stringValue = "current query"
+        a.view.addSubview(field)
+        first.makeFirstResponder(field)
+        let editor = field.currentEditor()
+        editor?.selectedRange = range
+        local.debugClickTranslate()
+        requests.last?(.success(["Current result"]))
+        check(editor != nil && first.firstResponder === editor && editor?.selectedRange == range && local.debugText.contains("Current result"),
+              "translation preserves the active search editor and its selection")
+        var current = true
+        local.show(info, url: url.appendingPathExtension("new"), rating: 0, isVideo: false) { current }
+        local.debugClickTranslate()
+        current = false
+        requests.last?(.success(["Outdated result"]))
+        check(!local.debugText.contains("Outdated result"), "stale translation cannot land while replacement metadata is pending")
+    }
+
     static func run() -> Int32 {
         var checks = 0, failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -643,6 +730,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         guard let image = CGContext(data: nil, width: 24, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
         else { return 1 }
+        exerciseInfoWindows(check)
         retainedExportMenus(check: check)
         clipboardActions(image: image, check: check)
         let source = FakeLibrary(), details = Details(), editor = Editor(image: image)

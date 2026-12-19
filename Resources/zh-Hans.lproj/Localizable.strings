@@ -1093,6 +1093,7 @@ Esc  先关掉右上角的照片信息
 "msg.openedPicked" = "已选中打开的 %d 张，← → 只在这几张里翻";
 "info.level.common" = "常用";
 "info.level.all" = "全部";
+"guide.infoWindow" = "在设置中选择默认值。切换信息层级、翻译或隐藏照片说明的译文只影响当前窗口。";
 "info.expand" = "展开";
 "info.collapse" = "收起";
 "menu.infoLevel" = "显示全部照片信息";
@@ -1504,6 +1505,7 @@ Esc  先关掉右上角的照片信息
 "set.hwheelNote" = "仅对带拇指滚轮或左右拨轮的鼠标生效（如 MX Master）。";
 "set.infoDockLabel" = "照片信息：";
 "set.infoDock" = "照片信息贴在窗口右边，不挡住照片";
+"set.infoLevelAll" = "默认显示全部照片信息";
 "set.fitFillLabel" = "适应窗口：";
 "set.fitFill" = "照片铺满窗口（比例不同时裁掉多出的边）";
 "set.fitFillNote" = "照片和窗口比例不一样时，放大到没有黑边，上下或左右多出来的一截看不到。适合放幻灯片、随便翻翻；挑片时要看整张，就别勾。裁剪和拉直时照样显示整张。";

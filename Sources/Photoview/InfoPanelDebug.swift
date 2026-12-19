@@ -75,7 +75,7 @@ extension ViewerViewController {
                                      characters: mods.contains(.shift) ? "I" : "i", charactersIgnoringModifiers: mods.contains(.shift) ? "I" : "i",
                                      isARepeat: false, keyCode: 34)
                 }
-                func state() -> String { "open=\(self.exifPanel.isHidden ? 0 : 1) level=\(InfoLevel.current == .all ? "all" : "common")" }
+                func state() -> String { "open=\(self.exifPanel.isHidden ? 0 : 1) level=\(self.exifPanel.level == .all ? "all" : "common")" }
                 InfoLevel.current = .common
                 if !self.exifPanel.isHidden { self.toggleInfoPanel(nil) }
                 NSLog("INFOSHOT key 0 start %@ owner(⇧I)=%@ owner(I)=%@", state(),
@@ -97,10 +97,10 @@ extension ViewerViewController {
                     return nil
                 }
                 if let it = find(NSApp.mainMenu) {
-                    InfoLevel.current = .all
+                    self.exifPanel.setLevel(.all)
                     _ = self.validateMenuItem(it)
                     let on = it.state == .on
-                    InfoLevel.current = .common
+                    self.exifPanel.setLevel(.common)
                     _ = self.validateMenuItem(it)
                     NSLog("INFOSHOT menu title=%@ in=%@ checked(all)=%d checked(common)=%d", it.title, it.menu?.title ?? "-", on ? 1 : 0, it.state == .on ? 1 : 0)
                 } else {

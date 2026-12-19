@@ -142,14 +142,7 @@ enum CaptionTranslation {
     }
 
     private static var cache: [Key: [String]] = [:]
-    /// 用户点了「隐藏译文」的：再翻回来也先不显示
-    private static var hidden: Set<Key> = []
-
     static func cached(_ key: Key) -> [String]? { cache[key] }
-    static func isHidden(_ key: Key) -> Bool { hidden.contains(key) }
-    static func setHidden(_ key: Key, _ on: Bool) {
-        if on { hidden.insert(key) } else { hidden.remove(key) }
-    }
 
     private static func store(_ key: Key, _ value: [String]) {
         if cache.count > 400 { cache.removeAll() }
@@ -158,7 +151,6 @@ enum CaptionTranslation {
 
     static func debugClearCache() {
         cache.removeAll()
-        hidden.removeAll()
         readinessMemo.removeAll()
     }
 

@@ -920,7 +920,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         let searchClearance = ViewerTitleLayout.floatingSearchBottom + 6
         floatingInfoTop?.constant = floats ? searchClearance : 46
-        dockedInfoTop?.constant = floats ? searchClearance : 0
+        dockedInfoTop?.constant = floats ? max(0, searchClearance - InfoPanelView.dockedTitleInset) : 0
         titleBeforeCorner.isActive = peekSaved == nil
         for c in topLeftCenterY { c.constant = cy }
     }
@@ -2749,8 +2749,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         loadPanelInfo(url) { [weak self] info, tags in
             guard let self, self.exifRequest.finish(request), !self.exifPanel.isHidden,
-                  self.folder.current?.url == url else { return }
-            self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo)
+                  self.folder.current?.url == url, self.folder.current?.thumbnailStamp == item.thumbnailStamp else { return }
+            self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo,
+                                stamp: item.thumbnailStamp) { [weak self] in
+                guard let current = self?.folder.current else { return false }
+                return current.url == url && current.thumbnailStamp == item.thumbnailStamp
+            }
         }
     }
 
@@ -3293,7 +3297,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 照片信息在「常用」和「全部」之间切换；面板关着就先打开
     @objc func toggleInfoLevel(_ sender: Any?) {
-        InfoLevel.current = InfoLevel.current == .all ? .common : .all
+        exifPanel.setLevel(exifPanel.level == .all ? .common : .all)
         if exifPanel.isHidden { toggleInfoPanel(nil) }
     }
 
@@ -7427,7 +7431,7 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.state = menuItem.tag == -1 ? (follows ? .on : .off)
                 : menuItem.tag != folder.sortKey.rawValue ? .off : follows ? .mixed : .on
         } else if menuItem.action == #selector(toggleInfoLevel(_:)) {
-            menuItem.state = InfoLevel.current == .all ? .on : .off
+            menuItem.state = exifPanel.level == .all ? .on : .off
         } else if menuItem.action == #selector(toggleEscCloses(_:)) {
             menuItem.state = Self.escCloses ? .on : .off
         } else if menuItem.action == #selector(toggleFadeTransition(_:)) {

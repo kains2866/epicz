@@ -470,6 +470,18 @@ extension ViewerViewController {
             self.open(url: photoDir.appendingPathComponent("c_paris.jpg"))
         }
         at(0.7) { T.check(map?.state == .placeholder, "opening another source ends temporary permission") }
+        at(0) {
+            ViewerViewController.infoPanelDocked = true
+            self.view.window?.setContentSize(NSSize(width: 720, height: 500))
+            self.updateInfoDock()
+            self.showPhotoSearch(nil)
+        }
+        at(0.6) {
+            self.view.layoutSubtreeIfNeeded()
+            let top = self.view.bounds.maxY - self.exifPanel.debugTitleFrame.maxY
+            T.check(self.exifPanel.docked && abs(top - (ViewerTitleLayout.floatingSearchBottom + 6)) < 2,
+                    "docked Info reserves search clearance only once (title offset \(top))")
+        }
         at(0.1) {
             InfoLevel.current = savedLevel
             LocationMap.autoShow = false

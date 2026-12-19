@@ -1231,6 +1231,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     private let rotSavePopup = NSPopUpButton()
     private let rotRemind = WrapCheckbox(title: L10n.t("set.rotRemind", "翻到别的照片时，提醒没保存的修改"))
     private let autoTranslate = WrapCheckbox(title: L10n.t("set.autoTranslate", "自动翻译照片说明"))
+    private let infoLevel = WrapCheckbox(title: L10n.t("set.infoLevelAll", "默认显示全部照片信息"))
     private let infoMapCheck = WrapCheckbox(title: L10n.t("set.infoMap", "在信息面板里显示位置地图"))
     private let infoDockCheck = WrapCheckbox(title: L10n.t("set.infoDock", "照片信息贴在窗口右边，不挡住照片"))
     private let fitFillPopup: NSPopUpButton = {
@@ -1327,6 +1328,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
             [label(L10n.t("set.paging", "翻页：")), pagingRow],
             [label(L10n.t("set.rating", "评分：")), ratingBadge],
             [label(L10n.t("set.infoDockLabel", "照片信息：")), infoDockCheck],
+            spacerRow(infoLevel),
             [label(L10n.t("set.fitFillLabel", "适应窗口：")), fitFillPopup],
             spacerRow(note(L10n.t("set.fitFillNote3", "铺满按照片的长边放大：横图左右铺满，比屏幕高的话上下裁掉一点；竖图上下铺满，两边留边，不裁。适合全屏翻看、放幻灯片；挑片时要看整张，就选不铺满。裁剪和拉直时照样显示整张。"))),
             [label(L10n.t("set.videos", "视频：")), videosCheck],
@@ -1360,6 +1362,8 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
             ], at: rows.firstIndex { ($0.first as? NSTextField)?.stringValue == L10n.t("set.recents", "最近打开：") } ?? rows.count)
         }
         infoMapCheck.target = self; infoMapCheck.action = #selector(infoMapChanged)
+        infoLevel.target = self
+        infoLevel.action = #selector(infoLevelChanged)
         infoDockCheck.target = self; infoDockCheck.action = #selector(infoDockChanged)
         fitFillPopup.target = self; fitFillPopup.action = #selector(fitFillChanged)
         rows.insert(contentsOf: [
@@ -1423,6 +1427,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
         }
         rotRemind.state = Straighten.remindUnsaved ? .on : .off
         autoTranslate.state = CaptionTranslation.autoTranslate ? .on : .off
+        infoLevel.state = InfoLevel.current == .all ? .on : .off
         infoMapCheck.state = LocationMap.autoShow ? .on : .off
         infoDockCheck.state = ViewerViewController.infoPanelDocked ? .on : .off
         fitFillPopup.selectItem(at: ZoomableImageView.fillMode)
@@ -1448,6 +1453,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     }
 
     @objc private func autoTranslateChanged() { CaptionTranslation.autoTranslate = autoTranslate.state == .on }
+    @objc private func infoLevelChanged() { InfoLevel.current = infoLevel.state == .on ? .all : .common }
 
     @objc private func rotSaveChanged() {
         Straighten.saveTarget = Straighten.Target(rawValue: rotSavePopup.selectedItem?.representedObject as? String ?? "") ?? .ask

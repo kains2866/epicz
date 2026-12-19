@@ -1294,7 +1294,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             menuItem.state = sort.reversed ? .on : .off
             return available
         case #selector(toggleInfoLevel(_:)):
-            menuItem.state = InfoLevel.current == .all ? .on : .off
+            menuItem.state = (detailsPanel?.level ?? InfoLevel.current) == .all ? .on : .off
             return canToggleInfo && selected?.isVideo == false
         case #selector(toggleInfoPanel(_:)):
             menuItem.state = showsInfo ? .on : .off
@@ -3102,7 +3102,8 @@ extension SystemPhotoLibraryViewController {
 
     @objc func toggleInfoLevel(_ sender: Any?) {
         guard canToggleInfo, selected?.isVideo == false else { return }
-        InfoLevel.current = InfoLevel.current == .all ? .common : .all
+        let panel = detailsPanel ?? makeDetailsPanel()
+        panel.setLevel(panel.level == .all ? .common : .all)
         if !showsInfo { toggleInfoPanel(nil) }
     }
 
@@ -3214,7 +3215,11 @@ extension SystemPhotoLibraryViewController {
                     : L10n.t("photoLibrary.failure", "无法载入此照片。")
                 return
             }
-            panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration, isVideo: item.isVideo), isVideo: item.isVideo, summary: self.picksSummary(for: item))
+            panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration, isVideo: item.isVideo),
+                                  isVideo: item.isVideo, summary: self.picksSummary(for: item), item: item) { [weak self] in
+                guard let self else { return false }
+                return self.displayedAsset == item && self.source.isCurrent(item)
+            }
         }
         detailsRequest.onCancel(cancel, for: request)
     }

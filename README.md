@@ -119,6 +119,8 @@ Live Photos have a separate exposure editor. Choose **File → Share Complete Li
 
 ## What stays on your Mac
 
+Choose the default Info level and automatic caption translation in **Settings → Viewing**. Switching between **Essentials** and **All** applies to the current window. Translating or hiding a caption applies to that photo in this window. Caption translation requires macOS 15 or later.
+
 **Show Map** lets Apple Maps load the area around photos in this window’s current folder until you close or reopen the source. In the System Photo Library it applies to one photo. **Always show** enables automatic loading in every window. Turning it off in **Settings → Viewing** also ends temporary automatic loading.
 
 If a map fails to load, choose **Retry Map** to try again for this photo. Automatic loading stays as you set it.

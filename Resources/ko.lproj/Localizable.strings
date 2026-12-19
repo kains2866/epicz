@@ -1076,6 +1076,7 @@ Return  현재 이미지 이름 변경
 "msg.openedPicked" = "함께 연 사진 %d장을 선택했습니다. ← →로 이 사진들 사이만 이동합니다";
 "info.level.common" = "기본";
 "info.level.all" = "전체";
+"guide.infoWindow" = "설정에서 기본값을 지정하세요. 정보 표시 수준과 사진 설명 번역의 표시 여부는 현재 창에서만 변경됩니다.";
 "info.expand" = "더 보기";
 "info.collapse" = "접기";
 "menu.infoLevel" = "사진 정보 모두 보기";
@@ -1487,6 +1488,7 @@ Return  현재 이미지 이름 변경
 "set.hwheelNote" = "엄지 휠이나 좌우 틸트 휠이 있는 마우스(예: MX Master)에만 적용됩니다.";
 "set.infoDockLabel" = "사진 정보:";
 "set.infoDock" = "사진 정보를 윈도우 오른쪽에 붙여 사진을 가리지 않기";
+"set.infoLevelAll" = "기본적으로 모든 사진 정보 표시";
 "set.fitFillLabel" = "윈도우에 맞추기:";
 "set.fitFill" = "윈도우를 가득 채우기(비율이 다르면 넘치는 가장자리를 자름)";
 "set.fitFillNote" = "사진과 윈도우의 비율이 다르면 검은 여백이 없어질 때까지 확대하므로 위아래나 좌우 가장자리가 보이지 않습니다. 슬라이드쇼나 가볍게 넘겨 볼 때 좋습니다. 사진을 고를 때는 전체를 봐야 하니 꺼 두세요. 자르기와 수평 맞추기 중에는 항상 전체를 보여 줍니다.";
