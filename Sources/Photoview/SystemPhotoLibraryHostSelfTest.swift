@@ -769,7 +769,9 @@ enum SystemPhotoLibraryHostSelfTest {
         panel.cancel(nil)
         try wait("folder chooser did not dismiss") { window.attachedSheet == nil }
         try drainMainQueue()
-        try expect(library.validateMenuItem(command), "cancel left export unavailable")
+        try withKeyWindow(window) {
+            try expect(library.validateMenuItem(command), "cancel left export unavailable")
+        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -846,6 +848,14 @@ enum SystemPhotoLibraryHostSelfTest {
             return {}
         }
         try withKeyWindow(libraryWindow) {
+            let oldPicker = viewer.debugPickApplication
+            var picked = false
+            viewer.debugPickApplication = { _ in picked = true }
+            defer { viewer.debugPickApplication = oldPicker }
+            if let retainedOther = oldItems.last, let action = retainedOther.action {
+                NSApp.sendAction(action, to: retainedOther.target, from: retainedOther)
+            }
+            try expect(!picked, "a retained folder command must not open a picker behind Photos")
             delegate.menuNeedsUpdate(menu)
             let commands = menu.items.filter { !$0.isSeparatorItem }
             try expect(!commands.isEmpty && commands.allSatisfy { item in
@@ -853,6 +863,24 @@ enum SystemPhotoLibraryHostSelfTest {
             }, "Open With must offer copy commands targeting the active Photos window")
             retained = commands.first
             try expect(retained != nil, "missing retained Open With command")
+        }
+        let child = NSPanel(contentRect: .init(x: 0, y: 0, width: 220, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        defer { child.close() }
+        try expect(ViewerCommandContext(key: nil).target == nil, "missing key window cannot target the main viewer")
+        libraryWindow.beginSheet(child)
+        try withKeyWindow(child) {
+            delegate.menuNeedsUpdate(menu)
+            try expect(menu.items.isEmpty, "a sheet cannot run Open With on its host")
+            let sort = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).compactMap(\.submenu).first {
+                $0.items.contains { $0.action == #selector(ViewerViewController.setSortKey(_:)) }
+            }
+            if let sort { delegate.menuNeedsUpdate(sort) }
+            try expect(sort?.items.first?.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "sheet inherits Photos sort label")
+        }
+        libraryWindow.endSheet(child)
+        try withKeyWindow(child) {
+            delegate.menuNeedsUpdate(menu)
+            try expect(menu.items.isEmpty, "detached child has no command target")
         }
         try withKeyWindow(folderWindow) {
             if let retained { photos.openCopyWith(retained) }

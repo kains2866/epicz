@@ -1942,6 +1942,7 @@ Arrastra una carpeta o imagen para abrir";
 "guide.closeLUT" = "Al cerrar las fotos, se borran el filtro, el zoom de ojos y los resultados de inspección.";
 "guide.repair" = "Espera a que termine la reparación para cerrar la ventana o cambiar de carpeta.";
 "guide.repairSearch" = "Se conservan la búsqueda y la selección. Las fotos renombradas que aún coincidan siguen seleccionadas.";
+"guide.commandWindow" = "Activa el visor para usar los comandos de foto. Pega los archivos copiados de Fotos en 30 minutos.";
 "guide.libraryStart" = "Permite el acceso a Fotos, abre un álbum y selecciona una foto.";
 "cleanup.confirmAll" = "¿Mover %d fotos seleccionadas a la papelera?";
 "cleanup.scope" = "Se incluyen todas las categorías. Las fotos de varias categorías solo se cuentan una vez en el total.";

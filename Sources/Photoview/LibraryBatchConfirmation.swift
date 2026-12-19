@@ -7,6 +7,10 @@ enum LibraryBatchAction {
 extension LibrarySelectionBatch {
     func confirm(_ action: LibraryBatchAction, scope: LibraryBatchScope, directory: URL?, window: NSWindow,
                  completion: @escaping (Operation?) -> Void) {
+        func ownsHost() -> Bool {
+            window.isVisible && scope.viewer?.isViewLoaded == true && scope.viewer?.view.window === window && !self.flag.isSet
+        }
+        guard ownsHost(), sheet == nil, window.attachedSheet == nil else { completion(nil); return }
         let count = scope.members.count, entireAlbum = count == scope.assets.count
         let description = entireAlbum
             ? L10n.f("photoLibrary.batch.all", "「%1$@」中的全部 %2$d 张照片", scope.title, count)
@@ -20,7 +24,11 @@ extension LibrarySelectionBatch {
                                                             preselectWatermark: mode == .watermark)
             panel.buttons.first?.isEnabled = options.userChose
             if mode == .border { options.options.enableBorder() }
-            if mode == .presets { DispatchQueue.main.async { options.focusPresetMenu() } }
+            if mode == .presets {
+                DispatchQueue.main.async { [weak window, weak panel] in
+                    if let panel, window?.attachedSheet === panel.window { options.focusPresetMenu() }
+                }
+            }
             alert = panel
             accessory = options
         case .names where !entireAlbum:
@@ -35,11 +43,13 @@ extension LibrarySelectionBatch {
             alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
         }
         alert.informativeText = description
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
         sheet = alert.window
         alert.beginSheetModal(for: window) { [self] response in
-            sheet = nil
             accessory?.preview.cancel()
-            guard response == .alertFirstButtonReturn, !flag.isSet else { completion(nil); return }
+            guard sheet === alert.window else { completion(nil); return }
+            sheet = nil
+            guard response == .alertFirstButtonReturn, ownsHost() else { completion(nil); return }
             do {
                 switch action {
                 case .share: completion(.share(try LibraryBatchShareFiles()))
@@ -57,7 +67,7 @@ extension LibrarySelectionBatch {
                 }
             } catch {
                 completion(nil)
-                NSAlert(error: error).beginSheetModal(for: window)
+                if ownsHost(), window.attachedSheet == nil { NSAlert(error: error).beginSheetModal(for: window) }
             }
         }
     }

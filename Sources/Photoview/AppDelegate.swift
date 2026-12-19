@@ -27,18 +27,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var activeViewer: ViewerViewController? { activeController?.contentViewController as? ViewerViewController }
 
-    private var keyPhotosViewer: SystemPhotoLibraryViewController? {
-        NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController
+    @MainActor private var keyPhotosViewer: SystemPhotoLibraryViewController? {
+        let context = ViewerCommandContext()
+        return context.browsing ? context.photos : nil
     }
 
     @MainActor @objc func setRatingMenu(_ sender: NSMenuItem) {
-        guard sender.target === self else { return }
-        (NSApp.keyWindow?.contentViewController as? ViewerCommandHandling)?.applyRatingCommand(sender)
+        let context = ViewerCommandContext()
+        guard sender.target === self, context.canRate else { return }
+        (context.target as? ViewerCommandHandling)?.applyRatingCommand(sender)
     }
 
-    @objc func toggleFavoriteMenu(_ sender: NSMenuItem) { keyPhotosViewer?.toggleFavoriteMenu(sender) }
+    @MainActor @objc func toggleFavoriteMenu(_ sender: NSMenuItem) { keyPhotosViewer?.toggleFavoriteMenu(sender) }
 
-    @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
+    @MainActor @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
         keyPhotosViewer?.deleteFromPhotosLibrary(sender)
     }
 
@@ -82,8 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
     @objc func openFolderPanel(_ sender: Any?) { newViewerWindow().openFolderPanel() }
 
-    @objc func openSystemPhotoLibrary(_ sender: Any?) {
-        let controller = activeController.flatMap { $0.window?.isVisible == true ? $0 : nil } ?? newViewerWindow()
+    @MainActor @objc func openSystemPhotoLibrary(_ sender: Any?) {
+        let controller = ViewerCommandContext().target?.view.window?.windowController as? ViewerWindowController ?? newViewerWindow()
         controller.openSystemPhotoLibrary(sender)
     }
 
@@ -1651,10 +1653,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
+        let context = ViewerCommandContext()
         if menu === fileMenu {
             if let deliveryMenu { DeliveryFolder.populate(deliveryMenu) }
-            let window = NSApp.keyWindow
-            let content = (window?.sheetParent ?? window)?.contentViewController
+            let content = context.labels
             let inLibrary = content is SystemPhotoLibraryViewController
             let editing = (content as? ViewerCommandHandling)?.usesEditShortcuts == true
             for item in menu.items {
@@ -1672,7 +1674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if menu === photoMenu {
-            let photos = keyPhotosViewer
+            let photos = context.labels as? SystemPhotoLibraryViewController
             let picks = photos?.browsingPicks
             for item in menu.items {
                 switch item.identifier?.rawValue {
@@ -1688,7 +1690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if menu === sortMenu {
-            let inLibrary = activeController?.contentViewController is SystemPhotoLibraryViewController
+            let inLibrary = context.labels is SystemPhotoLibraryViewController
             menu.items.first { $0.action == #selector(ViewerViewController.toggleSortReversed(_:)) }?.title =
                 inLibrary ? L10n.t("photoLibrary.reverseOrder", "反向排序") : L10n.t("sort.descending", "倒序")
             for item in menu.items where item.action == #selector(ViewerViewController.setSortKey(_:)) {
@@ -1701,12 +1703,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         // 「打开方式」子菜单每次展开时按当前照片现列可用的软件
-        let window = NSApp.keyWindow ?? NSApp.mainWindow
-        if let library = window?.contentViewController as? SystemPhotoLibraryViewController {
+        guard context.canOpenWith else { menu.removeAllItems(); return }
+        if let library = context.photos {
             library.populateOpenWithMenu(menu)
             return
         }
-        guard let viewer = window?.contentViewController as? ViewerViewController else {
+        guard let viewer = context.folder else {
             menu.removeAllItems()
             return
         }
@@ -2390,26 +2392,34 @@ private final class ViewerMainMenu: NSMenu {
            [115, 116, 119, 121, 123, 124, 125, 126].contains(event.keyCode) { return false }
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
-        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),
-           MainActor.assumeIsolated({
+        let context = MainActor.assumeIsolated { ViewerCommandContext(event: event) }
+        if let action, action != .toggleApp && action != .makeDefaultViewer && action != .workbench {
+            if let source = event.window, source !== NSApp.keyWindow { return true }
+            if context.textInput, context.target != nil { return false }
+            if MainActor.assumeIsolated({ context.reviewing && !(action.stars != nil && context.canRate) }),
+               action.routesToViewer || [.thumbnailGallery, .trash, .exportAs, .saveRotation].contains(action) { return true }
+            if MainActor.assumeIsolated({ context.photos?.isEditingLibraryPhoto == true }),
+               action.routesToViewer || [.thumbnailGallery, .cleanup, .trash].contains(action) { return true }
+        }
+        guard let window = NSApp.keyWindow, context.target != nil, !context.textInput else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if MainActor.assumeIsolated({
                let canvas = (window.contentViewController as? ViewerViewController)?.imageView
                    ?? (window.contentViewController as? SystemPhotoLibraryViewController)?.canvas
                return canvas?.consumesGalleryRepeat(event) == true
            }) { return true }
-        if let window = NSApp.keyWindow, let host = window.contentViewController as? GalleryHost,
-           window.attachedSheet == nil, !(window.firstResponder is NSText),
+        if let host = context.target as? GalleryHost,
            let panel = MainActor.assumeIsolated({ host.gallery.panel }) {
             if action != nil { MainActor.assumeIsolated { panel.handle(event) }; return true }
             return super.performKeyEquivalent(with: event)
         }
-        if event.isARepeat, action?.allowsViewerRepeat == false,
-           let window = NSApp.keyWindow, !(window.firstResponder is NSText),
-           window.contentViewController is ViewerViewController || window.contentViewController is SystemPhotoLibraryViewController {
+        if event.isARepeat, action?.allowsViewerRepeat == false {
             return true
         }
-        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
-            let folder = window.contentViewController as? ViewerViewController
-            let photos = window.contentViewController as? SystemPhotoLibraryViewController
+        if let viewer = context.target as? ViewerCommandHandling {
+            let folder = context.target as? ViewerViewController
+            let photos = context.target as? SystemPhotoLibraryViewController
             if action == .thumbnailGallery, folder != nil || photos != nil {
                 MainActor.assumeIsolated {
                     folder?.toggleThumbnailGallery(nil)
@@ -2422,10 +2432,7 @@ private final class ViewerMainMenu: NSMenu {
                 photos?.toggleCleanup(nil)
                 return true
             }
-            if folder?.cleanup != nil, let action,
-               action.routesToViewer || action == .saveRotation || action == .exportAs { return true }
-            if let viewer = window.contentViewController as? ViewerCommandHandling,
-               let action, action == .exportAs || action == .saveRotation {
+            if let action, action == .exportAs || action == .saveRotation {
                 let handled = MainActor.assumeIsolated {
                     guard viewer.usesEditShortcuts else { return false }
                     if !event.isARepeat { viewer.performEditCommand(Shortcuts.contextual(action, editing: true)) }
@@ -2451,7 +2458,7 @@ private final class ViewerMainMenu: NSMenu {
             }
         }
         if action == .rotateCW || action == .rotateCCW,
-           let viewer = NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController {
+           let viewer = context.target as? SystemPhotoLibraryViewController {
             return viewer.performRotationShortcut(event) { super.performKeyEquivalent(with: event) }
         }
         if event.isARepeat {
@@ -2460,7 +2467,7 @@ private final class ViewerMainMenu: NSMenu {
             if action == .beforeAfter { return true }
             #endif
             if action == .playLive || action == .playVideo,
-               (NSApp.keyWindow ?? NSApp.mainWindow)?.contentViewController is SystemPhotoLibraryViewController {
+               context.target is SystemPhotoLibraryViewController {
                 return true
             }
         }
@@ -2475,9 +2482,10 @@ extension AppDelegate: NSMenuItemValidation {
             return NSApp.keyWindow != nil
         }
         if menuItem.action == #selector(setRatingMenu(_:)) {
-            guard menuItem.target === self else { return false }
-            if let viewer = keyPhotosViewer { return viewer.validateMenuItem(menuItem) }
-            return (NSApp.keyWindow?.contentViewController as? ViewerViewController)?.validateMenuItem(menuItem) == true
+            let context = ViewerCommandContext()
+            guard menuItem.target === self, context.canRate else { return false }
+            if let viewer = context.photos { return viewer.validateMenuItem(menuItem) }
+            return context.folder?.validateMenuItem(menuItem) == true
         }
         if menuItem.action == #selector(toggleFavoriteMenu(_:)) { return keyPhotosViewer?.validateMenuItem(menuItem) == true }
         if menuItem.action == #selector(deleteFromPhotosLibrary(_:)) {

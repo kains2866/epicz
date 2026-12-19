@@ -4209,6 +4209,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard cleanup == nil else { return }
         let files = editTargetURLs()
         guard let first = files.first else { return }
+        let target = OpenWithSelection(owner: self, generation: folderGeneration, revision: selectionRevision, files: files)
         let ws = NSWorkspace.shared
         var samples: [URL] = []
         var seenExt = Set<String>()
@@ -4236,7 +4237,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         for app in apps {
             let it = NSMenuItem(title: Self.appName(app), action: #selector(openWithMenuItem(_:)), keyEquivalent: "")
             it.target = self
-            it.representedObject = app
+            it.representedObject = target.with(app)
             let icon = ws.icon(forFile: app.path)
             icon.size = NSSize(width: 16, height: 16)
             it.image = icon
@@ -4246,18 +4247,43 @@ final class ViewerViewController: NSViewController, GalleryHost {
         menu.addItem(.separator())
         let other = NSMenuItem(title: L10n.t("menu.openWithOther", "其他…"), action: #selector(openWithOther(_:)), keyEquivalent: "")
         other.target = self
+        other.representedObject = target
         menu.addItem(other)
     }
 
+    private struct OpenWithSelection {
+        weak var owner: ViewerViewController?
+        let generation: Int
+        let revision: Int
+        let files: [URL]
+        var application: URL?
+
+        func with(_ app: URL) -> Self {
+            var copy = self
+            copy.application = app
+            return copy
+        }
+    }
+
+    private func acceptsOpenWith(_ selection: OpenWithSelection) -> Bool {
+        let context = ViewerCommandContext()
+        return context.canOpenWith && context.folder === self && selection.owner === self &&
+            folderGeneration == selection.generation && selectionRevision == selection.revision && editTargetURLs() == selection.files
+    }
+
     @objc private func openWithMenuItem(_ sender: NSMenuItem) {
-        guard let app = sender.representedObject as? URL else { return }
-        open(editTargetURLs(), with: app)
+        guard let target = sender.representedObject as? OpenWithSelection, let app = target.application,
+              acceptsOpenWith(target) else { return }
+        open(target.files, with: app)
     }
 
     @objc private func openWithOther(_ sender: Any?) {
-        let files = editTargetURLs()
-        guard !files.isEmpty else { return }
-        pickApplication { [weak self] app in self?.open(files, with: app) }
+        guard let target = (sender as? NSMenuItem)?.representedObject as? OpenWithSelection,
+              acceptsOpenWith(target) else { return }
+        pickApplication { [weak self] app in
+            guard let self, self.acceptsOpenWith(target) else { return }
+            self.open(target.files, with: app)
+        }
     }
 
     /// 图片上的右键菜单：交给后期软件、打开方式，以及常用的几项
@@ -7310,6 +7336,8 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let target = menuItem.representedObject as? OpenWithSelection { return acceptsOpenWith(target) }
+        if menuItem.menu?.supermenu != nil, ViewerCommandContext().folder !== self { return false }
         if let valid = gallery.validate(menuItem, canEnter: canEnterGallery) { return valid }
         if menuItem.action == #selector(batchRename(_:)) { return canBatchRename }
         if menuItem.action == #selector(revealInFinder(_:)) { menuItem.title = L10n.t("menu.reveal", "在 Finder 中显示") }

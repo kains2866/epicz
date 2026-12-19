@@ -88,6 +88,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     /// 焦点停在窗口本身（如关闭 sheet / 点击空白区后）时，把 ⌘A、⌘S 等菜单命令继续路由给看图控制器
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        if sender is NSMenuItem, NSApp.keyWindow !== window || window?.attachedSheet != nil { return nil }
         if let vc = contentViewController, vc.responds(to: action) { return vc }
         return super.supplementalTarget(forAction: action, sender: sender)
     }

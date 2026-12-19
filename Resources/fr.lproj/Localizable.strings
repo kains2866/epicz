@@ -1942,6 +1942,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.closeLUT" = "Fermer les photos efface le filtre, le zoom sur les yeux et les résultats d’inspection.";
 "guide.repair" = "Attendez la fin de la réparation pour fermer la fenêtre ou changer de dossier.";
 "guide.repairSearch" = "La recherche et la sélection sont conservées. Les photos renommées qui correspondent encore restent sélectionnées.";
+"guide.commandWindow" = "Activez la visionneuse pour agir sur les photos. Collez les fichiers copiés depuis Photos dans les 30 minutes.";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";
 "cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";
 "cleanup.scope" = "Toutes les catégories sont incluses. Les photos présentes dans plusieurs catégories ne comptent qu’une fois dans le total.";

@@ -78,7 +78,9 @@ enum ViewerLUTKeyboardSelfTest {
         let save = try unwrap(NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
             $0.action == #selector(ViewerViewController.saveRotation(_:))
         }, "missing Save Changes menu command")
-        try expect(viewer.validateMenuItem(save) && NSApp.sendAction(save.action!, to: viewer, from: save), "border save disabled")
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            try expect(viewer.validateMenuItem(save) && NSApp.sendAction(save.action!, to: viewer, from: save), "border save disabled")
+        }
         try expect(viewer.border == nil && viewer.isProcessing, "menu did not start a border save")
         try await wait("border write did not finish") { !viewer.isProcessing }
         let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)

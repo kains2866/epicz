@@ -85,6 +85,8 @@ When a photo has the wrong extension, choose **Fix Folder…** on its warning to
 
 These are the default keys. Press `⌘/` to review or change them, or search **Settings → User Guide** by feature name. The interface is available in 14 languages.
 
+Photo commands follow the focused viewer. Return to it after using a tool window. When copying files from Photos, paste within 30 minutes, before the temporary copies expire.
+
 ## Edit a photo in the System Photo Library
 
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.

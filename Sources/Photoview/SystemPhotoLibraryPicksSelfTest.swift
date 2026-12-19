@@ -669,6 +669,12 @@ enum SystemPhotoLibraryPicksSelfTest {
             try expect(ContextHelp.ratings.map(viewer.helpContext.lines.contains) == true &&
                        !viewer.helpContext.lines.contains { $0.hasPrefix("1   ") },
                        "the Photos viewer keeps its custom rating keys during cleanup")
+            guard let main = NSApp.mainMenu, let cleanup = viewer.reviewView?.window,
+                  let rating = findItem(main, action: #selector(ViewerViewController.setRatingMenu(_:)), tag: 3)
+            else { throw Failure("missing rating menu or Cleanup window") }
+            rating.menu?.update()
+            try expect(rating.isEnabled && !ViewerCommandContext(key: cleanup).canRate,
+                       "only the focused Photos viewer can rate while Cleanup is open")
             let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: "j", charactersIgnoringModifiers: "j",
                 isARepeat: false, keyCode: 38)!

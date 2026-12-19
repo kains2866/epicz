@@ -1942,6 +1942,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.closeLUT" = "Beim Schließen der Fotos werden Filter, Augenzoom und Prüfergebnisse zurückgesetzt.";
 "guide.repair" = "Erst nach der Reparatur kannst du das Fenster schließen oder den Ordner wechseln.";
 "guide.repairSearch" = "Suche und Auswahl bleiben erhalten. Umbenannte Treffer bleiben ausgewählt.";
+"guide.commandWindow" = "Aktiviere den Viewer für Fotobefehle. Füge kopierte Dateien aus Fotos innerhalb von 30 Minuten ein.";
 "guide.libraryStart" = "Erlaube den Zugriff auf Fotos, öffne ein Album und wähle ein Foto aus.";
 "cleanup.confirmAll" = "%d ausgewählte Fotos in den Papierkorb legen?";
 "cleanup.scope" = "Die Auswahl umfasst alle Kategorien. Fotos in mehreren Kategorien zählen insgesamt nur einmal.";

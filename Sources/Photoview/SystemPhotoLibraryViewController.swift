@@ -1254,6 +1254,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.menu?.supermenu != nil, ViewerCommandContext().photos !== self { return false }
+        if reviewView != nil, let action = menuItem.action,
+           [#selector(toggleThumbnailGallery(_:)), #selector(deleteFromPhotosLibrary(_:)),
+            #selector(saveRotation(_:)), #selector(exportAs(_:)), #selector(setSortKey(_:)),
+            #selector(toggleSortReversed(_:))].contains(action) { return false }
         if let valid = gallery.validate(menuItem, canEnter: canEnterGallery) { return valid }
         guard acceptsContext(menuItem) else { return false }
         if let valid = validateComparison(menuItem) { return valid }

@@ -1947,6 +1947,7 @@ Return  重新命名目前圖片
 "guide.closeLUT" = "關閉照片會清除濾鏡、眼睛放大記錄和檢視結果。";
 "guide.repair" = "修復完成後才能關閉視窗或切換檔案夾。";
 "guide.repairSearch" = "修復後保留搜尋和選取範圍，改名後仍相符的照片會繼續選取。";
+"guide.commandWindow" = "先切回看圖視窗再操作照片。從圖庫拷貝檔案後，請在 30 分鐘內貼上。";
 "guide.libraryStart" = "允許取用照片後，打開相簿並點選照片。";
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";

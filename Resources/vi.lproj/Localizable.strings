@@ -1942,6 +1942,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.closeLUT" = "Đóng ảnh sẽ xóa bộ lọc, chế độ phóng to mắt và kết quả kiểm tra.";
 "guide.repair" = "Chờ sửa xong trước khi đóng cửa sổ hoặc đổi thư mục.";
 "guide.repairSearch" = "Giữ nguyên tìm kiếm và lựa chọn. Ảnh đổi tên vẫn được chọn nếu còn khớp.";
+"guide.commandWindow" = "Kích hoạt trình xem để dùng lệnh ảnh. Dán tệp đã sao chép từ Ảnh trong vòng 30 phút.";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";

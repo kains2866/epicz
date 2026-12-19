@@ -1942,6 +1942,7 @@ Açmak için klasör veya resim sürükleyin";
 "guide.closeLUT" = "Fotoğraflar kapatıldığında filtre, göz yakınlaştırması ve inceleme sonuçları temizlenir.";
 "guide.repair" = "Pencereyi kapatmak veya klasör değiştirmek için onarımın bitmesini bekleyin.";
 "guide.repairSearch" = "Arama ve seçim korunur. Yeni adıyla da eşleşen fotoğraflar seçili kalır.";
+"guide.commandWindow" = "Fotoğraf komutları için görüntüleyiciyi etkinleştirin. Fotoğraflar’dan kopyalanan dosyaları 30 dakika içinde yapıştırın.";
 "guide.libraryStart" = "Fotoğraflar’a erişime izin verin, bir albüm açın ve bir fotoğraf seçin.";
 "cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";
 "cleanup.scope" = "Tüm kategoriler dahildir. Birden fazla kategoride bulunan fotoğraflar toplamda yalnızca bir kez sayılır.";

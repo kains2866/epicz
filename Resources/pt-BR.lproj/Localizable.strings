@@ -1942,6 +1942,7 @@ Arraste uma pasta ou imagem para abrir";
 "guide.closeLUT" = "Fechar as fotos limpa o filtro, o zoom nos olhos e os resultados da inspeção.";
 "guide.repair" = "Aguarde o fim do reparo para fechar a janela ou mudar de pasta.";
 "guide.repairSearch" = "A busca e a seleção são mantidas. As fotos renomeadas que ainda correspondem continuam selecionadas.";
+"guide.commandWindow" = "Ative o visualizador para usar os comandos de foto. Cole os arquivos copiados do Fotos em até 30 minutos.";
 "guide.libraryStart" = "Permita o acesso ao Fotos, abra um álbum e selecione uma foto.";
 "cleanup.confirmAll" = "Mover %d fotos selecionadas para o Lixo?";
 "cleanup.scope" = "Todas as categorias estão incluídas. Fotos em várias categorias contam apenas uma vez no total.";

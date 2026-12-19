@@ -1959,6 +1959,7 @@ Esc  先关掉右上角的照片信息
 "guide.closeLUT" = "关闭照片会清除滤镜、眼睛放大记录和检视结果。";
 "guide.repair" = "修复完成后才能关闭窗口或切换文件夹。";
 "guide.repairSearch" = "修复后保留搜索和选区，改名后仍匹配的照片会继续选中。";
+"guide.commandWindow" = "先切回看图窗口再操作照片。从图库拷贝文件后，请在 30 分钟内粘贴。";
 "guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";
