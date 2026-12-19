@@ -6452,6 +6452,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         imageView.cropSubjectKey = folder.current.map { CropSubject.key(for: $0.url) }
         imageView.beginCrop()
         guard isStraightening else { return }
+        let session = imageView.cropSession, generation = folderGeneration, photo = folder.current
+        rotationBar.cropIsCurrent = { [weak self] in
+            guard let self, self.isStraightening, self.imageView.cropSession == session,
+                  self.folderGeneration == generation, let photo, let stamp = photo.thumbnailStamp,
+                  self.folder.current?.url == photo.url, self.folder.current?.thumbnailStamp == stamp else { return false }
+            return FolderWatcher.stamp(of: photo.url) == stamp
+        }
         #if FLIPIC_PRO
         rotationBar.resetSplitMode()
         #endif

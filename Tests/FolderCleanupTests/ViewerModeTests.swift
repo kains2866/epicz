@@ -4,6 +4,65 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testRatioIsBoundToOneCropSession() throws {
+        try withViewer { v, window in
+            let old = CropMemory.defaults
+            let domain = UUID().uuidString
+            let prefs = try XCTUnwrap(UserDefaults(suiteName: domain))
+            CropMemory.defaults = prefs
+            defer { CropMemory.defaults = old; prefs.removePersistentDomain(forName: domain) }
+            v.straighten(nil)
+            for stale in [true, false] {
+                v.rotationBar.debugSelectAspect(.custom)
+                let alert = try XCTUnwrap(v.rotationBar.customAlert)
+                v.rotationBar.debugSelectAspect(.custom)
+                XCTAssertTrue(v.rotationBar.customAlert === alert)
+                let fields = try XCTUnwrap(alert.accessoryView as? CustomRatioFields)
+                fields.widthField.stringValue = "9"
+                if stale {
+                    // Simulate an editor replacement before the original sheet finishes closing.
+                    v.finishStraighten(apply: false)
+                    v.imageView.beginCrop(initialAspect: .original)
+                    v.rotationBar.showStraighten(degrees: 0)
+                }
+                window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+                XCTAssertEqual(CropMemory.customWidth, stale ? 5 : 9)
+                XCTAssertEqual(v.imageView.cropAspect, stale ? .original : .custom)
+                if stale { v.finishStraighten(apply: false); v.straighten(nil) }
+            }
+        }
+    }
+
+    func testRatioRejectsReplacedPhotoAndInactiveTool() throws {
+        try withViewer { v, window in
+            let old = CropMemory.defaults
+            let domain = UUID().uuidString
+            let prefs = try XCTUnwrap(UserDefaults(suiteName: domain))
+            CropMemory.defaults = prefs
+            defer { CropMemory.defaults = old; prefs.removePersistentDomain(forName: domain) }
+            let initial = CropMemory.customWidth
+            v.straighten(nil)
+            let before = v.imageView.cropAspect
+            v.rotationBar.debugSelectAspect(.custom)
+            let alert = try XCTUnwrap(v.rotationBar.customAlert)
+            let fields = try XCTUnwrap(alert.accessoryView as? CustomRatioFields)
+            fields.widthField.stringValue = "0"
+            XCTAssertNil(fields.value)
+            fields.widthField.stringValue = initial == 7 ? "8" : "7"
+            let url = try XCTUnwrap(v.folder.current?.url)
+            try Data(contentsOf: url).write(to: url, options: .atomic)
+            window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertEqual(CropMemory.customWidth, initial)
+            XCTAssertEqual(v.imageView.cropAspect, before)
+            v.finishStraighten(apply: false)
+            v.rotationBar.debugSelectAspect(.custom)
+            XCTAssertNil(window.attachedSheet)
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        }
+    }
+
     func testComparisonRejectsStalePanesAndRetainsActivePhoto() throws {
         try withViewer { v, _ in
             let count = NSMenuItem()

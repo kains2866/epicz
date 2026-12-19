@@ -124,7 +124,7 @@ final class ZoomableImageView: NSView {
     var cropSubjectKey: String?
     /// 主体：归一化、左上原点、相对没转过的照片。nil = 还没找到或者没有
     private var subjectNorm: CGRect?
-    private var cropSession = 0
+    private(set) var cropSession = 0
     private var cropTween: Timer?
     /// 框、比例或角度变了（底部那条跟着更新尺寸和比例）
     var onCropChange: (() -> Void)?

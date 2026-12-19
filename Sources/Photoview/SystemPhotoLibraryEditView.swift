@@ -581,6 +581,12 @@ final class SystemPhotoLibraryEditView: NSView {
     @objc func beginCrop() {
         guard canStartCrop, window?.attachedSheet == nil, checkAccess() else { return }
         canvas.beginCrop(initialAspect: .free)
+        let session = canvas.cropSession, revision = exportRevision
+        rotationBar.cropIsCurrent = { [weak self] in
+            guard let self, self.canvas.isCropping, self.canvas.cropSession == session,
+                  self.exportRevision == revision, self.canAdjust else { return false }
+            return self.checkAccess()
+        }
         refreshFilter()
         updateControls()
         layoutSubtreeIfNeeded()
