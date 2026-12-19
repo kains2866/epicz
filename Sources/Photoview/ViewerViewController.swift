@@ -5493,7 +5493,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard canEnter(.beforeAfter), let url = folder.current?.url, let window = imageView.window,
               window.attachedSheet == nil, cleanup == nil, compareView == nil, border == nil,
               !isProcessing, savingURL == nil, !isStraightening, !imageView.isCropping,
-              !currentIsVideo else { return false }
+              !currentIsVideo, !imageView.isAnimated, loader.cachedInfo(for: url)?.isAnimated != true else { return false }
         return ImageLoader.isSupportedExtension(url.lastPathComponent)
     }
 

@@ -1727,6 +1727,7 @@ Return  重新命名目前圖片
 "beforeAfter.split" = "對比分隔線";
 "beforeAfter.close" = "關閉對比";
 "beforeAfter.loading" = "正在載入要對比的照片…";
+"beforeAfter.guide.partner" = "僅支援靜態照片。無法自動配對時，請為目前照片選擇另一張。";
 "beforeAfter.chooseBefore" = "選擇修圖前的照片";
 "beforeAfter.chooseAfter" = "選擇修圖後的照片";
 "beforeAfter.loadErrorTitle" = "無法對比照片";

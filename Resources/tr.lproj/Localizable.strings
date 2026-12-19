@@ -1722,6 +1722,7 @@ Açmak için klasör veya resim sürükleyin";
 "beforeAfter.split" = "Karşılaştırma ayırıcısı";
 "beforeAfter.close" = "Karşılaştırmayı kapat";
 "beforeAfter.loading" = "Karşılaştırılacak fotoğraflar yükleniyor…";
+"beforeAfter.guide.partner" = "Yalnızca durağan fotoğraflar. Tek bir eşleşme bulunamazsa diğer fotoğrafı seçin.";
 "beforeAfter.chooseBefore" = "Orijinal fotoğrafı seç";
 "beforeAfter.chooseAfter" = "Düzenlenmiş fotoğrafı seç";
 "beforeAfter.loadErrorTitle" = "Fotoğraflar karşılaştırılamadı";

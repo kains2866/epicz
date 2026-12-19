@@ -1739,6 +1739,7 @@ Esc  先关掉右上角的照片信息
 "beforeAfter.split" = "对比分割线";
 "beforeAfter.close" = "关闭对比";
 "beforeAfter.loading" = "正在加载对比照片…";
+"beforeAfter.guide.partner" = "仅支持静态照片。无法自动配对时，请为当前照片选择另一张。";
 "beforeAfter.chooseBefore" = "选择修图前照片";
 "beforeAfter.chooseAfter" = "选择修图后照片";
 "beforeAfter.loadErrorTitle" = "无法对比照片";

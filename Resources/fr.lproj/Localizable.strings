@@ -1722,6 +1722,7 @@ Déposez un dossier ou une image pour ouvrir";
 "beforeAfter.split" = "Séparateur de comparaison";
 "beforeAfter.close" = "Fermer la comparaison";
 "beforeAfter.loading" = "Chargement des photos à comparer…";
+"beforeAfter.guide.partner" = "Photos fixes uniquement. Si la correspondance est incertaine, choisissez l’autre photo.";
 "beforeAfter.chooseBefore" = "Choisir la photo originale";
 "beforeAfter.chooseAfter" = "Choisir la photo retouchée";
 "beforeAfter.loadErrorTitle" = "Impossible de comparer les photos";

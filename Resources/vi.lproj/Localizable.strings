@@ -1722,6 +1722,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "beforeAfter.split" = "Đường phân cách ảnh so sánh";
 "beforeAfter.close" = "Đóng chế độ so sánh";
 "beforeAfter.loading" = "Đang tải ảnh để so sánh…";
+"beforeAfter.guide.partner" = "Chỉ hỗ trợ ảnh tĩnh. Nếu không tìm được một cặp duy nhất, hãy chọn ảnh còn lại.";
 "beforeAfter.chooseBefore" = "Chọn ảnh gốc";
 "beforeAfter.chooseAfter" = "Chọn ảnh đã chỉnh sửa";
 "beforeAfter.loadErrorTitle" = "Không thể so sánh ảnh";

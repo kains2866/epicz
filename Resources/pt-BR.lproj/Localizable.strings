@@ -1722,6 +1722,7 @@ Arraste uma pasta ou imagem para abrir";
 "beforeAfter.split" = "Divisor da comparação";
 "beforeAfter.close" = "Fechar comparação";
 "beforeAfter.loading" = "Carregando fotos para comparar…";
+"beforeAfter.guide.partner" = "Apenas fotos estáticas. Se não houver correspondência única, escolha a outra foto.";
 "beforeAfter.chooseBefore" = "Escolher a foto original";
 "beforeAfter.chooseAfter" = "Escolher a foto editada";
 "beforeAfter.loadErrorTitle" = "Não foi possível comparar as fotos";

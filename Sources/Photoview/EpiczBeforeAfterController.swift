@@ -15,6 +15,12 @@ final class EpiczBeforeAfterController: NSObject {
     private var loadTask: Task<Void, Never>?
     private var keyMonitor: Any?
 
+    private enum NextStep {
+        case choose(before: URL?, after: URL?, directory: URL?)
+        case load(EpiczBeforeAfterPair)
+        case cancel
+    }
+
     @MainActor
     private final class Session {
         let id = UUID()
@@ -22,6 +28,7 @@ final class EpiczBeforeAfterController: NSObject {
         let viewState: ZoomableImageView.ViewState
         let overlay = EpiczBeforeAfterView()
         let progress = NSProgressIndicator()
+        var nextStep: NextStep?
         weak var window: NSWindow?
         weak var source: ZoomableImageView?
         weak var firstResponder: NSResponder?
@@ -62,6 +69,8 @@ final class EpiczBeforeAfterController: NSObject {
 
         let active = Session(window: window, source: sourceImageView, current: current)
         session = active
+        NotificationCenter.default.addObserver(self, selector: #selector(sheetEnded(_:)),
+                                               name: NSWindow.didEndSheetNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)
         let id = active.id
@@ -101,7 +110,7 @@ final class EpiczBeforeAfterController: NSObject {
            let pair = EpiczBeforeAfterPair.resolve(current: current, candidates: photos) {
             load(pair, for: active)
         } else {
-            chooseImage(for: active, before: nil)
+            choosePartner(for: active, directory: nil)
         }
         return true
     }
@@ -182,6 +191,7 @@ final class EpiczBeforeAfterController: NSObject {
         loadTask?.cancel()
         loadTask = nil
         let window = active.window
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didEndSheetNotification, object: window)
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
         if let sheet = active.sheet, let window, sheet.sheetParent === window {
             window.endSheet(sheet, returnCode: .cancel)
@@ -211,15 +221,46 @@ final class EpiczBeforeAfterController: NSObject {
         if let pair { load(pair, for: active) }
         else {
             active.progress.stopAnimation(nil)
-            chooseImage(for: active, before: active.current, directory: directory)
+            choosePartner(for: active, directory: directory)
         }
     }
 
-    private func chooseImage(for active: Session, before: URL?, directory: URL? = nil) {
-        guard let window = active.window, window.attachedSheet == nil else {
-            close()
-            return
+    private func choosePartner(for active: Session, directory: URL?) {
+        let edited = EpiczBeforeAfterPair.isEdited(active.current)
+        active.nextStep = .choose(before: edited ? nil : active.current, after: edited ? active.current : nil, directory: directory)
+        advance(active.id)
+    }
+
+    @objc private func sheetEnded(_ notification: Notification) {
+        guard let active = session, let host = notification.object as? NSWindow, active.window === host else { return }
+        let id = active.id
+        DispatchQueue.main.async { [weak self] in self?.advance(id) }
+    }
+
+    private func completed(_ sheet: NSWindow, id: UUID, next: NextStep) {
+        guard let active = session, active.id == id, active.sheet === sheet, active.nextStep == nil else { return }
+        active.nextStep = next
+        DispatchQueue.main.async { [weak self] in self?.advance(id) }
+    }
+
+    // AppKit can deliver completion and didEndSheet in either order. Keep the selection
+    // until the originating sheet and any intervening sheet have both detached.
+    private func advance(_ id: UUID) {
+        guard let active = session, active.id == id, let next = active.nextStep else { return }
+        guard let window = active.window, window.isVisible, active.source?.window === window,
+              active.overlay.window === window else { endSession(restoringViewer: false); return }
+        guard active.sheet?.sheetParent == nil, window.attachedSheet == nil else { return }
+        active.sheet = nil
+        active.nextStep = nil
+        switch next {
+        case .cancel: close()
+        case .load(let pair): load(pair, for: active)
+        case .choose(let before, let after, let directory):
+            chooseImage(for: active, in: window, before: before, after: after, directory: directory)
         }
+    }
+
+    private func chooseImage(for active: Session, in window: NSWindow, before: URL?, after: URL?, directory: URL?) {
         let panel = NSOpenPanel()
         let title = before == nil
             ? L10n.t("beforeAfter.chooseBefore", "选择修图前照片")
@@ -237,19 +278,17 @@ final class EpiczBeforeAfterController: NSObject {
         active.sheet = panel
         let id = active.id
         panel.beginSheetModal(for: window) { [weak self, weak panel] response in
-            let selection = response == .OK ? panel?.url : nil
-            DispatchQueue.main.async {
-                guard let self, let active = self.session, active.id == id else { return }
-                active.sheet = nil
-                guard let selection else {
-                    self.close()
-                    return
-                }
-                if let before {
-                    self.load(EpiczBeforeAfterPair(before: before, after: selection), for: active)
-                } else {
-                    self.chooseImage(for: active, before: selection)
-                }
+            guard let self, let panel else { return }
+            guard response == .OK, let selection = panel.url else {
+                self.completed(panel, id: id, next: .cancel)
+                return
+            }
+            if let before {
+                self.completed(panel, id: id, next: .load(.init(before: before, after: selection)))
+            } else if let after {
+                self.completed(panel, id: id, next: .load(.init(before: selection, after: after)))
+            } else {
+                self.completed(panel, id: id, next: .choose(before: selection, after: nil, directory: nil))
             }
         }
     }
@@ -310,7 +349,8 @@ final class EpiczBeforeAfterController: NSObject {
     private nonisolated static func preview(_ url: URL, maxPixel: CGFloat) throws -> Frame {
         try Task.checkCancellation()
         let loader = ImageLoader.shared
-        guard let image = loader.cachedFull(for: url) ?? loader.preview(for: url, maxPixel: maxPixel)
+        guard loader.info(for: url)?.isAnimated != true,
+              let image = loader.cachedFull(for: url) ?? loader.preview(for: url, maxPixel: maxPixel)
                 ?? loader.fullImage(for: url) else { throw LoadError.unreadable(url) }
         try Task.checkCancellation()
         let size = loader.info(for: url)?.pixelSize ?? .zero
@@ -351,16 +391,10 @@ final class EpiczBeforeAfterController: NSObject {
         alert.addButton(withTitle: L10n.t("beforeAfter.chooseImages", "选择照片…"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消")).keyEquivalent = "\u{1B}"
         active.sheet = alert.window
-        alert.beginSheetModal(for: window) { [weak self] response in
-            DispatchQueue.main.async {
-                guard let self, let active = self.session, active.id == id else { return }
-                active.sheet = nil
-                if response == .alertFirstButtonReturn {
-                    self.chooseImage(for: active, before: nil)
-                } else {
-                    self.close()
-                }
-            }
+        alert.beginSheetModal(for: window) { [weak self, weak sheet = alert.window] response in
+            guard let sheet else { return }
+            self?.completed(sheet, id: id, next: response == .alertFirstButtonReturn
+                            ? .choose(before: nil, after: nil, directory: nil) : .cancel)
         }
     }
 }

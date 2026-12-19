@@ -1734,6 +1734,7 @@ Drop a folder or image to open";
 "beforeAfter.split" = "Comparison Divider";
 "beforeAfter.close" = "Close Comparison";
 "beforeAfter.loading" = "Loading photos for comparison…";
+"beforeAfter.guide.partner" = "Still photos only. If there’s no unique match, choose the other photo.";
 "beforeAfter.chooseBefore" = "Choose the Original Photo";
 "beforeAfter.chooseAfter" = "Choose the Edited Photo";
 "beforeAfter.loadErrorTitle" = "Can’t compare photos";

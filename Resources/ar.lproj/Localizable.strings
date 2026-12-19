@@ -1722,6 +1722,7 @@ Return  إعادة تسمية الصورة الحالية
 "beforeAfter.split" = "فاصل المقارنة";
 "beforeAfter.close" = "إغلاق المقارنة";
 "beforeAfter.loading" = "جارٍ تحميل الصور للمقارنة…";
+"beforeAfter.guide.partner" = "للصور الثابتة فقط. إذا لم تتطابق الصور تلقائيًا، فاختر الصورة الأخرى.";
 "beforeAfter.chooseBefore" = "اختيار الصورة الأصلية";
 "beforeAfter.chooseAfter" = "اختيار الصورة المعدّلة";
 "beforeAfter.loadErrorTitle" = "تعذّرت مقارنة الصور";

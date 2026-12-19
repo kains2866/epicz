@@ -1722,6 +1722,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "beforeAfter.split" = "Trennlinie für den Vergleich";
 "beforeAfter.close" = "Vergleich schließen";
 "beforeAfter.loading" = "Fotos für den Vergleich werden geladen…";
+"beforeAfter.guide.partner" = "Nur Standbilder. Wenn keine eindeutige Zuordnung möglich ist, wähle das zweite Foto.";
 "beforeAfter.chooseBefore" = "Unbearbeitetes Foto auswählen";
 "beforeAfter.chooseAfter" = "Bearbeitetes Foto auswählen";
 "beforeAfter.loadErrorTitle" = "Fotos können nicht verglichen werden";

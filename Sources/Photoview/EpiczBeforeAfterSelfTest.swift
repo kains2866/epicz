@@ -15,6 +15,14 @@ enum EpiczBeforeAfterSelfTest {
         }
 
         let before = file("Mountain.RAW")
+        let delivered = file("out/Mountain.jpg")
+        let edited = file("Mountain-edited.jpg")
+        check(EpiczBeforeAfterPair.delivery(current: edited, candidates: [delivered]) == .init(before: delivered, after: edited),
+              "an edited source is the After image")
+        check(EpiczBeforeAfterPair.delivery(current: edited, candidates: [file("out/Mountain_edited.png")]) == nil,
+              "two edited images cannot form an automatic pair")
+        check(EpiczBeforeAfterPair.delivery(current: before, candidates: [delivered, delivered])?.after == delivered,
+              "duplicate delivery paths are not ambiguous")
         for suffix in ["-eDiTeD", "_EDITED", "-编辑", "_编辑"] {
             let after = file("mountain\(suffix).jpg")
             let candidates = [before, after]

@@ -1722,6 +1722,7 @@ Trascina una cartella o un'immagine per aprire";
 "beforeAfter.split" = "Separatore del confronto";
 "beforeAfter.close" = "Chiudi confronto";
 "beforeAfter.loading" = "Caricamento delle foto da confrontare…";
+"beforeAfter.guide.partner" = "Solo foto statiche. Se non c’è una corrispondenza univoca, scegli l’altra foto.";
 "beforeAfter.chooseBefore" = "Scegli la foto originale";
 "beforeAfter.chooseAfter" = "Scegli la foto modificata";
 "beforeAfter.loadErrorTitle" = "Impossibile confrontare le foto";

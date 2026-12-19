@@ -1722,6 +1722,7 @@ Return  Переименовать текущее изображение
 "beforeAfter.split" = "Разделитель сравнения";
 "beforeAfter.close" = "Закрыть сравнение";
 "beforeAfter.loading" = "Загрузка фото для сравнения…";
+"beforeAfter.guide.partner" = "Только статичные фото. Если пару нельзя определить однозначно, выберите второе фото.";
 "beforeAfter.chooseBefore" = "Выберите исходное фото";
 "beforeAfter.chooseAfter" = "Выберите обработанное фото";
 "beforeAfter.loadErrorTitle" = "Не удалось сравнить фото";

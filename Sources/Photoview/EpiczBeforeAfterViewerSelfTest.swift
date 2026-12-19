@@ -24,6 +24,7 @@ enum EpiczBeforeAfterViewerSelfTest {
         }
 
         defer { print("BEFOREAFTERVIEWER summary checks=\(checks) failures=\(failures)") }
+        check(EpiczBeforeAfterSelfTest.run() == 0, "matching and delivery direction")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         } catch {
@@ -222,6 +223,8 @@ enum EpiczBeforeAfterViewerSelfTest {
         _ = NSApp.sendAction(selector, to: viewer, from: comparisonItem)
         let openedChooser = await waitUntil { window.attachedSheet is NSOpenPanel }
         check(openedChooser, "unpaired photo opens the manual chooser")
+        check((window.attachedSheet as? NSOpenPanel)?.message == L10n.t("beforeAfter.chooseAfter", "选择修图后照片"),
+              "unpaired source stays selected as Before")
         if let sheet = window.attachedSheet {
             await postKey("b", code: 11, in: sheet)
             check(window.attachedSheet === sheet && !viewer.mainViewerActive,
@@ -232,8 +235,30 @@ enum EpiczBeforeAfterViewerSelfTest {
         check(cancelled && viewer.folder.current?.url == unpaired, "chooser cancellation restores the viewer")
 
         _ = NSApp.sendAction(selector, to: viewer, from: comparisonItem)
+        if await waitUntil({ window.attachedSheet is NSOpenPanel }), let partner = window.attachedSheet as? NSOpenPanel {
+            check(complete(partner, selecting: after, in: window), "select only the missing partner")
+            let loaded = await waitUntil {
+                guard let overlay = descendants(of: viewer.view).compactMap({ $0 as? EpiczBeforeAfterView }).first else { return false }
+                return overlay.beforeView.pixelSize.width == 1600 && overlay.afterView.pixelSize.width == 440
+            }
+            check(loaded && viewer.folder.current?.url == unpaired, "fallback reuses the selected folder photo")
+            viewer.toggleBeforeAfter(nil)
+        } else { check(false, "missing partner picker") }
+
+        _ = NSApp.sendAction(selector, to: viewer, from: comparisonItem)
+        if await waitUntil({ window.attachedSheet is NSOpenPanel }), let partner = window.attachedSheet as? NSOpenPanel {
+            check(complete(partner, selecting: unpaired, in: window), "choosing the same file requests a fresh pair")
+            if await waitUntil({ window.attachedSheet != nil && window.attachedSheet !== partner }), let alert = window.attachedSheet {
+                window.endSheet(alert, returnCode: .alertFirstButtonReturn)
+            } else { check(false, "missing same-file warning") }
+        }
         if await waitUntil({ window.attachedSheet is NSOpenPanel }), let first = window.attachedSheet as? NSOpenPanel {
+            let intervening = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+            window.beginSheet(intervening, completionHandler: nil)
             check(complete(first, selecting: before, in: window), "confirm the original in the first chooser")
+            let busy = await waitUntil { window.attachedSheet === intervening }
+            check(busy && !viewer.mainViewerActive, "another sheet keeps the pending manual comparison alive")
+            if busy { window.endSheet(intervening) }
             if await waitUntil({ window.attachedSheet is NSOpenPanel && window.attachedSheet !== first }),
                let second = window.attachedSheet as? NSOpenPanel {
                 check(complete(second, selecting: after, in: window), "confirm the edited photo in the second chooser")
@@ -253,7 +278,22 @@ enum EpiczBeforeAfterViewerSelfTest {
             check(false, "manual pairing opens the first chooser")
         }
 
+        viewer.open(url: unpaired)
+        viewer.toggleBeforeAfter(nil)
+        let choosing = await waitUntil { window.attachedSheet is NSOpenPanel }
         viewer.open(url: before)
+        let detached = await waitUntil { window.attachedSheet == nil }
+        check(choosing && detached && viewer.mainViewerActive, "switching sources cancels the picker without reopening it")
+        let extra = ViewerWindowController()
+        if let host = extra.window, let other = extra.contentViewController as? ViewerViewController {
+            extra.showWindow(nil)
+            other.open(url: unpaired)
+            other.toggleBeforeAfter(nil)
+            let picker = await waitUntil { host.attachedSheet is NSOpenPanel }
+            host.close()
+            let finished = await waitUntil { host.attachedSheet == nil && other.mainViewerActive }
+            check(picker && finished && window.attachedSheet == nil, "closing the owning window releases its picker")
+        } else { check(false, "missing second viewer") }
         viewer.isProcessing = true
         check(!viewer.validateMenuItem(comparisonItem), "comparison disabled while a file operation is running")
         viewer.isProcessing = false

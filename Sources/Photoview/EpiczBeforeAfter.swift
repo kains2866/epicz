@@ -8,14 +8,17 @@ struct EpiczBeforeAfterPair: Equatable {
     let before: URL
     let after: URL
 
+    static func isEdited(_ url: URL) -> Bool { Name(url)?.isEdited == true }
+
     static func delivery(current: URL, candidates: [URL]) -> Self? {
         guard let original = Name(current) else { return nil }
         var result: Self?
+        var seen = Set([current.standardizedFileURL.path])
         for candidate in candidates {
             guard let name = Name(candidate), name.base.caseInsensitiveCompare(original.base) == .orderedSame,
-                  candidate.standardizedFileURL.path != current.standardizedFileURL.path else { continue }
+                  !(original.isEdited && name.isEdited), seen.insert(candidate.standardizedFileURL.path).inserted else { continue }
             guard result == nil else { return nil }
-            result = Self(before: current, after: candidate)
+            result = original.isEdited ? Self(before: candidate, after: current) : Self(before: current, after: candidate)
         }
         return result
     }
