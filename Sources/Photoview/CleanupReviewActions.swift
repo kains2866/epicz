@@ -179,6 +179,7 @@ extension CleanupWindowController {
         }
         if let row = localRow, row.ids.count > 1, row.record == nil {
             keys += ["later", "both", "complete"]
+            if focused != nil, section.groupsPhotos, stageImpact(for: Set(row.ids)) > 0 { keys.append("deleteAll") }
             if section != .duplicate && (row.ids.count == 2 || selection.intersection(row.ids).count == 2) { keys.append("ignore") }
             if !selection.isEmpty, keepImpact(excluding: selection) > 0 {
                 keys.append("keep")
@@ -231,19 +232,26 @@ extension CleanupWindowController {
                                   : L10n.f("cleanup.ui.didUnlock", "已解锁 %@", target(affected))
             case "seen": try decisions.setSeen(true, for: keys)
             case "remove": applyDeletion(albumOnly: true); return
-            case "stage", "keep", "suggested":
+            case "stage", "keep", "suggested", "deleteAll":
                 let suggested = key == "suggested"
-                let ids = suggested ? Set(rows.flatMap(\.ids)).subtracting(rows.compactMap(\.keeper))
-                    : key == "keep" ? Set(row?.ids ?? []).subtracting(selection) : selection
+                let ids: Set<String>
+                switch key {
+                case "suggested": ids = Set(rows.flatMap(\.ids)).subtracting(rows.compactMap(\.keeper))
+                case "keep": ids = Set(row?.ids ?? []).subtracting(selection)
+                case "deleteAll": ids = Set(focused?.ids ?? [])
+                default: ids = selection
+                }
                 let plan = deletionPlan(ids: ids, final: false, run: run, decisions: decisions, automatic: suggested)
                 guard !plan.keys.isEmpty else { feedback(cleanupText("protected")); return }
                 let skipped = ids.count - plan.keys.count
                 let skippedText = skipped > 0 ? L10n.f("cleanup.ui.skippedProtected", "跳过 %d 张受保护或不可用的照片", skipped) : ""
                 let checked = key == "keep" && selection.count == 1 && selected.count > 1
                     ? plan.keys.filter { selected.contains($0.id) }.count : 0
-                if suggested || plan.requiresConfirmation || checked > 0 {
+                if suggested || key == "deleteAll" || plan.requiresConfirmation || checked > 0 {
                     var summary = ""
-                    if suggested {
+                    if key == "deleteAll" {
+                        summary = cleanupText("deleteAllHint")
+                    } else if suggested {
                         let retained = Set(rows.flatMap(\.ids)).subtracting(plan.keys.map(\.id)).count
                         summary = L10n.f("cleanup.ui.keptCount", "保留 %d 张", retained)
                     } else if checked > 0 {
@@ -267,7 +275,7 @@ extension CleanupWindowController {
                 let choice: CleanupPairDecision = key == "ignore" ? .notSimilar : key == "later" ? .later : key == "both" ? .keepBoth : .completed
                 try decisions.setDecision(choice, among: members, exact: section == .duplicate)
             }
-            continueReview(after: key)
+            continueReview(after: key == "deleteAll" ? "stage" : key)
             if key == "keep", selection.count == 1, let id = selection.first, let photo = run.photos[id] {
                 let remaining = relatedGroupCount(for: selection) - (focused?.ids.contains(id) == true ? 1 : 0)
                 if remaining > 0 { message += " · " + L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", photo.name, remaining) }

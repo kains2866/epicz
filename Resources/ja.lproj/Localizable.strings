@@ -209,7 +209,11 @@ Return  表示中の画像を名称変更
 "cleanup.ui.unstage" = "削除予定から除外";
 "cleanup.ui.keep" = "選択した写真を残す";
 "cleanup.ui.both" = "すべて残す";
+"cleanup.ui.bothHint" = "このグループの全写真の現在のバージョンを保護します。他のグループでも削除予定に追加できなくなります。";
+"cleanup.ui.deleteAll" = "すべて削除";
+"cleanup.ui.deleteAllHint" = "未選択の写真も含め、このグループの削除可能な写真をすべて削除予定に追加します。オリジナルはまだ削除されません。";
 "cleanup.ui.ignore" = "似ていない";
+"cleanup.ui.ignoreHint" = "この2枚を類似写真として扱わないようにします。他のグループでは引き続き削除できます。";
 "cleanup.ui.seen" = "確認済みにする";
 "cleanup.ui.complete" = "グループを完了";
 "cleanup.ui.undo" = "確認を取り消す";
