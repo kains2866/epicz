@@ -128,6 +128,42 @@ final class CleanupFolderIdentityTests: XCTestCase {
         XCTAssertNil(CleanupReviewState.pendingBytes(for: decisions.staged, run: scan, decisions: decisions))
     }
 
+    @MainActor func testStagingCountsEveryBlockedPhotoOnceIncludingLockedCompanions() async throws {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        for index in 0..<5 {
+            try bytes.write(to: root.appendingPathComponent("copy-\(index).png"))
+            _ = try file("copy-\(index).xmp", "metadata")
+        }
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        let run = CleanupRun(.folder(folder), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        run.start()
+        for _ in 0..<1000 where !run.finished { try await Task.sleep(for: .milliseconds(10)) }
+        let keys = run.order.compactMap { run.photos[$0]?.key }
+        guard run.finished, keys.count == 5 else { return XCTFail("Expected five verified bundles") }
+        let sidecar = try XCTUnwrap(run.photos[keys[0].id]?.file?.companionIDs.first)
+        let store = try CleanupDecisions(directory: nil)
+        try store.setLocked(true, for: CleanupKey(id: sidecar, version: "prior"))
+        try store.setDecision(.keepBoth, between: keys[1], and: keys[2])
+        try store.setLocked(true, for: keys[2])
+        try store.setStaged(true, for: [keys[3]])
+        try store.setLocked(true, for: keys[4])
+        let ids = Set(run.order).union(["missing"])
+        let blocked = CleanupWindowController.stagingCounts(for: ids, run: run, decisions: store)
+        XCTAssertEqual(blocked.eligible, 0)
+        XCTAssertEqual(blocked.excluded, ["unverified": 1, "locked": 2, "kept": 1, "pending": 1, "protectedCompanion": 1])
+        try store.undo()
+        let unlocked = CleanupWindowController.stagingCounts(for: ids, run: run, decisions: store)
+        XCTAssertEqual(unlocked.eligible, 1)
+        XCTAssertEqual(unlocked.excluded["locked"], 1)
+        XCTAssertEqual(unlocked.eligible + unlocked.excluded.values.reduce(0, +), ids.count)
+        XCTAssertEqual(store.staged, [keys[3]])
+    }
+
     @MainActor func testPendingSizeRejectsSharedResourcesAndOverflow() throws {
         let store = try CleanupDecisions(directory: nil)
         let first = CleanupKey(id: "files:A", version: "1"), second = CleanupKey(id: "files:B", version: "1")

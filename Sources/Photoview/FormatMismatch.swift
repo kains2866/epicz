@@ -66,6 +66,8 @@ enum FormatMismatch {
         let actual: RealFormat
         let identity: RawFileSafety.FileIdentity
         let known: [URL]
+        var renameTarget: URL?
+        var jpegTarget: URL?
 
         var suggestedExt: String { actual.canonicalExt }
 
@@ -88,6 +90,8 @@ enum FormatMismatch {
         /// 旧 URL → 新 URL（包括原地转真 JPEG 时 old == new）
         var urlMap: [URL: URL] = [:]
         var firstError: String?
+        var failures: [URL: String] = [:]
+        var stamps: [URL: FolderWatcher.Stamp] = [:]
     }
 
     // MARK: - 魔数快速识别
@@ -201,7 +205,11 @@ enum FormatMismatch {
     static func scan(_ urls: [URL]) -> [Info] {
         var out: [Info] = []
         for u in urls {
-            if let m = detect(u) { out.append(m) }
+            guard var item = detect(u) else { continue }
+            let parent = u.deletingLastPathComponent(), stem = u.deletingPathExtension().lastPathComponent
+            item.renameTarget = uniqueURL(in: parent, stem: stem, ext: item.suggestedExt, ignoring: u)
+            item.jpegTarget = ["jpg", "jpeg", "jpe"].contains(item.currentExt) ? u : uniqueURL(in: parent, stem: stem, ext: "jpg", ignoring: u)
+            out.append(item)
         }
         return out
     }
@@ -234,7 +242,7 @@ enum FormatMismatch {
         let src = info.url
         let folder = src.deletingLastPathComponent()
         let stem = src.deletingPathExtension().lastPathComponent
-        let dest = uniqueURL(in: folder, stem: stem, ext: info.suggestedExt, ignoring: src)
+        let dest = info.renameTarget ?? uniqueURL(in: folder, stem: stem, ext: info.suggestedExt, ignoring: src)
         if let error = repairBlock(info, destination: dest) { return .failure(error) }
         do {
             FolderWatcher.noteOwnWrite(src)
@@ -256,7 +264,7 @@ enum FormatMismatch {
         let folder = src.deletingLastPathComponent()
         let stem = src.deletingPathExtension().lastPathComponent
         let keepPath = ["jpg", "jpeg", "jpe"].contains(info.currentExt)
-        let dest = keepPath ? src : uniqueURL(in: folder, stem: stem, ext: "jpg", ignoring: src)
+        let dest = info.jpegTarget ?? (keepPath ? src : uniqueURL(in: folder, stem: stem, ext: "jpg", ignoring: src))
         if let error = repairBlock(info, destination: dest) { return .failure(error) }
 
         guard let decoded = ImageLoader.decodedFull(url: src) else {
@@ -349,7 +357,7 @@ enum FormatMismatch {
     }
 
     private static func repairBlock(_ info: Info, destination: URL) -> Error? {
-        let reason = info.identity.stillMatches(info.url)
+        let reason = info.identity.stillMatches(info.url) && (destination == info.url || RawFileSafety.pathStatus(destination) == .vacant)
             ? RawFileSafety.validRename(from: info.url, to: destination, known: info.known)
             : RawFileSafety.unverifiedMessage
         return reason.map { NSError(domain: "FormatMismatch", code: 5, userInfo: [NSLocalizedDescriptionKey: $0]) }
@@ -387,8 +395,10 @@ enum FormatMismatch {
             case .success(let newURL):
                 out.fixed += 1
                 out.urlMap[item.url] = newURL
+                out.stamps[newURL] = FolderWatcher.stamp(of: newURL)
             case .failure(let err):
                 out.failed += 1
+                out.failures[item.url] = err.localizedDescription
                 if out.firstError == nil { out.firstError = err.localizedDescription }
             }
             progress?(i + 1, total)
@@ -506,7 +516,13 @@ final class FormatMismatchBannerView: NSVisualEffectView {
 
 // MARK: - 整文件夹批量修复弹窗
 
-final class FormatMismatchWindowController: NSWindowController {
+final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate {
+    private final class RepairWindow: NSWindow {
+        override func close() {
+            guard (windowController as? FormatMismatchWindowController)?.running != true else { return }
+            super.close()
+        }
+    }
     private let items: [FormatMismatch.Info]
     private var selected: [Bool]
     private var mode: FormatMismatch.RepairMode = .renameExtension
@@ -526,7 +542,12 @@ final class FormatMismatchWindowController: NSWindowController {
     private let applyButton = NSButton(title: "", target: nil, action: nil)
     private var rowChecks: [NSButton] = []
     private var rowTargets: [NSTextField] = []
-    private var running = false
+    private(set) var running = false
+    private var closing = false
+    var canApply: () -> Bool = { true }
+    #if DEBUG
+    var beforeWrite: (() -> Void)?
+    #endif
 
     /// 供自测读取当前预览行数与第一行文字
     var debugRowCount: Int { rowTargets.count }
@@ -538,36 +559,45 @@ final class FormatMismatchWindowController: NSWindowController {
         self.selected = Array(repeating: true, count: items.count)
         self.onComplete = onComplete
 
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
+        let win = RepairWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         win.title = L10n.t("mm.sheetTitle", "修复错误的图片后缀")
         win.minSize = NSSize(width: 500, height: 380)
         win.isReleasedWhenClosed = false
         super.init(window: win)
+        win.delegate = self
         buildUI(folderName: folderName)
         refreshModeUI()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func present(attachedTo parent: NSWindow?) {
-        guard let win = window else { return }
-        if let parent {
-            parent.beginSheet(win) { _ in }
-        } else {
-            win.center()
-            win.makeKeyAndOrderFront(nil)
+    func present(attachedTo parent: NSWindow) {
+        guard let win = window, parent.isVisible, parent.attachedSheet == nil, !closing else { return }
+        parent.beginSheet(win) { [weak self] _ in
+            guard let self, !self.running else { return }
+            self.finishClosing()
         }
     }
 
-    private func closeDialog() {
-        guard let win = window else { onClose?(); return }
-        if let parent = win.sheetParent {
-            parent.endSheet(win)
-        } else {
-            win.close()
-        }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        closeDialog()
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) { closeDialog() }
+
+    private func finishClosing() {
+        closing = true
         onClose?()
+        onClose = nil
+    }
+
+    func closeDialog() {
+        guard !running, !closing else { return }
+        closing = true
+        if let win = window, let parent = win.sheetParent { parent.endSheet(win) }
+        else { finishClosing() }
     }
 
     private func buildUI(folderName: String) {
@@ -780,11 +810,11 @@ final class FormatMismatchWindowController: NSWindowController {
             : L10n.t("mm.modeJPEGHint", "将文件内容重新编码为标准 JPEG（质量 92%，透明底自动铺白），保留 .jpg 文件名与 EXIF / 访达标签。")
         for (i, item) in items.enumerated() {
             if mode == .renameExtension {
-                rowTargets[i].stringValue = item.suggestedFileName
+                rowTargets[i].stringValue = item.renameTarget?.lastPathComponent ?? item.suggestedFileName
             } else {
                 let isAlreadyJpg = ["jpg", "jpeg", "jpe"].contains(item.currentExt)
                 let targetName = isAlreadyJpg ? item.url.lastPathComponent : "\(item.url.deletingPathExtension().lastPathComponent).jpg"
-                rowTargets[i].stringValue = L10n.f("mm.targetRealJPEG", "%@（真 JPEG）", targetName)
+                rowTargets[i].stringValue = L10n.f("mm.targetRealJPEG", "%@（真 JPEG）", item.jpegTarget?.lastPathComponent ?? targetName)
             }
         }
         refreshSelectionCount()
@@ -823,11 +853,14 @@ final class FormatMismatchWindowController: NSWindowController {
         closeDialog()
     }
 
-    @objc private func applyClicked() {
-        guard !running else { return }
+    @objc func applyClicked() {
+        guard !running, !closing, let win = window, win.sheetParent?.attachedSheet === win else { return }
+        guard canApply() else { closeDialog(); return }
         let chosen = zip(items, selected).compactMap { $1 ? $0 : nil }
         guard !chosen.isEmpty else { return }
         running = true
+        ViewerViewController.folderWrites.enter()
+        win.standardWindowButton(.closeButton)?.isEnabled = false
         applyButton.isEnabled = false
         cancelButton.isEnabled = false
         selectAllButton.isEnabled = false
@@ -839,15 +872,21 @@ final class FormatMismatchWindowController: NSWindowController {
         progressBar.isHidden = false
 
         let chosenMode = mode
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        #if DEBUG
+        let beforeWrite = beforeWrite
+        #endif
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            #if DEBUG
+            beforeWrite?()
+            #endif
             let outcome = FormatMismatch.executeBatch(chosen, mode: chosenMode) { done, _ in
-                DispatchQueue.main.async { self?.progressBar.doubleValue = Double(done) }
+                DispatchQueue.main.async { self.progressBar.doubleValue = Double(done) }
             }
             DispatchQueue.main.async {
-                guard let self else { return }
+                defer { ViewerViewController.folderWrites.leave() }
+                self.onComplete(outcome, chosenMode)
                 self.running = false
                 self.closeDialog()
-                self.onComplete(outcome, chosenMode)
             }
         }
     }

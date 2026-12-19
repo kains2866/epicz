@@ -5,7 +5,7 @@ import AppKit
 final class ThumbnailGalleryRequests {
     struct Key: Hashable { let index: Int; let pixels: CGFloat }
     enum Preview {
-        case image(CGImage, final: Bool), cloud, failure
+        case image(CGImage, final: Bool), cloud, failure, cancelled
         // Access or asset identity changed. Even a previously delivered draft must go.
         case invalidated
     }
@@ -104,11 +104,14 @@ final class ThumbnailGalleryRequests {
                 op.addExecutionBlock { [weak op] in
                     guard op?.isCancelled == false else { return }
                     let result = loader.thumb(for: file.url, targetPixel: key.pixels, stamp: file.thumbnailStamp)
-                    DispatchQueue.main.async { deliver(result.map { .image($0, final: true) } ?? .failure) }
+                    DispatchQueue.main.async { [weak op] in
+                        guard op?.isCancelled == false else { deliver(.cancelled); return }
+                        deliver(result.map { .image($0, final: true) } ?? .failure)
+                    }
                 }
                 ticket.cancel = { op.cancel() }
                 op.completionBlock = { [weak op] in
-                    if op?.isCancelled == true { DispatchQueue.main.async { deliver(.failure) } }
+                    if op?.isCancelled == true { DispatchQueue.main.async { deliver(.cancelled) } }
                 }
                 queue.addOperation(op)
             case .photos(let assets, let source, _):

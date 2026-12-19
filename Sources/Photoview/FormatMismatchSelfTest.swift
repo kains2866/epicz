@@ -222,8 +222,7 @@ extension ViewerViewController {
         let scanned = FormatMismatch.scan(folder.items.map(\.url))
         check(scanned.count == 3, "folder scan found 3/4 mismatched images (got \(scanned.count))")
         let sheet = FormatMismatchWindowController(items: scanned, folderName: "new-chat") { _, _ in }
-        sheet.present(attachedTo: nil)
-        sheet.window?.center()
+        if let host = view.window { sheet.present(attachedTo: host) }
         pump(0.3)
         if let sw = sheet.window,
            let img = CGWindowListCreateImage(.null, [.optionIncludingWindow], CGWindowID(sw.windowNumber), [.bestResolution, .boundsIgnoreFraming]),
@@ -232,7 +231,8 @@ extension ViewerViewController {
             CGImageDestinationFinalize(dest)
         }
         check(sheet.debugRowCount == 3 && sheet.debugFirstTarget.hasSuffix(".png"), "batch sheet preview rows=\(sheet.debugRowCount) first=\(sheet.debugFirstTarget)")
-        sheet.window?.close()
+        sheet.closeDialog()
+        pump(0.4)
 
         // 点击单张修正，验证轻提示条立刻隐藏、当前文件变成 .png
         fixCurrentExtension(nil)
@@ -240,6 +240,95 @@ extension ViewerViewController {
         check(folder.current?.url.pathExtension.lowercased() == "png" && currentMismatch == nil && mismatchBanner.isHidden,
               "single-click fix renamed to \(folder.current?.url.lastPathComponent ?? "nil") and hid banner")
         check(!validateMenuItem(miFix) && miFix.isHidden, "context menu fix item hidden after fix")
+
+        if let host = view.window {
+            let blocker = NSPanel(contentRect: .init(x: 0, y: 0, width: 200, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+            let gate = DispatchSemaphore(value: 0)
+            beforeMismatchScan = { _ = gate.wait(timeout: .now() + 3) }
+            fixMismatchedExtensions(nil)
+            host.beginSheet(blocker)
+            gate.signal()
+            pump(0.45)
+            check(host.sheets == [blocker], "scan cannot queue a second sheet")
+            host.endSheet(blocker)
+            pump(0.45)
+            if let stale = host.attachedSheet { host.endSheet(stale); pump(0.4) }
+            fixMismatchedExtensions(nil)
+            open(url: root)
+            gate.signal()
+            beforeMismatchScan = nil
+            pump(0.5)
+            check(host.attachedSheet == nil, "scan cannot present after source replacement")
+            open(url: uiDir)
+            fixMismatchedExtensions(nil)
+            pump(0.6)
+            check(mismatchSheet?.window?.sheetParent === host, "one owned sheet on the original viewer")
+            if let active = mismatchSheet {
+                active.beforeWrite = { _ = gate.wait(timeout: .now() + 3) }
+                active.applyClicked()
+                active.applyClicked()
+                active.window?.performClose(nil)
+                active.window?.close()
+                active.closeDialog()
+                host.performClose(nil)
+                host.close()
+                closePhotosOrWindow(nil)
+                open(url: root)
+                check(host.isVisible && active.running && host.attachedSheet === active.window &&
+                      folder.folderURL?.standardizedFileURL.path == uiDir.standardizedFileURL.path,
+                      "write blocks dismissal, parent close and source replacement")
+                check(Self.folderWrites.wait(timeout: .now()) == .timedOut, "quit and update can see the write")
+                let app = AppDelegate()
+                var replies = [Bool]()
+                let termination = app.checkTermination(NSApp) { replies.append($0) }
+                check(termination == .terminateLater && replies.isEmpty && AppDelegate.updateBlocker(in: NSApp) != nil,
+                      "ordinary quit waits and update confirmation remains cancellable")
+                gate.signal()
+                let until = Date().addingTimeInterval(4)
+                while Date() < until, mismatchSheet != nil || replies.isEmpty { pump() }
+                check(replies == [true] && AppDelegate.updateBlocker(in: NSApp) == nil,
+                      "settling the repair answers the deferred quit once and releases the update")
+                check(mismatchSheet == nil && Self.folderWrites.wait(timeout: .now()) == .success && host.sheets.isEmpty,
+                      "write and sheet ownership settle exactly once")
+            }
+        }
+        let first = root.appendingPathComponent("partial-a.jpg"), second = root.appendingPathComponent("partial-b.jpg")
+        for url in [first, second] { writeImg(solid, to: url, uti: UTType.png.identifier) }
+        let inputs = FormatMismatch.scan([first, second])
+        let conflict = root.appendingPathComponent("partial-b.png"), companion = root.appendingPathComponent("partial-b.xmp")
+        for url in [conflict, companion] { try? Data([17]).write(to: url) }
+        let partial = FormatMismatch.executeBatch(inputs, mode: .renameExtension)
+        check(partial.fixed == 1 && partial.urlMap[first] != nil && partial.failures[second] != nil &&
+              [conflict, companion].allSatisfy { (try? Data(contentsOf: $0)) == Data([17]) }, "late conflict preserves second original and sidecar")
+        let failed = FormatMismatch.executeBatch(inputs, mode: .renameExtension)
+        check(failed.fixed == 0 && failed.failures.count == 2, "all failures keep exact reasons")
+        let jpeg = root.appendingPathComponent("convert-only.jpg")
+        writeImg(solid, to: jpeg, uti: UTType.png.identifier)
+        let converted = FormatMismatch.executeBatch(FormatMismatch.scan([jpeg]), mode: .convertToJPEG)
+        check(converted.urlMap[jpeg] == jpeg && FormatMismatch.detectRealFormat(jpeg) == .jpeg, "batch JPEG verifies the output")
+
+        let review = root.appendingPathComponent("review")
+        try? fm.createDirectory(at: review, withIntermediateDirectories: true)
+        let chosen = ["a.jpg", "b.jpg"].map { review.appendingPathComponent($0) }
+        for photo in chosen { writeImg(solid, to: photo, uti: UTType.png.identifier) }
+        open(urls: chosen)
+        let search = mountPhotoSearch(engine: EpiczPhotoSearch { _, _ in .init(text: "review") })
+        search?.submit(query: "review", mode: .text)
+        pump(0.4)
+        let originalSession = folderGeneration
+        fixMismatchedExtensions(nil)
+        pump(0.5)
+        let collision = review.appendingPathComponent("b.png")
+        try? Data([19]).write(to: collision)
+        mismatchSheet?.applyClicked()
+        pump(1)
+        let renamed = review.appendingPathComponent("a.png").standardizedFileURL
+        let expected = Set([renamed, chosen[1].standardizedFileURL])
+        check(folderGeneration == originalSession && search?.isMounted == true && folder.current?.url.standardizedFileURL == renamed,
+              "partial repair preserves the search and follows the renamed current photo")
+        check(Set(stripPicked.map(\.standardizedFileURL)) == expected && (try? Data(contentsOf: collision)) == Data([19]),
+              "selection includes the unchanged failure")
+        search?.close()
 
         print("MISMATCH summary [\(lang)] checks=\(checks) failures=\(failures)")
         fflush(stdout)

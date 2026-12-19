@@ -78,7 +78,12 @@ enum SystemPhotoLibraryLiveSelfTest {
         canvas.actualSize()
         let still = source.mainRequest?.token
         let zoom = canvas.displayedScale
-        check(source.liveRequests.isEmpty && player() == nil && viewer.validateMenuItem(command), "browsing shows the still without requesting motion")
+        func playbackAvailable() -> Bool {
+            var available = false
+            try? SystemPhotoLibraryHostSelfTest.withKeyWindow(window) { available = viewer.validateMenuItem(command) }
+            return available
+        }
+        check(source.liveRequests.isEmpty && player() == nil && playbackAvailable(), "browsing shows the still without requesting motion")
         check(badge() == nil, "the Live Photo badge starts hidden with the rest of the top zone")
         SystemPhotoLibrarySelfTest.hoverBar(.top, in: viewer)
         check(badge().map { root.bounds.contains($0.convert($0.bounds, to: root)) && !$0.bounds.isEmpty } == true,
@@ -271,7 +276,7 @@ enum SystemPhotoLibraryLiveSelfTest {
         viewer.toggleCleanup(nil)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
-        check(viewer.reviewView != nil && viewer.validateMenuItem(command) &&
+        check(viewer.reviewView != nil && playbackAvailable() &&
               viewer.helpContext.lines.contains(canvasShortcut.display + "   " + ShortcutAction.playLive.title),
               "the focused Live Photo viewer still accepts its playback key with Cleanup open")
         if let press = keyEvent(canvasShortcut), let repeated = keyEvent(canvasShortcut, repeated: true) {

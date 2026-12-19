@@ -10,6 +10,14 @@ final class OriginalFixtureAccess: LibraryOriginalAccess, @unchecked Sendable {
     private var pending: (@Sendable (Error?) -> Void)?
     private var cancelled = false
     var wasCancelled: Bool { lock.withLock { cancelled } }
+    var isPending: Bool { lock.withLock { pending != nil } }
+    func fail() {
+        let completion = lock.withLock {
+            defer { pending = nil }
+            return pending
+        }
+        completion?(CocoaError(.fileWriteUnknown))
+    }
     init(item: LibraryImageItem, pause: Bool = false) { self.item = item; self.pause = pause }
     var status: PHAuthorizationStatus { .limited }
 

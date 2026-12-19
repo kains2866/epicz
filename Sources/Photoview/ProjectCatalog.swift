@@ -107,6 +107,9 @@ struct DeskPhoto {
     let url: URL
     let marked: Bool
     let stars: Int
+    let stamp: FolderWatcher.Stamp?
+
+    var isCurrent: Bool { stamp != nil && FolderWatcher.stamp(of: url) == stamp }
 
     static func scan(_ folder: URL) throws -> [DeskPhoto] {
         guard try DeskProject.reference(folder).path == folder.path else { throw CocoaError(.fileReadNoPermission) }
@@ -125,7 +128,7 @@ struct DeskPhoto {
             let stars = autoreleasepool {
                 Rating.readBoth(item.url, hasSidecar: sidecar != nil && model.allowsSidecar(for: item.url), sidecar: sidecar).rating
             }
-            photos.append(DeskPhoto(url: item.url, marked: item.marked, stars: stars))
+            photos.append(DeskPhoto(url: item.url, marked: item.marked, stars: stars, stamp: item.thumbnailStamp))
         }
         return photos
     }

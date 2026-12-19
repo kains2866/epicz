@@ -13,7 +13,31 @@ enum CrashPromptShot {
         let c = CrashReporter.Context(reportsDir: root, store: MemoryCrashStore(), now: Date(), bundleID: bid, home: T.fakeHome)
         guard let p = CrashReporter.findPending(c) else { print("PROMPTSHOT FAIL no fixture"); exit(1) }
         NSApp.activate(ignoringOtherApps: true)
-        let timer = Timer(timeInterval: 1.2, repeats: false) { _ in
+        weak var viewer: AnyObject?
+        weak var limiter: AnyObject?
+        var previews = 0
+        var valid = true
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let inspect = Timer(timeInterval: 0.25, repeats: true) { timer in
+            autoreleasepool {
+                guard let window = NSApp.modalWindow, let content = window.contentView else { return }
+                if let sheet = window.attachedSheet, let detail = sheet.contentView {
+                    let text = descendants(detail).compactMap { $0 as? NSTextView }.first?.string
+                    valid = valid && text == p.condensed.text && text?.contains(T.fakeHome) == false
+                    guard let close = descendants(detail).compactMap({ $0 as? NSButton }).first, close.target != nil else { return }
+                    close.performClick(nil)
+                    previews += 1
+                    if previews == 2 { timer.invalidate() }
+                } else if let button = descendants(content).compactMap({ $0 as? NSButton }).first(where: { $0.title == L10n.t("crash.view", "查看报告内容…") }) {
+                    viewer = button.target
+                    limiter = descendants(content).compactMap { $0 as? NSTextField }.first { $0.isEditable }?.delegate
+                    valid = valid && viewer != nil && limiter != nil
+                    if viewer != nil { button.performClick(nil) }
+                }
+            }
+        }
+        RunLoop.main.add(inspect, forMode: .modalPanel)
+        let timer = Timer(timeInterval: 2.5, repeats: false) { _ in
             if let w = NSApp.modalWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.className.contains("Alert") }),
                let img = CGWindowListCreateImage(.null, [.optionIncludingWindow], CGWindowID(w.windowNumber), [.bestResolution, .boundsIgnoreFraming]),
                let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outDir + "/crash-prompt.png") as CFURL, "public.png" as CFString, 1, nil) {
@@ -26,9 +50,12 @@ enum CrashPromptShot {
             NSApp.abortModal()
         }
         RunLoop.main.add(timer, forMode: .modalPanel)
-        _ = CrashPrompt.ask(p)
+        let answer = autoreleasepool { CrashPrompt.ask(p) }
+        inspect.invalidate()
+        let passed = valid && previews == 2 && !answer.send && viewer == nil && limiter == nil
+        print("PROMPTSHOT \(passed ? "ok" : "FAIL") previews=\(previews) released=\(viewer == nil && limiter == nil) send=\(answer.send)")
         fflush(stdout)
-        exit(0)
+        exit(passed ? 0 : 1)
     }
 }
 
@@ -61,9 +88,27 @@ enum CrashReportLaunchTest {
                                                 ask: { _ in asked = true; return .init(send: false, note: "", dontAskAgain: false) },
                                                 sender: { _, done in done(false) })
         T.check(skipped == nil && !asked, "launch path: no prompt without a configured endpoint")
-        // 真实的目录和设置只读一遍，不写：确认正式用的 Context 能建出来、能查
-        _ = CrashReporter.findPending(.live)
-        T.check(true, "launch path: live context listing did not crash")
+        let late = fixture("launch-cutoff")
+        let future = T.nameFor(now.addingTimeInterval(10))
+        T.write(T.makeIPS(bundleID: bid), as: future, in: late.reportsDir)
+        T.check(CrashReporter.findPending(late)?.file.lastPathComponent != future, "discovery excludes reports created after launch")
+        let delayed = fixture("launch-delayed")
+        let start = Date()
+        var completed = false, prompts = 0, offMain = false
+        CrashReporter.discover(delayed, worker: { snapshot in
+            offMain = !Thread.isMainThread
+            Thread.sleep(forTimeInterval: 0.2)
+            return CrashReporter.findPending(snapshot)
+        }) { pending in
+            if pending != nil { prompts += 1 }
+            completed = true
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        delayed.store.set(false, forKey: delayed.enabledKey)
+        let deadline = Date().addingTimeInterval(3)
+        while !completed && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        T.check(offMain && elapsed < 0.18 && completed && prompts == 0, "background discovery returns in \(elapsed)s, offMain=\(offMain), completed=\(completed), prompts=\(prompts)")
+        T.check(CrashReporter.Context.live.bundleID == Bundle.main.bundleIdentifier, "launch context uses the app identity without reading diagnostics")
 
         // 二、真的发一次
         let env = ProcessInfo.processInfo.environment

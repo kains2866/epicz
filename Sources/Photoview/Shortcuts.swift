@@ -390,7 +390,17 @@ enum Shortcuts {
         return dict
     }
 
+    private static var editing = false
+
+    static func transaction<T>(_ changes: () -> T) -> T {
+        guard !editing else { return changes() }
+        editing = true
+        defer { editing = false; save() }
+        return changes()
+    }
+
     private static func save() {
+        guard !editing else { return }
         if overrides.isEmpty {
             UserDefaults.standard.removeObject(forKey: defaultsKey)
         } else if let data = try? JSONEncoder().encode(overrides) {

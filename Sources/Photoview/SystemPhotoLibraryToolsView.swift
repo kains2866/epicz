@@ -75,11 +75,15 @@ struct LibraryShareFiles {
 
     // Finder reads these URLs on Paste, potentially long after the viewer closes.
     @MainActor private func retainUntilReplaced(on board: NSPasteboard, change: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            withExtendedLifetime(owner) {
-                if board.changeCount == change { retainUntilReplaced(on: board, change: change) }
+        let deadline = DispatchTime.now() + 30 * 60
+        func check() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [owner] in
+                withExtendedLifetime(owner) {
+                    if board.changeCount == change && DispatchTime.now() < deadline { check() }
+                }
             }
         }
+        check()
     }
 }
 

@@ -28,6 +28,7 @@ final class RotationBar: NSVisualEffectView {
     private var currentSwapped = false
     /// 刚弹出的自定义比例对话框（测试用）
     private(set) weak var customAlert: NSAlert?
+    var cropIsCurrent: (() -> Bool)?
     private let swapButton = NSButton()
     #if FLIPIC_PRO
     /// 切图（Pro）：裁剪 | 切图 开关和切图的几个控件。开源版没有这一块
@@ -329,6 +330,8 @@ final class RotationBar: NSVisualEffectView {
 
     /// 自定义比例：宽、高两个小输入框（1…100 的整数），不合法时「应用」点不了
     private func askCustom() {
+        guard let host = window, host.isVisible, host.attachedSheet == nil, customAlert == nil,
+              !cropRow.isHiddenOrHasHiddenAncestor, let cropIsCurrent, cropIsCurrent() else { return }
         let alert = NSAlert()
         alert.messageText = L10n.t("crop.custom.title", "自定义比例")
         alert.informativeText = L10n.t("crop.custom.info", "宽和高各填 1 到 100 的整数")
@@ -339,12 +342,14 @@ final class RotationBar: NSVisualEffectView {
         alert.accessoryView = sheet
         alert.window.initialFirstResponder = sheet.widthField
         customAlert = alert
-        let confirm = { [weak self, weak sheet] (code: NSApplication.ModalResponse) in
-            guard code == .alertFirstButtonReturn, let sheet, let v = sheet.value,
+        alert.beginSheetModal(for: host) { [weak self, weak host, weak sheet] code in
+            guard let self else { return }
+            self.customAlert = nil
+            guard code == .alertFirstButtonReturn, let host, self.window === host, host.isVisible,
+                  !self.cropRow.isHiddenOrHasHiddenAncestor, cropIsCurrent(), let sheet, let v = sheet.value,
                   CropMemory.setCustom(width: v.w, height: v.h) else { return }
-            self?.onAspect?(.custom)
+            self.onAspect?(.custom)
         }
-        if let w = window { alert.beginSheetModal(for: w, completionHandler: confirm) } else { confirm(alert.runModal()) }
     }
 
     @objc private func swapClicked() { onSwap?() }

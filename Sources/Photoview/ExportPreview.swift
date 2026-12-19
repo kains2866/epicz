@@ -35,11 +35,12 @@ enum ExportPreviewRender {
                        lutStore: EpiczLUTStore? = nil, cancelled: () -> Bool = { false }) throws -> CGImage {
         guard !cancelled() else { throw CancellationError() }
         if let effect = options.effect, EpiczLUTRendering.handlesExportToken(effect) {
-            let prepared = ImageExporter.prepareImage(base, options: options, source: source)
-            let rendered = try ImageExporter.applyStages(prepared, options: options, source: source,
+            let (prepared, remaining) = try ImageExporter.prepareForStages(base, options: options, source: source,
+                                                                           lutStore: lutStore, preview: true, cancelled: cancelled)
+            let rendered = try ImageExporter.applyStages(prepared, options: remaining, source: source,
                                                          fileName: fileName, lutStore: lutStore, preview: true, cancelled: cancelled)
             guard let display = ImageExporter.scaled(rendered.image, longEdge: maxBase) else {
-                throw EpiczLUTError.renderingFailed
+                throw ExportPreviewFailure(.geometry, CocoaError(.fileWriteUnknown))
             }
             return display
         }
@@ -49,8 +50,16 @@ enum ExportPreviewRender {
         if let b = options.border {
             let exif = b.showExif ? (source.map(BorderExif.read) ?? BorderExif.sample) : nil
             let previewEdge = min(maxBase, options.maxLongEdge ?? maxBase)
-            if let r = b.render(img, choice: .preset(previewEdge), exif: exif) { img = r }
-        } else if let edge = options.maxLongEdge, edge < max(img.width, img.height), let s = ImageExporter.scaled(img, longEdge: edge) { img = s }
+            guard let result = b.render(img, choice: .preset(previewEdge), exif: exif) else {
+                throw ExportPreviewFailure(.geometry, CocoaError(.fileWriteUnknown))
+            }
+            img = result
+        } else if let edge = options.maxLongEdge, edge < max(img.width, img.height) {
+            guard let result = ImageExporter.scaled(img, longEdge: edge) else {
+                throw ExportPreviewFailure(.geometry, CocoaError(.fileWriteUnknown))
+            }
+            img = result
+        }
         guard hasStage else { return img }
         return try ImageExporter.applyStages(img, options: options, source: source, fileName: fileName,
                                             lutStore: lutStore, preview: true, cancelled: cancelled).image
@@ -77,19 +86,64 @@ final class ExportPreviewPane: NSView {
         let batchIndex: Int?
     }
 
-    private struct PhotoSource {
+    struct PhotoSource {
         let url: URL
         let turns: Int
         let degrees: Double
         let crop: Straighten.CropSpec?
+        let version: Straighten.SaveSource?
 
-        func decode(maxPixel: CGFloat? = nil) -> (image: CGImage, decodedLongEdge: Int)? {
-            guard let decoded = ImageLoader.decodedFull(url: url, maxPixel: maxPixel),
-                  let image = Straighten.applied(to: decoded, turns: turns, degrees: degrees, crop: crop) else {
-                return nil
+        init(url: URL, turns: Int = 0, degrees: Double = 0, crop: Straighten.CropSpec? = nil) {
+            self.url = url
+            self.turns = turns
+            self.degrees = degrees
+            self.crop = crop
+            version = Straighten.SaveSource(url)
+        }
+
+        func decode(maxPixel: CGFloat? = nil) throws -> (image: CGImage, decodedLongEdge: Int) {
+            guard let decoded = ImageLoader.decodedFull(url: url, maxPixel: maxPixel) else {
+                try ExportPreviewFailure.during(.read) { try FileHandle(forReadingFrom: url).close() }
+                throw ExportPreviewFailure(.decode, CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url]))
+            }
+            guard let image = Straighten.applied(to: decoded, turns: turns, degrees: degrees, crop: crop) else {
+                throw ExportPreviewFailure(.geometry, CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url]))
             }
             return (image, max(decoded.width, decoded.height))
         }
+    }
+
+    /// Capture the panel's selected look at open time, with the photo version pinned at export start.
+    struct WatermarkSource {
+        let photo: PhotoSource
+        let options: ExportOptions
+        let lutStore: @Sendable () throws -> EpiczLUTStore?
+
+        init(photo: PhotoSource, options: ExportOptions = ExportOptions(),
+             lutStore: @escaping @Sendable () throws -> EpiczLUTStore? = { nil }) {
+            self.photo = photo
+            self.options = options
+            self.lutStore = lutStore
+        }
+
+        func base(cancelled: () -> Bool) throws -> CGImage? {
+            let usesLUT = options.effect.map(EpiczLUTRendering.handlesExportToken) == true
+            guard !cancelled(), photo.version?.stillMatches == true, WatermarkEligibility.isStill(photo.url) else { return nil }
+            let decoded = try photo.decode(maxPixel: usesLUT ? nil : CGFloat(ExportPreviewRender.maxBase))
+            guard !cancelled(), photo.version?.stillMatches == true else { return nil }
+            var unmarked = options
+            unmarked.watermark = nil
+            // The final sRGB conversion belongs after the editor's own mark.
+            unmarked.toSRGB = false
+            return try ExportPreviewRender.render(base: decoded.image, options: unmarked, fileName: nil,
+                                                  source: photo.url, lutStore: usesLUT ? try lutStore() : nil,
+                                                  cancelled: cancelled)
+        }
+    }
+
+    var watermarkSource: WatermarkSource? {
+        guard !closed, let photo else { return nil }
+        return WatermarkSource(photo: photo, options: optionsProvider()) { [lutStoreProvider] in try lutStoreProvider() }
     }
 
     private let canvas = WatermarkPreviewView()
@@ -101,6 +155,7 @@ final class ExportPreviewPane: NSView {
 
     /// 现在要用的选项（每次渲染前取）
     var optionsProvider: () -> ExportOptions = { ExportOptions() }
+    var inputError: () -> ExportConfirmationError? = { nil }
     var encodingProvider: () -> Encoding? = { nil }
     /// 防抖
     var delay: TimeInterval = 0.1
@@ -111,6 +166,8 @@ final class ExportPreviewPane: NSView {
     private var hasSource = false
     private var lastKey: (options: ExportOptions, encoding: Encoding?)?
     private var sourceLoad: AtomicFlag?
+    private var sourceError: ExportPreviewFailure?
+    private var sourceIsCMYK = false
     private var closed = false
     private var inflight = 0
     private var debounceScheduled = false
@@ -169,10 +226,16 @@ final class ExportPreviewPane: NSView {
     /// 设预览用的照片：旋转、拉直、裁剪按「导出为…」会用的那一份。在后台读，读完自动画一次
     func setSource(url: URL, turns: Int = 0, degrees: Double = 0, crop: Straighten.CropSpec? = nil) {
         guard !closed else { return }
-        let photo = PhotoSource(url: url, turns: turns, degrees: degrees, crop: crop)
+        load(PhotoSource(url: url, turns: turns, degrees: degrees, crop: crop))
+    }
+
+    private func load(_ photo: PhotoSource) {
+        let url = photo.url
         hasSource = true
         self.photo = photo
         base = nil
+        sourceError = nil
+        clearResult(L10n.t("wm.preview", "预览"))
         sourceLoad?.set()
         let load = AtomicFlag()
         sourceLoad = load
@@ -183,13 +246,18 @@ final class ExportPreviewPane: NSView {
                 .flatMap { CGImageSourceCopyPropertiesAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) as? [String: Any] }
             let fullLong = max(props?["PixelWidth"] as? Int ?? 0, props?["PixelHeight"] as? Int ?? 0)
             guard !load.isSet else { return }
-            let decoded = photo.decode(maxPixel: CGFloat(ExportPreviewRender.maxBase))
-            let scale = fullLong > 0 ? Double(fullLong) / Double(decoded?.decodedLongEdge ?? 1) : 1
+            let decoded = Result { try photo.decode(maxPixel: CGFloat(ExportPreviewRender.maxBase)) }
+            let cmyk = (props?[kCGImagePropertyColorModel as String] as? String) == (kCGImagePropertyColorModelCMYK as String)
             DispatchQueue.main.async {
                 guard let self, self.sourceLoad === load else { return }
-                self.base = decoded?.image
-                self.fullScale = max(1, scale)
-                if decoded == nil { self.hasSource = false }
+                self.sourceIsCMYK = cmyk
+                switch decoded {
+                case .success(let value):
+                    self.base = value.image
+                    self.fullScale = max(1, Double(fullLong) / Double(value.decodedLongEdge))
+                case .failure(let error):
+                    self.sourceError = error as? ExportPreviewFailure ?? .init(.decode, error)
+                }
                 self.sourceLoad = nil
                 self.lastKey = nil
                 self.render()
@@ -211,7 +279,7 @@ final class ExportPreviewPane: NSView {
         guard closed else { return }
         closed = false
         if let photo, hasSource, base == nil {
-            setSource(url: photo.url, turns: photo.turns, degrees: photo.degrees, crop: photo.crop)
+            load(photo)
         } else {
             scheduleUpdate()
         }
@@ -224,10 +292,29 @@ final class ExportPreviewPane: NSView {
         guard !closed else { return }
         _ = generation.next()
         debounce?.cancel()
+        if let error = inputError() {
+            debounceScheduled = false
+            clearResult(error.localizedDescription)
+            return
+        }
         debounceScheduled = true
         let work = DispatchWorkItem { [weak self] in self?.render() }
         debounce = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func clearResult(_ message: String) {
+        lastKey = nil
+        lastImage = nil
+        canvas.image = nil
+        debugOutputSize = nil
+        caption.stringValue = message
+        caption.toolTip = message
+    }
+
+    private func showFailure(_ failure: ExportPreviewFailure) {
+        clearResult(failure.localizedDescription)
+        caption.toolTip = failure.localizedDescription + "\n" + failure.underlying.localizedDescription
     }
 
     /// 马上画一次（跳过防抖）。画面相关的选项没变就什么都不做
@@ -238,9 +325,12 @@ final class ExportPreviewPane: NSView {
         debounceScheduled = false
         guard sourceLoad == nil else { return }
         let gen = generation.next()
+        if let error = inputError() { clearResult(error.localizedDescription); return }
+        if let sourceError { showFailure(sourceError); return }
         let opts = optionsProvider()
         let photo = photo
         let usesLUT = opts.effect.map(EpiczLUTRendering.handlesExportToken) == true
+        if usesLUT && sourceIsCMYK { showFailure(.init(.color, EpiczLUTError.unsupportedColorSpace)); return }
         let encoding = photo != nil && usesLUT && opts.maxBytes != nil
             ? encodingProvider().flatMap { ImageExporter.isLossy($0.uti) ? $0 : nil } : nil
         let keyOptions = encoding == nil ? ExportPreviewRender.key(opts) : opts
@@ -266,9 +356,7 @@ final class ExportPreviewPane: NSView {
                 let inputURL: URL?
                 let captionScale: Double
                 if let photo, usesLUT {
-                    guard let decoded = photo.decode() else {
-                        throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: photo.url])
-                    }
+                    let decoded = try photo.decode()
                     guard !cancelled() else { throw CancellationError() }
                     input = decoded.image
                     inputURL = photo.url
@@ -278,23 +366,26 @@ final class ExportPreviewPane: NSView {
                     inputURL = url
                     captionScale = scale
                 }
-                let lutStore = usesLUT ? try lutStoreProvider() : nil
+                let lutStore = usesLUT ? try ExportPreviewFailure.during(.filter, lutStoreProvider) : nil
                 if let encoding, let inputURL {
-                    var failure: Error?
+                    var failure: ExportPreviewFailure?
                     guard let outcome = ImageExporter.encode(input, source: inputURL, uti: encoding.uti,
                                                              quality: encoding.quality, options: opts,
                                                              batchIndex: encoding.batchIndex, lutStore: lutStore,
-                                                             onLUTError: { failure = $0 },
+                                                             onLUTError: { failure = .init(.filter, $0) },
+                                                             onPreparationError: { failure = $0 },
                                                              preview: true, cancelled: cancelled) else {
-                        throw failure ?? CocoaError(.fileWriteUnknown)
+                        throw failure ?? ExportPreviewFailure(.encode, CocoaError(.fileWriteUnknown))
                     }
                     guard !cancelled() else { throw CancellationError() }
-                    let image = try Self.decodePreview(outcome)
+                    let image = try ExportPreviewFailure.during(.encode) { try Self.decodePreview(outcome) }
                     return (image: image, outputSize: Optional((w: outcome.width, h: outcome.height)))
                 }
                 let name = inputURL?.deletingPathExtension().lastPathComponent ?? "IMG_0421"
-                let image = try ExportPreviewRender.render(base: input, options: opts, fileName: name,
-                                                           source: inputURL, lutStore: lutStore, cancelled: cancelled)
+                let image = try ExportPreviewFailure.during(.filter) {
+                    try ExportPreviewRender.render(base: input, options: opts, fileName: name,
+                                                   source: inputURL, lutStore: lutStore, cancelled: cancelled)
+                }
                 let outputSize = inputURL == nil ? nil : opts.maxLongEdge.map { edge in
                     ExportPreviewRender.outputSize(base: CGSize(width: input.width, height: input.height),
                                                    fullScale: captionScale, maxLongEdge: edge)
@@ -316,14 +407,8 @@ final class ExportPreviewPane: NSView {
                     self.updateCaption(outputSize: rendered.outputSize)
                     self.onDelivered?()
                 case .failure(let error):
-                    self.lastKey = nil
-                    self.debugOutputSize = nil
-                    let title = L10n.t("wm.preview", "预览")
-                    let reason = encoding == nil || error is EpiczLUTError || error is EpiczLUTRendering.ExportError
-                        ? L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")
-                        : L10n.f("msg.exportFailed", "导出失败： %@", photo?.url.lastPathComponent ?? "")
-                    self.caption.stringValue = "\(title) · \(reason)"
-                    self.caption.toolTip = error.localizedDescription
+                    guard !(error is CancellationError) else { return }
+                    self.showFailure(error as? ExportPreviewFailure ?? .init(.encode, error))
                 }
             }
         }

@@ -716,8 +716,12 @@ extension ViewerViewController {
         // 菜单和快捷键
         let fileMenu = NSApp.mainMenu?.items.compactMap { $0.submenu }.first { $0.items.contains { $0.action == #selector(ViewerViewController.exportAs(_:)) } }
         let mi = fileMenu?.items.first { $0.action == #selector(ViewerViewController.exportWithWatermark(_:)) }
-        let miIndex = fileMenu?.items.firstIndex { $0 === mi }, asIndex = fileMenu?.items.firstIndex { $0.action == #selector(ViewerViewController.exportAs(_:)) }
-        T.check(mi != nil && miIndex == (asIndex ?? -5) + 1 && mi!.title == L10n.t("menu.exportWatermarked", "加水印导出…"), "menu: File › 「\(mi?.title ?? "-")」 sits right under Export As")
+        let exportItems = fileMenu?.items.drop { $0.action != #selector(ViewerViewController.exportAs(_:)) }.prefix(3)
+        T.check(exportItems?.compactMap(\.action) == [#selector(ViewerViewController.exportAs(_:)),
+                                                     #selector(ViewerViewController.resizeAs(_:)),
+                                                     #selector(ViewerViewController.exportWithWatermark(_:))] &&
+                mi?.title == L10n.t("menu.exportWatermarked", "加水印导出…"),
+                "menu: File groups Export Copy, Resize and Export with Watermark in order")
         T.check(ShortcutAction.exportWatermarked.group == .file && ShortcutAction.exportWatermarked.isAvailable && Shortcuts.owner(of: ShortcutAction.exportWatermarked.defaultCombo!, excluding: .exportWatermarked) == nil
                 && ShortcutAction.allCases.filter { a in a != .exportWatermarked && a.defaultCombo.map { $0.keyCode == ShortcutAction.exportWatermarked.defaultCombo!.keyCode && $0.mods == ShortcutAction.exportWatermarked.defaultCombo!.mods } == true }.isEmpty,
                 "shortcut: registered as a rebindable File action, default ⇧⌘S is unused by any other action")

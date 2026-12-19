@@ -304,7 +304,9 @@ enum SystemPhotoLibraryDeletionSelfTest {
             configure(access)
             var result: Result<Void, LibraryDeletionError>?
             SystemPhotoLibraryDeletion(access: access).delete(items ?? requested) { result = $0 }
+            check(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .timedOut, "\(name): pending deletion blocks quit")
             guard waitFor({ result != nil }), let result else { check(false, "\(name): missing completion"); return }
+            check(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .success, "\(name): deletion settled")
             switch result {
             case .success: check(failure == nil, "\(name): success")
             case .failure(let error): check(error == failure, "\(name): expected \(String(describing: failure)), got \(error)")

@@ -769,7 +769,9 @@ enum SystemPhotoLibraryHostSelfTest {
         panel.cancel(nil)
         try wait("folder chooser did not dismiss") { window.attachedSheet == nil }
         try drainMainQueue()
-        try expect(library.validateMenuItem(command), "cancel left export unavailable")
+        try withKeyWindow(window) {
+            try expect(library.validateMenuItem(command), "cancel left export unavailable")
+        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -807,6 +809,25 @@ enum SystemPhotoLibraryHostSelfTest {
         try wait("cancel did not stop the resource request") { slow.wasCancelled && window.attachedSheet == nil }
         let groups = try FileManager.default.contentsOfDirectory(atPath: root.path)
         try expect(groups == ["Camera"], "cancel published a partial group")
+        let failed = OriginalFixtureAccess(item: access.item, pause: true)
+        library.originals.access = failed
+        try withKeyWindow(window) { _ = NSApp.sendAction(action, to: command.target, from: command) }
+        try wait("failure chooser missing") { window.attachedSheet is NSOpenPanel }
+        guard let chooser = window.attachedSheet as? NSOpenPanel else { throw Failure("missing chooser") }
+        try withPanelSelection(root, in: chooser) {
+            window.endSheet(chooser, returnCode: .OK)
+            try wait("failure transfer did not begin") { failed.isPending && window.attachedSheet == nil }
+        }
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 150), styleMask: .titled, backing: .buffered, defer: true)
+        window.beginSheet(other)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        try expect(window.sheets == [other], "delayed progress queued over an unrelated sheet")
+        failed.fail()
+        try wait("failed transfer still busy") { !library.originals.isBusy }
+        try drainMainQueue()
+        try expect(window.sheets == [other], "transfer error displaced an unrelated sheet")
+        window.endSheet(other)
+        try wait("late transfer sheet after busy-host fallback") { window.attachedSheet == nil }
         source.permission = .denied
         try expect(!library.validateMenuItem(command), "export available without Photos permission")
     }
@@ -846,6 +867,14 @@ enum SystemPhotoLibraryHostSelfTest {
             return {}
         }
         try withKeyWindow(libraryWindow) {
+            let oldPicker = viewer.debugPickApplication
+            var picked = false
+            viewer.debugPickApplication = { _ in picked = true }
+            defer { viewer.debugPickApplication = oldPicker }
+            if let retainedOther = oldItems.last, let action = retainedOther.action {
+                NSApp.sendAction(action, to: retainedOther.target, from: retainedOther)
+            }
+            try expect(!picked, "a retained folder command must not open a picker behind Photos")
             delegate.menuNeedsUpdate(menu)
             let commands = menu.items.filter { !$0.isSeparatorItem }
             try expect(!commands.isEmpty && commands.allSatisfy { item in
@@ -853,6 +882,24 @@ enum SystemPhotoLibraryHostSelfTest {
             }, "Open With must offer copy commands targeting the active Photos window")
             retained = commands.first
             try expect(retained != nil, "missing retained Open With command")
+        }
+        let child = NSPanel(contentRect: .init(x: 0, y: 0, width: 220, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        defer { child.close() }
+        try expect(ViewerCommandContext(key: nil).target == nil, "missing key window cannot target the main viewer")
+        libraryWindow.beginSheet(child)
+        try withKeyWindow(child) {
+            delegate.menuNeedsUpdate(menu)
+            try expect(menu.items.isEmpty, "a sheet cannot run Open With on its host")
+            let sort = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).compactMap(\.submenu).first {
+                $0.items.contains { $0.action == #selector(ViewerViewController.setSortKey(_:)) }
+            }
+            if let sort { delegate.menuNeedsUpdate(sort) }
+            try expect(sort?.items.first?.title == L10n.t("photoLibrary.sortOrder", "图库默认顺序"), "sheet inherits Photos sort label")
+        }
+        libraryWindow.endSheet(child)
+        try withKeyWindow(child) {
+            delegate.menuNeedsUpdate(menu)
+            try expect(menu.items.isEmpty, "detached child has no command target")
         }
         try withKeyWindow(folderWindow) {
             if let retained { photos.openCopyWith(retained) }

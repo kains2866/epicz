@@ -65,7 +65,7 @@ enum ExifReader {
         }
         if let lens = exif?["LensModel"] as? String, !lens.isEmpty { s.lens = lens }
         var shot = [String]()
-        if let t = exif?["ExposureTime"] as? Double, t > 0 { shot.append(shutterText(t)) }
+        if let t = exif?["ExposureTime"] as? Double, let value = shutterText(t) { shot.append(value) }
         if let f = exif?["FNumber"] as? Double, f > 0 { shot.append(String(format: "ƒ/%.1f", f)) }
         if let list = exif?["ISOSpeedRatings"] as? [Any], let iso = list.compactMap({ $0 as? Int }).first {
             shot.append("ISO \(iso)")
@@ -166,7 +166,7 @@ enum ExifReader {
         let model = clean(tiff?["Model"]), make = clean(tiff?["Make"])
         let camera = row("exif.camera", "相机", model.map { m in (make.map { m.hasPrefix($0) } ?? false) ? m : [make, m].compactMap { $0 }.joined(separator: " ") })
         let lens = row("exif.lens", "镜头", clean(exif?["LensModel"]))
-        let shutter = (exif?["ExposureTime"] as? Double).flatMap { $0 > 0 ? shutterText($0) : nil }
+        let shutter = (exif?["ExposureTime"] as? Double).flatMap { shutterText($0) }
         let aperture = (exif?["FNumber"] as? Double).flatMap { $0 > 0 ? String(format: "ƒ/%.1f", $0) : nil }
         let iso = (exif?["ISOSpeedRatings"] as? [Any])?.compactMap { $0 as? Int }.first
         let focal = (exif?["FocalLength"] as? Double).flatMap { $0 > 0 ? $0 : nil }
@@ -488,8 +488,14 @@ enum ExifReader {
         }
     }
 
-    private static func shutterText(_ t: Double) -> String {
-        t >= 1 ? String(format: "%.1f s", t) : "1/\(Int((1 / t).rounded())) s"
+    static func shutterText(_ seconds: Double, locale: Locale = .current) -> String? {
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        if let denominator = Int(exactly: (1 / seconds).rounded()), denominator > 1,
+           abs(seconds * Double(denominator) - 1) < 0.001 {
+            return "1/\(denominator) s"
+        }
+        if seconds < 0.000001 { return String(format: "%.4g s", locale: locale, seconds) }
+        return seconds.formatted(.number.locale(locale).grouping(.never).precision(.fractionLength(1...6))) + " s"
     }
 
     private static func formatExifDate(_ s: String, seconds: Bool = false) -> String {

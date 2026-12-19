@@ -25,7 +25,9 @@ enum EpiczLUTRenderingSelfTest {
             ("closing the save sheet discards its queued export preview", { try await closeExportSheet(viewer) }),
             ("dismissing batch export discards a pending source preview", { try await closeBatchExport(viewer) }),
             ("closing a viewer clears the displayed LUT and cancels pending work", { try await closedViewerPreview(in: directory) }),
+            ("a queued preview releases its owner during a blocked decode", { try await releaseWaitingPreview(in: directory) }),
             ("single and batch export wait for the requested viewer LUT", { try await pendingViewerLUTExport(in: directory) }),
+            ("interactive imports reuse verified bytes across windows", { try await interactiveImports(in: directory) }),
         ]
         var failures = 0
         for (name, check) in checks {
@@ -100,6 +102,17 @@ enum EpiczLUTRenderingSelfTest {
         let fixture = try fixture(in: directory)
         await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.8)))).value
         try expect(lutPreviewHUD(in: viewer.view) != nil, "the rendered LUT did not show its canvas controls")
+        let leaving = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.4)))
+        viewer.showStartPage()
+        await leaving.value
+        try expect(leaving.isCancelled && viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil,
+                   "the start page retained a preview")
+        viewer.open(url: try viewerPhotos(in: directory)[1])
+        try await waitForPreview("next photo did not finish loading") {
+            viewer.imageView.unrotatedImage != nil && !viewer.imageView.isShowingDraft
+        }
+        try expect(viewer.imageView.lutPreviewImage == nil, "the new source inherited an old preview")
+        await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.8)))).value
         let pending = try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.5)))
         window.close()
         try expect(pending.isCancelled && viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil,
@@ -107,6 +120,84 @@ enum EpiczLUTRenderingSelfTest {
         await pending.value
         try expect(viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil,
                    "a cancelled LUT reappeared after closing")
+    }
+
+    @MainActor
+    private static func interactiveImports(in directory: URL) async throws {
+        let root = directory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = EpiczLUTStore(rootDirectory: root.appendingPathComponent("store"))
+        let a = EpiczLUTPanel(store: store), b = EpiczLUTPanel(store: store)
+        defer { a.close(); b.close() }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let views = try [a, b].map { descendants(try unwrap($0.window?.contentView)) }
+        let buttons = views.flatMap { $0.compactMap { $0 as? NSButton }.filter { $0.title == L10n.t("lut.panel.import", "导入 .cube…") } }
+        try await waitForPreview("library unavailable") { buttons.count == 2 && buttons.allSatisfy(\.isEnabled) }
+        var choices: [EpiczLUTAsset] = []
+        for panel in [a, b] { panel.onChange = { if let asset = $0?.asset { choices.append(asset) } } }
+        let source = root.appendingPathComponent("Sun.cube"), other = root.appendingPathComponent("Moon.cube")
+        let bytes = cube("0 1 0")
+        try bytes.write(to: source)
+        try bytes.write(to: other)
+        a.importCube(from: source)
+        b.importCube(from: other)
+        try await waitForPreview("parallel import failed") { choices.count == 2 && buttons.allSatisfy(\.isEnabled) }
+        let cubes = store.rootDirectory.appendingPathComponent("Cubes")
+        try expect(choices[0] == choices[1] && (try FileManager.default.contentsOfDirectory(atPath: cubes.path)).count == 1,
+                   "identical interactive imports allocated two files")
+        let first = choices[0]
+        let menus = try views.map { try unwrap($0.compactMap { $0 as? NSPopUpButton }.first) }
+        let field = try unwrap(views[0].compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        func press(_ key: String) throws {
+            let button = try unwrap(views[0].compactMap { $0 as? NSButton }.first { $0.title == L10n.t(key, "") })
+            try expect(button.isEnabled && button.sendAction(button.action, to: button.target), "preset command disabled")
+        }
+        field.stringValue = "Morning"
+        try press("lut.panel.save")
+        try await waitForPreview("saving did not refresh both panels") { menus.allSatisfy { $0.itemTitles.contains("Morning") } && buttons.allSatisfy(\.isEnabled) }
+        let saved = try unwrap(store.loadPresets().first)
+        field.stringValue = "Evening"
+        try press("lut.panel.rename")
+        try await waitForPreview("rename did not refresh both panels") { menus.allSatisfy { $0.itemTitles.contains("Evening") } && buttons.allSatisfy(\.isEnabled) }
+        try expect(store.loadPresets().map(\.id) == [saved.id], "renaming changed the preset identity")
+        let sameName = root.appendingPathComponent(first.name + ".cube")
+        try cube("1 1 0").write(to: sameName)
+        a.importCube(from: sameName)
+        try await waitForPreview("different bytes were ignored") { choices.count == 3 && buttons.allSatisfy(\.isEnabled) }
+        try expect(choices[2].name == first.name && choices[2].id != first.id, "same-name imports lost distinct content")
+        let second = choices[2]
+        func archive(_ remove: Bool, _ asset: EpiczLUTAsset, blocked: Bool = false) async throws {
+            a.setArchived(remove, asset: asset)
+            try await waitForPreview("asset change never finished") { buttons.allSatisfy(\.isEnabled) }
+            try expect(store.archivedAssets().contains(asset) == (remove && !blocked), "asset guard or recovery failed")
+        }
+        try await archive(true, second, blocked: true)
+        a.clearSelection()
+        b.clearSelection()
+        try await archive(true, first, blocked: true)
+        let exports = EpiczExportPresetStore(directory: root)
+        try exports.save(EpiczExportPreset(name: "Test", format: .jpeg, quality: 85, options: .saved,
+                                          lut: .init(assetID: second.id, assetName: second.name, intensity: 0.4)))
+        try await archive(true, second, blocked: true)
+        try exports.delete(named: "Test")
+        let snapshot = try store.cubeData(second)
+        try await archive(true, second)
+        try expect(menus.allSatisfy { $0.itemTitles.filter { $0 == first.name }.count == 1 }, "peer retained archived item")
+        try expect(store.cubeData(second) == snapshot && (try Data(contentsOf: sameName)) == snapshot, "archive lost recipe or source bytes")
+        try await archive(false, second)
+        try expect(menus.allSatisfy { Set($0.itemTitles.filter { $0.hasPrefix(first.name + " · ") }).count == 2 }, "peer did not restore the asset")
+        try await archive(true, second)
+        b.importCube(from: sameName)
+        try await waitForPreview("reimport failed to restore same UUID") { choices.count == 4 && choices.last == second && buttons.allSatisfy(\.isEnabled) }
+        let broken = cubes.appendingPathComponent("\(first.id.uuidString).cube")
+        try Data("bad".utf8).write(to: broken)
+        try bytes.write(to: source)
+        let legacy = try store.importCube(from: source).asset
+        let preset = try store.savePreset(named: "Legacy", lut: legacy, intensity: 1)
+        b.importCube(from: source)
+        try await waitForPreview("legacy import did not complete") { choices.count == 5 }
+        try expect(choices.last == legacy && (try store.loadPresets()).contains(preset) && (try Data(contentsOf: broken)) == Data("bad".utf8),
+                   "import reused corrupt data or rewrote an old ID")
     }
 
     @MainActor
@@ -235,6 +326,36 @@ enum EpiczLUTRenderingSelfTest {
         try expect(viewer.exportAccessory != nil, "Off did not clear the failed import")
         try await dismissSavePanel()
         try expect(failures.isEmpty, "export did not block and explain: \(failures.joined(separator: ", "))")
+
+        let supplied = EpiczLUTPanel.Selection(asset: next.lut, lut: try store.load(next.lut), intensity: 0.75)
+        let slider = try unwrap(descendants(content).compactMap { $0 as? NSSlider }.first)
+        let originalChange = lutPanel.onChange
+        var changes = 0
+        lutPanel.onChange = { changes += 1; originalChange?($0) }
+        try choose(first.name)
+        lutPanel.showSelection(supplied)
+        try expect(lutPanel.exportBlockReason == nil && slider.isEnabled, "supplied selection remained blocked by the previous load")
+        try choose(missing.name)
+        panel.close()
+        viewer.toggleLUTPanel(nil)
+        lutPanel.onChange = { changes += 1; originalChange?($0) }
+        lutPanel.showSelection(supplied)
+        let imported = root.appendingPathComponent("Deferred.cube")
+        try cube("1 1 0").write(to: imported)
+        let importButton = try unwrap(descendants(content).compactMap { $0 as? NSButton }.first { $0.title == L10n.t("lut.panel.import", "导入 .cube…") })
+        try await waitForPreview("library did not reopen") { importButton.isEnabled }
+        lutPanel.importCube(from: imported)
+        lutPanel.showSelection(supplied)
+        try await waitForPreview("superseded import did not populate the library") { importButton.isEnabled && popup.itemTitles.contains("Deferred") }
+        lutPanel.importCube(from: invalidCube)
+        lutPanel.showSelection(supplied)
+        try await waitForPreview("superseded failed import did not finish") { importButton.isEnabled && viewer.imageView.lutPreviewImage != nil }
+        try expect(changes == 4 && popup.title == next.lut.name && slider.doubleValue == 0.75 && lutPanel.exportBlockReason == nil
+                   && !descendants(content).contains { ($0 as? NSTextField)?.stringValue == importFailed }, "stale work overwrote the supplied filter or error state")
+        viewer.selectAll(nil)
+        batch = nil
+        viewer.exportAs(nil)
+        try await waitForPreview("supplied selection did not reach export") { batch?.options.selectedLUT == supplied.exportReference }
     }
 
     @MainActor
@@ -339,7 +460,7 @@ enum EpiczLUTRenderingSelfTest {
         let currentBytes = try Data(contentsOf: files[0])
         try expect(viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil && currentBytes == originalBytes,
                    "a cancelled render reappeared or changed the original file")
-        await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0)))).value
+        try expect(viewer.setViewerLUT(fixture.selection(intensity: 0)) == nil, "zero strength launched a render")
         try expect(lutPreviewHUD(in: viewer.view) == nil, "zero intensity presented an active LUT preview")
         viewer.setViewerLUT(nil)
     }
@@ -366,6 +487,20 @@ enum EpiczLUTRenderingSelfTest {
         let command = NSMenuItem(title: "", action: #selector(viewer.exportAs(_:)), keyEquivalent: "")
         let copyTitle = L10n.t("menu.exportCopy", "导出副本…")
         try expect(viewer.validateMenuItem(command) && command.title == copyTitle, "the file command did not identify the export as a copy")
+        let hidden = fixture.managed.appendingPathExtension("hidden")
+        try FileManager.default.moveItem(at: fixture.managed, to: hidden)
+        viewer.setViewerLUT(fixture.selection(intensity: 0))
+        try expect(viewer.activeExportLUT == nil, "zero strength retained the export reference")
+        viewer.exportAs(nil)
+        let inactive = try unwrap(viewer.exportAccessory, "zero intensity blocked export")
+        try await waitForPreview("zero intensity export sheet did not attach") { window.attachedSheet is NSSavePanel }
+        try inactive.validateConfirmation()
+        try expect(inactive.options.selectedLUT == nil && inactive.options.options.effect == nil,
+                   "zero intensity inherited a missing managed LUT")
+        (window.attachedSheet as? NSSavePanel)?.cancel(nil)
+        try await waitForPreview("zero intensity save panel did not dismiss") { viewer.exportAccessory == nil }
+        try FileManager.default.moveItem(at: hidden, to: fixture.managed)
+        await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.625)))).value
         viewer.exportAs(nil)
         let accessory = try unwrap(viewer.exportAccessory, "single export accessory did not open")
         try await waitForPreview("save panel did not attach") { window.attachedSheet is NSSavePanel }
@@ -700,6 +835,9 @@ enum EpiczLUTRenderingSelfTest {
             ("viewer requests release decoded source pixels after rendering", {
                 try await releaseViewerSource(in: directory)
             }),
+            ("sixty slider changes share a bounded source and deliver the final strength", {
+                try await sliderBurst(in: directory)
+            }),
             ("tiled viewer matches export across tile boundaries, EXIF rotation and crop", {
                 try await tiledViewerParity(in: directory)
             }),
@@ -708,7 +846,7 @@ enum EpiczLUTRenderingSelfTest {
             }),
             ("a missing LUT blocks single and batch exports", { try missingExport(in: directory) }),
             ("a batch export reports the reason a LUT failed", { try batchLUTError(in: directory) }),
-            ("the export pane keeps its last good image and retries a restored LUT", {
+            ("the export pane clears stale pixels and retries a restored LUT", {
                 try await missingExportPreview(in: directory)
             }),
             ("the export pane applies a nonlinear LUT before downsampling for display", {
@@ -754,16 +892,17 @@ enum EpiczLUTRenderingSelfTest {
     private final class DecodeProbe: @unchecked Sendable {
         let resume = DispatchSemaphore(value: 0)
         private let lock = NSLock()
-        private var started = false
+        private var opens = 0
         private weak var image: CGImage?
 
-        var hasStarted: Bool { lock.withLock { started } }
+        var openCount: Int { lock.withLock { opens } }
+        var hasStarted: Bool { openCount > 0 }
         var holdsImage: Bool { lock.withLock { image != nil } }
 
         func track(_ image: CGImage) {
             lock.withLock {
                 self.image = image
-                started = true
+                opens += 1
             }
         }
     }
@@ -776,6 +915,32 @@ enum EpiczLUTRenderingSelfTest {
             started.set()
             _ = resume.wait(timeout: .now() + 5)
         }
+    }
+
+    @MainActor
+    private static func releaseWaitingPreview(in directory: URL) async throws {
+        let file = try viewerPhotos(in: directory)[0]
+        let selection = try fixture(in: directory).selection(intensity: 0.8)
+        let source = EpiczLUTRendering.ViewerSource(url: file, revision: UUID(), turns: 0, degrees: 0,
+                                                    crop: nil, displayLongEdge: 32)
+        let gate = PreviewGate()
+        defer { gate.resume.signal() }
+        var preview: EpiczLUTRendering.Preview? = .init()
+        weak var owner = preview
+        var published = false
+        let running = try unwrap(preview).request(source: source, selection: selection, load: { _ in
+            gate.pause()
+            return nil
+        }, completion: { _ in published = true })
+        try await waitForPreview("decode never started") { gate.started.isSet }
+        let queued = try unwrap(preview).request(source: source, selection: selection) { _ in published = true }
+        try await waitForPreview("second request never queued") { preview?.hasWaitingRequest == true }
+        preview = nil
+        try expect(owner == nil && queued.isCancelled, "queued request kept its owner alive")
+        await queued.value
+        gate.resume.signal()
+        await running.value
+        try expect(!published, "a released preview delivered a stale result")
     }
 
     @MainActor
@@ -808,6 +973,71 @@ enum EpiczLUTRenderingSelfTest {
         probe.resume.signal()
         await blocked.value
         try expect(!staleCallback, "the cancelled decoder published a preview")
+    }
+
+    @MainActor
+    private static func sliderBurst(in directory: URL) async throws {
+        let fixture = try fixture(in: directory)
+        let photo = directory.appendingPathComponent("\(UUID()).png")
+        let context = try unwrap(CGContext(data: nil, width: 3072, height: 2048, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: EpiczLUT.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 0.12, green: 0.8, blue: 0.3, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 3072, height: 2048))
+        let original = try unwrap(context.makeImage())
+        _ = try unwrap(ImageExporter.export(original, source: nil, to: photo, uti: "public.png", quality: 100,
+                                            options: ExportOptions(keepMetadata: false)))
+        let source = EpiczLUTRendering.ViewerSource(url: photo, revision: UUID(), turns: 1, degrees: 0, crop: nil, displayLongEdge: 800)
+        let probe = DecodeProbe()
+        let load: @Sendable (URL) -> CGImage? = { url in
+            guard let image = ImageLoader.decodedFull(url: url) else { return nil }
+            probe.track(image)
+            return image
+        }
+        let preview = EpiczLUTRendering.Preview()
+        var final: Result<CGImage, Error>?
+        var latency = 0.0, longest = 0.0
+        for step in 1...60 {
+            let start = CFAbsoluteTimeGetCurrent()
+            let task = preview.request(source: source, selection: fixture.selection(intensity: Double(step) / 80), load: load) { result in
+                if step == 60 { final = result }
+            }
+            longest = max(longest, CFAbsoluteTimeGetCurrent() - start)
+            if step < 60 { try await Task.sleep(nanoseconds: 8_000_000) }
+            else { await task.value; latency = CFAbsoluteTimeGetCurrent() - start }
+        }
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        print("LUTBURST opens=\(probe.openCount) lastMs=\(latency * 1000) submitMaxMs=\(longest * 1000) peakMiB=\(usage.ru_maxrss / 1048576)")
+        let output = try unwrap(final).get()
+        var baseline: Result<CGImage, Error>?
+        let fresh = EpiczLUTRendering.Preview()
+        await fresh.request(source: source, selection: fixture.selection(intensity: 0.75)) { baseline = $0 }.value
+        try expect(rasterBytes(output) == rasterBytes(unwrap(baseline).get()), "last slider frame lost precision")
+        try expect(probe.openCount == 1, "repeatedly decoded the same version")
+        let changed = EpiczLUTRendering.ViewerSource(url: photo, revision: source.revision, turns: 0, degrees: 0, crop: nil, displayLongEdge: 800)
+        await preview.request(source: changed, selection: fixture.selection(intensity: 0.75), load: load) { final = $0 }.value
+        try expect(probe.openCount == 2 && (try unwrap(final).get()).width == 800, "rotation did not invalidate the cached raster")
+        try Data(contentsOf: photo).write(to: photo, options: .atomic)
+        await preview.request(source: changed, selection: fixture.selection(intensity: 0.75), load: load) { final = $0 }.value
+        try expect(probe.openCount == 3, "replacing the file did not invalidate its cached raster")
+        preview.cancel()
+        try expect(!probe.holdsImage, "cancel retained a prepared image")
+
+        let photos = EpiczLUTRendering.Preview()
+        longest = 0
+        final = nil
+        for step in 1...60 {
+            let start = CFAbsoluteTimeGetCurrent()
+            let task = photos.request(image: original, selection: fixture.selection(intensity: Double(step) / 80)) { result in
+                if step == 60 { final = result }
+            }
+            longest = max(longest, CFAbsoluteTimeGetCurrent() - start)
+            if step < 60 { try await Task.sleep(nanoseconds: 8_000_000) }
+            else { await task.value; latency = CFAbsoluteTimeGetCurrent() - start }
+        }
+        getrusage(RUSAGE_SELF, &usage)
+        print("LUTBURST Photos opens=0 lastMs=\(latency * 1000) submitMaxMs=\(longest * 1000) peakMiB=\(usage.ru_maxrss / 1048576)")
+        try expect(pixelBytes(unwrap(final).get()) == pixelBytes(fixture.lut.render(original, intensity: 0.75)), "Photos lost the final strength")
     }
 
     @MainActor
@@ -1100,12 +1330,12 @@ enum EpiczLUTRenderingSelfTest {
         try FileManager.default.removeItem(at: fixture.managed)
         pane.render(force: true)
         try await waitForPreview { pane.lastImage !== good || pane.debugCaption != caption }
-        try expect(pane.lastImage === good, "a failed LUT replaced the last good image")
+        try expect(pane.lastImage == nil && pane.debugOutputSize == nil, "a failed LUT left stale pixels or dimensions")
         try expect(pane.debugCaption.contains(L10n.t("exp.preset.lutUnavailable", "LUT 无法使用")),
                    "the preview did not report the failed LUT")
         try cube("0 1 0").write(to: fixture.managed)
         pane.render()
-        try await waitForPreview { pane.lastImage !== good }
+        try await waitForPreview { pane.lastImage != nil && pane.lastImage !== good }
         try expect(pane.debugCaption == caption, "the failure caption survived a successful render")
     }
 

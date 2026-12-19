@@ -10,7 +10,7 @@ private final class Asset: PHAsset, @unchecked Sendable {
     var requests = [Bool]()
     var cancelled = [PHContentEditingInputRequestID]()
     var callback: ((PHContentEditingInput?, [AnyHashable: Any]) -> Void)?
-    override var localIdentifier: String { "fixture" }
+    override var localIdentifier: String { "0" }
     override var pixelWidth: Int { 64 }
     override var pixelHeight: Int { 48 }
     override var mediaType: PHAssetMediaType { .image }
@@ -65,6 +65,80 @@ private final class Access: LiveEditingAccess, @unchecked Sendable {
 }
 
 final class LiveEditingTests: XCTestCase {
+    #if DEBUG
+    @MainActor func testViewerKeepsDraftOnDisappearanceAndResumesOnlyFirstSourceChange() async throws {
+        _ = NSApplication.shared
+        let access = Access(), source = FakeLibrary(), renderer = Renderer()
+        access.asset.adjusted = false
+        source.liveEditingAccess = access
+        let viewer = SystemPhotoLibraryViewController(source: source, preferences: UserDefaults(suiteName: UUID().uuidString)!)
+        let host = ViewerWindowController()
+        let window = try XCTUnwrap(host.window)
+        host.contentViewController = viewer
+        window.alphaValue = 0
+        host.showWindow(nil)
+        defer { viewer.stop(); host.close() }
+        source.loads.last?.finish([], FakeAssets(count: 1, size: access.target.item.pixelSize, modificationDate: access.asset.revision, liveIDs: ["0"]))
+        viewer.beginEdit()
+        let sheet = try XCTUnwrap(viewer.liveEditor)
+        sheet.draft.attach(renderer)
+        sheet.draft.preview(0.7)
+        viewer.viewWillDisappear()
+        viewer.viewDidAppear()
+        XCTAssertTrue(viewer.protectsEditDraft)
+        XCTAssertEqual(sheet.draft.exposure.ev, 0.7)
+        let review = try XCTUnwrap(AppDelegate.updateBlocker(in: NSApp)?.resolve)
+        review { XCTFail("Choosing Stay must not resume the update") }
+        XCTAssertFalse(viewer.allowWindowClose())
+        let panel = try XCTUnwrap(window.attachedSheet)
+        let decision = try XCTUnwrap(panel.attachedSheet)
+        panel.endSheet(decision, returnCode: .alertThirdButtonReturn)
+        for _ in 0..<100 where panel.attachedSheet != nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        await Task.yield()
+        XCTAssertTrue(viewer.protectsEditDraft)
+        renderer.previews.last?(.success { _ in })
+        let next = FakeLibrary()
+        host.openSystemLibrary(using: next)
+        viewer.requestQuit { XCTFail("a second action cannot supersede the source change") }
+        viewer.onClose = { XCTFail("close superseded source change") }
+        viewer.closePhotosOrWindow(nil)
+        panel.endSheet(try XCTUnwrap(panel.attachedSheet), returnCode: .alertSecondButtonReturn)
+        for _ in 0..<150 where next.authorizations == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(next.authorizations, 1)
+        XCTAssertFalse(viewer.protectsEditDraft)
+        XCTAssertNil(AppDelegate.updateBlocker(in: NSApp))
+        XCTAssertTrue(renderer.saves.isEmpty)
+    }
+    #endif
+
+    @MainActor func testLeaveDecisionAfterFailedRevertAndRepeatedRequests() async throws {
+        _ = NSApplication.shared
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        host.alphaValue = 0
+        host.orderFront(nil)
+        defer { host.close() }
+        let access = Access(), renderer = Renderer(), sheet = LiveEditSheet(target: access.target, current: { true })
+        var finishes = [Bool]()
+        sheet.present(in: host) { finishes.append($0) }
+        let parent = try XCTUnwrap(host.attachedSheet)
+        sheet.draft.attach(renderer)
+        renderer.previews.last?(.success { _ in })
+        access.beforeTransaction = { [weak access] in access?.member = false }
+        sheet.draft.revert()
+        let drained = expectation(description: "failed revert")
+        SystemPhotoLibraryEditing.writes.notify(queue: .main) { drained.fulfill() }
+        await fulfillment(of: [drained], timeout: 2)
+        let done = expectation(description: "leave once after detachment")
+        sheet.requestQuit { XCTAssertNil(host.attachedSheet); done.fulfill() }
+        sheet.requestQuit { XCTFail("overwrote the active leave request") }
+        let decision = try XCTUnwrap(parent.attachedSheet)
+        parent.endSheet(decision, returnCode: .alertSecondButtonReturn)
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(finishes, [false])
+        XCTAssertEqual(access.reverts, 0)
+    }
+
     @MainActor func testSheetUsesMockInputAndDismissesOnCancel() async throws {
         _ = NSApplication.shared
         let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered, defer: true)
@@ -73,8 +147,9 @@ final class LiveEditingTests: XCTestCase {
         host.orderFront(nil)
         defer { host.close() }
         let access = Access(), sheet = LiveEditSheet(target: access.target, current: { true })
+        let dismissed = expectation(description: "sheet detached")
         var saved: Bool?
-        sheet.present(in: host) { saved = $0 }
+        sheet.present(in: host) { saved = $0; dismissed.fulfill() }
         let panel = try XCTUnwrap(host.attachedSheet)
         let stack = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSStackView }.first)
         let player = try XCTUnwrap(stack.arrangedSubviews.first as? PHLivePhotoView)
@@ -83,6 +158,7 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertEqual(access.asset.requests, [false])
         sheet.draft.cancel()
         XCTAssertEqual(access.asset.cancelled, [1])
+        await fulfillment(of: [dismissed], timeout: 3)
         XCTAssertEqual(saved, false)
     }
 
@@ -107,7 +183,9 @@ final class LiveEditingTests: XCTestCase {
         sheet.draft.preview(0.2)
         renderer.previews.last?(.success { _ in })
         sheet.draft.save()
+        host.attachedSheet?.performClose(nil)
         sheet.requestQuit { XCTAssertTrue(saved); finished.fulfill() }
+        sheet.requestQuit { XCTFail("second request replaced the first") }
         renderer.saves.last?(.success {})
         await fulfillment(of: [finished], timeout: 2)
         XCTAssertEqual(sheet.draft.phase, .closed)
@@ -130,7 +208,15 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertEqual(sheet.draft.phase, .failed)
         sheet.requestQuit { XCTFail("Quit must preserve the failed revert") }
         XCTAssertEqual(sheet.draft.phase, .failed)
-        sheet.draft.cancel()
+        XCTAssertTrue(sheet.draft.canRetryRevert)
+        access.beforeTransaction = nil
+        access.member = true
+        sheet.draft.revert()
+        let retried = expectation(description: "explicit retry published once")
+        SystemPhotoLibraryEditing.writes.notify(queue: .main) { retried.fulfill() }
+        await fulfillment(of: [retried], timeout: 2)
+        XCTAssertEqual(access.reverts, 1)
+        XCTAssertEqual(sheet.draft.phase, .closed)
     }
 
     func testScopeAndOriginalPairCheckedInsideRevert() throws {
@@ -215,6 +301,49 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertEqual(access.asset.requests, [false, true])
         XCTAssertEqual(access.asset.cancelled, [2])
         XCTAssertEqual(draft.phase, .closed)
+    }
+
+    @MainActor func testCoalescedExposureAndOutOfOrderPlayback() async {
+        let draft = LiveDraft(target: Access().target, current: { true }), renderer = Renderer()
+        var played = [Double]()
+        draft.play = { [weak draft] _ in if let draft { played.append(draft.exposure.ev) } }
+        draft.attach(renderer)
+        renderer.previews[0](.success { _ in })
+        draft.preview(0.2)
+        draft.preview(0.8)
+        draft.preview(-0.24, coalescing: true)
+        draft.preview(-0.29, coalescing: true)
+        draft.preview(-0.3, coalescing: true)
+        draft.save()
+        XCTAssertEqual(renderer.previews.count, 3)
+        XCTAssertTrue(renderer.saves.isEmpty)
+        XCTAssertEqual(draft.exposure.ev, -0.3)
+        draft.flushPreview()
+        draft.flushPreview()
+        XCTAssertEqual(renderer.previews.count, 4)
+        for callback in renderer.previews.dropFirst().reversed() { callback(.success { _ in }) }
+        XCTAssertEqual(played, [0, -0.3])
+        draft.save()
+        XCTAssertEqual(renderer.rendered?.ev, -0.3)
+        draft.cancel()
+    }
+
+    @MainActor func testFailedPreviewRetainsPriorExposureOnlyWhileAuthorized() async {
+        let access = Access(), renderer = Renderer(), draft = LiveDraft(target: access.target, current: { true })
+        draft.attach(renderer)
+        draft.preview(0.8)
+        renderer.previews.last?(.success { _ in })
+        draft.preview(-0.3, coalescing: true)
+        XCTAssertEqual(draft.displayedExposure?.ev, 0.8)
+        XCTAssertFalse(draft.canSave)
+        draft.flushPreview()
+        renderer.previews.last?(.failure(LibraryEditingError.encoding))
+        XCTAssertEqual(draft.displayedExposure?.ev, 0.8)
+        XCTAssertFalse(draft.canSave)
+        access.status = .denied
+        XCTAssertFalse(draft.revalidate())
+        XCTAssertNil(draft.displayedExposure)
+        draft.cancel()
     }
 
     @MainActor func testSupersededPreviewAndCancelledRenderCannotPublish() async {

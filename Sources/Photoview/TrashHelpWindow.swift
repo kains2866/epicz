@@ -151,14 +151,20 @@ final class TrashHelpWindowController: NSWindowController {
 
     /// 把最近一次删除的文件挪回原处（跨卷也能挪，系统会复制回来）
     @objc private func restoreLastTrash(_ sender: Any?) {
-        defer { rebuild() }
-        let alert = NSAlert()
-        do {
-            let result = try ViewerViewController.restoreRecentTrash()
-            alert.messageText = L10n.f("trashhelp.restoredTitle", "已放回 %d 个文件", result?.1.restored.count ?? 0)
-            alert.informativeText = result?.1.blockedReason ?? L10n.t("trashhelp.restoredBody", "回到 Flipic 就能看到；列表会自动刷新。")
-        } catch { alert.messageText = error.localizedDescription }
-        alert.addButton(withTitle: L10n.t("trashhelp.ok", "好"))
-        alert.runModal()
+        guard let window, window.attachedSheet == nil, !Trash.busy else { return }
+        TrashBrowserWindowController.recover { [weak self, weak window] result in
+            guard let self, let window, window.isVisible, window.attachedSheet == nil else { return }
+            self.rebuild()
+            let alert = NSAlert()
+            if result.count > 0 {
+                alert.messageText = L10n.f("trashhelp.restoredTitle", "已放回 %d 个文件", result.count)
+                alert.informativeText = result.outcome.blockedReason ?? L10n.t("trashhelp.restoredBody", "回到 Flipic 就能看到；列表会自动刷新。")
+            } else {
+                alert.messageText = L10n.t("trashhelp.noneRestored", "没有文件被放回")
+                alert.informativeText = result.outcome.blockedReason ?? L10n.t("trashbrowse.noRecent", "最近 90 天内没有可列出的照片。可在访达中查看废纸篓。")
+            }
+            alert.addButton(withTitle: L10n.t("trashhelp.ok", "好"))
+            alert.beginSheetModal(for: window)
+        }
     }
 }

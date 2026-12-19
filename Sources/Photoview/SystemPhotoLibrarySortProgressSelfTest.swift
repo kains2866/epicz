@@ -52,8 +52,23 @@ enum SystemPhotoLibrarySortProgressSelfTest {
         func busy() -> Bool { spinner()?.isHiddenOrHasHiddenAncestor == false }
 
         check(!busy(), "idle library order hides filename progress")
+        preferences.set(SortKey.modified.rawValue, forKey: "sortKey")
+        SettingsWindowController.notify(.sort)
+        check(source.loads.last?.sort.key == .modificationDate, "supported shared sort applies to a following window")
+        source.loads.last?.finish(albums, assets)
+        let requests = source.requests.count
+        SettingsWindowController.notify(.backdrop)
+        SettingsWindowController.notify(.hdr)
+        check(canvas.allowsBackdrop && viewer.displayedAsset?.id == "0" && source.requests.dropFirst(requests).allSatisfy { !$0.network },
+              "backdrop and display settings preserve the photo and never download")
+        preferences.set(SortKey.size.rawValue, forKey: "sortKey")
+        SettingsWindowController.notify(.sort)
+        check(source.loads.last?.sort.key == .modificationDate, "folder-only criteria do not reorder an album")
         sort(SortKey.name.rawValue)
         let first = source.loads.last
+        preferences.set(SortKey.captureDate.rawValue, forKey: "sortKey")
+        SettingsWindowController.notify(.sort)
+        check(source.loads.last?.sort.key == .name, "explicit pending name sort wins over a shared setting")
         check(busy() && spinner()?.accessibilityLabel()?.isEmpty == false, "pending filename sort shows accessible progress")
         check(sortButton.isEnabled && canvas.unfilteredDisplayImage === image, "sort leaves controls and current photo available")
         root.layoutSubtreeIfNeeded()

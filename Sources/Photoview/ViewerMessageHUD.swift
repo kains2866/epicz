@@ -43,6 +43,26 @@ class ViewerMessageHUD: NSVisualEffectView {
         interactive ? super.hitTest(point) : nil
     }
 
+    func showPauseIndicator(in host: NSView) {
+        if superview == nil {
+            identifier = NSUserInterfaceItemIdentifier("slideshow.paused")
+            host.addSubview(self)
+            NSLayoutConstraint.activate([
+                centerXAnchor.constraint(equalTo: host.centerXAnchor),
+                topAnchor.constraint(equalTo: host.topAnchor, constant: 48),
+                widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
+            ])
+            setAccessibilityElement(true)
+            setAccessibilityRole(.staticText)
+        }
+        let text = SlideshowHint.paused.text
+        message.stringValue = text
+        setAccessibilityLabel(text)
+        isHidden = false
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
     @discardableResult
     func install(in view: NSView) -> NSLayoutConstraint {
         view.addSubview(self)

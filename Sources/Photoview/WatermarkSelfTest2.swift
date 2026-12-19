@@ -48,6 +48,26 @@ extension ViewerViewController {
         let host = tv.window
         T.info("real panel: accessory window title=「\(host?.title ?? "-")」 class=\(host.map { String(describing: type(of: $0)) } ?? "-") isPanel=\(host === panel) sheet=\(panel.sheetParent != nil) accessory frame=\(acc.view.frame.size) windowFrame=\(host?.frame.size ?? .zero)")
         T.check(host?.firstResponder === tv, "real panel: the multi-line field can take focus inside the save panel")
+        let beforeEdit = row.job
+        row.debugSelect(row.popup.numberOfItems - 1)
+        if let editor = row.presentation.editor, let editorWindow = editor.window {
+            T.check(NSApp.modalWindow == nil && (try? acc.validateConfirmation()) == nil,
+                    "real panel: editing blocks only the parent Save action")
+            editor.debugFlushPreview()
+            T.check(editor.debugPreviewCaption.contains(shown.lastPathComponent), "real panel: editor uses the exporting photo")
+            editor.kindSeg.selectedSegment = 1
+            editor.debugCommit()
+            editor.chooseImage()
+            T.spin(3) { editorWindow.attachedSheet != nil }
+            let picker = editorWindow.attachedSheet as? NSOpenPanel
+            T.check(picker != nil && NSApp.modalWindow == nil, "logo picker belongs to the editor")
+            picker?.cancel(nil)
+            T.spin(3) { editorWindow.attachedSheet == nil }
+            editor.cancelChanges()
+            T.spin(3) { !row.presentation.busy }
+            T.check(!row.presentation.busy && panel.sheetParent != nil && row.job == beforeEdit && host?.firstResponder === tv,
+                    "real panel: cancelling the picker and draft restores focus and parent settings")
+        } else { T.check(false, "real panel: editor was not presented") }
         if let host {
             let before = tv.string
             for (code, chars) in [(UInt16(36), "\r"), (UInt16(0), "x")] {
@@ -172,6 +192,21 @@ extension ViewerViewController {
         T.spin(1.0)
         T.check(T.shootWindow(alert.window, shots.appendingPathComponent("batch-dialog-\(lang).png")), "shot: batch dialog with the watermark row")
         T.layoutCheck(alert.window.contentView!, "batch dialog")
+        func chooseButton(_ view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == L10n.t("bc.choose", "选择…") { return button }
+            return view.subviews.lazy.compactMap { chooseButton($0) }.first
+        }
+        let before = try? bacc.settings
+        chooseButton(bacc.view)?.performClick(nil)
+        T.spin(3) { alert.window.attachedSheet != nil }
+        let picker = alert.window.attachedSheet as? NSOpenPanel
+        T.check(picker?.canChooseDirectories == true && !alert.buttons[0].isEnabled && NSApp.modalWindow == nil,
+                "folder selection blocks only this batch")
+        picker?.cancel(nil)
+        T.spin(3) { !bacc.options.watermarkRow.presentation.busy }
+        let after = try? bacc.confirmedSettings()
+        T.check(alert.buttons[0].isEnabled && before != nil && bacc.outDir == before?.outDir && after?.options == before?.options,
+                "folder cancellation preserves the chosen destination and options")
         let heightWith = alert.window.frame.height
         bacc.options.watermarkRow.debugSelect(0)
         T.spin(0.4)
@@ -207,10 +242,10 @@ extension ViewerViewController {
         #endif
 
         // ---- 编辑窗口
-        WatermarkEditor.photoProvider = { idcard }
         let ed = WatermarkEditor.shared
         ed.skipDeleteConfirm = true
-        ed.show(selecting: id.id)
+        ed.prepare(selecting: id.id, source: .init(photo: .init(url: idcard)))
+        ed.showWindow(nil)
         ed.debugFlushPreview()
         T.spin(8) { ed.debugPreviewDecoded }
         ed.debugFlushPreview()
@@ -226,7 +261,8 @@ extension ViewerViewController {
             T.check(T.shootWindow(ed.window, shots.appendingPathComponent("editor-\(n)-\(lang).png")), "shot: editor with \(n)")
             if i == 0 { T.layoutCheck(ed.window!.contentView!, "editor"); T.layoutCheck(ed.debugForm, "editor form") }
         }
-        // 改控件 → 存进样式 → 预览跟着变
+        // 编辑草稿，只刷新本地预览
+        let draft = ed.store
         ed.debugSelect(0)
         T.spin(0.3)
         ed.debugFlushPreview()
@@ -234,31 +270,35 @@ extension ViewerViewController {
         ed.opacitySlider.doubleValue = 0.9
         ed.debugCommit()
         ed.debugFlushPreview()
-        T.check(store.style(id: id.id)?.opacity == 0.9, "editor: moving the opacity slider updates the saved style")
+        T.check(draft.style(id: id.id)?.opacity == 0.9 && store.style(id: id.id) == id, "editor: moving the slider updates only the draft")
         if let a = beforePrev, let b = ed.lastPreview { T.check(T.changes(a, b, threshold: 3).count > 500, "editor: the preview re-renders when a control changes") } else { T.check(false, "editor: preview missing") }
         ed.debugType("Line A\nLine B")
-        T.check(store.style(id: id.id)?.text == "Line A\nLine B", "editor: multi-line text is saved")
+        T.check(draft.style(id: id.id)?.text == "Line A\nLine B", "editor: draft keeps multi-line text")
         ed.debugTypeName("自定义名")
-        T.check(store.style(id: id.id)?.name == "自定义名", "editor: renaming is saved")
+        T.check(draft.style(id: id.id)?.name == "自定义名", "editor: draft keeps a rename")
         ed.layoutSeg.selectedSegment = 1
         ed.debugCommit()
-        T.check(store.style(id: id.id)?.layout == .single, "editor: switching to a single mark is saved")
+        T.check(draft.style(id: id.id)?.layout == .single, "editor: draft switches to a single mark")
         if let b = ed.debugAnchorButtons.first(where: { $0.tag == 0 }) { b.performClick(nil) }
-        T.check(store.style(id: id.id)?.anchor == .topLeft, "editor: nine-position picker sets the anchor")
+        T.check(draft.style(id: id.id)?.anchor == .topLeft, "editor: nine-position picker sets the anchor")
         ed.tintSeg.selectedSegment = 2
         ed.colorWell.color = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
         ed.debugCommit()
-        T.check(store.style(id: id.id)?.tint == .custom && store.style(id: id.id)?.customColor == [1, 0, 0], "editor: custom colour is saved")
+        T.check(draft.style(id: id.id)?.tint == .custom && draft.style(id: id.id)?.customColor == [1, 0, 0], "editor: draft keeps a custom colour")
+        ed.applyChanges()
+        T.check(WatermarkStore(directory: store.directory).style(id: id.id) == draft.style(id: id.id), "editor: Apply writes all controls together")
+        ed.prepare(selecting: id.id, source: .init(photo: .init(url: idcard)))
+        ed.showWindow(nil)
         // 添加、复制、删除、恢复
         let nBefore = store.styles.count
         ed.addStyle()
-        T.check(store.styles.count == nBefore + 1, "editor: Add creates a style")
+        T.check(ed.store.styles.count == nBefore + 1, "editor: Add creates a style")
         ed.duplicateStyle()
-        T.check(store.styles.count == nBefore + 2, "editor: Duplicate adds another")
+        T.check(ed.store.styles.count == nBefore + 2, "editor: Duplicate adds another")
         ed.deleteStyle(); ed.deleteStyle()
-        T.check(store.styles.count == nBefore, "editor: Delete removes the selected style")
+        T.check(ed.store.styles.count == nBefore, "editor: Delete removes the selected style")
         ed.resetBuiltIns()
-        T.check(store.style(id: id.id)?.layout == .tiled && store.style(id: id.id)?.name == "" && store.style(id: id.id)?.opacity == id.opacity, "editor: Reset built-ins puts 证件用途 back as shipped")
+        T.check(ed.store.style(id: id.id) == id, "editor: Reset built-ins puts 证件用途 back as shipped")
         // 图片水印
         let logo = work.appendingPathComponent("editor-logo.png")
         T.makeLogoPNG(logo)
@@ -268,12 +308,14 @@ extension ViewerViewController {
         ed.debugSetImage(logo)
         ed.debugFlushPreview()
         let sid = ed.selectedID
-        T.check(sid.flatMap { store.style(id: $0) }?.imageFile != nil && sid.flatMap({ store.style(id: $0) })?.kind == .image, "editor: choosing a picture copies it into the store and switches the style to a picture")
+        T.check(sid.flatMap { ed.store.style(id: $0) }?.imageFile != nil && sid.flatMap({ ed.store.style(id: $0) })?.kind == .image, "editor: picture is available in the draft")
         T.check(T.shootWindow(ed.window, shots.appendingPathComponent("editor-image-\(lang).png")), "shot: editor with a picture watermark")
-        if let sid { store.remove(id: sid) }
+        ed.cancelChanges()
+        T.check(sid.flatMap { store.style(id: $0) } == nil && store.style(id: id.id) == draft.style(id: id.id), "editor: cancelling discards reset and logo")
+        store.resetBuiltIns()
         // 没有打开照片：中性占位图
-        WatermarkEditor.photoProvider = { nil }
         ed.prepare(selecting: id.id)
+        ed.showWindow(nil)
         T.spin(0.5)
         ed.debugFlushPreview()
         T.check(ed.debugPreviewIsPlaceholder && ed.lastPreview != nil, "editor: falls back to the placeholder picture when no photo is open (\(ed.debugPreviewCaption))")

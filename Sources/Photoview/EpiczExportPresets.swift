@@ -52,8 +52,12 @@ struct EpiczExportPresetStore {
     var directory: URL { file.directory }
     var fileURL: URL { file.fileURL }
 
-    init(directory: URL) {
-        file = ExportPresetFile(directory: directory)
+    init(directory: URL, lutStore: EpiczLUTStore? = nil) {
+        file = ExportPresetFile(directory: directory, lutStore: lutStore)
+    }
+
+    func archiveLUT(_ asset: EpiczLUTAsset, validate: ([String]) throws -> Void) throws {
+        try file.archiveLUT(asset, validate: validate)
     }
 
     func list() throws -> [EpiczExportPreset] {

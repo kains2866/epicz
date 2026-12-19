@@ -559,6 +559,8 @@ extension ViewerViewController {
                         BatchRenameEngine.execute(items: first, template: "later", startSeq: 1)
                     }
                     filmstripClicked(1, [])
+                    check(isProcessing && folder.current?.url == later && actionURLs == [later],
+                          "a rename in progress permits a new selection before reconciliation")
                     waitForRename()
                     check(folder.current?.url == later && actionURLs == [later], "rename completion preserves a newer user selection")
                     for escape in [false, true] {

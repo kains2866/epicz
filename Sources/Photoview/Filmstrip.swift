@@ -305,6 +305,45 @@ private final class FilmstripCenterAnimation: NSAnimation {
 final class FilmstripCollectionView: NSCollectionView {
     /// 点了第几张、按着哪些修饰键
     var onClick: ((Int, NSEvent.ModifierFlags) -> Void)?
+    /// The displayed item is owned by the viewer. AppKit's selection alone cannot
+    /// identify the moving end of a range or a navigation that was declined.
+    var keyboardPosition: (() -> Int?)?
+    var keyboardName: (() -> String?)?
+    weak var keyboardCanvas: NSView?
+    override var acceptsFirstResponder: Bool { keyboardPosition != nil || super.acceptsFirstResponder }
+    override var canBecomeKeyView: Bool {
+        guard keyboardPosition != nil else { return super.canBecomeKeyView }
+        return !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty && keyboardPosition?() != nil
+    }
+
+    override func accessibilityValue() -> Any? {
+        guard let index = keyboardPosition?() else { return super.accessibilityValue() }
+        if let name = keyboardName?(), !name.isEmpty { return name }
+        return (item(at: IndexPath(item: index, section: 0)) as? FilmstripItem)?.thumbnailLabel
+            ?? L10n.t("menu.photo", "照片") + " \(index + 1)"
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !handleNavigation(event) { super.keyDown(with: event) }
+    }
+
+    fileprivate func handleNavigation(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(KeyCombo.relevantMods)
+        guard let window, let responder = window.firstResponder as? NSView,
+              responder === self || (responder is FilmstripThumbnailView && responder.isDescendant(of: self)),
+              !isHiddenOrHasHiddenAncestor, let keyboardPosition, let onClick,
+              event.keyCode == 123 || event.keyCode == 124, modifiers == [] || modifiers == .shift else { return false }
+        guard let index = keyboardPosition(), window.attachedSheet == nil, !visibleRect.isEmpty else { return true }
+        let destination = index + (event.keyCode == 124 ? 1 : -1)
+        guard (0..<numberOfItems(inSection: 0)).contains(destination) else { return true }
+        cancelPendingClick()
+        onClick(destination, modifiers)
+        guard keyboardPosition() == destination, self.window === window, window.attachedSheet == nil else { return true }
+        (enclosingScrollView as? FilmstripView)?.scrollTo(index: destination)
+        if window.firstResponder === responder || window.firstResponder === keyboardCanvas { window.makeFirstResponder(self) }
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        return true
+    }
     /// 拖出去的文件：按下的那张在多选里就拖整组，否则只拖它
     var dragURLs: ((Int) -> [URL])?
     var prepareDrag: ((Int, @escaping (NSFilePromiseProvider?) -> Void) -> () -> Void)?
@@ -424,6 +463,7 @@ private final class FilmstripThumbnailView: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
     override func keyDown(with event: NSEvent) {
+        if (item?.collectionView as? FilmstripCollectionView)?.handleNavigation(event) == true { return }
         if [36, 49, 76].contains(event.keyCode),
            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
            accessibilityPerformPress() { return }

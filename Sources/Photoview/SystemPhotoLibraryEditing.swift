@@ -383,6 +383,8 @@ private final class PendingEdit {
 }
 
 final class SystemPhotoLibraryEditing: LibraryEditingProviding {
+    /// Track queued Photos transactions and confirmed exports until their final callbacks.
+    /// Only editor saves affect activeSaves and its leave-draft decisions.
     nonisolated static let writes = DispatchGroup()
     @MainActor private static var activeSaves = 0
     @MainActor static func submitChange<T>(_ change: @escaping () throws -> T, completion: @escaping (Result<T, Error>) -> Void) {

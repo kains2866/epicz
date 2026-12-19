@@ -126,6 +126,8 @@ final class LibraryFilePromise: NSObject, NSFilePromiseProviderDelegate, NSDragg
 private struct LibraryOpenWithTarget {
     weak var viewer: SystemPhotoLibraryViewController?
     let application: URL?
+    let asset: LibraryImageItem?
+    let selection: [String]
 }
 
 extension SystemPhotoLibraryViewController: NSMenuDelegate {
@@ -147,7 +149,11 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
 
     func acceptsOpenWith(_ sender: NSMenuItem) -> Bool {
         guard acceptsLibraryMenu(sender), acceptsContext(sender) else { return false }
-        if let target = sender.representedObject as? LibraryOpenWithTarget { return target.viewer === self }
+        if let target = sender.representedObject as? LibraryOpenWithTarget {
+            let context = ViewerCommandContext()
+            return context.canOpenWith && context.photos === self && target.viewer === self && target.asset == selected &&
+                target.selection == orderedSelectionIDs
+        }
         return true
     }
 
@@ -178,7 +184,7 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
             let item = menu.addItem(withTitle: ViewerViewController.appName(app), action: action, keyEquivalent: "")
             item.target = self
             if let asset { item.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, application: app, menuTarget: context?.target) }
-            else { item.representedObject = LibraryOpenWithTarget(viewer: self, application: app) }
+            else { item.representedObject = LibraryOpenWithTarget(viewer: self, application: app, asset: selected, selection: orderedSelectionIDs) }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let other = menu.addItem(withTitle: L10n.t("menu.openWithOther", "其他…"), action: action, keyEquivalent: "")
@@ -186,7 +192,7 @@ extension SystemPhotoLibraryViewController: NSMenuDelegate {
         if let asset {
             other.representedObject = LibraryContextTarget(viewer: self, asset: asset, action: action, menuTarget: context?.target)
         } else {
-            other.representedObject = LibraryOpenWithTarget(viewer: self, application: nil)
+            other.representedObject = LibraryOpenWithTarget(viewer: self, application: nil, asset: selected, selection: orderedSelectionIDs)
         }
     }
 }

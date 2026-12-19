@@ -40,6 +40,29 @@ enum SystemPhotoLibraryPreviewSelfTest {
         let suite = UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { return 1 }
         defer { preferences.removePersistentDomain(forName: suite) }
+        do {
+            let original = SystemPhotoLibraryViewController(source: FakeLibrary(), preferences: preferences)
+            let host = NSWindow(contentViewController: original)
+            defer { original.stop(); host.orderOut(nil) }
+            let transition = LibraryPresentationWindow(host)
+            transition.viewer = original
+            let frame = host.frame.offsetBy(dx: 18, dy: 12)
+            let center = NotificationCenter.default
+            center.post(name: NSWindow.willEnterFullScreenNotification, object: host)
+            transition.restore(frame)
+            transition.failedToEnter()
+            check(host.frame == frame, "failed entry restores the original viewer once")
+            center.post(name: NSWindow.willEnterFullScreenNotification, object: host)
+            transition.restore(frame)
+            let folder = NSViewController()
+            folder.view = NSView(frame: host.contentView!.bounds)
+            host.contentViewController = folder
+            host.setFrame(frame.offsetBy(dx: -20, dy: -14), display: false)
+            let replacement = host.frame
+            center.post(name: NSWindow.didExitFullScreenNotification, object: host)
+            transition.failedToEnter()
+            check(host.frame == replacement, "late fullscreen notifications preserve replacement content geometry")
+        }
         let source = FakeLibrary()
         let viewer = SystemPhotoLibraryViewController(source: source, preferences: preferences)
         let host = ViewerWindowController()
@@ -91,12 +114,14 @@ enum SystemPhotoLibraryPreviewSelfTest {
             _ = folder.view
             folder.diagnostics.scheduleSlideshowTimer()
             defer { folder.stopSlideshow() }
-            for (code, repeated, paused) in [(36, false, true), (36, true, true), (76, false, false)] {
+            for (code, repeated, paused) in [(36, false, true), (36, true, true), (76, false, false),
+                                             (49, false, true), (49, true, true), (49, false, false)] {
+                let text = code == 49 ? " " : "\r"
                 let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                    windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
                     isARepeat: repeated, keyCode: UInt16(code))!
                 folder.imageView.keyDown(with: key)
-                check(folder.diagnostics.slideshowPaused == paused, "folder slideshow handles Return once per press")
+                check(folder.diagnostics.slideshowPaused == paused, "folder slideshow handles Return and Space once per press")
             }
             let original = Shortcuts.combo(for: .slideshow)
             defer { Shortcuts.set(original, for: .slideshow) }
@@ -297,6 +322,9 @@ enum SystemPhotoLibraryPreviewSelfTest {
         let frame = window.frame
         let minimum = window.minSize
         press(.peek)
+        let landscapeMinimum = window.contentRect(forFrameRect: NSRect(origin: .zero, size: window.minSize))
+        check(abs(landscapeMinimum.width - 360) < 1 && abs(landscapeMinimum.height - 240) < 1,
+              "landscape Peek uses the photo aspect for its minimum")
         check(
             canvas.isPeeking && window.frame != frame && strip.isHidden && albums.isHiddenOrHasHiddenAncestor,
             "Space fits the window and hides browser controls")
@@ -311,6 +339,9 @@ enum SystemPhotoLibraryPreviewSelfTest {
         source.changed?()
         source.loads.last?.finish([album], FakeAssets(count: 3, size: .init(width: 1600, height: 2400)))
         finish()
+        let portraitMinimum = window.contentRect(forFrameRect: NSRect(origin: .zero, size: window.minSize))
+        check(abs(portraitMinimum.width - 240) < 1 && abs(portraitMinimum.height - 360) < 1,
+              "portrait Peek updates the minimum as well as the frame")
         check(
             canvas.isPeeking && abs(canvas.bounds.width / canvas.bounds.height - 2.0 / 3) < 0.01,
             "paging to portrait reshapes the actual canvas")
@@ -528,6 +559,17 @@ enum SystemPhotoLibraryPreviewSelfTest {
         cloud?.finish(.failure)
         tick()
         check(source.mainRequest?.token == cloud?.token, "pause holds a failed slide")
+        for (type, repeated, paused) in [(NSEvent.EventType.keyDown, false, false), (.keyDown, true, false),
+                                         (.keyUp, false, false), (.keyDown, false, true), (.keyUp, false, true)] {
+            if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                isARepeat: repeated, keyCode: 49) { window.sendEvent(event) }
+            check(viewer.slideshow.paused == paused && viewer.peekKey == nil && !canvas.isPeeking,
+                  "Space toggles only once without starting Peek")
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: SlideshowHint.paused.duration + 0.2))
+        check(visibleHint(pauseText, in: viewer.view) && source.mainRequest?.token == cloud?.token,
+              "the pause indicator and current slide persist beyond the hint duration")
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
             window.sendEvent(event)

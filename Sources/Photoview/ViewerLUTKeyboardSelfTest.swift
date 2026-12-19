@@ -8,6 +8,8 @@ enum ViewerLUTKeyboardSelfTest {
 
     static func run(in directory: URL) async -> Int32 {
         let checks: [(String, () async throws -> Void)] = [
+            ("shortcut recorder", { try await recorder() }),
+            ("LUT editor Escape", { try await panelEscape(in: directory) }),
             ("folder", { try await folder(in: directory) }),
             ("Photos", { try await photos(in: directory) }),
         ]
@@ -25,6 +27,103 @@ enum ViewerLUTKeyboardSelfTest {
         return failures == 0 ? 0 : 1
     }
 
+    private static func recorder() async throws {
+        let previous = Shortcuts.combo(for: .toggleApp), press = HotKey.onPress
+        let window = NSPanel(contentRect: .init(x: 0, y: 0, width: 220, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        var registrations: [UInt16] = [], fired = 0
+        HotKey.simulateRegistration = { registrations.append($0.keyCode); return true }
+        HotKey.onPress = { fired += 1 }
+        defer {
+            window.close()
+            HotKey.simulateRegistration = nil
+            Shortcuts.set(previous, for: .toggleApp)
+            HotKey.onPress = press
+        }
+        let binding = KeyCombo(keyCode: 44, mods: [.control, .option, .shift, .command], chars: "/")
+        Shortcuts.set(binding, for: .toggleApp)
+        try expect(HotKey.isRegistered, "isolated combination not registered")
+        let recorder = ShortcutRecorder(action: .toggleApp)
+        window.contentView?.addSubview(recorder)
+        window.makeKeyAndOrderFront(nil)
+        HotKey.enqueue(HotKey.generation)
+        recorder.performClick(nil)
+        try expect(recorder.isRecording && !HotKey.isRegistered, "recording kept the global registration")
+        await Task.yield()
+        try expect(fired == 0, "stale Carbon callback reached the application")
+        let next = KeyCombo(keyCode: 40, mods: [.control, .option], chars: "k")
+        Shortcuts.transaction { Shortcuts.set(nil, for: .toggleApp); Shortcuts.set(next, for: .toggleApp) }
+        window.makeFirstResponder(nil)
+        try expect(!recorder.isRecording && HotKey.isRegistered && registrations == [44, 40], "focus loss did not restore the latest binding once")
+        HotKey.enqueue(HotKey.generation)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try expect(fired == 1, "restored registration did not fire once")
+        recorder.performClick(nil)
+        let escape = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53), "missing escape")
+        recorder.keyDown(with: escape)
+        try expect(!recorder.isRecording && HotKey.isRegistered, "escape left the recorder active")
+        recorder.performClick(nil)
+        recorder.removeFromSuperview()
+        try expect(!recorder.isRecording && HotKey.isRegistered, "pane replacement left the recorder active")
+        window.contentView?.addSubview(recorder)
+        recorder.performClick(nil)
+        window.close()
+        try expect(!recorder.isRecording && HotKey.isRegistered, "close did not restore registration")
+        HotKey.simulateRegistration = { _ in false }
+        HotKey.update()
+        try expect(HotKey.registrationFailed && !HotKey.isRegistered, "registration failure not reported")
+    }
+
+    private static func panelEscape(in directory: URL) async throws {
+        let store = EpiczLUTStore(rootDirectory: directory.appendingPathComponent("KeyLUTs"))
+        let imported = try store.importCube(from: writeCube(in: directory, name: "Editor.cube"))
+        let controller = ViewerWindowController()
+        let host = try unwrap(controller.window, "missing Escape host")
+        controller.showWindow(nil)
+        let panel = EpiczLUTPanel(store: store)
+        defer { panel.close(); host.close() }
+        panel.show(attachedTo: host, sender: nil)
+        let window = try unwrap(panel.window, "missing LUT window")
+        let content = try unwrap(window.contentView, "missing editor content")
+        func nameField(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(nameField).first
+        }
+        let field = try unwrap(nameField(content), "missing preset name")
+        panel.showSelection(.init(asset: imported.asset, lut: imported.lut, intensity: 0.5))
+        try await wait("preset name not ready") { field.isEnabled }
+        func escape(repeat repeated: Bool = false) throws {
+            let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeated, keyCode: 53), "missing Escape event")
+            window.sendEvent(event)
+        }
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            window.makeFirstResponder(field)
+            let editor = try unwrap(field.currentEditor() as? NSTextView, "missing field editor")
+            editor.setMarkedText("未", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            try expect(editor.hasMarkedText(), "composition did not start")
+            try escape()
+            try expect(window.isVisible && field.isEnabled, "composition Escape closed the LUT window")
+            editor.unmarkText()
+            window.makeFirstResponder(field)
+            field.currentEditor()?.string = "Draft"
+            try escape()
+            try expect(window.isVisible && field.currentEditor() == nil && field.isEnabled, "Escape did not end just the name edit")
+            try escape(repeat: true)
+            try expect(window.isVisible, "a repeating Escape closed the panel")
+        }
+        let child = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
+        window.beginSheet(child, completionHandler: nil)
+        try escape()
+        try expect(window.isVisible, "sheet Escape dismissed its parent")
+        if child.sheetParent === window { window.endSheet(child) }
+        try await wait("child sheet did not detach") { window.attachedSheet == nil }
+        window.makeFirstResponder(nil)
+        try escape()
+        try expect(!window.isVisible && host.isVisible && field.isEnabled, "Escape did not close just the LUT panel")
+    }
+
     private static func folder(in directory: URL) async throws {
         let root = directory.appendingPathComponent("Folder", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -36,7 +135,8 @@ enum ViewerLUTKeyboardSelfTest {
             try expect(CGImageDestinationFinalize(destination), "could not write synthetic photo")
         }
         let cube = try writeCube(in: directory, name: "Folder.cube")
-        let imported = try EpiczLUTStore(rootDirectory: root.appendingPathComponent("LUTs")).importCube(from: cube)
+        // Border export resolves the inherited asset from the isolated app's managed store.
+        let imported = try EpiczLUTStore.applicationSupport().importCube(from: cube)
         let controller = ViewerWindowController()
         let window = try unwrap(controller.window, "missing folder window")
         let viewer = try unwrap(controller.contentViewController as? ViewerViewController, "missing folder viewer")
@@ -66,8 +166,12 @@ enum ViewerLUTKeyboardSelfTest {
         }
         let strip = try unwrap(descendant(FilmstripView.self, in: viewer.view), "missing folder filmstrip")
         try await verify(window: window, canvas: canvas, strip: strip, toggleGrid: { viewer.toggleCompare(nil) }, grid: { viewer.compareView }) { intensity in
-            let task = try unwrap(viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity)), "folder did not start rendering the LUT")
-            await task.value
+            let task = viewer.setViewerLUT(.init(asset: imported.asset, lut: imported.lut, intensity: intensity))
+            if intensity == 0 {
+                try expect(task == nil && viewer.activeExportLUT == nil && canvas.lutPreviewImage == nil, "dormant LUT remained active")
+            } else {
+                await (try unwrap(task, "folder did not start rendering the LUT")).value
+            }
         }
         let rename = NSMenuItem(title: "", action: #selector(ViewerViewController.batchRename(_:)), keyEquivalent: "")
         try expect(!viewer.validateMenuItem(rename), "rename enabled during comparison")
@@ -75,10 +179,13 @@ enum ViewerLUTKeyboardSelfTest {
         try await wait("folder did not return to browsing") { viewer.compareView == nil && canvas.canStraighten }
         viewer.addBorder(nil)
         try expect(viewer.border != nil, "border did not open")
+        try expect(viewer.border?.lutToken != nil, "border copy did not inherit the active LUT")
         let save = try unwrap(NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
             $0.action == #selector(ViewerViewController.saveRotation(_:))
         }, "missing Save Changes menu command")
-        try expect(viewer.validateMenuItem(save) && NSApp.sendAction(save.action!, to: viewer, from: save), "border save disabled")
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            try expect(viewer.validateMenuItem(save) && NSApp.sendAction(save.action!, to: viewer, from: save), "border save disabled")
+        }
         try expect(viewer.border == nil && viewer.isProcessing, "menu did not start a border save")
         try await wait("border write did not finish") { !viewer.isProcessing }
         let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
@@ -96,6 +203,15 @@ enum ViewerLUTKeyboardSelfTest {
         let source = viewer.folder.current?.url
         viewer.imageView.rotate(clockwise: 1)
         try expect(viewer.protectsEditDraft, "rotation did not protect the folder")
+        let blocker = AppDelegate.updateBlocker(in: NSApp)
+        try expect(blocker?.resolve != nil, "update missed the pending folder rotation")
+        var returnedToUpdate = false
+        blocker?.resolve? { returnedToUpdate = true }
+        let decision = try unwrap(window.attachedSheet, "update did not locate the folder draft")
+        window.endSheet(decision, returnCode: .alertThirdButtonReturn)
+        try await wait("update decision did not detach") { window.attachedSheet == nil }
+        try expect(!returnedToUpdate && viewer.protectsEditDraft && viewer.folder.current?.url == source,
+                   "staying in the editor advanced the update or changed the photo")
         Straighten.saveTarget = .copy
         Straighten.remindUnsaved = false
         viewer.isProcessing = true

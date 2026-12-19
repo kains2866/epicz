@@ -1,6 +1,12 @@
 import AppKit
 
 final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate, NSWindowDelegate {
+    private final class ViewerWindow: NSWindow {
+        override func close() {
+            guard (contentViewController as? ViewerViewController)?.repairWriting != true else { return }
+            super.close()
+        }
+    }
     private(set) lazy var libraryPresentation = window.map(LibraryPresentationWindow.init)
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
@@ -16,7 +22,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     static let frameName = "PixDeckMainWindow"
 
     convenience init() {
-        let window = NSWindow(
+        let window = ViewerWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -75,6 +81,23 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private var viewerVC: ViewerViewController? { contentViewController as? ViewerViewController }
+    private var peekCanvas: ZoomableImageView? {
+        guard !inFullScreenTransition, (contentViewController as? ViewerCommandHandling)?.isPeeking == true else { return nil }
+        return viewerVC?.imageView ?? (contentViewController as? SystemPhotoLibraryViewController)?.canvas
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard sender.inLiveResize, let canvas = peekCanvas, let screen = sender.screen,
+              let sizing = ViewerPeekSlideshowCoordinator.PreviewSizing(pixels: canvas.pixelSize, scale: screen.backingScaleFactor,
+                  visible: screen.visibleFrame.size, chrome: sender.frameRect(forContentRect: .zero).size) else { return frameSize }
+        return sizing.resized(from: sender.frame.size, to: frameSize)
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard let window, let screen = window.screen, let canvas = peekCanvas, !window.styleMask.contains(.fullScreen) else { return }
+        ViewerPeekSlideshowCoordinator.fitPreviewWindow(window, pixels: canvas.pixelSize, anchor: window.frame,
+                                                        screen: screen, animate: false)
+    }
     var isEmptyFolderViewer: Bool { viewerVC?.isEmpty == true }
 
     /// 正在看的照片，工作台从它所在的文件夹打开
@@ -82,6 +105,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     /// 焦点停在窗口本身（如关闭 sheet / 点击空白区后）时，把 ⌘A、⌘S 等菜单命令继续路由给看图控制器
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        if sender is NSMenuItem, NSApp.keyWindow !== window || window?.attachedSheet != nil { return nil }
         if let vc = contentViewController, vc.responds(to: action) { return vc }
         return super.supplementalTarget(forAction: action, sender: sender)
     }
@@ -166,6 +190,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let viewerVC {
+            guard !viewerVC.repairWriting else { return false }
             return !viewerVC.holdForWindowExit { [weak sender] in sender?.performClose(nil) }
         }
         return libraryVC?.allowWindowClose() ?? true
@@ -192,7 +217,15 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     private func openFolder(_ urls: [URL], multiple: Bool = false, reveal: Bool = false) {
-        guard let first = urls.first, libraryVC?.isEditingLibraryPhoto != true else { return }
+        guard viewerVC?.mismatchSheet == nil, let first = urls.first else { return }
+        if let libraryVC, libraryVC.isEditingLibraryPhoto {
+            let revision = sourceRevision
+            libraryVC.requestQuit { [weak self, weak libraryVC] in
+                guard let self, let libraryVC, self.libraryVC === libraryVC, self.sourceRevision == revision else { return }
+                self.openFolder(urls, multiple: multiple, reveal: reveal)
+            }
+            return
+        }
         sourceRevision += 1
         guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return }
         if reveal, let viewerVC { viewerVC.show(photo: first); return }
@@ -266,7 +299,11 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     func openFolderPanel() {
-        guard libraryVC?.isEditingLibraryPhoto != true, let window, window.attachedSheet == nil else { return }
+        if let libraryVC, libraryVC.isEditingLibraryPhoto {
+            libraryVC.requestQuit { [weak self] in self?.openFolderPanel() }
+            return
+        }
+        guard let window, window.attachedSheet == nil else { return }
         sourceRevision += 1
         let revision = sourceRevision
         let panel = makeSourcePanel()
@@ -291,12 +328,21 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
     }
 
     func openSystemLibrary(using source: SystemLibraryProviding) {
-        guard libraryVC?.isEditingLibraryPhoto != true else { return }
+        guard viewerVC?.mismatchSheet == nil else { return }
+        if let libraryVC, libraryVC.isEditingLibraryPhoto {
+            let revision = sourceRevision
+            libraryVC.requestQuit { [weak self, weak libraryVC] in
+                guard let self, let libraryVC, self.libraryVC === libraryVC, self.sourceRevision == revision else { return }
+                self.openSystemLibrary(using: source)
+            }
+            return
+        }
         sourceRevision += 1
         let revision = sourceRevision
         let folderRevision = viewerVC?.folderGeneration
         source.authorize { [weak self] permission in
             guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                  self.viewerVC?.mismatchSheet == nil,
                   self.libraryVC?.isEditingLibraryPhoto != true else { return }
             guard permission == .allowed else {
                 self.explainPermission(permission, using: source)
@@ -304,6 +350,7 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
             }
             let enter = { [weak self] in
                 guard let self, self.sourceRevision == revision, self.viewerVC?.folderGeneration == folderRevision,
+                      self.viewerVC?.mismatchSheet == nil,
                       self.libraryVC?.isEditingLibraryPhoto != true else { return }
                 let currentPermission = source.permission
                 guard currentPermission == .allowed else {
@@ -321,7 +368,11 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
                 library.onAccessLost = { [weak self, weak library] permission in
                     guard let self, let library, self.libraryVC === library else { return }
                     self.closeLibrary(library)
-                    self.explainPermission(permission, using: source)
+                    if self.window?.attachedSheet != nil {
+                        // The revoked editor's sheet is still detaching. Keep the reason visible on the new canvas.
+                        self.viewerVC?.flash(permission == .restricted ? L10n.t("library.restricted", "照片图库访问受系统限制。")
+                                             : L10n.t("library.denied", "请在系统设置中允许 epicz 访问照片图库。"))
+                    } else { self.explainPermission(permission, using: source) }
                 }
                 self.display(library)
                 self.window?.isOpaque = true

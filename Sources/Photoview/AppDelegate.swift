@@ -27,18 +27,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var activeViewer: ViewerViewController? { activeController?.contentViewController as? ViewerViewController }
 
-    private var keyPhotosViewer: SystemPhotoLibraryViewController? {
-        NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController
+    @MainActor private var keyPhotosViewer: SystemPhotoLibraryViewController? {
+        let context = ViewerCommandContext()
+        return context.browsing ? context.photos : nil
     }
 
     @MainActor @objc func setRatingMenu(_ sender: NSMenuItem) {
-        guard sender.target === self else { return }
-        (NSApp.keyWindow?.contentViewController as? ViewerCommandHandling)?.applyRatingCommand(sender)
+        let context = ViewerCommandContext()
+        guard sender.target === self, context.canRate else { return }
+        (context.target as? ViewerCommandHandling)?.applyRatingCommand(sender)
     }
 
-    @objc func toggleFavoriteMenu(_ sender: NSMenuItem) { keyPhotosViewer?.toggleFavoriteMenu(sender) }
+    @MainActor @objc func toggleFavoriteMenu(_ sender: NSMenuItem) { keyPhotosViewer?.toggleFavoriteMenu(sender) }
 
-    @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
+    @MainActor @objc func deleteFromPhotosLibrary(_ sender: NSMenuItem?) {
         keyPhotosViewer?.deleteFromPhotosLibrary(sender)
     }
 
@@ -82,8 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
     @objc func openFolderPanel(_ sender: Any?) { newViewerWindow().openFolderPanel() }
 
-    @objc func openSystemPhotoLibrary(_ sender: Any?) {
-        let controller = activeController.flatMap { $0.window?.isVisible == true ? $0 : nil } ?? newViewerWindow()
+    @MainActor @objc func openSystemPhotoLibrary(_ sender: Any?) {
+        let controller = ViewerCommandContext().target?.view.window?.windowController as? ViewerWindowController ?? newViewerWindow()
         controller.openSystemPhotoLibrary(sender)
     }
 
@@ -101,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        AppUpdate.preflight = { Self.updateBlocker(in: NSApp) }
         ImageLoader.refreshHDRSupport()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -1239,7 +1242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (self?.windowController?.contentViewController as? ViewerViewController)?.runTagTest(outDir: outDir, photos: photos)
             }
         } else if CommandLine.arguments.contains("--updatestattest") {
-            UpdateStatSelfTest.run()   // 核对应用标识、更新源及自动检查设置
+            MainActor.assumeIsolated { UpdateStatSelfTest.run() }
         } else if let i = CommandLine.arguments.firstIndex(of: "--exportopttest"), i + 1 < CommandLine.arguments.count {
             // --exportopttest <工作文件夹> [RAW 文件]：导出选项（元数据、长边、大小限制、sRGB、批量转换）的自测，最后一行 EXPORTTEST summary
             let outDir = CommandLine.arguments[i + 1]
@@ -1651,10 +1654,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu { populateRecentMenu(); return }
+        let context = ViewerCommandContext()
         if menu === fileMenu {
             if let deliveryMenu { DeliveryFolder.populate(deliveryMenu) }
-            let window = NSApp.keyWindow
-            let content = (window?.sheetParent ?? window)?.contentViewController
+            let content = context.labels
             let inLibrary = content is SystemPhotoLibraryViewController
             let editing = (content as? ViewerCommandHandling)?.usesEditShortcuts == true
             for item in menu.items {
@@ -1672,7 +1675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if menu === photoMenu {
-            let photos = keyPhotosViewer
+            let photos = context.labels as? SystemPhotoLibraryViewController
             let picks = photos?.browsingPicks
             for item in menu.items {
                 switch item.identifier?.rawValue {
@@ -1688,7 +1691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if menu === sortMenu {
-            let inLibrary = activeController?.contentViewController is SystemPhotoLibraryViewController
+            let inLibrary = context.labels is SystemPhotoLibraryViewController
             menu.items.first { $0.action == #selector(ViewerViewController.toggleSortReversed(_:)) }?.title =
                 inLibrary ? L10n.t("photoLibrary.reverseOrder", "反向排序") : L10n.t("sort.descending", "倒序")
             for item in menu.items where item.action == #selector(ViewerViewController.setSortKey(_:)) {
@@ -1701,12 +1704,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         // 「打开方式」子菜单每次展开时按当前照片现列可用的软件
-        let window = NSApp.keyWindow ?? NSApp.mainWindow
-        if let library = window?.contentViewController as? SystemPhotoLibraryViewController {
+        guard context.canOpenWith else { menu.removeAllItems(); return }
+        if let library = context.photos {
             library.populateOpenWithMenu(menu)
             return
         }
-        guard let viewer = window?.contentViewController as? ViewerViewController else {
+        guard let viewer = context.folder else {
             menu.removeAllItems()
             return
         }
@@ -1756,30 +1759,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.post(name: Recents.didChange, object: nil)
     }
 
-    @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
-        for window in app.windows {
-            let retry = { DispatchQueue.main.async { app.terminate(nil) } }
-            guard let viewer = window.contentViewController as? ViewerCommandHandling,
-                  viewer.protectsEditDraft else { continue }
-            window.makeKeyAndOrderFront(nil)
-            DispatchQueue.main.async { [weak self, weak viewer] in
-                guard self != nil else { return }
-                viewer?.requestQuit(retry)
-            }
-            return false
+    @MainActor private static var pendingWrites: [(DispatchGroup, String)] {
+        [(ViewerViewController.folderWrites, L10n.t("guide.folder", "文件夹")),
+         (SystemPhotoLibraryEditing.writes, L10n.t("guide.library", "系统照片图库")),
+         (LibraryFilePromise.writes, L10n.t("msg.exporting", "正在导出…")),
+         (Trash.writes, L10n.t("trashbrowse.title", "废纸篓里的照片"))]
+    }
+
+    @MainActor static func updateBlocker(in app: NSApplication) -> AppUpdate.Blocker? {
+        func writing(_ name: String) -> AppUpdate.Blocker {
+            .init(reason: L10n.f("update.writing", "请等待写入完成（%@）。", name), resolve: nil)
         }
-        return true
+        if CleanupMutation.busy {
+            let owner = app.windows.compactMap { $0.windowController as? CleanupWindowController }.first { $0.mutation.isBusy }
+            return .init(reason: writing(L10n.t("menu.cleanup", "清理模式")).reason,
+                         resolve: owner.map { controller in { [weak controller] _ in controller?.present() } })
+        }
+        if Straighten.hasActiveSave { return writing(L10n.t("rot.bar.straighten", "校正")) }
+        if let write = pendingWrites.first(where: { $0.0.wait(timeout: .now()) == .timedOut }) {
+            return writing(write.1)
+        }
+        return draftBlocker(in: app, updating: true)
+    }
+
+    @MainActor private static func draftBlocker(in app: NSApplication, updating: Bool) -> AppUpdate.Blocker? {
+        func reveal(_ window: NSWindow) {
+            var front = window
+            while let child = front.attachedSheet { front = child }
+            window.makeKeyAndOrderFront(nil)
+            if front !== window { front.makeKeyAndOrderFront(nil) }
+        }
+        for window in app.windows {
+            let title = window.title.isEmpty ? AppInfo.name : window.title
+            func reason() -> String { L10n.f("update.draft", "请先处理「%@」中未保存的修改。", title) }
+            if let editor = window.windowController as? WatermarkEditor, editor.hasChanges {
+                return .init(reason: reason()) { [weak editor, weak window] proceed in
+                    guard let window, let editor, window.windowController === editor, editor.hasChanges else {
+                        proceed()
+                        return
+                    }
+                    reveal(window)
+                    editor.confirmClose(then: proceed)
+                }
+            }
+            guard let viewer = window.contentViewController as? ViewerCommandHandling else { continue }
+            if updating, let folder = viewer as? ViewerViewController, folder.protectsUpdateDraft {
+                return .init(reason: reason()) { [weak folder, weak window] proceed in
+                    guard let window, let folder, window.contentViewController === folder, folder.protectsUpdateDraft else {
+                        proceed()
+                        return
+                    }
+                    reveal(window)
+                    folder.resolveUpdateDraft(proceed)
+                }
+            }
+            guard viewer.protectsEditDraft else { continue }
+            return .init(reason: reason()) { [weak viewer, weak window] proceed in
+                guard let window, let viewer, window.contentViewController === viewer, viewer.protectsEditDraft else {
+                    proceed()
+                    return
+                }
+                reveal(window)
+                viewer.requestQuit(proceed)
+            }
+        }
+        return nil
+    }
+
+    @MainActor private func resolveDraftBeforeQuit(_ app: NSApplication) -> Bool {
+        guard let blocker = Self.draftBlocker(in: app, updating: AppUpdate.inProgress) else { return true }
+        DispatchQueue.main.async { [weak self] in
+            guard self != nil else { return }
+            blocker.resolve? { DispatchQueue.main.async { app.terminate(nil) } }
+        }
+        return false
     }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        checkTermination(sender) { sender.reply(toApplicationShouldTerminate: $0) }
+    }
+
+    @MainActor func checkTermination(_ sender: NSApplication, reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         guard !AppUpdate.deferQuitForConfirmation() else { return .terminateCancel }
-        guard !CleanupMutation.busy else { return .terminateCancel }
+        guard !CleanupMutation.busy else { AppUpdate.quitDeclined(); return .terminateCancel }
         // Include time spent queued before rendering and delivering results to the UI.
-        let writes = [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes,
-                      LibraryFilePromise.writes, Trash.writes]
+        let writes = Self.pendingWrites.map(\.0)
         guard Straighten.hasActiveSave || writes.contains(where: { $0.wait(timeout: .now()) == .timedOut }) else {
-            return resolveDraftBeforeQuit(sender) ? .terminateNow : .terminateCancel
+            if resolveDraftBeforeQuit(sender) { return .terminateNow }
+            AppUpdate.quitDeclined()
+            return .terminateCancel
         }
+        AppUpdate.quitDeferred()
         let pending = DispatchGroup()
         for group in writes {
             pending.enter()
@@ -1790,7 +1860,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pending.notify(queue: .main) {
             let idle = !CleanupMutation.busy && !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
             // The update may have finished downloading while a file was being saved.
-            sender.reply(toApplicationShouldTerminate: idle && !AppUpdate.deferQuitForConfirmation() && self.resolveDraftBeforeQuit(sender))
+            let allow = idle && !AppUpdate.deferQuitForConfirmation() && self.resolveDraftBeforeQuit(sender)
+            if !allow { AppUpdate.quitDeclined() }
+            reply(allow)
         }
         return .terminateLater
     }
@@ -1897,6 +1969,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var checkingManually = false
 
+    @MainActor func beginUpdate(_ release: UpdateChecker.Release, start: ((UpdateChecker.Release) -> Bool)? = nil) {
+        guard start?(release) ?? AppUpdate.start(release) else { return }
+        for controller in controllers {
+            (controller.contentViewController as? ViewerViewController)?.dismissUpdateBanner(for: release.version)
+        }
+    }
+
     /// 打开了自动检查才会联网；启动几秒后再查，不和打开图片抢时间
     private func scheduleAutoUpdateCheck() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
@@ -1926,7 +2005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.addButton(withTitle: L10n.t("update.later", "以后再说")).keyEquivalent = "\u{1b}"
                 switch alert.runModal() {
                 case .alertFirstButtonReturn:
-                    if AppUpdate.start(r) { self?.activeViewer?.dismissUpdateBanner() }
+                    self?.beginUpdate(r)
                 case .alertSecondButtonReturn: NSWorkspace.shared.open(r.notes)
                 default: break
                 }
@@ -2381,28 +2460,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 private final class ViewerMainMenu: NSMenu {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if NSApp.keyWindow?.firstResponder is InfoTextView,
+           [115, 116, 119, 121, 123, 124, 125, 126].contains(event.keyCode) { return false }
         guard KeyCombo(event: event)?.isMenuCombo == true else { return super.performKeyEquivalent(with: event) }
         let action = Shortcuts.action(for: event)
-        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),
-           MainActor.assumeIsolated({
+        let context = MainActor.assumeIsolated { ViewerCommandContext(event: event) }
+        if let action, action != .toggleApp && action != .makeDefaultViewer && action != .workbench {
+            if let source = event.window, source !== NSApp.keyWindow { return true }
+            if context.textInput, context.target != nil { return false }
+            if MainActor.assumeIsolated({ context.reviewing && !(action.stars != nil && context.canRate) }),
+               action.routesToViewer || [.thumbnailGallery, .trash, .exportAs, .saveRotation].contains(action) { return true }
+            if MainActor.assumeIsolated({ context.photos?.isEditingLibraryPhoto == true }),
+               action.routesToViewer || [.thumbnailGallery, .cleanup, .trash].contains(action) { return true }
+        }
+        guard let window = NSApp.keyWindow, context.target != nil, !context.textInput else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if MainActor.assumeIsolated({
                let canvas = (window.contentViewController as? ViewerViewController)?.imageView
                    ?? (window.contentViewController as? SystemPhotoLibraryViewController)?.canvas
                return canvas?.consumesGalleryRepeat(event) == true
            }) { return true }
-        if let window = NSApp.keyWindow, let host = window.contentViewController as? GalleryHost,
-           window.attachedSheet == nil, !(window.firstResponder is NSText),
+        if let host = context.target as? GalleryHost,
            let panel = MainActor.assumeIsolated({ host.gallery.panel }) {
             if action != nil { MainActor.assumeIsolated { panel.handle(event) }; return true }
             return super.performKeyEquivalent(with: event)
         }
-        if event.isARepeat, action?.allowsViewerRepeat == false,
-           let window = NSApp.keyWindow, !(window.firstResponder is NSText),
-           window.contentViewController is ViewerViewController || window.contentViewController is SystemPhotoLibraryViewController {
+        if event.isARepeat, action?.allowsViewerRepeat == false {
             return true
         }
-        if let window = NSApp.keyWindow, window.attachedSheet == nil, !(window.firstResponder is NSText) {
-            let folder = window.contentViewController as? ViewerViewController
-            let photos = window.contentViewController as? SystemPhotoLibraryViewController
+        if let viewer = context.target as? ViewerCommandHandling {
+            let folder = context.target as? ViewerViewController
+            let photos = context.target as? SystemPhotoLibraryViewController
             if action == .thumbnailGallery, folder != nil || photos != nil {
                 MainActor.assumeIsolated {
                     folder?.toggleThumbnailGallery(nil)
@@ -2415,10 +2504,7 @@ private final class ViewerMainMenu: NSMenu {
                 photos?.toggleCleanup(nil)
                 return true
             }
-            if folder?.cleanup != nil, let action,
-               action.routesToViewer || action == .saveRotation || action == .exportAs { return true }
-            if let viewer = window.contentViewController as? ViewerCommandHandling,
-               let action, action == .exportAs || action == .saveRotation {
+            if let action, action == .exportAs || action == .saveRotation {
                 let handled = MainActor.assumeIsolated {
                     guard viewer.usesEditShortcuts else { return false }
                     if !event.isARepeat { viewer.performEditCommand(Shortcuts.contextual(action, editing: true)) }
@@ -2444,7 +2530,7 @@ private final class ViewerMainMenu: NSMenu {
             }
         }
         if action == .rotateCW || action == .rotateCCW,
-           let viewer = NSApp.keyWindow?.contentViewController as? SystemPhotoLibraryViewController {
+           let viewer = context.target as? SystemPhotoLibraryViewController {
             return viewer.performRotationShortcut(event) { super.performKeyEquivalent(with: event) }
         }
         if event.isARepeat {
@@ -2453,7 +2539,7 @@ private final class ViewerMainMenu: NSMenu {
             if action == .beforeAfter { return true }
             #endif
             if action == .playLive || action == .playVideo,
-               (NSApp.keyWindow ?? NSApp.mainWindow)?.contentViewController is SystemPhotoLibraryViewController {
+               context.target is SystemPhotoLibraryViewController {
                 return true
             }
         }
@@ -2468,9 +2554,10 @@ extension AppDelegate: NSMenuItemValidation {
             return NSApp.keyWindow != nil
         }
         if menuItem.action == #selector(setRatingMenu(_:)) {
-            guard menuItem.target === self else { return false }
-            if let viewer = keyPhotosViewer { return viewer.validateMenuItem(menuItem) }
-            return (NSApp.keyWindow?.contentViewController as? ViewerViewController)?.validateMenuItem(menuItem) == true
+            let context = ViewerCommandContext()
+            guard menuItem.target === self, context.canRate else { return false }
+            if let viewer = context.photos { return viewer.validateMenuItem(menuItem) }
+            return context.folder?.validateMenuItem(menuItem) == true
         }
         if menuItem.action == #selector(toggleFavoriteMenu(_:)) { return keyPhotosViewer?.validateMenuItem(menuItem) == true }
         if menuItem.action == #selector(deleteFromPhotosLibrary(_:)) {

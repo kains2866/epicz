@@ -212,6 +212,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.bothHint" = "このグループの全写真の現在のバージョンを保護します。他のグループでも削除予定に追加できなくなります。";
 "cleanup.ui.deleteAll" = "すべて削除";
 "cleanup.ui.deleteAllHint" = "未選択の写真も含め、このグループの削除可能な写真をすべて削除予定に追加します。オリジナルはまだ削除されません。";
+"cleanup.ui.queueGroup" = "このグループの削除可能な写真を削除予定に追加（%d枚）";
 "cleanup.ui.ignore" = "似ていない";
 "cleanup.ui.ignoreHint" = "この2枚を類似写真として扱わないようにします。他のグループでは引き続き削除できます。";
 "cleanup.ui.seen" = "確認済みにする";
@@ -244,6 +245,9 @@ Return  表示中の画像を名称変更
 "cleanup.ui.suggested" = "おすすめに従って削除予定に追加…";
 "cleanup.ui.pendingCount" = "削除予定 %d 件";
 "cleanup.ui.allCount" = "全 %d 枚";
+"cleanup.ui.reviewAll" = "全%d枚を確認…";
+"cleanup.ui.pendingScope" = "%2$d枚中%1$d枚を選択 · 全%2$d枚が対象";
+"cleanup.ui.pendingGuide" = "削除とアルバムからの削除はリスト全体が対象です。⌫ で選択した写真だけをリストから外せます。";
 "cleanup.ui.keepConflict" = "選択した写真のうち %d 枚も削除予定に追加されます。";
 "cleanup.ui.waitForScan" = "この範囲では、スキャンが完了してから削除を確定できます。";
 "cleanup.ui.pendingChecking" = "削除予定の写真を確認しています。確認が完了すると削除できます。";
@@ -258,7 +262,10 @@ Return  表示中の画像を名称変更
 "cleanup.ui.selectPair" = "写真を2枚選択";
 "cleanup.ui.skipped" = "スキップ済み";
 "cleanup.ui.unverified" = "未検証";
+"cleanup.ui.protectedCompanion" = "関連ファイルが保護されています";
+"cleanup.ui.blockedGroupGuide" = "「%@」が無効な場合は、ボタンにポインタを合わせると理由ごとの写真の枚数が表示されます。";
 "cleanup.ui.preview" = "プレビュー";
+"cleanup.ui.gridPreviewGuide" = "グリッドでスペースキーを押すと1枚をプレビューし、もう一度押すと同じ倍率で比較できます。";
 "cleanup.ui.previous" = "前のグループ";
 "cleanup.ui.next" = "次のグループ";
 "cleanup.ui.keepOnly" = "この1枚だけ残す";
@@ -415,6 +422,7 @@ Return  表示中の画像を名称変更
 "sc.group.global" = "グローバル（ほかのアプリでも使えます）";
 "sc.a.toggleApp" = "Flipic を表示／隠す";
 "sc.needsModifier" = "グローバルショートカットには ⌘、⌥、⌃ のいずれかが必要です。単独のキーはほかのアプリと競合します";
+"sc.registrationFailed" = "グローバルショートカットを使用できません。別の組み合わせを選んでください。";
 "set.default" = "デフォルトのビューア：";
 "set.makeDefault" = "デフォルトのビューアにする";
 "set.isDefault" = "Flipic がデフォルトの画像ビューアです";
@@ -464,6 +472,20 @@ Return  表示中の画像を名称変更
 "update.now" = "今すぐアップデート";
 "update.availableInfoAuto" = "現在のバージョンは %@ です。ダウンロードと検証が終わったら、終了してアップデートできます。";
 "set.updateInApp" = "起動時に GitHub で更新を確認します。ダウンロードと再起動のタイミングは自分で選べます。";
+"update.writing" = "書き込みが完了するまでお待ちください（%@）。";
+"update.draft" = "更新前に「%@」の未保存の変更を確認してください。";
+"update.resolve" = "変更を確認";
+"update.recheck" = "再確認";
+"update.scheduled" = "終了時にアップデートがインストールされます。";
+"update.hide" = "隠す";
+"update.afterVerification" = "検証後にキャンセル";
+"update.quitAfterVerification" = "キャンセルして終了";
+"update.deferred" = "検証の完了後にアップデートをキャンセルします。";
+"update.stay" = "アプリを終了しない";
+"update.browserFailed" = "ブラウザを開けませんでした。もう一度試すか、このウインドウを閉じてください。";
+"update.cancelling" = "キャンセル中…";
+"update.readyTitle" = "アップデート %@ の準備完了";
+"update.waitingTitle" = "%@ の終了を待っています";
 "update.restart" = "終了してアップデート";
 "update.ready" = "検証が完了しました。終了するとアップデートをインストールしてアプリを再度開きます。";
 "update.title" = "Flipic %@ にアップデート中";
@@ -601,6 +623,13 @@ Return  表示中の画像を名称変更
 "delivery.remove" = "よく使うフォルダから削除";
 "delivery.confirm" = "選択した%d項目をコピーしますか？";
 "delivery.note" = "ペアとサイドカーファイルもコピーします。同名のファイルは上書きせず、番号を付けます。";
+"delivery.checking" = "確認中…";
+"delivery.offline" = "アクセス不可";
+"delivery.readOnly" = "読み取り専用";
+"delivery.accessHint" = "読み取り専用でも比較できます。どのフォルダもよく使う項目から削除できます。";
+"delivery.counts" = "コピー済み %1$d 組 · 失敗 %2$d 組 · 未処理 %3$d 組";
+"delivery.stopHint" = "キャンセルすると現在のグループまで処理し、コピー済みのファイルは残ります。";
+"delivery.stopped" = "キャンセルしました。コピー済みのファイルは残っています。";
 "delivery.unavailable" = "フォルダにアクセスできません。ドライブの接続を確認するか、フォルダを再度追加してください。";
 "pro.f.split" = "評価ごとにフォルダ分け";
 "pro.key" = "ライセンスキー：";
@@ -686,6 +715,7 @@ Return  表示中の画像を名称変更
 "cleanup.compare.candidate" = "比較写真";
 "cleanup.compare.select" = "写真を選択";
 "cleanup.compare.unavailable" = "画像を表示できません";
+"cleanup.compare.detailRetry" = "プレビューのみ。高画質の読み込みに失敗 · 再試行";
 "cleanup.compare.crop" = "基準写真の切り抜き範囲";
 "menu.copyImage" = "画像をコピー";
 "menu.copySelectedImages" = "選択した画像をコピー（全%d枚）";
@@ -889,6 +919,7 @@ Return  表示中の画像を名称変更
 "feedback.tooLong" = "長すぎます。5000 文字以内にしてください。";
 "feedback.errShort" = "短すぎます。5 文字以上入力してください。";
 "feedback.badEmail" = "メールアドレスの形式が正しくありません。確認するか、空欄にしてください。";
+"guide.feedbackDraft" = "表示されたエラーを修正してから送信してください。送信に失敗しても下書きは保存されます。";
 "feedback.errOffline" = "サーバーに接続できません。ネットワークを確認してもう一度お試しください。";
 "feedback.errRate" = "短時間に送信しすぎています。10 分ほどしてからもう一度お試しください。";
 "feedback.errServer" = "サーバーで問題が発生しています（%@）。しばらくしてからもう一度お試しください。";
@@ -951,7 +982,9 @@ Return  表示中の画像を名称変更
 "trashhelp.openLocal" = "この Mac のゴミ箱を開く";
 "trashhelp.openVolume" = "「%@」のゴミ箱を開く";
 "trashhelp.restoredTitle" = "%d 個のファイルを戻しました";
+"trashhelp.noneRestored" = "ファイルは戻されませんでした";
 "trashhelp.restoredBody" = "Flipic に戻れば表示されます。リストは自動で更新されます。";
+"guide.restoreFolder" = "ファイルを戻した後は、保存先のフォルダを再スキャンしてから整理を続けてください。";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "完了";
 
@@ -959,7 +992,10 @@ Return  表示中の画像を名称変更
 "trashhelp.browse" = "ゴミ箱にある最近の写真を見る";
 "trashbrowse.title" = "ゴミ箱にある写真";
 "trashbrowse.scanning" = "ゴミ箱にある写真を探しています…";
+"trashbrowse.restoring" = "ファイルを戻しています…";
 "trashbrowse.empty" = "一覧にできる写真が見つかりませんでした。macOS ではアプリがこの Mac のゴミ箱を読めないため、Finder で直接開いて確認してください。";
+"trashbrowse.noRecent" = "過去90日間に表示できる写真はありません。Finderのゴミ箱も確認してください。";
+"trashbrowse.scanFailed" = "一部の場所を読み込めません。アクセス権を確認して再スキャンしてください。";
 "trashbrowse.found" = "%d 枚見つかりました";
 "trashbrowse.colName" = "写真";
 "trashbrowse.colDate" = "削除日時";
@@ -973,6 +1009,7 @@ Return  表示中の画像を名称変更
 "trashbrowse.originalMissing" = "Flipic にはこれらの写真が元あった場所がわかりません。「別の場所に戻す…」でフォルダを選んでください。";
 "trashbrowse.choose" = "戻す先のフォルダを選択";
 "trashbrowse.failed" = "%d 枚を戻せませんでした";
+"trashbrowse.details" = "詳細を表示…";
 "video.position" = "再生位置";
 "video.volume" = "音量";
 "video.playTip" = "再生 / 一時停止（return）";
@@ -1066,6 +1103,7 @@ Return  表示中の画像を名称変更
 "msg.openedPicked" = "選択して開いた %d 枚を選択中。← → でこの中だけを移動します";
 "info.level.common" = "基本";
 "info.level.all" = "すべて";
+"guide.infoWindow" = "デフォルトは設定で変更できます。情報の詳細度やキャプションの翻訳の表示・非表示の変更は、このウインドウにのみ適用されます。";
 "info.expand" = "続きを表示";
 "info.collapse" = "折りたたむ";
 "menu.infoLevel" = "写真の情報をすべて表示";
@@ -1132,6 +1170,7 @@ Return  表示中の画像を名称変更
 "crop.original" = "オリジナル";
 "crop.free" = "自由";
 "crop.swap" = "縦横を入れ替え";
+"crop.discardPrompt" = "今回の切り抜きと傾き補正の変更を破棄しますか？";
 "msg.editSaved" = "保存しました（高画質で再エンコード）";
 "info.translate" = "翻訳";
 "info.hideTranslation" = "訳文を隠す";
@@ -1172,6 +1211,10 @@ Return  表示中の画像を名称変更
 "exp.longEdge" = "長辺を次以下に";
 "exp.pixels" = "px";
 "exp.maxSize" = "ファイルサイズを次以下に";
+"exp.invalidEdge" = "64 ピクセル以上の整数を入力するか、制限を解除してください。";
+"exp.invalidFormat" = "有効な書き出し形式を選択してください。";
+"exp.childOpen" = "現在の編集を完了またはキャンセルしてから書き出してください。";
+"exp.guide.windows" = "透かしの編集やフォルダの選択中も、ほかのウインドウを使えます。一括書き出しのウインドウを閉じると、残りの書き出しは停止します。完成したコピーは保存先のフォルダに残ります。";
 "exp.invalidMaxSize" = "有効なファイルサイズの上限を入力するか、制限をオフにしてください。";
 "exp.srgb" = "sRGB に変換";
 "exp.sizePngNote" = "PNG は可逆形式のため容量で制限できません。JPEG と HEIC は可能です";
@@ -1398,8 +1441,16 @@ Return  表示中の画像を名称変更
 "wm.chooseImage.message" = "透かしに使う画像を選んでください（背景が透明な PNG が最適です）";
 "wm.chooseImage.prompt" = "選択";
 "wm.imageFail" = "この画像は開けません";
-"wm.preview.placeholder" = "写真が開かれていないため、サンプル画像でプレビューしています。";
-"wm.preview.photo" = "プレビューには表示中の写真を使っています：%@";
+"wm.preview.placeholder" = "写真をプレビューできないため、サンプル画像を表示しています。";
+"wm.preview.photo" = "%@ のプレビュー";
+"wm.draft.apply" = "適用";
+"wm.draft.close" = "閉じる前に透かしの変更を適用しますか？";
+"wm.draft.conflict" = "透かしがほかで変更されました。再読み込みすると下書きは破棄されます。新規・編集済みのスタイルをコピーとして保存すれば、保存済みのスタイルは削除されません。";
+"wm.draft.reload" = "再読み込み";
+"wm.draft.copies" = "コピーを保存";
+"wm.draft.failed" = "透かしを保存できませんでした。編集内容は残っています。";
+"wm.guide.draft" = "⌘Z で編集を取り消せます。「適用」でスタイルを保存し、「キャンセル」で下書きを破棄します。既存の書き出しプリセットには元のコピーが残ります。";
+"wm.guide.preview" = "透かしの編集時には書き出し用の切り取りとフィルタが反映されます。写真が利用できない場合はサンプル画像が表示されます。";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic は前回、予期せず終了しました。クラッシュレポートを開発者に送信しますか？";
@@ -1420,8 +1471,11 @@ Return  表示中の画像を名称変更
 "set.infoMapNote" = "地図は Apple マップを使用し、「マップ」App と同じく周辺の地図をインターネット経由で読み込みます。オフの間は情報パネルに「地図を表示」ボタンだけが表示され、クリックするまで読み込みません。位置情報のない写真では地図を読み込みません。";
 "info.map.show" = "地図を表示";
 "info.map.note" = "地図は Apple マップを使用します。インターネット接続が必要です。";
+"info.map.session" = "「地図を表示」でこのウインドウの現在のフォルダについて Apple マップへのリクエストを許可します。写真アプリでは現在の写真のみが対象です。「常に表示」は全ウインドウに適用されます。";
 "info.map.always" = "今後は自動で表示";
 "info.map.failed" = "地図を読み込めません";
+"info.map.retry" = "地図を再読み込み";
+"guide.mapRetry" = "地図の読み込みに失敗した場合、自動読み込み設定を変えずにこの写真だけ再試行できます。";
 "info.map.label" = "撮影場所の地図";
 "wb.key.space" = "スペース";
 "wb.showCaption" = "サイズとファイル容量を表示";
@@ -1463,6 +1517,7 @@ Return  表示中の画像を名称変更
 "set.hwheelNote" = "サムホイールやチルトホイール付きマウス（MX Master 等）のみ対象です。";
 "set.infoDockLabel" = "写真情報：";
 "set.infoDock" = "写真情報をウインドウの右端に固定して、写真に重ねない";
+"set.infoLevelAll" = "デフォルトですべての写真情報を表示";
 "set.fitFillLabel" = "ウインドウに合わせる：";
 "set.fitFill" = "ウインドウいっぱいに表示（縦横比が違うときははみ出た端を切る）";
 "set.fitFillNote" = "写真とウインドウの縦横比が違うとき、黒い帯がなくなるまで拡大するため、上下または左右の端が見えなくなります。スライドショーや気軽な閲覧に向いています。セレクトでは全体を見る必要があるので、オフのままがおすすめです。切り抜きと傾き補正のときは常に全体を表示します。";
@@ -1490,6 +1545,7 @@ Return  表示中の画像を名称変更
 "border.unavailable" = "ビデオとアニメーション画像には枠を付けられません";
 "border.export" = "枠を付ける（%@）";
 "border.export.tip" = "「写真 › 枠を付ける…」で最後に使った設定を使います";
+"bc.sum.skippedNonStill" = "動画・アニメーション画像 %d 件をスキップしました。";
 "bc.sum.skippedMotion2" = "%d 件の動画またはアニメーション画像をスキップしました（透かしや枠は付けられません）";
 "bc.sum.skippedMultiImageHEIC" = "複数の画像を含む HEIC ファイル %d 件をスキップしました（再エンコードすると他の画像が失われます）";
 "bc.outputDirectoryChangedTitle" = "出力フォルダが変更されました";
@@ -1505,6 +1561,7 @@ Return  表示中の画像を名称変更
 "nameSelect.hint" = "ファイル名または末尾の数字全体を改行かカンマで区切って入力してください。現在のリストの写真だけが対象です。";
 "nameSelect.apply" = "%d 枚を選択";
 "nameSelect.ambiguous" = "複数の候補";
+"nameSelect.videos" = "ビデオは対象外です";
 "nameSelect.duplicates" = "重複";
 "nameSelect.changed" = "リストが変更されました。結果を再確認してください。";
 "pro.f.nameMatch" = "ファイル名リストで絞り込み";
@@ -1548,6 +1605,7 @@ Return  表示中の画像を名称変更
 "br.preset.dateTimeCam" = "日付_時刻_カメラ_連番";
 "br.preset.camFocal" = "カメラ_焦点距離_連番";
 "br.preset.nameSeq" = "元の名前_連番";
+"br.invalidStart" = "開始番号には 0～2147483647 の整数を入力してください。";
 "br.start" = "開始";
 "br.template" = "テンプレート";
 "br.tplPlaceholder" = "例: {date}_{camera}_{seq}";
@@ -1615,6 +1673,7 @@ Return  表示中の画像を名称変更
 "mm.fixedOne" = "拡張子を %@ に修正しました";
 "mm.fixFailed" = "修復に失敗しました：%@";
 "mm.scanning" = "画像形式を確認中…";
+"mm.retry" = "ウインドウまたはファイルが変わりました。フォルダを再確認してください。";
 "mm.noneFound" = "このフォルダの画像はすべて正しい拡張子です";
 "mm.fixedBatchRename" = "%d 件の拡張子を修正しました";
 "mm.fixedBatchJPEG" = "%d 件を標準 JPEG に変換しました";
@@ -1663,6 +1722,11 @@ Return  表示中の画像を名称変更
 "beforeAfter.split" = "比較の境界線";
 "beforeAfter.close" = "比較を閉じる";
 "beforeAfter.loading" = "比較する写真を読み込み中…";
+"beforeAfter.guide.partner" = "静止画のみ対応しています。自動でペアを決められない場合はもう一方の写真を選択してください。";
+"beforeAfter.guide.navigate" = "← → で自動ペアの切り替え、↑ ↓ でズーム、Esc で現在のペアのフォルダ内の写真に戻ります。";
+"beforeAfter.noSequence" = "このペアに対応する連続表示はありません。";
+"beforeAfter.boundary" = "この方向にほかのペアはありません。";
+"beforeAfter.skipPair" = "ペアを開けません。もう一度矢印キーを押すとスキップします。";
 "beforeAfter.chooseBefore" = "編集前の写真を選択";
 "beforeAfter.chooseAfter" = "編集後の写真を選択";
 "beforeAfter.loadErrorTitle" = "写真を比較できません";
@@ -1672,6 +1736,15 @@ Return  表示中の画像を名称変更
 
 /* LUT 滤镜 */
 "lut.panel.import" = ".cube を読み込む…";
+"lut.panel.manage" = "LUT を管理";
+"lut.panel.remove" = "読み込んだ LUT を削除";
+"lut.panel.restore" = "LUT を復元";
+"lut.panel.removeConfirm" = "「%@」をリストから削除しますか？";
+"lut.panel.removeInfo" = "元のファイルと写真の編集内容は保持されます。「LUT を管理」でフィルタを復元できます。";
+"lut.panel.inUse" = "「%@」は使用中です";
+"lut.panel.release" = "各ウインドウでフィルタをオフにし、編集や書き出しを完了してください。";
+"lut.panel.unlink" = "先に次のプリセットを変更または削除してください。";
+"lut.panel.archiveError" = "LUT またはプリセットを確認できません。管理ファイルとアクセス権を確認してください。";
 "lut.panel.save" = "プリセットを保存";
 "lut.panel.rename" = "名称変更";
 "lut.panel.confirmDelete" = "プリセット「%@」を削除しますか？";
@@ -1690,6 +1763,9 @@ Return  表示中の画像を名称変更
 "lut.preview.titleCompact" = "LUTプレビュー";
 "menu.exportCopy" = "コピーを書き出す…";
 "exp.copy.lutHint" = "コピーのフィルタを変更または削除するには、LUTメニューを使用します。";
+"lut.guide.reuse" = "同じ内容の .cube ファイルを読み込むと、既存のフィルタが選択されます。";
+"lut.guide.escape" = "Esc で名前の編集をキャンセルします。もう一度押すと LUT パネルが閉じます。";
+"lut.guide.zero" = "強度が 0% の場合、選択は保持されますが、新しい書き出しには適用されません。";
 "lut.panel.imported" = "読み込み済みの LUT";
 "lut.panel.presets" = "プリセット";
 "lut.panel.working" = "LUT を処理中…";
@@ -1721,6 +1797,11 @@ Return  表示中の画像を名称変更
 "exp.preset.lutReadError" = "LUT プリセットを読み込めません";
 "exp.preset.name" = "プリセット名";
 "exp.preset.saveName" = "保存";
+"exp.preview.read" = "写真を読み取れません。アクセス権を確認してください。";
+"exp.preview.decode" = "写真をデコードできません。ファイルを確認してください。";
+"exp.preview.geometry" = "切り抜き・サイズ変更ができません。寸法を確認してください。";
+"exp.preview.color" = "非対応の色空間です。RGB 画像を使用してください。";
+"exp.preview.encode" = "エンコードできません。別の形式をお試しください。";
 "exp.preset.lutUnavailable" = "LUT を使用できません";
 "exp.preset.lutValidating" = "LUT を検証中…";
 "exp.preset.lutRecovery" = "「%1$@」メニューを開き、「%2$@」があれば選択するか、LUT を選び直すか、「%3$@」を選択してください。別の書き出しプリセットを適用することもできます。";
@@ -1738,9 +1819,11 @@ Return  表示中の画像を名称変更
 "photoSearch.results" = "一致する写真：%1$@ 枚";
 "photoSearch.toolbar.matches" = "一致：%1$@件";
 "photoSearch.cancelled" = "検索がキャンセルされました";
+"photoSearch.unchanged" = "停止 · 元のリストのまま";
 "photoSearch.stop" = "検索を停止";
+"photoSearch.clear" = "絞り込みを解除";
 "photoSearch.exit" = "検索を終了";
-"photoSearch.stoppedMatches" = "検索を停止しました · %1$@ 件一致";
+"photoSearch.stoppedMatches" = "停止 · 一致した %1$@ 枚を保持";
 "photoSearch.error" = "写真を検索できません";
 "photoSearch.field" = "写真を検索";
 "photoSearch.limitedOCR" = "Rosetta ではテキスト認識に対応する言語が限られます。より多くの言語を認識するには、Appleシリコンで epicz をネイティブ実行してください。";
@@ -1819,6 +1902,7 @@ Return  表示中の画像を名称変更
 "photoLibrary.edit.reverted" = "元の写真に戻しました";
 "photoLibrary.edit.encoding" = "編集した画像を保存できませんでした。";
 "photoLibrary.sortOrder" = "「写真」の並び順";
+"photoLibrary.viewDefaults" = "このウインドウで並び順を選ぶまで、名前、撮影日、変更日の設定に従います。HDR には対応する画像と画面が必要です。";
 "photoLibrary.reverseOrder" = "逆順にする";
 
 "photoLibrary.copyFolder" = "写真のコピーを保存するフォルダを選択してください。";
@@ -1874,7 +1958,9 @@ Return  表示中の画像を名称変更
 "membership.previous" = "直前のアルバムへの追加または取り除き";
 "membership.selection" = "選択した写真（%d 枚）";
 "membership.confirmAdd" = "%1$d 枚の写真を「%2$@」に追加します。";
+"membership.added" = "「%2$@」に%1$d枚追加しました";
 "membership.confirmRemove" = "%1$d 枚の写真を「%2$@」から取り除きます。写真はライブラリに残ります。";
+"membership.removed" = "「%2$@」から%1$d枚削除しました。ライブラリに残っています。";
 "membership.applyAdd" = "追加";
 "membership.applyRemove" = "取り除く";
 "membership.permission" = "アルバムの変更には写真ライブラリへのフルアクセスが必要です。";
@@ -1903,22 +1989,44 @@ Return  表示中の画像を名称変更
 "guide.title" = "使い方";
 "guide.context" = "現在の操作";
 "guide.selection" = "選択した写真を比較";
+"guide.exportLook" = "一括変換と枠付きコピーでは写真にのみ表示中の LUT が適用されます。";
 "guide.presets" = "書き出しパネルで番号順にプリセットを適用";
 "guide.refresh" = "進捗を更新";
 "guide.desk" = "＋でフォルダを追加。左のプロジェクトをダブルクリックするか鉛筆でグループ、色、状態を変更します。写真を選び「開く」をクリックし、評価やマーク後に戻って ↻ で更新します。";
 "guide.pick" = "サムネイルを ⌘ クリックで複数選択、⇧ クリックで範囲選択。星で絞り込みます。写真ライブラリでは評価が使え、マークと色タグはフォルダ専用です。";
+"guide.searchFocus" = "サムネイルをクリックしても検索欄のカーソルと選択範囲は維持されます。";
+"guide.infoFocus" = "情報のテキスト内では矢印キーを使えます。Esc で選択中の写真に戻ります。";
+"guide.freezeResults" = "ギャラリー、比較、整理には現在の検索結果を使います。戻ると検索は終了し、ほかのフィルタは残ります。";
+"guide.stripKeys" = "Tab でフィルムストリップに移動します。← と → で 1 枚ずつ移動し、Shift を押しながら選択を広げます。";
+"guide.searchStop" = "フォルダ検索を停止すると表示中の結果が残ります。絞り込みを解除するか検索を終了すると元の選択に戻ります。";
 
 "exp.f.scope" = "1枚だけ選択すると、表示中のすべての写真が書き出されます。複数選択すると、選択した写真だけが書き出されます。";
 "exp.f.summaryVisible" = "表示中の写真全%d枚を書き出す";
 "photoSearch.submitHint" = "キーワードを入力してReturnキーを押す";
 "photoSearch.nextBatchHelp" = "次のグループの検索結果に置き換わります。";
+"guide.librarySearchBatch" = "次のグループで最初の一致が見つかるか、一致なしで検索が終わるまで現在の結果が表示されます。";
 "guide.folder" = "フォルダ";
 "guide.library" = "システム写真ライブラリ";
 "guide.folderStart" = "フォルダをドラッグし、矢印キーで写真を閲覧します。⌘キーを押しながらサムネールをクリックすると複数選択できます。";
+"guide.finishFolderEdit" = "フォルダでは、写真やモードを切り替える前に、切り抜きや枠の追加を完了またはキャンセルしてください。";
+"guide.cancelCrop" = "フォルダで切り抜きを変更した場合、Esc またはキャンセルで破棄の確認が表示されます。以前の回転は残ります。";
+"guide.pauseLUT" = "ギャラリー、比較、整理では LUT プレビューが一時停止し、静止画に戻ると再開します。";
+"guide.histogramSpace" = "クイックプレビュー中やスペースが足りないときは、ヒストグラムが一時的に非表示になります。";
+"guide.pauseKeys" = "スライドショー中にスペースキーまたは Return キーで一時停止・再開できます。";
+"guide.peekSize" = "プレビューは写真の縦横比を保ちます。画面に収まる場合、長辺は 360 ポイント以上になります。";
+"guide.closeLUT" = "写真を閉じるとフィルタ、目の拡大表示、検査結果がクリアされます。";
+"guide.repair" = "修復が終わるまでウインドウを閉じたりフォルダを切り替えたりできません。";
+"guide.repairSearch" = "修復後も検索と選択は維持され、名前の変更後も一致する写真は選択されたままです。";
+"guide.commandWindow" = "写真を操作するにはビューアに戻ります。写真ライブラリからコピーしたファイルは30分以内にペーストしてください。";
+"guide.recordShortcut" = "記録中はグローバルショートカットが一時停止します。Esc でキャンセルします。";
+"guide.toolFrames" = "ツールウインドウの位置を記憶します。ゴミ箱と整理ウインドウはサイズも記憶します。";
 "guide.libraryStart" = "写真へのアクセスを許可し、アルバムを開いて写真を選択します。";
+"guide.libraryEditingPanels" = "Esc で先に LUT パネルを閉じます。編集を終了するか RAW/JPEG から戻ると情報が再表示されます。";
 "cleanup.confirmAll" = "チェックした%d枚の写真をゴミ箱に移動しますか？";
 "cleanup.scope" = "すべてのカテゴリが対象です。複数のカテゴリに含まれる写真は合計で1枚として数えます。";
 "live.exposure" = "露出";
+"live.previousPreview" = "前回のプレビューを表示中";
+"guide.livePreview" = "0.1 EV 刻みでプレビューし、最新のプレビューが完成したら保存できます。";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "サムネイルギャラリー";
@@ -1930,4 +2038,6 @@ Return  表示中の画像を名称変更
 "gallery.previewFailed" = "プレビューを読み込めませんでした。";
 "guide.galleryLayout" = "「全体を表示」では写真全体が表示されます。「枠いっぱいに表示」ではサムネイルの端が切り取られます。";
 "guide.gallerySelect" = "⌘クリックで複数選択、⇧クリックで範囲選択します。Esc で選択の変更を破棄して戻ります。";
+"guide.galleryKeys" = "矢印キーでサムネールを1枚選択し、Shift を押しながら範囲を広げます。Return で現在の選択を保ったままフォーカス中の写真を開きます。";
 "guide.galleryOpen" = "↩ を押すか、ギャラリーのスライダを端までドラッグして放すと、選択を維持したままフォーカス中の写真が開きます。";
+"guide.galleryLimits" = "＋と−のボタンとズームのショートカットはグリッドの最小・最大サイズで止まります。";

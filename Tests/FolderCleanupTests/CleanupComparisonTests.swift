@@ -231,6 +231,45 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertTrue(ready())
     }
 
+    @MainActor func testGridSpaceOnlyLoadsVisibleDetailAndReturnsWithZoom() async throws {
+        _ = NSApplication.shared
+        for (count, target) in [(3, "0"), (3, "2"), (1, "0")] {
+            let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+            let image = try photo(960)
+            let items = group(count)
+            var detail = [String](), prefetch = [String]()
+            view.previewKey = { CleanupKey(id: $0, version: "1") }
+            view.onSelection = { _ in XCTFail("Space cannot change the checked photos") }
+            view.show(items, selected: [target], single: true) { id, pixels in
+                if pixels >= 2048 { detail.append(id) }
+                if pixels == 1536 { prefetch.append(id) }
+                return image
+            }
+            let panes = view.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+            let active = target == "0" ? 0 : 1
+            try await waitUntil { panes[active].imageView.currentImage != nil }
+            view.refreshItems(items)
+            await Task.yield()
+            XCTAssertEqual(detail, [target])
+            XCTAssertEqual(prefetch, count == 3 && active == 0 ? ["2"] : [])
+            XCTAssertTrue(panes[1 - active].superview?.isHidden == true)
+            XCTAssertEqual(view.activeID, target)
+            panes[active].imageView.zoom(toFitMultiple: 2)
+            let state = panes[active].imageView.viewState
+            view.togglePreview()
+            if count == 3 {
+                try await waitUntil { panes[1 - active].imageView.currentImage != nil }
+                XCTAssertEqual(panes[1 - active].imageView.viewState.zoom, state.zoom, accuracy: 0.001)
+                view.togglePreview()
+                view.togglePreview()
+            }
+            await Task.yield()
+            XCTAssertEqual(view.activeID, target)
+            XCTAssertEqual(detail, count == 1 ? [target] : [target, active == 0 ? "1" : "0"])
+            view.clear()
+        }
+    }
+
     @MainActor func testZoomCropPreviewAndLargeGroupSelection() async throws {
         _ = NSApplication.shared
         let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
@@ -295,6 +334,37 @@ final class CleanupComparisonTests: XCTestCase {
             modes.sendAction(modes.action, to: modes.target)
             XCTAssertEqual(panels.map(\.isHidden), [segment == 2, segment == 0])
         }
+    }
+
+    @MainActor func testOnlyARevealedComparisonCanFocusItsActiveImage() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.contentView = view
+        defer { view.clear(); window.orderOut(nil); window.contentView = nil }
+        let image = try photo()
+        let panes = view.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+        XCTAssertEqual(panes.count, 2)
+        view.show(group(2), selected: ["1"]) { _, _ in image }
+        view.focusActiveImage()
+        XCTAssertFalse(window.firstResponder === panes[1].imageView)
+        view.isHidden = true
+        window.orderBack(nil)
+        view.focusActiveImage()
+        XCTAssertFalse(window.firstResponder === panes[1].imageView)
+        view.isHidden = false
+        view.layoutSubtreeIfNeeded()
+        view.focusActiveImage()
+        XCTAssertTrue(window.firstResponder === panes[1].imageView)
+        try await waitUntil { panes[1].imageView.currentImage != nil }
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "=", charactersIgnoringModifiers: "=", isARepeat: false, keyCode: 24))
+        window.sendEvent(event)
+        XCTAssertFalse(panes[1].imageView.viewState.fit)
+        view.show(group(2), selected: ["0"]) { _, _ in image }
+        view.focusActiveImage()
+        XCTAssertTrue(window.firstResponder === panes[0].imageView)
     }
 
     @MainActor func testCardFocusActionsAndRefreshPreserveImagesAndZoom() async throws {
@@ -779,6 +849,51 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertTrue(images[0].currentImage === old)
         view.clear()
     }
+
+    @MainActor func testReplacedDraftCannotShowPixelsOrAnErrorAndOnlyVisibleDetailRetries() async throws {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let old = try photo(600), draft = try photo(720), detail = try photo(1440)
+        var drafts = [String: CheckedContinuation<CGImage?, Never>]()
+        var details = [String]()
+        var retrying = false
+        view.previewKey = { CleanupKey(id: $0, version: "1") }
+        view.show(group(4), selected: []) { id, pixels in
+            if pixels <= 160 { return nil }
+            if pixels == 1536 { return await withCheckedContinuation { drafts[id] = $0 } }
+            details.append(id)
+            return id == "3" && !retrying ? nil : detail
+        }
+        defer { drafts.values.forEach { $0.resume(returning: nil) }; view.clear() }
+        let images = view.subviews.flatMap(\.subviews).compactMap { ($0 as? ComparePane)?.imageView }
+        let retry = try XCTUnwrap(view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first {
+            $0.identifier?.rawValue == "cleanup.retryDetail.1"
+        })
+        try await waitUntil { drafts.count == 2 && images[0].currentImage != nil }
+        images[0].zoom(toFitMultiple: 2)
+        view.moveCandidate(by: 1)
+        await Task.yield()
+        view.moveCandidate(by: 1)
+        drafts.removeValue(forKey: "2")?.resume(returning: old)
+        await Task.yield()
+        XCTAssertNil(images[1].currentImage)
+        XCTAssertTrue(retry.isHidden)
+        drafts.removeValue(forKey: "3")?.resume(returning: draft)
+        try await waitUntil { !retry.isHidden }
+        XCTAssertTrue(images[1].currentImage === draft && images[1].isShowingDraft)
+        XCTAssertEqual(retry.title, L10n.t("cleanup.compare.detailRetry", "仅预览，高清载入失败 · 重试"))
+        XCTAssertEqual(details.sorted(), ["0", "1", "3"])
+        let zoom = images[1].viewState.zoom
+        retrying = true
+        retry.performClick(nil)
+        retry.performClick(nil)
+        XCTAssertTrue(images[1].currentImage === draft)
+        try await waitUntil { images[1].currentImage === detail }
+        XCTAssertTrue(retry.isHidden)
+        XCTAssertEqual(images[1].viewState.zoom, zoom, accuracy: 0.001)
+        XCTAssertEqual(details.sorted(), ["0", "1", "3", "3"])
+    }
+
 
     @MainActor func testPreparedCandidateSurvivesFailedDetailAndPreservesZoom() async throws {
         _ = NSApplication.shared

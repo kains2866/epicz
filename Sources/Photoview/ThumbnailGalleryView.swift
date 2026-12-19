@@ -93,6 +93,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let bar = NSStackView()
     private let counter = NSTextField(labelWithString: "")
     private let slider = GallerySlider()
+    private let plus = NSButton()
+    private let minus = NSButton()
     private let open = NSButton()
     private let mode = NSSegmentedControl()
     private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -124,6 +126,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let step = 0.1
     private var endpoint: Double { 1 + step }
     var trackingZoom: Bool { zoomAnchor != nil }
+    var canEnlarge: Bool { !trackingZoom && !suspended && committing == nil && slider.doubleValue < 1 }
+    var canShrink: Bool { !trackingZoom && !suspended && committing == nil && slider.doubleValue > 0 }
     var onExit: ((Int?) -> Void)?
     var onStrip: (() -> Void)?
     var offset: CGFloat { scroll.contentView.bounds.minY }
@@ -201,7 +205,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         compactMode.widthAnchor.constraint(equalToConstant: 48).isActive = true
         syncMode()
         bar.addArrangedSubview(compactMode)
-        button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller))
+        button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller), control: minus)
         slider.gallery = self
         slider.maxValue = endpoint
         slider.doubleValue = previousSize
@@ -216,7 +220,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         preferredWidth.priority = .defaultHigh - 1
         preferredWidth.isActive = true
         slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button("plus.magnifyingglass", ShortcutAction.zoomIn.title, #selector(larger))
+        button("plus.magnifyingglass", ShortcutAction.zoomIn.title, #selector(larger), control: plus)
         refresh()
     }
     required init?(coder: NSCoder) { nil }
@@ -280,6 +284,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
 
     private func replaceNow(_ next: GallerySnapshot, current: Int, anchor: Anchor? = nil, open: Bool = false) {
         suspend()
+        guard next.count > 0 else { onExit?(nil); return }
         let token = revision
         if case .folder(let old, _) = snapshot, case .folder(let files, _) = next {
             if open { pendingOpen = anchor }
@@ -292,7 +297,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
                 return (updated, index)
             }
             let apply = { [weak self] (result: (GallerySelection, Int?)?) in
-                guard let self, self.revision == token, let (updated, index) = result else { return }
+                guard let self, self.revision == token else { return }
+                guard let (updated, index) = result else { self.onExit?(nil); return }
                 let mapped = anchor.flatMap { a in index.map { Anchor(index: $0, fraction: a.fraction, y: a.y) } }
                 let shouldOpen = self.pendingOpen != nil
                 self.pendingOpen = nil
@@ -313,13 +319,14 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             }
         } else if selection.selected.count > Self.selectionBatchSize {
             reconciliation = Task { [weak self, selection, snapshot] in
-                guard let updated = await selection.reconcileLibrary(from: snapshot, to: next, batchSize: Self.selectionBatchSize),
-                      !Task.isCancelled, self?.revision == token else { return }
-                self?.install(next, current: current, updated: updated)
+                let updated = await selection.reconcileLibrary(from: snapshot, to: next, batchSize: Self.selectionBatchSize)
+                guard let self, !Task.isCancelled, self.revision == token else { return }
+                guard let updated else { self.onExit?(nil); return }
+                self.install(next, current: current, updated: updated)
             }
         } else if let updated = selection.reconcileSmallLibrary(from: snapshot, to: next) {
             install(next, current: current, updated: updated)
-        }
+        } else { onExit?(nil) }
     }
 
     private func install(_ next: GallerySnapshot, current: Int, updated: GallerySelection, anchor: Anchor? = nil) {
@@ -359,6 +366,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         cell.highlight(focused: i == (zoomAnchor?.index ?? selection.focus), selected: selection.selected.contains(i), fill: fill)
     }
     private func refresh() {
+        plus.isEnabled = canEnlarge
+        minus.isEnabled = canShrink
         let opening = trackingZoom && slider.doubleValue >= endpoint
         let index = zoomAnchor?.index ?? selection.focus
         let summary = L10n.f("mm.selectedCount", "已选 %1$d / %2$d 张", selection.selected.count, snapshot.count)
@@ -459,19 +468,23 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         takeFocus()
     }
     @objc private func slid() {
-        if slider.tracking && !trackingZoom { slider.doubleValue = GalleryPreferences.size; return }
-        if !trackingZoom { beginZoom(at: nil) }
+        guard slider.tracking else {
+            guard !trackingZoom, !suspended, committing == nil else { slider.doubleValue = GalleryPreferences.size; return }
+            GalleryPreferences.size = min(1, slider.doubleValue)
+            SettingsWindowController.notify(.gallery)
+            return
+        }
+        guard trackingZoom else { slider.doubleValue = GalleryPreferences.size; return }
         applySize(zoomAnchor)
-        if !slider.tracking { finishZoom() }
     }
     @objc func smaller() { adjust(-step) }
     @objc func larger() { adjust(step) }
     private func adjust(_ delta: Double) {
-        guard !trackingZoom, !suspended, committing == nil else { return }
-        beginZoom(at: nil)
-        slider.doubleValue = delta > 0 && slider.doubleValue < 1 ? min(1, slider.doubleValue + delta) : slider.doubleValue + delta
-        applySize(zoomAnchor)
-        finishZoom()
+        guard delta > 0 ? canEnlarge : canShrink else { return }
+        let proposed = slider.doubleValue + delta
+        // Avoid an extra step at an endpoint after ten floating-point increments.
+        GalleryPreferences.size = proposed >= 1 - 1e-9 ? 1 : (proposed <= 1e-9 ? 0 : proposed)
+        SettingsWindowController.notify(.gallery)
     }
     func beginZoom(at point: CGPoint?) {
         guard !trackingZoom, !suspended, committing == nil else { return }
@@ -618,7 +631,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         }
     }
     private func move(_ delta: Int, extending: Bool) {
+        guard !trackingZoom else { return }
         let index = max(0, min(snapshot.count - 1, selection.focus + delta))
+        firstClick = nil
         selection.move(to: index, extending: extending)
         reveal(index)
         refresh()

@@ -114,7 +114,6 @@ extension ViewerViewController {
 
         // 测试包的偏好设置：开头先把相关项摆到已知状态
         LocationMap.autoShow = false
-        LocationMap.sessionAuto = false
         let savedLevel = InfoLevel.current
         InfoLevel.current = .common
 
@@ -254,10 +253,20 @@ extension ViewerViewController {
             T.check(map?.state == .loaded, "after Show Map click: map loaded")
             T.check(calls.count == 1 && calls.first.map { key($0.lat, $0.lon) } == shanghai, "exactly one provider call, for the shanghai coordinate")
             T.check(map?.shownCoordinateKey == shanghai, "displayed map belongs to this photo")
-            T.check(LocationMap.sessionAuto, "click turned on session auto-load")
+            T.check(map?.sessionAuto == true, "click turned on session auto-load")
             T.check(!UserDefaults.standard.bool(forKey: LocationMap.autoKey), "click did not write the persisted setting")
         }
         shot("03-loaded-after-click")
+
+        let other = LocationMapView(width: 268)
+        let second = NSWindow(contentRect: other.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        at(0) {
+            second.contentView = other
+            other.show(latitude: 10, longitude: 12, link: nil)
+            T.check(other.state == .placeholder, "a second window does not inherit temporary permission")
+            other.reset()
+            second.orderOut(nil)
+        }
 
         // 4 点地图：打开同一个网址
         at(0.1) { map?.debugClick() }
@@ -338,10 +347,35 @@ extension ViewerViewController {
         at(1.2) {
             T.check(calls.count - n0 == 1, "failure: no retry loop (calls \(calls.count - n0))")
             failNext = false
+            let retry = map?.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "info.map.retry" }
+            T.check(retry?.isHidden == false && retry?.accessibilityLabel()?.isEmpty == false && retry?.refusesFirstResponder == false,
+                    "failed map has an accessible keyboard retry")
+            retry?.performClick(nil)
+            retry?.performClick(nil)
+            T.check(calls.count - n0 == 2 && retry?.isEnabled == false && !LocationMap.autoShow, "double retry starts only one manual request")
+        }
+        at(0.5) { T.check(map?.state == .loaded && !LocationMap.autoShow, "retry succeeds without changing preferences") }
+        at(0) {
+            let provider = LocationMap.provider
+            defer { LocationMap.provider = provider }
+            var replies: [(NSImage?) -> Void] = []
+            LocationMap.provider = { _, finish in replies.append(finish); return {} }
+            other.usesFolderSessionPreference = false
+            other.show(latitude: 15, longitude: 16, link: nil)
+            other.debugShowClicked()
+            replies.first?(nil)
+            let button = other.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "info.map.retry" }
+            button?.performClick(nil)
+            other.show(latitude: 16, longitude: 17, link: nil)
+            replies.last?(NSImage(size: other.bounds.size))
+            T.check(replies.count == 2 && other.state == .placeholder && other.shownCoordinateKey == nil && !other.sessionAuto,
+                    "Photos retry is limited to the failed target and late success cannot replace the new photo")
+            other.reset()
+            other.usesFolderSessionPreference = true
         }
 
         // 10 设置里打开了自动显示：直接加载
-        at(0.1) { LocationMap.sessionAuto = false; LocationMap.autoShow = true; n0 = calls.count; go("g_london") }
+        at(0.1) { LocationMap.autoShow = true; n0 = calls.count; go("g_london") }
         at(0.9) {
             T.check(map?.state == .loaded, "auto-show setting on: loads without a click")
             T.check(calls.count - n0 == 1, "auto-show: one request")
@@ -350,7 +384,7 @@ extension ViewerViewController {
         shot("06-auto-show-setting-on")
 
         // 11 设置窗口里的开关
-        at(0.1) { LocationMap.autoShow = false; LocationMap.sessionAuto = true; SettingsWindowController.shared.show(.viewing) }
+        at(0.1) { LocationMap.autoShow = false; SettingsWindowController.shared.show(.viewing) }
         at(0.6) {
             func find(_ v: NSView) -> NSButton? {
                 if let b = v as? NSButton, b.title == L10n.t("set.infoMap", "在信息面板里显示位置地图") { return b }
@@ -363,7 +397,7 @@ extension ViewerViewController {
             box?.performClick(nil)
             T.check(LocationMap.autoShow, "checking it turns the persisted setting on")
             box?.performClick(nil)
-            T.check(!LocationMap.autoShow && !LocationMap.sessionAuto, "unchecking it turns the setting off and ends session auto-load")
+            T.check(!LocationMap.autoShow && map?.sessionAuto == false, "unchecking it turns the setting off and ends session auto-load")
             SettingsWindowController.shared.window?.orderOut(nil)
         }
 
@@ -403,7 +437,7 @@ extension ViewerViewController {
         at(0.8) {
             T.check(calls.count == n0, "panel hidden before the debounce ended: zero requests (\(calls.count - n0))")
             T.check((map?.state ?? .idle) == .idle, "hidden panel: map is idle (no pending work)")
-            self.toggleInfoPanel(nil)
+            self.exifPanel.isHidden = false
         }
         at(0.9) {
             T.check(map?.state == .loaded && map?.shownCoordinateKey == tokyo && calls.count - n0 == 1, "reopened panel loads the map once (calls \(calls.count - n0))")
@@ -413,10 +447,44 @@ extension ViewerViewController {
         at(0.1) { InfoLevel.current = .all }
         at(0.7) { T.check(map?.state == .loaded, "info level All shows the map as well") }
         shot("08-all-level")
+        at(0) {
+            LocationMap.autoShow = false
+            other.show(latitude: 11, longitude: 12, link: nil)
+            other.debugShowClicked()
+            other.show(latitude: 12, longitude: 13, link: nil)
+            LocationMap.autoShow = true
+        }
+        at(0.30) {
+            T.check(other.state == .loading, "automatic map request in flight before opt-out")
+            LocationMap.autoShow = false
+            T.check(other.state == .placeholder, "opt-out cancels temporary automatic loading synchronously")
+        }
+        at(0.4) {
+            T.check(other.shownCoordinateKey == nil, "late provider result rejected after opt-out")
+            other.reset()
+            map?.reset()
+            go("b_shanghai")
+        }
+        at(0.5) {
+            map?.debugShowClicked()
+            self.open(url: photoDir.appendingPathComponent("c_paris.jpg"))
+        }
+        at(0.7) { T.check(map?.state == .placeholder, "opening another source ends temporary permission") }
+        at(0) {
+            ViewerViewController.infoPanelDocked = true
+            self.view.window?.setContentSize(NSSize(width: 720, height: 500))
+            self.updateInfoDock()
+            self.showPhotoSearch(nil)
+        }
+        at(0.6) {
+            self.view.layoutSubtreeIfNeeded()
+            let top = self.view.bounds.maxY - self.exifPanel.debugTitleFrame.maxY
+            T.check(self.exifPanel.docked && abs(top - (ViewerTitleLayout.floatingSearchBottom + 6)) < 2,
+                    "docked Info reserves search clearance only once (title offset \(top))")
+        }
         at(0.1) {
             InfoLevel.current = savedLevel
             LocationMap.autoShow = false
-            LocationMap.sessionAuto = false
             T.finish()
         }
         runNext()

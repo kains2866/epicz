@@ -181,10 +181,15 @@ enum SystemPhotoLibraryMembershipSelfTest {
                        && add.alert.informativeText.contains("2"), "confirmation shows album, scope of 3 and delta of 2")
             add.finish(.alertFirstButtonReturn)
             add.finish(.alertFirstButtonReturn)
+            try expect(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .timedOut, "album transaction blocks quit")
             try wait("destination refreshed") { destination.source.lastIDs == ["1", "2", "3"] }
+            try expect(SystemPhotoLibraryEditing.writes.wait(timeout: .now()) == .success, "album change settled once")
             try expect(fixture.store.writes == 1 && unrelated.source.loads == 2 && source.source.loads == 1,
                        "applies once and reloads only the destination")
             try expect(source.viewer.membershipCommands.reversal?.intent.selection.map(\.id) == ["2", "3"], "only new members enter reversal")
+            try expect(source.receipts.count == 1 && source.receipts.first?.contains("Trips / Target") == true &&
+                       source.receipts.first?.contains("2") == true && destination.receipts.isEmpty && unrelated.receipts.isEmpty,
+                       "only the command owner reports the two changes once")
             source.viewer.reverseAlbumMembership(nil)
             let undo = try source.sheet("reversal confirmation")
             try expect(undo.alert.informativeText.contains("Trips / Target") && undo.alert.informativeText.contains("2"),
@@ -192,6 +197,8 @@ enum SystemPhotoLibraryMembershipSelfTest {
             undo.finish(.alertFirstButtonReturn)
             try wait("destination refreshed after reversal") { destination.source.lastIDs == ["1"] }
             try expect(fixture.store.writes == 2 && source.viewer.membershipCommands.reversal == nil, "reversal consumed")
+            try expect(source.receipts.count == 2 && source.receipts.first != source.receipts.last && destination.receipts.isEmpty,
+                       "undo reports the inverse action only at the origin")
         }
     }
 
@@ -308,6 +315,7 @@ enum SystemPhotoLibraryMembershipSelfTest {
             try source.expectError(.transaction)
             try expect(fixture.store.writes == 0 && fixture.store.members("b") == ["1"] && source.viewer.membershipCommands.reversal == nil,
                        "failed commit preserves album and reversal history")
+            try expect(source.receipts.isEmpty, "cancel, unchanged membership and failure do not report success")
         }
     }
 
@@ -403,6 +411,7 @@ enum SystemPhotoLibraryMembershipSelfTest {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled],
                               backing: .buffered, defer: false)
         var sheets: [Sheet] = []
+        var receipts: [String] = []
         private let nativePresentation: LibraryMembershipCommands.Presenter
 
         init(source: Source, album: String?, preferences: UserDefaults) {
@@ -412,6 +421,11 @@ enum SystemPhotoLibraryMembershipSelfTest {
             window.contentViewController = viewer
             _ = viewer.view
             nativePresentation = viewer.membershipCommands.present
+            let display = viewer.membershipCommands.didCommit
+            viewer.membershipCommands.didCommit = { [weak self] plan, window in
+                display?(plan, window)
+                self?.receipts.append(LibraryMembershipText.receipt(for: plan))
+            }
             viewer.membershipCommands.present = { [weak self] alert, _, finish in
                 self?.sheets.append(Sheet(alert: alert, finish: finish))
                 return {}

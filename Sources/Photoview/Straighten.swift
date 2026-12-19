@@ -232,7 +232,8 @@ enum Straighten {
     /// 只转了 90° 的：能写方向标记的格式不动像素（无损）；裁剪或拉直过的要重新编码，JPEG/HEIC 用 0.95 质量，拍摄信息保留。
     /// maxLongEdge：另存时缩到长边不超过这么多像素（不放大，见 SaveSize）；覆盖原图不缩，给了也不管。要缩小就得重新编码，不走无损
     /// border：加边框，总是另存一份（IMG_1234-边框.jpg），尺寸按 border 里选的，不看 maxLongEdge
-    static func save(url: URL, quarterTurns: Int, degrees: Double, crop: CropSpec? = nil, overwrite: Bool, maxLongEdge: Int? = nil, border: BorderSpec? = nil, pairedPartners: [URL] = [], source: SaveSource? = nil) -> Outcome {
+    static func save(url: URL, quarterTurns: Int, degrees: Double, crop: CropSpec? = nil, overwrite: Bool, maxLongEdge: Int? = nil, border: BorderSpec? = nil, pairedPartners: [URL] = [], source: SaveSource? = nil,
+                     borderLUT: String? = nil, lutStore: EpiczLUTStore? = nil) -> Outcome {
         beginSave()
         defer { endSave() }
         if let source, source.url != url || !source.stillMatches {
@@ -241,10 +242,15 @@ enum Straighten {
         let turns = ((quarterTurns % 4) + 4) % 4
         let cropped = crop != nil
         if let border {
+            guard WatermarkEligibility.isStill(url) else {
+                return Outcome(result: .failed, url: nil, error: L10n.t("border.unavailable", "视频和动图不能加边框"))
+            }
             let writable = !CleanupUnit.isRaw(url) && canOverwrite(url)
             let out = copyURL(for: url, ext: writable ? FormatMismatch.preferredCopyExtension(for: url) : "jpg", border: true)
-            return reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: .copy(out), type: writable ? nil : UTType.jpeg.identifier, border: border, source: source)
+            return reencode(url: url, turns: turns, degrees: degrees, crop: crop, to: .copy(out), type: writable ? nil : UTType.jpeg.identifier,
+                            border: border, source: source, borderLUT: borderLUT, lutStore: lutStore)
         }
+        guard borderLUT == nil else { return Outcome(result: .failed, url: nil, error: RawFileSafety.unverifiedMessage) }
         let edge = overwrite ? nil : maxLongEdge
         // RAW 只转 90°：改方向标记，原图或副本都保持 RAW。改不了就退回另存 JPEG（另存要缩小时也直接存 JPEG）
         if CleanupUnit.isRaw(url), degrees == 0, !cropped, edge == nil, RawOrientation.canRotate(url) {
@@ -314,7 +320,8 @@ enum Straighten {
     }
 
     /// 解全分辨率（已按方向校正）→ 转 + 裁 → 按 type（nil = 原格式）编码，拍摄信息带过去，方向改成正常
-    private static func reencode(url: URL, turns: Int, degrees: Double, crop: CropSpec? = nil, to destination: Destination, type: String?, maxLongEdge: Int? = nil, border: BorderSpec? = nil, source: SaveSource?) -> Outcome {
+    private static func reencode(url: URL, turns: Int, degrees: Double, crop: CropSpec? = nil, to destination: Destination, type: String?, maxLongEdge: Int? = nil, border: BorderSpec? = nil, source: SaveSource?,
+                                 borderLUT: String? = nil, lutStore: EpiczLUTStore? = nil) -> Outcome {
         func fail(_ err: String? = nil) -> Outcome { Outcome(result: .failed, url: nil, error: err) }
         let out = destination.url
         // 点保存之前就在后台解好的全图（见 prewarm）：和下面自己解的是同一个调用，文件没动过才用
@@ -325,6 +332,14 @@ enum Straighten {
         guard var rendered = stage("2.render", { render(full, quarterTurns: turns, degrees: degrees, crop: scaledCrop(crop, full: full, turns: turns)) }) else { return fail() }
         // 另存时选了尺寸：和导出的「长边不超过」同一个缩小（不放大）
         if let border {
+            if let borderLUT {
+                do {
+                    rendered = try EpiczLUTRendering.renderExport(image: rendered, token: borderLUT,
+                                                                 store: lutStore ?? EpiczLUTStore.applicationSupport())
+                } catch {
+                    return fail(ExportPreviewFailure(.filter, error).localizedDescription + " · " + error.localizedDescription)
+                }
+            }
             let exif = border.showExif ? BorderExif.read(url: url) : nil
             guard let b = border.render(rendered, choice: border.size, exif: exif) else { return fail() }
             rendered = b
@@ -348,8 +363,9 @@ enum Straighten {
             props.removeValue(forKey: k as String)
         }
         props[kCGImageDestinationLossyCompressionQuality as String] = 0.95
+        let outputType = type ?? srcType as String
         let tmp = tempURL(near: out)
-        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, (type ?? srcType as String) as CFString, 1, nil) else {
+        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, outputType as CFString, 1, nil) else {
             return fail(writeProbeError(in: out.deletingLastPathComponent()))
         }
         // 连同文件里原样的 XMP / IPTC 一起带过去（只按属性字典写会丢图库自定义的 XMP、IPTC 的拍摄日期等）；
@@ -367,9 +383,51 @@ enum Straighten {
             try? FileManager.default.removeItem(at: tmp)
             return fail(writeProbeError(in: out.deletingLastPathComponent()))
         }
-        return stage("5.replace") {
-            publish(tmp, to: destination, source: source, result: .reencoded, size: CGSize(width: rendered.width, height: rendered.height))
+        var staged = tmp
+        do {
+            if outputType == UTType.jpeg.identifier, srcType as String == outputType, try hasEmbeddedXMP(url) {
+                // ImageIO omits XMP tags with native EXIF equivalents when encoding pixels. Merge the
+                // corrected metadata into the staged JPEG without recompressing its scan data.
+                staged = tempURL(near: out)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                guard let fixedMeta, let encoded = CGImageSourceCreateWithURL(tmp as CFURL, nil),
+                      let writer = CGImageDestinationCreateWithURL(staged as CFURL, srcType, 1, nil) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let options: [CFString: Any] = [kCGImageDestinationMetadata: fixedMeta, kCGImageDestinationMergeMetadata: true]
+                guard CGImageDestinationCopyImageSource(writer, encoded, options as CFDictionary, nil),
+                      try hasEmbeddedXMP(staged) else { throw CocoaError(.fileWriteUnknown) }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            return fail(error.localizedDescription)
         }
+        return stage("5.replace") {
+            publish(staged, to: destination, source: source, result: .reencoded, size: CGSize(width: rendered.width, height: rendered.height))
+        }
+    }
+
+    /// ImageIO bridges native EXIF into its metadata view. Only restore XMP if the source actually has an APP1 packet.
+    private static func hasEmbeddedXMP(_ jpeg: URL) throws -> Bool {
+        guard let source = FileImageSource(jpeg) else { throw CocoaError(.fileReadUnknown) }
+        defer { withExtendedLifetime(source) {} }
+        let file = FileHandle(fileDescriptor: source.descriptor, closeOnDealloc: false)
+        let identifier = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        var offset: UInt64 = 2 // skip SOI
+        while offset < source.identity.st_size {
+            try file.seek(toOffset: offset)
+            guard let marker = try file.read(upToCount: 4), marker.count == 4, marker[0] == 0xff else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if marker[1] == 0xda || marker[1] == 0xd9 { return false } // stop before compressed data
+            if marker[1] == 0xff { offset += 1; continue } // fill byte
+            let length = Int(marker[2]) << 8 | Int(marker[3])
+            guard length >= 2 else { throw CocoaError(.fileReadCorruptFile) }
+            if marker[1] == 0xe1, length > identifier.count + 2,
+               try file.read(upToCount: identifier.count) == identifier { return true }
+            offset += UInt64(length + 2)
+        }
+        throw CocoaError(.fileReadCorruptFile)
     }
 
     // MARK: - 提前解码

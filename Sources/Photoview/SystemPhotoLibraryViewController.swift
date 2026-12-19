@@ -60,6 +60,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// Production presents a sheet alert; tests inject a recorder instead of UI.
     var presentWriteFailure: ((String) -> Void)?
     private var sort = LibrarySortOrder()
+    private var hasExplicitSort = false
+    private var pendingSort: LibrarySortOrder?
+    private var requestedHDR = false
+    private var pendingHDRAsset: String?
     private let nameSortProgress = NSProgressIndicator()
     private var showsInfo = false
     private var suspendsOverlays = false
@@ -113,7 +117,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private lazy var browseBar = buildBrowseBar()
     private let ratingBadge = ViewerRatingBadge()
     private lazy var ratingAboveBar = ratingBadge.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -8)
-    private lazy var histogramAboveBar = inspect.histogramView.bottomAnchor.constraint(lessThanOrEqualTo: browseBar.topAnchor, constant: -6)
     private var detailsAboveBar: NSLayoutConstraint?
     private lazy var editorHost = LibraryEditHost(browser: browser)
     private var editor: SystemPhotoLibraryEditView? { editorHost.current }
@@ -131,7 +134,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var writebackAssetID: String?
     private var hideWritebackHint: DispatchWorkItem?
     var isEditingLibraryPhoto: Bool { liveEditor != nil || editorHost.isEditing }
-    private var liveEditor: LiveEditSheet?
+    private(set) var liveEditor: LiveEditSheet?
     var protectsEditDraft: Bool { liveEditor != nil || editor?.protectsDraft == true }
     let preferences: UserDefaults
     let source: SystemLibraryProviding
@@ -194,6 +197,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         controller.onUnmount = { [weak self] in
             guard let self else { return }
             self.updateSearchLayout()
+            // Restore the pre-search selection before a deferred sort takes its snapshot.
+            DispatchQueue.main.async { [weak self] in self?.applyPendingSort() }
             if !self.stopped { self.focusCanvas() }
         }
         return controller
@@ -226,7 +231,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         didSet {
             lutPreviewHUD.usesPhotosPeekLayout = isPeeking
             lutPreviewTop.constant = isPeeking ? 6 : Self.lutPreviewOffset
-            writebackHint.isHidden = isPeeking || writebackAssetID == nil
+            writebackHint.isHidden = isPeeking || hideWritebackHint == nil
             updateToolButtons()
         }
     }
@@ -258,8 +263,48 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         didSet { if selected != oldValue { refreshFilename() } }
     }
 
+    private var sharedSort: LibrarySortOrder? {
+        let followsFinder = preferences.object(forKey: "sortFollowsFinder") as? Bool ?? (preferences.object(forKey: "sortKey") == nil)
+        if followsFinder { return LibrarySortOrder() }
+        guard let key = sortKey(tag: preferences.integer(forKey: "sortKey")) else { return nil }
+        return LibrarySortOrder(key: key, reversed: preferences.bool(forKey: "sortReversed"))
+    }
+
+    private var prefersHDR: Bool {
+        guard #available(macOS 14, *), ImageLoader.hdrActive, let screen = view.window?.screen else { return false }
+        return screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1
+    }
+
+    private func adoptPendingSort() -> Bool {
+        guard !stopped, !hasExplicitSort, !isEditingLibraryPhoto, !searchController.isMounted,
+              !slideshow.active, !isPeeking, let pendingSort else { return false }
+        self.pendingSort = nil
+        guard pendingSort != sort else { return false }
+        sort = pendingSort
+        return true
+    }
+
+    func applyPendingSort() {
+        if adoptPendingSort() { reload() }
+    }
+
     @objc private func settingsDidChange(_ note: Notification) {
         switch ViewerSettingsChange.read(note) {
+        case .sort:
+            guard !hasExplicitSort else { return }
+            pendingSort = sharedSort
+            applyPendingSort()
+        case .backdrop:
+            canvas.monoBackdrop = ZoomableImageView.backdropStyle == .glass
+            canvas.refreshBackdrop()
+        case .hdr:
+            if isEditingLibraryPhoto {
+                pendingHDRAsset = requestedHDR != prefersHDR ? selected?.id : nil
+                return
+            }
+            guard requestedHDR != prefersHDR, libraryToolsAvailable, preview.member == nil, mediaScopeReady,
+                  status == .ready || status == .loading else { return }
+            requestImage(network: false, automaticDownload: false, localOnly: true)
         case .fileName: refreshFilename()
         case .toolbar: updateLayout()
         case .thumbs:
@@ -298,6 +343,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func setFilename(_ name: String?) {
         filenameHUD.setDisplayedName(name)
+        if name != nil, view.window?.firstResponder === strip.collectionView {
+            NSAccessibility.post(element: strip.collectionView, notification: .valueChanged)
+        }
         view.needsLayout = true
     }
     private var membershipAlbums: [LibraryAlbum] = []
@@ -398,6 +446,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         position.alignment = .center
         positionHUD.identifier = NSUserInterfaceItemIdentifier("photoLibrary.positionHUD")
         canvas.wantsLayer = true
+        canvas.monoBackdrop = ZoomableImageView.backdropStyle == .glass
+        canvas.allowsBackdrop = true
         canvas.layer?.backgroundColor = NSColor.black.cgColor
         message.textColor = .white
         message.alignment = .center
@@ -457,6 +507,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         centeredNotice = notice.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
         filenameWidth.priority = .defaultHigh + 1
         let histogramBottom = inspect.histogramView.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -14)
+        inspect.bottomConstraint = histogramBottom
         histogramBottom.priority = .defaultHigh
         let ratingCenter = ratingBadge.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
         let ratingBottom = ratingBadge.bottomAnchor.constraint(equalTo: strip.topAnchor, constant: -14)
@@ -557,6 +608,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                name: NSApplication.didResignActiveNotification, object: nil)
         guard hasAccess() else { return }
         albumID = preferences.string(forKey: Self.recentAlbumKey)
+        sort = sharedSort ?? LibrarySortOrder()
         refreshBrowsingPicks()
         picksObserver = NotificationCenter.default.addObserver(forName: LibraryPicksStore.didChangeNotification,
                                                                object: nil, queue: .main) { [weak self] notification in
@@ -566,6 +618,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if store === self.picksStore { self.refreshPickViews() }
         }
         if let provider = membershipCommands.provider {
+            membershipCommands.didCommit = { [weak self] plan, window in
+                guard let self, !self.stopped, window.isVisible, self.view.window === window, window.contentViewController === self,
+                      plan.reversing != nil || plan.intent.sourceAlbumID == self.albumID,
+                      self.source.permission == .allowed, self.source.canEditAlbumMembership else { return }
+                self.showWritebackHint(for: nil, message: LibraryMembershipText.receipt(for: plan))
+            }
             membershipCommands.canPresent = { [weak self] window in
                 guard let self, !self.stopped, self.view.window === window, window.attachedSheet == nil else { return false }
                 return window === NSApp.keyWindow
@@ -605,7 +663,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
-        liveEditor?.draft.cancel()
+        liveEditor?.pause()
         suspendsOverlays = true
         clearLUTPreview()
         clearWritebackHint()
@@ -672,7 +730,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func checkLiveEditor() -> Bool {
         guard let draft = liveEditor?.draft else { return false }
-        if draft.phase != .committing && !draft.revalidate() { draft.cancel() }
+        if hasAccess(), draft.phase != .committing { draft.revalidate() }
         return true
     }
 
@@ -697,7 +755,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         viewerLUT.reset()
         clearLUTPreview()
         filmstripMenuTarget = nil
-        showsInfo = false
         resetToolRequests()
         draft.checkAccess = { [weak self] in self?.hasAccess() == true }
         draft.refreshAfterConflict = { [weak self] in self?.revalidateSnapshot() }
@@ -728,8 +785,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.prepare()
     }
 
-    private func showWritebackHint(for assetID: String) {
-        let text = L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
+    private func showWritebackHint(for assetID: String?, message: String? = nil) {
+        let text = message ?? L10n.t("photoLibrary.edit.writtenBack", "已写回图库")
         writebackAssetID = assetID
         writebackHint.message.stringValue = text
         writebackHint.isHidden = isPeeking
@@ -897,6 +954,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         thumbnails.onPermissionChanged = { [weak self] in _ = self?.hasAccess() }
         strip.onWheelNavigate = { [weak self] in self?.navigate($0, bounce: false) }
+        strip.collectionView.keyboardCanvas = canvas
+        strip.collectionView.keyboardPosition = { [weak self] in
+            guard let self, self.selectionAvailable, self.stripVisible, self.comparison == nil, !self.gallery.active,
+                  !self.isEditingLibraryPhoto, !self.isPeeking, !self.slideshow.active, self.selected != nil else { return nil }
+            return self.index
+        }
+        strip.collectionView.keyboardName = { [weak self] in self?.filename.stringValue }
         strip.collectionView.onClick = { [weak self] index, modifiers in
             self?.select(index, modifiers: modifiers)
             self?.focusCanvas()
@@ -924,7 +988,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         pendingSearchViewport = nil
         preview.rememberPause(status)
         preview.switchMember()
-        showsInfo = false
         clearDetails()
         cancelSharing()
         refreshDisplayedMember()
@@ -968,12 +1031,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func updateHistogramVisibility() {
-        let histogram = inspect.histogramView
-        // Keep a floating histogram from covering the LUT controls in short Space previews.
-        let overlapsLUT = isPeeking && !lutPreviewHUD.isHiddenOrHasHiddenAncestor
-            && histogram.frame.intersects(lutPreviewHUD.convert(lutPreviewHUD.bounds, to: browser))
-        let hidden = !inspect.showHistogram || !canInspect || canvas.inspectedImage == nil || overlapsLUT
-        if histogram.isHidden != hidden { histogram.isHidden = hidden }
+        let controls: [NSView] = [strip, browseBar, ratingBadge, notice, pagingHint, lutPreviewHUD, writebackHint, titleBar, liveButton]
+        inspect.layoutHistogram(on: canvas, visible: canInspect && !isPeeking && canvas.inspectedImage != nil,
+                                avoiding: controls + [detailsPanel].compactMap { $0 })
     }
 
     func refreshInspection(notifyMissingFocus: Bool = false) {
@@ -1152,7 +1212,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         stopped = true
         strip.tearDown()
         liveEditor?.dismiss()
-        liveEditor?.draft.cancel()
         liveEditor = nil
         clearWritebackHint()
         viewerLUT.reset()
@@ -1183,23 +1242,30 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         source.stop()
     }
 
-    @objc func openFolderPanel(_ sender: Any?) { if editor == nil { onOpen?() } }
+    @objc func openFolderPanel(_ sender: Any?) {
+        requestQuit { [weak self] in self?.onOpen?() }
+    }
 
     func requestQuit(_ proceed: @escaping () -> Void) {
-        if let liveEditor { liveEditor.requestQuit(proceed) }
-        else if let editor { editor.requestLeave(then: proceed) }
-        else if !protectsEditDraft { proceed() }
+        guard !stopped else { return }
+        let resume = { [weak self, weak window = view.window] in
+            guard let self, !self.stopped, !self.isEditingLibraryPhoto, self.view.window === window,
+                  window?.contentViewController === self else { return }
+            proceed()
+        }
+        if let liveEditor { liveEditor.requestQuit(resume) }
+        else if let editor { editor.requestLeave(then: resume) }
+        else { proceed() }
     }
 
     func allowWindowClose() -> Bool {
-        guard let editor, editor.protectsDraft else { return !protectsEditDraft }
-        editor.requestLeave { [weak self] in self?.view.window?.close() }
+        guard protectsEditDraft else { return true }
+        requestQuit { [weak self] in self?.view.window?.close() }
         return false
     }
 
     @objc func closePhotosOrWindow(_ sender: Any?) {
-        if let editor { editor.requestLeave { [weak self] in self?.onClose?() } }
-        else if !protectsEditDraft { onClose?() }
+        requestQuit { [weak self] in self?.onClose?() }
     }
 
     @objc func createEditedPhoto(_ sender: Any?) { if editCommandsAvailable { editor?.saveAsNew() } }
@@ -1254,6 +1320,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.menu?.supermenu != nil, ViewerCommandContext().photos !== self { return false }
+        if reviewView != nil, let action = menuItem.action,
+           [#selector(toggleThumbnailGallery(_:)), #selector(deleteFromPhotosLibrary(_:)),
+            #selector(saveRotation(_:)), #selector(exportAs(_:)), #selector(setSortKey(_:)),
+            #selector(toggleSortReversed(_:))].contains(action) { return false }
         if let valid = gallery.validate(menuItem, canEnter: canEnterGallery) { return valid }
         guard acceptsContext(menuItem) else { return false }
         if let valid = validateComparison(menuItem) { return valid }
@@ -1289,7 +1360,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             menuItem.state = sort.reversed ? .on : .off
             return available
         case #selector(toggleInfoLevel(_:)):
-            menuItem.state = InfoLevel.current == .all ? .on : .off
+            menuItem.state = (detailsPanel?.level ?? InfoLevel.current) == .all ? .on : .off
             return canToggleInfo && selected?.isVideo == false
         case #selector(toggleInfoPanel(_:)):
             menuItem.state = showsInfo ? .on : .off
@@ -1350,8 +1421,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             return libraryToolsAvailable
         case #selector(closePhotosOrWindow(_:)):
             menuItem.title = L10n.t("menu.closePhotos", "关闭照片")
-            return onClose != nil && liveEditor == nil && editor?.busy != true
-        case #selector(openFolderPanel(_:)): return onOpen != nil && editor == nil
+            return onClose != nil && editor?.busy != true
+        case #selector(openFolderPanel(_:)): return onOpen != nil && editor?.busy != true
         case #selector(toggleToolbar(_:)):
             menuItem.state = ViewerViewController.showToolbar ? .on : .off
             return available
@@ -1531,6 +1602,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         }
         let next = sender.selectedItem?.representedObject as? String
         guard editor == nil, !isPeeking, next != albumID, hasAccess() else { return }
+        membershipCommands.invalidate()
         cancelCopyLookup()
         clearWritebackHint()
         stopSlideshow()
@@ -1596,6 +1668,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func reload(preservingSearch: Bool = false, preservingCleanup: Bool = false) {
+        if !preservingSearch { _ = adoptPendingSort() }
         gallery.panel?.suspend()
         guard hasAccess() else { return }
         // Limited access can change the accessible assets without changing permission.
@@ -1943,13 +2016,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // A remembered selection keeps the local-only display across a
         // refresh, so a retried review result never downloads behind the
         // user's back.
-        let keepLocal = localOnly || searchViewport != nil || ((sameStill || restoredVersion) && keepsDisplayLocal)
+        let refreshHDR = pendingHDRAsset == item.id && !isEditingLibraryPhoto && preview.member == nil
+        if !isEditingLibraryPhoto { pendingHDRAsset = nil }
+        let keepLocal = localOnly || refreshHDR || searchViewport != nil || ((sameStill || restoredVersion) && keepsDisplayLocal)
             || searchRemembered != nil || reviewView != nil
         if sameVersion, keepLocal { keepsDisplayLocal = true }
         guard editor == nil, comparison == nil, !restoreMember else { return }
         if item.isVideo {
             if !sameVersion || refreshed { requestVideoPoster(for: item) }
-        } else if !sameVersion || restoreSaved || (refreshed && preview.member != nil) ||
+        } else if !sameVersion || refreshHDR || restoreSaved || (refreshed && preview.member != nil) ||
                     (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
             let pause = searchViewport?.paused ?? (sameVersion ? preview.pausedStatus(for: preview.member) : paused)
             requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal,
@@ -2483,7 +2558,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard mediaScopeReady else { return }
             preview.request(item, network: network, progress: progress, completion: finish)
         } else {
-            let token = source.request(item: item, size: PHImageManagerMaximumSize, network: network, progress: progress, completion: finish)
+            requestedHDR = prefersHDR
+            let token = source.requestDisplay(item, hdr: requestedHDR, network: network, progress: progress, completion: finish)
             if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
         }
     }
@@ -2812,6 +2888,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func refreshLUTPreview() {
+        if viewerLUT.inheritedLUT == nil { clearLUTPreviewFailure() }
         guard !suspendsOverlays, let original = canvas.unfilteredDisplayImage, let selection = viewerLUT.selection,
               viewerLUT.panel?.exportBlockReason == nil, canUseSavedStill, let item = selected else {
             clearLUTPreview()
@@ -2835,7 +2912,7 @@ extension SystemPhotoLibraryViewController {
 
     private func clearLUTPreview() {
         viewerLUT.preview.cancel()
-        if viewerLUT.selection == nil { clearLUTPreviewFailure() }
+        if viewerLUT.inheritedLUT == nil { clearLUTPreviewFailure() }
         if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
     }
 
@@ -2926,7 +3003,7 @@ extension SystemPhotoLibraryViewController {
 
     private func slideshowTooltip(_ title: String) -> String {
         let hint = Shortcuts.tooltip(title: title, for: .slideshow)
-        return slideshow.active ? hint + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : hint
+        return slideshow.active ? hint + " · " + L10n.t("guide.pauseKeys", "放映中按空格键或回车键暂停或继续。") : hint
     }
 
     private func syncBrowseVisibility(animated: Bool = false) {
@@ -2968,7 +3045,7 @@ extension SystemPhotoLibraryViewController {
     private func syncBrowseClearance() {
         pagingHintBelowLive.isActive = !liveButton.isHidden
         ratingAboveBar.isActive = !browseBar.isHidden
-        histogramAboveBar.isActive = !browseBar.isHidden
+        updateHistogramVisibility()
         updateDetailsClearance()
     }
 
@@ -3069,14 +3146,19 @@ extension SystemPhotoLibraryViewController {
     }
 
     @objc func setSortKey(_ sender: NSMenuItem) {
-        guard editor == nil, hasAccess(), let key = sortKey(tag: sender.tag), key != sort.key else { return }
+        guard !isEditingLibraryPhoto, hasAccess(), let key = sortKey(tag: sender.tag) else { return }
+        hasExplicitSort = true
+        pendingSort = nil
+        guard key != sort.key else { return }
         sort.key = key
         updateToolButtons()
         reload()
     }
 
     @objc func toggleSortReversed(_ sender: Any?) {
-        guard editor == nil, hasAccess() else { return }
+        guard !isEditingLibraryPhoto, hasAccess() else { return }
+        hasExplicitSort = true
+        pendingSort = nil
         sort.reversed.toggle()
         updateToolButtons()
         reload()
@@ -3096,7 +3178,8 @@ extension SystemPhotoLibraryViewController {
 
     @objc func toggleInfoLevel(_ sender: Any?) {
         guard canToggleInfo, selected?.isVideo == false else { return }
-        InfoLevel.current = InfoLevel.current == .all ? .common : .all
+        let panel = detailsPanel ?? makeDetailsPanel()
+        panel.setLevel(panel.level == .all ? .common : .all)
         if !showsInfo { toggleInfoPanel(nil) }
     }
 
@@ -3208,7 +3291,11 @@ extension SystemPhotoLibraryViewController {
                     : L10n.t("photoLibrary.failure", "无法载入此照片。")
                 return
             }
-            panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration, isVideo: item.isVideo), isVideo: item.isVideo, summary: self.picksSummary(for: item))
+            panel.showLibraryInfo(Self.photoInfo(for: details, duration: item.videoDuration, isVideo: item.isVideo),
+                                  isVideo: item.isVideo, summary: self.picksSummary(for: item), item: item) { [weak self] in
+                guard let self else { return false }
+                return self.displayedAsset == item && self.source.isCurrent(item)
+            }
         }
         detailsRequest.onCancel(cancel, for: request)
     }
@@ -3219,6 +3306,7 @@ extension SystemPhotoLibraryViewController {
 
     @objc func exportOriginalResources(_ sender: Any?) {
         guard canStartOriginals(sender), let item = photoTarget(sender), let window = view.window else { return }
+        originals.onError = { [weak self] message in self?.flashMessage(message) }
         originals.choose(item: item, in: window) { [weak self] in
             guard let self, self.libraryToolsAvailable else { return false }
             if self.validatingSelection { return nil }
@@ -3449,7 +3537,9 @@ extension SystemPhotoLibraryViewController {
             self.batchRunning = true
             let copyToken: Int?
             if case .names = choice { copyToken = self.clipboard.trackBatch(operation) } else { copyToken = nil }
+            if case .export = choice { SystemPhotoLibraryEditing.writes.enter() }
             Task { @MainActor [self] in
+                defer { if case .export = choice { SystemPhotoLibraryEditing.writes.leave() } }
                 let result = await operation.run(choice, items: items, albumID: currentAlbum, provider: self.details) { index in
                     self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
                     self.show(self.status)
@@ -3518,7 +3608,7 @@ extension SystemPhotoLibraryViewController {
     private func validatedExportLUT() throws -> EpiczLUTReference? {
         if let reason = viewerLUT.panel?.exportBlockReason { throw LUTUnavailable(reason: reason) }
         if let failure = lutPreviewFailure, failure.itemID == selected?.id { throw LUTUnavailable(reason: failure.reason) }
-        return viewerLUT.selection?.exportReference
+        return viewerLUT.inheritedLUT
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {

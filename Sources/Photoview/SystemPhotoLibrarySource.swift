@@ -206,6 +206,8 @@ protocol SystemLibraryProviding: AnyObject {
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32
+    func requestDisplay(_ item: LibraryImageItem, hdr: Bool, network: Bool, progress: @escaping (Double) -> Void,
+                        completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
                               completion: @escaping (LibraryImageResult) -> Void) -> Int32
     func cancel(_ request: Int32)
@@ -226,6 +228,11 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func requestDisplay(_ item: LibraryImageItem, hdr: Bool, network: Bool, progress: @escaping (Double) -> Void,
+                        completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        request(item: item, size: PHImageManagerMaximumSize, network: network, progress: progress, completion: completion)
+    }
+
     func request(item: LibraryImageItem, size: CGSize, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         request(item: item, size: size, version: .current, resize: .fast, network: network,
@@ -922,6 +929,13 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                      delivery: .opportunistic, progress: progress, completion: completion)
     }
 
+    // Only the main still canvas requests HDR. Analysis, thumbnails and exports keep their own rendition policy.
+    func requestDisplay(_ item: LibraryImageItem, hdr: Bool, network: Bool, progress: @escaping (Double) -> Void,
+                        completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
+        requestImage(item: item, size: PHImageManagerMaximumSize, version: .current, resize: .fast, network: network,
+                     delivery: .opportunistic, hdr: hdr, progress: progress) { result, _ in completion(result) }
+    }
+
     /// Search and the read-only review need the best local rendition rather
     /// than the fast opportunistic preview used for browsing.
     func requestLocalAnalysis(item: LibraryImageItem, size: CGSize,
@@ -931,9 +945,19 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                      progress: { _ in }) { result, _ in completion(result) }
     }
 
+    static func imageRequestOptions(hdr: Bool) -> PHImageRequestOptions {
+        let options = PHImageRequestOptions()
+        // The macOS 27 SDK first declares preferHDR, but PhotoKit can provide it on macOS 14+.
+        // Keep the default SDR request on runtimes without the setter, including macOS 13.
+        if #available(macOS 14, *), hdr, options.responds(to: NSSelectorFromString("setPreferHDR:")) {
+            options.setValue(true, forKey: "preferHDR")
+        }
+        return options
+    }
+
     private func requestImage(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                               resize: PHImageRequestOptionsResizeMode, network: Bool,
-                              delivery: PHImageRequestOptionsDeliveryMode, operationQueue: OperationQueue? = nil,
+                              delivery: PHImageRequestOptionsDeliveryMode, operationQueue: OperationQueue? = nil, hdr: Bool = false,
                               progress: @escaping (Double) -> Void,
                               completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
         requestAsset(item, size: size, failure: (LibraryImageResult.failure, nil as CGSize?), progress: progress,
@@ -941,7 +965,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                          if case .image(_, final: false) = result.0 { return false }
                          return true
                      }, operationQueue: operationQueue) { access, asset, progress, deliver in
-            let options = PHImageRequestOptions()
+            let options = Self.imageRequestOptions(hdr: hdr)
             options.version = version
             options.deliveryMode = delivery
             options.resizeMode = resize
@@ -1141,6 +1165,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     func performProductionWrite(items: [LibraryImageItem], completion: @escaping (Bool) -> Void,
                                 changes: @escaping ([PHAsset]) throws -> Void) {
+        SystemPhotoLibraryEditing.writes.enter()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let result = Result {
                 guard canPerform(.properties, on: items) else { throw CocoaError(.fileWriteNoPermission) }
@@ -1150,6 +1175,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
             DispatchQueue.main.async {
+                defer { SystemPhotoLibraryEditing.writes.leave() }
                 switch result {
                 case .success: completion(true)
                 case .failure: completion(false)

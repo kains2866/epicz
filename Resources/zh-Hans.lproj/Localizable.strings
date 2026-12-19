@@ -224,6 +224,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.bothHint" = "保护本组所有照片的当前版本。其他组也不能将它们加入待删除。";
 "cleanup.ui.deleteAll" = "都删除";
 "cleanup.ui.deleteAllHint" = "将本组所有符合条件的照片加入待删除，包括未勾选的照片。原件暂时保留。";
+"cleanup.ui.queueGroup" = "将本组可删除的 %d 张加入待删除";
 "cleanup.ui.ignore" = "不相似";
 "cleanup.ui.ignoreHint" = "不再将这两张照片判为相似。仍可在其他组中删除它们。";
 "cleanup.ui.seen" = "标为已看";
@@ -256,6 +257,9 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.suggested" = "按推荐加入待删除…";
 "cleanup.ui.pendingCount" = "%d 张待删除";
 "cleanup.ui.allCount" = "全部 %d 张";
+"cleanup.ui.reviewAll" = "审核全部 %d 张…";
+"cleanup.ui.pendingScope" = "已勾选 %1$d / %2$d，操作范围为全部 %2$d 张";
+"cleanup.ui.pendingGuide" = "删除和移出相簿会处理整个列表。按 ⌫ 只取消勾选照片的待删除标记。";
 "cleanup.ui.keepConflict" = "你勾选的照片中，有 %d 张也会加入待删除。";
 "cleanup.ui.waitForScan" = "当前范围需等扫描完成后才能确认删除。";
 "cleanup.ui.pendingChecking" = "正在核对待删除照片。核对完成后才能删除。";
@@ -270,7 +274,10 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.selectPair" = "选择两张照片";
 "cleanup.ui.skipped" = "已跳过";
 "cleanup.ui.unverified" = "未验证";
+"cleanup.ui.protectedCompanion" = "伴随文件受保护";
+"cleanup.ui.blockedGroupGuide" = "「%@」不可用时，将指针停在按钮上可查看各项原因及对应的照片数量。";
 "cleanup.ui.preview" = "预览";
+"cleanup.ui.gridPreviewGuide" = "在网格中按空格预览单张照片，再按一次即可按当前缩放比例对比。";
 "cleanup.ui.previous" = "上一组";
 "cleanup.ui.next" = "下一组";
 "cleanup.ui.keepOnly" = "只留这张";
@@ -427,6 +434,7 @@ Esc  先关掉右上角的照片信息
 "sc.group.global" = "全局（在其他软件里也能用）";
 "sc.a.toggleApp" = "显示 / 隐藏 Flipic";
 "sc.needsModifier" = "全局快捷键要带 ⌘、⌥ 或 ⌃，单个键会和别的软件冲突";
+"sc.registrationFailed" = "全局快捷键不可用，请换一个组合。";
 "set.default" = "默认看图：";
 "set.makeDefault" = "设为默认看图软件";
 "set.isDefault" = "Flipic 已是默认看图软件";
@@ -476,6 +484,20 @@ Esc  先关掉右上角的照片信息
 "update.now" = "立即更新";
 "update.availableInfoAuto" = "当前版本为 %@。下载并验证完成后，你可以选择退出并更新。";
 "set.updateInApp" = "启动时从 GitHub 检查新版本。你可以选择何时下载和重启。";
+"update.writing" = "请等待写入完成（%@）。";
+"update.draft" = "请先处理「%@」中未保存的修改。";
+"update.resolve" = "前往处理";
+"update.recheck" = "重新检查";
+"update.scheduled" = "更新已安排，将在退出时安装。";
+"update.hide" = "收起";
+"update.afterVerification" = "验证后取消";
+"update.quitAfterVerification" = "取消更新并退出";
+"update.deferred" = "需要先完成验证，随后将取消更新。";
+"update.stay" = "留在应用中";
+"update.browserFailed" = "无法打开浏览器。请重试或关闭此窗口。";
+"update.cancelling" = "正在取消…";
+"update.readyTitle" = "更新 %@ 已就绪";
+"update.waitingTitle" = "正在等待 %@ 退出";
 "update.restart" = "退出并更新";
 "update.ready" = "新版已验证。退出后将安装更新并重新打开应用。";
 "update.title" = "正在更新到 Flipic %@";
@@ -613,6 +635,13 @@ Esc  先关掉右上角的照片信息
 "delivery.remove" = "移出常用文件夹";
 "delivery.confirm" = "复制所选的 %d 项？";
 "delivery.note" = "一并复制配对和附属文件。同名文件会自动编号，不会覆盖已有文件。";
+"delivery.checking" = "正在检查…";
+"delivery.offline" = "无法访问";
+"delivery.readOnly" = "只读";
+"delivery.accessHint" = "只读目录仍可用于对比。无法访问的目录也能从常用文件夹中移除。";
+"delivery.counts" = "已复制 %1$d 组 · 失败 %2$d 组 · 未处理 %3$d 组";
+"delivery.stopHint" = "取消时会完成当前组，并保留已复制的文件。";
+"delivery.stopped" = "已取消，已复制的文件已保留。";
 "delivery.unavailable" = "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。";
 "pro.f.split" = "按星级分到子文件夹";
 "pro.key" = "激活码：";
@@ -698,6 +727,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.compare.candidate" = "对比图";
 "cleanup.compare.select" = "选择照片";
 "cleanup.compare.unavailable" = "图片不可用";
+"cleanup.compare.detailRetry" = "仅预览，高清载入失败 · 重试";
 "cleanup.compare.crop" = "参考图上的裁切区域";
 "menu.copyImage" = "复制图片";
 "menu.copySelectedImages" = "复制所选图片（共 %d 张）";
@@ -901,6 +931,7 @@ Esc  先关掉右上角的照片信息
 "feedback.tooLong" = "内容太长了，请控制在 5000 字以内";
 "feedback.errShort" = "内容太短了，至少写 5 个字";
 "feedback.badEmail" = "邮箱格式不对，检查一下，或者留空";
+"guide.feedbackDraft" = "修正提示的错误后再发送。发送失败会保留草稿。";
 "feedback.errOffline" = "连不上服务器，检查一下网络后再试";
 "feedback.errRate" = "发得太频繁了，过十分钟再试";
 "feedback.errServer" = "服务器暂时出了问题（%@），稍后再试";
@@ -968,7 +999,9 @@ Esc  先关掉右上角的照片信息
 "trashhelp.openLocal" = "打开本机废纸篓";
 "trashhelp.openVolume" = "打开「%@」的废纸篓";
 "trashhelp.restoredTitle" = "已放回 %d 个文件";
+"trashhelp.noneRestored" = "没有文件被放回";
 "trashhelp.restoredBody" = "回到 Flipic 就能看到；列表会自动刷新。";
+"guide.restoreFolder" = "放回文件后，请重新扫描目标文件夹，再继续清理。";
 "trashhelp.ok" = "好";
 "trashhelp.close" = "好";
 
@@ -976,7 +1009,10 @@ Esc  先关掉右上角的照片信息
 "trashhelp.browse" = "看看废纸篓里最近的图片";
 "trashbrowse.title" = "废纸篓里的照片";
 "trashbrowse.scanning" = "正在找废纸篓里的照片…";
+"trashbrowse.restoring" = "正在放回文件…";
 "trashbrowse.empty" = "没找到能列出来的照片。本机废纸篓里的照片系统不让 App 读，可以在访达里直接看。";
+"trashbrowse.noRecent" = "最近 90 天内没有可列出的照片。可在访达中查看废纸篓。";
+"trashbrowse.scanFailed" = "部分位置无法读取，请检查访问权限后重新扫描。";
 "trashbrowse.found" = "找到 %d 张";
 "trashbrowse.colName" = "照片";
 "trashbrowse.colDate" = "删除时间";
@@ -990,6 +1026,7 @@ Esc  先关掉右上角的照片信息
 "trashbrowse.originalMissing" = "不知道这几张原来在哪，用「放回到…」挑个文件夹";
 "trashbrowse.choose" = "放回到哪个文件夹";
 "trashbrowse.failed" = "%d 张没能放回";
+"trashbrowse.details" = "查看详情…";
 "video.position" = "播放位置";
 "video.volume" = "音量";
 "video.playTip" = "播放 / 暂停（回车）";
@@ -1083,6 +1120,7 @@ Esc  先关掉右上角的照片信息
 "msg.openedPicked" = "已选中打开的 %d 张，← → 只在这几张里翻";
 "info.level.common" = "常用";
 "info.level.all" = "全部";
+"guide.infoWindow" = "在设置中选择默认值。切换信息层级、翻译或隐藏照片说明的译文只影响当前窗口。";
 "info.expand" = "展开";
 "info.collapse" = "收起";
 "menu.infoLevel" = "显示全部照片信息";
@@ -1149,6 +1187,7 @@ Esc  先关掉右上角的照片信息
 "crop.original" = "原比例";
 "crop.free" = "自由";
 "crop.swap" = "横竖互换";
+"crop.discardPrompt" = "放弃本次裁剪和拉直的修改？";
 "msg.editSaved" = "已保存（高画质重新编码）";
 "info.translate" = "翻译";
 "info.hideTranslation" = "隐藏译文";
@@ -1189,6 +1228,10 @@ Esc  先关掉右上角的照片信息
 "exp.longEdge" = "长边不超过";
 "exp.pixels" = "像素";
 "exp.maxSize" = "文件不超过";
+"exp.invalidEdge" = "请输入至少 64 像素的整数，或取消长边限制。";
+"exp.invalidFormat" = "请选择有效的导出格式。";
+"exp.childOpen" = "请先完成或取消当前的编辑，再导出。";
+"exp.guide.windows" = "编辑水印或选择文件夹时，其他窗口仍可使用。关闭批量导出所在的窗口会停止后续导出，已完成的副本会保留在目标文件夹中。";
 "exp.invalidMaxSize" = "请输入有效的文件大小上限，或取消勾选限制。";
 "exp.srgb" = "转换为 sRGB";
 "exp.sizePngNote" = "PNG 是无损格式，不能按大小限制；JPEG 和 HEIC 可以";
@@ -1415,8 +1458,16 @@ Esc  先关掉右上角的照片信息
 "wm.chooseImage.message" = "选一张图片做水印（带透明背景的 PNG 最合适）";
 "wm.chooseImage.prompt" = "选择";
 "wm.imageFail" = "这张图片打不开";
-"wm.preview.placeholder" = "现在没有打开照片，这里用示意图预览。";
-"wm.preview.photo" = "预览用的是现在这张照片：%@";
+"wm.preview.placeholder" = "当前照片不可用于预览，这里显示示意图。";
+"wm.preview.photo" = "预览 %@";
+"wm.draft.apply" = "应用";
+"wm.draft.close" = "关闭前要应用水印更改吗？";
+"wm.draft.conflict" = "水印已在别处更改。重新载入会放弃草稿，另存副本会保留新增和修改的样式，且不会删除已保存的样式。";
+"wm.draft.reload" = "重新载入";
+"wm.draft.copies" = "另存副本";
+"wm.draft.failed" = "无法保存水印。你的修改仍保留在这里。";
+"wm.guide.draft" = "按 ⌘Z 撤销修改。「应用」保存样式，「取消」放弃草稿。已有导出预设仍使用原来的副本。";
+"wm.guide.preview" = "「编辑水印」会预览导出的裁剪和滤镜效果。无法读取照片时显示示意图。";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic 上次意外退出了。把崩溃报告发给开发者吗？";
@@ -1437,8 +1488,11 @@ Esc  先关掉右上角的照片信息
 "set.infoMapNote" = "地图来自 Apple 地图，和系统「地图」App 一样需要联网加载这一带的地图。关闭时，信息面板里只显示一个「显示地图」按钮，点了才加载。没有位置信息的照片不会加载地图。";
 "info.map.show" = "显示地图";
 "info.map.note" = "地图来自 Apple 地图，需要联网加载";
+"info.map.session" = "「显示地图」允许本窗口在当前文件夹内向 Apple 地图请求地图。在系统照片图库中仅限当前照片。「以后自动显示」适用于所有窗口。";
 "info.map.always" = "以后自动显示";
 "info.map.failed" = "地图加载不了";
+"info.map.retry" = "重试加载地图";
+"guide.mapRetry" = "地图加载失败时，可仅为当前照片重试，不会更改自动加载设置。";
 "info.map.label" = "拍摄地点地图";
 "wb.key.space" = "空格";
 "wb.showCaption" = "显示尺寸和文件大小";
@@ -1480,6 +1534,7 @@ Esc  先关掉右上角的照片信息
 "set.hwheelNote" = "仅对带拇指滚轮或左右拨轮的鼠标生效（如 MX Master）。";
 "set.infoDockLabel" = "照片信息：";
 "set.infoDock" = "照片信息贴在窗口右边，不挡住照片";
+"set.infoLevelAll" = "默认显示全部照片信息";
 "set.fitFillLabel" = "适应窗口：";
 "set.fitFill" = "照片铺满窗口（比例不同时裁掉多出的边）";
 "set.fitFillNote" = "照片和窗口比例不一样时，放大到没有黑边，上下或左右多出来的一截看不到。适合放幻灯片、随便翻翻；挑片时要看整张，就别勾。裁剪和拉直时照样显示整张。";
@@ -1507,6 +1562,7 @@ Esc  先关掉右上角的照片信息
 "border.unavailable" = "视频和动图不能加边框";
 "border.export" = "加边框（%@）";
 "border.export.tip" = "用「照片 › 加边框…」上次的设置";
+"bc.sum.skippedNonStill" = "跳过 %d 个视频或动图。";
 "bc.sum.skippedMotion2" = "跳过 %d 个视频或动图（加不了水印和边框）";
 "bc.sum.skippedMultiImageHEIC" = "跳过 %d 个多图 HEIC 文件（重新编码会丢失其他画面）";
 "bc.outputDirectoryChangedTitle" = "输出文件夹已变更";
@@ -1522,6 +1578,7 @@ Esc  先关掉右上角的照片信息
 "nameSelect.hint" = "输入文件名或完整尾号，用换行或逗号分隔。仅匹配当前列表中的照片。";
 "nameSelect.apply" = "选中 %d 张";
 "nameSelect.ambiguous" = "多项匹配";
+"nameSelect.videos" = "视频，暂不支持";
 "nameSelect.duplicates" = "重复";
 "nameSelect.changed" = "列表已变化，请重新核对。";
 "pro.f.nameMatch" = "按文件名清单挑图";
@@ -1565,6 +1622,7 @@ Esc  先关掉右上角的照片信息
 "br.preset.dateTimeCam" = "日期_时间_相机_序号";
 "br.preset.camFocal" = "相机_焦距_序号";
 "br.preset.nameSeq" = "原名_序号";
+"br.invalidStart" = "起始编号须为 0 到 2147483647 之间的整数。";
 "br.start" = "起始";
 "br.template" = "模板";
 "br.tplPlaceholder" = "前缀或模板，如 {date}_{camera}_{seq}";
@@ -1632,6 +1690,7 @@ Esc  先关掉右上角的照片信息
 "mm.fixedOne" = "已修正后缀为 %@";
 "mm.fixFailed" = "修复失败：%@";
 "mm.scanning" = "正在检查图片格式…";
+"mm.retry" = "窗口或文件已变化，请重新检查文件夹。";
 "mm.noneFound" = "当前文件夹所有图片的后缀均与实际格式一致";
 "mm.fixedBatchRename" = "已修正 %d 张图片的后缀，访达缩略图已恢复";
 "mm.fixedBatchJPEG" = "已将 %d 张图片转为标准 JPEG";
@@ -1680,6 +1739,11 @@ Esc  先关掉右上角的照片信息
 "beforeAfter.split" = "对比分割线";
 "beforeAfter.close" = "关闭对比";
 "beforeAfter.loading" = "正在加载对比照片…";
+"beforeAfter.guide.partner" = "仅支持静态照片。无法自动配对时，请为当前照片选择另一张。";
+"beforeAfter.guide.navigate" = "← → 切换自动配对，↑ ↓ 缩放，Esc 返回当前组的文件夹照片。";
+"beforeAfter.noSequence" = "此配对没有可浏览的序列。";
+"beforeAfter.boundary" = "此方向没有更多配对。";
+"beforeAfter.skipPair" = "无法打开此配对。再按方向键可跳过。";
 "beforeAfter.chooseBefore" = "选择修图前照片";
 "beforeAfter.chooseAfter" = "选择修图后照片";
 "beforeAfter.loadErrorTitle" = "无法对比照片";
@@ -1689,6 +1753,15 @@ Esc  先关掉右上角的照片信息
 
 /* LUT 滤镜 */
 "lut.panel.import" = "导入 .cube…";
+"lut.panel.manage" = "管理 LUT";
+"lut.panel.remove" = "移除已导入的 LUT";
+"lut.panel.restore" = "恢复 LUT";
+"lut.panel.removeConfirm" = "从列表移除“%@”？";
+"lut.panel.removeInfo" = "原始文件和图库编辑会保留。可在“管理 LUT”中恢复此滤镜。";
+"lut.panel.inUse" = "“%@”仍在使用中";
+"lut.panel.release" = "在各窗口关闭滤镜，完成编辑或导出。";
+"lut.panel.unlink" = "请先更改或删除以下预设。";
+"lut.panel.archiveError" = "无法核实滤镜或预设。请检查存储权限及受管文件后重试。";
 "lut.panel.save" = "保存预设";
 "lut.panel.rename" = "重命名";
 "lut.panel.confirmDelete" = "删除预设“%@”？";
@@ -1707,6 +1780,9 @@ Esc  先关掉右上角的照片信息
 "lut.preview.titleCompact" = "LUT 预览";
 "menu.exportCopy" = "导出副本…";
 "exp.copy.lutHint" = "可在 LUT 菜单中更改或移除副本的滤镜。";
+"lut.guide.reuse" = "重复导入内容相同的 .cube 文件会选中已有滤镜。";
+"lut.guide.escape" = "Esc 取消名称编辑，再按一次关闭 LUT 面板。";
+"lut.guide.zero" = "强度设为 0% 时保留所选滤镜，新导出不继承滤镜。";
 "lut.panel.imported" = "已导入的 LUT";
 "lut.panel.presets" = "预设";
 "lut.panel.working" = "正在处理 LUT…";
@@ -1738,6 +1814,11 @@ Esc  先关掉右上角的照片信息
 "exp.preset.lutReadError" = "无法读取 LUT 预设";
 "exp.preset.name" = "预设名称";
 "exp.preset.saveName" = "保存";
+"exp.preview.read" = "无法读取照片，请检查文件和访问权限。";
+"exp.preview.decode" = "无法解码照片，请检查文件是否损坏。";
+"exp.preview.geometry" = "无法裁剪或缩放，请检查尺寸。";
+"exp.preview.color" = "不支持这张照片的色彩空间，请使用 RGB 图像。";
+"exp.preview.encode" = "无法编码照片，请尝试其他格式。";
 "exp.preset.lutUnavailable" = "LUT 无法使用";
 "exp.preset.lutValidating" = "正在验证 LUT…";
 "exp.preset.lutRecovery" = "打开“%1$@”菜单，选择“%2$@”（如有）、重选 LUT，或选择“%3$@”。也可以应用其他导出预设。";
@@ -1755,9 +1836,11 @@ Esc  先关掉右上角的照片信息
 "photoSearch.results" = "匹配照片数：%1$@";
 "photoSearch.toolbar.matches" = "匹配：%1$@";
 "photoSearch.cancelled" = "搜索已取消";
+"photoSearch.unchanged" = "已停止 · 原列表未变";
 "photoSearch.stop" = "停止搜索";
+"photoSearch.clear" = "清除筛选";
 "photoSearch.exit" = "退出搜索";
-"photoSearch.stoppedMatches" = "已停止 · %1$@ 张匹配";
+"photoSearch.stoppedMatches" = "已停止 · 保留 %1$@ 张匹配";
 "photoSearch.error" = "无法搜索照片";
 "photoSearch.field" = "搜索照片";
 "photoSearch.limitedOCR" = "Rosetta 下的图中文字识别仅支持部分语言。请以 Apple 芯片原生模式打开 epicz，以识别更多语言。";
@@ -1836,6 +1919,7 @@ Esc  先关掉右上角的照片信息
 "photoLibrary.edit.reverted" = "已恢复图库原片";
 "photoLibrary.edit.encoding" = "无法保存编辑后的图像。";
 "photoLibrary.sortOrder" = "图库默认顺序";
+"photoLibrary.viewDefaults" = "图库跟随名称、拍摄和修改时间排序，直到在本窗口另选顺序。HDR 需要兼容的照片和屏幕。";
 "photoLibrary.reverseOrder" = "反向排序";
 
 "photoLibrary.copyFolder" = "选择保存照片副本的文件夹。";
@@ -1891,7 +1975,9 @@ Esc  先关掉右上角的照片信息
 "membership.previous" = "上一次相簿成员变更";
 "membership.selection" = "已选照片（%d 张）";
 "membership.confirmAdd" = "将 %1$d 张照片添加到“%2$@”。";
+"membership.added" = "已将 %1$d 张照片添加到“%2$@”";
 "membership.confirmRemove" = "从“%2$@”移除 %1$d 张照片。照片仍会保留在图库中。";
+"membership.removed" = "已从“%2$@”移除 %1$d 张照片，图库仍保留原片";
 "membership.applyAdd" = "添加";
 "membership.applyRemove" = "移除";
 "membership.permission" = "更改相簿需要完整的照片图库访问权限。";
@@ -1920,22 +2006,44 @@ Esc  先关掉右上角的照片信息
 "guide.title" = "使用指南";
 "guide.context" = "当前操作";
 "guide.selection" = "对比所选照片";
+"guide.exportLook" = "批量转换和边框副本沿用查看器的 LUT，只对照片应用滤镜。";
 "guide.presets" = "在导出面板按顺序应用预设";
 "guide.refresh" = "刷新进度";
 "guide.desk" = "点 + 添加文件夹。双击左侧项目或点铅笔修改分组、颜色和项目状态。选照片点「打开」，评星或标记后回到工作台点 ↻ 刷新进度。";
 "guide.pick" = "在缩略图栏按住 ⌘ 点选多张，按住 ⇧ 连选。用星形按钮筛选。系统图库支持评星，标记和颜色标签仅用于文件夹。";
+"guide.searchFocus" = "点击缩略图时，搜索框会保留光标和选中的文字。";
+"guide.infoFocus" = "在信息面板文字中用方向键移动光标，按 Esc 回到当前照片。";
+"guide.freezeResults" = "画廊、对比和清理使用进入时的搜索结果。返回后结束搜索，保留其他筛选条件。";
+"guide.stripKeys" = "按 Tab 聚焦胶片条。按 ← 或 → 移动一项，按住 Shift 扩选。";
+"guide.searchStop" = "停止文件夹搜索会保留已显示的结果。清除筛选或退出搜索可恢复原选区。";
 
 "exp.f.scope" = "单选时导出当前显示的全部照片。多选时只导出所选照片。";
 "exp.f.summaryVisible" = "导出当前显示的全部 %d 张照片";
 "photoSearch.submitHint" = "输入关键词，按回车搜索";
 "photoSearch.nextBatchHelp" = "下一批的搜索结果会替换当前结果。";
+"guide.librarySearchBatch" = "下一批首次命中或确认无结果前，保留当前搜索结果。";
 "guide.folder" = "文件夹";
 "guide.library" = "系统照片图库";
 "guide.folderStart" = "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。";
+"guide.finishFolderEdit" = "在文件夹中切换照片或模式前，请先完成或取消裁剪、加边框操作。";
+"guide.cancelCrop" = "在文件夹中调整裁剪或拉直后，按 Esc 或点「取消」会先询问。放弃本次修改会保留之前的旋转。";
+"guide.pauseLUT" = "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。";
+"guide.histogramSpace" = "贴合预览或空间不足时，直方图会暂时隐藏。";
+"guide.pauseKeys" = "放映中按空格键或回车键暂停或继续。";
+"guide.peekSize" = "贴合预览按照片比例缩放。屏幕空间允许时，照片长边至少为 360 点。";
+"guide.closeLUT" = "关闭照片会清除滤镜、眼睛放大记录和检视结果。";
+"guide.repair" = "修复完成后才能关闭窗口或切换文件夹。";
+"guide.repairSearch" = "修复后保留搜索和选区，改名后仍匹配的照片会继续选中。";
+"guide.commandWindow" = "先切回看图窗口再操作照片。从图库拷贝文件后，请在 30 分钟内粘贴。";
+"guide.recordShortcut" = "录制快捷键时暂停全局快捷键，按 Esc 取消录制。";
+"guide.toolFrames" = "工具窗口会记住位置，废纸篓和清理窗口还会记住大小。";
 "guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";
+"guide.libraryEditingPanels" = "Esc 先关闭 LUT 面板。退出编辑或从 RAW/JPEG 返回后，信息面板会恢复。";
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";
 "live.exposure" = "曝光";
+"live.previousPreview" = "仍显示上次预览";
+"guide.livePreview" = "以 0.1 EV 步长预览。最新预览就绪后才能保存。";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "图库";
@@ -1947,4 +2055,6 @@ Esc  先关掉右上角的照片信息
 "gallery.previewFailed" = "无法载入预览。";
 "guide.galleryLayout" = "「完整显示」保留整张照片，「铺满格子」会裁去缩略图边缘。";
 "guide.gallerySelect" = "按住 ⌘ 点选多张，按住 ⇧ 连选。按 Esc 放弃本次选择并返回。";
+"guide.galleryKeys" = "方向键选中一张缩略图，按住 ⇧ 扩选。按回车打开焦点照片并保留当前选区。";
 "guide.galleryOpen" = "按 ↩ 或将图库内的滑杆拖到最末端再松开，打开焦点照片并保留选区。";
+"guide.galleryLimits" = "加减按钮和缩放快捷键只在最小与最大网格尺寸之间调整。";

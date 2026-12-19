@@ -200,7 +200,7 @@ enum PhotoSearchIndexIntegrationSelfTest {
                 switch event {
                 case .progress(let item, let isMatch, _, _, _):
                     if isMatch { matches.insert(item.id) }
-                case .finished:
+                case .finished, .failed:
                     continuation.resume(returning: matches)
                 }
             }

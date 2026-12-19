@@ -7,6 +7,23 @@ final class CleanupDeletionPlanTests: XCTestCase {
     private let c = CleanupKey(id: "C", version: "1")
     private var items: [CleanupDeletionItem] { [a, b, c].map { CleanupDeletionItem(key: $0) } }
 
+    @MainActor func testGroupStagingRejectsAChangedRevisionEvenWhenTheSameMembersAreEligibleAgain() throws {
+        let model = try CleanupDecisions(directory: nil)
+        let other = model.makeSession()
+        let group: Set<CleanupKey> = [a, b, c]
+        let original = CleanupDeletionPlan(items: items, groups: [group], requested: group, decisions: model)
+        try other.setLocked(true, for: b)
+        try other.undo()
+        let reviewed = CleanupDeletionPlan(items: items, groups: [group], requested: group, decisions: model)
+        XCTAssertEqual(original.keys, reviewed.keys)
+        XCTAssertThrowsError(try original.stage(in: model, confirmedLast: true))
+        XCTAssertTrue(model.history.isEmpty)
+        try reviewed.stage(in: model, confirmedLast: true)
+        XCTAssertEqual(model.staged, group)
+        try model.undo()
+        XCTAssertTrue(model.history.isEmpty)
+    }
+
     @MainActor func testExactSuggestionsRespectDeferredAndCompletedPairs() throws {
         let model = try CleanupDecisions(directory: nil)
         for decision in [CleanupPairDecision.later, .completed] {

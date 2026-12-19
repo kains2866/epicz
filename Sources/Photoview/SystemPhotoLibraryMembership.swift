@@ -105,6 +105,7 @@ final class SystemPhotoLibraryMembership {
 
     func commit(_ plan: LibraryMembershipPlan, whileCurrent: @escaping () -> Bool,
                 completion: @escaping (Result<LibraryMembershipReversal?, Error>) -> Void) {
+        SystemPhotoLibraryEditing.writes.enter()
         queue.async { [self] in
             let result = Result { () throws -> LibraryMembershipReversal? in
                 let albumID = plan.intent.target.id
@@ -118,6 +119,7 @@ final class SystemPhotoLibraryMembership {
                 return LibraryMembershipReversal(intent: plan.reversal, revision: revision, isCurrent: verified)
             }
             DispatchQueue.main.async {
+                defer { SystemPhotoLibraryEditing.writes.leave() }
                 completion(result)
                 if case .success = result {
                     NotificationCenter.default.post(name: Self.didChange, object: self,

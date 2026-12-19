@@ -380,6 +380,11 @@ enum SystemPhotoLibraryRotationSelfTest {
             viewer.folderGeneration != generation && viewer.imageView.debugImage?.width == 40
         }
         viewer.rotateCCW(nil)
+        guard !viewer.imageView.hasPendingRotation, window.attachedSheet === sheet else {
+            throw Failure("viewer rotation must not operate behind A's prompt")
+        }
+        // Inject the new source's edit directly so the stale reply still has a real edit to protect.
+        viewer.imageView.rotate(clockwise: -1)
         let turns = viewer.imageView.rotationTurns
         guard viewer.imageView.hasPendingRotation, window.attachedSheet === sheet else {
             throw Failure("B must have an unsaved edit when answering A")

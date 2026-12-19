@@ -54,9 +54,16 @@ final class FilenameSelectionSheet: NSObject, NSTextViewDelegate {
         NSLayoutConstraint.activate([buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
                                      buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16)])
         display(L10n.t("namematch.placeholder", "例如：0123, 0156, DSC0208.JPG"))
-        window.beginSheet(panel) { [self] response in
+        window.beginSheet(panel) { [self, weak window] response in
             work?.cancel()
-            if response == .OK, let preview, snapshot() == preview.photos { select(preview.indices) }
+            guard response == .OK, let preview else { return }
+            // AppKit can call completion with the sheet still attached. Paging must be
+            // available before applying a selection that also changes the displayed photo.
+            DispatchQueue.main.async {
+                guard let window, window.isVisible, window.attachedSheet == nil,
+                      snapshot() == preview.photos else { return }
+                select(preview.indices)
+            }
         }
     }
 
@@ -95,6 +102,7 @@ final class FilenameSelectionSheet: NSObject, NSTextViewDelegate {
                 lines.append(L10n.f("namematch.found", "匹配到 %d 张照片", result.indices.count) + " · " + names)
             } else { lines.append(L10n.t("namematch.none", "没有找到匹配的照片")) }
             for (key, fallback, names) in [("nameSelect.ambiguous", "多项匹配", result.ambiguous),
+                                           ("nameSelect.videos", "视频，暂不支持", result.videos),
                                            ("nameSelect.duplicates", "重复", result.duplicates)] where !names.isEmpty {
                 lines.append("\(L10n.t(key, fallback)) (\(names.count)) · " + names.joined(separator: ", "))
             }
@@ -106,12 +114,12 @@ final class FilenameSelectionSheet: NSObject, NSTextViewDelegate {
     }
 
     nonisolated private static func match(_ text: String, _ photos: [Photo]) async -> FilenameSelection {
-        FilenameSelection(text, raw: CleanupUnit.rawExtensions, jpeg: RawFileSafety.jpegAliases) { add in
+        FilenameSelection(text, raw: CleanupUnit.rawExtensions, jpeg: RawFileSafety.jpegAliases, videos: Video.extensions) { add in
             for (i, photo) in photos.enumerated() {
                 if Task.isCancelled { break }
-                guard !photo.url.hasDirectoryPath, !Video.isVideo(photo.url) else { continue }
+                guard !photo.url.hasDirectoryPath else { continue }
                 add(i, photo.url.lastPathComponent)
-                if let partner = photo.partner { add(i, partner.lastPathComponent) }
+                if !Video.isVideo(photo.url), let partner = photo.partner { add(i, partner.lastPathComponent) }
             }
         }
     }

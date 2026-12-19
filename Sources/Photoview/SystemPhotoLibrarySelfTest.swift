@@ -13,11 +13,10 @@ enum SystemPhotoLibrarySelfTest {
     }
 
     static func hoverBar(_ zone: ViewerControlVisibility.Zone, in viewer: SystemPhotoLibraryViewController) {
-        waitForMouseButtonsToRelease()
         viewer.view.layoutSubtreeIfNeeded()
         let frame = viewer.canvas.frame
         let y = zone == .top ? frame.maxY - 4 : frame.minY + 8
-        viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: y))
+        viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: y), buttons: 0)
     }
 
     private static func checkTitleChrome(_ photos: SystemPhotoLibraryViewController, window: NSWindow,
@@ -1357,6 +1356,7 @@ final class FakeAssets: LibraryAssets {
 }
 
 class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoProviding {
+    var liveEditingAccess: LiveEditingAccess?
     var changedThumbnailIDs: Set<String>?
     var pairAccess: LibraryOriginalAccess?
     struct LiveRequest {

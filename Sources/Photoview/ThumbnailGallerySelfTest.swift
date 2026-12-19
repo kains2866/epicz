@@ -28,6 +28,13 @@ enum ThumbnailGallerySelfTest {
         check(selection.selected == IndexSet(integersIn: 1...3), "range selection")
         selection.pick(2, modifiers: .command)
         check(selection.committed(to: 3) == [1, 3] && selection.committed(to: 2) == [2], "open inside/outside group")
+        var arrows = GallerySelection(current: 2, selected: [1, 2], anchor: 1)
+        arrows.move(to: 3, extending: false)
+        check(arrows.selected == [3] && arrows.focus == 3 && arrows.anchor == nil && arrows.committed(to: 3) == arrows.selected,
+              "plain arrow selects its Return target immediately")
+        arrows.move(to: 2, extending: true)
+        arrows.move(to: 1, extending: true)
+        check(arrows.anchor == 3 && arrows.focus == 1 && arrows.selected == [1, 2, 3], "Shift arrows keep a stable anchor")
         let files = (0...4).map { ImageItem(url: fixtures.appendingPathComponent(String($0)),
                                             modified: Date(timeIntervalSince1970: 100), fileID: UInt64($0 + 1)) }
         selection.selectAll(count: 4)
@@ -35,7 +42,7 @@ enum ThumbnailGallerySelfTest {
         let next = selection.reconcileFolder(from: old, to: [files[4], files[3], files[1]])
         check(next?.focus == 1 && next?.selected == [1, 2], "select all excludes inserts after reorder")
         let replaced = selection.reconcileFolder(from: old, to: [files[4]])
-        check(replaced?.selected.isEmpty == true, "replacement has focus but is not selected")
+        check(replaced?.selected == [0] && replaced?.anchor == nil, "lost selection starts a fresh single selection at the fallback")
         var changed = files
         changed[3].fileID = 42
         changed[2].changed = Date()
@@ -54,8 +61,25 @@ enum ThumbnailGallerySelfTest {
         filtered.replace(.folder([files[4], files[1]], queue), current: 1)
         check(hasCount(filtered, 1, 2), "filtered folder counts surviving members and visible items")
         filtered.replace(.folder([files[4]], queue), current: 0)
-        check(hasCount(filtered, 0, 1), "a fallback focus does not count as a selection")
+        check(hasCount(filtered, 1, 1), "the count reflects the new fallback selection")
+        var exitedEmpty = false
+        filtered.onExit = { exitedEmpty = $0 == nil }
+        filtered.replace(.folder([], queue), current: 0)
+        check(exitedEmpty, "an empty refresh exits instead of leaving the grid suspended")
         filtered.suspend()
+        let stoppedQueue = OperationQueue()
+        stoppedQueue.isSuspended = true
+        let cancelledPool = ThumbnailGalleryRequests(.folder(old, stoppedQueue))
+        let localKey = ThumbnailGalleryRequests.Key(index: 0, pixels: 128)
+        _ = cancelledPool.request(localKey) { _ in }
+        stoppedQueue.cancelAllOperations()
+        stoppedQueue.isSuspended = false
+        for _ in 0..<100 where cancelledPool.inFlight > 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        stoppedQueue.isSuspended = true
+        let releaseNew = cancelledPool.request(localKey) { _ in }
+        check(cancelledPool.inFlight == 1 && stoppedQueue.operationCount == 1, "external cancellation leaves no cached failure")
+        releaseNew()
+        stoppedQueue.isSuspended = false
         let large = ThumbnailGalleryView(snapshot: .folder(many, queue), selection: .init(current: 1, selected: []), offset: nil)
         let reversed = Array(many.reversed())
         large.selectAll(nil)
@@ -100,6 +124,13 @@ enum ThumbnailGallerySelfTest {
         let savedSize = GalleryPreferences.size
         GalleryPreferences.size = 1
         SettingsWindowController.notify(.gallery)
+        zoom.larger()
+        zoom.larger()
+        check(opened == nil && zoom.selection.focus == 1 && GalleryPreferences.size == 1,
+              "repeated Plus at the grid limit preserves the selected thumbnail")
+        zoom.smaller()
+        check(GalleryPreferences.size < 1, "Minus works immediately after reaching the upper limit")
+        zoom.larger()
         zoom.beginZoom(at: nil)
         zoom.replace(.folder(reversed, queue), current: 0)
         zoom.updateZoom(by: 0.2)
@@ -116,6 +147,14 @@ enum ThumbnailGallerySelfTest {
         SettingsWindowController.notify(.gallery)
         let source = FakeLibrary()
         let assets = FakeAssets(count: 10000)
+        let initial = GallerySnapshot.photos(FakeAssets(count: 4), source, .init())
+        let edited = GallerySnapshot.photos(FakeAssets(count: 4, modificationDate: Date()), source, .init())
+        check(arrows.reconcileSmallLibrary(from: initial, to: edited)?.selected == [1],
+              "same-ID Photos edits lose previous group membership")
+        let emptySelection = GallerySnapshot.photos(FakeAssets(count: 1, offset: 20000), source, .init())
+        let reselected = await arrows.reconcileLibrary(from: initial, to: emptySelection, batchSize: 1)
+        check(reselected?.selected == [0] && arrows.reconcileSmallLibrary(from: initial, to: emptySelection)?.selected == [0],
+              "small and batched Photos refreshes select the fallback")
         selection.selectAll(count: assets.count)
         let updated = await selection.reconcileLibrary(from: .photos(FakeAssets(count: 10000), source, .init()),
                                                       to: .photos(FakeAssets(count: 10000, offset: 2), source, .init()), batchSize: 128)
@@ -318,6 +357,12 @@ enum ThumbnailGallerySelfTest {
                                                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) else { return }
             window.firstResponder?.keyDown(with: event)
         }
+        func right(_ window: NSWindow, shift: Bool = false) {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, characters: "\u{f703}",
+                                               charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124) else { return }
+            window.firstResponder?.keyDown(with: event)
+        }
         func click(_ index: Int, in window: NSWindow, flags: NSEvent.ModifierFlags, clicks: Int) {
             guard let grid = window.firstResponder as? NSCollectionView,
                   let tile = grid.item(at: IndexPath(item: index, section: 0))?.view else {
@@ -460,12 +505,31 @@ enum ThumbnailGallerySelfTest {
         folder.gallery.panel?.cancelOperation(nil)
         check(!folder.gallery.active && folder.stripPicked.count == 2, "escape discards all")
         folder.toggleThumbnailGallery(nil)
+        right(window)
+        check(folder.gallery.panel.map { $0.selection.selected == [20] && hasCount($0, 1, 40) } == true,
+              "folder arrow replaces a multiselection and updates the counter")
+        pressReturn(window)
+        check(folder.folder.index == 20 && folder.filmstrip.collectionView.selectionIndexPaths == [IndexPath(item: 20, section: 0)],
+              "folder Return commits exactly the arrow selection")
+        folder.toggleThumbnailGallery(nil)
         folder.gallery.panel?.click(20, flags: [], double: false)
         GalleryPreferences.size = 1
         SettingsWindowController.notify(.gallery)
         check(folder.gallery.active, "restored maximum grid size never commits")
         folder.zoomIn(nil)
-        check(!folder.gallery.active && folder.folder.index == 20, "maximum zoom opens selected photo")
+        let plus = NSMenuItem(title: "", action: #selector(folder.zoomIn(_:)), keyEquivalent: "")
+        let minus = NSMenuItem(title: "", action: #selector(folder.zoomOut(_:)), keyEquivalent: "")
+        check(folder.gallery.active && !folder.validateMenuItem(plus) && folder.validateMenuItem(minus),
+              "maximum grid size disables the Zoom In command and leaves Zoom Out available")
+        if let slider = folder.gallery.panel?.subviews.compactMap({ $0 as? NSStackView }).first?.arrangedSubviews.compactMap({ $0 as? NSSlider }).first {
+            slider.doubleValue = slider.maxValue
+            slider.sendAction(slider.action, to: slider.target)
+            check(folder.gallery.active && slider.doubleValue == 1, "a keyboard slider step cannot open a photo")
+        } else { check(false, "gallery slider available") }
+        folder.gallery.panel?.beginZoom(at: nil)
+        folder.gallery.panel?.updateZoom(by: 0.2)
+        folder.gallery.panel?.finishZoom()
+        check(!folder.gallery.active && folder.folder.index == 20, "an intentional release beyond the grid opens the selected photo")
         folder.toggleThumbnailGallery(nil)
         if let panel = folder.gallery.panel {
             panel.click(21, flags: .command, double: false)
@@ -675,6 +739,14 @@ enum ThumbnailGallerySelfTest {
         photos.gallery.panel?.cancelOperation(nil)
         await Task.yield()
         check(!photos.gallery.active && photos.orderedSelectionIDs == ["0", "1"], "cancelling large commit leaves the host selection unchanged")
+        photos.toggleThumbnailGallery(nil)
+        right(libraryWindow)
+        right(libraryWindow, shift: true)
+        check(photos.gallery.panel.map { $0.selection.selected == [2, 3] && $0.selection.anchor == 2 && hasCount($0, 2, 10000) } == true,
+              "Photos Shift extends from the last arrow destination")
+        pressReturn(libraryWindow)
+        check(photos.displayedAsset?.id == "3" && photos.orderedSelectionIDs == ["2", "3"], "Photos commits the visible range")
+        photos.select(1)
         photos.toggleThumbnailGallery(nil)
         photos.gallery.panel?.beginZoom(at: nil)
         source.changed?()

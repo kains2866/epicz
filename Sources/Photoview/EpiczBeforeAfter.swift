@@ -8,14 +8,65 @@ struct EpiczBeforeAfterPair: Equatable {
     let before: URL
     let after: URL
 
+    static func isEdited(_ url: URL) -> Bool { Name(url)?.isEdited == true }
+
+    struct Match: Equatable {
+        let pair: EpiczBeforeAfterPair
+        let folderURL: URL
+    }
+
+    /// Freeze the order of the visible rows. A hidden counterpart can complete a
+    /// pair but cannot add an unrelated row to a filtered folder.
+    static func sequence(visible: [URL], candidates: [URL], current: URL, delivery: Bool) -> [Match] {
+        func key(_ url: URL) -> String? {
+            guard let name = Name(url) else { return nil }
+            return name.base.folding(options: .caseInsensitive, locale: nil)
+        }
+        var groups: [String: [URL]] = [:]
+        var paths = Set<String>()
+        for url in candidates where paths.insert(url.standardizedFileURL.path).inserted {
+            if let key = key(url) { groups[key, default: []].append(url) }
+        }
+        let rows = Set(visible)
+        let preferAfter = isEdited(current)
+        var seen = Set<URL>()
+        var deliveryRows: [URL: Int] = [:]
+        var matches: [Match] = []
+        for url in visible {
+            if Task.isCancelled { return [] }
+            guard let key = key(url), let candidates = groups[key] else { continue }
+            if delivery {
+                guard let pair = Self.delivery(current: url, candidates: candidates) else { continue }
+                let partner = pair.before == url ? pair.after : pair.before
+                let row = Match(pair: pair, folderURL: url)
+                if let index = deliveryRows[partner] {
+                    let previous = matches[index].folderURL
+                    if url == current || (previous != current && isEdited(previous) != preferAfter && isEdited(url) == preferAfter) {
+                        matches[index] = row
+                    }
+                } else {
+                    deliveryRows[partner] = matches.count
+                    matches.append(row)
+                }
+            } else {
+                guard candidates.count == 2, let pair = resolve(current: url, candidates: candidates),
+                      seen.insert(pair.before).inserted else { continue }
+                let preferred = preferAfter ? pair.after : pair.before
+                matches.append(Match(pair: pair, folderURL: rows.contains(preferred) ? preferred : url))
+            }
+        }
+        return matches
+    }
+
     static func delivery(current: URL, candidates: [URL]) -> Self? {
         guard let original = Name(current) else { return nil }
         var result: Self?
+        var seen = Set([current.standardizedFileURL.path])
         for candidate in candidates {
             guard let name = Name(candidate), name.base.caseInsensitiveCompare(original.base) == .orderedSame,
-                  candidate.standardizedFileURL.path != current.standardizedFileURL.path else { continue }
+                  !(original.isEdited && name.isEdited), seen.insert(candidate.standardizedFileURL.path).inserted else { continue }
             guard result == nil else { return nil }
-            result = Self(before: current, after: candidate)
+            result = original.isEdited ? Self(before: candidate, after: current) : Self(before: current, after: candidate)
         }
         return result
     }
@@ -202,7 +253,8 @@ final class EpiczBeforeAfterView: NSView {
         source.onNavigate = { [weak self] direction in self?.onNavigate?(direction) }
         source.onFirst = { [weak self] in self?.onFirst?() }
         source.onLast = { [weak self] in self?.onLast?() }
-        source.onKeyIntercept = { event in
+        source.onKeyIntercept = { [weak source] event in
+            if let target = event.window, target !== source?.window { return true }
             let action = Shortcuts.action(for: event)
             return action == .rotateCW || action == .rotateCCW
         }

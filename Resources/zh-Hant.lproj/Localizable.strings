@@ -212,6 +212,7 @@ Return  重新命名目前圖片
 "cleanup.ui.bothHint" = "保護本組所有照片的目前版本。其他群組也無法將它們加入待刪除清單。";
 "cleanup.ui.deleteAll" = "都刪除";
 "cleanup.ui.deleteAllHint" = "將本組所有符合條件的照片加入待刪除清單，包括未勾選的照片。暫時保留原始檔。";
+"cleanup.ui.queueGroup" = "將本組可刪除的 %d 張加入待刪除清單";
 "cleanup.ui.ignore" = "不相似";
 "cleanup.ui.ignoreHint" = "不再將這兩張照片視為相似。仍可在其他群組中刪除它們。";
 "cleanup.ui.seen" = "標示為已看過";
@@ -244,6 +245,9 @@ Return  重新命名目前圖片
 "cleanup.ui.suggested" = "依建議加入待刪除清單…";
 "cleanup.ui.pendingCount" = "%d 張待刪除";
 "cleanup.ui.allCount" = "全部 %d 張";
+"cleanup.ui.reviewAll" = "檢閱全部 %d 張…";
+"cleanup.ui.pendingScope" = "已勾選 %1$d / %2$d，將處理全部 %2$d 張";
+"cleanup.ui.pendingGuide" = "刪除和移出相簿會處理整份清單。按 ⌫ 只取消勾選照片的待刪除標記。";
 "cleanup.ui.keepConflict" = "你勾選的照片中，有 %d 張也會加入待刪除清單。";
 "cleanup.ui.waitForScan" = "目前範圍需等掃描完成後才能確認刪除。";
 "cleanup.ui.pendingChecking" = "正在核對待刪除的照片。核對完成後才能刪除。";
@@ -258,7 +262,10 @@ Return  重新命名目前圖片
 "cleanup.ui.selectPair" = "選取兩張照片";
 "cleanup.ui.skipped" = "已跳過";
 "cleanup.ui.unverified" = "未驗證";
+"cleanup.ui.protectedCompanion" = "伴隨檔案受保護";
+"cleanup.ui.blockedGroupGuide" = "「%@」無法使用時，將指標停在按鈕上可查看各項原因及對應的照片數量。";
 "cleanup.ui.preview" = "預覽";
+"cleanup.ui.gridPreviewGuide" = "在格狀檢視中按空白鍵預覽單張照片，再按一次即可以目前的縮放比例比較。";
 "cleanup.ui.previous" = "上一組";
 "cleanup.ui.next" = "下一組";
 "cleanup.ui.keepOnly" = "只留這張";
@@ -415,6 +422,7 @@ Return  重新命名目前圖片
 "sc.group.global" = "全域（在其他軟體裡也能用）";
 "sc.a.toggleApp" = "顯示 / 隱藏 Flipic";
 "sc.needsModifier" = "全域快速鍵要帶 ⌘、⌥ 或 ⌃，單個鍵會和別的軟體衝突";
+"sc.registrationFailed" = "全域快速鍵無法使用，請換個組合。";
 "set.default" = "預設看圖：";
 "set.makeDefault" = "設為預設看圖軟體";
 "set.isDefault" = "Flipic 已是預設看圖軟體";
@@ -464,6 +472,20 @@ Return  重新命名目前圖片
 "update.now" = "立即更新";
 "update.availableInfoAuto" = "目前版本為 %@。下載並驗證完成後，你可以選擇結束並更新。";
 "set.updateInApp" = "啟動時從 GitHub 檢查新版本。你可以選擇何時下載和重新啟動。";
+"update.writing" = "請等待寫入完成（%@）。";
+"update.draft" = "請先處理「%@」中未儲存的變更。";
+"update.resolve" = "前往處理";
+"update.recheck" = "重新檢查";
+"update.scheduled" = "更新已排程，將在結束時安裝。";
+"update.hide" = "收合";
+"update.afterVerification" = "驗證後取消";
+"update.quitAfterVerification" = "取消更新並結束";
+"update.deferred" = "需要先完成驗證，隨後將取消更新。";
+"update.stay" = "留在 App 中";
+"update.browserFailed" = "無法打開瀏覽器。請再試一次或關閉此視窗。";
+"update.cancelling" = "正在取消…";
+"update.readyTitle" = "更新 %@ 已就緒";
+"update.waitingTitle" = "正在等待 %@ 結束";
 "update.restart" = "結束並更新";
 "update.ready" = "新版已驗證。結束後將安裝更新並重新開啟應用程式。";
 "update.title" = "正在更新到 Flipic %@";
@@ -601,6 +623,13 @@ Return  重新命名目前圖片
 "delivery.remove" = "從常用資料夾移除";
 "delivery.confirm" = "拷貝所選的 %d 個項目？";
 "delivery.note" = "一併拷貝配對和附屬檔案。同名檔案會自動編號，不會覆寫現有檔案。";
+"delivery.checking" = "正在檢查…";
+"delivery.offline" = "無法存取";
+"delivery.readOnly" = "唯讀";
+"delivery.accessHint" = "唯讀目錄仍可用來比較。無法存取的目錄也能從常用檔案夾中移除。";
+"delivery.counts" = "已複製 %1$d 組 · 失敗 %2$d 組 · 未處理 %3$d 組";
+"delivery.stopHint" = "取消時會完成目前這一組，並保留已複製的檔案。";
+"delivery.stopped" = "已取消，已複製的檔案已保留。";
 "delivery.unavailable" = "無法存取常用資料夾。請檢查磁碟連線或重新加入資料夾。";
 "pro.f.split" = "按星級分到子資料夾";
 "pro.key" = "啟用碼：";
@@ -686,6 +715,7 @@ Return  重新命名目前圖片
 "cleanup.compare.candidate" = "比較照片";
 "cleanup.compare.select" = "選取照片";
 "cleanup.compare.unavailable" = "影像無法使用";
+"cleanup.compare.detailRetry" = "僅預覽，高畫質載入失敗 · 重試";
 "cleanup.compare.crop" = "參考圖上的裁切區域";
 "menu.copyImage" = "拷貝圖片";
 "menu.copySelectedImages" = "拷貝所選圖片（共 %d 張）";
@@ -889,6 +919,7 @@ Return  重新命名目前圖片
 "feedback.tooLong" = "內容太長了，請控制在 5000 字以內";
 "feedback.errShort" = "內容太短了，至少寫 5 個字";
 "feedback.badEmail" = "電子郵件格式不對，檢查一下，或者留空";
+"guide.feedbackDraft" = "修正提示的錯誤後再傳送。傳送失敗會保留草稿。";
 "feedback.errOffline" = "連不上伺服器，檢查一下網路後再試";
 "feedback.errRate" = "傳送得太頻繁了，過十分鐘再試";
 "feedback.errServer" = "伺服器暫時出了問題（%@），稍後再試";
@@ -956,7 +987,9 @@ Return  重新命名目前圖片
 "trashhelp.openLocal" = "打開本機垃圾桶";
 "trashhelp.openVolume" = "打開「%@」的垃圾桶";
 "trashhelp.restoredTitle" = "已放回 %d 個檔案";
+"trashhelp.noneRestored" = "沒有檔案被放回";
 "trashhelp.restoredBody" = "回到 Flipic 就能看到；列表會自動重新整理。";
+"guide.restoreFolder" = "放回檔案後，請重新掃描目標資料夾再繼續清理。";
 "trashhelp.ok" = "好";
 "trashhelp.close" = "完成";
 
@@ -964,7 +997,10 @@ Return  重新命名目前圖片
 "trashhelp.browse" = "看看垃圾桶裡最近的圖片";
 "trashbrowse.title" = "垃圾桶裡的照片";
 "trashbrowse.scanning" = "正在垃圾桶裡找照片…";
+"trashbrowse.restoring" = "正在放回檔案…";
 "trashbrowse.empty" = "沒找到能列出來的照片。本機垃圾桶裡的內容系統不讓 App 讀，可以在 Finder 裡直接看。";
+"trashbrowse.noRecent" = "最近 90 天內沒有可列出的照片。可在 Finder 中查看垃圾桶。";
+"trashbrowse.scanFailed" = "部分位置無法讀取，請檢查存取權限後重新掃描。";
 "trashbrowse.found" = "找到 %d 張";
 "trashbrowse.colName" = "照片";
 "trashbrowse.colDate" = "刪除時間";
@@ -978,6 +1014,7 @@ Return  重新命名目前圖片
 "trashbrowse.originalMissing" = "不知道這幾張原本在哪裡，用「放回到…」挑一個資料夾";
 "trashbrowse.choose" = "放回到哪個資料夾";
 "trashbrowse.failed" = "%d 張沒能放回";
+"trashbrowse.details" = "查看詳細資訊…";
 "video.position" = "播放位置";
 "video.volume" = "音量";
 "video.playTip" = "播放 / 暫停（Return 鍵）";
@@ -1071,6 +1108,7 @@ Return  重新命名目前圖片
 "msg.openedPicked" = "已選取開啟的 %d 張，← → 只在這幾張之間切換";
 "info.level.common" = "常用";
 "info.level.all" = "全部";
+"guide.infoWindow" = "在設定中選擇預設值。切換資訊層級、翻譯或隱藏照片說明的譯文只影響目前視窗。";
 "info.expand" = "展開";
 "info.collapse" = "收合";
 "menu.infoLevel" = "顯示全部照片資訊";
@@ -1137,6 +1175,7 @@ Return  重新命名目前圖片
 "crop.original" = "原比例";
 "crop.free" = "自由";
 "crop.swap" = "橫直互換";
+"crop.discardPrompt" = "放棄這次裁切與拉直的修改？";
 "msg.editSaved" = "已儲存（高畫質重新編碼）";
 "info.translate" = "翻譯";
 "info.hideTranslation" = "隱藏譯文";
@@ -1177,6 +1216,10 @@ Return  重新命名目前圖片
 "exp.longEdge" = "長邊不超過";
 "exp.pixels" = "像素";
 "exp.maxSize" = "檔案不超過";
+"exp.invalidEdge" = "請輸入至少 64 像素的整數，或取消長邊限制。";
+"exp.invalidFormat" = "請選擇有效的輸出格式。";
+"exp.childOpen" = "請先完成或取消目前的編輯，再輸出。";
+"exp.guide.windows" = "編輯浮水印或選擇檔案夾時，仍可使用其他視窗。關閉批次輸出所在的視窗會停止後續輸出，已完成的副本會保留在目標檔案夾中。";
 "exp.invalidMaxSize" = "請輸入有效的檔案大小上限，或取消勾選限制。";
 "exp.srgb" = "轉換為 sRGB";
 "exp.sizePngNote" = "PNG 是無損格式，不能按大小限制；JPEG 和 HEIC 可以";
@@ -1403,8 +1446,16 @@ Return  重新命名目前圖片
 "wm.chooseImage.message" = "選一張圖片做浮水印（帶透明背景的 PNG 最合適）";
 "wm.chooseImage.prompt" = "選擇";
 "wm.imageFail" = "這張圖片打不開";
-"wm.preview.placeholder" = "現在沒有開啟照片，這裡用示意圖預覽。";
-"wm.preview.photo" = "預覽用的是現在這張照片：%@";
+"wm.preview.placeholder" = "目前的照片無法預覽，這裡顯示範例圖片。";
+"wm.preview.photo" = "預覽 %@";
+"wm.draft.apply" = "套用";
+"wm.draft.close" = "關閉前要套用浮水印變更嗎？";
+"wm.draft.conflict" = "浮水印已在其他地方變更。重新載入會捨棄草稿，另存副本會保留新增和修改的樣式，且不會刪除已儲存的樣式。";
+"wm.draft.reload" = "重新載入";
+"wm.draft.copies" = "另存副本";
+"wm.draft.failed" = "無法儲存浮水印。你仍可繼續編輯。";
+"wm.guide.draft" = "按 ⌘Z 還原修改。「套用」儲存樣式，「取消」捨棄草稿。現有輸出預設仍使用原來的副本。";
+"wm.guide.preview" = "「編輯浮水印」會預覽輸出的裁切和濾鏡效果。無法讀取照片時顯示範例圖片。";
 
 /* crash report (opt-in) */
 "crash.title" = "Flipic 上次意外結束了。要把崩潰報告傳給開發者嗎？";
@@ -1425,8 +1476,11 @@ Return  重新命名目前圖片
 "set.infoMapNote" = "地圖來自 Apple 地圖，和系統「地圖」App 一樣需要連網載入這一帶的地圖。關閉時，資訊面板裡只顯示一個「顯示地圖」按鈕，點了才載入。沒有位置資訊的照片不會載入地圖。";
 "info.map.show" = "顯示地圖";
 "info.map.note" = "地圖來自 Apple 地圖，需要連網載入";
+"info.map.session" = "「顯示地圖」允許此視窗在目前的檔案夾向 Apple 地圖提出要求。在系統照片圖庫僅限目前照片。「自動顯示」適用於所有視窗。";
 "info.map.always" = "以後自動顯示";
 "info.map.failed" = "地圖載入不了";
+"info.map.retry" = "重試載入地圖";
+"guide.mapRetry" = "地圖載入失敗時，可僅為目前照片重試，不會更改自動載入設定。";
 "info.map.label" = "拍攝地點地圖";
 "wb.key.space" = "空白鍵";
 "wb.showCaption" = "顯示尺寸和檔案大小";
@@ -1468,6 +1522,7 @@ Return  重新命名目前圖片
 "set.hwheelNote" = "僅對附帶拇指滾輪或左右撥輪的滑鼠生效（如 MX Master）。";
 "set.infoDockLabel" = "照片資訊：";
 "set.infoDock" = "照片資訊貼在視窗右邊，不擋住照片";
+"set.infoLevelAll" = "預設顯示所有照片資訊";
 "set.fitFillLabel" = "符合視窗：";
 "set.fitFill" = "照片填滿視窗（比例不同時裁掉多出的邊）";
 "set.fitFillNote" = "照片和視窗比例不一樣時，放大到沒有黑邊，上下或左右多出來的一截看不到。適合放幻燈片、隨意瀏覽；挑片時要看整張，就別勾。裁切和拉直時照樣顯示整張。";
@@ -1495,6 +1550,7 @@ Return  重新命名目前圖片
 "border.unavailable" = "影片和動圖不能加邊框";
 "border.export" = "加邊框（%@）";
 "border.export.tip" = "使用「照片 › 加邊框…」上次的設定";
+"bc.sum.skippedNonStill" = "略過 %d 個影片或動圖。";
 "bc.sum.skippedMotion2" = "略過 %d 個影片或動圖（加不了浮水印和邊框）";
 "bc.sum.skippedMultiImageHEIC" = "略過 %d 個多圖 HEIC 檔案（重新編碼會遺失其他畫面）";
 "bc.outputDirectoryChangedTitle" = "輸出資料夾已變更";
@@ -1510,6 +1566,7 @@ Return  重新命名目前圖片
 "nameSelect.hint" = "輸入檔名或完整尾號，以換行或逗號分隔。只比對目前清單中的照片。";
 "nameSelect.apply" = "選取 %d 張";
 "nameSelect.ambiguous" = "多筆符合";
+"nameSelect.videos" = "影片，暫不支援";
 "nameSelect.duplicates" = "重複";
 "nameSelect.changed" = "清單已變更，請重新核對。";
 "pro.f.nameMatch" = "依檔名清單挑圖";
@@ -1553,6 +1610,7 @@ Return  重新命名目前圖片
 "br.preset.dateTimeCam" = "日期_時間_相機_序號";
 "br.preset.camFocal" = "相機_焦距_序號";
 "br.preset.nameSeq" = "原名_序號";
+"br.invalidStart" = "起始編號須為 0 到 2147483647 之間的整數。";
 "br.start" = "起始";
 "br.template" = "範本";
 "br.tplPlaceholder" = "前綴或範本，如 {date}_{camera}_{seq}";
@@ -1620,6 +1678,7 @@ Return  重新命名目前圖片
 "mm.fixedOne" = "已修正副檔名為 %@";
 "mm.fixFailed" = "修復失敗：%@";
 "mm.scanning" = "正在檢查圖片格式…";
+"mm.retry" = "視窗或檔案已變更，請重新檢查檔案夾。";
 "mm.noneFound" = "目前資料夾中所有圖片的副檔名皆與實際格式一致";
 "mm.fixedBatchRename" = "已修正 %d 張圖片的副檔名，Finder 縮覽圖已恢復";
 "mm.fixedBatchJPEG" = "已將 %d 張圖片轉為標準 JPEG";
@@ -1668,6 +1727,11 @@ Return  重新命名目前圖片
 "beforeAfter.split" = "對比分隔線";
 "beforeAfter.close" = "關閉對比";
 "beforeAfter.loading" = "正在載入要對比的照片…";
+"beforeAfter.guide.partner" = "僅支援靜態照片。無法自動配對時，請為目前照片選擇另一張。";
+"beforeAfter.guide.navigate" = "← → 切換自動配對，↑ ↓ 縮放，Esc 返回目前配對的資料夾照片。";
+"beforeAfter.noSequence" = "此配對沒有可瀏覽的序列。";
+"beforeAfter.boundary" = "此方向沒有更多配對。";
+"beforeAfter.skipPair" = "無法開啟此配對。再按方向鍵可略過。";
 "beforeAfter.chooseBefore" = "選擇修圖前的照片";
 "beforeAfter.chooseAfter" = "選擇修圖後的照片";
 "beforeAfter.loadErrorTitle" = "無法對比照片";
@@ -1677,6 +1741,15 @@ Return  重新命名目前圖片
 
 /* LUT 滤镜 */
 "lut.panel.import" = "匯入 .cube…";
+"lut.panel.manage" = "管理 LUT";
+"lut.panel.remove" = "移除已匯入的 LUT";
+"lut.panel.restore" = "還原 LUT";
+"lut.panel.removeConfirm" = "從列表移除「%@」？";
+"lut.panel.removeInfo" = "原始檔案和照片編輯會保留。可在「管理 LUT」中還原此濾鏡。";
+"lut.panel.inUse" = "「%@」仍在使用中";
+"lut.panel.release" = "在各視窗關閉濾鏡，完成編輯或輸出。";
+"lut.panel.unlink" = "請先更改或刪除以下預設。";
+"lut.panel.archiveError" = "無法核實濾鏡或預設。請檢查儲存權限及受管檔案後重試。";
 "lut.panel.save" = "儲存預設";
 "lut.panel.rename" = "重新命名";
 "lut.panel.confirmDelete" = "刪除預設「%@」？";
@@ -1695,6 +1768,9 @@ Return  重新命名目前圖片
 "lut.preview.titleCompact" = "LUT 預覽";
 "menu.exportCopy" = "匯出副本…";
 "exp.copy.lutHint" = "可在 LUT 選單中更改或移除副本的濾鏡。";
+"lut.guide.reuse" = "重複匯入內容相同的 .cube 檔案會選取現有濾鏡。";
+"lut.guide.escape" = "Esc 取消名稱編輯，再按一次關閉 LUT 面板。";
+"lut.guide.zero" = "強度設為 0% 時保留所選濾鏡，新輸出不套用濾鏡。";
 "lut.panel.imported" = "已匯入的 LUT";
 "lut.panel.presets" = "預設";
 "lut.panel.working" = "正在處理 LUT…";
@@ -1726,6 +1802,11 @@ Return  重新命名目前圖片
 "exp.preset.lutReadError" = "無法讀取 LUT 預設";
 "exp.preset.name" = "預設名稱";
 "exp.preset.saveName" = "儲存";
+"exp.preview.read" = "無法讀取照片，請檢查檔案和存取權限。";
+"exp.preview.decode" = "無法解碼照片，請檢查檔案是否損毀。";
+"exp.preview.geometry" = "無法裁切或縮放，請檢查尺寸。";
+"exp.preview.color" = "不支援這張照片的色彩空間，請使用 RGB 影像。";
+"exp.preview.encode" = "無法編碼照片，請嘗試其他格式。";
 "exp.preset.lutUnavailable" = "無法使用 LUT";
 "exp.preset.lutValidating" = "正在驗證 LUT…";
 "exp.preset.lutRecovery" = "開啟「%1$@」選單，選擇「%2$@」（如有）、重新選擇 LUT，或選擇「%3$@」。也可以套用其他匯出預設。";
@@ -1743,9 +1824,11 @@ Return  重新命名目前圖片
 "photoSearch.results" = "相符的照片：%1$@ 張";
 "photoSearch.toolbar.matches" = "符合：%1$@";
 "photoSearch.cancelled" = "已取消搜尋";
+"photoSearch.unchanged" = "已停止 · 原始清單未變";
 "photoSearch.stop" = "停止搜尋";
+"photoSearch.clear" = "清除篩選";
 "photoSearch.exit" = "退出搜尋";
-"photoSearch.stoppedMatches" = "已停止 · %1$@ 張相符";
+"photoSearch.stoppedMatches" = "已停止 · 保留 %1$@ 張符合的照片";
 "photoSearch.error" = "無法搜尋照片";
 "photoSearch.field" = "搜尋照片";
 "photoSearch.limitedOCR" = "透過 Rosetta 執行時，圖片文字辨識只支援部分語言。請在 Apple 晶片上以原生模式開啟 epicz，以辨識更多語言。";
@@ -1824,6 +1907,7 @@ Return  重新命名目前圖片
 "photoLibrary.edit.reverted" = "已回復圖庫原始照片";
 "photoLibrary.edit.encoding" = "無法儲存編輯後的影像。";
 "photoLibrary.sortOrder" = "圖庫預設順序";
+"photoLibrary.viewDefaults" = "圖庫跟隨名稱、拍攝和修改時間排序，直到在本視窗另選順序。HDR 需要相容的照片和螢幕。";
 "photoLibrary.reverseOrder" = "反向排序";
 
 "photoLibrary.copyFolder" = "選擇儲存照片副本的檔案夾。";
@@ -1879,7 +1963,9 @@ Return  重新命名目前圖片
 "membership.previous" = "上一次相簿成員變更";
 "membership.selection" = "已選取照片（%d 張）";
 "membership.confirmAdd" = "將 %1$d 張照片加入「%2$@」。";
+"membership.added" = "已將 %1$d 張照片加入「%2$@」";
 "membership.confirmRemove" = "從「%2$@」移除 %1$d 張照片。照片仍會保留在圖庫中。";
+"membership.removed" = "已從「%2$@」移除 %1$d 張照片，圖庫仍保留原始照片";
 "membership.applyAdd" = "加入";
 "membership.applyRemove" = "移除";
 "membership.permission" = "變更相簿需要完整的照片圖庫取用權限。";
@@ -1908,22 +1994,44 @@ Return  重新命名目前圖片
 "guide.title" = "使用指南";
 "guide.context" = "目前操作";
 "guide.selection" = "比較所選照片";
+"guide.exportLook" = "批次轉換和邊框副本沿用檢視器的 LUT，只對照片套用濾鏡。";
 "guide.presets" = "在輸出面板依序套用預設";
 "guide.refresh" = "重新整理進度";
 "guide.desk" = "按 + 加入資料夾。按兩下左側專案或點鉛筆修改群組、顏色與專案狀態。選照片按「打開」，評分或標記後回來按 ↻ 更新進度。";
 "guide.pick" = "在縮圖列按住 ⌘ 點選多張，按住 ⇧ 連選。用星形按鈕篩選。系統圖庫支援評分，標記與顏色標籤僅用於資料夾。";
+"guide.searchFocus" = "按一下縮圖時，搜尋欄會保留游標和選取的文字。";
+"guide.infoFocus" = "在資訊面板文字中用方向鍵移動游標，按 Esc 回到目前照片。";
+"guide.freezeResults" = "圖庫、比較和清理使用進入時的搜尋結果。返回後結束搜尋，保留其他篩選條件。";
+"guide.stripKeys" = "按 Tab 將焦點移至底片列。按 ← 或 → 移動一項，按住 Shift 擴選。";
+"guide.searchStop" = "停止檔案夾搜尋會保留已顯示的結果。清除篩選或退出搜尋即可回復原始選取範圍。";
 
 "exp.f.scope" = "單選時匯出目前顯示的所有照片。多選時只匯出所選照片。";
 "exp.f.summaryVisible" = "匯出目前顯示的全部 %d 張照片";
 "photoSearch.submitHint" = "輸入關鍵字，按 Return 搜尋";
 "photoSearch.nextBatchHelp" = "下一批的搜尋結果會取代目前的結果。";
+"guide.librarySearchBatch" = "下一批首次找到相符項目或確認無結果前，保留目前的搜尋結果。";
 "guide.folder" = "資料夾";
 "guide.library" = "系統照片圖庫";
 "guide.folderStart" = "拖入檔案夾，用方向鍵瀏覽。按住 ⌘ 點選多張縮圖。";
+"guide.finishFolderEdit" = "在檔案夾中切換照片或模式前，請先完成或取消裁切、加邊框操作。";
+"guide.cancelCrop" = "在檔案夾中調整裁切或拉直後，按 Esc 或點「取消」會先詢問。放棄這次修改會保留先前的旋轉。";
+"guide.pauseLUT" = "進入圖庫、比較或清理模式時暫停 LUT 預覽，回到單張靜態照片後恢復。";
+"guide.histogramSpace" = "貼合預覽或空間不足時，直方圖會暫時隱藏。";
+"guide.pauseKeys" = "播放幻燈片時按空白鍵或 Return 鍵暫停或繼續。";
+"guide.peekSize" = "貼合預覽會按照片比例縮放。螢幕空間允許時，照片長邊至少為 360 點。";
+"guide.closeLUT" = "關閉照片會清除濾鏡、眼睛放大記錄和檢視結果。";
+"guide.repair" = "修復完成後才能關閉視窗或切換檔案夾。";
+"guide.repairSearch" = "修復後保留搜尋和選取範圍，改名後仍相符的照片會繼續選取。";
+"guide.commandWindow" = "先切回看圖視窗再操作照片。從圖庫拷貝檔案後，請在 30 分鐘內貼上。";
+"guide.recordShortcut" = "錄製快速鍵時暫停全域快速鍵，按 Esc 取消。";
+"guide.toolFrames" = "工具視窗會記住位置，垃圾桶和清理視窗也會記住大小。";
 "guide.libraryStart" = "允許取用照片後，打開相簿並點選照片。";
+"guide.libraryEditingPanels" = "Esc 先關閉 LUT 面板。結束編輯或從 RAW/JPEG 返回後，資訊面板會恢復。";
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";
 "live.exposure" = "曝光";
+"live.previousPreview" = "仍顯示上次預覽";
+"guide.livePreview" = "以 0.1 EV 為單位預覽。最新預覽就緒後才能儲存。";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "圖庫";
@@ -1935,4 +2043,6 @@ Return  重新命名目前圖片
 "gallery.previewFailed" = "無法載入預覽。";
 "guide.galleryLayout" = "「完整顯示」會顯示整張照片，「填滿格子」會裁去縮圖邊緣。";
 "guide.gallerySelect" = "按住 ⌘ 點選多張，按住 ⇧ 選取範圍。按 Esc 放棄這次選取並返回。";
+"guide.galleryKeys" = "方向鍵選取一張縮圖，按住 ⇧ 擴大選取範圍。按 Return 打開焦點照片並保留目前選取範圍。";
 "guide.galleryOpen" = "按 ↩ 或將圖庫內的滑桿拖到最末端再放開，即可開啟焦點照片並保留選取範圍。";
+"guide.galleryLimits" = "加減按鈕和縮放快速鍵只在最小與最大格狀尺寸之間調整。";

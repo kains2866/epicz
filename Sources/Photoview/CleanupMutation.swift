@@ -94,7 +94,7 @@ final class CleanupMutation {
             let result = Trash.restore(record.moved, identities: record.trashedIdentities,
                                        originalVolumeUUIDs: record.originalVolumeUUIDs)
             DispatchQueue.main.async { [self] in
-                Trash.writes.leave()
+                defer { Trash.writes.leave(); result.recovery.publish() }
                 guard finish(token) else { return }
                 let step = history.removeLast()
                 var pending = step.outcome

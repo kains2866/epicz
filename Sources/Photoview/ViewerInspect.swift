@@ -19,6 +19,32 @@ final class ViewerInspectState {
     let queue = DispatchQueue(label: "flipic.inspect", qos: .userInitiated)
     private var generation = 0
     private var pending: Request?
+    private weak var histogramSource: CGImage?
+
+    func layoutHistogram(on canvas: ZoomableImageView, visible: Bool, avoiding controls: [NSView]) {
+        guard showHistogram, visible, let bottomConstraint else {
+            histogramView.isHidden = true
+            return
+        }
+        let size = histogramView.bounds.isEmpty ? histogramView.fittingSize : histogramView.bounds.size
+        let bounds = canvas.bounds
+        let rtl = histogramView.userInterfaceLayoutDirection == .rightToLeft
+        // ZoomableImageView has a flipped coordinate system. Work from the bottom up.
+        var frame = NSRect(x: rtl ? bounds.maxX - size.width - 16 : bounds.minX + 16,
+                           y: bounds.maxY - 14 - size.height, width: size.width, height: size.height)
+        let obstacles = controls.compactMap { control -> NSRect? in
+            guard !control.isHiddenOrHasHiddenAncestor, control.window === canvas.window else { return nil }
+            return canvas.convert(control.bounds, from: control).insetBy(dx: -6, dy: -6)
+        }.sorted { $0.maxY > $1.maxY }
+        for obstacle in obstacles where obstacle.intersects(frame) {
+            frame.origin.y = obstacle.minY - size.height
+        }
+        let fits = bounds.insetBy(dx: 8, dy: 8).contains(frame)
+        if fits, bottomConstraint.constant != frame.maxY - bounds.maxY {
+            bottomConstraint.constant = frame.maxY - bounds.maxY
+        }
+        if histogramView.isHidden == fits { histogramView.isHidden = !fits }
+    }
 
     func refresh(on canvas: ZoomableImageView, image: CGImage?, afURL: URL? = nil,
                  preservesAF: Bool = false, canApply: @escaping @MainActor () -> Bool = { true },
@@ -30,7 +56,8 @@ final class ViewerInspectState {
         let histogram = showHistogram && image != nil
         let clipping = showClipping && image != nil
         let peaking = showPeaking && image != nil
-        if !histogram { histogramView.histogram = nil }
+        if !histogram || histogramSource !== image { histogramView.histogram = nil }
+        histogramSource = histogram ? image : nil
         if !clipping && !peaking { canvas.setInspectMask(nil) }
         if afURL == nil && !preservesAF { canvas.setAFBoxes([]) }
         guard histogram || clipping || peaking || afURL != nil else { return }
@@ -63,8 +90,7 @@ extension ViewerViewController {
     func setupInspectOverlay() {
         let hv = inspect.histogramView
         view.addSubview(hv)
-        // 放左下角：和右上角的信息面板 / 胶片面板、右下角的胶片徽标、底部居中工具条互不遮挡
-        let bottom = hv.bottomAnchor.constraint(equalTo: filmstrip.topAnchor, constant: -14)
+        let bottom = hv.bottomAnchor.constraint(equalTo: imageView.bottomAnchor, constant: -14)
         inspect.bottomConstraint = bottom
         NSLayoutConstraint.activate([
             hv.leadingAnchor.constraint(equalTo: imageView.leadingAnchor, constant: 16),
@@ -73,11 +99,11 @@ extension ViewerViewController {
     }
 
     func updateInspectLayout() {
-        inspect.histogramView.isHidden = !inspect.showHistogram || folder.current == nil || cleanup != nil || currentIsVideo || border != nil || compareView != nil
+        inspect.layoutHistogram(on: imageView, visible: canInspectCanvas && !isPeeking, avoiding: histogramObstacles)
     }
 
     @objc func toggleHistogram(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showHistogram.toggle()
         updateInspectLayout()
         refreshInspectOverlays()
@@ -85,7 +111,7 @@ extension ViewerViewController {
     }
 
     @objc func toggleClipping(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showClipping.toggle()
         refreshInspectOverlays()
         flash(inspect.showClipping ? L10n.t("inspect.clipOn", "过曝与暗部警示已开启（红=过曝 · 蓝=死黑）")
@@ -93,14 +119,14 @@ extension ViewerViewController {
     }
 
     @objc func toggleFocusPeaking(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showPeaking.toggle()
         refreshInspectOverlays()
         flash(inspect.showPeaking ? L10n.t("inspect.peakOn", "焦点峰值已开启") : L10n.t("inspect.peakOff", "焦点峰值已关闭"), seconds: 1.2)
     }
 
     @objc func toggleAFPoint(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showAF.toggle()
         refreshInspectOverlays(notifyMissingAF: inspect.showAF)
         if !inspect.showAF { flash(L10n.t("inspect.afOff", "相机对焦框已关闭"), seconds: 1.2) }
@@ -109,7 +135,7 @@ extension ViewerViewController {
     /// 换图、清晰图到位、旋转或开关变化时刷新质检层（后台算，主线程贴图）
     func refreshInspectOverlays(notifyMissingAF: Bool = false) {
         updateInspectLayout()
-        guard let url = folder.current?.url, cleanup == nil, !currentIsVideo, border == nil, compareView == nil else {
+        guard canInspectCanvas, let url = folder.current?.url else {
             inspect.refresh(on: imageView, image: nil)
             return
         }

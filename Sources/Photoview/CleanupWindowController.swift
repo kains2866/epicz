@@ -40,7 +40,7 @@ private final class CleanupPanel: NSWindow {
     private var deferredLibraryChange = false
     private var deletionFailure: String?
     private var refreshQueued = false
-    private var refreshingLibrary = false
+    private(set) var refreshingLibrary = false
     private var comparisonBeforeSync: [CleanupKey]?
     private var selectionBeforeSync: [CleanupKey]?
     private var sectionChosen = false
@@ -102,7 +102,23 @@ private final class CleanupPanel: NSWindow {
     private(set) var run: CleanupRun?
     let mutation = CleanupMutation()
     var changed = false
-    var checking = false
+    private var reviewDirectory: RawFileSafety.FileIdentity?
+    private var pendingRecovery = false
+    var checking = false {
+        didSet {
+            if !checking && pendingRecovery && !mutation.isBusy {
+                pendingRecovery = false
+                invalidate()
+            }
+        }
+    }
+    @objc private func trashRestored(_ notification: Notification) {
+        guard !stale, let recovery = notification.object as? Trash.Recovery, recovery.affects(reviewDirectory) else { return }
+        if checking || mutation.isBusy {
+            pendingRecovery = true
+            stale = true // Reject any plan currently waiting for confirmation.
+        } else { invalidate() }
+    }
     var stale = false
     var full = false
     var section = CleanupSection.duplicate
@@ -136,10 +152,10 @@ private final class CleanupPanel: NSWindow {
         window.title = L10n.t("cleanup.title", "清理模式")
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.delegate = self
-        window.center()
         window.contentView = CleanupBackground(frame: window.contentLayoutRect)
         build(window.contentView!)
         let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(trashRestored(_:)), name: Trash.didRestore, object: nil)
         notifications.addObserver(self, selector: #selector(parentClosed), name: NSWindow.willCloseNotification, object: parent)
         notifications.addObserver(self, selector: #selector(decisionsChanged), name: CleanupDecisions.didChange, object: nil)
     }
@@ -604,6 +620,7 @@ private final class CleanupPanel: NSWindow {
     func windowDidMiniaturize(_ notification: Notification) { minimizedAt = ProcessInfo.processInfo.systemUptime }
 
     func present() {
+        UtilityWindowFrame.cleanup.restore(window, on: parent?.screen)
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         guard let panel = window as? CleanupPanel, panel.handleKey == nil else { return }
@@ -803,6 +820,9 @@ private final class CleanupPanel: NSWindow {
     }
 
     private func begin(_ source: CleanupSource) {
+        if case .folder(let folder) = source {
+            reviewDirectory = folder.folderURL.flatMap { RawFileSafety.FileIdentity(at: $0, directory: true) }
+        }
         let namespace = source.namespace
         do {
             if decisions == nil || decisionNamespace != namespace {
@@ -1185,7 +1205,7 @@ private final class CleanupPanel: NSWindow {
         open(key.id, preferred: key.id)
     }
 
-    private func open(_ id: String?, preferred: String? = nil) {
+    private func open(_ id: String?, preferred: String? = nil, single: Bool = false) {
         guard !refreshingLibrary, let run, let row = rows.first(where: { $0.id == id }) else { return }
         sectionChosen = true
         // Only this group's checks can drive its actions. Keep other versions for the grid.
@@ -1197,9 +1217,11 @@ private final class CleanupPanel: NSWindow {
         }
         focused = row; current = id
         usesPairActions = row.record == nil && row.ids.count == 2 && section.groupsPhotos
-        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, image: reader())
+        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, single: single, image: reader())
         controls()
-        window?.makeFirstResponder(nil)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        guard self.run === run, focused?.id == row.id, focused?.ids == row.ids else { return }
+        comparison.focusActiveImage()
     }
 
     private func comparisonItems(_ row: CleanupRow, run: CleanupRun) -> [CleanupComparisonItem] {
@@ -1319,6 +1341,14 @@ private final class CleanupPanel: NSWindow {
         if !decisions.canDelete { return cleanupText("error") }
         let targets = key == "keep" ? Set(row?.ids ?? []).subtracting(selection) : selection
         if targets.isEmpty { return cleanupText("keepRest") }
+        if key == "deleteAll" {
+            if !run.historyCurrent { return cleanupText("changed") }
+            let counts = Self.stagingCounts(for: targets, run: run, decisions: decisions).excluded
+            let reasons = ["unverified", "locked", "kept", "pending", "protectedCompanion"].compactMap { reason in
+                counts[reason].map { "\(cleanupText(reason)) (\($0))" }
+            }
+            if !reasons.isEmpty { return reasons.joined(separator: " · ") }
+        }
         guard targets.count == 1, let id = targets.first, let photo = run.photoForReview(id) else { return cleanupText("protected") }
         var reasons = [photo.name]
         if decisions.isLocked(photo.key) { reasons.append(cleanupText("locked")) }
@@ -1328,6 +1358,14 @@ private final class CleanupPanel: NSWindow {
         guard reasons.count > 1 else { return cleanupText("protected") }
         let hint = decisions.isKept(photo.key) ? "\n" + cleanupText("keptHint") : ""
         return reasons.joined(separator: " · ") + hint
+    }
+
+    var pendingScope: String {
+        L10n.f("cleanup.ui.pendingScope", "已勾选 %1$d / %2$d，操作范围为全部 %2$d 张", selected.count, rows.count)
+    }
+
+    private var partialPendingSelection: Bool {
+        section == .pending && focused == nil && !selected.isEmpty && selected.count < rows.count
     }
 
     private func updateReviewActions(_ keys: [String], idle: Bool) {
@@ -1354,7 +1392,9 @@ private final class CleanupPanel: NSWindow {
         if section == .pending { visible.subtract(["lock", "unlock"]) }
         selectionCount.isHidden = selected.isEmpty || (inGroup && !multi)
         let bytes = selected.compactMap { run?.photos[$0]?.file?.bytes }
-        if bytes.count == selected.count && !selected.isEmpty {
+        if partialPendingSelection {
+            selectionCount.stringValue = pendingScope
+        } else if bytes.count == selected.count && !selected.isEmpty {
             let size = ByteCountFormatter.string(fromByteCount: bytes.reduce(0, +), countStyle: .file)
             selectionCount.stringValue = L10n.f("cleanup.selected", "已选 %d 张 · %@", selected.count, size)
         } else { selectionCount.stringValue = L10n.f("msg.picked", "已选 %d 张", selected.count) }
@@ -1480,9 +1520,11 @@ private final class CleanupPanel: NSWindow {
         sectionButton.isEnabled = idle
         primary.isHidden = inGroup
         let single = section.flat || row?.ids.count == 1
-        let title = section == .pending ? actionTitle(initial.provider == nil ? "trash" : "delete", ids: []) : cleanupText(single ? "view" : "review")
-        primary.toolTip = cleanupToolTip(title, shortcut: section == .pending ? nil : "↩")
-        primary.setAccessibilityLabel(title)
+        let action = section == .pending ? actionTitle(initial.provider == nil ? "trash" : "delete", ids: []) : cleanupText(single ? "view" : "review")
+        let title = partialPendingSelection ? L10n.f("cleanup.ui.reviewAll", "审核全部 %d 张…", rows.count) : action
+        let description = partialPendingSelection ? [title, action, pendingScope].joined(separator: " · ") : action
+        primary.toolTip = cleanupToolTip(description, shortcut: section == .pending ? nil : "↩")
+        primary.setAccessibilityLabel(description)
         primary.isEnabled = idle && !rows.isEmpty && (section != .pending || canDelete)
         let names = unavailableNames
         let failure = pendingReadFailure(names)
@@ -1502,7 +1544,7 @@ private final class CleanupPanel: NSWindow {
             else if !obsoleteDrafts.isEmpty { primary.toolTip = actionTitle("staleDrafts", ids: []) }
             else if !rows.isEmpty { primary.toolTip = cleanupText("pendingBlocked") }
             primary.setAccessibilityHelp(primary.toolTip)
-        } else { primary.setAccessibilityHelp(nil) }
+        } else { primary.setAccessibilityHelp(partialPendingSelection ? cleanupText("pendingGuide") : nil) }
         primary.hasDestructiveAction = section == .pending
         primary.title = title
         primary.fill = section == .pending ? .systemRed : nil
@@ -1510,7 +1552,9 @@ private final class CleanupPanel: NSWindow {
         suggestedButton.isEnabled = idle
         removeButton.isHidden = !keys.contains("remove") || rows.isEmpty
         removeButton.title = actionTitle("remove", ids: [])
-        removeButton.toolTip = removeButton.title
+        removeButton.toolTip = partialPendingSelection ? removeButton.title + " · " + pendingScope : removeButton.title
+        removeButton.setAccessibilityLabel(removeButton.toolTip)
+        removeButton.setAccessibilityHelp(partialPendingSelection ? cleanupText("pendingGuide") : nil)
         removeButton.isEnabled = idle
         actions.isEnabled = idle && !keys.isEmpty
         if let feedbackUndoTime, feedbackUndoTime != decisions?.lastUndoTime { clearFeedback() }
@@ -1568,6 +1612,10 @@ private final class CleanupPanel: NSWindow {
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {
+        if let window, window.frameAutosaveName == UtilityWindowFrame.cleanup.name {
+            window.saveFrame(usingName: UtilityWindowFrame.cleanup.name)
+            _ = window.setFrameAutosaveName("")
+        }
         clearFeedback()
         generation = UUID()
         if let libraryReview, let run, !stale, !detached, !changed {
@@ -1588,6 +1636,9 @@ private final class CleanupPanel: NSWindow {
         changeSection()
     }
     func debugFocusFirst() { if let id = rows.first?.id { current = id; gallery.focus(group: id) } }
-    func debugTogglePreview() { if focused == nil { open(current) }; comparison.togglePreview() }
+    func debugTogglePreview() {
+        if focused == nil { open(current, single: true) }
+        else { comparison.togglePreview() }
+    }
     func debugTrash() { if section == .pending { applyDeletion(albumOnly: false) } }
 }

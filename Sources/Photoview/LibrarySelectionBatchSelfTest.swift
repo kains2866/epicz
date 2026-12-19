@@ -163,6 +163,7 @@ enum LibrarySelectionBatchSelfTest {
                 try confirm()
                 for index in 0..<3 {
                     try expect(wait { provider.requests.count == index + 1 } && provider.requests[index].item.id == String(index), "Export requests one rendition at a time in album order")
+                    try expect(AppDelegate.updateBlocker(in: NSApp) != nil, "An export batch blocks installation between files")
                     if index < 2 {
                         let file = try fixture()
                         provider.requests[index].reply(.success(file))
@@ -174,6 +175,7 @@ enum LibrarySelectionBatchSelfTest {
                 try manager.createDirectory(at: output, withIntermediateDirectories: false)
                 viewer.batch?.stop()
                 try expect(wait { viewer.batch == nil } && provider.cancelled.contains(2), "Stop cancels the active download")
+                try expect(AppDelegate.updateBlocker(in: NSApp) == nil, "Stopped batch releases its write after cleanup")
                 let late = try fixture()
                 provider.requests[2].reply(.success(late))
                 let exported = ["Camera 2.jpg", "Camera 3.jpg"].map(moved.appendingPathComponent)

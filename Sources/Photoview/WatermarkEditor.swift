@@ -2,29 +2,31 @@ import AppKit
 import ImageIO
 
 /// 「编辑水印…」：左边是样式列表（添加、复制、删除、恢复内置），中间是这一款的各项设置，右边是当前这张照片上的实时预览。
-/// 每一处改动立刻存进 WatermarkStore，没有「保存」按钮。样式同导出预设管理窗口
+/// The editor owns a private draft until Apply. No export panel observes intermediate edits.
 final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate, NSWindowDelegate {
     static let shared = WatermarkEditor()
 
-    /// 预览用哪张照片：默认是看图窗口里正在看的那张；没有就用示意图
-    static var photoProvider: () -> URL? = {
-        for w in NSApp.windows {
-            if let v = w.contentViewController as? ViewerViewController, let u = v.folder.current?.url, !Video.isVideo(u) { return u }
+    typealias PreviewSource = ExportPreviewPane.WatermarkSource
+
+    static func standaloneSource(from parent: NSWindow?) -> PreviewSource? {
+        var candidate = parent ?? NSApp.keyWindow
+        while let window = candidate, window.isVisible {
+            if let viewer = window.contentViewController as? ViewerViewController { return viewer.standaloneWatermarkSource }
+            candidate = window.sheetParent ?? window.parent
         }
         return nil
     }
 
-    /// 弹出编辑窗口，关掉再回来（从导出窗口里的菜单进来，导出窗口还开着）
-    static func runModal(from parent: NSWindow?, selecting id: UUID?) {
-        let e = shared
-        e.prepare(selecting: id)
-        guard let w = e.window else { return }
-        if let parent { w.setFrameOrigin(NSPoint(x: parent.frame.midX - w.frame.width / 2, y: max(40, parent.frame.midY - w.frame.height / 2))) }
-        NSApp.runModal(for: w)
-        w.orderOut(nil)
-    }
+    var didClose: (() -> Void)?
+    private var prompts = ExportPresentation()
 
-    var store: WatermarkStore { WatermarkStore.shared }
+    private let injectedLibrary: WatermarkStore?
+    private var library: WatermarkStore { injectedLibrary ?? .shared }
+    private(set) var store: WatermarkStore
+    var hasChanges: Bool { store.hasChanges }
+    private let history = UndoManager()
+    private weak var editingControl: NSView?
+    private var afterClose: (() -> Void)?
     private let table = NSTableView()
     private let scroll = NSScrollView()
     private var addButton: NSButton!
@@ -43,11 +45,11 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     private let imageNameLabel = NSTextField(labelWithString: "")
     private var chooseImageButton: NSButton!
     let layoutSeg = NSSegmentedControl(labels: [L10n.t("wm.layout.tiled", "平铺"), L10n.t("wm.layout.single", "单个")], trackingMode: .selectOne, target: nil, action: nil)
-    let angleSlider = NSSlider(value: -30, minValue: -90, maxValue: 90, target: nil, action: nil)
-    let spacingSlider = NSSlider(value: 1, minValue: 0, maxValue: 4, target: nil, action: nil)
-    let marginSlider = NSSlider(value: 0.025, minValue: 0, maxValue: 0.1, target: nil, action: nil)
-    let sizeSlider = NSSlider(value: 0.03, minValue: 0.008, maxValue: 0.15, target: nil, action: nil)
-    let opacitySlider = NSSlider(value: 0.3, minValue: 0.05, maxValue: 1, target: nil, action: nil)
+    let angleSlider = WatermarkSlider(value: -30, minValue: -90, maxValue: 90, target: nil, action: nil)
+    let spacingSlider = WatermarkSlider(value: 1, minValue: 0, maxValue: 4, target: nil, action: nil)
+    let marginSlider = WatermarkSlider(value: 0.025, minValue: 0, maxValue: 0.1, target: nil, action: nil)
+    let sizeSlider = WatermarkSlider(value: 0.03, minValue: 0.008, maxValue: 0.15, target: nil, action: nil)
+    let opacitySlider = WatermarkSlider(value: 0.3, minValue: 0.05, maxValue: 1, target: nil, action: nil)
     private let angleValue = NSTextField(labelWithString: "")
     private let spacingValue = NSTextField(labelWithString: "")
     private let marginValue = NSTextField(labelWithString: "")
@@ -70,6 +72,8 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     // 预览
     private var previewBase: CGImage?
+    private var previewSource: PreviewSource?
+    private var baseLoad: AtomicFlag?
     private var previewName: String?
     private var previewIsPlaceholder = true
     private var previewGeneration = 0
@@ -82,7 +86,9 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     // 表单各行（按类型、排布显示和隐藏）
     private enum Row: Int, CaseIterable { case name, kind, text, image, layout, angle, spacing, anchor, margin, size, opacity, tint, bold, edge }
 
-    private init() {
+    init(store: WatermarkStore? = nil) {
+        injectedLibrary = store
+        self.store = WatermarkStore(drafting: store ?? .shared)
         let screenH = NSScreen.main?.visibleFrame.height ?? 800
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: min(660, screenH - 60)),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
@@ -95,26 +101,46 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         super.init(window: window)
         window.delegate = self
         build()
-        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged), name: WatermarkStore.didChange, object: nil)
-        window.center()
+        history.groupsByEvent = false
+        history.levelsOfUndo = 100
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) {
-        if NSApp.modalWindow === window { NSApp.stopModal() }
+        prompts.invalidate()
+        colorWell.deactivate()
+        discardDraft()
+        invalidatePreview()
+        didClose?()
+        didClose = nil
+        let completion = afterClose
+        afterClose = nil
+        completion?()
+    }
+
+    private func discardDraft() {
+        editingControl = nil
+        history.removeAllActions()
+        store = WatermarkStore(drafting: library)
+        window?.isDocumentEdited = false
     }
 
     /// 打开前：读列表、选中、取预览用的照片
-    func prepare(selecting id: UUID?) {
-        store.reload()
+    func prepare(selecting id: UUID?, source: PreviewSource? = nil) {
+        prompts.invalidate()
+        prompts = ExportPresentation()
+        invalidatePreview()
+        library.reload()
+        discardDraft()
         reloadList(select: id ?? selectedID ?? store.styles.first?.id)
-        loadPreviewBase()
+        loadPreviewBase(source)
     }
 
-    func show(selecting id: UUID? = nil) {
-        prepare(selecting: id)
-        window?.center()
+    func show(selecting id: UUID? = nil, from parent: NSWindow? = nil) {
+        if window?.isVisible == true { window?.makeKeyAndOrderFront(nil); return }
+        prepare(selecting: id, source: Self.standaloneSource(from: parent))
+        UtilityWindowFrame.watermark.restore(window, on: parent?.screen)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -241,11 +267,14 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         countLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         countLabel.textColor = .secondaryLabelColor
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        let done = pillButton(L10n.t("wm.done", "完成"), self, #selector(closeWindow))
+        let done = pillButton(L10n.t("wm.draft.apply", "应用"), self, #selector(applyChanges))
+        let cancel = pillButton(L10n.t("alert.cancel", "取消"), self, #selector(cancelChanges))
+        cancel.translatesAutoresizingMaskIntoConstraints = false
+        cancel.keyEquivalent = "\u{1b}"
         done.translatesAutoresizingMaskIntoConstraints = false
         done.keyEquivalent = "\r"
 
-        for v in [head, listPanel, formPanel, previewPanel, countLabel, done] as [NSView] { content.addSubview(v) }
+        for v in [head, listPanel, formPanel, previewPanel, countLabel, cancel, done] as [NSView] { content.addSubview(v) }
         NSLayoutConstraint.activate([
             head.topAnchor.constraint(equalTo: content.topAnchor, constant: 34),
             head.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
@@ -264,12 +293,15 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
             previewPanel.bottomAnchor.constraint(equalTo: listPanel.bottomAnchor),
             done.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             done.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            cancel.trailingAnchor.constraint(equalTo: done.leadingAnchor, constant: -12),
+            cancel.centerYAnchor.constraint(equalTo: done.centerYAnchor),
             countLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
             countLabel.centerYAnchor.constraint(equalTo: done.centerYAnchor),
         ])
     }
 
-    private func slider(_ s: NSSlider, value: NSTextField, width: CGFloat = 200) -> NSStackView {
+    private func slider(_ s: WatermarkSlider, value: NSTextField, width: CGFloat = 200) -> NSStackView {
+        s.endGroup = { [weak self] in self?.editingControl = nil }
         s.target = self
         s.action = #selector(controlChanged(_:))
         s.isContinuous = true
@@ -297,7 +329,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         }
 
         textView.isRichText = false
-        textView.allowsUndo = true
+        textView.allowsUndo = false
         textView.font = .systemFont(ofSize: 13)
         textView.delegate = self
         textView.isHorizontallyResizable = false
@@ -416,12 +448,46 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     // MARK: - 列表
 
-    @objc private func storeChanged() {
-        guard !loading, window?.isVisible == true || NSApp.modalWindow === window else { return }
-        reloadList(select: selectedID)
+    private func record(_ previous: [WatermarkStyle], grouping control: NSView? = nil) {
+        guard previous != store.styles else { return }
+        window?.isDocumentEdited = hasChanges
+        if let control, editingControl === control { return }
+        editingControl = control
+        history.beginUndoGrouping()
+        registerRestore(previous, selectedID)
+        history.endUndoGrouping()
     }
 
+    private func registerRestore(_ styles: [WatermarkStyle], _ selection: UUID?) {
+        history.registerUndo(withTarget: self) { editor in
+            editor.registerRestore(editor.store.styles, editor.selectedID)
+            editor.editingControl = nil
+            editor.store.restoreDraft(styles)
+            editor.reloadList(select: selection)
+            editor.window?.isDocumentEdited = editor.hasChanges
+        }
+    }
+
+    @objc func undo(_ sender: Any?) {
+        if history.canUndo, window?.attachedSheet == nil { history.undo() }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if history.canRedo, window?.attachedSheet == nil { history.redo() }
+    }
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { history }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        (nameField.currentEditor() as? NSTextView)?.allowsUndo = false
+        editingControl = nil
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) { editingControl = nil }
+    func textDidEndEditing(_ notification: Notification) { editingControl = nil }
+
     private func reloadList(select id: UUID?) {
+        editingControl = nil
         loading = true
         table.reloadData()
         let list = store.styles
@@ -465,20 +531,25 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !loading else { return }
+        editingControl = nil
         selectedID = selectedIndex.map { store.styles[$0].id }
         updateButtons()
         loadForm()
     }
 
     @objc func addStyle() {
+        let previous = store.styles
         guard let s = store.addNew() else { return }
+        record(previous)
         reloadList(select: s.id)
         window?.makeFirstResponder(nameField)
         nameField.selectText(nil)
     }
 
     @objc func duplicateStyle() {
+        let previous = store.styles
         guard let i = selectedIndex, let c = store.duplicate(id: store.styles[i].id) else { return }
+        record(previous)
         reloadList(select: c.id)
     }
 
@@ -487,7 +558,9 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         let s = store.styles[i]
         let remove = { [weak self] in
             guard let self else { return }
+            let previous = self.store.styles
             self.store.remove(id: s.id)
+            self.record(previous)
             let list = self.store.styles
             self.reloadList(select: list.isEmpty ? nil : list[min(i, list.count - 1)].id)
         }
@@ -497,17 +570,72 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         alert.informativeText = L10n.t("wm.deleteInfo", "只删除这个样式，不影响已经导出的照片，已存进导出预设的也照常用。")
         alert.addButton(withTitle: L10n.t("wm.delete", "删除"))
         alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        remove()
+        prompts.present(alert, from: delButton) { response in
+            if response == .alertFirstButtonReturn { remove() }
+        }
     }
 
     @objc func resetBuiltIns() {
+        let previous = store.styles
         store.resetBuiltIns()
+        record(previous)
         reloadList(select: selectedID ?? store.styles.first?.id)
     }
 
-    @objc private func closeWindow() {
+    @objc func cancelChanges() {
+        guard window?.attachedSheet == nil else { return }
         window?.close()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender.attachedSheet == nil else { return false }
+        guard hasChanges else { return true }
+        confirmClose()
+        return false
+    }
+
+    func confirmClose(then completion: (() -> Void)? = nil) {
+        guard let window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("wm.draft.close", "关闭前要应用水印更改吗？")
+        alert.addButton(withTitle: L10n.t("wm.draft.apply", "应用"))
+        alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L10n.t("photoLibrary.edit.discard", "放弃更改")).hasDestructiveAction = true
+        prompts.present(alert, from: table) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn || response == .alertThirdButtonReturn else { return }
+            self.afterClose = completion
+            if response == .alertFirstButtonReturn { self.applyChanges() } else { self.cancelChanges() }
+        }
+    }
+
+    @objc func applyChanges() { applyDraft(asCopies: false) }
+
+    private func applyDraft(asCopies: Bool) {
+        guard let window, window.attachedSheet == nil else { return }
+        do {
+            try library.apply(store, asCopies: asCopies)
+            window.close()
+        } catch WatermarkStore.DraftError.conflict {
+            afterClose = nil
+            let alert = NSAlert()
+            alert.messageText = L10n.t("wm.draft.conflict", "水印已在别处更改。重新载入会放弃草稿，另存副本会保留新增和修改的样式，且不会删除已保存的样式。")
+            alert.addButton(withTitle: L10n.t("photoLibrary.edit.stay", "继续编辑")).keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: L10n.t("wm.draft.reload", "重新载入")).hasDestructiveAction = true
+            alert.addButton(withTitle: L10n.t("wm.draft.copies", "另存副本"))
+            prompts.present(alert, from: table) { [weak self] response in
+                guard let self else { return }
+                if response == .alertSecondButtonReturn {
+                    self.library.reload()
+                    self.discardDraft()
+                    self.reloadList(select: self.selectedID)
+                } else if response == .alertThirdButtonReturn { self.applyDraft(asCopies: true) }
+            }
+        } catch {
+            afterClose = nil
+            let alert = NSAlert(error: error)
+            alert.messageText = L10n.t("wm.draft.failed", "无法保存水印。你的修改仍保留在这里。")
+            prompts.present(alert, from: table)
+        }
     }
 
     // MARK: - 编辑区
@@ -565,7 +693,7 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     /// 控件里的值回写到样式
-    private func commit() {
+    private func commit(grouping control: NSView? = nil) {
         guard !loading, var s = current else { return }
         let oldKind = s.kind
         let typedName = nameField.stringValue
@@ -589,9 +717,9 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
             // 文字和图片的合适大小差很多：换类型时给一个顺手的默认大小
             s.size = s.kind == .image ? 0.14 : 0.03
         }
-        loading = true
+        let previous = store.styles
         store.update(s)
-        loading = false
+        record(previous, grouping: control)
         if s.kind != oldKind { loadForm() } else {
             syncRows(s)
             if let i = selectedIndex { table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0)) }
@@ -599,18 +727,20 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         }
     }
 
-    func controlTextDidChange(_ obj: Notification) { commit() }
-    func textDidChange(_ notification: Notification) { commit() }
+    func controlTextDidChange(_ obj: Notification) { commit(grouping: nameField) }
+    func textDidChange(_ notification: Notification) { commit(grouping: textView) }
 
-    @objc private func controlChanged(_ sender: Any?) { commit() }
+    @objc private func controlChanged(_ sender: Any?) {
+        commit(grouping: NSApp.currentEvent?.type == .keyDown ? nil : sender as? NSSlider)
+    }
 
     @objc private func anchorPicked(_ sender: NSButton) {
         for b in anchorButtons { b.state = b === sender ? .on : .off }
         commit()
     }
 
-    @objc private func chooseImage() {
-        guard var s = current else { return }
+    @objc func chooseImage() {
+        guard let id = current?.id else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -618,8 +748,10 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
         panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .gif, .webP, .image]
         panel.message = L10n.t("wm.chooseImage.message", "选一张图片做水印（带透明背景的 PNG 最合适）")
         panel.prompt = L10n.t("wm.chooseImage.prompt", "选择")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        setImage(url, for: &s)
+        prompts.choose(panel, from: chooseImageButton) { [weak self] url in
+            guard let self, var s = self.current, s.id == id else { return }
+            self.setImage(url, for: &s)
+        }
     }
 
     /// 选定图片水印：复制进 Watermarks 文件夹
@@ -628,13 +760,13 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
             let a = NSAlert()
             a.messageText = L10n.t("wm.imageFail", "这张图片打不开")
             a.addButton(withTitle: L10n.t("bc.ok", "好"))
-            a.runModal()
+            prompts.present(a, from: chooseImageButton)
             return
         }
         s.imageFile = file
-        loading = true
+        let previous = store.styles
         store.update(s)
-        loading = false
+        record(previous)
         loadForm()
     }
 
@@ -642,31 +774,46 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
 
     // MARK: - 预览
 
-    private func loadPreviewBase() {
+    private func invalidatePreview() {
+        baseLoad?.set()
+        baseLoad = nil
+        previewGeneration += 1
+        previewSource = nil
         previewBase = nil
+        lastPreview = nil
+        previewView.image = nil
+        previewCaption.stringValue = ""
         previewDecoded = false
         previewName = nil
         previewIsPlaceholder = true
-        guard let url = Self.photoProvider() else {
-            previewBase = Self.placeholderImage()
-            previewCaption.stringValue = L10n.t("wm.preview.placeholder", "现在没有打开照片，这里用示意图预览。")
-            refreshPreview()
-            return
-        }
-        previewName = url.deletingPathExtension().lastPathComponent
-        previewIsPlaceholder = false
-        previewCaption.stringValue = L10n.f("wm.preview.photo", "预览用的是现在这张照片：%@", url.lastPathComponent)
+    }
+
+    private func showSample() {
+        invalidatePreview()
         previewBase = Self.placeholderImage()
+        previewCaption.stringValue = L10n.t("wm.preview.placeholder", "当前照片不可用于预览，这里显示示意图。")
         refreshPreview()
-        previewQueue.async { [weak self] in
-            let img = ImageLoader.decodedFull(url: url, maxPixel: 1100)
+    }
+
+    private func loadPreviewBase(_ source: PreviewSource?) {
+        guard let source else { showSample(); return }
+        let load = AtomicFlag()
+        baseLoad = load
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let image = try? source.base(cancelled: { load.isSet })
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.previewDecoded = true
-                if let img { self.previewBase = img } else {
-                    self.previewIsPlaceholder = true
-                    self.previewCaption.stringValue = L10n.t("wm.preview.placeholder", "现在没有打开照片，这里用示意图预览。")
+                guard let self, self.baseLoad === load else { return }
+                self.baseLoad = nil
+                guard let image, source.photo.version?.stillMatches == true else {
+                    self.showSample()
+                    return
                 }
+                self.previewDecoded = true
+                self.previewSource = source
+                self.previewBase = image
+                self.previewName = source.photo.url.deletingPathExtension().lastPathComponent
+                self.previewIsPlaceholder = false
+                self.previewCaption.stringValue = L10n.f("wm.preview.photo", "预览 %@", source.photo.url.lastPathComponent)
                 self.refreshPreview()
             }
         }
@@ -695,20 +842,25 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     }
 
     func refreshPreview() {
+        previewGeneration += 1
+        lastPreview = nil
         guard let base = previewBase, let s = current else {
+            if let previewSource, previewSource.photo.version?.stillMatches != true { showSample(); return }
             previewView.image = previewBase.map { NSImage(cgImage: $0, size: .zero) }
             return
         }
-        previewGeneration += 1
         let gen = previewGeneration
+        let source = previewSource
         let name = previewName ?? "IMG_0421"
         let logo = s.kind == .image ? store.logoImage(s.imageFile) : nil
         previewQueue.async { [weak self] in
             let t0 = CFAbsoluteTimeGetCurrent()
-            let out = WatermarkRenderer.render(base, style: s.frozen(), text: nil, fileName: name, logo: logo)
+            let rendered = WatermarkRenderer.render(base, style: s.frozen(), text: nil, fileName: name, logo: logo)
+            let out = source?.options.toSRGB == true ? ImageExporter.converted(rendered ?? base) ?? rendered : rendered
             let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
             DispatchQueue.main.async {
                 guard let self, self.previewGeneration == gen else { return }
+                if let source, source.photo.version?.stillMatches != true { self.showSample(); return }
                 self.lastPreview = out
                 self.deliveredGeneration = gen
                 self.lastPreviewMillis = ms
@@ -741,8 +893,8 @@ final class WatermarkEditor: NSWindowController, NSTableViewDataSource, NSTableV
     var debugButtons: (add: NSButton, dup: NSButton, del: NSButton, reset: NSButton) { (addButton, dupButton, delButton, resetButton) }
     var debugCount: String { countLabel.stringValue }
     var debugPreviewView: NSView { previewView }
-    func debugType(_ s: String) { textView.string = s; commit() }
-    func debugTypeName(_ s: String) { nameField.stringValue = s; commit() }
+    func debugType(_ s: String) { textView.string = s; commit(grouping: textView) }
+    func debugTypeName(_ s: String) { nameField.stringValue = s; commit(grouping: nameField) }
 }
 
 /// 预览：图按比例缩放放在中间，没有图案和渐变，边上一条细线
@@ -776,6 +928,16 @@ final class WatermarkPreviewView: NSView {
 
     override var isOpaque: Bool { !plain }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+}
+
+final class WatermarkSlider: NSSlider {
+    var endGroup: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        endGroup?()
+        defer { endGroup?() }
+        super.mouseDown(with: event)
+    }
 }
 
 private final class WatermarkFlippedView: NSView {

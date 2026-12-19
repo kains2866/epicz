@@ -90,8 +90,7 @@ struct GallerySelection {
     }
 
     mutating func move(to index: Int, extending: Bool) {
-        if extending { pick(index, modifiers: .shift) }
-        else { focus = index; anchor = nil }
+        pick(index, modifiers: extending ? .shift : [])
     }
 
     func committed(to index: Int) -> IndexSet {
@@ -132,46 +131,47 @@ struct GallerySelection {
         let fallback = min(focus, new.count - 1)
         let neighbors = [surviving.integerLessThanOrEqualTo(fallback), surviving.integerGreaterThanOrEqualTo(fallback)].compactMap { $0 }
         let next = nextFocus ?? FilmstripSelectionRules.nearest(to: fallback, in: neighbors) ?? fallback
-        var result = Self(current: next, selected: surviving, anchor: nextAnchor)
-        result.selected = surviving
-        return result
+        return Self(current: next, selected: surviving, anchor: surviving.isEmpty ? nil : nextAnchor)
     }
 
     func reconcileSmallLibrary(from old: GallerySnapshot, to new: GallerySnapshot) -> Self? {
         guard new.count > 0 else { return nil }
-        let focused = old.id(focus), start = anchor.flatMap(old.id)
-        let members = selected.compactMap(old.id)
-        let positions = new.positions(Set(members + [focused, start].compactMap { $0 }))
-        let surviving = IndexSet(members.compactMap { positions[$0] })
-        let next = focused.flatMap { positions[$0] } ?? FilmstripSelectionRules.nearest(to: focus, in: surviving)
+        let positions = verifiedPositions(Array(selected) + [focus] + [anchor].compactMap { $0 }, from: old, to: new)
+        let surviving = IndexSet(selected.compactMap { positions[$0] })
+        let next = positions[focus] ?? FilmstripSelectionRules.nearest(to: focus, in: surviving)
             ?? min(focus, new.count - 1)
-        var result = Self(current: next, selected: surviving, anchor: start.flatMap { positions[$0] })
-        result.selected = surviving
-        return result
+        return Self(current: next, selected: surviving, anchor: surviving.isEmpty ? nil : anchor.flatMap { positions[$0] })
+    }
+
+    private func verifiedPositions(_ indices: [Int], from old: GallerySnapshot, to new: GallerySnapshot) -> [Int: Int] {
+        let positions = new.positions(Set(indices.compactMap(old.id)))
+        var verified = [Int: Int]()
+        for index in indices {
+            guard let id = old.id(index), let next = positions[id], old.matches(index, in: new, at: next) else { continue }
+            verified[index] = next
+        }
+        return verified
     }
 
     @MainActor
     func reconcileLibrary(from old: GallerySnapshot, to new: GallerySnapshot, batchSize: Int) async -> Self? {
         guard new.count > 0 else { return nil }
-        let focused = old.id(focus), start = anchor.flatMap(old.id)
-        let anchors = new.positions(Set([focused, start].compactMap { $0 }))
+        let anchors = verifiedPositions([focus, anchor].compactMap { $0 }, from: old, to: new)
         var surviving = IndexSet()
-        var pending = Set<GalleryID>()
+        var pending = [Int]()
         for index in selected {
             if Task.isCancelled { return nil }
-            if let id = old.id(index) { pending.insert(id) }
+            pending.append(index)
             if pending.count >= batchSize {
-                surviving.formUnion(IndexSet(new.positions(pending).values))
+                surviving.formUnion(IndexSet(verifiedPositions(pending, from: old, to: new).values))
                 pending.removeAll(keepingCapacity: true)
                 await Task.yield()
             }
         }
-        surviving.formUnion(IndexSet(new.positions(pending).values))
+        surviving.formUnion(IndexSet(verifiedPositions(pending, from: old, to: new).values))
         let fallback = min(focus, new.count - 1)
         let neighbors = [surviving.integerLessThanOrEqualTo(fallback), surviving.integerGreaterThanOrEqualTo(fallback)].compactMap { $0 }
-        let next = focused.flatMap { anchors[$0] } ?? FilmstripSelectionRules.nearest(to: fallback, in: neighbors) ?? fallback
-        var result = Self(current: next, selected: surviving, anchor: start.flatMap { anchors[$0] })
-        result.selected = surviving
-        return result
+        let next = anchors[focus] ?? FilmstripSelectionRules.nearest(to: fallback, in: neighbors) ?? fallback
+        return Self(current: next, selected: surviving, anchor: surviving.isEmpty ? nil : anchor.flatMap { anchors[$0] })
     }
 }

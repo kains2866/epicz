@@ -32,7 +32,7 @@ struct CopySidecars {
     }
 }
 
-struct DeliveryFolder: Codable {
+struct DeliveryFolder: Codable, Equatable {
     let url: URL
     private let bookmark: Data
     private let identity: RawFileSafety.FileIdentity
@@ -81,8 +81,11 @@ struct DeliveryFolder: Codable {
     }
 
     static func populate(_ menu: NSMenu) {
+        MainActor.assumeIsolated { populate(menu, folders: saved, cache: .shared) }
+    }
+
+    @MainActor static func populate(_ menu: NSMenu, folders: [Self], cache: DeliveryAvailability) {
         menu.removeAllItems()
-        let folders = saved
         let remove = NSMenu(title: L10n.t("delivery.remove", "移出常用文件夹"))
         #if !FLIPIC_PRO
         let compare = NSMenu(title: L10n.t("menu.beforeAfter", "修图前后对比"))
@@ -102,6 +105,100 @@ struct DeliveryFolder: Codable {
         #endif
         menu.addItem(withTitle: L10n.t("delivery.add", "添加常用文件夹…"), action: #selector(ViewerViewController.addFavoriteFolder(_:)), keyEquivalent: "")
         if !folders.isEmpty { menu.addItem(withTitle: remove.title, action: nil, keyEquivalent: "").submenu = remove }
+        cache.refresh(menu, folders: folders)
+    }
+}
+
+/// Only the probe touches a volume. Menu validation reads the last result for this exact bookmark.
+@MainActor final class DeliveryAvailability: NSObject {
+    enum Access {
+        case checking, unavailable, readOnly, writable
+
+        var label: String {
+            switch self {
+            case .checking: return L10n.t("delivery.checking", "正在检查…")
+            case .unavailable: return L10n.t("delivery.offline", "无法访问")
+            case .readOnly: return L10n.t("delivery.readOnly", "只读")
+            case .writable: return ""
+            }
+        }
+    }
+
+    private struct Entry {
+        let folder: DeliveryFolder
+        let request = UUID()
+        var access = Access.checking
+        var checked = Date.distantPast
+    }
+
+    static let shared = DeliveryAvailability()
+    private weak var menu: NSMenu?
+    private var entries: [URL: Entry] = [:]
+    private let probe: (DeliveryFolder, @escaping (Access) -> Void) -> Void
+
+    init(probe: @escaping (DeliveryFolder, @escaping (Access) -> Void) -> Void = { folder, reply in
+        DispatchQueue.global(qos: .utility).async {
+            let access: Access = !folder.availableForReading ? .unavailable :
+                (FileManager.default.isWritableFile(atPath: folder.url.path) ? .writable : .readOnly)
+            DispatchQueue.main.async { reply(access) }
+        }
+    }) {
+        self.probe = probe
+        super.init()
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(volumeChanged(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc private func volumeChanged(_ notification: Notification) { invalidate() }
+
+    func invalidate() {
+        let folders = entries.values.map(\.folder)
+        entries.removeAll()
+        if let menu { refresh(menu, folders: folders) }
+    }
+
+    func refresh(_ menu: NSMenu, folders: [DeliveryFolder]) {
+        self.menu = menu
+        let urls = Set(folders.map(\.url))
+        entries = entries.filter { urls.contains($0.key) }
+        for folder in folders {
+            if let entry = entries[folder.url], entry.folder == folder,
+               entry.access == .checking || Date().timeIntervalSince(entry.checked) < 5 { continue }
+            let entry = Entry(folder: folder)
+            entries[folder.url] = entry
+            probe(folder) { [weak self] access in
+                guard let self, self.entries[folder.url]?.request == entry.request else { return }
+                self.entries[folder.url]?.access = access
+                self.entries[folder.url]?.checked = Date()
+                self.updateItems()
+            }
+        }
+        updateItems()
+    }
+
+    func allows(_ item: NSMenuItem) -> Bool {
+        guard let folder = item.representedObject as? DeliveryFolder else { return false }
+        if item.action == #selector(ViewerViewController.removeFavoriteFolder(_:)) { return true }
+        guard let entry = entries[folder.url], entry.folder == folder else { return false }
+        #if !FLIPIC_PRO
+        if item.action == #selector(ViewerViewController.compareDelivery(_:)) { return entry.access == .readOnly || entry.access == .writable }
+        #endif
+        return entry.access == .writable
+    }
+
+    private func updateItems() {
+        guard let menu else { return }
+        for list in [menu] + menu.items.compactMap(\.submenu) {
+            for item in list.items {
+                guard let folder = item.representedObject as? DeliveryFolder, let entry = entries[folder.url], entry.folder == folder else { continue }
+                let path = (folder.url.path as NSString).abbreviatingWithTildeInPath
+                let suffix = item.action == #selector(ViewerViewController.copyToFavorite(_:)) ? "…" : ""
+                item.title = path + suffix + (entry.access == .writable ? "" : " · " + entry.access.label)
+                item.isEnabled = allows(item)
+            }
+            list.update()
+        }
     }
 }
 
@@ -139,6 +236,7 @@ extension ViewerViewController {
         let review = transferReview(urls)
         isProcessing = true
         ratingQueue.async { [weak self, weak window] in
+            let available = destination.available
             let reviewed = review().identities
             let expected = Self.deliverySnapshot(urls)
             let extras = CopySidecars.find(urls)
@@ -146,6 +244,11 @@ extension ViewerViewController {
                 guard let self else { return }
                 self.isProcessing = false
                 guard let window, self.view.window === window, self.canCopyToFavorite else { return }
+                guard available else {
+                    DeliveryAvailability.shared.invalidate()
+                    self.flash(L10n.t("delivery.unavailable", "无法访问常用文件夹。请检查磁盘连接或重新添加文件夹。"))
+                    return
+                }
                 guard let expected, expected == reviewed, self.folderGeneration == generation, self.actionURLs == selection,
                       self.folder.withHiddenPartners(selection) == urls else {
                     self.flash(RawFileSafety.unverifiedMessage); return

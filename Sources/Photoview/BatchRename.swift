@@ -179,51 +179,73 @@ enum BatchRenameEngine {
         return result
     }
 
-    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = [], reviewed: Review) -> Outcome {
-        var result = Outcome()
-        let fm = FileManager.default
+    struct ExistingNames {
+        private let names: Set<String>
+        private let caseInsensitive: Bool
+
+        init(in directory: URL) {
+            let insensitive = (try? directory.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+                .volumeSupportsCaseSensitiveNames == false
+            let entries = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            caseInsensitive = insensitive
+            names = Set(entries.map { insensitive ? $0.lowercased() : $0 })
+        }
+
+        func contains(_ name: String) -> Bool { names.contains(caseInsensitive ? name.lowercased() : name) }
+    }
+
+    static func plan(items: [ImageItem], template: String, startSeq: Int, known: [URL] = [],
+                     sampleMetas: [Meta] = [], occupied: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) })
+        -> [(source: URL, destination: URL)] {
         let knownGroups = Dictionary(grouping: known + items.map(\.url), by: RawFileSafety.GroupKey.init)
         let selected = Set(items.map(\.url))
         var planned: [(source: URL, destination: URL)] = []
         var reserved = Set<String>()
-        var seq = min(Int(Int32.max), max(0, startSeq))
-        for item in items {
+        var seq = startSeq
+        for (index, item) in items.enumerated() {
             let folderURL = item.url.deletingLastPathComponent()
             let ext = item.url.pathExtension
             if ext.lowercased() == "mov", let group = knownGroups[RawFileSafety.GroupKey(item.url)],
                group.contains(where: { selected.contains($0) && LivePhoto.movie(for: $0) == item.url }) {
                 continue // The selected still owns this move, regardless of filmstrip order.
             }
-            let meta = readMeta(url: item.url, fallbackDate: item.modified)
-            var base = expand(template: template, url: item.url, seq: seq, meta: meta)
+            let meta = sampleMetas.indices.contains(index) ? sampleMetas[index] : readMeta(url: item.url, fallbackDate: item.modified)
+            let initial = expand(template: template, url: item.url, seq: seq, meta: meta)
+            var base = initial
             var candidate = ext.isEmpty ? base : "\(base).\(ext)"
             var suffix = 2
             while candidate != item.url.lastPathComponent,
-                  fm.fileExists(atPath: folderURL.appendingPathComponent(candidate).path) || reserved.contains(candidate.lowercased()) {
-                if template.lowercased().contains("{seq}") || template.lowercased().contains("{seq4}") || !template.contains("{") {
+                  occupied(folderURL.appendingPathComponent(candidate)) || reserved.contains(candidate.lowercased()) {
+                // While typing, a malformed token can contain "{seq}" without expanding it.
+                let next = suffix == 2 ? expand(template: template, url: item.url, seq: seq + 1, meta: meta) : base
+                if next != base {
                     seq += 1
-                    base = expand(template: template, url: item.url, seq: seq, meta: meta)
+                    base = next
                 } else {
-                    base = "\(expand(template: template, url: item.url, seq: seq, meta: meta))-\(suffix)"
+                    base = "\(initial)-\(suffix)"
                     suffix += 1
                 }
                 candidate = ext.isEmpty ? base : "\(base).\(ext)"
             }
-            if candidate != item.url.lastPathComponent {
-                let dest = folderURL.appendingPathComponent(candidate)
-                reserved.insert(candidate.lowercased())
-                planned.append((item.url, dest))
-            } else if let group = reviewed[item.url] {
-                result.selectionGroups[item.url] = group
-            } else {
-                result.reject(item.url, because: RawFileSafety.safetyError(RawFileSafety.unverifiedMessage))
-            }
+            reserved.insert(candidate.lowercased())
+            planned.append((item.url, folderURL.appendingPathComponent(candidate)))
             seq += 1
         }
-        for (source, destination) in planned {
+        return planned
+    }
+
+    static func execute(items: [ImageItem], template: String, startSeq: Int, known: [URL] = [], reviewed: Review) -> Outcome {
+        var result = Outcome()
+        guard (0...Int(Int32.max)).contains(startSeq) else {
+            for item in items { result.reject(item.url, because: RawFileSafety.safetyError(invalidStart)) }
+            return result
+        }
+        let knownGroups = Dictionary(grouping: known + items.map(\.url), by: RawFileSafety.GroupKey.init)
+        for (source, destination) in plan(items: items, template: template, startSeq: startSeq, known: known) {
             let related = knownGroups[RawFileSafety.GroupKey(source)] ?? []
             do {
                 guard let expected = reviewed[source] else { throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage) }
+                if source.lastPathComponent == destination.lastPathComponent { result.selectionGroups[source] = expected; continue }
                 let group = try ViewerViewController.renamePhoto(from: source, to: destination, known: related, expected: expected)
                 result.undoGroups.append(group)
                 result.newNameMap[source] = destination.lastPathComponent
@@ -234,6 +256,8 @@ enum BatchRenameEngine {
         }
         return result
     }
+
+    static var invalidStart: String { L10n.t("br.invalidStart", "起始编号须为 0 到 2147483647 之间的整数。") }
 }
 
 /// 批量重命名弹窗的附件视图：模板预设、模板输入、起始编号、前 3 张实时预览
@@ -245,11 +269,15 @@ final class BatchRenameAccessory: NSView, NSTextFieldDelegate {
     private let sampleItems: [ImageItem]
     private let sampleMetas: [BatchRenameEngine.Meta]
     private let folderName: String
+    private let existingNames: BatchRenameEngine.ExistingNames?
+    weak var confirmButton: NSButton? { didSet { refreshPreview() } }
 
-    init(items: [ImageItem], folderName: String, sampleMetas: [BatchRenameEngine.Meta]) {
+    init(items: [ImageItem], folderName: String, sampleMetas: [BatchRenameEngine.Meta],
+         existingNames: BatchRenameEngine.ExistingNames? = nil) {
         self.sampleItems = Array(items.prefix(3))
         self.sampleMetas = sampleMetas
         self.folderName = folderName
+        self.existingNames = existingNames ?? items.first.map { .init(in: $0.url.deletingLastPathComponent()) }
         super.init(frame: NSRect(x: 0, y: 0, width: 410, height: 158))
         build()
     }
@@ -257,7 +285,10 @@ final class BatchRenameAccessory: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     var templateText: String { templateField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var startNumber: Int { min(Int(Int32.max), max(0, Int(startField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 1)) }
+    var startNumber: Int? {
+        guard let value = Int32(startField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), value >= 0 else { return nil }
+        return Int(value)
+    }
 
     private func build() {
         for p in BatchRenameEngine.presets {
@@ -325,14 +356,17 @@ final class BatchRenameAccessory: NSView, NSTextFieldDelegate {
 
     private func refreshPreview() {
         let tpl = templateText
-        guard !tpl.isEmpty else { previewLabel.stringValue = ""; return }
-        let start = startNumber
-        let lines = sampleItems.enumerated().map { idx, item -> String in
-            let ext = item.url.pathExtension
-            let base = BatchRenameEngine.expand(template: tpl, url: item.url, seq: start + idx, meta: sampleMetas[idx])
-            let newName = ext.isEmpty ? base : "\(base).\(ext)"
-            return "\(item.url.lastPathComponent)  →  \(newName)"
+        confirmButton?.isEnabled = startNumber != nil && !tpl.isEmpty
+        guard let start = startNumber else {
+            previewLabel.textColor = .systemRed
+            previewLabel.stringValue = BatchRenameEngine.invalidStart
+            return
         }
+        previewLabel.textColor = .labelColor
+        guard !tpl.isEmpty else { previewLabel.stringValue = ""; return }
+        let plan = BatchRenameEngine.plan(items: sampleItems, template: tpl, startSeq: start,
+                                          sampleMetas: sampleMetas) { self.existingNames?.contains($0.lastPathComponent) == true }
+        let lines = plan.map { "\($0.source.lastPathComponent)  →  \($0.destination.lastPathComponent)" }
         previewLabel.stringValue = lines.joined(separator: "\n")
     }
 }

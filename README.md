@@ -20,7 +20,21 @@ Version 1.0.77 carries an Apple Development signature and has not been notarized
 
 Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel to move through the photos. Hold `⌘` while scrolling to zoom. To work with albums, choose **Open System Photo Library** on the start screen.
 
+In a folder or album, press `Tab` until the filmstrip has focus. Use `←` and `→` to move one thumbnail at a time. Hold `Shift` to extend or shrink the selection.
+
 ## Narrow down a shoot
+
+Click a folder thumbnail while typing a search to view it without losing the cursor or text selection.
+
+Gallery, Compare and Cleanup use the folder results visible when you enter. Returning ends the search and keeps other filters, such as ratings and picks.
+
+In a folder, finish or cancel cropping or adding a border before changing photos or modes. Resolve any unsaved rotation when prompted. Cancelling keeps the current photo and selection.
+
+Press `Return` to apply a crop. If you changed the crop or angle, `Esc` and **Cancel** ask before discarding the changes. Earlier rotations are kept.
+
+In the gallery, an arrow key selects one thumbnail. Hold `Shift` to extend the selection. `Return` keeps the selection shown on screen.
+
+The `+` and `−` buttons and zoom shortcuts stop at the grid limits. To open a photo with the slider, drag past the largest grid size and release.
 
 Choose **View → Thumbnail Gallery** (`⇧⌘T` by default) in a folder or album. **Fit** shows the whole photo. **Fill** crops thumbnail edges to fill each cell. Command-click individual photos or Shift-click a range. Press `Return` or release the gallery slider at the far end to open the focused photo and keep your selection. Press `Esc` to return with your previous selection. Under **Settings → Viewing**, the gallery size slider stops at the largest grid size.
 
@@ -35,14 +49,20 @@ When you select multiple items, the gallery shows how many are selected out of t
 **A scan batch contains up to 2,000 photos. A comparison group contains matching photos.** In Visual duplicates, `9 / 23` means you’re viewing the ninth of 23 groups. If B matches both A and C but A and C don’t match each other, B can appear in two groups, A–B and B–C.
 
 1. **Choose what to scan.** Press `⇧⌘K` in a folder, album or search results. In the System Photo Library, you can also choose **Entire library**. epicz scans up to 2,000 photos at a time, continues automatically and compares photos across batches. It includes Live Photos and counts standalone videos separately. Download any iCloud-only originals in Photos before rescanning.
-2. **Compare each group.** Double-click a photo or press Return to compare. Press Space to toggle a single preview. `←` opens the previous group and `→` opens the next. With three or more photos, `↑` and `↓` change photo B. `Esc` returns to the grid, where `Esc` closes Cleanup. Automatic advance skips fully protected groups. You can still reach them from the grid or with the arrow keys. The remaining count includes the current group if it still needs review.
+2. **Compare each group.** Double-click a photo or press Return to compare. The active photo gets keyboard focus so you can press `=` or `-` to zoom. In the grid, press Space to load just the selected photo in detail. Press Space again to compare at the same zoom with your selection intact. `←` opens the previous group and `→` opens the next. With three or more photos, `↑` and `↓` change photo B. `Esc` returns to the grid, where `Esc` closes Cleanup. Automatic advance skips fully protected groups. You can still reach them from the grid or with the arrow keys. The remaining count includes the current group if it still needs review.
 3. **Choose what to keep.** Press `1` for A or `2` for B. Each card’s keep button queues the other eligible photos in the whole group, including photos outside the current view. In groups of three or more, the button shows how many photos it will queue. For example, lock A and keep B in a group of three and only C goes on the list. To keep several, check at least two photos and use **Keep selected** in the bottom bar. If a card’s keep button would queue other photos in your multiple selection, epicz asks you to confirm. Press `⌘Z` to step back through your decisions, even after the final group. Hover over **Undo** to pause its six-second timer.
 4. **Protect your favorites.** Press `L` to lock or unlock the active photo. Locks persist across scans. **Keep all** (`B`) protects each current version across groups. Click the Kept badge or choose **Actions → View keep decisions** and **Reopen comparison** for each decision you want to undo. After a complete unfiltered scan, you can also remove an unmatched keep decision and undo that change. **Finish group** ends review without adding protection. Press `S` for **Later** or `X` for **Not similar** on the selected pair or current A and B in visual duplicates and bursts.
-5. **Check where deletion applies.** **Not similar** dismisses that match. You can still delete either photo in other groups. The red **Delete all** button lists every eligible photo in the current group, including unchecked photos. Confirm to queue them for review or press `⌘Z` afterward to undo the whole batch. Originals stay in place until you confirm deletion in **Pending deletion**. Rescan if files have changed. Folder files go to the Trash. Press `⌘Z` in the cleanup window to undo that move. In Photos, **Remove from this album only** keeps the originals in your library. **Delete from entire library** also removes them from synced devices. Recover them in **Recently Deleted** in Photos.
+5. **Check where deletion applies.** **Not similar** dismisses that match. You can still delete either photo in other groups. The red **Delete all** button lists every eligible photo in the current group, including unchecked photos. Click the queue button to confirm. `Return` won’t queue the group. Press `Esc` to cancel or `⌘Z` afterward to undo the whole batch. Originals stay in place until you confirm deletion in **Pending deletion**. Rescan if files have changed. Folder files go to the Trash. Press `⌘Z` in the cleanup window to undo that move. In Photos, **Remove from this album only** keeps the originals in your library. **Delete from entire library** also removes them from synced devices. Recover them in **Recently Deleted** in Photos.
 
 For pairs, use **Actions** to queue A or B individually, right-click the photo, or press `⌫` to queue the active photo. Keeping A or B leaves that photo available for later comparisons. The kept count includes each version protected by **Keep all** once. Pending size estimates for folders include verified companion files. Files in the Trash still use disk space. Open Help to see the shortcuts available in the active window.
 
+Restoring files from the Trash refreshes open viewers of the destination folder. Rescan that folder in Cleanup before continuing. If only some files were restored, you can retry the remaining files. Use **Scan Again** to refresh the Trash list or **Show Details** to read and copy long errors.
+
 Exact duplicates must match across all resources. Choose **Visual duplicates** to find crops, color edits and re-encoded copies. Check **Photo quality** for blur and closed eyes. Hover over a star to see why a photo is suggested. For identical files, epicz suggests a locked copy first, otherwise the first copy in the group. For visual duplicates and bursts, it prioritizes protected photos, then counts how often each photo was preferred in pairwise comparisons. New comparisons record what decided each choice, such as no detected closed eyes, higher sharpness or fewer clipped highlights and shadows. Older results may show only the count.
+
+If **Delete all** is disabled, hover over it or use VoiceOver help to see how many photos are unverified, locked, kept, already pending or linked to a protected companion file. Each photo counts once. Unlocking a photo leaves it off the deletion list.
+
+If a comparison shows **Preview only**, click **Retry** on that photo to reload its details locally at the same zoom. For an iCloud-only original, download it in Photos first.
 
 Choose **Verify all resources** to check every original, including those without a potential match. If you often rescan the same photos, enable **Settings → General → Cleanup Index**. The index is off by default. Clearing it preserves your review decisions.
 
@@ -50,25 +70,68 @@ With the index enabled, you can resume a valid scan within five minutes of closi
 
 With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. Click **Unavailable** to see every pending photo whose preview or original couldn’t be read. Download the originals in Photos, then click **Retry** to check the pending list again. The main scan can stay paused.
 
-In **Pending deletion**, select photos and press `⌫` to take them off the list. The delete and album removal buttons apply to the entire list shown in the confirmation, even if only one photo is selected. Click a filename in the confirmation to leave it and preview that photo. Press `Esc` to return to its position in the grid. You’ll need to confirm the list again. Matching numbers distinguish photos with the same name. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
+In **Pending deletion**, press `⌫` to take only the selected photos off the list. If you select two of five photos, **Review all 5…** still opens the full list. Check the destination, both counts and all five names before confirming deletion or album removal. Click a filename in the confirmation to leave it and preview that photo. Press `Esc` to return to its position in the grid. You’ll need to confirm the list again. Matching numbers distinguish photos with the same name. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
 
 ## Find, edit and deliver photos
+
+In Peek, resizing follows the photo’s proportions. The longer side stays at least 360 points when the screen allows. Leaving Peek restores the previous window size and position.
+
+During a slideshow, press `Space` or `Return` to pause or resume. The pause indicator stays visible until you resume or stop.
+
+The histogram moves above visible controls. It hides during Peek or when space runs out and returns automatically.
+
+When selecting text in Info, use the arrow keys to move through the text. Press `Esc` to return to the active comparison pane before paging.
+
+Gallery, Compare and Cleanup close the floating filter panel. The selected LUT preview resumes when you return to a still photo. Closing the folder clears the filter and eye zoom. Inspection tools use fresh results for the next folder.
+
+When a photo has the wrong extension, choose **Fix Folder…** on its warning to review the affected files. Wait for repairs to finish before closing the window, changing folders or quitting. Your search stays open and matching photos stay selected, including renamed files.
 
 | When you want to… | Try this |
 | --- | --- |
 | Find a shop sign you remember | Press `⌘F`, choose **Text** and enter the words on the sign. Choose **Content** to search by subject instead. |
-| Turn a client’s list into a selection | In a folder, choose **Photo → Match by File Name List…** and paste entries such as `IMG_0021.JPG, 0042`. Keep leading zeros and review the matches before selecting them. |
+| Stop a folder search | Stop keeps the matches already shown. If none have appeared, the original list stays in place. Choose **Clear Filter** or leave search to restore your selection. |
+| Turn a client’s list into a selection | In a folder, choose **Photo → Match by File Name List…** and paste entries such as `IMG_0021.JPG, 0042`. Keep leading zeros. The preview lists video-only matches in the current view separately from missing names. Only photos can be selected. |
 | Open the selection in an editor | Press `⌘E`. If a selected JPEG has exactly one RAW partner, epicz sends the RAW file to the editor. |
 | Copy several library photos at once | Command-click still photos, then right-click and choose **Copy Selected Images** to copy them to the clipboard in display order. |
-| Check a retouch against the original | Press `B`. Files such as `IMG_0021.jpg` and `IMG_0021-edited.jpg` in the same folder can match automatically. Choose the two images yourself if the match is ambiguous. |
+| Check a retouch against the original | Press `B` on a still photo. Files such as `IMG_0021.jpg` and `IMG_0021-edited.jpg` in the same folder can match automatically. Use `←` and `→` to review matched pairs, `↑` and `↓` to zoom, and `Esc` or `B` to return to the displayed pair’s folder photo. If the match is ambiguous, choose the other photo manually. |
 | Deliver the same sizes every week | Save dimensions, format, color space, watermark and filter settings under **File → Export Presets…**. In the export panel, use `⌥⌘1` through `⌥⌘9` to recall a preset, then confirm the destination. |
+| Limit the long edge or rename a batch | Enter a whole number of at least 64 pixels. Smaller legacy presets work until edited. Batch Rename accepts a starting number from 0 to 2147483647 and previews numbering and name conflicts. |
+| Check a watermark before exporting | Choose **Watermark → Edit Watermarks…** in the export panel. The preview uses this export’s crop and filter, or a sample image if the photo is unavailable. |
+| Save a watermark style | Use `⌘Z` to undo changes. **Apply** saves all edits together. **Cancel** discards them. Existing export presets keep their own copy of the style and logo. |
+| Troubleshoot a missing export preview | Check the message above the preview and hover for details. If the photo’s color space is unsupported, use an RGB copy. |
+| Keep a look when converting or framing | Batch Convert inherits the active LUT. Choose another LUT or None to override it. Border copies apply the look after cropping and rotation, before adding the frame. |
+| Work in another window during export | Other windows stay available while you choose a folder, edit a watermark or manage presets. Finish or cancel the open dialog before exporting. Closing the batch window stops remaining work and keeps completed copies. |
 | Copy originals with their companion files | Add a destination under **File → Favorite folders**. Choose it to review the copy, including recognized pairs and eligible sidecars. |
+| Check a favorite folder | Wait for the access check. Read-only folders allow comparison. You can remove an unavailable folder from Favorites or reconnect its drive. |
+| Copy photos by rating | Choose **Photo → Sort into Folders by Rating**. Cancel stops after the current group and keeps completed copies. Click **Reveal in Finder** in the summary to see folders that received copies. |
 
 These are the default keys. Press `⌘/` to review or change them, or search **Settings → User Guide** by feature name. The interface is available in 14 languages.
 
+Photo commands follow the focused viewer. Return to it after using a tool window. When copying files from Photos, paste within 30 minutes, before the temporary copies expire.
+
+While you record a shortcut, the global shortcut for showing or hiding epicz pauses. Press `Esc` to stop recording without changing the binding.
+
+Settings, Feedback, the watermark editor, Trash and Cleanup remember where you left them. Trash and Cleanup also remember their size. Additional Cleanup windows open offset from one another.
+
 ## Edit a photo in the System Photo Library
 
+**Search Next Batch** keeps the current selection visible until a match arrives or the batch finishes empty. Stop before the first match to retry the same batch.
+
+Library windows follow the shared name, capture date and modification date settings until you choose a sort in that window. **Follow Finder** uses library order. Size, creation date and date added apply to folders only. The library uses a monochrome backdrop for Glass. On macOS 14 or later, HDR requires both a compatible display and a compatible rendition from Photos. Changing HDR only checks locally.
+
+Use **File → Export Original Resources…** to copy the original and optional companion files into a new folder. Longer transfers show a Cancel button in the window that started the export.
+
+After you add photos to an album, remove them or undo the change, the window that started the operation shows the album and the number of photos affected. Removing a photo from an album keeps it in the library.
+
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.
+
+Importing identical `.cube` files selects the existing filter, even if the filename changed. Different contents with the same name remain separate.
+
+Use **Manage LUTs** to remove or restore a filter in all windows. First switch it off in other views and update any presets that use it. Removing a filter hides it from the list. The imported copy stays on disk for saved Photos edits, and the original file stays untouched. **Delete Preset** only removes the preset.
+
+At 0% strength the filter stays selected. New exports from folders or Photos start without it. Saved presets keep their settings.
+
+While naming a preset, `Esc` cancels text input first. Press it again after editing ends to close the panel and keep the filter selected.
 
 | What you want to keep | Choose | What happens |
 | --- | --- | --- |
@@ -80,13 +143,27 @@ With the default bindings, `⌘S` saves a still-photo edit and `⌥⌘S` exports
 
 **Discard Changes** drops the current draft. **Revert to Original** removes every saved edit to that photo, including work done in other apps. Sharing and copying from the library use the saved version.
 
-Live Photos have a separate exposure editor. Choose **File → Share Complete Live Photo…** to send the pair. If the system cannot share it as one item, you can confirm sending the still and video separately. These files can include location data or audio.
+In the still editor, `Esc` closes the LUT panel first. Undo and redo keep it open. Info returns when you leave the editor or switch back from a RAW or JPEG original.
+
+In both folders and Photos, Info shows shutter times such as `0.8 s` in decimal seconds and standard fractions such as `1/125 s` as reciprocals.
+
+Drag the Live Photo exposure slider to preview in 0.1 EV steps. The previous frame stays visible while the new preview loads. Save becomes available when the latest adjustment is ready.
+
+The Live Photo exposure editor asks you to save, discard or keep editing before closing, changing sources or quitting. After a failed revert, you can retry, close or stay. Choose **File → Share Complete Live Photo…** to send the pair. If the system cannot share it as one item, you can confirm sending the still and video separately. These files can include location data or audio.
 
 ## What stays on your Mac
+
+Choose the default Info level and automatic caption translation in **Settings → Viewing**. Switching between **Essentials** and **All** applies to the current window. Translating or hiding a caption applies to that photo in this window. Caption translation requires macOS 15 or later.
+
+**Show Map** lets Apple Maps load the area around photos in this window’s current folder until you close or reopen the source. In the System Photo Library it applies to one photo. **Always show** enables automatic loading in every window. Turning it off in **Settings → Viewing** also ends temporary automatic loading.
+
+If a map fails to load, choose **Retry Map** to try again for this photo. Automatic loading stays as you set it.
 
 Apple Vision identifies subjects and reads text on your Mac. Photos stay on the device during recognition. The local search index keeps recognized words and categories. It excludes image pixels, queries and search history.
 
 By default, an index expires 30 days after you last opened its folder or library. Choose **Do Not Store** under **Settings → General → Search Index** to move saved indexes to the Trash. Feedback and crash reporting have no server configured.
+
+In builds with feedback enabled, shorten messages to 5,000 characters or fewer and correct or clear an invalid email address to enable Send. Failed deliveries keep the draft.
 
 ## Check for updates
 
@@ -95,7 +172,11 @@ If you’re using 1.0.75 or earlier, install 1.0.76 or later manually from [GitH
 Choose **epicz → Check for Updates…** to check at any time, view release notes or revisit a version you skipped by closing its banner.
 
 - **Download** opens the DMG in your browser. Quit epicz, open the DMG and drag the new app into Applications. Versions through 1.0.77 need this manual step to get the first build with in-app updates. The same option remains available when the release only provides a DMG.
-- **Update Now** downloads the update in epicz and shows its progress. After verification, choose **Quit and Update** to install and reopen the app. If you have unsaved changes, respond to the editor first. You can cancel during download or at the confirmation step. A failed verification leaves the current app in place.
+- **Update Now** downloads the update in epicz and shows its progress. After verification, choose **Quit and Update**. If a photo is still being saved, wait and choose **Check Again**. Use **Review Changes** to handle unfinished edits, then confirm again. Cancelling here keeps the current version and leaves your edits alone. Once installation is scheduled, quitting installs the update even if you hide the progress window.
+
+During verification, **Cancel After Verification** keeps epicz open. **Cancel and Quit** waits for verification to finish, cancels the update and then checks for unsaved work. Choose **Stay in App** while waiting to withdraw the quit request.
+
+`Return` confirms **Quit and Update** only when the update is ready and its window is in front. `Esc` cancels the download or the pending installation. During verification it requests cancellation after verification. If you have already requested a quit, `Esc` keeps epicz open. Once the update is scheduled, **Hide** leaves it scheduled.
 
 In-app updates use [Sparkle](https://sparkle-project.org/) to verify the signed feed and ZIP against a public key embedded in epicz. Apple notarization is separate. The first installation may still require approval in System Settings.
 

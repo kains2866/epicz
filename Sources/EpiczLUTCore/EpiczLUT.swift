@@ -305,10 +305,15 @@ package struct EpiczLUTStore: Sendable {
         }
         let appDirectory = base.appendingPathComponent(directoryName,
                                                        isDirectory: true)
-        return Self(rootDirectory: appDirectory.appendingPathComponent("LUTs", isDirectory: true))
+        return Self(applicationDirectory: appDirectory)
     }
 
-    package func importCube(from source: URL, validate: (Data) throws -> Void = { _ in }) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
+    package init(applicationDirectory: URL) {
+        self.init(rootDirectory: applicationDirectory.appendingPathComponent("LUTs", isDirectory: true))
+    }
+
+    package func importCube(from source: URL, reusing candidates: [EpiczLUTAsset] = [],
+                            validate: (Data) throws -> Void = { _ in }) throws -> (asset: EpiczLUTAsset, lut: EpiczLUT) {
         guard source.isFileURL, source.pathExtension.lowercased() == "cube" else {
             throw EpiczLUTError.invalidFile(source)
         }
@@ -317,6 +322,12 @@ package struct EpiczLUTStore: Sendable {
         let data = try Self.read(source, limit: EpiczLUT.maximumFileBytes)
         try validate(data)
         let lut = try EpiczLUT.parse(data)
+        for candidate in candidates.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            guard let bytes = try? cubeData(candidate), bytes.count == data.count,
+                  SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == lut.sourceSHA256,
+                  bytes == data else { continue }
+            return (candidate, lut)
+        }
         let title = lut.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let asset = EpiczLUTAsset(id: UUID(), name: title.flatMap { $0.isEmpty ? nil : $0 }
                                   ?? source.deletingPathExtension().lastPathComponent)
@@ -377,6 +388,9 @@ package struct EpiczLUTStore: Sendable {
         try EpiczLUT.validateIntensity(intensity)
         _ = try load(lut)
         return try withPresetLock { directory in
+            guard try !archive(at: directory).contains(where: { $0.asset.id == lut.id }) else {
+                throw EpiczLUTError.missingLUT(lut.id)
+            }
             var presets = try readPresets(at: directory)
             let match = presets.firstIndex(where: { $0.name == name })
             let preset = EpiczLUTPreset(id: match.map { presets[$0].id } ?? UUID(), name: name,
@@ -401,6 +415,65 @@ package struct EpiczLUTStore: Sendable {
         } catch EpiczLUTError.fileAccess(let url, ENOENT)
             where url == rootDirectory || url == rootDirectory.deletingLastPathComponent() {
             return
+        }
+    }
+
+    package func renamePreset(id: UUID, to name: String) throws -> EpiczLUTPreset {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try withPresetLock { directory in
+            var presets = try readPresets(at: directory)
+            guard !name.isEmpty, let index = presets.firstIndex(where: { $0.id == id }),
+                  !presets.contains(where: { $0.id != id && $0.name == name }) else { throw EpiczLUTError.invalidPreset }
+            let old = presets[index]
+            let updated = EpiczLUTPreset(id: id, name: name, lut: old.lut, intensity: old.intensity)
+            presets[index] = updated
+            try writePresets(presets, at: directory)
+            return updated
+        }
+    }
+
+    // Only visibility changes. Offline Photos recipes can still resolve the original UUID and bytes.
+    private struct Archived: Codable {
+        let asset: EpiczLUTAsset
+        let digest: String
+    }
+
+    private static let archiveName = "Archived.json"
+
+    private func archive(at directory: Int32) throws -> [Archived] {
+        let url = rootDirectory.appendingPathComponent(Self.archiveName)
+        do {
+            let data = try Self.read(url, at: directory, limit: Self.maximumPresetBytes)
+            let entries = try JSONDecoder().decode([Archived].self, from: data)
+            guard Set(entries.map(\.asset.id)).count == entries.count,
+                  entries.allSatisfy({ !$0.asset.name.isEmpty && $0.digest.count == 64 && $0.digest.allSatisfy(\.isHexDigit) })
+            else { throw EpiczLUTError.invalidPresetStore }
+            return entries
+        } catch EpiczLUTError.fileAccess(_, ENOENT) { return [] }
+    }
+
+    package func archivedAssets() throws -> [EpiczLUTAsset] {
+        do { return try withRoot(create: false) { try archive(at: $0).map(\.asset) } }
+        catch EpiczLUTError.fileAccess(_, ENOENT) { return [] }
+    }
+
+    package func setArchived(_ archived: Bool, asset: EpiczLUTAsset) throws {
+        try withPresetLock { directory in
+            var entries = try archive(at: directory)
+            let digest = try load(asset).sourceSHA256
+            if archived {
+                guard !entries.contains(where: { $0.asset.id == asset.id }),
+                      try !readPresets(at: directory).contains(where: { $0.lut.id == asset.id })
+                else { throw EpiczLUTError.invalidPreset }
+                entries.append(Archived(asset: asset, digest: digest))
+            } else {
+                guard let index = entries.firstIndex(where: { $0.asset == asset && $0.digest == digest })
+                else { throw EpiczLUTError.missingLUT(asset.id) }
+                entries.remove(at: index)
+            }
+            let data = try JSONEncoder().encode(entries)
+            guard data.count <= Self.maximumPresetBytes else { throw EpiczLUTError.fileTooLarge(limit: Self.maximumPresetBytes) }
+            try Self.write(data, named: Self.archiveName, at: directory, in: rootDirectory, replacing: true)
         }
     }
 

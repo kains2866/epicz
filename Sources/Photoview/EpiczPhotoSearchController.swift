@@ -22,10 +22,13 @@ final class EpiczPhotoSearchController {
     private let onError: @MainActor (SearchError) -> Void
 
     var onClose: (() -> Void)?
+    var onStop: (() -> Int?)?
     private var mountView: MountView?
     private var candidates = Candidates.empty
     private weak var indexSource: PhotoSearchIndex.OpenSource?
     private var requestID: UUID?
+    private var submitted: (String, EpiczPhotoSearch.Mode)?
+    private var publishAtFinish = false
     private var requestURLs: [URL] = []
     private var progress: (processed: Int, total: Int)?
     private var matches = Set<URL>()
@@ -90,12 +93,21 @@ final class EpiczPhotoSearchController {
         if focus { bar.focusSearchField() }
     }
 
-    func setCandidates(_ urls: [URL], folderID: URL?, generation: Int, indexSource: PhotoSearchIndex.OpenSource? = nil) {
+    func setCandidates(_ urls: [URL], folderID: URL?, generation: Int, indexSource: PhotoSearchIndex.OpenSource? = nil,
+                       preservingQuery: Bool = false) {
         self.indexSource = indexSource
         let next = Candidates(folderID: folderID, generation: generation, urls: urls)
         guard next != candidates else { return }
         candidates = next
-        reset()
+        guard preservingQuery, let submitted else { reset(); return }
+        // Stop already ended progress. Keep the published projection and its reset
+        // token until the user clears it or explicitly submits a new query.
+        switch status {
+        case .cancelled, .stopped: return
+        default: break
+        }
+        invalidateRequest()
+        submit(query: submitted.0, mode: submitted.1, replacingResults: true)
     }
 
     func replaceCandidateRepresentative(_ previous: URL, with next: URL) {
@@ -106,7 +118,7 @@ final class EpiczPhotoSearchController {
         )
     }
 
-    func submit(query: String, mode: EpiczPhotoSearch.Mode) {
+    func submit(query: String, mode: EpiczPhotoSearch.Mode, replacingResults: Bool = false) {
         guard isMounted else { return }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -116,6 +128,8 @@ final class EpiczPhotoSearchController {
 
         let shouldRestore = published != nil
         invalidateRequest()
+        submitted = (trimmed, mode)
+        publishAtFinish = replacingResults
         let id = UUID()
         requestID = id
 
@@ -139,7 +153,10 @@ final class EpiczPhotoSearchController {
         guard progress != nil else { return }
         engine.cancel()
         endProgress()
-        publish { _ in .cancelled }
+        // Keep the exact projection the user saw, including its ordering. A pending
+        // coalesced update may contain hits that have never reached the viewer.
+        let retained = onStop.map { $0() } ?? published?.resultCount
+        bar.updateStatus(retained.map { .stopped(matches: $0) } ?? .cancelled)
     }
 
     func reset() {
@@ -150,6 +167,12 @@ final class EpiczPhotoSearchController {
         let shouldRestore = discardSearch()
         unmount()
         if shouldRestore { onClear() }
+    }
+
+    /// The mode taking over owns the visible projection until it returns to browsing.
+    func handOffResults() {
+        _ = discardSearch()
+        unmount()
     }
 
     @discardableResult
@@ -163,7 +186,7 @@ final class EpiczPhotoSearchController {
         case .progress(let url, let isMatch, let processed, let total):
             if isMatch { matches.insert(url) }
             progress = (processed, total)
-            scheduleUpdate(for: id)
+            if !publishAtFinish { scheduleUpdate(for: id) }
         case .finished:
             endProgress()
             publish(includeEmpty: true) { .finished(matches: $0) }
@@ -208,6 +231,7 @@ final class EpiczPhotoSearchController {
     }
 
     private func discardSearch() -> Bool {
+        submitted = nil
         let shouldRestore = requestID != nil
         invalidateRequest()
         bar.reset()

@@ -188,7 +188,7 @@ enum BatchConvert {
     }
 
     static func run(_ urls: [URL], settings s: Settings, destination: OutputDirectory? = nil, indexOffset: Int = 0,
-                    validateSource: () throws -> Void = {}, isCancelled: () -> Bool = { false },
+                    lutStore: EpiczLUTStore? = nil, validateSource: () throws -> Void = {}, isCancelled: () -> Bool = { false },
                     progress: ((Int) -> Void)? = nil) -> Summary {
         var sum = Summary()
         let folder: OutputDirectory
@@ -225,7 +225,8 @@ enum BatchConvert {
                     return
                 }
                 // 加水印时视频和动图跳过：它们加不了水印，也不能悄悄出一份没水印的副本
-                if s.options.watermark != nil || s.options.border != nil, !WatermarkEligibility.isStill(url) { sum.skippedMotion += 1; return }
+                if s.options.watermark != nil || s.options.border != nil || s.options.effect.map(EpiczLUTRendering.handlesExportToken) == true,
+                   !WatermarkEligibility.isStill(url) { sum.skippedMotion += 1; return }
                 guard work || s.alwaysWrite else { sum.skipped += 1; return }
                 let base = s.outputName?(url, indexOffset + sum.converted + 1) ?? url.deletingPathExtension().lastPathComponent
                 guard (try? verifySource(url, identity: input.identity)) != nil else {
@@ -240,7 +241,7 @@ enum BatchConvert {
                     guard let img = ImageLoader.decodedFull(url: url, openingSource: { source }),
                           let out = ImageExporter.encode(img, source: url, uti: s.uti, quality: s.quality,
                                                          options: s.options, batchIndex: indexOffset + sum.converted + 1,
-                                                         onLUTError: { lutError = $0 }, cancelled: isCancelled) else {
+                                                         lutStore: lutStore, onLUTError: { lutError = $0 }, cancelled: isCancelled) else {
                         if isCancelled() {
                             sum.cancelled = true
                         } else {
@@ -297,7 +298,7 @@ enum BatchConvert {
             ? L10n.f("exp.batch.sum.exported", "已导出 %d 张", sum.converted)
             : L10n.f("bc.sum.converted", "已转换 %d 张", sum.converted))
         if sum.skipped > 0 { lines.append(L10n.f("bc.sum.skipped", "跳过 %d 张（已经是这个格式，没有需要改的）", sum.skipped)) }
-        if sum.skippedMotion > 0 { lines.append(L10n.f("bc.sum.skippedMotion2", "跳过 %d 个视频或动图（加不了水印和边框）", sum.skippedMotion)) }
+        if sum.skippedMotion > 0 { lines.append(L10n.f("bc.sum.skippedNonStill", "跳过 %d 个视频或动图", sum.skippedMotion)) }
         if sum.skippedMultiImageHEIC > 0 {
             lines.append(L10n.f("bc.sum.skippedMultiImageHEIC", "跳过 %d 个多图 HEIC 文件（重新编码会丢失其他画面）", sum.skippedMultiImageHEIC))
         }

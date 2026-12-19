@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 
 @MainActor
 enum SystemPhotoLibraryLUTSelfTest {
@@ -115,9 +116,10 @@ enum SystemPhotoLibraryLUTSelfTest {
             if canvas.isPeeking {
                 if minimumHeight {
                     // Resize the full-size content window while Space preview owns its minimum frame.
-                    window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 160, height: 120)), display: true)
+                    window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: true)
                 }
-                checkLayout(scenario, width: 160, height: minimumHeight ? 120 : nil)
+                // The 4:9 fixture reaches the 360-point long-edge minimum at 160 × 360.
+                checkLayout(scenario, width: 160, height: minimumHeight ? 360 : nil)
                 canvas.endPeek()
             } else {
                 failures.append("could not enter Space preview")
@@ -139,7 +141,7 @@ enum SystemPhotoLibraryLUTSelfTest {
                                                close: NSButton, savedVersion: String, restorePreview: () throws -> Void) throws {
         let canvas = viewer.canvas
         let originalFrame = window.frame
-        let minimumSize = NSSize(width: 160, height: 120)
+        let minimumSize = NSSize(width: 160, height: 360)
         defer { canvas.endPeek() }
         func press(_ code: UInt16, _ chars: String) throws {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -372,6 +374,8 @@ enum SystemPhotoLibraryLUTSelfTest {
             sheet.panel.url?.deletingLastPathComponent().resolvingSymlinksInPath().path == scratch.resolvingSymlinksInPath().path
         }
         guard let output = sheet.panel.url else { throw Failure(description: "missing destination") }
+        try expect(output.pathExtension == "png" && sheet.panel.allowedContentTypes == [.png],
+                   "the first suggested destination must match the inherited PNG format")
         try sheet.accessory.panel(sheet.panel, validate: output)
         window.endSheet(sheet.panel, returnCode: .OK)
         try wait("export did not finish") { viewer.photoExport == nil }
@@ -471,10 +475,14 @@ enum SystemPhotoLibraryLUTSelfTest {
         source.loads.last?.finish([], revised)
         viewer.exportAs(nil)
         try expect(details.requests == 1, "a same-photo reload forgot its failed preview before the replacement arrived")
+        strength(0)
+        viewer.exportAs(nil)
+        try expect(details.requests == 2 && slider.isEnabled, "zero strength retained a stale failure or discarded the selected filter")
+        canvas.onEscape?()
         popup.selectItem(at: 0)
         _ = popup.sendAction(popup.action, to: popup.target)
         viewer.exportAs(nil)
-        try expect(details.requests == 2, "Off did not restore ungraded export after render failure")
+        try expect(details.requests == 3, "Off did not restore ungraded export after render failure")
         canvas.onEscape?()
         popup.selectItem(withTitle: preset.name)
         _ = popup.sendAction(popup.action, to: popup.target)
@@ -487,7 +495,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         source.mainRequest?.finish(.image(edited, final: true))
         try checkGrade(edited, 0.9)
         viewer.exportAs(nil)
-        try expect(details.requests == 3, "a successful final rendition did not restore export")
+        try expect(details.requests == 4, "a successful final rendition did not restore export")
         canvas.onEscape?()
         strength(0)
         try wait("zero strength did not preserve the original pixels") { bytes(canvas.lutPreviewImage) == bytes(edited) }
@@ -522,7 +530,7 @@ enum SystemPhotoLibraryLUTSelfTest {
         }
         viewer.shareCurrent(nil)
         details.deliver?(.success(shareFile))
-        try expect(details.requests == 4 && sharedBytes == savedBytes, "Share did not hand off the saved rendition")
+        try expect(details.requests == 5 && sharedBytes == savedBytes, "Share did not hand off the saved rendition")
         try expect(previewHUD(in: root) === hud, "sharing or copying cleared the visible LUT preview")
         source.permission = .denied
         popup.selectItem(at: 0)
