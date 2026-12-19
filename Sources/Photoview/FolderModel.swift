@@ -242,12 +242,21 @@ final class FolderModel {
 
     func setPhotoSearchMatches(_ urls: [URL]?, keeping preferredURL: URL? = nil) {
         let currentURL = preferredURL ?? current?.url
+        frozenSearch = nil
         photoSearchMatches = urls.map(Set.init)
         projectPhotoSearchMatches()
         index = currentURL.flatMap { index(of: $0) } ?? 0
     }
 
     private func projectPhotoSearchMatches() {
+        if let frozenSearch {
+            let byURL = Dictionary(uniqueKeysWithValues: baseItems.map { ($0.url, $0) })
+            photoSearchItems = frozenSearch.compactMap { original in
+                guard let item = byURL[original.url], item.thumbnailStamp == original.thumbnailStamp else { return nil }
+                return item
+            }
+            return
+        }
         photoSearchItems = photoSearchMatches.map { matches in
             baseItems.filter { item in
                 guard !Video.isVideo(item.url) else { return false }
@@ -366,6 +375,9 @@ final class FolderModel {
     /// Rebuild a private snapshot so a retry cannot change the viewer's selection or pairing.
     func cleanupSnapshot() -> () -> FolderModel? {
         let directory = folderURL, matches = photoSearchMatches, activeFilter = filter, order = finderSort
+        let frozen = frozenSearch
+        let versions = frozen == nil ? [:] : Dictionary(uniqueKeysWithValues: allItems.map { ($0.url, $0.thumbnailStamp) })
+        let partners = frozen == nil ? [:] : knownPairs
         return {
             guard let directory else { return nil }
             let scan = Self.scan(folderURL: directory, knownItems: [])
@@ -390,6 +402,19 @@ final class FolderModel {
             fresh.photoSearchMatches = matches
             fresh.finderSort = order
             fresh.rebuildPairs(items, keeping: nil)
+            if let frozen {
+                let byURL = Dictionary(uniqueKeysWithValues: items.map { ($0.url, $0) })
+                fresh.frozenSearch = frozen.filter { item in
+                    guard let stamp = item.thumbnailStamp, byURL[item.url]?.thumbnailStamp == stamp else { return false }
+                    let old = partners[item.url], new = fresh.knownPairs[item.url]
+                    guard old?.jpeg == new?.jpeg, old?.raw == new?.raw else { return false }
+                    guard let new else { return true }
+                    return [new.jpeg, new.raw].allSatisfy { url in
+                        guard let stamp = byURL[url]?.thumbnailStamp else { return false }
+                        return versions[url] == stamp
+                    }
+                }
+            }
             fresh.resort(keeping: nil)
             return fresh
         }
@@ -511,6 +536,7 @@ final class FolderModel {
 
         // 存储卡上的标记记在这台电脑里（CardMarks），列目录时一并并进来；原生支持标签的卷照常读访达标签
         let card = CardMarks.markedNames(inFolder: folderURL)
+        frozenSearch = nil
         photoSearchMatches = nil
         photoSearchItems = nil
         baseItems = urls.map { Self.makeItem($0, prefetched: prefetched[$0], keySet: keySet, skipTags: skipTags, card: card) }
@@ -680,6 +706,7 @@ final class FolderModel {
         closePhotoSearchIndexSource()
         folderURL = nil
         baseItems = []
+        frozenSearch = nil
         photoSearchMatches = nil
         photoSearchItems = nil
         unfiltered = nil
@@ -805,6 +832,28 @@ final class FolderModel {
         }
         if Self.mergeRawJPEG { refreshPairing() }
         else { updateKnownPairs(allItems) }
+    }
+
+    private var frozenSearch: [ImageItem]?
+
+    func freezeSearch() {
+        guard photoSearchMatches != nil, frozenSearch == nil else { return }
+        frozenSearch = items
+    }
+
+    /// Keep retries on the original versions even if a viewer changes its filter or source.
+    func cleanupSource() -> FolderModel {
+        guard let frozenSearch else { return self }
+        let snapshot = FolderModel()
+        snapshot.folderURL = folderURL
+        snapshot.filter = filter
+        snapshot.finderSort = finderSort
+        snapshot.baseItems = allItems
+        snapshot.knownPairs = knownPairs
+        snapshot.photoSearchMatches = photoSearchMatches
+        snapshot.frozenSearch = frozenSearch
+        snapshot.photoSearchItems = frozenSearch
+        return snapshot
     }
 
     /// 当前项已移入废纸篓后从列表移除，返回是否还有剩余

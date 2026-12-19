@@ -152,6 +152,12 @@ final class EpiczPhotoSearchController {
         if shouldRestore { onClear() }
     }
 
+    /// The mode taking over owns the visible projection until it returns to browsing.
+    func handOffResults() {
+        _ = discardSearch()
+        unmount()
+    }
+
     @discardableResult
     func handleEscape() -> Bool {
         isMounted && bar.handleEscape()

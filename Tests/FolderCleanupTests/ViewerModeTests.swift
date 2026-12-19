@@ -4,6 +4,37 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testTemporaryModesFreezeAndReleaseSearch() throws {
+        for compare in [false, true] {
+            try withViewer { v, _ in
+                let urls = Array(v.folder.items.prefix(3).map(\.url))
+                let engine = EpiczPhotoSearch(labelsURL: nil, maxConcurrentImages: 2) { url, _ in
+                    .init(categories: urls.contains(url) ? ["dog"] : ["cat"])
+                }
+                let search = try XCTUnwrap(v.mountPhotoSearch(engine: engine))
+                search.submit(query: "dog", mode: .content)
+                let limit = Date(timeIntervalSinceNow: 10)
+                while v.folder.count != 3 && limit.timeIntervalSinceNow > 0 { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+                XCTAssertEqual(v.folder.count, 3, "compare=\(compare), mounted=\(search.isMounted), status=\(search.status)")
+                guard v.folder.count == 3 else { return }
+                XCTAssertEqual(v.folder.items.map(\.url), urls)
+                v.filmstripClicked(0, []); v.filmstripClicked(1, .command)
+                if compare { v.toggleCompare(nil) } else { v.toggleThumbnailGallery(nil) }
+                XCTAssertFalse(search.isMounted)
+                XCTAssertEqual(v.folder.count, 3)
+                let snapshot = v.folder.cleanupSnapshot()
+                if compare { v.exitCompare() } else { v.gallery.panel?.onExit?(nil) }
+                XCTAssertEqual(v.folder.count, 10)
+                XCTAssertEqual(Set(v.stripPicked), Set(urls.prefix(2)))
+                XCTAssertEqual(snapshot()?.count, 3)
+                if compare {
+                    try Data(contentsOf: urls[0]).write(to: urls[0], options: .atomic)
+                    XCTAssertEqual(snapshot()?.count, 2)
+                }
+            }
+        }
+    }
+
     func testInactiveCanvasesRejectInspectionAndBorderCommands() throws {
         try withViewer { v, _ in
             @MainActor func verify(_ border: Bool = false) {

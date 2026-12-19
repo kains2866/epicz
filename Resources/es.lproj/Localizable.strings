@@ -1911,6 +1911,7 @@ Arrastra una carpeta o imagen para abrir";
 "guide.desk" = "Añade carpetas con +. Haz doble clic en el proyecto o usa el lápiz para cambiar grupo, color y estado. Selecciona fotos y pulsa Abrir. Tras puntuarlas o marcarlas, vuelve y pulsa ↻.";
 "guide.pick" = "En la tira, ⌘-clic añade fotos y ⇧-clic selecciona un intervalo. Filtra con la estrella. Fotos admite puntuaciones. Las marcas y etiquetas de color solo se usan en carpetas.";
 "guide.searchFocus" = "Al pulsar una miniatura, se conservan el cursor y la selección del campo de búsqueda.";
+"guide.freezeResults" = "Galería, Comparación y Limpieza usan los resultados actuales. Al volver, termina la búsqueda y se mantienen los demás filtros.";
 
 "exp.f.scope" = "Si seleccionas una sola foto, se exportan todas las visibles. Si seleccionas varias, solo se exportan las seleccionadas.";
 "exp.f.summaryVisible" = "Exportar las %d fotos visibles";

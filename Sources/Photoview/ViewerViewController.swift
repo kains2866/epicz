@@ -1179,7 +1179,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     var debugFilmstripHeight: CGFloat { filmstrip.frame.height }
 
     private var canMountPhotoSearch: Bool {
-        folder.folderURL != nil && mainViewerActive && cleanup == nil && !isProcessing
+        folder.folderURL != nil && mainViewerActive && cleanup == nil && !gallery.active && frozenSelection == nil && !isProcessing
     }
 
     @objc func showPhotoSearch(_ sender: Any?) {
@@ -1244,6 +1244,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func closePhotoSearchForTransition(keeping current: URL? = nil) {
         deferredPhotoSearchResults = nil
+        frozenSelection = nil
         guard let controller = photoSearchController else { return }
         if let selection = photoSearchSelection {
             folder.setPhotoSearchMatches(nil, keeping: current ?? selection.current)
@@ -3280,6 +3281,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func presentGallery() {
+        freezeFolderSearch()
         let indices = IndexSet(filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
         let selection = GallerySelection(current: folder.index, selected: indices, anchor: stripAnchor)
         let wasPlaying = video.isPlaying, animated = imageView.isAnimated
@@ -3321,6 +3323,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                     self.imageView.startAnimatedPlayback(url: url)
                 }
             }
+            self.releaseFolderSearch(useNewSelection: target != nil)
             self.updateControlsPresence(exportableCount: prepared?.photoCount)
         }
         if gallery.active { suspendCanvasTools() }
@@ -3328,7 +3331,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func refreshGallery() {
         guard let panel = gallery.panel else { return }
-        guard folder.current != nil else { gallery.invalidate(); return }
+        guard folder.current != nil else { gallery.invalidate(); releaseFolderSearch(); return }
         panel.replace(.folder(folder.items, thumbQueue), current: folder.index)
     }
 
@@ -3592,16 +3595,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if holdTransition(.cleanup, resume: { $0.toggleCleanup(nil) }) { return }
         guard let parent = view.window, parent.attachedSheet == nil, !isProcessing,
               let folderURL = folder.folderURL else { return }
-        exitCompare()
+        freezeFolderSearch()
+        let source = folder.cleanupSource()
+        exitCompare(releaseSearch: false)
         video.clear()
-        photoSearchController?.cancel()
         stopSlideshow()
         imageView.endPeek()
         #if FLIPIC_PRO
         closeContentSearch()
         #endif
         weak var session: CleanupWindowController?
-        let controller = CleanupWindowController(parent: parent, source: .folder(folder)) { [weak self] changed in
+        let controller = CleanupWindowController(parent: parent, source: .folder(source)) { [weak self] changed in
             guard let self, let session, self.cleanup === session else { return }
             self.cleanup = nil
             self.exitCleanup(changed: changed, folderURL: folderURL)
@@ -3621,7 +3625,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func exitCleanup(changed: Bool, folderURL: URL) {
-        if changed {
+        let wasSearch = frozenSelection != nil
+        if changed && wasSearch { folderDidChange(removing: true) }
+        releaseFolderSearch()
+        if changed && !wasSearch {
             // 删过照片：重新列目录，尽量停在原来那张
             let cur = folder.current?.url
             let keep = cur.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
@@ -5421,12 +5428,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func enterCompare(_ want: Int, selectionLimit: Int = CompareView.counts.upperBound) {
         if holdTransition(.compare, resume: { $0.enterCompare(want, selectionLimit: selectionLimit) }) { return }
+        freezeFolderSearch()
         #if FLIPIC_PRO
         exitBeforeAfter()
         #else
         beforeAfterComparison.close()
         #endif
-        photoSearchController?.cancel()
         guard cleanup == nil, folder.count >= 2 else {
             flash(L10n.t("msg.compareNeedsTwo", "至少要两张照片才能并排对比"))
             return
@@ -5503,7 +5510,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         refreshInspectOverlays()
     }
 
-    func exitCompare() {
+    func exitCompare() { exitCompare(releaseSearch: true) }
+
+    private func exitCompare(releaseSearch: Bool) {
         #if FLIPIC_PRO
         exitBeforeAfter()
         #else
@@ -5516,6 +5525,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         compareSynced = true
         imageView.isHidden = false
         showImage(resetToFit: true)
+        if releaseSearch { releaseFolderSearch() }
         view.window?.makeFirstResponder(imageView)
         if showingFolderSearch { controlVisibility.setZones(shownZones.union([.top])) }
         updateRatingLabel()
@@ -6952,6 +6962,57 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 sheet.present(attachedTo: self.view.window)
             }
         }
+    }
+
+    // MARK: - Temporary folder search scope
+
+    private struct SearchSelection {
+        let current: ImageItem?
+        let selected: [ImageItem]
+        let anchor: ImageItem?
+    }
+    private var frozenSelection: SearchSelection?
+
+    private func captureSearchSelection() -> SearchSelection {
+        let items = folder.items
+        func item(_ i: Int) -> ImageItem? { items.indices.contains(i) ? items[i] : nil }
+        return SearchSelection(current: folder.current,
+                               selected: filmstrip.collectionView.selectionIndexPaths.sorted().compactMap { item($0.item) },
+                               anchor: stripAnchor.flatMap(item))
+    }
+
+    private func freezeFolderSearch() {
+        guard let search = photoSearchController, search.isMounted else { return }
+        if folder.hasCleanupSearchScope {
+            frozenSelection = captureSearchSelection()
+            folder.freezeSearch()
+        }
+        deferredPhotoSearchResults = nil
+        photoSearchGeneration &+= 1
+        search.handOffResults()
+    }
+
+    private func releaseFolderSearch(useNewSelection: Bool = false) {
+        guard let frozenSelection else { return }
+        self.frozenSelection = nil
+        photoSearchSelection = nil
+        let selection = useNewSelection ? captureSearchSelection() : frozenSelection
+        let previous = folder.current?.url
+        let available = Dictionary(uniqueKeysWithValues: folder.items.map { ($0.url, $0) })
+        func survivor(_ item: ImageItem) -> URL? {
+            guard let stamp = item.thumbnailStamp, stamp == available[item.url]?.thumbnailStamp,
+                  stamp == FolderWatcher.stamp(of: item.url) else { return nil }
+            return item.url
+        }
+        let picked = selection.selected.compactMap(survivor)
+        let current = selection.current.flatMap(survivor) ?? picked.first ?? folder.items.lazy.compactMap(survivor).first
+        let anchor = selection.anchor.flatMap(survivor)
+        folder.setPhotoSearchMatches(nil, keeping: current)
+        reloadPhotoSearchProjection(previous: previous, picked: picked)
+        stripAnchor = anchor.flatMap(folder.index(of:))
+        if current == nil { needsReselection = true }
+        refreshExportControl()
+        requestFolderScan()
     }
 }
 
