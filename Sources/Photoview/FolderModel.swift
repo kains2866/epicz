@@ -819,6 +819,21 @@ final class FolderModel {
         }
     }
 
+    func applyRepairs(_ mapping: [URL: URL], stamps: [URL: FolderWatcher.Stamp]) {
+        let focus = current.map { mapping[$0.url] ?? $0.url }
+        photoSearchMatches = photoSearchMatches.map { Set($0.map { mapping[$0] ?? $0 }) }
+        let destinations = Set(mapping.filter { $0.key != $0.value }.values)
+        let updated = allItems.compactMap { item -> ImageItem? in
+            if destinations.contains(item.url) { return nil }
+            guard let url = mapping[item.url], let stamp = stamps[url] else { return item }
+            return ImageItem(url: url, pixelSize: item.pixelSize, modified: stamp.modified, created: item.created,
+                             fileSize: stamp.size, captureDate: item.captureDate, marked: item.marked, rating: item.rating,
+                             tagColors: item.tagColors, added: item.added, fileID: stamp.fileID, changed: stamp.changed)
+        }
+        rebuildPairs(updated, keeping: focus)
+        resort(keeping: focus)
+    }
+
     /// 当前文件已重命名后更新列表中的路径（不重扫目录）
     func renameCurrent(to newName: String) {
         guard items.indices.contains(index) else { return }

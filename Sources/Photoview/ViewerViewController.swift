@@ -1247,11 +1247,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return controller
     }
 
-    private func refreshPhotoSearchScope(invalidate: Bool = false) {
+    private func refreshPhotoSearchScope(invalidate: Bool = false, preservingQuery: Bool = false) {
         guard let controller = photoSearchController, controller.isMounted else { return }
         if invalidate { photoSearchGeneration &+= 1 }
         controller.setCandidates(folder.photoSearchCandidates, folderID: folder.folderURL,
-                                 generation: photoSearchGeneration, indexSource: folder.photoSearchIndexSource)
+                                 generation: photoSearchGeneration, indexSource: folder.photoSearchIndexSource,
+                                 preservingQuery: preservingQuery)
     }
 
     private func closePhotoSearchForTransition(keeping current: URL? = nil) {
@@ -1277,6 +1278,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         deferredPhotoSearchResults = nil
         let picked = stripPicked
         if photoSearchSelection == nil { photoSearchSelection = (current, picked, folder.count) }
+        if folder.items.map(\.url) == urls { folder.setPhotoSearchMatches(urls, keeping: current); return }
         folder.setPhotoSearchMatches(urls, keeping: current)
         reloadPhotoSearchProjection(previous: current, picked: picked)
     }
@@ -1875,6 +1877,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
+        if repairWriting { return }
         if changes.sidecars != nil { session.awaitingRemovalConfirmation = changes.missing }
         defer {
             if gallery.active && (!changes.stamps.isEmpty || !changes.added.isEmpty || !changes.folded.isEmpty ||
@@ -1946,7 +1949,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             if let current = saved.current, invalid.contains(current) { saved.current = saved.picked.first }
             photoSearchSelection = saved
         }
-        refreshPhotoSearchScope(invalidate: !replaced.isEmpty)
+        refreshPhotoSearchScope(invalidate: !replaced.isEmpty, preservingQuery: true)
         let selection = selectionPaths(for: picked.subtracting(removed))
         if let first = selection.min(), !selection.contains(IndexPath(item: folder.index, section: 0)) {
             folder.jump(to: first.item)
@@ -7003,6 +7006,42 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
     }
 
+    private func reconcileRepairs(_ outcome: FormatMismatch.BatchOutcome) {
+        guard !outcome.urlMap.isEmpty else { return }
+        let mapping = outcome.urlMap.filter { outcome.stamps[$0.value] != nil }
+        func remap(_ url: URL) -> URL { mapping[url] ?? url }
+        let current = folder.current?.url, picked = Set(stripPicked.map(remap))
+        let viewport = filmstrip.leadingVisibleItem().flatMap { position -> (URL, CGFloat)? in
+            guard folder.items.indices.contains(position.index) else { return nil }
+            return (remap(folder.items[position.index].url), position.offset)
+        }
+        if let saved = photoSearchSelection {
+            photoSearchSelection = (saved.current.map(remap), saved.picked.map(remap), saved.count)
+        }
+        deferredPhotoSearchResults = nil
+        for url in Set(mapping.keys).union(mapping.values) {
+            prefetchedURLs.remove(url)
+            dismissedMismatchURLs.remove(url)
+            ratingCache[url] = nil
+        }
+        folder.applyRepairs(mapping, stamps: outcome.stamps)
+        refreshPhotoSearchScope(invalidate: true, preservingQuery: true)
+        let cv = filmstrip.collectionView
+        cv.reloadData()
+        if let current, mapping[current] != nil { showImage(resetToFit: false) }
+        else { updateHUD() }
+        if !picked.isEmpty { cv.selectionIndexPaths = selectionPaths(for: picked) }
+        if let (url, offset) = viewport, let index = folder.index(of: url) {
+            cv.layoutSubtreeIfNeeded()
+            if let frame = cv.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame {
+                filmstrip.cancelCentering()
+                filmstrip.restoreViewport(frame.minX + offset, for: folder.index)
+            }
+        }
+        loadCaptureDatesIfNeeded()
+        requestFolderScan()
+    }
+
     @objc func fixMismatchedExtensions(_ sender: Any?) {
         guard !isProcessing, mismatchSheet == nil, cleanup == nil, mainViewerActive, !gallery.active,
               let current = folder.current, let host = view.window, host.isVisible,
@@ -7047,19 +7086,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 }
                 let sheet = FormatMismatchWindowController(items: found, folderName: folderName) { [weak self] outcome, mode in
                     guard let self, matchesSource() else { return }
-                    self.closePhotoSearchForTransition()
-                    self.folderGeneration += 1
-                    self.folder.open(url: folderURL)
-                    let targetURL = outcome.urlMap[oldCurrentURL] ?? oldCurrentURL
-                    if let idx = self.folder.items.firstIndex(where: { $0.url == targetURL }) {
-                        self.folder.jump(to: idx)
-                    }
-                    self.prefetchedURLs.removeAll()
-                    self.dismissedMismatchURLs.removeAll()
-                    self.filmstrip.collectionView.reloadData()
-                    self.showImage(resetToFit: false)
-                    self.loadCaptureDatesIfNeeded()
-                    self.view.window?.makeFirstResponder(self.imageView)
+                    self.reconcileRepairs(outcome)
                     if outcome.failed == 0 {
                         let msg = mode == .renameExtension
                             ? L10n.f("mm.fixedBatchRename", "已修正 %d 张图片的后缀，访达缩略图已恢复", outcome.fixed)

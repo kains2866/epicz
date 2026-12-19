@@ -93,6 +93,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("guide.pauseLUT", "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。"),
                 t("guide.closeLUT", "关闭照片会清除滤镜、眼睛放大记录和检视结果。"),
                 t("mm.sheetTitle", "修复错误的图片后缀") + " · " + t("guide.repair", "修复完成后才能关闭窗口或切换文件夹。"),
+                t("guide.repairSearch", "修复后保留搜索和选区，改名后仍匹配的照片会继续选中。"),
                 tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
                 find,
                 file + SinglePhotoExportPanel.copyTitle + " · " + t("wb.view.single", "单张"),

@@ -1941,6 +1941,7 @@ Trascina una cartella o un'immagine per aprire";
 "guide.pauseLUT" = "L’anteprima LUT si sospende in Galleria, Confronto e Pulizia e riprende quando torni a una foto statica.";
 "guide.closeLUT" = "La chiusura delle foto cancella il filtro, lo zoom sugli occhi e i risultati dell’ispezione.";
 "guide.repair" = "Attendi la fine della riparazione per chiudere la finestra o cambiare cartella.";
+"guide.repairSearch" = "Ricerca e selezione restano attive. Le foto rinominate ancora corrispondenti restano selezionate.";
 "guide.libraryStart" = "Consenti l’accesso a Foto, apri un album e seleziona una foto.";
 "cleanup.confirmAll" = "Spostare %d foto selezionate nel Cestino?";
 "cleanup.scope" = "Sono incluse tutte le categorie. Le foto presenti in più categorie vengono contate una sola volta nel totale.";

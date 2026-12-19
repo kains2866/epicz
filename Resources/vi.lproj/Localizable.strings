@@ -1941,6 +1941,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.pauseLUT" = "Bản xem trước LUT tạm dừng khi xem thư viện ảnh thu nhỏ, so sánh hoặc dọn dẹp và tiếp tục khi trở về ảnh tĩnh.";
 "guide.closeLUT" = "Đóng ảnh sẽ xóa bộ lọc, chế độ phóng to mắt và kết quả kiểm tra.";
 "guide.repair" = "Chờ sửa xong trước khi đóng cửa sổ hoặc đổi thư mục.";
+"guide.repairSearch" = "Giữ nguyên tìm kiếm và lựa chọn. Ảnh đổi tên vẫn được chọn nếu còn khớp.";
 "guide.libraryStart" = "Cho phép truy cập Ảnh, mở album và chọn một ảnh.";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";

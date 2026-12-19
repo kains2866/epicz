@@ -91,6 +91,7 @@ enum FormatMismatch {
         var urlMap: [URL: URL] = [:]
         var firstError: String?
         var failures: [URL: String] = [:]
+        var stamps: [URL: FolderWatcher.Stamp] = [:]
     }
 
     // MARK: - 魔数快速识别
@@ -394,6 +395,7 @@ enum FormatMismatch {
             case .success(let newURL):
                 out.fixed += 1
                 out.urlMap[item.url] = newURL
+                out.stamps[newURL] = FolderWatcher.stamp(of: newURL)
             case .failure(let err):
                 out.failed += 1
                 out.failures[item.url] = err.localizedDescription

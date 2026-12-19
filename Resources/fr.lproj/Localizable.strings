@@ -1941,6 +1941,7 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.pauseLUT" = "L’aperçu LUT est suspendu dans la galerie, la comparaison et le nettoyage. Il reprend au retour sur une photo fixe.";
 "guide.closeLUT" = "Fermer les photos efface le filtre, le zoom sur les yeux et les résultats d’inspection.";
 "guide.repair" = "Attendez la fin de la réparation pour fermer la fenêtre ou changer de dossier.";
+"guide.repairSearch" = "La recherche et la sélection sont conservées. Les photos renommées qui correspondent encore restent sélectionnées.";
 "guide.libraryStart" = "Autorisez l’accès à Photos, ouvrez un album et sélectionnez une photo.";
 "cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";
 "cleanup.scope" = "Toutes les catégories sont incluses. Les photos présentes dans plusieurs catégories ne comptent qu’une fois dans le total.";

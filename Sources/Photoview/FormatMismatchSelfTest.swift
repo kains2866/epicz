@@ -299,6 +299,27 @@ extension ViewerViewController {
         let converted = FormatMismatch.executeBatch(FormatMismatch.scan([jpeg]), mode: .convertToJPEG)
         check(converted.urlMap[jpeg] == jpeg && FormatMismatch.detectRealFormat(jpeg) == .jpeg, "batch JPEG verifies the output")
 
+        let review = root.appendingPathComponent("review")
+        try? fm.createDirectory(at: review, withIntermediateDirectories: true)
+        let chosen = ["a.jpg", "b.jpg"].map { review.appendingPathComponent($0) }
+        for photo in chosen { writeImg(solid, to: photo, uti: UTType.png.identifier) }
+        open(urls: chosen)
+        let search = mountPhotoSearch(engine: EpiczPhotoSearch { _, _ in .init(text: "review") })
+        search?.submit(query: "review", mode: .text)
+        pump(0.4)
+        let originalSession = folderGeneration
+        fixMismatchedExtensions(nil)
+        pump(0.5)
+        let collision = review.appendingPathComponent("b.png")
+        try? Data([19]).write(to: collision)
+        mismatchSheet?.applyClicked()
+        pump(1)
+        let expected = Set([review.appendingPathComponent("a.png"), chosen[1]])
+        check(folderGeneration == originalSession && search?.isMounted == true && folder.current?.url == review.appendingPathComponent("a.png"),
+              "partial repair preserves the search and follows the renamed current photo")
+        check(Set(stripPicked) == expected && (try? Data(contentsOf: collision)) == Data([19]), "selection includes the unchanged failure")
+        search?.close()
+
         print("MISMATCH summary [\(lang)] checks=\(checks) failures=\(failures)")
         fflush(stdout)
         exit(failures == 0 ? 0 : 1)
