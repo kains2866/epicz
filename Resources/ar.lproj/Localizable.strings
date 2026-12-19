@@ -245,6 +245,9 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.suggested" = "إضافة الصور المقترحة إلى قائمة الحذف…";
 "cleanup.ui.pendingCount" = "بانتظار الحذف %d";
 "cleanup.ui.allCount" = "الكل، %d";
+"cleanup.ui.reviewAll" = "مراجعة الكل (%d)…";
+"cleanup.ui.pendingScope" = "تم تحديد %1$d من %2$d · ينطبق على الكل (%2$d)";
+"cleanup.ui.pendingGuide" = "يسري الحذف والإزالة من الألبوم على القائمة بأكملها. اضغط ⌫ لإخراج الصور المحددة فقط من القائمة.";
 "cleanup.ui.keepConflict" = "عدد الصور المحددة التي ستُضاف أيضًا إلى قائمة الحذف: %d.";
 "cleanup.ui.waitForScan" = "في هذا النطاق، انتظر انتهاء الفحص قبل تأكيد الحذف.";
 "cleanup.ui.pendingChecking" = "جارٍ التحقق من الصور المعلّقة. يمكنك حذفها بعد انتهاء التحقق.";

@@ -358,7 +358,7 @@ extension CleanupWindowController {
         if plan.unknownCount == 0 { scope += " · " + ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file) }
         let lastKey = !final ? "stageLast" : run.finished ? "last" : "pendingLast"
         let last = plan.requiresConfirmation && !albumOnly ? cleanupText(lastKey) : ""
-        alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last,
+        alert.informativeText = [scope, final ? pendingScope : "", warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last,
                                  final ? cleanupText("previewFromList") : ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
         let reviewed = final && !run.finished ? run.pendingReview.photos : run.photos
@@ -374,7 +374,9 @@ extension CleanupWindowController {
             names.append((prefixes[photo.id] ?? "") + name + badges)
         }
         let text = CleanupFileList.attach(to: alert, names: names, previewKeys: final ? plan.items.map(\.key) : [])
-        let accept = alert.addButton(withTitle: title)
+        let accept = alert.addButton(withTitle: final && plan.keys.count > 1
+            ? title + " (" + L10n.f("cleanup.ui.allCount", "全部 %d 张", plan.keys.count) + ")" : title)
+        if final { accept.setAccessibilityHelp(pendingScope) }
         accept.hasDestructiveAction = destructive
         accept.keyEquivalent = destructive ? "" : "\r"
         let cancel = alert.addButton(withTitle: L10n.t("alert.cancel", "取消"))

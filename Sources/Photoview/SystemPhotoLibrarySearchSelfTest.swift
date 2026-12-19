@@ -1425,6 +1425,7 @@ final class SearchFakeAssets: LibraryAssets {
 final class SearchFakeLibrary: SystemLibraryProviding {
     var cleanupNamespace: String?
     var deletionProvider: LibraryDeletionProviding?
+    var membershipProvider: SystemPhotoLibraryMembership?
     var canEditAlbumMembership = false
     struct Request {
         let token: Int32

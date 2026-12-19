@@ -257,6 +257,9 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.suggested" = "按推荐加入待删除…";
 "cleanup.ui.pendingCount" = "%d 张待删除";
 "cleanup.ui.allCount" = "全部 %d 张";
+"cleanup.ui.reviewAll" = "审核全部 %d 张…";
+"cleanup.ui.pendingScope" = "已勾选 %1$d / %2$d，操作范围为全部 %2$d 张";
+"cleanup.ui.pendingGuide" = "删除和移出相簿会处理整个列表。按 ⌫ 只取消勾选照片的待删除标记。";
 "cleanup.ui.keepConflict" = "你勾选的照片中，有 %d 张也会加入待删除。";
 "cleanup.ui.waitForScan" = "当前范围需等扫描完成后才能确认删除。";
 "cleanup.ui.pendingChecking" = "正在核对待删除照片。核对完成后才能删除。";

@@ -245,6 +245,9 @@ Return  表示中の画像を名称変更
 "cleanup.ui.suggested" = "おすすめに従って削除予定に追加…";
 "cleanup.ui.pendingCount" = "削除予定 %d 件";
 "cleanup.ui.allCount" = "全 %d 枚";
+"cleanup.ui.reviewAll" = "全%d枚を確認…";
+"cleanup.ui.pendingScope" = "%2$d枚中%1$d枚を選択 · 全%2$d枚が対象";
+"cleanup.ui.pendingGuide" = "削除とアルバムからの削除はリスト全体が対象です。⌫ で選択した写真だけをリストから外せます。";
 "cleanup.ui.keepConflict" = "選択した写真のうち %d 枚も削除予定に追加されます。";
 "cleanup.ui.waitForScan" = "この範囲では、スキャンが完了してから削除を確定できます。";
 "cleanup.ui.pendingChecking" = "削除予定の写真を確認しています。確認が完了すると削除できます。";

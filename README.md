@@ -56,7 +56,7 @@ With the index enabled, you can resume a valid scan within five minutes of closi
 
 With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. Click **Unavailable** to see every pending photo whose preview or original couldn’t be read. Download the originals in Photos, then click **Retry** to check the pending list again. The main scan can stay paused.
 
-In **Pending deletion**, select photos and press `⌫` to take them off the list. The delete and album removal buttons apply to the entire list shown in the confirmation, even if only one photo is selected. Click a filename in the confirmation to leave it and preview that photo. Press `Esc` to return to its position in the grid. You’ll need to confirm the list again. Matching numbers distinguish photos with the same name. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
+In **Pending deletion**, press `⌫` to take only the selected photos off the list. If you select two of five photos, **Review all 5…** still opens the full list. Check the destination, both counts and all five names before confirming deletion or album removal. Click a filename in the confirmation to leave it and preview that photo. Press `Esc` to return to its position in the grid. You’ll need to confirm the list again. Matching numbers distinguish photos with the same name. If a photo has changed or disappeared, use **Actions → Remove unmatched deletion marks** to clear the obsolete marks.
 
 ## Find, edit and deliver photos
 
