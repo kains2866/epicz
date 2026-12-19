@@ -339,7 +339,7 @@ enum CropSelfTest {
 }
 
 extension ViewerViewController {
-    /// --croptest <输出文件夹> <照片文件夹>：照片文件夹里放 img208.jpg、exif.jpg、sony.heic、cam.ARW（有哪个测哪个，会被改动），
+    /// --croptest <输出文件夹> <照片文件夹>：照片文件夹里放 img208.jpg、exif.jpg、sony.heic、cam.ARW 或 cam.dng（有哪个测哪个，会被改动），
     /// 色块测试图（grid.jpg、over.jpg、orient6.jpg、grid.heic）测试自己生成。
     /// 鼠标用合成的事件直接交给裁剪框，按键交给看图视图，保存走底部那条和询问对话框。
     /// 截图和日志带界面语言，换语言用 -AppleLanguages 启动。测完恢复原来的设置
@@ -371,7 +371,7 @@ extension ViewerViewController {
             if let big = ctx.makeImage() { CropSelfTest.write(big, to: dir.appendingPathComponent("big.jpg"), type: .jpeg) }
         }
         // RAW 原文件的指纹：整个测试跑完不能变
-        let rawURL = dir.appendingPathComponent("cam.ARW")
+        let rawURL = dir.appendingPathComponent(has("cam.ARW") ? "cam.ARW" : "cam.dng")
         let rawBefore = fm.fileExists(atPath: rawURL.path) ? CropSelfTest.digest(rawURL) : nil
         // 评分和标记：覆盖保存以后还在不在
         Rating.write(4, to: dir.appendingPathComponent("over.jpg"))
@@ -802,11 +802,11 @@ extension ViewerViewController {
         }
 
         // ---- 9. RAW：原文件不动，另存成 JPEG（不弹询问）
-        if has("cam.ARW") {
+        if has(rawURL.lastPathComponent) {
             var rawBefore: (size: Any?, date: Any?) = (nil, nil)
-            at(0.6) { go("cam.ARW") }
+            at(0.6) { go(rawURL.lastPathComponent) }
             at(3.0) {
-                let a = try? fm.attributesOfItem(atPath: dir.appendingPathComponent("cam.ARW").path)
+                let a = try? fm.attributesOfItem(atPath: rawURL.path)
                 rawBefore = (a?[.size], a?[.modificationDate])
                 enter()
                 self.rotationBar.debugSelectAspect(.square)
@@ -820,13 +820,13 @@ extension ViewerViewController {
             at(0.3) { expect(self.view.window?.attachedSheet == nil, "RAW: no overwrite question") }
             idle {
                 let name = listing().subtracting(before).first ?? "-"
-                let a = try? fm.attributesOfItem(atPath: dir.appendingPathComponent("cam.ARW").path)
+                let a = try? fm.attributesOfItem(atPath: rawURL.path)
                 expect(name == "cam\(cropSuffix).jpg" && fileSize(name) == want && abs(want.width - want.height) <= 1,
                        "RAW saved as \(CropSelfTest.meta(dir.appendingPathComponent(name)))")
                 expect("\(a?[.size] ?? 0)" == "\(rawBefore.size ?? 1)" && "\(a?[.modificationDate] ?? 0)" == "\(rawBefore.date ?? 1)", "RAW original untouched (size \(a?[.size] ?? 0))")
             }
         } else {
-            at(0.1) { log("no cam.ARW in the folder: RAW case skipped") }
+            at(0.1) { log("no cam.ARW or cam.dng in the folder, RAW case skipped") }
         }
 
         // ---- 11. 导出（⌘S 用的那条路）：导出的是看到的样子，拉直角度和裁剪框都算上
@@ -1108,7 +1108,7 @@ extension ViewerViewController {
             expect(m.contains("orient=1") && m.contains("type=public.jpeg"), "mid-save: big.jpg valid after the write | \(m)")
         }
         at(0.3) {
-            if let d = rawBefore { expect(CropSelfTest.digest(rawURL) == d, "RAW cam.ARW is byte-identical after every save in this run") } else { log("RAW cam.ARW not in the photo folder, RAW check skipped") }
+            if let d = rawBefore { expect(CropSelfTest.digest(rawURL) == d, "RAW \(rawURL.lastPathComponent) is byte-identical after every save in this run") } else { log("RAW check skipped, no sample") }
         }
 
         // ---- 10. 视频 / 清理模式下菜单不可用（和拉直原来一样的条件）

@@ -597,6 +597,7 @@ extension ViewerViewController {
         }
         let s = BorderSession(native: imageView.pixelSize)
         border = s
+        refreshModeControls()
         s.onChange = { [weak self] in self?.refreshBorder() }
         s.onCancel = { [weak self] in self?.closeBorder() }
         s.onSave = { [weak self] in self?.saveBorder() }

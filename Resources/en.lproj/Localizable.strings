@@ -1930,6 +1930,7 @@ Drop a folder or image to open";
 "guide.folder" = "Folders";
 "guide.library" = "System Photo Library";
 "guide.folderStart" = "Drag in a folder and browse with the arrow keys. Hold ⌘ and click thumbnails to select multiple photos.";
+"guide.finishFolderEdit" = "In a folder, finish or cancel cropping or adding a border before changing photos or modes.";
 "guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";
 "cleanup.confirmAll" = "Move %d checked photos to the Trash?";
 "cleanup.scope" = "This includes all categories. Photos in multiple categories count only once toward the total.";

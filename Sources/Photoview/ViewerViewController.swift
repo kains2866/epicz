@@ -28,6 +28,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var rotationAutoSaveFailed: URL?
     /// 刚覆盖保存、还在重新载入的文件：视图里的旋转状态要等载入完才清掉，这期间别再存一次
     private var rotationJustSaved: URL?
+    private var savedRotationStamp: FolderWatcher.Stamp?
     /// 正在后台写盘的保存对应的照片；非 nil 时翻页要等它写完，也不开始新的编辑
     private var savingURL: URL?
     /// 加边框中（见 Border.swift）
@@ -200,6 +201,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     var isProcessing = false {
         didSet { if oldValue != isProcessing { refreshExportControl() } }
     }
+    private var batchRenameRunning = false
     private var flashItem: DispatchWorkItem?
     private var isFlashing = false
     private var singleExport: SinglePhotoExportPanel? {
@@ -367,6 +369,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         imageView.onKeyIntercept = { [weak self] event in
             guard let self else { return false }
             if let panel = self.gallery.panel { panel.handle(event); return true }
+            if let action = Shortcuts.action(for: event), action == .rotateCW || action == .rotateCCW,
+               !self.canRotateCanvas { return true }
             #if !FLIPIC_PRO
             if event.isARepeat, Shortcuts.action(for: event) == .beforeAfter { return true }
             #endif
@@ -661,6 +665,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 控件按现在该不该出来直接摆好（不叫出任何一组）：开了 / 关了照片、换了设置、开始放映时用
     private func syncControls() {
+        refreshModeControls()
         let present = folder.current != nil
         fileNameBar.isHidden = !Self.showFileName || !present
         for t in [toolbarView, titleGroup, prevArrowContainer, nextArrowContainer] as [NSView] {
@@ -698,6 +703,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private func beginPeek() -> Bool {
         guard let window = view.window, peekSaved == nil, folder.current != nil,
               !window.styleMask.contains(.fullScreen) else { return false }
+        if holdTransition(.peek, resume: { $0.imageView.enterPeek() }) { return false }
         peekSaved = (window.frame, window.minSize, filmstrip.isHidden, exifPanel.isHidden)
         refreshDefaultPrompt()
         setControlsVisible(false)
@@ -998,6 +1004,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func updateSlideshowButton() {
+        refreshModeControls()
         guard let button = slideshowButton else { return }
         ViewerActionBar.updateSlideshowControl(button, active: slideshowActive)
     }
@@ -2034,6 +2041,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         folder.setCurrentPixelSize(logicalSize)
         lutSourceURL = folder.current?.url
         imageView.set(image: image, logicalSize: logicalSize, resetToFit: resetToFit, isNew: isNew, draft: draft)
+        refreshModeControls()
         if isNew {
             BenchProbe.adopted()
             resumePhotoSearchProjection()
@@ -2184,8 +2192,115 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return "\(shown) \(px) of \(Int(imageView.pixelSize.width))x\(Int(imageView.pixelSize.height)) \(folder.current?.url.lastPathComponent ?? "")"
     }
 
+    private enum Transition { case page, crop, compare, beforeAfter, cleanup, slideshow, peek, gallery }
+    private enum Eligibility { case allowed, resolveRotation, finishTool, unavailable }
+
+    private var canRotateCanvas: Bool {
+        mainViewerActive && !gallery.active && !slideshowActive && !isPeeking && !currentIsVideo &&
+        cleanup == nil && border == nil && !rotationPromptOpen && savingURL == nil && view.window?.attachedSheet == nil
+    }
+
+    private func eligibility(_ transition: Transition) -> Eligibility {
+        guard let window = view.window, window.attachedSheet == nil, !rotationPromptOpen,
+              !gallery.active,
+              cleanup == nil || transition == .page else { return .unavailable }
+        if isStraightening || border != nil { return .finishTool }
+        if transition == .page, let savingURL, savingURL == folder.current?.url { return .resolveRotation }
+        // A batch rename captures its own targets and reconciles later selections by URL.
+        // Never start a rotation save against a path that may be moving.
+        let canPageDuringRename = transition == .page && batchRenameRunning && !imageView.hasPendingRotation
+        guard savingURL == nil, !isProcessing || canPageDuringRename else { return .unavailable }
+        guard folder.current != nil || transition == .cleanup && folder.folderURL != nil else { return .unavailable }
+        switch transition {
+        case .crop:
+            return canRotateCanvas && imageView.canStraighten && !imageView.isHiddenOrHasHiddenAncestor ? .allowed : .unavailable
+        case .compare, .slideshow:
+            guard folder.count >= 2 else { return .unavailable }
+        case .beforeAfter:
+            guard mainViewerActive, !currentIsVideo else { return .unavailable }
+        case .gallery, .peek:
+            guard mainViewerActive, !slideshowActive, !isPeeking else { return .unavailable }
+        case .page:
+            guard mainViewerActive else { return .unavailable }
+        case .cleanup:
+            guard folder.folderURL != nil else { return .unavailable }
+        }
+        return imageView.hasPendingRotation && rotationJustSaved != folder.current?.url ? .resolveRotation : .allowed
+    }
+
+    private func canEnter(_ transition: Transition) -> Bool {
+        switch eligibility(transition) {
+        case .allowed, .resolveRotation: return true
+        case .finishTool, .unavailable: return false
+        }
+    }
+
+    func refreshModeControls() {
+        guard isViewLoaded, view.window != nil else { return }
+        for button in toolbarView.browseButtons {
+            switch button.action {
+            case #selector(straighten(_:)): button.isEnabled = canEnter(.crop)
+            case #selector(toggleSlideshow(_:)): button.isEnabled = slideshowActive || canEnter(.slideshow)
+            case #selector(toggleThumbnailGallery(_:)): button.isEnabled = gallery.active || canEnter(.gallery)
+            default: break
+            }
+        }
+    }
+
+    // Never run the rotation guard on a live crop. It commits geometry when used for window exit.
+    private func holdTransition(_ transition: Transition, resume: @escaping (ViewerViewController) -> Void) -> Bool {
+        switch eligibility(transition) {
+        case .allowed: return false
+        case .unavailable: return true
+        case .finishTool:
+            flash(L10n.t("guide.finishFolderEdit", "在文件夹中切换照片或模式前，请先完成或取消裁剪、加边框操作。"))
+            return true
+        case .resolveRotation: break
+        }
+        guard let current = folder.current, let window = view.window,
+              let source = Straighten.SaveSource(current.url),
+              savingURL == current.url || current.thumbnailStamp == FolderWatcher.stamp(of: current.url) else { return true }
+        let generation = folderGeneration
+        let items = folder.items
+        let selection = filmstrip.collectionView.selectionIndexPaths
+        let anchor = stripAnchor
+        var consumed = false
+        return holdForUnsavedRotation(forcePrompt: true) { [weak self, weak window] in
+            guard !consumed else { return }
+            consumed = true
+            guard let self, let window, self.view.window === window, window.contentViewController === self,
+                  self.folderGeneration == generation, self.folder.current?.url == current.url,
+                  self.eligibility(transition) == .allowed,
+                  source.stillMatches || (self.savedRotationStamp != nil && self.savedRotationStamp == FolderWatcher.stamp(of: current.url)) else { return }
+            if transition != .page {
+                guard self.stripAnchor == anchor, self.filmstrip.collectionView.selectionIndexPaths == selection,
+                      self.folder.count == items.count, zip(self.folder.items, items).allSatisfy({ new, old in
+                          new.url == old.url && (old.url == current.url || new.thumbnailStamp == old.thumbnailStamp)
+                      }), selection.allSatisfy({ path in
+                          guard items.indices.contains(path.item) else { return false }
+                          let item = items[path.item]
+                          return item.url == current.url || item.thumbnailStamp == FolderWatcher.stamp(of: item.url)
+                      }) else { return }
+            }
+            resume(self)
+        }
+    }
+
     func navigate(_ delta: Int, bounceAtBoundary: Bool = true) {
-        if !advancingSlideshow, holdForUnsavedRotation({ [weak self] in self?.navigate(delta, bounceAtBoundary: bounceAtBoundary) }) { return }
+        guard delta != 0, folder.count > 0 else { return }
+        if eligibility(.page) == .resolveRotation {
+            let selected = filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) }
+            let index = selected.count > 1 ? FilmstripSelectionRules.next(in: selected, displayed: folder.index, delta: delta, wrap: Self.wrapAround)
+                : (folder.index + delta + folder.count) % folder.count
+            guard let index, folder.items.indices.contains(index) else { return }
+            let target = folder.items[index]
+            let selection = filmstrip.collectionView.selectionIndexPaths
+            if holdTransition(.page, resume: { viewer in
+                guard viewer.folder.index(of: target.url) == index, viewer.filmstrip.collectionView.selectionIndexPaths == selection,
+                      target.thumbnailStamp == FolderWatcher.stamp(of: target.url) else { return }
+                viewer.navigate(delta, bounceAtBoundary: bounceAtBoundary)
+            }) { return }
+        } else if !canEnter(.page) { return }
         // 缩略图栏里 ⌘ / ⇧ 多选了几张：← → 只在选中的这几张之间跳，多选保留（挑片时对比用）
         if !advancingSlideshow, navigateWithinPicked(delta, bounceAtBoundary: bounceAtBoundary) { return }
         // 手动翻页不带幻灯片的渐变
@@ -2241,7 +2356,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func goTo(_ index: Int) {
-        if index != folder.index, holdForUnsavedRotation({ [weak self] in self?.goTo(index) }) { return }
+        guard folder.items.indices.contains(index), index != folder.index else { return }
+        let target = folder.items[index]
+        if holdTransition(.page, resume: { viewer in
+            guard let index = viewer.folder.index(of: target.url), target.thumbnailStamp == FolderWatcher.stamp(of: target.url) else { return }
+            viewer.goTo(index)
+        }) { return }
         resetSelectionReview()
         lastNavDirection = index >= folder.index ? 1 : -1
         showFirstAfterResort = false
@@ -2261,10 +2381,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func switchRawJPEGMember(_ sender: Any?) {
-        guard canSwitchRawJPEG, let url = folder.current?.url else { return }
-        if holdForUnsavedRotation({ [weak self] in
-            guard let self, self.folder.current?.url == url else { return }
-            self.showOtherRawJPEGMember()
+        guard canSwitchRawJPEG, let url = folder.current?.url, let partner = folder.pairPartner(of: url) else { return }
+        let target = Straighten.SaveSource(partner)
+        if holdTransition(.page, resume: { viewer in
+            guard target?.stillMatches == true, viewer.folder.pairPartner(of: url) == partner else { return }
+            viewer.showOtherRawJPEGMember()
         }) { return }
         showOtherRawJPEGMember()
     }
@@ -3096,22 +3217,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private var canEnterGallery: Bool {
-        mainViewerActive && folder.current != nil && cleanup == nil && border == nil && !isProcessing &&
-        !isStraightening && !imageView.isCropping && !slideshowActive && peekSaved == nil &&
-        !rotationPromptOpen && savingURL == nil && view.window?.attachedSheet == nil && view.window != nil
+        canEnter(.gallery)
     }
 
     @objc func toggleThumbnailGallery(_ sender: Any?) {
         if let panel = gallery.panel { panel.openFocused(); return }
-        guard canEnterGallery, let url = folder.current?.url else { return }
-        // No gallery session exists until the rotation guard succeeds. Cancel and failure leave the viewer live.
-        let generation = folderGeneration
-        let enter = { [weak self] in
-            guard let self, self.canEnterGallery, !self.gallery.active, self.folderGeneration == generation,
-                  self.folder.current?.url == url else { return }
-            self.presentGallery()
-        }
-        if !holdForUnsavedRotation(enter) { enter() }
+        if !holdTransition(.gallery, resume: { $0.presentGallery() }) { presentGallery() }
     }
 
     private func presentGallery() {
@@ -3132,7 +3243,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             if target != nil {
                 let files = self.folder.items
                 let missing = self.session.awaitingRemovalConfirmation
-                guard self.canEnterGallery, let prepared, prepared.matches(files, missing: missing) else {
+                guard !self.isProcessing, self.view.window?.attachedSheet == nil, let prepared, prepared.matches(files, missing: missing) else {
                     self.refreshGallery(); return
                 }
                 if let start = anchor, !panel.snapshot.matches(start, in: .folder(files, self.thumbQueue), at: start)
@@ -3422,9 +3533,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     @objc func toggleCleanup(_ sender: Any?) {
         if let cleanup { cleanup.present(); return }
+        if holdTransition(.cleanup, resume: { $0.toggleCleanup(nil) }) { return }
         guard let parent = view.window, parent.attachedSheet == nil, !isProcessing,
               let folderURL = folder.folderURL else { return }
-        closeBorder()
         exitCompare()
         video.clear()
         photoSearchController?.cancel()
@@ -3643,12 +3754,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     // 转完底部会一直显示「旋转还没保存」和保存按钮（RotationBar），不再只闪一下提示
     @objc func rotateCW(_ sender: Any?) {
-        guard savingURL == nil else { return }
+        guard canRotateCanvas else { return }
         imageView.rotate(clockwise: 1)
     }
 
     @objc func rotateCCW(_ sender: Any?) {
-        guard savingURL == nil else { return }
+        guard canRotateCanvas else { return }
         imageView.rotate(clockwise: -1)
     }
 
@@ -3689,7 +3800,6 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func toggleSlideshow(_ sender: Any?) {
-        exitCompare()
         if slideshowActive {
             stopSlideshow()
         } else {
@@ -3698,10 +3808,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func startSlideshow() {
-        guard folder.count > 1 else {
-            flash(L10n.t("msg.oneImage", "文件夹里只有一张图片"))
-            return
-        }
+        guard !slideshowActive, !holdTransition(.slideshow, resume: { $0.startSlideshow() }) else { return }
+        exitCompare()
+        imageView.endPeek()
         if let window = view.window, !window.styleMask.contains(.fullScreen) {
             window.toggleFullScreen(window)
         }
@@ -3740,7 +3849,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func scheduleSlideshowTimer() {
         slideshow.play(interval: slideshowInterval) { [weak self] in
-            guard let self else { return }
+            guard let self, self.eligibility(.page) == .allowed, self.cleanup == nil else { return }
             // 渐变不超过间隔的 80%，免得上一张还没淡完下一张就来了
             if Self.slideshowFade {
                 self.imageView.pendingFadeDuration = min(Self.slideshowFadeDuration, Double(self.slideshowInterval) * 0.8)
@@ -5190,7 +5299,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }()
 
     private var canOpenBeforeAfterComparison: Bool {
-        guard let url = folder.current?.url, let window = imageView.window,
+        guard canEnter(.beforeAfter), let url = folder.current?.url, let window = imageView.window,
               window.attachedSheet == nil, cleanup == nil, compareView == nil, border == nil,
               !isProcessing, savingURL == nil, !isStraightening, !imageView.isCropping,
               !currentIsVideo else { return false }
@@ -5212,6 +5321,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func openComparison(delivery: DeliveryFolder?) {
         guard canOpenBeforeAfterComparison, !beforeAfterComparison.isActive, let current = folder.current?.url else { return }
+        if holdTransition(.beforeAfter, resume: { $0.openComparison(delivery: delivery) }) { return }
         photoSearchController?.cancel()
         stopSlideshow()
         imageView.endPeek()
@@ -5250,6 +5360,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func enterCompare(_ want: Int, selectionLimit: Int = CompareView.counts.upperBound) {
+        if holdTransition(.compare, resume: { $0.enterCompare(want, selectionLimit: selectionLimit) }) { return }
         #if FLIPIC_PRO
         exitBeforeAfter()
         #else
@@ -6175,6 +6286,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func updateRotationBar() {
+        refreshModeControls()
         guard !isStraightening, border == nil else { return }
         resumePhotoSearchProjection()
         rotationAutoSave?.cancel()
@@ -6205,11 +6317,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// ⇧R：裁剪与拉直。拖裁剪框的手柄、选比例，滑块或 ← → 调角度；回车（或在框里双击）完成、Esc 取消
     @objc func straighten(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil, !isStraightening, border == nil, savingURL == nil else { return }
-        guard !currentIsVideo, imageView.canStraighten else {
-            flash(L10n.t("msg.straightenUnavailable", "视频和动图不能裁剪或拉直"))
-            return
-        }
+        guard canEnter(.crop) else { return }
         rotationAutoSave?.cancel()
         rotationAutoSave = nil
         liveText?.reset()
@@ -6221,6 +6329,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         rotationBar.resetSplitMode()
         #endif
         rotationBar.showStraighten(degrees: imageView.fineDegrees)
+        refreshModeControls()
         syncCropBar()
         updateCropInset()
     }
@@ -6277,7 +6386,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     /// 翻到别的照片前，这张还有没保存的旋转：问一次。返回 true 表示先拦下来，proceed 在用户选完后接着走
-    private func holdForUnsavedRotation(_ proceed: @escaping () -> Void) -> Bool {
+    private func holdForUnsavedRotation(forcePrompt: Bool = false, _ proceed: @escaping () -> Void) -> Bool {
         if isStraightening { finishStraighten(apply: true) }
         // 这张正在写盘：不再问「没保存」，写完再翻
         if let saving = savingURL, saving == folder.current?.url {
@@ -6292,7 +6401,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             saveRotation(then: proceed)
             return true
         }
-        guard imageView.hasPendingRotation, Straighten.remindUnsaved || rotationAutoSaveFailed != nil, !rotationPromptOpen,
+        guard imageView.hasPendingRotation, forcePrompt || Straighten.remindUnsaved || rotationAutoSaveFailed != nil, !rotationPromptOpen,
               let photo = folder.current?.url, let window = view.window, window.attachedSheet == nil else { return false }
         let generation = folderGeneration
         let source = rotationSource(for: photo)
@@ -6303,7 +6412,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         a.addButton(withTitle: L10n.t("rot.save", "保存…"))
         a.addButton(withTitle: L10n.t("rot.discard", "不保存")).hasDestructiveAction = true
         a.addButton(withTitle: L10n.t("rot.bar.cancel", "取消")).keyEquivalent = "\u{1b}"
-        a.showsSuppressionButton = true
+        a.showsSuppressionButton = !forcePrompt
         a.suppressionButton?.title = L10n.t("rot.unsaved.dontAsk", "以后不再提醒")
         a.beginSheetModal(for: window) { [weak self, weak window] r in
             guard let self else { return }
@@ -6415,6 +6524,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if CommandLine.arguments.contains("--cropspeedtest") { NSLog("STRAIGHTEN save begin url=%@ turns=%d deg=%f crop=%@", url.lastPathComponent, turns, degrees, "\(String(describing: crop))") }
         isProcessing = true
         savingURL = url
+        let saveGeneration = folderGeneration
         afterSave = nil
         Straighten.profile?("at.1saveStart", 0)
         flash(L10n.t("msg.rotSaving", "保存中…"), seconds: 3600)
@@ -6426,6 +6536,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             Straighten.profile?("at.2bgStart", 0)
             let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: overwrite, maxLongEdge: maxLongEdge, pairedPartners: partners, source: source)
+            let written = overwrite && out.url == url ? FolderWatcher.stamp(of: url) : nil
             Straighten.profile?("file.done", 0)
             DispatchQueue.main.async {
                 defer { ViewerViewController.folderWrites.leave() }
@@ -6436,6 +6547,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 self.savingURL = nil
                 let queued = self.afterSave
                 self.afterSave = nil
+                guard self.folderGeneration == saveGeneration, self.folder.current?.url == url else { return }
+                self.savedRotationStamp = written
+                defer { self.savedRotationStamp = nil }
+                if let written, written != FolderWatcher.stamp(of: url) { self.flash(RawFileSafety.unverifiedMessage); return }
                 if CommandLine.arguments.contains("--straightentest") || CommandLine.arguments.contains("--croptest") || CommandLine.arguments.contains("--cropspeedtest") {
                     NSLog("STRAIGHTEN saved overwrite=%d result=%@ out=%@", overwrite ? 1 : 0, "\(out.result)", out.url?.lastPathComponent ?? "-")
                 }
@@ -6573,6 +6688,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func runBatchRename(in directory: URL, operation: @escaping () -> BatchRenameEngine.Outcome) {
+        batchRenameRunning = true
         isProcessing = true
         let generation = folderGeneration, selected = actionURLs, current = folder.current?.url
         let selectionToken = selectionRevision
@@ -6582,7 +6698,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             let result = await Task.detached(priority: .userInitiated) { operation() }.value
             if !result.undoGroups.isEmpty { Self.lastBatchRename = result.undoGroups }
             guard let self else { return }
-            defer { self.isProcessing = false }
+            defer { self.batchRenameRunning = false; self.isProcessing = false }
             self.reportBatchRename(result)
             guard self.folderGeneration == generation, self.folder.folderURL == directory else { return }
             if self.photoSearchSelection != nil {
@@ -6963,8 +7079,11 @@ extension ViewerViewController: NSMenuItemValidation {
         }
         if menuItem.action == #selector(toggleCleanup(_:)) {
             menuItem.state = .off
-            return folder.folderURL != nil && !isProcessing
+            return canEnter(.cleanup)
         }
+        if menuItem.action == #selector(straighten(_:)) { return canEnter(.crop) }
+        if [#selector(rotateCW(_:)), #selector(rotateCCW(_:))].contains(menuItem.action) { return canRotateCanvas && folder.current != nil }
+        if [#selector(navigateForward(_:)), #selector(navigateBackward(_:)), #selector(goFirst(_:)), #selector(goLast(_:))].contains(menuItem.action) { return canEnter(.page) }
         if menuItem.action == #selector(restoreLastTrash(_:)) {
             return Self.canRestoreTrash && !isProcessing
         }
@@ -7024,19 +7143,19 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.state = folder.sortReversed ? .on : .off
         } else if menuItem.action == #selector(toggleCompare(_:)) {
             menuItem.state = (compareView?.panes.count ?? 0) == 2 ? .on : .off
-            return folder.count >= 2
+            return menuItem.state == .on || canEnter(.compare)
         } else if menuItem.action == #selector(toggleCompare4(_:)) {
             menuItem.state = compareView?.panes.count == 4 ? .on : .off
-            return folder.count >= 2
+            return menuItem.state == .on || canEnter(.compare)
         } else if menuItem.action == #selector(compareCount(_:)) {
             menuItem.state = compareView?.panes.count == menuItem.tag ? .on : .off
             let selected = filmstrip.collectionView.selectionIndexPaths.count
             let available = compareView == nil && selected >= 2 ? selected : folder.count
-            return cleanup == nil && CompareView.counts.contains(menuItem.tag) && available >= menuItem.tag
+            return menuItem.state == .on || canEnter(.compare) && CompareView.counts.contains(menuItem.tag) && available >= menuItem.tag
         } else if menuItem.action == #selector(compareSelection(_:)) {
             let count = filmstrip.collectionView.selectionIndexPaths.count
             CompareView.updateSelectionTitle(menuItem, count: count)
-            return cleanup == nil && compareView == nil && count >= 2
+            return canEnter(.compare) && compareView == nil && count >= 2
         } else if menuItem.action == #selector(setRatingFilter(_:)) {
             let current: Int = { if case .minRating(let n) = folder.filter { return n }; return folder.filter == nil ? 0 : -1 }()
             menuItem.state = menuItem.tag == current ? .on : .off
@@ -7083,6 +7202,7 @@ extension ViewerViewController: NSMenuItemValidation {
             if menuItem.menu === imageView.menu {
                 menuItem.title = slideshowActive ? L10n.t("menu.slideshowStop", "停止幻灯片放映") : L10n.t("menu.slideshow", "幻灯片放映")
             }
+            return slideshowActive || canEnter(.slideshow)
         } else if menuItem.action == #selector(addBorder(_:)) {
             menuItem.state = border != nil ? .on : .off
             return folder.current != nil && cleanup == nil && !currentIsVideo && imageView.canStraighten && !isStraightening

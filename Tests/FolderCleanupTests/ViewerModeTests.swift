@@ -1,0 +1,112 @@
+import AppKit
+import XCTest
+@testable import Flipic
+
+@MainActor
+final class ViewerModeTests: XCTestCase {
+    private func withViewer(_ body: (ViewerViewController, NSWindow) throws -> Void) throws {
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 48,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let jpeg = try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [:]))
+        for i in 0..<10 { try jpeg.write(to: dir.appendingPathComponent("\(i).jpg")) }
+        let viewer = ViewerViewController()
+        let window = NSWindow(contentViewController: viewer)
+        window.setContentSize(NSSize(width: 820, height: 600))
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { viewer.stopFolderSession(); window.orderOut(nil) }
+        XCTAssertTrue(viewer.folder.open(url: dir))
+        viewer.filmstrip.collectionView.reloadData()
+        viewer.view.layoutSubtreeIfNeeded()
+        viewer.imageView.set(image: bitmap.cgImage, resetToFit: true, isNew: true)
+        try body(viewer, window)
+    }
+
+    func testCropGuardsMenusAndDirectTransitions() throws {
+        try withViewer { v, _ in
+            v.straighten(nil)
+            XCTAssertTrue(v.isStraightening)
+            let current = v.folder.current?.url
+            for action in [#selector(v.toggleCompare(_:)), #selector(v.toggleCompare4(_:)),
+                           #selector(v.toggleSlideshow(_:)), #selector(v.toggleCleanup(_:)),
+                           #selector(v.toggleBeforeAfter(_:)), #selector(v.toggleThumbnailGallery(_:))] {
+                XCTAssertFalse(v.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")), "\(action)")
+            }
+            v.toggleCompare(nil)
+            XCTAssertNil(v.compareView)
+            v.exitCompare()
+            v.imageView.enterPeek()
+            XCTAssertFalse(v.isPeeking)
+            v.imageView.endPeek()
+            v.toggleThumbnailGallery(nil)
+            v.toggleBeforeAfter(nil)
+            XCTAssertTrue(v.mainViewerActive && !v.gallery.active)
+            v.goLast(nil)
+            v.navigate(1)
+            XCTAssertEqual(v.folder.current?.url, current)
+            XCTAssertTrue(v.isStraightening && v.protectsEditDraft)
+        }
+    }
+
+    func testHiddenImageDoesNotStartCropOrPage() throws {
+        try withViewer { v, _ in
+            v.toggleCompare(nil)
+            XCTAssertNotNil(v.compareView)
+            let current = v.folder.current?.url
+            v.straighten(nil)
+            XCTAssertFalse(v.isStraightening)
+            v.navigate(1)
+            XCTAssertEqual(v.folder.current?.url, current)
+            v.exitCompare()
+            v.toggleThumbnailGallery(nil)
+            XCTAssertTrue(v.gallery.active)
+            v.straighten(nil)
+            XCTAssertFalse(v.isStraightening)
+            v.gallery.panel?.onExit?(nil)
+        }
+    }
+
+    func testRotationRequiresDecisionEvenWithRemindersOff() throws {
+        try withViewer { v, window in
+            let remind = Straighten.remindUnsaved, target = Straighten.saveTarget
+            defer { Straighten.remindUnsaved = remind; Straighten.saveTarget = target }
+            Straighten.saveTarget = .ask
+            Straighten.remindUnsaved = false
+            v.rotateCW(nil)
+            v.toggleCompare(nil)
+            XCTAssertNil(v.compareView)
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            window.endSheet(sheet, returnCode: .alertThirdButtonReturn)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            XCTAssertTrue(v.imageView.hasPendingRotation)
+            XCTAssertNil(v.compareView)
+        }
+    }
+
+    func testReplacedSourceAbortsQueuedModeAndPreservesDraft() throws {
+        try withViewer { v, _ in
+            let target = Straighten.saveTarget
+            defer { Straighten.saveTarget = target; Straighten.profile = nil }
+            Straighten.saveTarget = .copy
+            let url = try XCTUnwrap(v.folder.current?.url)
+            let replacement = try Data(contentsOf: url)
+            Straighten.profile = { stage, _ in
+                if stage == "at.2bgStart" { try? replacement.write(to: url, options: .atomic) }
+            }
+            v.rotateCW(nil)
+            v.toggleCompare(nil)
+            XCTAssertTrue(v.isProcessing)
+            let limit = Date(timeIntervalSinceNow: 3)
+            while v.isProcessing && limit.timeIntervalSinceNow > 0 { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            XCTAssertFalse(v.isProcessing)
+            XCTAssertNil(v.compareView)
+            XCTAssertTrue(v.imageView.hasPendingRotation)
+            XCTAssertEqual(v.folder.current?.url, url)
+        }
+    }
+}

@@ -1923,6 +1923,7 @@ Return  重新命名目前圖片
 "guide.folder" = "資料夾";
 "guide.library" = "系統照片圖庫";
 "guide.folderStart" = "拖入檔案夾，用方向鍵瀏覽。按住 ⌘ 點選多張縮圖。";
+"guide.finishFolderEdit" = "在檔案夾中切換照片或模式前，請先完成或取消裁切、加邊框操作。";
 "guide.libraryStart" = "允許取用照片後，打開相簿並點選照片。";
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";
