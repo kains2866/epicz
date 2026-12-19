@@ -145,6 +145,7 @@ final class UpdateProgressWindow: NSWindow {
 
     private func resetActions() {
         offersInstallation = false
+        cancel.identifier = .init("update.cancel")
         install.keyEquivalent = ""
         cancel.keyEquivalent = ""
         onCancel = nil

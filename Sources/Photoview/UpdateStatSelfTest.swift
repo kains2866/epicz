@@ -55,6 +55,14 @@ enum UpdateStatSelfTest {
         checkWindow("blocked")
         progress.installing(reason: nil, resolve: nil, retry: {})
         checkWindow("scheduled")
+        var cancelled = false
+        progress.ready { cancelled = !$0 }
+        func cancelButton(_ view: NSView) -> NSButton? {
+            if view.identifier?.rawValue == "update.cancel" { return view as? NSButton }
+            return view.subviews.lazy.compactMap(cancelButton).first
+        }
+        if let button = progress.contentView.flatMap(cancelButton) { _ = button.sendAction(button.action, to: button.target) }
+        check(cancelled, "returning to Ready resets the Hide action to Cancel")
         progress.failed("Fixture", dismiss: {}, open: { false })
         checkWindow("failed")
         progress.close()
