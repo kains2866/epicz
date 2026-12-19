@@ -4,6 +4,72 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testSlideshowPauseKeysIndicatorAndDeadlines() throws {
+        try withViewer { v, window in
+            let saved = UserDefaults.standard.object(forKey: "slideshowInterval")
+            defer { UserDefaults.standard.set(saved, forKey: "slideshowInterval") }
+            v.diagnostics.setSlideshowInterval(1)
+            v.diagnostics.scheduleSlideshowTimer()
+            let index = v.folder.index
+            @MainActor func key(_ code: UInt16, repeated: Bool = false, flags: NSEvent.ModifierFlags = []) throws {
+                let text = code == 49 ? " " : "\r"
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                    isARepeat: repeated, keyCode: code))
+                v.imageView.keyDown(with: event)
+            }
+            try key(49)
+            try key(49, repeated: true)
+            try key(49, flags: .shift)
+            XCTAssertTrue(v.diagnostics.slideshowPaused)
+            XCTAssertFalse(v.isPeeking)
+            guard v.diagnostics.slideshowPaused else { return }
+            v.flash("test", seconds: 0.1)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 2.7))
+            XCTAssertEqual(v.folder.index, index)
+            let badge = try XCTUnwrap(v.view.subviews.first { $0.identifier?.rawValue == "slideshow.paused" })
+            XCTAssertFalse(badge.isHiddenOrHasHiddenAncestor)
+            XCTAssertFalse(badge.accessibilityLabel()?.isEmpty ?? true)
+            let menu = try XCTUnwrap(v.imageView.menu)
+            NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+            NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+            XCTAssertTrue(v.diagnostics.slideshowPaused)
+            let text = NSTextView(frame: .zero)
+            v.view.addSubview(text)
+            XCTAssertTrue(window.makeFirstResponder(text))
+            try key(36)
+            XCTAssertTrue(v.diagnostics.slideshowPaused)
+            XCTAssertTrue(window.makeFirstResponder(v.imageView))
+            text.removeFromSuperview()
+            try key(36)
+            try key(36, repeated: true)
+            XCTAssertTrue(v.diagnostics.slideshowTimerRunning)
+            XCTAssertTrue(badge.isHiddenOrHasHiddenAncestor || badge.superview == nil)
+            NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+            XCTAssertTrue(v.slideshowHeldByMenu)
+            XCTAssertFalse(v.diagnostics.slideshowPaused)
+            NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+            XCTAssertTrue(v.diagnostics.slideshowTimerRunning)
+            try key(76)
+            XCTAssertTrue(v.diagnostics.slideshowPaused)
+            v.stopSlideshow()
+            XCTAssertTrue(badge.isHiddenOrHasHiddenAncestor || badge.superview == nil)
+            try key(49)
+            XCTAssertTrue(v.isPeeking)
+            v.imageView.endPeek()
+        }
+    }
+
+    func testLibrarySlideshowReplacesDeadlines() {
+        let slideshow = LibrarySlideshow()
+        slideshow.start()
+        var advances = 0
+        for _ in 0..<3 { slideshow.schedule(failed: false, interval: 1) { advances += 1 } }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.25))
+        XCTAssertEqual(advances, 1)
+        slideshow.stop()
+    }
+
     func testHistogramAvoidsControlsAndReturnsAfterPeek() throws {
         try withViewer { v, window in
             v.open(url: try XCTUnwrap(v.folder.current?.url))

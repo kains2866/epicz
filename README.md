@@ -74,6 +74,8 @@ In **Pending deletion**, press `⌫` to take only the selected photos off the li
 
 ## Find, edit and deliver photos
 
+During a slideshow, press `Space` or `Return` to pause or resume. The pause indicator stays visible until you resume or stop.
+
 The histogram moves above visible controls. It hides during Peek or when space runs out and returns automatically.
 
 When selecting text in Info, use the arrow keys to move through the text. Press `Esc` to return to the active comparison pane before paging.

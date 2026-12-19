@@ -114,12 +114,14 @@ enum SystemPhotoLibraryPreviewSelfTest {
             _ = folder.view
             folder.diagnostics.scheduleSlideshowTimer()
             defer { folder.stopSlideshow() }
-            for (code, repeated, paused) in [(36, false, true), (36, true, true), (76, false, false)] {
+            for (code, repeated, paused) in [(36, false, true), (36, true, true), (76, false, false),
+                                             (49, false, true), (49, true, true), (49, false, false)] {
+                let text = code == 49 ? " " : "\r"
                 let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                    windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
                     isARepeat: repeated, keyCode: UInt16(code))!
                 folder.imageView.keyDown(with: key)
-                check(folder.diagnostics.slideshowPaused == paused, "folder slideshow handles Return once per press")
+                check(folder.diagnostics.slideshowPaused == paused, "folder slideshow handles Return and Space once per press")
             }
             let original = Shortcuts.combo(for: .slideshow)
             defer { Shortcuts.set(original, for: .slideshow) }
@@ -551,6 +553,17 @@ enum SystemPhotoLibraryPreviewSelfTest {
         cloud?.finish(.failure)
         tick()
         check(source.mainRequest?.token == cloud?.token, "pause holds a failed slide")
+        for (type, repeated, paused) in [(NSEvent.EventType.keyDown, false, false), (.keyDown, true, false),
+                                         (.keyUp, false, false), (.keyDown, false, true), (.keyUp, false, true)] {
+            if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                isARepeat: repeated, keyCode: 49) { window.sendEvent(event) }
+            check(viewer.slideshow.paused == paused && viewer.peekKey == nil && !canvas.isPeeking,
+                  "Space toggles only once without starting Peek")
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: SlideshowHint.paused.duration + 0.2))
+        check(visibleHint(pauseText, in: viewer.view) && source.mainRequest?.token == cloud?.token,
+              "the pause indicator and current slide persist beyond the hint duration")
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
             window.sendEvent(event)

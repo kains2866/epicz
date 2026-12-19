@@ -2010,6 +2010,7 @@ Drop a folder or image to open";
 "guide.cancelCrop" = "In a folder, Esc or Cancel asks before discarding changes made since you started this crop. Earlier rotations are kept.";
 "guide.pauseLUT" = "The LUT preview pauses in Gallery, Compare and Cleanup. It resumes when you return to a still photo.";
 "guide.histogramSpace" = "The histogram hides temporarily in Peek or when the window is too small.";
+"guide.pauseKeys" = "During a slideshow, press Space or Return to pause or resume.";
 "guide.closeLUT" = "Closing photos clears the filter, eye zoom and inspection results.";
 "guide.repair" = "Wait for repairs to finish before closing the window or switching folders.";
 "guide.repairSearch" = "Repairs keep your search and selection. Renamed photos stay selected if they still match.";

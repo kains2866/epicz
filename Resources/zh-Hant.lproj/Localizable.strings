@@ -2003,6 +2003,7 @@ Return  重新命名目前圖片
 "guide.cancelCrop" = "在檔案夾中調整裁切或拉直後，按 Esc 或點「取消」會先詢問。放棄這次修改會保留先前的旋轉。";
 "guide.pauseLUT" = "進入圖庫、比較或清理模式時暫停 LUT 預覽，回到單張靜態照片後恢復。";
 "guide.histogramSpace" = "貼合預覽或空間不足時，直方圖會暫時隱藏。";
+"guide.pauseKeys" = "播放幻燈片時按空白鍵或 Return 鍵暫停或繼續。";
 "guide.closeLUT" = "關閉照片會清除濾鏡、眼睛放大記錄和檢視結果。";
 "guide.repair" = "修復完成後才能關閉視窗或切換檔案夾。";
 "guide.repairSearch" = "修復後保留搜尋和選取範圍，改名後仍相符的照片會繼續選取。";

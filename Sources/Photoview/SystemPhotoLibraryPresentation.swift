@@ -11,7 +11,9 @@ extension SystemPhotoLibraryViewController {
 
     func configurePresentationKeys() {
         canvas.onKeyUp = { [weak self] event in
-            guard let self, let key = self.peekKey, key.code == event.keyCode else { return false }
+            guard let self else { return false }
+            if self.slideshow.active, ViewerPeekSlideshowCoordinator.isPauseKey(event) { return true }
+            guard let key = self.peekKey, key.code == event.keyCode else { return false }
             self.peekKey = nil
             if event.timestamp - key.time >= ZoomableImageView.springHoldSeconds { self.canvas.endPeek() }
             return true
@@ -19,13 +21,14 @@ extension SystemPhotoLibraryViewController {
     }
 
     func handlePresentationKey(_ event: NSEvent) -> Bool {
-        if slideshow.active, [36, 76].contains(event.keyCode),
-           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-            if !event.isARepeat { toggleSlideshowPause() }
+        if slideshow.active, ViewerPeekSlideshowCoordinator.isPauseKey(event) {
+            peekKey = nil
+            if ViewerPeekSlideshowCoordinator.canTogglePause(event, in: canvas) { toggleSlideshowPause() }
             return true
         }
         switch Shortcuts.action(for: event) {
         case .peek:
+            if slideshow.active { return true }
             if !event.isARepeat, !isPeeking { peekKey = (event.keyCode, event.timestamp) }
             return false
         case .slideshow: return event.isARepeat
@@ -247,9 +250,15 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func toggleSlideshowPause() {
-        guard slideshow.active else { return }
+        guard slideshow.active, slideshow.trackingMenu == nil, view.window?.attachedSheet == nil else { return }
         slideshow.togglePause()
-        flashSlideshowHint(slideshow.paused ? .paused : .resumed)
+        if slideshow.paused {
+            hideSlideHint?.cancel()
+            slideHint.isHidden = true
+            slideshow.pauseIndicator.showPauseIndicator(in: view)
+        } else {
+            flashSlideshowHint(.resumed)
+        }
         updateSlideshow()
     }
 

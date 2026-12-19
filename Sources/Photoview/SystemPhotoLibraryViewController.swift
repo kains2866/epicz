@@ -2943,7 +2943,7 @@ extension SystemPhotoLibraryViewController {
 
     private func slideshowTooltip(_ title: String) -> String {
         let hint = Shortcuts.tooltip(title: title, for: .slideshow)
-        return slideshow.active ? hint + " · " + L10n.t("video.playTip", "播放 / 暂停（回车）") : hint
+        return slideshow.active ? hint + " · " + L10n.t("guide.pauseKeys", "放映中按空格键或回车键暂停或继续。") : hint
     }
 
     private func syncBrowseVisibility(animated: Bool = false) {

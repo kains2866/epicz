@@ -403,24 +403,29 @@ final class ViewerViewController: NSViewController, GalleryHost {
         imageView.onKeyIntercept = { [weak self] event in
             guard let self else { return false }
             if let panel = self.gallery.panel { panel.handle(event); return true }
+            if self.slideshowActive, ViewerPeekSlideshowCoordinator.isPauseKey(event) {
+                if ViewerPeekSlideshowCoordinator.canTogglePause(event, in: self.imageView) { self.toggleSlideshowPause() }
+                return true
+            }
             if let action = Shortcuts.action(for: event), action == .rotateCW || action == .rotateCCW,
                !self.canRotateCanvas { return true }
             #if !FLIPIC_PRO
             if event.isARepeat, Shortcuts.action(for: event) == .beforeAfter { return true }
             #endif
-            if self.slideshowActive, [36, 76].contains(event.keyCode),
-               event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty {
-                if !event.isARepeat { self.toggleSlideshowPause() }
-                return true
-            }
             return self.handleStraightenKey(event) || self.handleBorderKey(event) || self.handleVideoKey(event)
         }
         imageView.onCommand = { [weak self] action in self?.perform(action) }
         imageView.onLUTSourceChange = { [weak self] in self?.refreshLUTPreview() }
         imageView.onLUTPreviewChange = { [weak self] in self?.refreshInspectOverlays() }
-        #if FLIPIC_PRO
-        imageView.onKeyUp = { [weak self] event in self?.filmKeyUp(event) ?? false }
-        #endif
+        imageView.onKeyUp = { [weak self] event in
+            guard let self else { return false }
+            if self.slideshowActive, ViewerPeekSlideshowCoordinator.isPauseKey(event) { return true }
+            #if FLIPIC_PRO
+            return self.filmKeyUp(event)
+            #else
+            return false
+            #endif
+        }
         imageView.onFirstFrame = { [weak self] size in
             self?.folder.setCurrentPixelSize(size)
             self?.updateHUD()
@@ -3924,14 +3929,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func toggleSlideshowPause() {
-        guard slideshowActive else { return }
+        guard slideshowActive, !slideshowHeldByMenu, view.window?.attachedSheet == nil else { return }
         debugPauseToggles += 1
         if slideshow.paused {
             scheduleSlideshowTimer()
             flashSlideshowHint(.resumed)
         } else {
             slideshow.pause()
-            flashSlideshowHint(.paused)
+            flashItem?.cancel()
+            isFlashing = false
+            updateHUD()
+            slideshow.pauseIndicator.showPauseIndicator(in: view)
         }
     }
 
@@ -6529,7 +6537,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     var histogramObstacles: [NSView] {
         [filmstrip, toolbarView, ratingBadge, markBadge, rotationBar, exifPanel, hudView, titleGroup, liveBadge,
-         mismatchBanner] + imageView.subviews.filter { $0 is ViewerLUTPreviewHUD }
+         mismatchBanner, slideshow.pauseIndicator] + imageView.subviews.filter { $0 is ViewerLUTPreviewHUD }
     }
 
     override func viewDidLayout() {

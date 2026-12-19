@@ -9,14 +9,20 @@ final class LibrarySlideshow {
     var trackingMenu: NSMenu?
     private var timer: Timer?
     private(set) var consecutiveFailures = 0
+    let pauseIndicator = ViewerMessageHUD(interactive: false)
 
     func start() { active = true }
-    func togglePause() { paused.toggle() }
+    func togglePause() {
+        guard active, trackingMenu == nil else { return }
+        paused.toggle()
+        if paused { cancelDeadline() } else { pauseIndicator.isHidden = true }
+    }
 
     func stop() {
         cancelDeadline()
         active = false
         paused = false
+        pauseIndicator.isHidden = true
         trackingMenu = nil
         consecutiveFailures = 0
     }
@@ -27,9 +33,12 @@ final class LibrarySlideshow {
     }
 
     func schedule(failed: Bool, interval: Int, advance: @escaping () -> Void) {
-        let deadline = Timer(timeInterval: Double(interval), repeats: false) { [weak self] _ in
+        cancelDeadline()
+        guard active, !paused, trackingMenu == nil else { return }
+        let deadline = Timer(timeInterval: Double(interval), repeats: false) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self, self.active, !self.paused else { return }
+                guard let self, self.timer === timer, self.active, !self.paused, self.trackingMenu == nil else { return }
+                self.timer = nil
                 self.consecutiveFailures = failed ? self.consecutiveFailures + 1 : 0
                 advance()
             }

@@ -1998,6 +1998,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.cancelCrop" = "Trong thư mục, Esc hoặc Hủy sẽ yêu cầu xác nhận trước khi bỏ lần cắt này. Các lần xoay trước vẫn được giữ.";
 "guide.pauseLUT" = "Bản xem trước LUT tạm dừng khi xem thư viện ảnh thu nhỏ, so sánh hoặc dọn dẹp và tiếp tục khi trở về ảnh tĩnh.";
 "guide.histogramSpace" = "Biểu đồ tạm ẩn trong chế độ xem nhanh hoặc khi không đủ chỗ.";
+"guide.pauseKeys" = "Khi trình chiếu, nhấn phím cách hoặc Return để tạm dừng hoặc tiếp tục.";
 "guide.closeLUT" = "Đóng ảnh sẽ xóa bộ lọc, chế độ phóng to mắt và kết quả kiểm tra.";
 "guide.repair" = "Chờ sửa xong trước khi đóng cửa sổ hoặc đổi thư mục.";
 "guide.repairSearch" = "Giữ nguyên tìm kiếm và lựa chọn. Ảnh đổi tên vẫn được chọn nếu còn khớp.";

@@ -8,11 +8,21 @@ import AppKit
     var playing: Bool { state == .playing }
     var paused: Bool { state == .paused }
     var heldByMenu: Bool { state == .trackingMenu }
+    let pauseIndicator = ViewerMessageHUD(interactive: false)
+
+    static func isPauseKey(_ event: NSEvent) -> Bool {
+        [36, 49, 76].contains(event.keyCode) && event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty
+    }
+
+    static func canTogglePause(_ event: NSEvent, in canvas: NSView) -> Bool {
+        !event.isARepeat && canvas.window?.attachedSheet == nil && !(canvas.window?.firstResponder is NSText)
+    }
 
     private func suspend(_ next: State) {
         timer?.invalidate()
         timer = nil
         state = next
+        if !paused { pauseIndicator.isHidden = true }
     }
 
     func stop() { suspend(.stopped) }
