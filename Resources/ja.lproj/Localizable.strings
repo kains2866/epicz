@@ -980,6 +980,7 @@ Return  表示中の画像を名称変更
 "trashhelp.openVolume" = "「%@」のゴミ箱を開く";
 "trashhelp.restoredTitle" = "%d 個のファイルを戻しました";
 "trashhelp.restoredBody" = "Flipic に戻れば表示されます。リストは自動で更新されます。";
+"guide.restoreFolder" = "ファイルを戻した後は、保存先のフォルダを再スキャンしてから整理を続けてください。";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "完了";
 
@@ -987,6 +988,7 @@ Return  表示中の画像を名称変更
 "trashhelp.browse" = "ゴミ箱にある最近の写真を見る";
 "trashbrowse.title" = "ゴミ箱にある写真";
 "trashbrowse.scanning" = "ゴミ箱にある写真を探しています…";
+"trashbrowse.restoring" = "ファイルを戻しています…";
 "trashbrowse.empty" = "一覧にできる写真が見つかりませんでした。macOS ではアプリがこの Mac のゴミ箱を読めないため、Finder で直接開いて確認してください。";
 "trashbrowse.found" = "%d 枚見つかりました";
 "trashbrowse.colName" = "写真";

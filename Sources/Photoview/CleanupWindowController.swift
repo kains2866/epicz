@@ -102,7 +102,23 @@ private final class CleanupPanel: NSWindow {
     private(set) var run: CleanupRun?
     let mutation = CleanupMutation()
     var changed = false
-    var checking = false
+    private var reviewDirectory: RawFileSafety.FileIdentity?
+    private var pendingRecovery = false
+    var checking = false {
+        didSet {
+            if !checking && pendingRecovery && !mutation.isBusy {
+                pendingRecovery = false
+                invalidate()
+            }
+        }
+    }
+    @objc private func trashRestored(_ notification: Notification) {
+        guard !stale, let recovery = notification.object as? Trash.Recovery, recovery.affects(reviewDirectory) else { return }
+        if checking || mutation.isBusy {
+            pendingRecovery = true
+            stale = true // Reject any plan currently waiting for confirmation.
+        } else { invalidate() }
+    }
     var stale = false
     var full = false
     var section = CleanupSection.duplicate
@@ -140,6 +156,7 @@ private final class CleanupPanel: NSWindow {
         window.contentView = CleanupBackground(frame: window.contentLayoutRect)
         build(window.contentView!)
         let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(trashRestored(_:)), name: Trash.didRestore, object: nil)
         notifications.addObserver(self, selector: #selector(parentClosed), name: NSWindow.willCloseNotification, object: parent)
         notifications.addObserver(self, selector: #selector(decisionsChanged), name: CleanupDecisions.didChange, object: nil)
     }
@@ -803,6 +820,9 @@ private final class CleanupPanel: NSWindow {
     }
 
     private func begin(_ source: CleanupSource) {
+        if case .folder(let folder) = source {
+            reviewDirectory = folder.folderURL.flatMap { RawFileSafety.FileIdentity(at: $0, directory: true) }
+        }
         let namespace = source.namespace
         do {
             if decisions == nil || decisionNamespace != namespace {

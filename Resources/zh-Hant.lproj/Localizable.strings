@@ -985,6 +985,7 @@ Return  重新命名目前圖片
 "trashhelp.openVolume" = "打開「%@」的垃圾桶";
 "trashhelp.restoredTitle" = "已放回 %d 個檔案";
 "trashhelp.restoredBody" = "回到 Flipic 就能看到；列表會自動重新整理。";
+"guide.restoreFolder" = "放回檔案後，請重新掃描目標資料夾再繼續清理。";
 "trashhelp.ok" = "好";
 "trashhelp.close" = "完成";
 
@@ -992,6 +993,7 @@ Return  重新命名目前圖片
 "trashhelp.browse" = "看看垃圾桶裡最近的圖片";
 "trashbrowse.title" = "垃圾桶裡的照片";
 "trashbrowse.scanning" = "正在垃圾桶裡找照片…";
+"trashbrowse.restoring" = "正在放回檔案…";
 "trashbrowse.empty" = "沒找到能列出來的照片。本機垃圾桶裡的內容系統不讓 App 讀，可以在 Finder 裡直接看。";
 "trashbrowse.found" = "找到 %d 張";
 "trashbrowse.colName" = "照片";

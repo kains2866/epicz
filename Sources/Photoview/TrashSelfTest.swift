@@ -57,10 +57,36 @@ enum TrashSelfTest {
                 try Data().write(to: file, options: .withoutOverwriting)
                 print("trashtest injected restore conflict")
             }
-            guard TrashBrowserWindowController.moveBackToOriginals(found) == 1,
+            let host = ViewerWindowController()
+            host.showWindow(nil)
+            defer { host.close() }
+            guard let viewer = host.contentViewController as? ViewerViewController else { throw CocoaError(.fileReadUnknown) }
+            viewer.open(url: dir)
+            viewer.debugStopFolderWatcher()
+            viewer.toggleCleanup(nil)
+            let other = ViewerWindowController()
+            other.showWindow(nil)
+            defer { other.close() }
+            guard let untouched = other.contentViewController as? ViewerViewController else { throw CocoaError(.fileReadUnknown) }
+            untouched.open(url: source.deletingLastPathComponent())
+            untouched.debugStopFolderWatcher()
+            let result = await withCheckedContinuation { continuation in
+                TrashBrowserWindowController.recover(found) { continuation.resume(returning: $0) }
+                precondition(Trash.busy)
+            }
+            guard result.count == 1, !Trash.busy, result.outcome.recovery.destinations[file] != nil,
                   !RawFileSafety.pathExists(TrashLedger.fileURL), try Data(contentsOf: file) == bytes else {
                 throw CocoaError(.fileWriteUnknown)
             }
+            let deadline = Date().addingTimeInterval(5)
+            while viewer.folder.index(of: file) == nil && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+            guard viewer.folder.index(of: file) != nil, viewer.cleanup?.stale == true,
+                  untouched.folder.index(of: source) != nil else {
+                print("trashtest FAIL viewer scope destination=\(viewer.folder.count) stale=\(String(describing: viewer.cleanup?.stale)) other=\(untouched.folder.count)")
+                throw CocoaError(.fileReadUnknown)
+            }
+            viewer.cleanup?.finish(nil)
+            print("trashtest verified recovery without watchers, only the destination and its review changed")
             try requireOwner()
             guard let restored = RawFileSafety.FileIdentity(at: file), identity.isSameFile(as: restored),
                   unlink(file.path) == 0, rmdir(source.deletingLastPathComponent().path) == 0 else { throw CocoaError(.fileWriteUnknown) }

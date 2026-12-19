@@ -263,7 +263,25 @@ enum Trash {
         }
     }
 
+    static let didRestore = Notification.Name("epicz.trash.didRestore")
+
+    struct Recovery {
+        let id = UUID()
+        var destinations: [URL: RawFileSafety.FileIdentity] = [:]
+
+        func affects(_ directory: RawFileSafety.FileIdentity?) -> Bool {
+            guard let directory else { return false }
+            return destinations.values.contains { $0.isSameFile(as: directory) }
+        }
+
+        @MainActor func publish() {
+            guard !destinations.isEmpty else { return }
+            NotificationCenter.default.post(name: Trash.didRestore, object: self)
+        }
+    }
+
     struct RestoreOutcome {
+        var recovery = Recovery()
         var restored: Set<URL> = []
         var blockedReason: String?
         var identities: [URL: RawFileSafety.FileIdentity]?
@@ -334,6 +352,10 @@ enum Trash {
                 continue
             }
             do {
+                let parent = RawFileSafety.parent(of: destinations[0])
+                guard let directoryID = RawFileSafety.FileIdentity(at: parent, directory: true) else {
+                    throw RawFileSafety.safetyError(RawFileSafety.unverifiedMessage)
+                }
                 let groupVolumes = group.reduce(into: [URL: String]()) { $0[$1] = originalVolumeUUIDs[$1] }
                 if directory == nil, !groupVolumes.allSatisfy({ original, expected in
                     RawFileSafety.FileIdentity.volumeID(at: RawFileSafety.parent(of: original)) == expected
@@ -350,6 +372,11 @@ enum Trash {
                     continue
                 }
                 out.restored.formUnion(group)
+                if let current = RawFileSafety.FileIdentity(at: parent, directory: true), current.isSameFile(as: directoryID) {
+                    for destination in destinations where RawFileSafety.FileIdentity(at: destination) != nil {
+                        out.recovery.destinations[destination] = current
+                    }
+                }
             } catch {
                 if let failure = error as? RawFileSafety.MoveError, !failure.remaining.isEmpty {
                     out.blockedReason = failure.localizedDescription

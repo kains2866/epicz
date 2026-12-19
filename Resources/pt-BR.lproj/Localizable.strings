@@ -980,6 +980,7 @@ Arraste uma pasta ou imagem para abrir";
 "trashhelp.openVolume" = "Abrir o Lixo de “%@”";
 "trashhelp.restoredTitle" = "%d arquivos restaurados";
 "trashhelp.restoredBody" = "Elas voltarão ao Flipic; a lista se atualiza sozinha.";
+"guide.restoreFolder" = "Após restaurar arquivos, examine a pasta de destino novamente antes de continuar a limpeza.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Concluído";
 
@@ -987,6 +988,7 @@ Arraste uma pasta ou imagem para abrir";
 "trashhelp.browse" = "Ver fotos recentes no Lixo";
 "trashbrowse.title" = "Fotos no Lixo";
 "trashbrowse.scanning" = "Procurando fotos no Lixo…";
+"trashbrowse.restoring" = "Restaurando arquivos…";
 "trashbrowse.empty" = "Nenhuma foto pôde ser listada. O macOS não permite que apps leiam o Lixo deste Mac; abra-o no Finder.";
 "trashbrowse.found" = "%d fotos encontradas";
 "trashbrowse.colName" = "Foto";

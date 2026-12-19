@@ -992,6 +992,7 @@ Drop a folder or image to open";
 "trashhelp.openVolume" = "Open the Trash on “%@”";
 "trashhelp.restoredTitle" = "Restored %d files";
 "trashhelp.restoredBody" = "They will be back in Flipic; the list refreshes automatically.";
+"guide.restoreFolder" = "After restoring files, rescan Cleanup in the destination folder before deleting more photos.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Done";
 
@@ -999,6 +1000,7 @@ Drop a folder or image to open";
 "trashhelp.browse" = "Browse Recent Photos in the Trash";
 "trashbrowse.title" = "Photos in the Trash";
 "trashbrowse.scanning" = "Looking for photos in the Trash…";
+"trashbrowse.restoring" = "Restoring files…";
 "trashbrowse.empty" = "No photos could be listed. macOS does not let apps read the Trash on this Mac; open it in Finder instead.";
 "trashbrowse.found" = "Found %d photos";
 "trashbrowse.colName" = "Photo";

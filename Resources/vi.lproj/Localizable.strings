@@ -980,6 +980,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "trashhelp.openVolume" = "Mở Thùng rác của “%@”";
 "trashhelp.restoredTitle" = "Đã đưa lại %d tệp";
 "trashhelp.restoredBody" = "Chúng sẽ trở lại trong Flipic; danh sách tự động làm mới.";
+"guide.restoreFolder" = "Sau khi khôi phục tệp, hãy quét lại thư mục đích trước khi tiếp tục dọn dẹp.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Xong";
 
@@ -987,6 +988,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "trashhelp.browse" = "Xem ảnh gần đây trong Thùng rác";
 "trashbrowse.title" = "Ảnh trong Thùng rác";
 "trashbrowse.scanning" = "Đang tìm ảnh trong Thùng rác…";
+"trashbrowse.restoring" = "Đang khôi phục tệp…";
 "trashbrowse.empty" = "Không thể liệt kê ảnh nào. macOS không cho ứng dụng đọc Thùng rác của máy Mac này; hãy mở Thùng rác trong Finder.";
 "trashbrowse.found" = "Đã tìm thấy %d ảnh";
 "trashbrowse.colName" = "Ảnh";

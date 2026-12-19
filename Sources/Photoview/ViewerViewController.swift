@@ -243,8 +243,36 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var photoSearchSelection: (current: URL?, picked: [URL], count: Int)?
     private var deferredPhotoSearchResults: [URL]?
     private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
+    private var watchedDirectory: RawFileSafety.FileIdentity?
+    private var recoveryScan: DispatchWorkItem?
+    private var lastRecovery: UUID?
+
+    @objc private func trashRestored(_ note: Notification) {
+        guard let recovery = note.object as? Trash.Recovery, lastRecovery != recovery.id,
+              recovery.affects(watchedDirectory) else { return }
+        lastRecovery = recovery.id
+        scheduleRecoveryScan()
+    }
+
+    private func scheduleRecoveryScan() {
+        guard recoveryScan == nil else { return }
+        let generation = folderGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.recoveryScan = nil
+            guard generation == self.folderGeneration, let url = self.folder.folderURL,
+                  let identity = RawFileSafety.FileIdentity(at: url, directory: true),
+                  self.watchedDirectory?.isSameFile(as: identity) == true else { return }
+            if Trash.busy || self.repairWriting || self.cleanup?.checking == true || self.cleanup?.mutation.isBusy == true {
+                self.scheduleRecoveryScan()
+            } else { self.requestFolderScan() }
+        }
+        recoveryScan = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
     /// 别的软件（Photoshop 等）存了文件夹里的照片，自动换成新的
     private lazy var folderWatcher = FolderWatcher { [weak self] paths in
+        if self?.recoveryScan != nil || Trash.busy { self?.scheduleRecoveryScan(); return }
         // Companion-only edits can leave every displayed photo's stamp unchanged.
         if paths?.contains(where: { ["xmp", "mov"].contains(($0 as NSString).pathExtension.lowercased()) }) != false {
             self?.cleanup?.invalidate()
@@ -459,6 +487,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                                                name: DefaultViewer.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(photosDidOverwrite(_:)),
                                                name: Self.photosOverwritten, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(trashRestored(_:)), name: Trash.didRestore, object: nil)
         // 从 Photoshop 切回来时再对一遍，监听漏掉的（网络盘、外接盘）也能换上
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive(_:)),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -1488,6 +1517,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         filmstrip.collectionView.reloadData()
         filmstrip.scrollTo(index: folder.index)
+        recoveryScan?.cancel()
+        recoveryScan = nil
+        watchedDirectory = folder.folderURL.flatMap { RawFileSafety.FileIdentity(at: $0, directory: true) }
         folderWatcher.watch(folder.folderURL)
         if ok, let dir = folder.folderURL { Recents.note(dir) }
         if ok {
@@ -1896,6 +1928,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func applyFolderScan(_ changes: FolderModel.DiskChanges, confirmed: Set<URL>) {
         if repairWriting { return }
+        if recoveryScan != nil || Trash.busy { scheduleRecoveryScan(); return }
         if changes.sidecars != nil { session.awaitingRemovalConfirmation = changes.missing }
         defer {
             if gallery.active && (!changes.stamps.isEmpty || !changes.added.isEmpty || !changes.folded.isEmpty ||
@@ -1924,9 +1957,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 并排对比、清理模式里先不动，回到看图时（切回来、下次有变化）再对
     private func syncFolderWithDisk(_ r: FolderModel.DiskChanges, confirmed: Set<URL>) {
         #if FLIPIC_PRO
-        guard mainViewerActive, cleanup == nil else { return }
+        guard mainViewerActive, cleanup == nil || cleanup?.stale == true else { return }
         #else
-        guard compareView == nil, cleanup == nil else { return }
+        guard compareView == nil, cleanup == nil || cleanup?.stale == true else { return }
         #endif
         guard r.sidecars != nil || !r.changed.isEmpty else { return }
         if r.sidecars != nil {
@@ -3197,6 +3230,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if let trashWriteError { throw trashWriteError }
     }
 
+    #if DEBUG
     static func restoreRecentTrash() throws -> (TrashRecord, Trash.RestoreOutcome)? {
         try prepareTrashRestore()
         guard let rec = lastTrash else { return nil }
@@ -3204,25 +3238,24 @@ final class ViewerViewController: NSViewController, GalleryHost {
                                 rollbackIdentities: rec.rollbackIdentities)
         do { try retainPendingTrash(rec, after: out) }
         catch { out.blockedReason = [out.blockedReason, error.localizedDescription].compactMap { $0 }.joined(separator: " · ") }
+        out.recovery.publish()
         return (rec, out)
     }
+    #endif
 
-    /// 文件菜单「放回刚才删掉的照片」：文件挪回原处，重新打开那个文件夹
     @objc func restoreLastTrash(_ sender: Any?) {
         guard !isProcessing else { return }
-        let result: (TrashRecord, Trash.RestoreOutcome)?
-        do { result = try Self.restoreRecentTrash() }
-        catch { flash(error.localizedDescription, seconds: 5); return }
-        guard let (rec, out) = result,
-              let dir = (rec.photo ?? rec.moved.keys.first)?.deletingLastPathComponent() else { return }
+        let generation = folderGeneration
+        TrashBrowserWindowController.recover { [weak self] result in
+            guard let self, self.folderGeneration == generation, self.view.window?.isVisible == true else { return }
+            self.reportRecovery(result.outcome)
+        }
+    }
+
+    private func reportRecovery(_ out: Trash.RestoreOutcome) {
         let back = Array(out.restored)
-        let fm = FileManager.default
         let pending = Self.lastTrash?.moved ?? [:]
-        // 单张：显示放回来的那张；批量：留在原来看的那张，它也不在了就打开文件夹
-        let cur = folder.current?.url
-        let show = rec.photo.flatMap { back.contains($0) ? $0 : nil }
-            ?? cur.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil } ?? dir
-        if !back.isEmpty { open(url: show) }
+        guard !back.isEmpty else { flash(out.blockedReason ?? RawFileSafety.unverifiedMessage, seconds: 5); return }
         var msg = Trash.appendingTypes(L10n.f("pro.restored", "已放回 %d 个文件", back.count),
                                        files: back, photoCount: Trash.photoCount(in: back), includeFileCount: false)
         if !pending.isEmpty { msg += " · " + L10n.f("msg.batchFailed", "%d 个文件没能处理", pending.count) }
@@ -4070,6 +4103,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         closeCleanupForTransition()
         liveShare?.cancel()
         folderWatcher.stop()
+        watchedDirectory = nil
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         folderGeneration += 1
         generation += 1
@@ -6041,6 +6075,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         folder.clear()
         exifPanel.endFolderSession()
         folderWatcher.stop()
+        watchedDirectory = nil
         session.pendingRemovalCheck?.cancel()
         video.clear()
         prefetchedURLs.removeAll()

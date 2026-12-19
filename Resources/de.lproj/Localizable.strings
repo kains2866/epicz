@@ -980,6 +980,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "trashhelp.openVolume" = "Papierkorb von „%@“ öffnen";
 "trashhelp.restoredTitle" = "%d Dateien zurückgelegt";
 "trashhelp.restoredBody" = "Sie sind wieder in Flipic; die Liste wird automatisch aktualisiert.";
+"guide.restoreFolder" = "Scanne nach der Wiederherstellung den Zielordner erneut, bevor du weitere Fotos löschst.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Fertig";
 
@@ -987,6 +988,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "trashhelp.browse" = "Fotos im Papierkorb durchsehen";
 "trashbrowse.title" = "Fotos im Papierkorb";
 "trashbrowse.scanning" = "Fotos im Papierkorb werden gesucht …";
+"trashbrowse.restoring" = "Dateien werden wiederhergestellt…";
 "trashbrowse.empty" = "Es konnten keine Fotos aufgelistet werden. macOS erlaubt Apps nicht, den Papierkorb dieses Macs zu lesen; öffnen Sie ihn stattdessen im Finder.";
 "trashbrowse.found" = "%d Fotos gefunden";
 "trashbrowse.colName" = "Foto";

@@ -172,6 +172,7 @@ enum CleanupMutationSelfTest {
         ViewerViewController.lastTrash = .init(moved: entries, photo: independent, trashedIdentities: identities)
         let outcome = try ViewerViewController.restoreRecentTrash()?.1
         try check(outcome?.restored == [independent] && !fm.fileExists(atPath: live[0].path))
+        try check(outcome?.recovery.destinations.keys.map { $0 } == [independent])
         ViewerViewController.reloadTrashRecord()
         try check(ViewerViewController.lastTrash?.moved == entries.filter { live.contains($0.key) })
         try fm.moveItem(at: occupied, to: directory.appendingPathComponent("occupied.mov"))
@@ -258,6 +259,19 @@ enum CleanupMutationSelfTest {
             .init(url: entries[original]!, date: Date(), place: "test", original: original)
         }
         defer { Viewer.lastTrash = nil }
+        let redirected = try entries(["redirected.jpg"])
+        save(redirected)
+        let target = custom.appendingPathComponent("redirected.jpg")
+        try Data("occupied".utf8).write(to: target, options: .withoutOverwriting)
+        let redirects = redirected.keys.map { found($0, redirected) }
+        let redirectedResult = await withCheckedContinuation { continuation in
+            Browser.recover(redirects, to: custom) { continuation.resume(returning: $0) }
+        }
+        guard let actual = redirectedResult.outcome.recovery.destinations.keys.first else { throw Failure.check(#line) }
+        try check(redirectedResult.count == 1 && actual != target && actual.deletingLastPathComponent().path == custom.path)
+        try check(try Data(contentsOf: target) == Data("occupied".utf8))
+        try check(try Data(contentsOf: actual) == Data("redirected.jpg".utf8))
+        try check(Viewer.lastTrash == nil && !Trash.busy)
         let previous = try entries(["reused.jpg"])
         let original = directory.appendingPathComponent("reused.jpg")
         let source = previous[original]!

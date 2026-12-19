@@ -166,6 +166,11 @@ extension ViewerViewController {
             check(false, "Finder open produced a viewer")
             return finish()
         }
+        func undoAndWait() async {
+            opened.undo(nil)
+            // Recovery publishes the ledger on the main thread before releasing its write group.
+            check(await waitFor { !Trash.busy && !opened.isProcessing }, "Undo settled before inspecting or changing its files")
+        }
         check(opened.folder.current?.url == raw && opened.folder.count == fixtureNames.count - 1,
               "explicit RAW opens the RAW in the merged slot")
         let slot = opened.folder.index
@@ -390,7 +395,7 @@ extension ViewerViewController {
                   && Self.lastTrash?.moved[victim] == nil, "Trash cannot adopt a replacement before scan publication")
             release.signal()
             _ = await waitFor { !opened.debugScanningFolder }
-            if Self.lastTrash != nil { opened.undo(nil) }
+            if Self.lastTrash != nil { await undoAndWait() }
             opened.open(url: survivor)
             opened.debugStopFolderWatcher()
             opened.folder.setMarked(true, url: survivor)
@@ -491,7 +496,7 @@ extension ViewerViewController {
                 let didFinish = await waitFor { !opened.isProcessing }
                 check(didFinish && Self.lastTrash == nil && [raw, jpg, sidecar, movie].allSatisfy { fm.fileExists(atPath: $0.path) },
                       "trash refuses the linked group and leaves every original and companion in place")
-                if Self.lastTrash != nil { opened.undo(nil) }
+                if Self.lastTrash != nil { await undoAndWait() }
                 if fm.fileExists(atPath: movie.path) { try fm.removeItem(at: movie) }
 
                 let stash = dir.appendingPathComponent("simulated-trash", isDirectory: true)
@@ -503,7 +508,7 @@ extension ViewerViewController {
                 Self.lastTrash = TrashRecord(moved: [raw: trashedRAW, jpg: trashedJPEG], photo: raw)
                 try fm.removeItem(at: jpg)
                 let originalRAW = try Data(contentsOf: raw)
-                opened.undo(nil)
+                await undoAndWait()
                 check((try? Data(contentsOf: raw)) == originalRAW && !fm.fileExists(atPath: jpg.path)
                       && Self.lastTrash?.moved.count == 2 && fm.fileExists(atPath: trashedJPEG.path),
                       "a conflicting Undo leaves the whole linked group and its recovery record untouched")
@@ -514,7 +519,7 @@ extension ViewerViewController {
                 let independentStash = stash.appendingPathComponent(independent.lastPathComponent)
                 try data.write(to: independentStash)
                 Self.lastTrash = TrashRecord(moved: [independent: independentStash], photo: independent)
-                opened.undo(nil)
+                await undoAndWait()
                 check((try? Data(contentsOf: independent)) == data && Self.lastTrash == nil,
                       "Undo still restores a single unrelated file and clears the record")
                 try fm.removeItem(at: independent)
@@ -528,7 +533,7 @@ extension ViewerViewController {
                 for file in [legacyStash, legacyIndependentStash] { try data.write(to: file) }
                 Self.lastTrash = TrashRecord(moved: [legacyJPEG: legacyStash, legacyIndependent: legacyIndependentStash],
                                              photo: nil)
-                opened.undo(nil)
+                await undoAndWait()
                 check(!fm.fileExists(atPath: legacyJPEG.path) && fm.fileExists(atPath: legacyStash.path)
                       && fm.fileExists(atPath: legacyIndependent.path) && Self.lastTrash?.moved == [legacyJPEG: legacyStash],
                       "Undo skips a legacy JPEG with a case-folded RAW owner and restores an independent file")
@@ -551,7 +556,7 @@ extension ViewerViewController {
                 let browserMoved = TrashBrowserWindowController.moveBack([browserEntry], to: move)
                 check(browserMoved == 0 && fm.fileExists(atPath: incompleteStash.path),
                       "Trash Browser cannot move a blocked legacy member to another folder")
-                opened.undo(nil)
+                await undoAndWait()
                 check(!fm.fileExists(atPath: incomplete.path) && fm.fileExists(atPath: incompleteStash.path)
                       && Self.lastTrash?.moved.count == 2,
                       "Undo retains a legacy photo/XMP group even when the sidecar is missing from Trash")
@@ -569,7 +574,7 @@ extension ViewerViewController {
                 }
                 Self.reloadTrashRecord()
                 check(cleaned.moved.count == 2 && Self.lastTrash?.moved == cleaned.moved, "standalone cleanup records every move before completion")
-                opened.undo(nil)
+                await undoAndWait()
                 let restoredCleanup = await waitFor { standalone.allSatisfy { (try? Data(contentsOf: $0)) == data } }
                 check(restoredCleanup && Self.lastTrash == nil, "cleanup undo restores both originals after reloading the ledger")
                 let trashSafe = url("safe-trash.jpg")
@@ -588,7 +593,7 @@ extension ViewerViewController {
                     try fm.moveItem(at: trashed, to: holder)
                     try data.write(to: trashed)
                     Self.lastTrash = TrashLedger.load()
-                    opened.undo(nil)
+                    await undoAndWait()
                     check(!fm.fileExists(atPath: trashSafe.path) && fm.fileExists(atPath: holder.path)
                           && fm.fileExists(atPath: trashed.path) && Self.lastTrash?.moved[trashSafe] != nil,
                           "Undo leaves a same-path Trash replacement and original record untouched after ledger reload")
@@ -602,7 +607,7 @@ extension ViewerViewController {
                 let didRecheck = await waitFor { !opened.isProcessing }
                 check(didRecheck && fm.fileExists(atPath: solo.path) && fm.fileExists(atPath: newRAW.path)
                       && Self.lastTrash == nil, "trash re-checks a new RAW sibling before using a stale JPEG selection")
-                if Self.lastTrash != nil { opened.undo(nil) }
+                if Self.lastTrash != nil { await undoAndWait() }
                 try fm.removeItem(at: newRAW)
                 opened.open(url: raw)
             }
@@ -662,7 +667,7 @@ extension ViewerViewController {
             check(opened.exportableTargets().isEmpty && !opened.canCopyToFavorite &&
                   opened.filmstrip.collectionView.selectionIndexPaths.isEmpty,
                   "refresh cannot restore an invalid selection for export or delivery")
-            if Self.lastTrash != nil { opened.undo(nil) }
+            if Self.lastTrash != nil { await undoAndWait() }
             opened.filmstripClicked(0, [])
             check(opened.actionURLs == [queued], "explicit reselection enables the current photo")
 
@@ -694,7 +699,7 @@ extension ViewerViewController {
                     check(finished && interrupted && settled && opened.actionURLs.isEmpty && RawFileSafety.pathExists(queued)
                           && (try? Data(contentsOf: rejectedMovie)) == Data([4, 5, 6]) && Self.lastTrash == nil,
                           "a superseded scan cannot reselect a rejected rename group for Trash")
-                    if Self.lastTrash != nil { opened.undo(nil) }
+                    if Self.lastTrash != nil { await undoAndWait() }
                 }
             }
 
@@ -734,12 +739,12 @@ extension ViewerViewController {
                 check(false, "lock legacy XMP fixture")
                 return finish()
             }
-            opened.undo(nil)
+            await undoAndWait()
             _ = chflags(legacySidecar.path, 0)
             check(Self.lastTrash?.moved == legacy && legacy.allSatisfy { original, source in
                 !fm.fileExists(atPath: original.path) && (try? Data(contentsOf: source)) == Data(source.pathExtension.utf8)
             }, "late failure in grouped Undo rolls earlier renames back and retains the full retry record")
-            opened.undo(nil)
+            await undoAndWait()
             check(Self.lastTrash == nil && legacy.allSatisfy { original, source in
                 (try? Data(contentsOf: original)) == Data(original.pathExtension.utf8) && !fm.fileExists(atPath: source.path)
             }, "Undo restores a complete, unambiguous legacy RAW/JPEG/XMP group together")
@@ -823,7 +828,7 @@ extension ViewerViewController {
                 }
                 defer { _ = chflags(crossSidecar.path, 0) }
                 Self.lastTrash = TrashRecord(moved: crossRecord, photo: nil)
-                opened.undo(nil)
+                await undoAndWait()
                 let crossRollbackFiles = Set(try fm.contentsOfDirectory(atPath: crossSource.path))
                 let crossRollbackDestination = try fm.contentsOfDirectory(atPath: crossDir.path)
                 check(Self.lastTrash?.moved == crossRecord && crossRollbackFiles == Set(legacyNames) && crossRollbackDestination.isEmpty
@@ -831,7 +836,7 @@ extension ViewerViewController {
                       && crossRecord.values.allSatisfy { (try? Data(contentsOf: $0)) == crossPayload($0) },
                       "cross-volume Undo rolls back earlier members when the last source is locked and retains the legacy record")
                 _ = chflags(crossSidecar.path, 0)
-                opened.undo(nil)
+                await undoAndWait()
                 let crossRetryFiles = try fm.contentsOfDirectory(atPath: crossSource.path)
                 check(Self.lastTrash == nil && crossRetryFiles.isEmpty && crossRecord.keys.allSatisfy {
                     (try? Data(contentsOf: $0)) == crossPayload($0)

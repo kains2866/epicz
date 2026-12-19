@@ -980,6 +980,7 @@ Trascina una cartella o un'immagine per aprire";
 "trashhelp.openVolume" = "Apri il Cestino di «%@»";
 "trashhelp.restoredTitle" = "Ripristinati %d file";
 "trashhelp.restoredBody" = "Torneranno in Flipic; l’elenco si aggiorna da solo.";
+"guide.restoreFolder" = "Dopo il ripristino, esamina di nuovo la cartella di destinazione prima di continuare la pulizia.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Fine";
 
@@ -987,6 +988,7 @@ Trascina una cartella o un'immagine per aprire";
 "trashhelp.browse" = "Sfoglia le foto recenti nel Cestino";
 "trashbrowse.title" = "Foto nel Cestino";
 "trashbrowse.scanning" = "Cerco le foto nel Cestino…";
+"trashbrowse.restoring" = "Ripristino dei file…";
 "trashbrowse.empty" = "Nessuna foto da elencare. macOS non consente alle app di leggere il Cestino di questo Mac; aprilo nel Finder.";
 "trashbrowse.found" = "%d foto trovate";
 "trashbrowse.colName" = "Foto";

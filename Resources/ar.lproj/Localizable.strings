@@ -980,6 +980,7 @@ Return  إعادة تسمية الصورة الحالية
 "trashhelp.openVolume" = "فتح سلة مهملات «%@»";
 "trashhelp.restoredTitle" = "أُعيد %d ملف";
 "trashhelp.restoredBody" = "ستعود إلى Flipic؛ وتُحدَّث القائمة تلقائيًا.";
+"guide.restoreFolder" = "بعد استعادة الملفات، أعد فحص المجلد الوجهة قبل مواصلة التنظيف.";
 "trashhelp.ok" = "حسنًا";
 "trashhelp.close" = "تم";
 
@@ -987,6 +988,7 @@ Return  إعادة تسمية الصورة الحالية
 "trashhelp.browse" = "استعراض الصور الحديثة في سلة المهملات";
 "trashbrowse.title" = "الصور في سلة المهملات";
 "trashbrowse.scanning" = "جارٍ البحث عن صور في سلة المهملات…";
+"trashbrowse.restoring" = "تجري استعادة الملفات…";
 "trashbrowse.empty" = "تعذّر إدراج أي صورة. لا يسمح macOS للتطبيقات بقراءة سلة المهملات على هذا الـ Mac؛ افتحها في Finder.";
 "trashbrowse.found" = "عُثر على %d صورة";
 "trashbrowse.colName" = "الصورة";

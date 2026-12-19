@@ -980,6 +980,7 @@ Return  Переименовать текущее изображение
 "trashhelp.openVolume" = "Открыть Корзину диска «%@»";
 "trashhelp.restoredTitle" = "Возвращено файлов: %d";
 "trashhelp.restoredBody" = "Они снова появятся в Flipic; список обновится сам.";
+"guide.restoreFolder" = "После восстановления повторно просканируйте папку назначения перед продолжением очистки.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Готово";
 
@@ -987,6 +988,7 @@ Return  Переименовать текущее изображение
 "trashhelp.browse" = "Просмотреть недавние фото в Корзине";
 "trashbrowse.title" = "Фотографии в Корзине";
 "trashbrowse.scanning" = "Поиск фото в Корзине…";
+"trashbrowse.restoring" = "Восстановление файлов…";
 "trashbrowse.empty" = "Не удалось показать ни одного фото. macOS не разрешает приложениям читать Корзину этого Mac; откройте её в Finder.";
 "trashbrowse.found" = "Найдено %d фото";
 "trashbrowse.colName" = "Фото";

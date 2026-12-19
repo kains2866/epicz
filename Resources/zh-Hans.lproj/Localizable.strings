@@ -997,6 +997,7 @@ Esc  先关掉右上角的照片信息
 "trashhelp.openVolume" = "打开「%@」的废纸篓";
 "trashhelp.restoredTitle" = "已放回 %d 个文件";
 "trashhelp.restoredBody" = "回到 Flipic 就能看到；列表会自动刷新。";
+"guide.restoreFolder" = "放回文件后，请重新扫描目标文件夹，再继续清理。";
 "trashhelp.ok" = "好";
 "trashhelp.close" = "好";
 
@@ -1004,6 +1005,7 @@ Esc  先关掉右上角的照片信息
 "trashhelp.browse" = "看看废纸篓里最近的图片";
 "trashbrowse.title" = "废纸篓里的照片";
 "trashbrowse.scanning" = "正在找废纸篓里的照片…";
+"trashbrowse.restoring" = "正在放回文件…";
 "trashbrowse.empty" = "没找到能列出来的照片。本机废纸篓里的照片系统不让 App 读，可以在访达里直接看。";
 "trashbrowse.found" = "找到 %d 张";
 "trashbrowse.colName" = "照片";

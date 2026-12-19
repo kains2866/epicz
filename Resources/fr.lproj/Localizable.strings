@@ -980,6 +980,7 @@ Déposez un dossier ou une image pour ouvrir";
 "trashhelp.openVolume" = "Ouvrir la corbeille de « %@ »";
 "trashhelp.restoredTitle" = "%d fichiers remis en place";
 "trashhelp.restoredBody" = "Ils seront de retour dans Flipic ; la liste se met à jour automatiquement.";
+"guide.restoreFolder" = "Après une restauration, analysez à nouveau le dossier de destination avant de poursuivre le nettoyage.";
 "trashhelp.ok" = "OK";
 "trashhelp.close" = "Terminé";
 
@@ -987,6 +988,7 @@ Déposez un dossier ou une image pour ouvrir";
 "trashhelp.browse" = "Parcourir les photos récentes de la corbeille";
 "trashbrowse.title" = "Photos dans la corbeille";
 "trashbrowse.scanning" = "Recherche des photos dans la corbeille…";
+"trashbrowse.restoring" = "Restauration des fichiers…";
 "trashbrowse.empty" = "Aucune photo n’a pu être répertoriée. macOS ne permet pas aux apps de lire la corbeille de ce Mac ; ouvrez-la plutôt dans le Finder.";
 "trashbrowse.found" = "%d photos trouvées";
 "trashbrowse.colName" = "Photo";

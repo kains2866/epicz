@@ -980,6 +980,7 @@ Return  현재 이미지 이름 변경
 "trashhelp.openVolume" = "“%@”의 휴지통 열기";
 "trashhelp.restoredTitle" = "파일 %d개를 되돌렸습니다";
 "trashhelp.restoredBody" = "Flipic으로 돌아오면 보입니다. 목록은 자동으로 새로 고쳐집니다.";
+"guide.restoreFolder" = "파일을 복원한 후 대상 폴더를 다시 스캔하고 정리를 계속하세요.";
 "trashhelp.ok" = "확인";
 "trashhelp.close" = "완료";
 
@@ -987,6 +988,7 @@ Return  현재 이미지 이름 변경
 "trashhelp.browse" = "휴지통의 최근 사진 보기";
 "trashbrowse.title" = "휴지통에 있는 사진";
 "trashbrowse.scanning" = "휴지통에서 사진을 찾는 중…";
+"trashbrowse.restoring" = "파일 복원 중…";
 "trashbrowse.empty" = "목록으로 보여 줄 사진을 찾지 못했습니다. macOS에서는 앱이 이 Mac의 휴지통을 읽을 수 없으므로 Finder에서 직접 확인하세요.";
 "trashbrowse.found" = "사진 %d장 찾음";
 "trashbrowse.colName" = "사진";

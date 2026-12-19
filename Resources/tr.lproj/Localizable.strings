@@ -980,6 +980,7 @@ Açmak için klasör veya resim sürükleyin";
 "trashhelp.openVolume" = "“%@” Çöp Sepeti’ni aç";
 "trashhelp.restoredTitle" = "%d dosya geri kondu";
 "trashhelp.restoredBody" = "Flipic’te yeniden görünecekler; liste kendiliğinden yenilenir.";
+"guide.restoreFolder" = "Dosyaları geri yükledikten sonra temizliğe devam etmeden önce hedef klasörü yeniden tarayın.";
 "trashhelp.ok" = "Tamam";
 "trashhelp.close" = "Bitti";
 
@@ -987,6 +988,7 @@ Açmak için klasör veya resim sürükleyin";
 "trashhelp.browse" = "Çöp Sepeti’ndeki son fotoğraflara göz at";
 "trashbrowse.title" = "Çöp Sepeti’ndeki Fotoğraflar";
 "trashbrowse.scanning" = "Çöp Sepeti’nde fotoğraf aranıyor…";
+"trashbrowse.restoring" = "Dosyalar geri yükleniyor…";
 "trashbrowse.empty" = "Hiçbir fotoğraf listelenemedi. macOS, uygulamaların bu Mac’teki Çöp Sepeti’ni okumasına izin vermez; onu Finder’da açın.";
 "trashbrowse.found" = "%d fotoğraf bulundu";
 "trashbrowse.colName" = "Fotoğraf";
