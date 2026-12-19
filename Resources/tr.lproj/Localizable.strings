@@ -1963,4 +1963,5 @@ Açmak için klasör veya resim sürükleyin";
 "gallery.previewFailed" = "Önizleme yüklenemedi.";
 "guide.galleryLayout" = "Sığdır, fotoğrafın tamamını gösterir. Doldur, hücreyi doldurmak için küçük resmin kenarlarını kırpar.";
 "guide.gallerySelect" = "Birden çok fotoğraf seçmek için ⌘, bir aralık seçmek için ⇧ tuşunu basılı tutarak tıklayın. Seçim değişikliklerini iptal edip geri dönmek için Esc tuşuna basın.";
+"guide.galleryKeys" = "Ok tuşları tek bir küçük resim seçer. Aralığı genişletmek için Shift’i basılı tutun. Return, görünen seçimi koruyarak odaktaki fotoğrafı açar.";
 "guide.galleryOpen" = "Seçimi koruyarak odaktaki fotoğrafı açmak için ↩ tuşuna basın veya galeri sürgüsünü sonuna kadar sürükleyip bırakın.";

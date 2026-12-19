@@ -1963,4 +1963,5 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "gallery.previewFailed" = "Die Vorschau konnte nicht geladen werden.";
 "guide.galleryLayout" = "„Einpassen“ zeigt das ganze Foto. „Ausfüllen“ beschneidet die Ränder der Miniatur, um das Feld auszufüllen.";
 "guide.gallerySelect" = "Mit ⌘-Klick mehrere Fotos auswählen, mit ⇧-Klick einen Bereich. Esc verwirft die Auswahländerungen und kehrt zurück.";
+"guide.galleryKeys" = "Pfeiltasten wählen ein Miniaturbild aus. Mit Umschalt erweitern Sie die Auswahl. Die Eingabetaste öffnet das fokussierte Foto mit der gezeigten Auswahl.";
 "guide.galleryOpen" = "Drücke ↩ oder lasse den Galerieregler am Anschlag los, um das fokussierte Foto zu öffnen und die Auswahl zu behalten.";

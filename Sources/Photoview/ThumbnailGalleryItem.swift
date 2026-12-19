@@ -137,6 +137,10 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         unsubscribe = pool.request(.init(index: position, pixels: pixels), force: force) { [weak self, weak pool] result in
             guard let self, self.binding == token else { return }
             switch result {
+            case .cancelled:
+                self.requested = 0
+                self.status(nil, nil)
+                return
             case .invalidated:
                 self.binding = nil
                 self.image = nil

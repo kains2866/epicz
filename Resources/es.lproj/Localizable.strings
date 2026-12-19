@@ -1963,4 +1963,5 @@ Arrastra una carpeta o imagen para abrir";
 "gallery.previewFailed" = "No se ha podido cargar la vista previa.";
 "guide.galleryLayout" = "Ajustar muestra la foto completa. Rellenar recorta los bordes de la miniatura para cubrir la celda.";
 "guide.gallerySelect" = "Haz clic con ⌘ para seleccionar varias fotos o con ⇧ para seleccionar un intervalo. Pulsa Esc para volver y descartar los cambios de selección.";
+"guide.galleryKeys" = "Las flechas seleccionan una miniatura. Mantén Mayúsculas para ampliar la selección. Retorno abre la foto enfocada y conserva la selección visible.";
 "guide.galleryOpen" = "Pulsa ↩ o suelta el regulador de la galería en el extremo final para abrir la foto activa y conservar la selección.";
