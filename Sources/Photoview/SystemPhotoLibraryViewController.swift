@@ -2817,6 +2817,7 @@ extension SystemPhotoLibraryViewController {
     }
 
     private func refreshLUTPreview() {
+        if viewerLUT.inheritedLUT == nil { clearLUTPreviewFailure() }
         guard !suspendsOverlays, let original = canvas.unfilteredDisplayImage, let selection = viewerLUT.selection,
               viewerLUT.panel?.exportBlockReason == nil, canUseSavedStill, let item = selected else {
             clearLUTPreview()
@@ -2840,7 +2841,7 @@ extension SystemPhotoLibraryViewController {
 
     private func clearLUTPreview() {
         viewerLUT.preview.cancel()
-        if viewerLUT.selection == nil { clearLUTPreviewFailure() }
+        if viewerLUT.inheritedLUT == nil { clearLUTPreviewFailure() }
         if let original = canvas.unfilteredDisplayImage { canvas.setLUTPreview(nil, for: original) }
     }
 
@@ -3523,7 +3524,7 @@ extension SystemPhotoLibraryViewController {
     private func validatedExportLUT() throws -> EpiczLUTReference? {
         if let reason = viewerLUT.panel?.exportBlockReason { throw LUTUnavailable(reason: reason) }
         if let failure = lutPreviewFailure, failure.itemID == selected?.id { throw LUTUnavailable(reason: failure.reason) }
-        return viewerLUT.selection?.exportReference
+        return viewerLUT.inheritedLUT
     }
 
     func beginExport(_ mode: SinglePhotoExportPanel.Mode, sender: Any?) {

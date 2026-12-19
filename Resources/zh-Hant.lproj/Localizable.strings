@@ -1719,6 +1719,7 @@ Return  重新命名目前圖片
 "menu.exportCopy" = "匯出副本…";
 "exp.copy.lutHint" = "可在 LUT 選單中更改或移除副本的濾鏡。";
 "lut.guide.reuse" = "重複匯入內容相同的 .cube 檔案會選取現有濾鏡。";
+"lut.guide.zero" = "強度設為 0% 時保留所選濾鏡，新輸出不套用濾鏡。";
 "lut.panel.imported" = "已匯入的 LUT";
 "lut.panel.presets" = "預設";
 "lut.panel.working" = "正在處理 LUT…";

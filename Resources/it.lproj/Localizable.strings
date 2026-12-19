@@ -1714,6 +1714,7 @@ Trascina una cartella o un'immagine per aprire";
 "menu.exportCopy" = "Esporta copia…";
 "exp.copy.lutHint" = "Usa il menu LUT per modificare o rimuovere il filtro della copia.";
 "lut.guide.reuse" = "Importando file .cube identici si seleziona il filtro esistente.";
+"lut.guide.zero" = "Allo 0% il filtro resta selezionato. Le nuove esportazioni non lo includono.";
 "lut.panel.imported" = "LUT importate";
 "lut.panel.presets" = "Preset";
 "lut.panel.working" = "Elaborazione della LUT…";

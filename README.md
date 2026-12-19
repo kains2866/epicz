@@ -100,6 +100,8 @@ On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Fl
 
 Importing identical `.cube` files selects the existing filter, even if the filename changed. Different contents with the same name remain separate.
 
+At 0% strength the filter stays selected. New exports from folders or Photos start without it. Saved presets keep their settings.
+
 | What you want to keep | Choose | What happens |
 | --- | --- | --- |
 | An updated version of the current photo | Save | Photos records the edit. You can refine the settings later if epicz can verify the source image and LUT. |

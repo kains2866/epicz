@@ -1714,6 +1714,7 @@ Açmak için klasör veya resim sürükleyin";
 "menu.exportCopy" = "Kopyayı Dışa Aktar…";
 "exp.copy.lutHint" = "Kopyanın filtresini değiştirmek veya kaldırmak için LUT menüsünü kullanın.";
 "lut.guide.reuse" = "Aynı içerikteki .cube dosyaları içe aktarıldığında mevcut filtre seçilir.";
+"lut.guide.zero" = "Yoğunluk %0 olduğunda filtre seçili kalır. Yeni dışa aktarmalara uygulanmaz.";
 "lut.panel.imported" = "İçe aktarılan LUT’lar";
 "lut.panel.presets" = "Ön ayarlar";
 "lut.panel.working" = "LUT işleniyor…";

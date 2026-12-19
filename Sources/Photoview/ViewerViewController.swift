@@ -2151,8 +2151,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return refreshLUTPreview()
     }
 
-    private var activeExportLUT: EpiczLUTReference? {
-        canUseLUTPanel ? viewerLUT.selection?.exportReference : nil
+    var activeExportLUT: EpiczLUTReference? {
+        canUseLUTPanel ? viewerLUT.inheritedLUT : nil
     }
 
     private func clearLUTPreview() {
@@ -2168,7 +2168,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     @discardableResult
     private func refreshLUTPreview() -> Task<Void, Never>? {
-        guard let selection = viewerLUT.selection, viewerLUT.panel?.exportBlockReason == nil,
+        guard let selection = viewerLUT.selection, selection.intensity > 0, viewerLUT.panel?.exportBlockReason == nil,
               let url = lutSourceURL, folder.current?.url == url, canUseLUTPanel,
               loader.cachedInfo(for: url)?.isAnimated != true, !imageView.isShowingDraft,
               let source = imageView.unfilteredDisplayImage else {

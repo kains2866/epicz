@@ -1714,6 +1714,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "menu.exportCopy" = "Kopie exportieren …";
 "exp.copy.lutHint" = "Im LUT-Menü lässt sich der Filter für die Kopie ändern oder entfernen.";
 "lut.guide.reuse" = "Beim erneuten Import identischer .cube-Dateien wird der vorhandene Filter ausgewählt.";
+"lut.guide.zero" = "Bei 0 % bleibt der Filter ausgewählt. Neue Exporte übernehmen ihn nicht.";
 "lut.panel.imported" = "Importierte LUTs";
 "lut.panel.presets" = "Presets";
 "lut.panel.working" = "LUT wird verarbeitet…";

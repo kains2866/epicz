@@ -421,7 +421,7 @@ enum EpiczLUTRenderingSelfTest {
         let currentBytes = try Data(contentsOf: files[0])
         try expect(viewer.imageView.lutPreviewImage == nil && lutPreviewHUD(in: viewer.view) == nil && currentBytes == originalBytes,
                    "a cancelled render reappeared or changed the original file")
-        await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0)))).value
+        try expect(viewer.setViewerLUT(fixture.selection(intensity: 0)) == nil, "zero strength launched a render")
         try expect(lutPreviewHUD(in: viewer.view) == nil, "zero intensity presented an active LUT preview")
         viewer.setViewerLUT(nil)
     }
@@ -448,6 +448,20 @@ enum EpiczLUTRenderingSelfTest {
         let command = NSMenuItem(title: "", action: #selector(viewer.exportAs(_:)), keyEquivalent: "")
         let copyTitle = L10n.t("menu.exportCopy", "导出副本…")
         try expect(viewer.validateMenuItem(command) && command.title == copyTitle, "the file command did not identify the export as a copy")
+        let hidden = fixture.managed.appendingPathExtension("hidden")
+        try FileManager.default.moveItem(at: fixture.managed, to: hidden)
+        viewer.setViewerLUT(fixture.selection(intensity: 0))
+        try expect(viewer.activeExportLUT == nil, "zero strength retained the export reference")
+        viewer.exportAs(nil)
+        let inactive = try unwrap(viewer.exportAccessory, "zero intensity blocked export")
+        try await waitForPreview("zero intensity export sheet did not attach") { window.attachedSheet is NSSavePanel }
+        try inactive.validateConfirmation()
+        try expect(inactive.options.selectedLUT == nil && inactive.options.options.effect == nil,
+                   "zero intensity inherited a missing managed LUT")
+        (window.attachedSheet as? NSSavePanel)?.cancel(nil)
+        try await waitForPreview("zero intensity save panel did not dismiss") { viewer.exportAccessory == nil }
+        try FileManager.default.moveItem(at: hidden, to: fixture.managed)
+        await (try unwrap(viewer.setViewerLUT(fixture.selection(intensity: 0.625)))).value
         viewer.exportAs(nil)
         let accessory = try unwrap(viewer.exportAccessory, "single export accessory did not open")
         try await waitForPreview("save panel did not attach") { window.attachedSheet is NSSavePanel }

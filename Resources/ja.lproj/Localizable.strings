@@ -1714,6 +1714,7 @@ Return  表示中の画像を名称変更
 "menu.exportCopy" = "コピーを書き出す…";
 "exp.copy.lutHint" = "コピーのフィルタを変更または削除するには、LUTメニューを使用します。";
 "lut.guide.reuse" = "同じ内容の .cube ファイルを読み込むと、既存のフィルタが選択されます。";
+"lut.guide.zero" = "強度が 0% の場合、選択は保持されますが、新しい書き出しには適用されません。";
 "lut.panel.imported" = "読み込み済みの LUT";
 "lut.panel.presets" = "プリセット";
 "lut.panel.working" = "LUT を処理中…";
