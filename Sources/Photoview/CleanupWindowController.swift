@@ -40,7 +40,7 @@ private final class CleanupPanel: NSWindow {
     private var deferredLibraryChange = false
     private var deletionFailure: String?
     private var refreshQueued = false
-    private var refreshingLibrary = false
+    private(set) var refreshingLibrary = false
     private var comparisonBeforeSync: [CleanupKey]?
     private var selectionBeforeSync: [CleanupKey]?
     private var sectionChosen = false

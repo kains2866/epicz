@@ -212,6 +212,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.bothHint" = "Bu gruptaki her fotoğrafın mevcut sürümünü tüm gruplarda silinmeye karşı koru.";
 "cleanup.ui.deleteAll" = "Tümünü sil";
 "cleanup.ui.deleteAllHint" = "Seçilmeyenler dahil bu gruptaki silinebilir tüm fotoğrafları silineceklere ekle. Orijinaller şimdilik korunur.";
+"cleanup.ui.queueGroup" = "Gruptaki uygun fotoğrafları silineceklere ekle (%d)";
 "cleanup.ui.ignore" = "Benzer değil";
 "cleanup.ui.ignoreHint" = "Bu iki fotoğrafı artık benzer olarak eşleştirme. Diğer gruplarda silmeye devam edebilirsin.";
 "cleanup.ui.seen" = "Görüldü olarak işaretle";

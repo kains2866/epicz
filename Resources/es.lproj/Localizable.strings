@@ -212,6 +212,7 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.ui.bothHint" = "Proteger la versión actual de cada foto de este grupo para que no se pueda eliminar en ningún grupo.";
 "cleanup.ui.deleteAll" = "Eliminar todas";
 "cleanup.ui.deleteAllHint" = "Marcar para eliminar todas las fotos de este grupo que se puedan eliminar, incluso las no seleccionadas. Los originales se conservan por ahora.";
+"cleanup.ui.queueGroup" = "Marcar para eliminar las fotos aptas del grupo (%d)";
 "cleanup.ui.ignore" = "No se parecen";
 "cleanup.ui.ignoreHint" = "Dejar de considerar similares estas dos fotos. Podrás eliminarlas en otros grupos.";
 "cleanup.ui.seen" = "Marcar como visto";

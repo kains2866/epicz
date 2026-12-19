@@ -247,21 +247,23 @@ extension CleanupWindowController {
                 let skippedText = skipped > 0 ? L10n.f("cleanup.ui.skippedProtected", "跳过 %d 张受保护或不可用的照片", skipped) : ""
                 let checked = key == "keep" && selection.count == 1 && selected.count > 1
                     ? plan.keys.filter { selected.contains($0.id) }.count : 0
-                if suggested || key == "deleteAll" || plan.requiresConfirmation || checked > 0 {
+                if key == "deleteAll" {
+                    guard try stageGroup(plan, skipped: skippedText, run: run, decisions: decisions) else { return }
+                } else {
                     var summary = ""
-                    if key == "deleteAll" {
-                        summary = cleanupText("deleteAllHint")
-                    } else if suggested {
+                    if suggested {
                         let retained = Set(rows.flatMap(\.ids)).subtracting(plan.keys.map(\.id)).count
                         summary = L10n.f("cleanup.ui.keptCount", "保留 %d 张", retained)
                     } else if checked > 0 {
                         summary = L10n.f("cleanup.ui.keepConflict", "你勾选的照片中，有 %d 张也会加入待删除。", checked)
                     }
-                    let warning = [summary, skippedText].filter { !$0.isEmpty }.joined(separator: "\n")
-                    guard confirm(plan, title: cleanupText("stage"), warning: warning, run: run) else { return }
+                    if suggested || plan.requiresConfirmation || checked > 0 {
+                        let warning = [summary, skippedText].filter { !$0.isEmpty }.joined(separator: "\n")
+                        guard confirm(plan, title: cleanupText("stage"), warning: warning, run: run) else { return }
+                    }
+                    guard self.run === run, run.valid, !run.restoring, run.historyCurrent, !stale else { return }
+                    try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
                 }
-                guard self.run === run, run.valid, !run.restoring, run.historyCurrent, !stale else { return }
-                try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
                 let staged = Set(plan.keys.map(\.id))
                 let affected = relatedGroupCount(for: staged)
                 let related = affected > 1 ? L10n.f("cleanup.ui.related", "涉及 %d 个分组", affected) : ""
@@ -281,7 +283,42 @@ extension CleanupWindowController {
                 if remaining > 0 { message += " · " + L10n.f("cleanup.ui.sharedPhoto", "%1$@ 还出现在另外 %2$d 组", photo.name, remaining) }
             }
             feedback(message, undoable: true)
-        } catch { feedback(cleanupText("error")) }
+        } catch CleanupReviewError.stalePlan { feedback(cleanupText("changed")) }
+        catch { feedback(cleanupText("error")) }
+    }
+
+    private func stageGroup(_ plan: CleanupDeletionPlan, skipped: String, run: CleanupRun, decisions: CleanupDecisions) throws -> Bool {
+        guard let host = window, host.isVisible, host.attachedSheet == nil, let group = focused,
+              !refreshingLibrary, !run.restoring, run.valid, run.historyCurrent else { throw CleanupReviewError.stalePlan }
+        let category = section
+        let versions = group.ids.compactMap { run.photos[$0]?.key }
+        guard versions.count == group.ids.count else { throw CleanupReviewError.stalePlan }
+        checking = true
+        defer {
+            checking = false
+            finishLibraryCheck()
+            controls()
+            closeIfDetached()
+        }
+        controls()
+        let title = L10n.f("cleanup.ui.queueGroup", "将本组可删除的 %d 张加入待删除", plan.keys.count)
+        let warning = [cleanupText("deleteAllHint"), skipped].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard confirm(plan, title: title, warning: warning, run: run, destructive: true) else { return false }
+        // runModal spins the main loop. Even protected members belong to the reviewed snapshot.
+        guard window === host, host.isVisible, host.attachedSheet == nil, self.run === run, self.decisions === decisions,
+              !stale, !refreshingLibrary, !mutation.isBusy, !run.restoring, run.valid, run.historyCurrent,
+              section == category, focused?.id == group.id, focused?.ids == group.ids,
+              versions.allSatisfy({ key in
+                  guard let photo = run.photos[key.id], photo.key == key else { return false }
+                  if let file = photo.file { return file.identities.allSatisfy { $0.value.stillMatches($0.key) } }
+                  guard let asset = photo.asset else { return false }
+                  return run.source.provider?.isCurrent(asset) == true
+              }) else { throw CleanupReviewError.stalePlan }
+        let fresh = deletionPlan(ids: Set(group.ids), final: false, run: run, decisions: decisions)
+        guard plan.keys == fresh.keys, plan.items == fresh.items, plan.retained == fresh.retained,
+              plan.requiresConfirmation == fresh.requiresConfirmation else { throw CleanupReviewError.stalePlan }
+        try plan.stage(in: decisions, confirmedLast: plan.requiresConfirmation)
+        return true
     }
 
     private func deletionItem(_ id: String, run: CleanupRun) -> CleanupDeletionItem? {
@@ -312,21 +349,21 @@ extension CleanupWindowController {
     }
 
     private func confirm(_ plan: CleanupDeletionPlan, title: String, warning: String, run: CleanupRun,
-                         destructive: Bool = false, albumOnly: Bool = false) -> Bool {
+                         destructive: Bool = false, final: Bool = false, albumOnly: Bool = false) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
-        var scope = destructive && plan.keys.count > 1
+        var scope = final && plan.keys.count > 1
             ? L10n.f("photoLibrary.batch.all", "「%1$@」中的全部 %2$d 张照片", cleanupText("pending"), plan.keys.count)
             : L10n.f("cleanup.detail.count", "%d 张", plan.keys.count)
         if plan.unknownCount == 0 { scope += " · " + ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file) }
-        let lastKey = !destructive ? "stageLast" : run.finished ? "last" : "pendingLast"
+        let lastKey = !final ? "stageLast" : run.finished ? "last" : "pendingLast"
         let last = plan.requiresConfirmation && !albumOnly ? cleanupText(lastKey) : ""
         alert.informativeText = [scope, warning, plan.hardLinks.isEmpty ? "" : cleanupText("hardlinkNote"), last,
-                                 destructive ? cleanupText("previewFromList") : ""]
+                                 final ? cleanupText("previewFromList") : ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
-        let reviewed = destructive && !run.finished ? run.pendingReview.photos : run.photos
+        let reviewed = final && !run.finished ? run.pendingReview.photos : run.photos
         var prefixes = [String: String]()
-        if destructive {
+        if final {
             for row in rows where !row.pendingPrefix.isEmpty { prefixes[row.id] = row.pendingPrefix }
         }
         var names = [String]()
@@ -336,7 +373,7 @@ extension CleanupWindowController {
             let badges = (item.favorite ? " ♥" : "") + (item.edited ? " ✎" : "") + (item.hardLink ? " · " + cleanupText("hardlink") : "")
             names.append((prefixes[photo.id] ?? "") + name + badges)
         }
-        let text = CleanupFileList.attach(to: alert, names: names, previewKeys: destructive ? plan.items.map(\.key) : [])
+        let text = CleanupFileList.attach(to: alert, names: names, previewKeys: final ? plan.items.map(\.key) : [])
         let accept = alert.addButton(withTitle: title)
         accept.hasDestructiveAction = destructive
         accept.keyEquivalent = destructive ? "" : "\r"
@@ -373,7 +410,8 @@ extension CleanupWindowController {
             return Set(self.rows.flatMap(\.ids)) == ids
         }
         let revision = mutation.fileRevision
-        let finish: (Set<String>, String?) -> Void = { [self] succeeded, message in
+        let finish: (Set<String>, String?) -> Void = { [weak self] succeeded, message in
+            guard let self else { return }
             checking = false
             defer { closeIfDetached() }
             if !succeeded.isEmpty || mutation.fileRevision != revision {
@@ -395,7 +433,7 @@ extension CleanupWindowController {
             checking = true; controls()
             run.pendingReview.delete(ids: ids, run: run, decisions: decisions, mutation: mutation,
                 whileCurrent: sameQueue, confirm: { plan in
-                    confirm(plan, title: title, warning: warning, run: run, destructive: true)
+                    confirm(plan, title: title, warning: warning, run: run, destructive: true, final: true)
                 }, completion: finish)
             return
         }
@@ -409,7 +447,7 @@ extension CleanupWindowController {
             notice.stringValue = cleanupText("changed"); return
         }
         checking = true; controls()
-        guard confirm(plan, title: title, warning: warning, run: run, destructive: true, albumOnly: albumOnly) else {
+        guard confirm(plan, title: title, warning: warning, run: run, destructive: true, final: true, albumOnly: albumOnly) else {
             checking = false; finishLibraryCheck(); controls(); closeIfDetached(); return
         }
         let current = { [weak self] in
@@ -473,7 +511,8 @@ extension CleanupWindowController {
         guard mutation.hasUndo(after: decisions?.lastUndoTime) else { undoReview(); return }
         checking = true
         controls()
-        mutation.undo { [self] message in
+        mutation.undo { [weak self] message in
+            guard let self else { return }
             checking = false
             changed = true; invalidate(); notice.stringValue = message ?? ""
             closeIfDetached()

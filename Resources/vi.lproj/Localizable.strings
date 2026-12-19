@@ -212,6 +212,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.bothHint" = "Bảo vệ phiên bản hiện tại của mọi ảnh trong nhóm này để không thể xóa chúng ở bất kỳ nhóm nào.";
 "cleanup.ui.deleteAll" = "Xóa tất cả";
 "cleanup.ui.deleteAllHint" = "Thêm tất cả ảnh có thể xóa trong nhóm này vào danh sách chờ xóa, kể cả ảnh chưa chọn. Ảnh gốc vẫn được giữ lại lúc này.";
+"cleanup.ui.queueGroup" = "Thêm ảnh có thể xóa trong nhóm vào danh sách chờ xóa (%d)";
 "cleanup.ui.ignore" = "Không giống nhau";
 "cleanup.ui.ignoreHint" = "Không còn coi hai ảnh này là giống nhau. Bạn vẫn có thể xóa chúng trong các nhóm khác.";
 "cleanup.ui.seen" = "Đánh dấu đã xem";

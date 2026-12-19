@@ -748,7 +748,7 @@ import PhotoKitProtocolCore
                                   "the last-copy warning distinguishes queuing from final deletion")
                         }
                         let capture = expected == cleanupText("deleteAllHint") ? "delete-all" : "keep-conflict"
-                        capturePanel(panel, controller !== review ? "album-removal" : destructive ? "pending-files" : capture)
+                        capturePanel(panel, controller !== review ? "album-removal" : destructive && expected != cleanupText("deleteAllHint") ? "pending-files" : capture)
                         if controller !== review {
                             let names = descendants(content).compactMap { $0 as? NSTextView }.first { $0.string.contains("IMG_") }
                             check(names?.string == "#1 · IMG_0003.JPG\n#2 · IMG_0003.JPG", "the confirmation identifies the two same-name photos in grid order")
@@ -1033,8 +1033,10 @@ import PhotoKitProtocolCore
                     MainActor.assumeIsolated {
                         guard let content = NSApp.modalWindow?.contentView else { return }
                         let buttons = descendants(content).compactMap { $0 as? NSButton }
-                        check(buttons.contains { $0.title == cleanupText("stage") }, "Delete all confirms staging only")
-                        NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                        let accept = buttons.first(where: \.hasDestructiveAction)
+                        check(accept?.title == L10n.f("cleanup.ui.queueGroup", "将本组可删除的 %d 张加入待删除", keys.count),
+                              "Delete all confirms the eligible count and staging only")
+                        if let accept { accept.performClick(nil) } else { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
                     }
                 }
                 RunLoop.main.add(timer, forMode: .modalPanel)
@@ -1080,7 +1082,51 @@ import PhotoKitProtocolCore
             action("undo")?.performClick(nil)
             check(review.focused?.id == group.id && review.decisions?.staged.isEmpty == true,
                   "Undo returns to the three-photo comparison")
-            cancelConfirmation("Delete all", destructive: false, expected: cleanupText("deleteAllHint")) { action("deleteAll")?.performClick(nil) }
+            cancelConfirmation("Delete all", destructive: true, expected: cleanupText("deleteAllHint")) { action("deleteAll")?.performClick(nil) }
+            guard let groupStore = review.decisions, let member = review.run?.photos[group.ids[0]] else { return 1 }
+            let other = groupStore.makeSession()
+            for change in ["Return", "Escape", "group", "order", "lock"] {
+                let before = groupStore.staged
+                var presented = false
+                let timer = Timer(timeInterval: 0.15, repeats: true) { _ in
+                    MainActor.assumeIsolated {
+                        guard let alert = NSApp.modalWindow, let root = alert.contentView else { return }
+                        if presented { NSApp.abortModal(); return }
+                        presented = true
+                        check(review.checking && !review.windowShouldClose(window) && action("deleteAll")?.isEnabled == false,
+                              "group confirmation blocks reentry and close")
+                        check((alert.initialFirstResponder as? NSButton)?.keyEquivalent == "\u{1b}", "Cancel has initial focus")
+                        check(descendants(root).compactMap { $0 as? NSTextView }.allSatisfy {
+                            $0.string.isEmpty || $0.textStorage?.attribute(.link, at: 0, effectiveRange: nil) == nil
+                        }, "staging has no final-review links")
+                        if review.checking { review.performReviewAction("deleteAll"); review.finish(nil) }
+                        if change == "Return" || change == "Escape" {
+                            let chars = change == "Return" ? "\r" : "\u{1b}"
+                            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                windowNumber: alert.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                isARepeat: false, keyCode: change == "Return" ? 36 : 53) { alert.sendEvent(event) }
+                            return
+                        }
+                        if change == "group" { review.focused = CleanupRow(id: "other", ids: group.ids, title: group.title) }
+                        if change == "order" { review.focused?.ids.reverse() }
+                        if change == "lock" { try? other.setLocked(true, for: member.key) }
+                        NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .modalPanel)
+                review.performReviewAction("deleteAll")
+                timer.invalidate()
+                check(presented && !review.checking && groupStore.staged == before && window.isVisible && !review.changed,
+                      "\(change) leaves the queue and originals untouched and releases the lock")
+                if groupStore.staged != before { review.undoReview() }
+                if change == "lock" { try? other.undo() }
+                review.focused = group
+                review.refresh()
+            }
+            check(groupStore.history.isEmpty && probe.calls == 0 && group.ids.allSatisfy { id in
+                guard let url = review.run?.photos[id]?.file?.urls.first else { return false }
+                return (try? Data(contentsOf: url)) == data
+            }, "cancelled and stale group staging make no file or library writes")
             queueGroup(group.ids)
             for (code, character, category) in [(UInt16(1), "s", CleanupSection.later), (11, "b", .kept)] {
                 check(review.helpContext.lines.contains { $0.hasPrefix("↑") } && !review.helpContext.lines.contains { $0.hasPrefix("X ") },
@@ -1839,6 +1885,25 @@ import PhotoKitProtocolCore
             multiWindow.sendEvent(event)
         }
         check(Set(decisions.staged.map(\.id)) == Set(group.ids.suffix(2)), "the shortcut queues exactly the two advertised photos")
+        multi.undoReview()
+        modalCheck.invalidate() // The following confirmation is intentional.
+        guard let replaced = run.photos[keep]?.file?.urls.first else { return 1 }
+        let priorHistory = decisions.history
+        let replacement = Data("same name, new version".utf8)
+        let replaceTimer = Timer(timeInterval: 0.1, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                try? replacement.write(to: replaced, options: .atomic)
+                NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            }
+        }
+        RunLoop.main.add(replaceTimer, forMode: .modalPanel)
+        multi.performReviewAction("deleteAll")
+        replaceTimer.invalidate()
+        check(!multi.checking && decisions.staged.isEmpty && decisions.history == priorHistory &&
+              (try? Data(contentsOf: replaced)) == replacement && run.order.allSatisfy { id in
+                  guard let url = run.photos[id]?.file?.urls.last else { return false }
+                  return (try? Data(contentsOf: url)) == Data("fixture metadata".utf8)
+              }, "a same-name replacement rejects the whole group and preserves companions")
         multi.finish(nil)
         owner.close()
         NSLog("CLEANUP summary failures=%d", failures)

@@ -212,6 +212,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.bothHint" = "Protéger la version actuelle de chaque photo de ce groupe contre la suppression dans tous les groupes.";
 "cleanup.ui.deleteAll" = "Tout supprimer";
 "cleanup.ui.deleteAllHint" = "Ajouter aux suppressions toutes les photos admissibles de ce groupe, même celles qui ne sont pas cochées. Les originaux sont conservés pour le moment.";
+"cleanup.ui.queueGroup" = "Ajouter les photos admissibles du groupe aux suppressions (%d)";
 "cleanup.ui.ignore" = "Non similaires";
 "cleanup.ui.ignoreHint" = "Ne plus considérer ces deux photos comme similaires. Vous pourrez toujours les supprimer dans d’autres groupes.";
 "cleanup.ui.seen" = "Marquer comme vu";

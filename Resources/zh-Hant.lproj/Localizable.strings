@@ -212,6 +212,7 @@ Return  重新命名目前圖片
 "cleanup.ui.bothHint" = "保護本組所有照片的目前版本。其他群組也無法將它們加入待刪除清單。";
 "cleanup.ui.deleteAll" = "都刪除";
 "cleanup.ui.deleteAllHint" = "將本組所有符合條件的照片加入待刪除清單，包括未勾選的照片。暫時保留原始檔。";
+"cleanup.ui.queueGroup" = "將本組可刪除的 %d 張加入待刪除清單";
 "cleanup.ui.ignore" = "不相似";
 "cleanup.ui.ignoreHint" = "不再將這兩張照片視為相似。仍可在其他群組中刪除它們。";
 "cleanup.ui.seen" = "標示為已看過";

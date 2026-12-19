@@ -224,6 +224,7 @@ Drop a folder or image to open";
 "cleanup.ui.bothHint" = "Protect the current version of every photo in this group from deletion in all groups.";
 "cleanup.ui.deleteAll" = "Delete all";
 "cleanup.ui.deleteAllHint" = "Add every eligible photo in this group to pending deletion, including unchecked photos. Originals stay in place for now.";
+"cleanup.ui.queueGroup" = "Queue eligible photos in this group for deletion (%d)";
 "cleanup.ui.ignore" = "Not similar";
 "cleanup.ui.ignoreHint" = "Stop matching these two photos as similar. You can still delete them in other groups.";
 "cleanup.ui.seen" = "Mark as seen";

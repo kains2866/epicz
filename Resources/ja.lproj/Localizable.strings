@@ -212,6 +212,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.bothHint" = "このグループの全写真の現在のバージョンを保護します。他のグループでも削除予定に追加できなくなります。";
 "cleanup.ui.deleteAll" = "すべて削除";
 "cleanup.ui.deleteAllHint" = "未選択の写真も含め、このグループの削除可能な写真をすべて削除予定に追加します。オリジナルはまだ削除されません。";
+"cleanup.ui.queueGroup" = "このグループの削除可能な写真を削除予定に追加（%d枚）";
 "cleanup.ui.ignore" = "似ていない";
 "cleanup.ui.ignoreHint" = "この2枚を類似写真として扱わないようにします。他のグループでは引き続き削除できます。";
 "cleanup.ui.seen" = "確認済みにする";

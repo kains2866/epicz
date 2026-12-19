@@ -212,6 +212,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.bothHint" = "Die aktuelle Version jedes Fotos dieser Gruppe in allen Gruppen vor dem Löschen schützen.";
 "cleanup.ui.deleteAll" = "Alle löschen";
 "cleanup.ui.deleteAllHint" = "Alle infrage kommenden Fotos dieser Gruppe zum Löschen vormerken, auch nicht ausgewählte. Die Originale bleiben vorerst erhalten.";
+"cleanup.ui.queueGroup" = "Geeignete Fotos dieser Gruppe zum Löschen vormerken (%d)";
 "cleanup.ui.ignore" = "Nicht ähnlich";
 "cleanup.ui.ignoreHint" = "Diese beiden Fotos nicht mehr als ähnlich einstufen. In anderen Gruppen kannst du sie weiterhin löschen.";
 "cleanup.ui.seen" = "Als gesehen markieren";

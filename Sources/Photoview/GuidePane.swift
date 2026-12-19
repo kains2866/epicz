@@ -161,6 +161,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 ].joined(separator: " · "), ContextHelp.cleanupKeys,
             ] + ContextHelp.reviewKeys + [
                 "⌘Z   " + cleanupText("undo"),
+                cleanupText("deleteAll") + " · " + cleanupText("deleteAllHint") + "   Esc → " + t("alert.cancel", "取消"),
                 cleanupText("stage") + " → " + cleanupText("pending") + " → " + cleanupText("confirm"),
                 cleanupText("remove") + " / " + cleanupText("delete") + " · " + cleanupText("warning"),
                 t("set.cleanupIndex.retention", "清理索引保留") + " · " + t("set.cleanupIndex.note", ""),

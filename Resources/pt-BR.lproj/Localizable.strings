@@ -212,6 +212,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.bothHint" = "Proteja a versão atual de cada foto deste grupo contra exclusão em todos os grupos.";
 "cleanup.ui.deleteAll" = "Excluir todas";
 "cleanup.ui.deleteAllHint" = "Marque para exclusão todas as fotos elegíveis deste grupo, inclusive as não selecionadas. Os originais serão mantidos por enquanto.";
+"cleanup.ui.queueGroup" = "Marcar para exclusão as fotos elegíveis deste grupo (%d)";
 "cleanup.ui.ignore" = "Não são semelhantes";
 "cleanup.ui.ignoreHint" = "Deixe de considerar estas duas fotos semelhantes. Ainda é possível excluí-las em outros grupos.";
 "cleanup.ui.seen" = "Marcar como visto";

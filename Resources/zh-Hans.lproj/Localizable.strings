@@ -224,6 +224,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.bothHint" = "保护本组所有照片的当前版本。其他组也不能将它们加入待删除。";
 "cleanup.ui.deleteAll" = "都删除";
 "cleanup.ui.deleteAllHint" = "将本组所有符合条件的照片加入待删除，包括未勾选的照片。原件暂时保留。";
+"cleanup.ui.queueGroup" = "将本组可删除的 %d 张加入待删除";
 "cleanup.ui.ignore" = "不相似";
 "cleanup.ui.ignoreHint" = "不再将这两张照片判为相似。仍可在其他组中删除它们。";
 "cleanup.ui.seen" = "标为已看";
