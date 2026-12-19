@@ -32,6 +32,8 @@ Press `Return` to apply a crop. If you changed the crop or angle, `Esc` and **Ca
 
 In the gallery, an arrow key selects one thumbnail. Hold `Shift` to extend the selection. `Return` keeps the selection shown on screen.
 
+The `+` and `−` buttons and zoom shortcuts stop at the grid limits. To open a photo with the slider, drag past the largest grid size and release.
+
 Choose **View → Thumbnail Gallery** (`⇧⌘T` by default) in a folder or album. **Fit** shows the whole photo. **Fill** crops thumbnail edges to fill each cell. Command-click individual photos or Shift-click a range. Press `Return` or release the gallery slider at the far end to open the focused photo and keep your selection. Press `Esc` to return with your previous selection. Under **Settings → Viewing**, the gallery size slider stops at the largest grid size.
 
 When you select multiple items, the gallery shows how many are selected out of the current results. A clock indicates a pending preview, a cloud indicates an iCloud item, and a warning triangle indicates that the preview failed. Click **Retry** or press `Space` on the focused thumbnail to check again locally. Open the item in single view to request a download.

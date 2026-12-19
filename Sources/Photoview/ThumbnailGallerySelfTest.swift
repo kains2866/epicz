@@ -124,6 +124,13 @@ enum ThumbnailGallerySelfTest {
         let savedSize = GalleryPreferences.size
         GalleryPreferences.size = 1
         SettingsWindowController.notify(.gallery)
+        zoom.larger()
+        zoom.larger()
+        check(opened == nil && zoom.selection.focus == 1 && GalleryPreferences.size == 1,
+              "repeated Plus at the grid limit preserves the selected thumbnail")
+        zoom.smaller()
+        check(GalleryPreferences.size < 1, "Minus works immediately after reaching the upper limit")
+        zoom.larger()
         zoom.beginZoom(at: nil)
         zoom.replace(.folder(reversed, queue), current: 0)
         zoom.updateZoom(by: 0.2)
@@ -510,7 +517,19 @@ enum ThumbnailGallerySelfTest {
         SettingsWindowController.notify(.gallery)
         check(folder.gallery.active, "restored maximum grid size never commits")
         folder.zoomIn(nil)
-        check(!folder.gallery.active && folder.folder.index == 20, "maximum zoom opens selected photo")
+        let plus = NSMenuItem(title: "", action: #selector(folder.zoomIn(_:)), keyEquivalent: "")
+        let minus = NSMenuItem(title: "", action: #selector(folder.zoomOut(_:)), keyEquivalent: "")
+        check(folder.gallery.active && !folder.validateMenuItem(plus) && folder.validateMenuItem(minus),
+              "maximum grid size disables the Zoom In command and leaves Zoom Out available")
+        if let slider = folder.gallery.panel?.subviews.compactMap({ $0 as? NSStackView }).first?.arrangedSubviews.compactMap({ $0 as? NSSlider }).first {
+            slider.doubleValue = slider.maxValue
+            slider.sendAction(slider.action, to: slider.target)
+            check(folder.gallery.active && slider.doubleValue == 1, "a keyboard slider step cannot open a photo")
+        } else { check(false, "gallery slider available") }
+        folder.gallery.panel?.beginZoom(at: nil)
+        folder.gallery.panel?.updateZoom(by: 0.2)
+        folder.gallery.panel?.finishZoom()
+        check(!folder.gallery.active && folder.folder.index == 20, "an intentional release beyond the grid opens the selected photo")
         folder.toggleThumbnailGallery(nil)
         if let panel = folder.gallery.panel {
             panel.click(21, flags: .command, double: false)

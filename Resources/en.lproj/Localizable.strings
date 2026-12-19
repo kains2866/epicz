@@ -1977,3 +1977,4 @@ Drop a folder or image to open";
 "guide.gallerySelect" = "⌘-click to select multiple photos or ⇧-click to select a range. Press Esc to return and discard selection changes.";
 "guide.galleryKeys" = "Arrow keys select one thumbnail. Hold Shift to extend the range. Return opens the focused photo with the displayed selection.";
 "guide.galleryOpen" = "Press ↩ or release the gallery slider at the far end to open the focused photo and keep the selection.";
+"guide.galleryLimits" = "The + and − buttons and zoom shortcuts stop at the smallest and largest grid sizes.";

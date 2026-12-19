@@ -1965,3 +1965,4 @@ Trascina una cartella o un'immagine per aprire";
 "guide.gallerySelect" = "Fai clic con ⌘ per selezionare più foto o con ⇧ per un intervallo. Premi Esc per tornare indietro e annullare le modifiche alla selezione.";
 "guide.galleryKeys" = "Le frecce selezionano una miniatura. Tieni premuto Maiuscole per estendere la selezione. Invio apre la foto attiva mantenendo la selezione visibile.";
 "guide.galleryOpen" = "Premi ↩ o rilascia il cursore della galleria a fine corsa per aprire la foto attiva mantenendo la selezione.";
+"guide.galleryLimits" = "I pulsanti + e − e le scorciatoie di zoom si fermano alle dimensioni minima e massima della griglia.";

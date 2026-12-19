@@ -97,6 +97,7 @@ enum ContextHelp {
             L10n.t("guide.gallerySelect", "按住 ⌘ 点选多张，按住 ⇧ 连选。按 Esc 放弃本次选择并返回。"),
             L10n.t("guide.galleryKeys", "方向键选中一张缩略图，按住 ⇧ 扩选。按回车打开焦点照片并保留当前选区。"),
             L10n.t("guide.galleryOpen", "按 ↩ 或将图库内的滑杆拖到最末端再松开，打开焦点照片并保留选区。"),
+            L10n.t("guide.galleryLimits", "加减按钮和缩放快捷键只在最小与最大网格尺寸之间调整。"),
         ]
     }
 
