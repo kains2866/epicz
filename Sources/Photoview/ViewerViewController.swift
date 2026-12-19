@@ -5236,7 +5236,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     static func transfer(_ urls: [URL], to target: URL, move: Bool,
                          known: [URL] = [], expected: [URL: RawFileSafety.FileIdentity]? = nil,
-                         selectedCompanions: [URL: [URL]] = [:], favorite: DeliveryFolder? = nil, progress: ((Int) -> Void)? = nil)
+                         selectedCompanions: [URL: [URL]] = [:], favorite: DeliveryFolder? = nil,
+                         rating: RatingDelivery.Job? = nil, progress: ((Int) -> Void)? = nil)
         -> (done: Set<URL>, failed: Int, files: [URL], blockedReason: String?) {
         let fm = FileManager.default
         let originals = Set(urls)
@@ -5274,10 +5275,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         var movedAll: [URL] = []
         var processed = failed
         for g in groups {
+            if rating?.cancelled() == true { break }
+            let previousFailures = failed
             let count = g.files.filter { originals.contains($0) }.count
             defer {
                 processed += count
                 progress?(processed)
+                rating?.finishGroup(in: failed == previousFailures ? favorite : nil, reason: blockedReason)
             }
             if move {
                 let known = g.files.flatMap { knownGroups[RawFileSafety.GroupKey($0)] ?? [] }
@@ -5307,6 +5311,17 @@ final class ViewerViewController: NSViewController, GalleryHost {
             if let expected, g.files.contains(where: { expected[$0]?.stillMatches($0) != true }) {
                 blockedReason = blockedReason ?? RawFileSafety.unverifiedMessage
                 failed += count
+                continue
+            }
+            if let rating, let favorite, let expected, !move {
+                do {
+                    try rating.copyGroup(g.files, to: destinations, in: favorite, originals: originals, expected: expected)
+                    movedAll.append(contentsOf: g.files)
+                    done.formUnion(g.files.filter(originals.contains))
+                } catch {
+                    failed += count
+                    blockedReason = blockedReason ?? error.localizedDescription
+                }
                 continue
             }
             for (f, dest) in zip(g.files, destinations) {

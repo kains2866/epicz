@@ -610,6 +610,9 @@ Return  表示中の画像を名称変更
 "delivery.offline" = "アクセス不可";
 "delivery.readOnly" = "読み取り専用";
 "delivery.accessHint" = "読み取り専用でも比較できます。どのフォルダもよく使う項目から削除できます。";
+"delivery.counts" = "コピー済み %1$d 組 · 失敗 %2$d 組 · 未処理 %3$d 組";
+"delivery.stopHint" = "キャンセルすると現在のグループまで処理し、コピー済みのファイルは残ります。";
+"delivery.stopped" = "キャンセルしました。コピー済みのファイルは残っています。";
 "delivery.unavailable" = "フォルダにアクセスできません。ドライブの接続を確認するか、フォルダを再度追加してください。";
 "pro.f.split" = "評価ごとにフォルダ分け";
 "pro.key" = "ライセンスキー：";

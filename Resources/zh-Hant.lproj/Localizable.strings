@@ -610,6 +610,9 @@ Return  重新命名目前圖片
 "delivery.offline" = "無法存取";
 "delivery.readOnly" = "唯讀";
 "delivery.accessHint" = "唯讀目錄仍可用來比較。無法存取的目錄也能從常用檔案夾中移除。";
+"delivery.counts" = "已複製 %1$d 組 · 失敗 %2$d 組 · 未處理 %3$d 組";
+"delivery.stopHint" = "取消時會完成目前這一組，並保留已複製的檔案。";
+"delivery.stopped" = "已取消，已複製的檔案已保留。";
 "delivery.unavailable" = "無法存取常用資料夾。請檢查磁碟連線或重新加入資料夾。";
 "pro.f.split" = "按星級分到子資料夾";
 "pro.key" = "啟用碼：";

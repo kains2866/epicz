@@ -93,6 +93,7 @@ When a photo has the wrong extension, choose **Fix Folder…** on its warning to
 | Work in another window during export | Other windows stay available while you choose a folder, edit a watermark or manage presets. Finish or cancel the open dialog before exporting. Closing the batch window stops remaining work and keeps completed copies. |
 | Copy originals with their companion files | Add a destination under **File → Favorite folders**. Choose it to review the copy, including recognized pairs and eligible sidecars. |
 | Check a favorite folder | Wait for the access check. Read-only folders allow comparison. You can remove an unavailable folder from Favorites or reconnect its drive. |
+| Copy photos by rating | Choose **Photo → Sort into Folders by Rating**. Cancel stops after the current group and keeps completed copies. Click **Reveal in Finder** in the summary to see folders that received copies. |
 
 These are the default keys. Press `⌘/` to review or change them, or search **Settings → User Guide** by feature name. The interface is available in 14 languages.
 
