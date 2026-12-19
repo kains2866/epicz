@@ -2231,7 +2231,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let input = EpiczLUTRendering.ViewerSource(url: url, revision: lutSourceRevision, turns: imageView.rotationTurns,
                                                   degrees: cropping ? 0 : imageView.fineDegrees,
                                                   crop: cropping ? nil : imageView.cropSpec,
-                                                  displayLongEdge: max(source.width, source.height))
+                                                  displayLongEdge: max(source.width, source.height), displayProfile: source.colorSpace)
         return viewerLUT.preview.request(source: input, selection: selection) { [weak self] result in
             guard let self, self.lutSourceURL == url, self.folder.current?.url == url,
                   self.lutSourceRevision == input.revision, self.canUseLUTPanel,

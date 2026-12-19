@@ -39,12 +39,22 @@ enum EpiczLUTRendering {
         let degrees: Double
         let crop: Straighten.CropSpec?
         let displayLongEdge: Int
+        var displayProfile: CGColorSpace? = nil
+
+        func matches(_ other: Self) -> Bool {
+            url == other.url && revision == other.revision && turns == other.turns && degrees == other.degrees
+                && crop?.crop == other.crop?.crop && crop?.space == other.crop?.space
+                && displayLongEdge == other.displayLongEdge && displayProfile == other.displayProfile
+        }
     }
 
     @MainActor
     final class Preview {
         private var pending: Task<Void, Never>?
         private var generation: UInt64 = 0
+        private var rendering = false
+        private var waiting: CheckedContinuation<Bool, Never>?
+        private var cache: ViewerCache?
 
         deinit {
             pending?.cancel()
@@ -63,11 +73,12 @@ enum EpiczLUTRendering {
         }
 
         func request(source: ViewerSource, selection: EpiczLUTPanel.Selection,
-                     load: (@Sendable (URL) -> CGImage?)? = nil,
-                     completion: @escaping @MainActor (Result<CGImage, Error>) -> Void) -> Task<Void, Never> {
-            request(completion: completion) {
+                      load: (@Sendable (URL) -> CGImage?)? = nil,
+                      completion: @escaping @MainActor (Result<CGImage, Error>) -> Void) -> Task<Void, Never> {
+            let current = cache.flatMap { $0.source.matches(source) ? $0 : nil } ?? ViewerCache(source)
+            return request(cache: current, completion: completion) {
                 try await ViewerRenderJob { job in
-                    try renderViewer(source, selection: selection, load: load, job: job)
+                    try renderViewer(source, selection: selection, load: load, cache: current, job: job)
                 }.value()
             }
         }
@@ -82,11 +93,26 @@ enum EpiczLUTRendering {
             }
         }
 
-        private func request(completion: @escaping @MainActor (Result<CGImage, Error>) -> Void,
+        private func acquire() async -> Bool {
+            guard rendering else { rendering = true; return true }
+            return await withCheckedContinuation { waiting = $0 }
+        }
+
+        private func release() {
+            if let waiting {
+                self.waiting = nil
+                waiting.resume(returning: true)
+            } else { rendering = false }
+        }
+
+        private func request(cache: ViewerCache? = nil, completion: @escaping @MainActor (Result<CGImage, Error>) -> Void,
                              render: @escaping () async throws -> CGImage) -> Task<Void, Never> {
             cancel()
+            self.cache = cache
             let requestGeneration = generation
             let task = Task { [weak self] in
+                guard !Task.isCancelled, await self?.acquire() == true else { return }
+                defer { self?.release() }
                 let result: Result<CGImage, Error>
                 do {
                     try Task.checkCancellation()
@@ -107,6 +133,9 @@ enum EpiczLUTRendering {
             generation &+= 1
             pending?.cancel()
             pending = nil
+            waiting?.resume(returning: false)
+            waiting = nil
+            cache = nil
         }
     }
 
@@ -120,6 +149,7 @@ enum EpiczLUTRendering {
 
         private let render: @Sendable (ViewerRenderJob) throws -> CGImage
         private let lock = NSLock()
+        private var stopped = false
         private var continuation: CheckedContinuation<CGImage, Error>?
 
         init(render: @escaping @Sendable (ViewerRenderJob) throws -> CGImage) {
@@ -129,19 +159,13 @@ enum EpiczLUTRendering {
         func value() async throws -> CGImage {
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    let shouldEnqueue = lock.withLock {
-                        guard !isCancelled else { return false }
-                        self.continuation = continuation
-                        return true
-                    }
-                    if shouldEnqueue {
-                        Self.queue.addOperation(self)
-                    } else {
-                        continuation.resume(throwing: CancellationError())
-                    }
+                    self.continuation = continuation
+                    Self.queue.addOperation(self)
                 }
             } onCancel: {
-                self.cancel()
+                // A synchronous decode may still be running. Release the preview slot only
+                // after main() finishes, so a burst cannot occupy both viewer workers.
+                self.lock.withLock { self.stopped = true }
             }
         }
 
@@ -152,13 +176,8 @@ enum EpiczLUTRendering {
             })
         }
 
-        override func cancel() {
-            super.cancel()
-            finish(.failure(CancellationError()))
-        }
-
         func checkCancellation() throws {
-            if isCancelled { throw CancellationError() }
+            if lock.withLock({ stopped }) { throw CancellationError() }
         }
 
         private func finish(_ result: Result<CGImage, Error>) {
@@ -171,18 +190,41 @@ enum EpiczLUTRendering {
         }
     }
 
-    private static func renderViewer(_ source: ViewerSource, selection: EpiczLUTPanel.Selection,
-                                     load: (@Sendable (URL) -> CGImage?)?, job: ViewerRenderJob) throws -> CGImage {
-        let (original, orientation) = load.map { ($0(source.url), CGImagePropertyOrientation.up) }
-            ?? openViewerImage(source.url)
-        guard let original else {
-            throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: source.url])
+    // Only the single running job of its owning Preview accesses the decoded pixels.
+    private final class ViewerCache: @unchecked Sendable {
+        let source: ViewerSource
+        private typealias Pixels = (CGImage, CGImagePropertyOrientation, CGColorSpace, ViewerRaster)
+        private var entry: (FileIdentity, Pixels)?
+
+        init(_ source: ViewerSource) { self.source = source }
+
+        private func version() -> FileIdentity? {
+            var metadata = stat()
+            return stat(source.url.path, &metadata) == 0 ? FileIdentity(metadata: metadata) : nil
         }
-        try job.checkCancellation()
-        guard let profile = original.colorSpace else { throw EpiczLUTError.unsupportedColorSpace }
-        let base = profile.model == .indexed ? profile.baseColorSpace ?? profile : profile
-        guard base.model == .rgb || base.model == .monochrome else { throw EpiczLUTError.unsupportedColorSpace }
-        let raster = try ViewerRaster(original, profile: base)
+
+        func pixels(load: (@Sendable (URL) -> CGImage?)?) throws -> (CGImage, CGImagePropertyOrientation, CGColorSpace, ViewerRaster) {
+            let stamp = version()
+            if let entry, entry.0 == stamp { return entry.1 }
+            entry = nil
+            let (image, orientation) = load.map { ($0(source.url), CGImagePropertyOrientation.up) } ?? openViewerImage(source.url)
+            guard let image else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: source.url]) }
+            guard let profile = image.colorSpace else { throw EpiczLUTError.unsupportedColorSpace }
+            let base = profile.model == .indexed ? profile.baseColorSpace ?? profile : profile
+            guard base.model == .rgb || base.model == .monochrome else { throw EpiczLUTError.unsupportedColorSpace }
+            let raster = try ViewerRaster(image, profile: base)
+            let pixels = (image, orientation, base, raster)
+            if let stamp, stamp == version(), raster.storage.byteCount <= 128 * 1024 * 1024,
+               image.bytesPerRow <= (128 * 1024 * 1024 - raster.storage.byteCount) / image.height {
+                entry = (stamp, pixels)
+            }
+            return pixels
+        }
+    }
+
+    private static func renderViewer(_ source: ViewerSource, selection: EpiczLUTPanel.Selection,
+                                     load: (@Sendable (URL) -> CGImage?)?, cache: ViewerCache, job: ViewerRenderJob) throws -> CGImage {
+        let (original, orientation, base, raster) = try cache.pixels(load: load)
         try job.checkCancellation()
         let originalImage = CIImage(cgImage: original)
         let oriented = originalImage.oriented(orientation)

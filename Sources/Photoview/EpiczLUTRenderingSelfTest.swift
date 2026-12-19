@@ -834,6 +834,9 @@ enum EpiczLUTRenderingSelfTest {
             ("viewer requests release decoded source pixels after rendering", {
                 try await releaseViewerSource(in: directory)
             }),
+            ("sixty slider changes share a bounded source and deliver the final strength", {
+                try await sliderBurst(in: directory)
+            }),
             ("tiled viewer matches export across tile boundaries, EXIF rotation and crop", {
                 try await tiledViewerParity(in: directory)
             }),
@@ -888,16 +891,17 @@ enum EpiczLUTRenderingSelfTest {
     private final class DecodeProbe: @unchecked Sendable {
         let resume = DispatchSemaphore(value: 0)
         private let lock = NSLock()
-        private var started = false
+        private var opens = 0
         private weak var image: CGImage?
 
-        var hasStarted: Bool { lock.withLock { started } }
+        var openCount: Int { lock.withLock { opens } }
+        var hasStarted: Bool { openCount > 0 }
         var holdsImage: Bool { lock.withLock { image != nil } }
 
         func track(_ image: CGImage) {
             lock.withLock {
                 self.image = image
-                started = true
+                opens += 1
             }
         }
     }
@@ -942,6 +946,71 @@ enum EpiczLUTRenderingSelfTest {
         probe.resume.signal()
         await blocked.value
         try expect(!staleCallback, "the cancelled decoder published a preview")
+    }
+
+    @MainActor
+    private static func sliderBurst(in directory: URL) async throws {
+        let fixture = try fixture(in: directory)
+        let photo = directory.appendingPathComponent("\(UUID()).png")
+        let context = try unwrap(CGContext(data: nil, width: 3072, height: 2048, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: EpiczLUT.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 0.12, green: 0.8, blue: 0.3, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 3072, height: 2048))
+        let original = try unwrap(context.makeImage())
+        _ = try unwrap(ImageExporter.export(original, source: nil, to: photo, uti: "public.png", quality: 100,
+                                            options: ExportOptions(keepMetadata: false)))
+        let source = EpiczLUTRendering.ViewerSource(url: photo, revision: UUID(), turns: 1, degrees: 0, crop: nil, displayLongEdge: 800)
+        let probe = DecodeProbe()
+        let load: @Sendable (URL) -> CGImage? = { url in
+            guard let image = ImageLoader.decodedFull(url: url) else { return nil }
+            probe.track(image)
+            return image
+        }
+        let preview = EpiczLUTRendering.Preview()
+        var final: Result<CGImage, Error>?
+        var latency = 0.0, longest = 0.0
+        for step in 1...60 {
+            let start = CFAbsoluteTimeGetCurrent()
+            let task = preview.request(source: source, selection: fixture.selection(intensity: Double(step) / 80), load: load) { result in
+                if step == 60 { final = result }
+            }
+            longest = max(longest, CFAbsoluteTimeGetCurrent() - start)
+            if step < 60 { try await Task.sleep(nanoseconds: 8_000_000) }
+            else { await task.value; latency = CFAbsoluteTimeGetCurrent() - start }
+        }
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        print("LUTBURST opens=\(probe.openCount) lastMs=\(latency * 1000) submitMaxMs=\(longest * 1000) peakMiB=\(usage.ru_maxrss / 1048576)")
+        let output = try unwrap(final).get()
+        var baseline: Result<CGImage, Error>?
+        let fresh = EpiczLUTRendering.Preview()
+        await fresh.request(source: source, selection: fixture.selection(intensity: 0.75)) { baseline = $0 }.value
+        try expect(rasterBytes(output) == rasterBytes(unwrap(baseline).get()), "last slider frame lost precision")
+        try expect(probe.openCount == 1, "repeatedly decoded the same version")
+        let changed = EpiczLUTRendering.ViewerSource(url: photo, revision: source.revision, turns: 0, degrees: 0, crop: nil, displayLongEdge: 800)
+        await preview.request(source: changed, selection: fixture.selection(intensity: 0.75), load: load) { final = $0 }.value
+        try expect(probe.openCount == 2 && (try unwrap(final).get()).width == 800, "rotation did not invalidate the cached raster")
+        try Data(contentsOf: photo).write(to: photo, options: .atomic)
+        await preview.request(source: changed, selection: fixture.selection(intensity: 0.75), load: load) { final = $0 }.value
+        try expect(probe.openCount == 3, "replacing the file did not invalidate its cached raster")
+        preview.cancel()
+        try expect(!probe.holdsImage, "cancel retained a prepared image")
+
+        let photos = EpiczLUTRendering.Preview()
+        longest = 0
+        final = nil
+        for step in 1...60 {
+            let start = CFAbsoluteTimeGetCurrent()
+            let task = photos.request(image: original, selection: fixture.selection(intensity: Double(step) / 80)) { result in
+                if step == 60 { final = result }
+            }
+            longest = max(longest, CFAbsoluteTimeGetCurrent() - start)
+            if step < 60 { try await Task.sleep(nanoseconds: 8_000_000) }
+            else { await task.value; latency = CFAbsoluteTimeGetCurrent() - start }
+        }
+        getrusage(RUSAGE_SELF, &usage)
+        print("LUTBURST Photos opens=0 lastMs=\(latency * 1000) submitMaxMs=\(longest * 1000) peakMiB=\(usage.ru_maxrss / 1048576)")
+        try expect(pixelBytes(unwrap(final).get()) == pixelBytes(fixture.lut.render(original, intensity: 0.75)), "Photos lost the final strength")
     }
 
     @MainActor
