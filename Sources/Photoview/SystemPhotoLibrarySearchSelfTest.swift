@@ -209,6 +209,8 @@ enum SystemPhotoLibrarySearchSelfTest {
                   "\(context) lays out interactive controls and status in one row (row=\(row), bar=\(rect(bar)), widths=\([button.intrinsicContentSize.width, exit.intrinsicContentSize.width, status.intrinsicContentSize.width]))")
             check(status.toolTip == status.accessibilityLabel() && status.toolTip?.contains(bar.statusSuffix) == true,
                   "\(context) exposes full status and batch range in the tooltip and accessibility label")
+            check(bar.statusSuffix.isEmpty || status.stringValue.contains(" · ") && (status.stringValue.hasSuffix("…") || status.stringValue.hasSuffix(bar.statusSuffix)),
+                  "\(context) shows batch coverage or an explicit abbreviation in the toolbar")
             return rect(button)
         }
         let query = "IMG_0003"

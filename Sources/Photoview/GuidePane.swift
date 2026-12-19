@@ -98,6 +98,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("guide.recordShortcut", "录制快捷键时暂停全局快捷键，按 Esc 取消录制。"),
                 tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
                 find,
+                t("guide.searchStop", "停止文件夹搜索会保留已显示的结果。清除筛选或退出搜索可恢复原选区。"),
                 file + SinglePhotoExportPanel.copyTitle + " · " + t("wb.view.single", "单张"),
                 file + t("menu.exportFolder", "导出到文件夹…") + "  " + ViewerViewController.folderExportScope,
                 t("exp.f.copy", "复制（原文件留在这里）") + " / " + t("exp.f.move", "移动（从这里移走）"),

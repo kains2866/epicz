@@ -1777,9 +1777,11 @@ Esc  先关掉右上角的照片信息
 "photoSearch.results" = "匹配照片数：%1$@";
 "photoSearch.toolbar.matches" = "匹配：%1$@";
 "photoSearch.cancelled" = "搜索已取消";
+"photoSearch.unchanged" = "已停止 · 原列表未变";
 "photoSearch.stop" = "停止搜索";
+"photoSearch.clear" = "清除筛选";
 "photoSearch.exit" = "退出搜索";
-"photoSearch.stoppedMatches" = "已停止 · %1$@ 张匹配";
+"photoSearch.stoppedMatches" = "已停止 · 保留 %1$@ 张匹配";
 "photoSearch.error" = "无法搜索照片";
 "photoSearch.field" = "搜索照片";
 "photoSearch.limitedOCR" = "Rosetta 下的图中文字识别仅支持部分语言。请以 Apple 芯片原生模式打开 epicz，以识别更多语言。";
@@ -1949,6 +1951,7 @@ Esc  先关掉右上角的照片信息
 "guide.searchFocus" = "点击缩略图时，搜索框会保留光标和选中的文字。";
 "guide.infoFocus" = "在信息面板文字中用方向键移动光标，按 Esc 回到当前照片。";
 "guide.freezeResults" = "画廊、对比和清理使用进入时的搜索结果。返回后结束搜索，保留其他筛选条件。";
+"guide.searchStop" = "停止文件夹搜索会保留已显示的结果。清除筛选或退出搜索可恢复原选区。";
 
 "exp.f.scope" = "单选时导出当前显示的全部照片。多选时只导出所选照片。";
 "exp.f.summaryVisible" = "导出当前显示的全部 %d 张照片";

@@ -29,9 +29,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
             case .finished(let matches):
                 return L10n.f("photoSearch.results", "匹配照片数：%1$@", matches.formatted())
             case .cancelled:
-                return L10n.t("photoSearch.cancelled", "搜索已取消")
+                return L10n.t("photoSearch.unchanged", "已停止 · 原列表未变")
             case .stopped(let matches):
-                return L10n.f("photoSearch.stoppedMatches", "已停止 · %1$@ 张匹配", matches.formatted())
+                return L10n.f("photoSearch.stoppedMatches", "已停止 · 保留 %1$@ 张匹配", matches.formatted())
             case .failed(let message):
                 return message ?? L10n.t("photoSearch.error", "无法搜索照片")
             }
@@ -132,7 +132,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         modeControl.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         cancelButton.title = stopTitle
         libraryExitWidth = exitButton.intrinsicContentSize.width
-        libraryActionWidth = max(cancelButton.intrinsicContentSize.width, nextBatchButton.intrinsicContentSize.width)
+        let clear = NSButton(title: clearTitle, target: nil, action: nil)
+        clear.controlSize = cancelButton.controlSize
+        libraryActionWidth = max(clear.intrinsicContentSize.width, cancelButton.intrinsicContentSize.width, nextBatchButton.intrinsicContentSize.width)
         actionWidth.constant = libraryActionWidth
         NSLayoutConstraint.activate([
             actionWidth,
@@ -175,8 +177,20 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     func fitLibraryToolbar(width: CGFloat, floating: Bool, matchCapacity: Int) -> Bool {
         libraryToolbarWidth = width
-        let useMenu = floating || width < libraryMinimumWidth(compactMode: false, matchCapacity: matchCapacity)
-        let useIcons = floating || width < libraryMinimumWidth(compactMode: true, matchCapacity: matchCapacity)
+        // Keep space for the batch range even when a localized match count barely
+        // fits. Pick the controls once for this width, independent of progress.
+        func minimum(compact: Bool) -> CGFloat {
+            let capacity = max(matchCapacity, 2_000)
+            let minimum = libraryMinimumWidth(compactMode: compact, matchCapacity: capacity)
+            let matches = Status.finished(matches: capacity).toolbarText
+            let suffix = onNextBatch == nil ? "" : " · 1–\(capacity.formatted())…"
+            let running = libraryWidth(for: matches + suffix, compactMode: compact, action: true, spinning: true)
+            let stopped = libraryWidth(for: Status.stopped(matches: capacity).toolbarText,
+                                       compactMode: compact, action: true, spinning: false)
+            return max(minimum, running, stopped)
+        }
+        let useMenu = floating || width < minimum(compact: false)
+        let useIcons = floating || width < minimum(compact: true)
         if useIcons != compactActions {
             compactActions = useIcons
             controlsRow.spacing = useIcons ? 4 : 8
@@ -243,6 +257,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private static let libraryFieldMinimum: CGFloat = 96
     private static let compactModeWidth: CGFloat = 36
     private lazy var stopTitle = L10n.t("photoSearch.stop", "停止搜索")
+    private lazy var clearTitle = L10n.t("photoSearch.clear", "清除筛选")
     private lazy var limitedOCRHelp = PhotoSearchVision.usesLimitedOCR
         ? L10n.t("photoSearch.limitedOCR", "Rosetta 下的图中文字识别仅支持部分语言。请以 Apple 芯片原生模式打开 epicz，以识别更多语言。") : nil
     private var currentOCRHelp: String? { modes[modeControl.selectedSegment].includesText ? limitedOCRHelp : nil }
@@ -364,7 +379,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
     }
 
-    private func clearSearch() {
+    @objc private func clearSearch() {
         reset()
         onClear?()
     }
@@ -389,7 +404,11 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
             control.layer?.add(transition, forKey: kCATransition)
         }
         selectCompactMode(modeControl.selectedSegment)
-        if status != .idle && !isComposing { submitSearch() }
+        guard !isComposing else { return }
+        switch status {
+        case .searching, .finished: submitSearch()
+        case .idle, .cancelled, .stopped, .failed: break
+        }
     }
 
     @objc private func changeCompactLibrarySearchMode(_ item: NSMenuItem) {
@@ -413,28 +432,44 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     private func updateLibraryAction() {
         let isNext = canAdvanceBatch
-        let action = isNext ? #selector(searchNextBatch) : #selector(cancelSearch)
-        let visible = status.isSearching || isNext
+        let clear: Bool
+        if case .stopped = status { clear = !isNext } else { clear = false }
+        let action = clear ? #selector(clearSearch) : (isNext ? #selector(searchNextBatch) : #selector(cancelSearch))
+        let visible = status.isSearching || isNext || clear
         if window?.firstResponder === cancelButton && (!visible || cancelButton.action != action) {
             focusSearchField()
         }
-        cancelButton.title = isNext ? nextBatchButton.title : stopTitle
-        cancelButton.image = compactActions ? NSImage(systemSymbolName: isNext ? "forward.end" : "stop.fill", accessibilityDescription: nil) : nil
+        cancelButton.title = clear ? clearTitle : (isNext ? nextBatchButton.title : stopTitle)
+        let symbol = clear ? "clear" : (isNext ? "forward.end" : "stop.fill")
+        cancelButton.image = compactActions ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil
         cancelButton.imagePosition = compactActions ? .imageOnly : .noImage
-        cancelButton.toolTip = isNext ? nextBatchButton.toolTip : stopTitle
+        cancelButton.toolTip = isNext ? nextBatchButton.toolTip : cancelButton.title
         cancelButton.setAccessibilityHelp(isNext ? Self.nextBatchHelp : nil)
         cancelButton.setAccessibilityLabel(cancelButton.title)
-        cancelButton.identifier = isNext ? nextBatchButton.identifier : NSUserInterfaceItemIdentifier("photoSearch.stop")
+        cancelButton.identifier = isNext ? nextBatchButton.identifier : NSUserInterfaceItemIdentifier(clear ? "photoSearch.clear" : "photoSearch.stop")
         cancelButton.action = action
         cancelButton.isHidden = !visible
         updateLibraryStatusText()
     }
 
     private func updateLibraryStatusText() {
-        let full = status.text
-        let width = libraryWidth(for: full, compactMode: modeControl.isHidden,
-                                 action: !cancelButton.isHidden, spinning: status.isSearching, iconActions: compactActions)
-        let text = libraryToolbarWidth >= width ? full : status.toolbarText
+        func fits(_ text: String) -> Bool {
+            libraryWidth(for: text, compactMode: modeControl.isHidden, action: !cancelButton.isHidden,
+                         spinning: status.isSearching, iconActions: compactActions) <= libraryToolbarWidth
+        }
+        let full = status.text + statusSuffix
+        var text = fits(full) ? full : status.toolbarText + statusSuffix
+        if !statusSuffix.isEmpty, !fits(text) {
+            // Keep the match count and as much of the batch range as fits. The full
+            // status is always available in the tooltip and VoiceOver label.
+            var lower = 0, upper = statusSuffix.count
+            while lower < upper {
+                let mid = (lower + upper + 1) / 2
+                if fits(status.toolbarText + statusSuffix.prefix(mid) + "…") { lower = mid }
+                else { upper = mid - 1 }
+            }
+            text = status.toolbarText + statusSuffix.prefix(lower) + "…"
+        }
         if statusLabel.stringValue != text { statusLabel.stringValue = text }
     }
 

@@ -22,6 +22,7 @@ final class EpiczPhotoSearchController {
     private let onError: @MainActor (SearchError) -> Void
 
     var onClose: (() -> Void)?
+    var onStop: (() -> Int?)?
     private var mountView: MountView?
     private var candidates = Candidates.empty
     private weak var indexSource: PhotoSearchIndex.OpenSource?
@@ -148,7 +149,10 @@ final class EpiczPhotoSearchController {
         guard progress != nil else { return }
         engine.cancel()
         endProgress()
-        publish { _ in .cancelled }
+        // Keep the exact projection the user saw, including its ordering. A pending
+        // coalesced update may contain hits that have never reached the viewer.
+        let retained = onStop.map { $0() } ?? published?.resultCount
+        bar.updateStatus(retained.map { .stopped(matches: $0) } ?? .cancelled)
     }
 
     func reset() {

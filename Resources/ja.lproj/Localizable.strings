@@ -1760,9 +1760,11 @@ Return  表示中の画像を名称変更
 "photoSearch.results" = "一致する写真：%1$@ 枚";
 "photoSearch.toolbar.matches" = "一致：%1$@件";
 "photoSearch.cancelled" = "検索がキャンセルされました";
+"photoSearch.unchanged" = "停止 · 元のリストのまま";
 "photoSearch.stop" = "検索を停止";
+"photoSearch.clear" = "絞り込みを解除";
 "photoSearch.exit" = "検索を終了";
-"photoSearch.stoppedMatches" = "検索を停止しました · %1$@ 件一致";
+"photoSearch.stoppedMatches" = "停止 · 一致した %1$@ 枚を保持";
 "photoSearch.error" = "写真を検索できません";
 "photoSearch.field" = "写真を検索";
 "photoSearch.limitedOCR" = "Rosetta ではテキスト認識に対応する言語が限られます。より多くの言語を認識するには、Appleシリコンで epicz をネイティブ実行してください。";
@@ -1932,6 +1934,7 @@ Return  表示中の画像を名称変更
 "guide.searchFocus" = "サムネイルをクリックしても検索欄のカーソルと選択範囲は維持されます。";
 "guide.infoFocus" = "情報のテキスト内では矢印キーを使えます。Esc で選択中の写真に戻ります。";
 "guide.freezeResults" = "ギャラリー、比較、整理には現在の検索結果を使います。戻ると検索は終了し、ほかのフィルタは残ります。";
+"guide.searchStop" = "フォルダ検索を停止すると表示中の結果が残ります。絞り込みを解除するか検索を終了すると元の選択に戻ります。";
 
 "exp.f.scope" = "1枚だけ選択すると、表示中のすべての写真が書き出されます。複数選択すると、選択した写真だけが書き出されます。";
 "exp.f.summaryVisible" = "表示中の写真全%d枚を書き出す";

@@ -1227,6 +1227,11 @@ final class ViewerViewController: NSViewController, GalleryHost {
         )
         photoSearchController = controller
         let opening = !controller.isMounted
+        controller.onStop = { [weak self] in
+            guard let self else { return nil }
+            self.deferredPhotoSearchResults = nil
+            return self.photoSearchSelection == nil ? nil : self.folder.count
+        }
         controller.onClose = { [weak self] in
             guard let self else { return }
             cornerBar.setSearchContent(nil, animated: true)

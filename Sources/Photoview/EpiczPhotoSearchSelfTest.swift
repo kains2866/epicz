@@ -1,4 +1,5 @@
 #if DEBUG
+import AppKit
 import CoreGraphics
 import CoreText
 import Foundation
@@ -46,6 +47,7 @@ enum EpiczPhotoSearchSelfTest {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             defer { try? FileManager.default.removeItem(at: folder) }
             try await PhotoSearchIndexIntegrationSelfTest.run(in: folder, check: check)
+            try await exerciseStoppedSearch(in: folder, check: check)
             let photo = folder.appendingPathComponent("photo.jpg")
             try Data([1]).write(to: photo)
 
@@ -261,6 +263,57 @@ enum EpiczPhotoSearchSelfTest {
         else { return false }
         CGImageDestinationAddImage(destination, image, nil)
         return CGImageDestinationFinalize(destination)
+    }
+
+    @MainActor
+    private static func exerciseStoppedSearch(in folder: URL, check: (Bool, String) -> Void) async throws {
+        let urls = (1...4).map { folder.appendingPathComponent("stop-\($0).jpg") }
+        for url in urls { try Data([1]).write(to: url) }
+        let engine = EpiczPhotoSearch(labelsURL: nil, maxConcurrentImages: 1) { url, _ in
+            if url.lastPathComponent == "stop-4.jpg" { try await Task.sleep(for: .seconds(2)) }
+            return .init(text: "boarding")
+        }
+        var published: [[URL]] = []
+        var clears = 0
+        let controller = EpiczPhotoSearchController(engine: engine, onResults: { published.append($0) },
+                                                   onClear: { clears += 1 }, onNoResults: {}, onError: { _ in })
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 40))
+        controller.mount(focus: false) { host.addSubview($0) }
+        controller.setCandidates(urls, folderID: folder, generation: 1)
+        let bar = controller.bar
+        bar.restoreQuery("boarding", mode: .text)
+        controller.submit(query: "boarding", mode: .text)
+        controller.cancel()
+        check(controller.status == .cancelled && published.isEmpty, "stopping before publication leaves the folder intact")
+        func descendants(_ root: NSView) -> [NSView] { root.subviews.flatMap { [$0] + descendants($0) } }
+        if let control = descendants(bar).compactMap({ $0 as? NSSegmentedControl }).first {
+            for status in [EpiczPhotoSearchBar.Status.cancelled, .stopped(matches: 3), .failed()] {
+                bar.updateStatus(status)
+                control.selectedSegment = (control.selectedSegment + 1) % 3
+                control.sendAction(control.action, to: control.target)
+                check(controller.status == status, "mode changes do not restart \(status)")
+            }
+        } else { check(false, "search mode control available") }
+        bar.restoreQuery("boarding", mode: .text)
+        controller.submit(query: "boarding", mode: .text)
+        for _ in 0..<150 where published.last?.count != 3 { try await Task.sleep(for: .milliseconds(10)) }
+        controller.cancel()
+        try await Task.sleep(for: .milliseconds(50))
+        check(controller.status == .stopped(matches: 3) && published.last == Array(urls.prefix(3)),
+              "stopping keeps exactly the published folder projection")
+        _ = bar.fitLibraryToolbar(width: 360, floating: true, matchCapacity: 4)
+        let before = clears
+        if let button = descendants(bar).compactMap({ $0 as? NSButton }).first(where: { $0.identifier?.rawValue == "photoSearch.clear" }) {
+            check(!button.isHidden && button.accessibilityLabel()?.isEmpty == false, "narrow toolbar exposes Clear")
+            button.performClick(nil)
+        }
+        check(clears == before + 1 && controller.status == .idle, "Clear restores the entry selection once")
+        controller.setCandidates([urls[0]], folderID: folder, generation: 2)
+        controller.submit(query: "absent", mode: .text)
+        for _ in 0..<100 where controller.status != .finished(matches: 0) { try await Task.sleep(for: .milliseconds(10)) }
+        controller.cancel()
+        check(controller.status == .finished(matches: 0) && published.last == [], "completed empty results remain distinct")
+        controller.close()
     }
 
     @MainActor
