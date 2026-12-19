@@ -240,11 +240,6 @@ private struct LocalImageMetadata {
         if let a = v as? [Any] { return a.compactMap { clean($0) } }
         return clean(v).map { [$0] } ?? []
     }
-    private static func shutter(_ seconds: Double) -> String? {
-        guard seconds.isFinite, seconds > 0 else { return nil }
-        if seconds >= 1 { return String(format: "%.1f s", seconds) }
-        return Int(exactly: (1 / seconds).rounded()).map { "1/\($0) s" }
-    }
 
     static func read(_ data: Data) -> LocalImageMetadata {
         var metadata = LocalImageMetadata()
@@ -269,7 +264,7 @@ private struct LocalImageMetadata {
         }
         metadata.lens = clean(exif?["LensModel"])
         var shot: [String] = []
-        if let t = exif?["ExposureTime"] as? Double, let value = shutter(t) { shot.append(value) }
+        if let t = exif?["ExposureTime"] as? Double, let value = ExifReader.shutterText(t) { shot.append(value) }
         if let f = exif?["FNumber"] as? Double, f > 0 { shot.append(String(format: "ƒ/%.1f", f)) }
         if let iso = (exif?["ISOSpeedRatings"] as? [Any])?.compactMap({ $0 as? Int }).first { shot.append("ISO \(iso)") }
         if let fl = exif?["FocalLength"] as? Double, fl > 0 { shot.append(String(format: "%.0f mm", fl)) }

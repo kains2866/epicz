@@ -120,6 +120,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 SystemPhotoLibraryEditView.saveTitle + " · " + t("photoLibrary.edit.updateTip", "更新当前照片，可恢复原片"),
                 SystemPhotoLibraryEditView.createTitle + " · " + t("photoLibrary.edit.createTip", "在图库新增一张，保留当前版本"),
                 t("guide.libraryEditingPanels", "Esc 先关闭 LUT 面板。退出编辑或从 RAW/JPEG 返回后，信息面板会恢复。"),
+                ([t("exif.shutter", "快门")] + [0.8, 0.5, 1 / 125.0].compactMap { ExifReader.shutterText($0) }).joined(separator: " · "),
                 file + SystemPhotoLibraryEditView.exportTitle,
                 SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
                 tools + ShortcutAction.cleanup.title,
