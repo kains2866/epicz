@@ -302,6 +302,49 @@ final class LiveEditingTests: XCTestCase {
         XCTAssertEqual(draft.phase, .closed)
     }
 
+    @MainActor func testCoalescedExposureAndOutOfOrderPlayback() async {
+        let draft = LiveDraft(target: Access().target, current: { true }), renderer = Renderer()
+        var played = [Double]()
+        draft.play = { [weak draft] _ in if let draft { played.append(draft.exposure.ev) } }
+        draft.attach(renderer)
+        renderer.previews[0](.success { _ in })
+        draft.preview(0.2)
+        draft.preview(0.8)
+        draft.preview(-0.24, coalescing: true)
+        draft.preview(-0.29, coalescing: true)
+        draft.preview(-0.3, coalescing: true)
+        draft.save()
+        XCTAssertEqual(renderer.previews.count, 3)
+        XCTAssertTrue(renderer.saves.isEmpty)
+        XCTAssertEqual(draft.exposure.ev, -0.3)
+        draft.flushPreview()
+        draft.flushPreview()
+        XCTAssertEqual(renderer.previews.count, 4)
+        for callback in renderer.previews.dropFirst().reversed() { callback(.success { _ in }) }
+        XCTAssertEqual(played, [0, -0.3])
+        draft.save()
+        XCTAssertEqual(renderer.rendered?.ev, -0.3)
+        draft.cancel()
+    }
+
+    @MainActor func testFailedPreviewRetainsPriorExposureOnlyWhileAuthorized() async {
+        let access = Access(), renderer = Renderer(), draft = LiveDraft(target: access.target, current: { true })
+        draft.attach(renderer)
+        draft.preview(0.8)
+        renderer.previews.last?(.success { _ in })
+        draft.preview(-0.3, coalescing: true)
+        XCTAssertEqual(draft.displayedExposure?.ev, 0.8)
+        XCTAssertFalse(draft.canSave)
+        draft.flushPreview()
+        renderer.previews.last?(.failure(LibraryEditingError.encoding))
+        XCTAssertEqual(draft.displayedExposure?.ev, 0.8)
+        XCTAssertFalse(draft.canSave)
+        access.status = .denied
+        XCTAssertFalse(draft.revalidate())
+        XCTAssertNil(draft.displayedExposure)
+        draft.cancel()
+    }
+
     @MainActor func testSupersededPreviewAndCancelledRenderCannotPublish() async {
         let draft = LiveDraft(target: Access().target, current: { true }), renderer = Renderer()
         draft.attach(renderer)

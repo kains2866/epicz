@@ -2023,6 +2023,8 @@ Return  重新命名目前圖片
 "cleanup.confirmAll" = "將勾選的 %d 張照片移到垃圾桶？";
 "cleanup.scope" = "包含所有分類的勾選項目。出現在多個分類的照片在總數中只計一次。";
 "live.exposure" = "曝光";
+"live.previousPreview" = "仍顯示上次預覽";
+"guide.livePreview" = "以 0.1 EV 為單位預覽。最新預覽就緒後才能儲存。";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "圖庫";

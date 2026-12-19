@@ -2018,6 +2018,8 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.confirmAll" = "Mover %d fotos selecionadas para o Lixo?";
 "cleanup.scope" = "Todas as categorias estão incluídas. Fotos em várias categorias contam apenas uma vez no total.";
 "live.exposure" = "Exposição";
+"live.previousPreview" = "Exibindo a prévia anterior";
+"guide.livePreview" = "Visualize em passos de 0,1 EV. Salve quando a última prévia estiver pronta.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Galeria de miniaturas";

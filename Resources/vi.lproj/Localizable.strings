@@ -2018,6 +2018,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.confirmAll" = "Chuyển %d ảnh đã chọn vào Thùng rác?";
 "cleanup.scope" = "Bao gồm tất cả danh mục. Ảnh thuộc nhiều danh mục chỉ được tính một lần trong tổng số.";
 "live.exposure" = "Phơi sáng";
+"live.previousPreview" = "Đang hiện bản xem trước đó";
+"guide.livePreview" = "Xem trước theo bước 0,1 EV. Lưu khi bản xem trước mới nhất đã sẵn sàng.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Thư viện hình thu nhỏ";

@@ -2018,6 +2018,8 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.confirmAll" = "İşaretlenen %d fotoğraf Çöp Sepeti’ne taşınsın mı?";
 "cleanup.scope" = "Tüm kategoriler dahildir. Birden fazla kategoride bulunan fotoğraflar toplamda yalnızca bir kez sayılır.";
 "live.exposure" = "Pozlama";
+"live.previousPreview" = "Önceki önizleme gösteriliyor";
+"guide.livePreview" = "0,1 EV adımlarla önizleyin. Son önizleme hazır olduğunda kaydedin.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Küçük Resim Galerisi";

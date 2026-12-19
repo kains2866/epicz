@@ -2018,6 +2018,8 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.confirmAll" = "¿Mover %d fotos seleccionadas a la papelera?";
 "cleanup.scope" = "Se incluyen todas las categorías. Las fotos de varias categorías solo se cuentan una vez en el total.";
 "live.exposure" = "Exposición";
+"live.previousPreview" = "Se muestra la vista previa anterior";
+"guide.livePreview" = "Previsualiza en pasos de 0,1 EV. Guarda cuando esté lista la última vista previa.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Galería de miniaturas";

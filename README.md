@@ -141,6 +141,8 @@ With the default bindings, `⌘S` saves a still-photo edit and `⌥⌘S` exports
 
 In the still editor, `Esc` closes the LUT panel first. Undo and redo keep it open. Info returns when you leave the editor or switch back from a RAW or JPEG original.
 
+Drag the Live Photo exposure slider to preview in 0.1 EV steps. The previous frame stays visible while the new preview loads. Save becomes available when the latest adjustment is ready.
+
 The Live Photo exposure editor asks you to save, discard or keep editing before closing, changing sources or quitting. After a failed revert, you can retry, close or stay. Choose **File → Share Complete Live Photo…** to send the pair. If the system cannot share it as one item, you can confirm sending the still and video separately. These files can include location data or audio.
 
 ## What stays on your Mac

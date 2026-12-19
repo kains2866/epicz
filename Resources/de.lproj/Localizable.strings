@@ -2018,6 +2018,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.confirmAll" = "%d ausgewählte Fotos in den Papierkorb legen?";
 "cleanup.scope" = "Die Auswahl umfasst alle Kategorien. Fotos in mehreren Kategorien zählen insgesamt nur einmal.";
 "live.exposure" = "Belichtung";
+"live.previousPreview" = "Letzte Vorschau wird angezeigt";
+"guide.livePreview" = "Vorschau in Schritten von 0,1 EV. Speichern ist möglich, sobald die letzte Vorschau fertig ist.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Miniaturgalerie";

@@ -2030,6 +2030,8 @@ Drop a folder or image to open";
 "cleanup.confirmAll" = "Move %d checked photos to the Trash?";
 "cleanup.scope" = "This includes all categories. Photos in multiple categories count only once toward the total.";
 "live.exposure" = "Exposure";
+"live.previousPreview" = "Showing the previous preview";
+"guide.livePreview" = "Preview in 0.1 EV steps. Save once the latest preview is ready.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Thumbnail Gallery";

@@ -2018,6 +2018,8 @@ Return  表示中の画像を名称変更
 "cleanup.confirmAll" = "チェックした%d枚の写真をゴミ箱に移動しますか？";
 "cleanup.scope" = "すべてのカテゴリが対象です。複数のカテゴリに含まれる写真は合計で1枚として数えます。";
 "live.exposure" = "露出";
+"live.previousPreview" = "前回のプレビューを表示中";
+"guide.livePreview" = "0.1 EV 刻みでプレビューし、最新のプレビューが完成したら保存できます。";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "サムネイルギャラリー";

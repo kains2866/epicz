@@ -1,5 +1,13 @@
 import PhotosUI
 
+private final class ExposureSlider: NSSlider {
+    var endTracking: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        endTracking?()
+    }
+}
+
 private final class LiveEditorPanel: NSPanel {
     var closeEditor: (() -> Void)?
     @objc func closePhotosOrWindow(_ sender: Any?) { closeEditor?() }
@@ -19,7 +27,7 @@ final class LiveEditSheet: NSObject {
     private let player = PHLivePhotoView()
     private let message = NSTextField(wrappingLabelWithString: "")
     private let value = NSTextField(labelWithString: "0 EV")
-    private let slider = NSSlider(value: 0, minValue: -2, maxValue: 2, target: nil, action: nil)
+    private let slider = ExposureSlider(value: 0, minValue: -2, maxValue: 2, target: nil, action: nil)
     private lazy var preview = button(L10n.t("wm.preview", "Preview"), #selector(replay))
     private lazy var cancel = button(L10n.t("alert.cancel", "Cancel"), #selector(discard))
     private lazy var save = button(L10n.t("exp.preset.saveName", "Save"), #selector(submit))
@@ -35,7 +43,8 @@ final class LiveEditSheet: NSObject {
         panel.hidesOnDeactivate = false
         let exposure = L10n.t("live.exposure", "Exposure")
         slider.setAccessibilityLabel(exposure)
-        slider.isContinuous = false
+        slider.isContinuous = true
+        slider.endTracking = { [weak self] in self?.draft.flushPreview() }
         slider.target = self
         slider.action = #selector(adjust)
         cancel.keyEquivalent = "\u{1b}"
@@ -157,8 +166,8 @@ final class LiveEditSheet: NSObject {
     private func update(_ phase: LiveDraft.Phase, error: Error?) {
         if phase == .failed { pendingLeave = nil }
         if phase != .ready {
-            player.stopPlayback(animated: false)
-            player.livePhoto = nil
+            pause()
+            if phase == .closed || draft.displayedExposure == nil { player.livePhoto = nil }
         }
         if phase == .failed, let child = panel.attachedSheet { panel.endSheet(child, returnCode: .cancel) }
         slider.isEnabled = phase == .ready || phase == .previewing
@@ -172,7 +181,11 @@ final class LiveEditSheet: NSObject {
         case .loading, .previewing: message.stringValue = L10n.t("photoLibrary.liveLoading", "Preparing Live Photo…")
         case .cloud: message.stringValue = LibraryEditingError.cloud.localizedDescription
         case .rendering, .committing: message.stringValue = L10n.t("msg.rotSaving", "Saving…")
-        case .failed: message.stringValue = error?.localizedDescription ?? LibraryEditingError.invalidInput.localizedDescription
+        case .failed:
+            message.stringValue = error?.localizedDescription ?? LibraryEditingError.invalidInput.localizedDescription
+            if let previous = draft.displayedExposure, previous != draft.exposure {
+                message.stringValue += "\n" + L10n.t("live.previousPreview", "仍显示上次预览") + String(format: " %+.1f EV", previous.ev)
+            }
         case .ready: message.stringValue = draft.canSave ? L10n.t("rot.bar.pending", "Changes not saved") : ""
         default: message.stringValue = ""
         }
@@ -185,12 +198,12 @@ final class LiveEditSheet: NSObject {
     }
     @objc private func discard() { requestQuit {} }
     @objc private func submit() { draft.save() }
-    @objc private func replay() { if draft.revalidate() { player.startPlayback(with: .full) } }
+    @objc private func replay() { if draft.phase == .ready, draft.revalidate() { player.startPlayback(with: .full) } }
     @objc private func adjust() {
         let ev = (slider.doubleValue * 10).rounded() / 10
         slider.doubleValue = ev
         value.stringValue = String(format: "%+.1f EV", ev)
-        draft.preview(ev)
+        draft.preview(ev, coalescing: NSApp.currentEvent?.type == .leftMouseDragged)
     }
     @objc private func confirmRevert() {
         guard draft.revalidate() else { return }

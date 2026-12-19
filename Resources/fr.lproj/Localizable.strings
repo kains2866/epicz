@@ -2018,6 +2018,8 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.confirmAll" = "Placer les %d photos cochées dans la corbeille ?";
 "cleanup.scope" = "Toutes les catégories sont incluses. Les photos présentes dans plusieurs catégories ne comptent qu’une fois dans le total.";
 "live.exposure" = "Exposition";
+"live.previousPreview" = "Affichage de l’aperçu précédent";
+"guide.livePreview" = "Ajustez par pas de 0,1 EV. Enregistrez une fois le dernier aperçu prêt.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Galerie de vignettes";

@@ -239,6 +239,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             t("live.edit", "编辑实况照片…"),
             [
                 t("menu.view", "显示") + " → " + t("live.edit", "编辑实况照片…") + " → −2 … +2 EV",
+                t("guide.livePreview", "以 0.1 EV 步长预览。最新预览就绪后才能保存。"),
                 t("photoLibrary.edit.leave", "要保存对这张照片的修改吗？") + " → " + [SystemPhotoLibraryEditView.saveTitle, t("photoLibrary.edit.discard", "放弃修改"), t("photoLibrary.edit.stay", "继续编辑")].joined(separator: " · "),
                 file + t("live.share", "分享完整实况照片…"), t("live.disclosure", "照片和视频可能包含位置和声音。"),
             ], [.playLive])

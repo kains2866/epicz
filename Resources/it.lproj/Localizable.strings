@@ -2018,6 +2018,8 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.confirmAll" = "Spostare %d foto selezionate nel Cestino?";
 "cleanup.scope" = "Sono incluse tutte le categorie. Le foto presenti in più categorie vengono contate una sola volta nel totale.";
 "live.exposure" = "Esposizione";
+"live.previousPreview" = "È visualizzata l’anteprima precedente";
+"guide.livePreview" = "Anteprima a passi di 0,1 EV. Salva quando l’ultima anteprima è pronta.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "Galleria miniature";

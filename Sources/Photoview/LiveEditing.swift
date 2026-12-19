@@ -128,6 +128,8 @@ final class LiveDraft {
     private(set) var phase = Phase.idle
     private(set) var exposure = LiveExposure(ev: 0)
     private var generation = 0
+    private var pendingPreview: Task<Void, Never>?
+    private(set) var displayedExposure: LiveExposure?
     private var cancelInput: (() -> Void)?
     private var renderer: LiveRendering?
     private let target: LiveEditTarget
@@ -152,6 +154,8 @@ final class LiveDraft {
 
     private func invalidate() {
         generation += 1
+        pendingPreview?.cancel()
+        pendingPreview = nil
         let cancel = cancelInput
         cancelInput = nil
         cancel?()
@@ -166,6 +170,7 @@ final class LiveDraft {
             return true
         } catch {
             invalidate()
+            displayedExposure = nil
             renderer = nil
             transition(.failed, error: error)
             return false
@@ -216,16 +221,38 @@ final class LiveDraft {
         preview(exposure.ev)
     }
 
-    func preview(_ ev: Double) {
+    func preview(_ ev: Double, coalescing: Bool = false) {
         guard phase != .rendering, (-2...2).contains(ev), let renderer, revalidate() else { return }
+        let next = LiveExposure(ev: (ev * 10).rounded() / 10)
+        guard next != exposure || (phase != .ready && phase != .previewing) else { return }
         invalidate()
-        exposure = LiveExposure(ev: ev)
+        exposure = next
         let token = generation
         transition(.previewing)
+        if coalescing {
+            pendingPreview = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 85_000_000)
+                guard !Task.isCancelled, self?.generation == token else { return }
+                self?.flushPreview()
+            }
+        } else { renderPreview(renderer, token: token) }
+    }
+
+    func flushPreview() {
+        guard pendingPreview != nil, phase == .previewing, let renderer, revalidate() else { return }
+        pendingPreview?.cancel()
+        pendingPreview = nil
+        renderPreview(renderer, token: generation)
+    }
+
+    private func renderPreview(_ renderer: LiveRendering, token: Int) {
         renderer.preview(exposure, size: size) { [weak self] result in
             guard let self, self.generation == token, self.phase == .previewing, self.revalidate() else { return }
             switch result {
-            case .success(let show): self.transition(.ready); self.play(show)
+            case .success(let show):
+                self.displayedExposure = self.exposure
+                self.transition(.ready)
+                self.play(show)
             case .failure: self.transition(.failed, error: LibraryEditingError.encoding)
             }
         }
@@ -263,6 +290,7 @@ final class LiveDraft {
     func cancel() {
         guard phase != .committing, phase != .closed else { return }
         invalidate()
+        displayedExposure = nil
         renderer = nil
         transition(.closed)
         finish(false)

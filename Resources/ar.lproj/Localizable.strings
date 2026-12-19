@@ -2018,6 +2018,8 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.confirmAll" = "هل تريد نقل %d صورة محددة إلى سلة المهملات؟";
 "cleanup.scope" = "يشمل التحديد كل الفئات. تُحسب الصور المكررة بين الفئات مرة واحدة في المجموع.";
 "live.exposure" = "التعريض";
+"live.previousPreview" = "تظهر المعاينة السابقة";
+"guide.livePreview" = "عاين التعريض بخطوات 0.1 EV. يتاح الحفظ بعد جاهزية أحدث معاينة.";
 
 /* Thumbnail gallery */
 "menu.thumbnailGallery" = "معرض الصور المصغرة";
