@@ -1760,6 +1760,7 @@ Return  현재 이미지 이름 변경
 "menu.exportCopy" = "복사본 내보내기…";
 "exp.copy.lutHint" = "LUT 메뉴에서 복사본의 필터를 변경하거나 제거할 수 있습니다.";
 "lut.guide.reuse" = "내용이 같은 .cube 파일을 가져오면 기존 필터가 선택됩니다.";
+"lut.guide.escape" = "Esc를 누르면 이름 편집이 취소됩니다. 다시 누르면 LUT 패널이 닫힙니다.";
 "lut.guide.zero" = "강도가 0%이면 필터 선택은 유지되고 새 내보내기에는 적용되지 않습니다.";
 "lut.panel.imported" = "가져온 LUT";
 "lut.panel.presets" = "프리셋";

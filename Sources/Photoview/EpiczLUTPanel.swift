@@ -5,9 +5,20 @@ import UniformTypeIdentifiers
 final class EpiczLUTPanel: NSWindowController {
     private final class FilterWindow: NSWindow {
         override func sendEvent(_ event: NSEvent) {
-            guard attachedSheet == nil, let combo = KeyCombo(event: event),
-                  (combo.keyCode == 53 && combo.modifiers.isEmpty) ||
-                    (Shortcuts.owner(of: combo) == .lutPanel && (combo.isMenuCombo || !(firstResponder is NSText))) else {
+            guard attachedSheet == nil, let combo = KeyCombo(event: event) else {
+                super.sendEvent(event)
+                return
+            }
+            let escape = combo.keyCode == 53 && combo.modifiers.isEmpty
+            let editing = firstResponder is NSText || (firstResponder as? NSControl)?.currentEditor() != nil
+                || (firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+            if escape && event.isARepeat { return }
+            if escape, let editor = firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText(),
+               let field = editor.delegate as? NSTextField, field.currentEditor() === editor {
+                if field.abortEditing() { makeFirstResponder(initialFirstResponder) }
+                return
+            }
+            guard (escape && !editing) || (!escape && Shortcuts.owner(of: combo) == .lutPanel && (combo.isMenuCombo || !editing)) else {
                 super.sendEvent(event)
                 return
             }

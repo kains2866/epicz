@@ -1777,6 +1777,7 @@ Esc  先关掉右上角的照片信息
 "menu.exportCopy" = "导出副本…";
 "exp.copy.lutHint" = "可在 LUT 菜单中更改或移除副本的滤镜。";
 "lut.guide.reuse" = "重复导入内容相同的 .cube 文件会选中已有滤镜。";
+"lut.guide.escape" = "Esc 取消名称编辑，再按一次关闭 LUT 面板。";
 "lut.guide.zero" = "强度设为 0% 时保留所选滤镜，新导出不继承滤镜。";
 "lut.panel.imported" = "已导入的 LUT";
 "lut.panel.presets" = "预设";

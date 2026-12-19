@@ -131,6 +131,8 @@ Use **Manage LUTs** to remove or restore a filter in all windows. First switch i
 
 At 0% strength the filter stays selected. New exports from folders or Photos start without it. Saved presets keep their settings.
 
+While naming a preset, `Esc` cancels text input first. Press it again after editing ends to close the panel and keep the filter selected.
+
 | What you want to keep | Choose | What happens |
 | --- | --- | --- |
 | An updated version of the current photo | Save | Photos records the edit. You can refine the settings later if epicz can verify the source image and LUT. |

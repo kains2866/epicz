@@ -213,6 +213,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 t("lut.panel.manage", "管理 LUT") + " → " + t("lut.panel.remove", "移除已导入的 LUT") + " / " + t("lut.panel.restore", "恢复 LUT"),
                 t("lut.panel.removeInfo", "原始文件和图库编辑会保留。可在“管理 LUT”中恢复此滤镜。"),
                 t("lut.guide.zero", "强度设为 0% 时保留所选滤镜，新导出不继承滤镜。"),
+                t("lut.guide.escape", "Esc 取消名称编辑，再按一次关闭 LUT 面板。"),
                 file + ShortcutAction.exportPresets.title + " → " + t("exp.preset.save", "保存当前设置…"), ContextHelp.presets,
                 t("exp.longEdge", "长边不超过") + " · " + t("exp.invalidEdge", "请输入至少 64 像素的整数，或取消长边限制。"),
                 t("wm.preview", "预览") + " · " + t("exp.preview.color", "不支持这张照片的色彩空间，请使用 RGB 图像。"),

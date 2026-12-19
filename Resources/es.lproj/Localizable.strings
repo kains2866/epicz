@@ -1760,6 +1760,7 @@ Arrastra una carpeta o imagen para abrir";
 "menu.exportCopy" = "Exportar copia…";
 "exp.copy.lutHint" = "Usa el menú LUT para cambiar o quitar el filtro de la copia.";
 "lut.guide.reuse" = "Al importar archivos .cube idénticos se selecciona el filtro existente.";
+"lut.guide.escape" = "Esc cancela la edición del nombre. Pulsa otra vez para cerrar el panel LUT.";
 "lut.guide.zero" = "Al 0 %, el filtro sigue seleccionado. Las nuevas exportaciones no lo incluyen.";
 "lut.panel.imported" = "LUT importadas";
 "lut.panel.presets" = "Preajustes";

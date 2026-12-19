@@ -1772,6 +1772,7 @@ Drop a folder or image to open";
 "menu.exportCopy" = "Export Copy…";
 "exp.copy.lutHint" = "Use the LUT menu to change or remove the filter for the copy.";
 "lut.guide.reuse" = "Importing identical .cube files selects the existing filter.";
+"lut.guide.escape" = "Esc cancels name editing. Press it again to close the LUT panel.";
 "lut.guide.zero" = "At 0% the filter stays selected. New exports start without it.";
 "lut.panel.imported" = "Imported LUTs";
 "lut.panel.presets" = "Presets";

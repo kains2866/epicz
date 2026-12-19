@@ -9,6 +9,7 @@ enum ViewerLUTKeyboardSelfTest {
     static func run(in directory: URL) async -> Int32 {
         let checks: [(String, () async throws -> Void)] = [
             ("shortcut recorder", { try await recorder() }),
+            ("LUT editor Escape", { try await panelEscape(in: directory) }),
             ("folder", { try await folder(in: directory) }),
             ("Photos", { try await photos(in: directory) }),
         ]
@@ -71,6 +72,56 @@ enum ViewerLUTKeyboardSelfTest {
         HotKey.simulateRegistration = { _ in false }
         HotKey.update()
         try expect(HotKey.registrationFailed && !HotKey.isRegistered, "registration failure not reported")
+    }
+
+    private static func panelEscape(in directory: URL) async throws {
+        let store = EpiczLUTStore(rootDirectory: directory.appendingPathComponent("KeyLUTs"))
+        let imported = try store.importCube(from: writeCube(in: directory, name: "Editor.cube"))
+        let controller = ViewerWindowController()
+        let host = try unwrap(controller.window, "missing Escape host")
+        controller.showWindow(nil)
+        let panel = EpiczLUTPanel(store: store)
+        defer { panel.close(); host.close() }
+        panel.show(attachedTo: host, sender: nil)
+        let window = try unwrap(panel.window, "missing LUT window")
+        let content = try unwrap(window.contentView, "missing editor content")
+        func nameField(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(nameField).first
+        }
+        let field = try unwrap(nameField(content), "missing preset name")
+        panel.showSelection(.init(asset: imported.asset, lut: imported.lut, intensity: 0.5))
+        try await wait("preset name not ready") { field.isEnabled }
+        func escape(repeat repeated: Bool = false) throws {
+            let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeated, keyCode: 53), "missing Escape event")
+            window.sendEvent(event)
+        }
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            window.makeFirstResponder(field)
+            let editor = try unwrap(field.currentEditor() as? NSTextView, "missing field editor")
+            editor.setMarkedText("未", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            try expect(editor.hasMarkedText(), "composition did not start")
+            try escape()
+            try expect(window.isVisible && field.isEnabled, "composition Escape closed the LUT window")
+            editor.unmarkText()
+            window.makeFirstResponder(field)
+            field.currentEditor()?.string = "Draft"
+            try escape()
+            try expect(window.isVisible && field.currentEditor() == nil && field.isEnabled, "Escape did not end just the name edit")
+            try escape(repeat: true)
+            try expect(window.isVisible, "a repeating Escape closed the panel")
+        }
+        let child = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
+        window.beginSheet(child, completionHandler: nil)
+        try escape()
+        try expect(window.isVisible, "sheet Escape dismissed its parent")
+        if child.sheetParent === window { window.endSheet(child) }
+        try await wait("child sheet did not detach") { window.attachedSheet == nil }
+        window.makeFirstResponder(nil)
+        try escape()
+        try expect(!window.isVisible && host.isVisible && field.isEnabled, "Escape did not close just the LUT panel")
     }
 
     private static func folder(in directory: URL) async throws {
