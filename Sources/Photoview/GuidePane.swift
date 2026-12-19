@@ -117,7 +117,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
                 SystemPhotoLibraryEditView.revertTitle + " · " + t("photoLibrary.edit.revertWarning", "恢复图库原片会移除所有已保存的编辑。"),
                 tools + ShortcutAction.cleanup.title,
                 find, EpiczPhotoSearchBar.nextBatchHelp,
-                file + LibraryOriginalPanel.title,
+                file + LibraryOriginalPanel.title + " · " + t("photoLibrary.originals.companions", "包括备用照片（RAW/JPEG）和实况照片视频"),
             ])
         #if !FLIPIC_PRO
             section(

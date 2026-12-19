@@ -105,6 +105,8 @@ While you record a shortcut, the global shortcut for showing or hiding epicz pau
 
 ## Edit a photo in the System Photo Library
 
+Use **File → Export Original Resources…** to copy the original and optional companion files into a new folder. Longer transfers show a Cancel button in the window that started the export.
+
 On a still image, press `⇧F` to load a `.cube` LUT and adjust its strength. Flip through several shots to see how the look holds up. Previews leave the library untouched. Choose **Apply to Current Photo** to start an edit, then rotate, crop or straighten as needed.
 
 Importing identical `.cube` files selects the existing filter, even if the filename changed. Different contents with the same name remain separate.

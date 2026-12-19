@@ -809,6 +809,25 @@ enum SystemPhotoLibraryHostSelfTest {
         try wait("cancel did not stop the resource request") { slow.wasCancelled && window.attachedSheet == nil }
         let groups = try FileManager.default.contentsOfDirectory(atPath: root.path)
         try expect(groups == ["Camera"], "cancel published a partial group")
+        let failed = OriginalFixtureAccess(item: access.item, pause: true)
+        library.originals.access = failed
+        try withKeyWindow(window) { _ = NSApp.sendAction(action, to: command.target, from: command) }
+        try wait("failure chooser missing") { window.attachedSheet is NSOpenPanel }
+        guard let chooser = window.attachedSheet as? NSOpenPanel else { throw Failure("missing chooser") }
+        try withPanelSelection(root, in: chooser) {
+            window.endSheet(chooser, returnCode: .OK)
+            try wait("failure transfer did not begin") { failed.isPending && window.attachedSheet == nil }
+        }
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 150), styleMask: .titled, backing: .buffered, defer: true)
+        window.beginSheet(other)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        try expect(window.sheets == [other], "delayed progress queued over an unrelated sheet")
+        failed.fail()
+        try wait("failed transfer still busy") { !library.originals.isBusy }
+        try drainMainQueue()
+        try expect(window.sheets == [other], "transfer error displaced an unrelated sheet")
+        window.endSheet(other)
+        try wait("late transfer sheet after busy-host fallback") { window.attachedSheet == nil }
         source.permission = .denied
         try expect(!library.validateMenuItem(command), "export available without Photos permission")
     }

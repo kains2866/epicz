@@ -3241,6 +3241,7 @@ extension SystemPhotoLibraryViewController {
 
     @objc func exportOriginalResources(_ sender: Any?) {
         guard canStartOriginals(sender), let item = photoTarget(sender), let window = view.window else { return }
+        originals.onError = { [weak self] message in self?.flashMessage(message) }
         originals.choose(item: item, in: window) { [weak self] in
             guard let self, self.libraryToolsAvailable else { return false }
             if self.validatingSelection { return nil }
