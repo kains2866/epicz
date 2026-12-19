@@ -2155,6 +2155,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
         canUseLUTPanel ? viewerLUT.inheritedLUT : nil
     }
 
+    var exportLook: (lut: EpiczLUTReference?, blocked: String?) {
+        (activeExportLUT, mainViewerActive ? viewerLUT.panel?.exportBlockReason : nil)
+    }
+
     private func clearLUTPreview() {
         viewerLUT.preview.cancel()
         if let source = imageView.unfilteredDisplayImage { imageView.setLUTPreview(nil, for: source) }
@@ -6123,7 +6127,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard !folder.items.isEmpty, !isProcessing, let window = view.window else { return }
         let (urls, picked) = batchTargets()
         guard !urls.isEmpty else { return }
+        let look = exportLook
+        if let reason = look.blocked { flash(reason, seconds: 4); return }
         BatchExportUI.promptAndRun(urls: urls, picked: picked, mode: .convert, in: window,
+                                   initialLUT: look.lut,
                                    setProcessing: { [weak self] in self?.isProcessing = $0 })
     }
 

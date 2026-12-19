@@ -367,7 +367,7 @@ final class BorderPreview: NSView {
         canvas.backgroundColor = s.color
         let c = s.layout(native).canvas
         let key = image.map { "\(ObjectIdentifier($0).hashValue) \(Int(c.width)) \(Int(c.height))" } ?? ""
-        if s.fill != .blur { canvas.contents = nil; blurKey = "" }
+        if s.fill != .blur || image == nil { canvas.contents = nil; blurKey = "" }
         else if key != blurKey, let image { canvas.contents = BorderSpec.backdrop(image, aspect: c); blurKey = key }
         CATransaction.commit()
         layoutLayers()
@@ -420,6 +420,17 @@ final class BorderPreview: NSView {
 
 /// 加边框时底部那条（借裁剪条的外观）：比例、颜色、参数框、边宽、尺寸（就是保存对话框里那一组），取消 / 另存一份
 final class BorderSession: NSObject {
+    let source: Straighten.SaveSource?
+    let lutToken: String?
+    private(set) lazy var metadata: BorderExif = {
+        guard let source, source.stillMatches else { return BorderExif() }
+        let value = BorderExif.read(url: source.url)
+        return source.stillMatches ? value : BorderExif()
+    }()
+    private var ended = false
+    private var input: CGImage?
+    private var graded: CGImage?
+    private var render: AtomicFlag?
     private(set) var spec: BorderSpec
     let preview = BorderPreview()
     let row = NSStackView()
@@ -436,7 +447,9 @@ final class BorderSession: NSObject {
     private let slider = NSSlider(value: 0, minValue: 0, maxValue: 20, target: nil, action: nil)
     private let pctLabel = NSTextField(labelWithString: "")
 
-    init(native n: CGSize) {
+    init(native n: CGSize, source: Straighten.SaveSource? = nil, lut: EpiczLUTReference? = nil) {
+        self.source = source
+        lutToken = lut.flatMap { $0.intensity > 0 ? EpiczExportLUTToken.encode($0) : nil }
         native = n
         let saved = BorderSpec.saved
         spec = saved
@@ -501,11 +514,57 @@ final class BorderSession: NSObject {
     }
 
     func end() {
+        guard !ended else { return }
+        ended = true
+        render?.set()
+        size.onChange = nil
+        onChange = nil
+        onCancel = nil
+        onSave = nil
         if well.isActive { well.deactivate(); NSColorPanel.shared.orderOut(nil) }
-        if let a = customAlert, let w = row.window { w.endSheet(a.window) }
+        if let sheet = customAlert?.window, let host = sheet.sheetParent, host.attachedSheet === sheet {
+            host.endSheet(sheet, returnCode: .cancel)
+        }
+        customAlert = nil
+    }
+
+    func updatePreview(_ image: CGImage?, native: CGSize, failure: @escaping (String) -> Void) {
+        guard !ended else { return }
+        let exif = spec.showExif ? metadata : BorderExif()
+        guard let lutToken, let image else {
+            render?.set()
+            input = nil
+            preview.show(image, native: native, spec: spec, exif: exif)
+            return
+        }
+        if input === image {
+            preview.show(graded, native: native, spec: spec, exif: exif)
+            return
+        }
+        input = image
+        graded = nil
+        preview.show(nil, native: native, spec: spec, exif: exif)
+        render?.set()
+        let flag = AtomicFlag()
+        render = flag
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result {
+                try EpiczLUTRendering.renderExport(image: image, token: lutToken, store: EpiczLUTStore.applicationSupport(),
+                                                   preview: true, cancelled: { flag.isSet })
+            }
+            DispatchQueue.main.async {
+                guard let self, !flag.isSet, self.input === image, !self.ended else { return }
+                guard self.source?.stillMatches == true else { failure(RawFileSafety.unverifiedMessage); return }
+                switch result {
+                case .success(let rendered): self.graded = rendered; self.onChange?()
+                case .failure(let error): failure(ExportPreviewFailure(.filter, error).localizedDescription)
+                }
+            }
+        }
     }
 
     private func sync() {
+        guard !ended else { return }
         if let i = BorderSpec.ratios.firstIndex(where: { $0 == (spec.w, spec.h) && !spec.isPixels }) {
             ratioPopup.lastItem?.title = L10n.t("crop.custom", "自定义…")
             ratioPopup.selectItem(at: i)
@@ -532,6 +591,7 @@ final class BorderSession: NSObject {
 
     @objc private func ratioPicked() {
         let i = ratioPopup.indexOfSelectedItem
+        guard !ended, i >= 0 else { return }
         guard i < BorderSpec.ratios.count else { askCustom(); return }
         (spec.w, spec.h) = BorderSpec.ratios[i]
         spec.pixels = false
@@ -539,6 +599,7 @@ final class BorderSession: NSObject {
     }
 
     private func askCustom() {
+        guard !ended, customAlert == nil, let host = row.window, host.attachedSheet == nil else { return }
         sync()
         let alert = NSAlert()
         alert.messageText = L10n.t("border.custom.title", "自定义画布")
@@ -548,14 +609,17 @@ final class BorderSession: NSObject {
         let fields = CustomRatioFields(width: spec.w > 0 ? spec.w : 4, height: spec.h > 0 ? spec.h : 5, parse: BorderSpec.parseCustom) { ok in apply.isEnabled = ok }
         alert.accessoryView = fields
         alert.window.initialFirstResponder = fields.widthField
+        alert.window.animationBehavior = .none
         customAlert = alert
         let done = { [weak self, weak fields] (r: NSApplication.ModalResponse) in
-            guard r == .alertFirstButtonReturn, let self, let v = fields?.value else { return }
+            guard let self, !self.ended else { return }
+            self.customAlert = nil
+            guard r == .alertFirstButtonReturn, let v = fields?.value else { return }
             (self.spec.w, self.spec.h) = (v.w, v.h)
             self.spec.pixels = max(v.w, v.h) > 100
             self.sync()
         }
-        if let w = row.window { alert.beginSheetModal(for: w, completionHandler: done) } else { done(alert.runModal()) }
+        alert.beginSheetModal(for: host, completionHandler: done)
     }
 
     @objc private func fillPicked() {
@@ -591,7 +655,13 @@ extension ViewerViewController {
     @objc func addBorder(_ sender: Any?) {
         if border != nil { closeBorder(); return }
         guard canAddBorder else { return }
-        let s = BorderSession(native: imageView.pixelSize)
+        let look = exportLook
+        if let reason = look.blocked { flash(reason, seconds: 4); return }
+        guard let item = folder.current, let source = Straighten.SaveSource(item.url),
+              let stamp = item.thumbnailStamp, stamp == FolderWatcher.stamp(of: item.url) else {
+            flash(RawFileSafety.unverifiedMessage); return
+        }
+        let s = BorderSession(native: imageView.pixelSize, source: source, lut: look.lut)
         border = s
         suspendCanvasTools()
         refreshModeControls()
@@ -601,7 +671,10 @@ extension ViewerViewController {
         s.preview.frame = imageView.bounds
         imageView.addSubview(s.preview)
         rotationBar.showExtra(s.row)
-        imageView.onImageSet = { [weak self] in DispatchQueue.main.async { self?.borderImageChanged() } }
+        imageView.onImageSet = { [weak self, weak s] in DispatchQueue.main.async {
+            guard let self, let s, self.border === s else { return }
+            self.borderImageChanged()
+        } }
         refreshBorder()
         updateCropInset()
         refreshInspectOverlays()
@@ -609,14 +682,18 @@ extension ViewerViewController {
 
     func refreshBorder() {
         guard let b = border else { return }
-        let exif = b.spec.showExif ? (folder.current.map { BorderExif.read(url: $0.url) } ?? BorderExif()) : BorderExif()
-        b.preview.show(imageView.currentImage, native: imageView.pixelSize, spec: b.spec, exif: exif)
+        guard folder.current?.url == b.source?.url else { closeBorder(); return }
+        b.updatePreview(imageView.unfilteredDisplayImage, native: imageView.pixelSize) { [weak self, weak b] message in
+            guard let self, let b, self.border === b else { return }
+            self.flash(message, seconds: 4)
+        }
     }
 
-    /// 换了照片：视频、动图收起，照片换成这一张的预览
+    /// 同一张照片可以换成清晰图。换照片或版本时关闭旧会话。
     func borderImageChanged() {
         guard let b = border else { return }
-        guard folder.current != nil, cleanup == nil, !currentIsVideo, imageView.canStraighten else { closeBorder(); return }
+        guard folder.current?.url == b.source?.url, b.source?.stillMatches == true,
+              cleanup == nil, !currentIsVideo, imageView.canStraighten else { closeBorder(); return }
         b.setNative(imageView.pixelSize)
     }
 
@@ -634,14 +711,16 @@ extension ViewerViewController {
     /// 另存一份：屏幕上看到的样子（转过、裁过的照片 + 边框），拍摄信息保留，原图不动
     func saveBorder() {
         guard let b = border, let url = folder.current?.url, !isProcessing else { return }
-        guard let source = Straighten.SaveSource(url) else { flash(RawFileSafety.unverifiedMessage); return }
+        guard let source = b.source, source.url == url, source.stillMatches else { flash(RawFileSafety.unverifiedMessage); return }
+        let token = b.lutToken
         let spec = b.spec, turns = imageView.rotationTurns, degrees = imageView.fineDegrees, crop = imageView.cropSpec
         closeBorder()
         isProcessing = true
         Self.folderWrites.enter()
         flash(L10n.t("msg.rotSaving", "保存中…"), seconds: 3600)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: false, border: spec, source: source)
+            let out = Straighten.save(url: url, quarterTurns: turns, degrees: degrees, crop: crop, overwrite: false,
+                                      border: spec, source: source, borderLUT: token)
             DispatchQueue.main.async {
                 defer { ViewerViewController.folderWrites.leave() }
                 guard let self else { return }

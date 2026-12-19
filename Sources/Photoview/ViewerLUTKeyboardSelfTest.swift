@@ -84,7 +84,8 @@ enum ViewerLUTKeyboardSelfTest {
             try expect(CGImageDestinationFinalize(destination), "could not write synthetic photo")
         }
         let cube = try writeCube(in: directory, name: "Folder.cube")
-        let imported = try EpiczLUTStore(rootDirectory: root.appendingPathComponent("LUTs")).importCube(from: cube)
+        // Border export resolves the inherited asset from the isolated app's managed store.
+        let imported = try EpiczLUTStore.applicationSupport().importCube(from: cube)
         let controller = ViewerWindowController()
         let window = try unwrap(controller.window, "missing folder window")
         let viewer = try unwrap(controller.contentViewController as? ViewerViewController, "missing folder viewer")
@@ -123,6 +124,7 @@ enum ViewerLUTKeyboardSelfTest {
         try await wait("folder did not return to browsing") { viewer.compareView == nil && canvas.canStraighten }
         viewer.addBorder(nil)
         try expect(viewer.border != nil, "border did not open")
+        try expect(viewer.border?.lutToken != nil, "border copy did not inherit the active LUT")
         let save = try unwrap(NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
             $0.action == #selector(ViewerViewController.saveRotation(_:))
         }, "missing Save Changes menu command")

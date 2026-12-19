@@ -1527,6 +1527,7 @@ Esc  先关掉右上角的照片信息
 "border.unavailable" = "视频和动图不能加边框";
 "border.export" = "加边框（%@）";
 "border.export.tip" = "用「照片 › 加边框…」上次的设置";
+"bc.sum.skippedNonStill" = "跳过 %d 个视频或动图。";
 "bc.sum.skippedMotion2" = "跳过 %d 个视频或动图（加不了水印和边框）";
 "bc.sum.skippedMultiImageHEIC" = "跳过 %d 个多图 HEIC 文件（重新编码会丢失其他画面）";
 "bc.outputDirectoryChangedTitle" = "输出文件夹已变更";
@@ -1952,6 +1953,7 @@ Esc  先关掉右上角的照片信息
 "guide.title" = "使用指南";
 "guide.context" = "当前操作";
 "guide.selection" = "对比所选照片";
+"guide.exportLook" = "批量转换和边框副本沿用查看器的 LUT，只对照片应用滤镜。";
 "guide.presets" = "在导出面板按顺序应用预设";
 "guide.refresh" = "刷新进度";
 "guide.desk" = "点 + 添加文件夹。双击左侧项目或点铅笔修改分组、颜色和项目状态。选照片点「打开」，评星或标记后回到工作台点 ↻ 刷新进度。";

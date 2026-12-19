@@ -1515,6 +1515,7 @@ Return  重新命名目前圖片
 "border.unavailable" = "影片和動圖不能加邊框";
 "border.export" = "加邊框（%@）";
 "border.export.tip" = "使用「照片 › 加邊框…」上次的設定";
+"bc.sum.skippedNonStill" = "略過 %d 個影片或動圖。";
 "bc.sum.skippedMotion2" = "略過 %d 個影片或動圖（加不了浮水印和邊框）";
 "bc.sum.skippedMultiImageHEIC" = "略過 %d 個多圖 HEIC 檔案（重新編碼會遺失其他畫面）";
 "bc.outputDirectoryChangedTitle" = "輸出資料夾已變更";
@@ -1940,6 +1941,7 @@ Return  重新命名目前圖片
 "guide.title" = "使用指南";
 "guide.context" = "目前操作";
 "guide.selection" = "比較所選照片";
+"guide.exportLook" = "批次轉換和邊框副本沿用檢視器的 LUT，只對照片套用濾鏡。";
 "guide.presets" = "在輸出面板依序套用預設";
 "guide.refresh" = "重新整理進度";
 "guide.desk" = "按 + 加入資料夾。按兩下左側專案或點鉛筆修改群組、顏色與專案狀態。選照片按「打開」，評分或標記後回來按 ↻ 更新進度。";

@@ -35,10 +35,9 @@ enum ExportPreviewRender {
                        lutStore: EpiczLUTStore? = nil, cancelled: () -> Bool = { false }) throws -> CGImage {
         guard !cancelled() else { throw CancellationError() }
         if let effect = options.effect, EpiczLUTRendering.handlesExportToken(effect) {
-            guard let prepared = ImageExporter.prepareImage(base, options: options, source: source) else {
-                throw ExportPreviewFailure(.geometry, CocoaError(.fileWriteUnknown))
-            }
-            let rendered = try ImageExporter.applyStages(prepared, options: options, source: source,
+            let (prepared, remaining) = try ImageExporter.prepareForStages(base, options: options, source: source,
+                                                                           lutStore: lutStore, preview: true, cancelled: cancelled)
+            let rendered = try ImageExporter.applyStages(prepared, options: remaining, source: source,
                                                          fileName: fileName, lutStore: lutStore, preview: true, cancelled: cancelled)
             guard let display = ImageExporter.scaled(rendered.image, longEdge: maxBase) else {
                 throw ExportPreviewFailure(.geometry, CocoaError(.fileWriteUnknown))

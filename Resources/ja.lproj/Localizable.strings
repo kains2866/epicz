@@ -1510,6 +1510,7 @@ Return  表示中の画像を名称変更
 "border.unavailable" = "ビデオとアニメーション画像には枠を付けられません";
 "border.export" = "枠を付ける（%@）";
 "border.export.tip" = "「写真 › 枠を付ける…」で最後に使った設定を使います";
+"bc.sum.skippedNonStill" = "動画・アニメーション画像 %d 件をスキップしました。";
 "bc.sum.skippedMotion2" = "%d 件の動画またはアニメーション画像をスキップしました（透かしや枠は付けられません）";
 "bc.sum.skippedMultiImageHEIC" = "複数の画像を含む HEIC ファイル %d 件をスキップしました（再エンコードすると他の画像が失われます）";
 "bc.outputDirectoryChangedTitle" = "出力フォルダが変更されました";
@@ -1935,6 +1936,7 @@ Return  表示中の画像を名称変更
 "guide.title" = "使い方";
 "guide.context" = "現在の操作";
 "guide.selection" = "選択した写真を比較";
+"guide.exportLook" = "一括変換と枠付きコピーでは写真にのみ表示中の LUT が適用されます。";
 "guide.presets" = "書き出しパネルで番号順にプリセットを適用";
 "guide.refresh" = "進捗を更新";
 "guide.desk" = "＋でフォルダを追加。左のプロジェクトをダブルクリックするか鉛筆でグループ、色、状態を変更します。写真を選び「開く」をクリックし、評価やマーク後に戻って ↻ で更新します。";

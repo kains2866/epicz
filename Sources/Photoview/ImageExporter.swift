@@ -436,16 +436,19 @@ enum ImageExporter {
                        onLUTError: ((Error) -> Void)? = nil, onPreparationError: ((ExportPreviewFailure) -> Void)? = nil, preview: Bool = false,
                        cancelled: () -> Bool = { false }) -> Outcome? {
         guard !cancelled() else { return nil }
-        let hasStage = options.effect != nil || options.watermark != nil
-        guard let plain = prepareImage(image, options: options, source: source) else {
-            onPreparationError?(.init(.geometry, CocoaError(.fileWriteUnknown)))
-            return nil
-        }
+        let plain: CGImage
+        let remaining: ExportOptions
+        do {
+            (plain, remaining) = try prepareForStages(image, options: options, source: source, lutStore: lutStore,
+                                                      preview: preview, cancelled: cancelled)
+        } catch is CancellationError { return nil }
+        catch let failure as ExportPreviewFailure { onPreparationError?(failure); return nil }
+        catch { onLUTError?(error); return nil }
         let fileName = source?.deletingPathExtension().lastPathComponent
         func styled(_ img: CGImage) -> CGImage? {
-            guard hasStage else { return img }
+            guard remaining.effect != nil || remaining.watermark != nil else { return img }
             do {
-                let rendered = try applyStages(img, options: options, source: source, fileName: fileName,
+                let rendered = try applyStages(img, options: remaining, source: source, fileName: fileName,
                                                batchIndex: batchIndex, lutStore: lutStore, preview: preview, cancelled: cancelled)
                 return rendered.watermarkFailed ? nil : rendered.image
             } catch is CancellationError {
@@ -526,6 +529,22 @@ enum ImageExporter {
             current = resized
         }
         return cancelled() ? nil : smallest
+    }
+
+    // A border is a separate graphic. Grade only the photo, even when a byte limit requires several encodes.
+    static func prepareForStages(_ image: CGImage, options: ExportOptions, source: URL?, lutStore: EpiczLUTStore?,
+                                 preview: Bool, cancelled: () -> Bool) throws -> (CGImage, ExportOptions) {
+        var photo = image, remaining = options
+        if options.border != nil, let token = options.effect, EpiczLUTRendering.handlesExportToken(token) {
+            photo = try EpiczLUTRendering.renderExport(image: image, token: token, store: lutStore ?? EpiczLUTStore.applicationSupport(),
+                                                       preview: preview, cancelled: cancelled)
+            remaining.effect = nil
+        }
+        guard !cancelled() else { throw CancellationError() }
+        guard let prepared = prepareImage(photo, options: remaining, source: source) else {
+            throw ExportPreviewFailure(.geometry, CocoaError(.fileWriteUnknown))
+        }
+        return (prepared, remaining)
     }
 
     static func prepareImage(_ image: CGImage, options: ExportOptions, source: URL?) -> CGImage? {
