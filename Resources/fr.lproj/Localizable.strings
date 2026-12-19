@@ -480,6 +480,7 @@ Déposez un dossier ou une image pour ouvrir";
 "update.deferred" = "La vérification doit d’abord se terminer. La mise à jour sera ensuite annulée.";
 "update.stay" = "Rester dans l’app";
 "update.browserFailed" = "Impossible d’ouvrir le navigateur. Réessayez ou fermez cette fenêtre.";
+"update.cancelling" = "Annulation…";
 "update.restart" = "Quitter et mettre à jour";
 "update.ready" = "Mise à jour vérifiée. Quittez l’app pour installer la mise à jour et rouvrir l’app.";
 "update.title" = "Mise à jour vers Flipic %@";

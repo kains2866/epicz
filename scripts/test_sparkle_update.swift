@@ -131,7 +131,12 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         if mode == "interrupt", !pressed, let bar = indicators.first,
            !bar.isIndeterminate, bar.doubleValue > 0, bar.doubleValue < 1 {
             pressed = true
+            let driver = SparkleUpdate.active!
             cancel!.performClick(nil)
+            driver.showDownloadDidReceiveData(ofLength: 1024)
+            driver.showDownloadDidReceiveExpectedContentLength(1)
+            precondition(cancel?.isEnabled == false && bar.isHidden)
+            precondition(views.contains { ($0 as? NSTextField)?.stringValue == L10n.t("update.cancelling", "Cancelling…") })
             return
         }
         guard let restart = buttons.first(where: { $0.identifier?.rawValue == "update.restart" }) else { return }

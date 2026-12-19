@@ -480,6 +480,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "update.deferred" = "Die Prüfung muss zuerst abgeschlossen werden. Danach wird das Update abgebrochen.";
 "update.stay" = "In der App bleiben";
 "update.browserFailed" = "Der Browser konnte nicht geöffnet werden. Versuche es erneut oder schließe das Fenster.";
+"update.cancelling" = "Abbruch läuft…";
 "update.restart" = "Beenden und aktualisieren";
 "update.ready" = "Update geprüft. Beim Beenden wird das Update installiert und die App erneut geöffnet.";
 "update.title" = "Aktualisiere auf Flipic %@";

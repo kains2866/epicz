@@ -480,6 +480,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "update.deferred" = "Cần hoàn tất xác minh trước. Sau đó bản cập nhật sẽ bị hủy.";
 "update.stay" = "Ở lại ứng dụng";
 "update.browserFailed" = "Không thể mở trình duyệt. Hãy thử lại hoặc đóng cửa sổ này.";
+"update.cancelling" = "Đang hủy…";
 "update.restart" = "Thoát và cập nhật";
 "update.ready" = "Đã xác minh bản cập nhật. Thoát để cài đặt và mở lại ứng dụng.";
 "update.title" = "Đang cập nhật lên Flipic %@";

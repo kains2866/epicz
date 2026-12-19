@@ -71,6 +71,14 @@ final class UpdateProgressWindow: NSWindow {
     func show() { makeKeyAndOrderFront(nil) }
     func endDownload() { cancel.isEnabled = false }
 
+    func cancelling() {
+        resetActions()
+        install.isHidden = true
+        cancel.isHidden = true
+        status(L10n.t("update.cancelling", "正在取消…"))
+        NSAccessibility.post(element: label, notification: .valueChanged)
+    }
+
     @objc private func resolveClicked() { onResolve?() }
 
     @objc private func cancelClicked() {

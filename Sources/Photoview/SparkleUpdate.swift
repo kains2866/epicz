@@ -100,11 +100,17 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     private var quitPending = false
     private var terminated = false
     private lazy var window = UpdateProgressWindow(version: offer.version) { [weak self] in
-        guard let self, let cancel = self.cancelDownload else { return }
-        self.cancellation = .stay
-        self.phase = .cancelling
-        self.cancelDownload = nil
-        cancel()
+        self?.cancelTransfer()
+    }
+
+    private func cancelTransfer() {
+        guard phase == .checking || phase == .downloading else { return }
+        let cancel = cancelDownload
+        cancellation = .stay
+        phase = .cancelling
+        cancelDownload = nil
+        window.cancelling()
+        cancel?()
     }
 
     private init(_ offer: UpdateChecker.Installation, manualDownload: URL) {
@@ -136,11 +142,13 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        guard phase == .checking else { return }
         cancelDownload = cancellation
         window.show()
     }
 
     func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        guard Self.active === self, phase == .checking || phase == .cancelling else { reply(.dismiss); return }
         cancelDownload = nil
         guard !cancelled, state.userInitiated, item.signingValidationStatus == .succeeded,
               !item.isInformationOnlyUpdate, !item.isDeltaUpdate, item.installationType == "application",
@@ -172,6 +180,9 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        // A cancel can arrive after accepting the offer but before this callback.
+        if phase == .cancelling { cancellation(); return }
+        guard phase == .checking else { return }
         phase = .downloading
         received = 0
         expected = offer.bytes
@@ -180,11 +191,13 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     }
 
     func showDownloadDidReceiveExpectedContentLength(_ length: UInt64) {
+        guard phase == .downloading else { return }
         if length > 0 { expected = length }
     }
 
     func showDownloadDidReceiveData(ofLength length: UInt64) {
-        received += length
+        guard phase == .downloading else { return }
+        received += min(length, UInt64.max - received)
         window.progress(done: Int64(clamping: received), total: Int64(clamping: expected))
     }
 
@@ -236,6 +249,7 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         attempt = UUID()
         phase = .cancelling
         if cancellation == nil { cancellation = .stay }
+        window.cancelling()
         // .dismiss could install on a later normal quit. Remain gated until teardown.
         reply(.skip)
     }
