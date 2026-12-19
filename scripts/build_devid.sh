@@ -18,12 +18,11 @@ APP_NAME=$(/usr/libexec/PlistBuddy -c "Print CFBundleName" Resources/Info.plist)
 OUT="build/devid"
 DMG="$OUT/$APP_NAME-$VERSION.dmg"
 
-# 预检通过后 App 已带 ad-hoc 签名，下面换成 Developer ID 签名
-bash scripts/release_preflight.sh "$OUT"
+# 签署嵌套组件后再签应用，最后对 DMG 公证。
+EPICZ_SIGN_IDENTITY="$IDENTITY" EPICZ_TIMESTAMP=1 bash scripts/release_preflight.sh "$OUT"
 APP="$OUT/$APP_NAME.app"
 test -d "$APP"
 
-codesign --force --options runtime --entitlements Flipic-standalone.entitlements --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 STAGE=$(mktemp -d "$OUT/dmg-stage.XXXXXX")

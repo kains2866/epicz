@@ -905,7 +905,9 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         ]
         if UpdateChecker.feedURL != nil {
             rows.append([label(L10n.t("set.update", "更新：")), updateRow])
-            rows.append(spacerRow(note(L10n.t("set.updateNote", "启动时从 GitHub 检查新版本。下载后需手动安装。"))))
+            rows.append(spacerRow(note(AppUpdate.enabled
+                ? L10n.t("set.updateInApp", "启动时从 GitHub 检查新版本。你可以选择何时下载和重启。")
+                : L10n.t("set.updateNote", "启动时从 GitHub 检查新版本。下载后需手动安装。"))))
         }
         if CrashReporter.endpoint() != nil {
             rows.append([label(L10n.t("set.crash", "崩溃报告：")), crashAsk])

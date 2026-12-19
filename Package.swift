@@ -4,6 +4,9 @@ import PackageDescription
 
 // Pro 功能的源码在 Sources/Photoview/Pro/，不在公开仓库里；有这个文件夹才编进去
 let hasPro = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Sources/Photoview/Pro")
+// Hardened ad-hoc builds cannot load a third-party framework. The distribution
+// scripts enable Sparkle when they can sign all nested code with the app identity.
+let sparkle = ProcessInfo.processInfo.environment["EPICZ_SPARKLE"] == "1"
 
 let package = Package(
     name: "Flipic",
@@ -21,14 +24,14 @@ let package = Package(
             dependencies: [
                 "EpiczLUTCore", "EpiczExportPresetsCore", "LibraryPicksCore", "LibrarySelectionBatchCore",
                 "PhotoSearchIndexCore", "PhotoKitProtocolCore", "CleanupCore"
-            ],
+            ] + (sparkle ? ["Sparkle"] : []),
             path: "Sources/Photoview",
             swiftSettings: [
                 .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
-            ] + (hasPro ? [.define("FLIPIC_PRO")] : []),
+            ] + (hasPro ? [.define("FLIPIC_PRO")] : []) + (sparkle ? [.define("EPICZ_SPARKLE")] : []),
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
-            ]
+            ] + (sparkle ? [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])] : [])
         ),
         .testTarget(name: "CleanupCoreTests", dependencies: ["CleanupCore"]),
         .testTarget(name: "FolderCleanupTests", dependencies: ["Flipic", "CleanupCore"]),
@@ -39,5 +42,9 @@ let package = Package(
         .testTarget(name: "LibrarySelectionBatchCoreTests", dependencies: ["LibrarySelectionBatchCore"]),
         .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"]),
         .testTarget(name: "PhotoKitProtocolCoreTests", dependencies: ["PhotoKitProtocolCore"])
-    ]
+    ] + (sparkle ? [
+        .binaryTarget(name: "Sparkle",
+                      url: "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip",
+                      checksum: "f5328479d1cc4474e22ee872b4bba05f1db736490aedf9edfa50cf07f98a6c15")
+    ] : [])
 )

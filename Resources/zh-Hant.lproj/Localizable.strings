@@ -457,11 +457,14 @@ Return  重新命名目前圖片
 "exif.location" = "拍攝地點";
 "exif.openMaps" = "在「地圖」中打開";
 "update.now" = "立即更新";
-"update.availableInfoAuto" = "你目前使用的是 %@。按「立即更新」會自動下載、驗證並取代，完成後重新打開，設定都會保留。";
+"update.availableInfoAuto" = "目前版本為 %@。下載並驗證完成後，你可以選擇結束並更新。";
+"set.updateInApp" = "啟動時從 GitHub 檢查新版本。你可以選擇何時下載和重新啟動。";
+"update.restart" = "結束並更新";
+"update.ready" = "新版已驗證。結束後將安裝更新並重新開啟應用程式。";
 "update.title" = "正在更新到 Flipic %@";
 "update.starting" = "正在連線⋯";
 "update.downloading" = "正在下載 %@ / %@";
-"update.verifying" = "正在驗證簽名和公證⋯";
+"update.verifying" = "正在驗證更新⋯";
 "update.installing" = "正在安裝⋯";
 "update.relaunching" = "安裝完成，正在重新打開⋯";
 "update.cancel" = "取消";
@@ -472,7 +475,7 @@ Return  重新命名目前圖片
 "update.errWrite" = "沒有權限寫入「%@」。";
 "update.errDownload" = "下載沒有完成：%@";
 "update.errMount" = "無法打開下載的安裝包。";
-"update.errSignature" = "下載的安裝包簽名或公證驗證沒有通過，已停止安裝。";
+"update.errSignature" = "更新未通過驗證，未安裝新版。";
 "update.errNotNewer" = "下載的安裝包不比目前的版本新。";
 "update.errInstall" = "取代舊版本時出錯：%@";
 "update.errRollback" = "無法回復舊版本。你可以從以下位置取回：%@";

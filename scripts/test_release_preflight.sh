@@ -9,6 +9,7 @@ cp scripts/{release_preflight,build_devid}.sh "$root/scripts/"
 cp Resources/{Info.plist,epicz.icns} "$root/Resources/"
 cd "$root"
 export PATH="$root/bin:$PATH"
+unset EPICZ_SIGN_IDENTITY EPICZ_TIMESTAMP
 app=$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' Resources/Info.plist).app
 cat > bin/swift <<'EOF'
 #!/bin/bash
@@ -31,6 +32,7 @@ cp Resources/Info.plist "$2/Contents/"
 cp Resources/epicz.icns "$2/Contents/Resources/"
 EOF
 echo 'echo identity' > scripts/test_app_identity.sh
+echo 'test "$EPICZ_SIGN_IDENTITY" = test && test "$EPICZ_SPARKLE" = 1' > scripts/sign_sparkle.sh
 echo 'exit "${FAIL_CHECK:-0}"' > scripts/test_content_labels.sh
 touch scripts/test_photo_library_packaging.py
 
@@ -57,4 +59,4 @@ for attempt in 1 2; do
 done
 status=0
 IDENTITY=test KEY_ID=test ISSUER=test bash scripts/build_devid.sh || status=$?
-[[ $status == 43 && $(cat signed-path) == "build/devid/$app" && -d "build/devid/$app" ]]
+[[ $status == 43 && $(cat signed-path) == */build/devid/.preflight.*/"$app" && ! -e "build/devid/$app" ]]
