@@ -149,6 +149,7 @@ final class LibrarySearchController {
         scopeRefreshPending = false
         guard currentQuery != nil else { return nil }
         let wasRunning = progress != nil && nextBatch == nil
+        let interruptedAdvance = nextBatch != nil
         nextBatch = nil
         endProgress()
         let wasStopped: Bool
@@ -170,6 +171,8 @@ final class LibrarySearchController {
             coverage = nil
             bar.statusSuffix = ""
             bar.updateStatus(wasStopped ? .stopped(matches: matchedItems.count) : .finished(matches: matchedItems.count))
+        } else if interruptedAdvance {
+            restoreDisplayedBatch()
         } else if let coverage {
             updateCoverage(coverage)
         }

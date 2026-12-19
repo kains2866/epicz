@@ -1199,6 +1199,13 @@ enum SystemPhotoLibrarySearchSelfTest {
         await Task.yield()
         check(viewer.orderedSelectionIDs == previous && !next.isHidden,
               "cancelling before first publication preserves selection and allows retry")
+        let previousRange = bar.statusSuffix
+        _ = next.sendAction(next.action, to: next.target)
+        viewer.searchController.beginScopeRefresh()
+        let refreshed = viewer.searchController.refreshScope(assets, scopeID: "all", generation: 42)
+        check(refreshed?.map(\.id) == previous && bar.status == .stopped(matches: 1) && !next.isHidden
+              && !previousRange.isEmpty && bar.statusSuffix == previousRange,
+              "an unchanged scope refresh before the first new match restores the previous batch and retry")
         _ = next.sendAction(next.action, to: next.target)
         await eventually { if case .finished = viewer.searchController.status { return true }; return false }
         check(viewer.displayedAsset == nil && viewer.orderedSelectionIDs.isEmpty && next.isHidden,

@@ -11,7 +11,7 @@ final class LibrarySearchBatchTests: XCTestCase {
             checks += 1
             XCTAssertTrue(result, description)
         }
-        XCTAssertGreaterThanOrEqual(checks, 9)
+        XCTAssertGreaterThanOrEqual(checks, 10)
     }
 }
 #endif
