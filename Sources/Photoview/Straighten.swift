@@ -363,8 +363,9 @@ enum Straighten {
             props.removeValue(forKey: k as String)
         }
         props[kCGImageDestinationLossyCompressionQuality as String] = 0.95
+        let outputType = type ?? srcType as String
         let tmp = tempURL(near: out)
-        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, (type ?? srcType as String) as CFString, 1, nil) else {
+        guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, outputType as CFString, 1, nil) else {
             return fail(writeProbeError(in: out.deletingLastPathComponent()))
         }
         // 连同文件里原样的 XMP / IPTC 一起带过去（只按属性字典写会丢图库自定义的 XMP、IPTC 的拍摄日期等）；
@@ -382,9 +383,51 @@ enum Straighten {
             try? FileManager.default.removeItem(at: tmp)
             return fail(writeProbeError(in: out.deletingLastPathComponent()))
         }
-        return stage("5.replace") {
-            publish(tmp, to: destination, source: source, result: .reencoded, size: CGSize(width: rendered.width, height: rendered.height))
+        var staged = tmp
+        do {
+            if outputType == UTType.jpeg.identifier, srcType as String == outputType, try hasEmbeddedXMP(url) {
+                // ImageIO omits XMP tags with native EXIF equivalents when encoding pixels. Merge the
+                // corrected metadata into the staged JPEG without recompressing its scan data.
+                staged = tempURL(near: out)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                guard let fixedMeta, let encoded = CGImageSourceCreateWithURL(tmp as CFURL, nil),
+                      let writer = CGImageDestinationCreateWithURL(staged as CFURL, srcType, 1, nil) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let options: [CFString: Any] = [kCGImageDestinationMetadata: fixedMeta, kCGImageDestinationMergeMetadata: true]
+                guard CGImageDestinationCopyImageSource(writer, encoded, options as CFDictionary, nil),
+                      try hasEmbeddedXMP(staged) else { throw CocoaError(.fileWriteUnknown) }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            return fail(error.localizedDescription)
         }
+        return stage("5.replace") {
+            publish(staged, to: destination, source: source, result: .reencoded, size: CGSize(width: rendered.width, height: rendered.height))
+        }
+    }
+
+    /// ImageIO bridges native EXIF into its metadata view. Only restore XMP if the source actually has an APP1 packet.
+    private static func hasEmbeddedXMP(_ jpeg: URL) throws -> Bool {
+        guard let source = FileImageSource(jpeg) else { throw CocoaError(.fileReadUnknown) }
+        defer { withExtendedLifetime(source) {} }
+        let file = FileHandle(fileDescriptor: source.descriptor, closeOnDealloc: false)
+        let identifier = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        var offset: UInt64 = 2 // skip SOI
+        while offset < source.identity.st_size {
+            try file.seek(toOffset: offset)
+            guard let marker = try file.read(upToCount: 4), marker.count == 4, marker[0] == 0xff else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if marker[1] == 0xda || marker[1] == 0xd9 { return false } // stop before compressed data
+            if marker[1] == 0xff { offset += 1; continue } // fill byte
+            let length = Int(marker[2]) << 8 | Int(marker[3])
+            guard length >= 2 else { throw CocoaError(.fileReadCorruptFile) }
+            if marker[1] == 0xe1, length > identifier.count + 2,
+               try file.read(upToCount: identifier.count) == identifier { return true }
+            offset += UInt64(length + 2)
+        }
+        throw CocoaError(.fileReadCorruptFile)
     }
 
     // MARK: - 提前解码
