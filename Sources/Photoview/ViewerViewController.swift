@@ -5869,7 +5869,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var pendingRelease: UpdateChecker.Release?
 
     @objc private func updateBannerDownload(_ sender: NSButton) {
-        if let release = pendingRelease, AppUpdate.start(release) { dismissUpdateBanner() }
+        guard let release = pendingRelease else { return }
+        (NSApp.delegate as? AppDelegate)?.beginUpdate(release)
     }
 
     @objc private func updateBannerSkip(_ sender: NSButton) {
@@ -5877,7 +5878,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         dismissUpdateBanner()
     }
 
-    func dismissUpdateBanner() {
+    func dismissUpdateBanner(for version: String? = nil) {
+        if let version, pendingRelease?.version != version { return }
         pendingRelease = nil
         updateBanner?.removeFromSuperview()
         updateBanner = nil

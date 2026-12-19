@@ -64,11 +64,10 @@ enum AppUpdate {
 
     @discardableResult
     static func start(_ release: UpdateChecker.Release) -> Bool {
-        if focusCurrent() { return true }
+        if focusCurrent() { return false }
         #if EPICZ_SPARKLE
         if let installation = release.installation {
-            SparkleUpdate.start(installation, manualDownload: release.download)
-            return true
+            return SparkleUpdate.start(installation, manualDownload: release.download)
         }
         #endif
         return NSWorkspace.shared.open(release.download)
@@ -118,8 +117,8 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         self.manualDownload = manualDownload
     }
 
-    static func start(_ offer: UpdateChecker.Installation, manualDownload: URL) {
-        if let active { active.showUpdateInFocus(); return }
+    static func start(_ offer: UpdateChecker.Installation, manualDownload: URL) -> Bool {
+        if let active { active.showUpdateInFocus(); return false }
         let driver = SparkleUpdate(offer, manualDownload: manualDownload)
         active = driver
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: driver)
@@ -128,8 +127,10 @@ final class SparkleUpdate: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         do {
             try updater.start()
             updater.checkForUpdates()
+            return true
         } catch {
             driver.fail(error.localizedDescription)
+            return false
         }
     }
 

@@ -1968,6 +1968,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var checkingManually = false
 
+    @MainActor func beginUpdate(_ release: UpdateChecker.Release, start: ((UpdateChecker.Release) -> Bool)? = nil) {
+        guard start?(release) ?? AppUpdate.start(release) else { return }
+        for controller in controllers {
+            (controller.contentViewController as? ViewerViewController)?.dismissUpdateBanner(for: release.version)
+        }
+    }
+
     /// 打开了自动检查才会联网；启动几秒后再查，不和打开图片抢时间
     private func scheduleAutoUpdateCheck() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
@@ -1997,7 +2004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.addButton(withTitle: L10n.t("update.later", "以后再说")).keyEquivalent = "\u{1b}"
                 switch alert.runModal() {
                 case .alertFirstButtonReturn:
-                    if AppUpdate.start(r) { self?.activeViewer?.dismissUpdateBanner() }
+                    self?.beginUpdate(r)
                 case .alertSecondButtonReturn: NSWorkspace.shared.open(r.notes)
                 default: break
                 }

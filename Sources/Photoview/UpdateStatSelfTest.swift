@@ -31,6 +31,21 @@ enum UpdateStatSelfTest {
         defaults.set(false, forKey: "autoCheckUpdates")
         check(!UpdateChecker.autoCheckEnabled(defaults), "autoCheck: false -> off")
         defaults.removePersistentDomain(forName: suite)
+        if let app = NSApp.delegate as? AppDelegate {
+            let controllers = (0..<3).map { _ in app.newViewerWindow() }
+            defer { controllers.forEach { $0.close() } }
+            let viewers = controllers.compactMap { $0.contentViewController as? ViewerViewController }
+            let url = URL(fileURLWithPath: "/unused-update-fixture")
+            let offer = UpdateChecker.Release(version: "2.0.0", download: url, notes: url, installation: nil)
+            let newer = UpdateChecker.Release(version: "2.0.1", download: url, notes: url, installation: nil)
+            let skipped = UpdateChecker.skippedVersion
+            for (i, viewer) in viewers.enumerated() { viewer.showUpdateBanner(i == 2 ? newer : offer) }
+            app.beginUpdate(offer, start: { _ in false })
+            check(viewers.map(\.debugUpdateBannerVisible) == [true, true, true], "failed start preserves all offers")
+            app.beginUpdate(offer, start: { _ in true })
+            check(viewers.map(\.debugUpdateBannerVisible) == [false, false, true], "only matching offers are dismissed")
+            check(skipped == UpdateChecker.skippedVersion, "starting an update never skips a version")
+        } else { check(false, "missing application delegate") }
         for group in [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes, LibraryFilePromise.writes, Trash.writes] {
             group.enter()
             let blocker = AppUpdate.preflight()

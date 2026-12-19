@@ -53,6 +53,7 @@ final class UpdateFixture: NSObject, NSApplicationDelegate {
         let release = UpdateChecker.Release(version: update.version, download: base, notes: base, installation: update)
         precondition(AppUpdate.start(release))
         precondition(AppUpdate.focusCurrent())
+        precondition(!AppUpdate.start(release), "Focusing a session must not accept another offer")
         let timer = Timer(timeInterval: mode == "verify-quit" ? 0.005 : 0.1, target: self, selector: #selector(inspect), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         RunLoop.main.add(timer, forMode: .modalPanel)
