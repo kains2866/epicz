@@ -92,7 +92,12 @@ By default, an index expires 30 days after you last opened its folder or library
 
 If you’re using 1.0.75 or earlier, install 1.0.76 or later manually from [GitHub Releases](https://github.com/kains2866/epicz/releases/latest). After that, epicz checks GitHub for a new stable release at launch, at most once a day by default. Turn off automatic checks in **Settings → General**. The request includes no photos, file paths, installation age or activation status.
 
-Choose **epicz → Check for Updates…** to check at any time, view release notes or revisit a version you skipped by closing its banner. **Download** opens the DMG in your browser. Quit epicz, open the DMG and drag the new app into Applications to replace the previous version.
+Choose **epicz → Check for Updates…** to check at any time, view release notes or revisit a version you skipped by closing its banner.
+
+- **Download** opens the DMG in your browser. Quit epicz, open the DMG and drag the new app into Applications. Versions through 1.0.77 need this manual step to get the first build with in-app updates. The same option remains available when the release only provides a DMG.
+- **Update Now** downloads the update in epicz and shows its progress. After verification, choose **Quit and Update** to install and reopen the app. If you have unsaved changes, respond to the editor first. You can cancel during download or at the confirmation step. A failed verification leaves the current app in place.
+
+In-app updates use [Sparkle](https://sparkle-project.org/) to verify the signed feed and ZIP against a public key embedded in epicz. Apple notarization is separate. The first installation may still require approval in System Settings.
 
 ## Build and test
 
@@ -124,7 +129,14 @@ Media tests expect `independent-video.mp4`, `LIVE_0001.jpg`, `LIVE_0001.mov` and
 
 Run `bash scripts/release_preflight.sh` to build and inspect a universal Release bundle. In a graphical macOS session, `bash scripts/run_photos_regression.sh packaging` also launches the bundle and checks that the viewer displays a test image. For Developer ID signing and notarization, see [build_devid.sh](scripts/build_devid.sh) and its [example configuration](scripts/devid.env.example).
 
-For update discovery, publish the latest stable GitHub release with tag `epicz-vX.Y.Z` and the matching `epicz-X.Y.Z.dmg` asset. Use the app’s `CFBundleShortVersionString` for `X.Y.Z`. The app reads GitHub’s latest release API directly.
+The default ad-hoc build uses browser downloads. For a universal Apple Development build with in-app updates, use the following commands on a signing Mac. Specify the full identity when more than one matches. The test uses a disposable key, a separate bundle identifier and a loopback server. The distribution script requires the matching EdDSA key in the login Keychain under the bundle identifier. It verifies both signatures and writes to a new directory under `build/` without publishing.
+
+```bash
+EPICZ_SIGN_IDENTITY="Apple Development" python3 scripts/test_sparkle_update.py
+EPICZ_SIGN_IDENTITY="Apple Development" bash scripts/build_updates.sh
+```
+
+Increase both `CFBundleShortVersionString` and the integer `CFBundleVersion` for every release. Use the stable tag `epicz-vX.Y.Z` matching the short version. Attach `epicz-X.Y.Z.dmg`, `epicz-X.Y.Z.zip` and `appcast.xml` together before making it the latest GitHub release. Keep the generated files unchanged. The client checks GitHub’s latest release API and pins the feed and archive to the selected tag. Keep an encrypted backup of the signing key outside the repository. Replacing the public key without a signed migration breaks updates for existing installations.
 
 To regenerate the app and documentation icons from the [1024 × 1024 Jade Valley artwork](scripts/icon/epicz-jade.png), install uv and run `uv run scripts/icon/make_icon.py` on macOS.
 

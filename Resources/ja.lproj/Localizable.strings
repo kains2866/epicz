@@ -462,11 +462,14 @@ Return  表示中の画像を名称変更
 "exif.location" = "撮影地";
 "exif.openMaps" = "「マップ」で開く";
 "update.now" = "今すぐアップデート";
-"update.availableInfoAuto" = "現在のバージョンは %@ です。「今すぐアップデート」でダウンロード・検証・置き換えを行い、完了後に再起動します。設定はそのまま残ります。";
+"update.availableInfoAuto" = "現在のバージョンは %@ です。ダウンロードと検証が終わったら、終了してアップデートできます。";
+"set.updateInApp" = "起動時に GitHub で更新を確認します。ダウンロードと再起動のタイミングは自分で選べます。";
+"update.restart" = "終了してアップデート";
+"update.ready" = "検証が完了しました。終了するとアップデートをインストールしてアプリを再度開きます。";
 "update.title" = "Flipic %@ にアップデート中";
 "update.starting" = "接続中…";
 "update.downloading" = "ダウンロード中 %@ / %@";
-"update.verifying" = "署名と公証を確認中…";
+"update.verifying" = "アップデートを検証中…";
 "update.installing" = "インストール中…";
 "update.relaunching" = "インストールしました。再起動しています…";
 "update.cancel" = "キャンセル";
@@ -477,7 +480,7 @@ Return  表示中の画像を名称変更
 "update.errWrite" = "「%@」に書き込む権限がありません。";
 "update.errDownload" = "ダウンロードが完了しませんでした：%@";
 "update.errMount" = "ダウンロードしたディスクイメージを開けません。";
-"update.errSignature" = "ダウンロードしたファイルが署名または公証の確認に通らなかったため、インストールを中止しました。";
+"update.errSignature" = "アップデートを検証できなかったため、インストールを中止しました。";
 "update.errNotNewer" = "ダウンロードしたバージョンは現在のものより新しくありません。";
 "update.errInstall" = "古いバージョンの置き換えに失敗しました：%@";
 "update.errRollback" = "以前のバージョンを復元できませんでした。次の場所から取り出せます：%@";

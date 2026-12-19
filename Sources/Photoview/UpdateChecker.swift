@@ -19,6 +19,21 @@ enum UpdateChecker {
         let version: String
         let download: URL
         let notes: URL
+        let installation: Installation?
+    }
+
+    /// Bind the signed Sparkle item to the exact release the user chose, even if Latest changes.
+    struct Installation {
+        let version: String
+        let feed: URL
+        let archive: URL
+        let bytes: UInt64
+
+        func accepts(version: String, build: String, currentBuild: String, url: URL?, size: UInt64) -> Bool {
+            guard let current = UInt64(currentBuild), let next = UInt64(build),
+                  String(next) == build, next > current else { return false }
+            return version == self.version && url?.absoluteString == archive.absoluteString && size == bytes
+        }
     }
 
     private struct GitHubRelease: Decodable {
@@ -81,7 +96,18 @@ enum UpdateChecker {
             $0.name == name && $0.state == "uploaded" && $0.size > 0 && $0.browserDownloadUrl == download
         }), let notesURL = URL(string: notes), let downloadURL = URL(string: download) else { return .failed("") }
         guard isNewer(version, than: currentVersion) else { return .upToDate(currentVersion) }
-        return .newer(Release(version: version, download: downloadURL, notes: notesURL))
+        func asset(named name: String) -> GitHubRelease.Asset? {
+            let matches = release.assets.filter { $0.name == name }
+            guard matches.count == 1, let file = matches.first, file.state == "uploaded", file.size > 0,
+                  file.browserDownloadUrl == "\(base)/download/\(release.tagName)/\(name)" else { return nil }
+            return file
+        }
+        var installation: Installation?
+        if let feed = asset(named: "appcast.xml"), let zip = asset(named: "epicz-\(version).zip"),
+           let feedURL = URL(string: feed.browserDownloadUrl), let archive = URL(string: zip.browserDownloadUrl) {
+            installation = Installation(version: version, feed: feedURL, archive: archive, bytes: UInt64(zip.size))
+        }
+        return .newer(Release(version: version, download: downloadURL, notes: notesURL, installation: installation))
     }
 
     private static let session: URLSession = {

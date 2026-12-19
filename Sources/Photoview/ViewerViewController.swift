@@ -5533,7 +5533,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     // MARK: - 新版本提示
 
-    /// 顶部居中的一条小提示，不挡操作：点「下载」打开下载地址，点 × 本版本不再提醒
+    /// Applied to the exact version shown. Closing the banner skips only that release.
     private var updateBanner: NSView?
 
     func showUpdateBanner(_ release: UpdateChecker.Release) {
@@ -5548,7 +5548,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         banner.translatesAutoresizingMaskIntoConstraints = false
         let text = NSTextField(labelWithString: L10n.f("update.available", "Flipic %@ 可以更新了", release.version))
         text.font = .systemFont(ofSize: 12.5, weight: .medium)
-        let download = NSButton(title: L10n.t("update.download", "下载新版"), target: self, action: #selector(updateBannerDownload(_:)))
+        let download = NSButton(title: AppUpdate.title(for: release), target: self, action: #selector(updateBannerDownload(_:)))
         download.bezelStyle = .rounded
         download.controlSize = .small
         pendingRelease = release
@@ -5577,7 +5577,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var pendingRelease: UpdateChecker.Release?
 
     @objc private func updateBannerDownload(_ sender: NSButton) {
-        if let release = pendingRelease, NSWorkspace.shared.open(release.download) { dismissUpdateBanner() }
+        if let release = pendingRelease, AppUpdate.start(release) { dismissUpdateBanner() }
     }
 
     @objc private func updateBannerSkip(_ sender: NSButton) {
@@ -5585,7 +5585,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         dismissUpdateBanner()
     }
 
-    private func dismissUpdateBanner() {
+    func dismissUpdateBanner() {
         pendingRelease = nil
         updateBanner?.removeFromSuperview()
         updateBanner = nil

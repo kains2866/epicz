@@ -1,9 +1,7 @@
 import AppKit
 import Security
 
-/// 点「立即更新」后在 App 里完成更新：下载安装包 → 校验签名与公证 → 替换自己 → 重新打开。
-/// 新包必须和正在运行的 Flipic 是同一个开发者团队签的名、并且通过 Apple 公证，任何一步不对就停下，
-/// 退回到打开浏览器下载。团队 ID 运行时从自己的签名里读，不写进源码
+/// Legacy notarized DMG installer used by the debug self-tests. Release updates use SparkleUpdate.
 final class Updater: NSObject, URLSessionDownloadDelegate {
     static let shared = Updater()
 
@@ -283,77 +281,5 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         do { try p.run() } catch { return -1 }
         p.waitUntilExit()
         return p.terminationStatus
-    }
-}
-
-/// 更新进度：和看图窗口一样的深色小窗，显示进度条、当前步骤和取消按钮
-final class UpdateProgressWindow: NSWindow {
-    private let bar = NSProgressIndicator()
-    private let label = NSTextField(labelWithString: "")
-    private let onCancel: () -> Void
-    private let cancel = NSButton(title: L10n.t("update.cancel", "取消"), target: nil, action: nil)
-
-    init(version: String, onCancel: @escaping () -> Void) {
-        self.onCancel = onCancel
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 132), styleMask: [.titled, .fullSizeContentView],
-                   backing: .buffered, defer: false)
-        titlebarAppearsTransparent = true
-        titleVisibility = .hidden
-        backgroundColor = Theme.gray(dark: 0.11, light: 0.95)
-        isReleasedWhenClosed = false
-        let title = NSTextField(labelWithString: L10n.f("update.title", "正在更新到 Flipic %@", version))
-        title.font = .systemFont(ofSize: 14, weight: .semibold)
-        bar.style = .bar
-        bar.isIndeterminate = true
-        bar.minValue = 0
-        bar.maxValue = 1
-        bar.startAnimation(nil)
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .secondaryLabelColor
-        label.stringValue = L10n.t("update.starting", "正在连接…")
-        cancel.bezelStyle = .rounded
-        let row = NSStackView(views: [label, cancel])
-        row.distribution = .fill
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let stack = NSStackView(views: [title, bar, row])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 30, left: 22, bottom: 18, right: 22)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        contentView = NSView()
-        contentView?.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: contentView!.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: contentView!.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: contentView!.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: contentView!.bottomAnchor),
-            bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44),
-            row.widthAnchor.constraint(equalTo: bar.widthAnchor),
-        ])
-        cancel.target = self
-        cancel.action = #selector(cancelClicked)
-        center()
-    }
-
-    func show() { makeKeyAndOrderFront(nil) }
-
-    func endDownload() { cancel.isEnabled = false }
-
-    @objc private func cancelClicked() { onCancel() }
-
-    func progress(done: Int64, total: Int64) {
-        guard total > 0 else { return }
-        bar.isIndeterminate = false
-        bar.doubleValue = Double(done) / Double(total)
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        label.stringValue = L10n.f("update.downloading", "正在下载 %@ / %@", f.string(fromByteCount: done), f.string(fromByteCount: total))
-    }
-
-    func status(_ text: String) {
-        bar.isIndeterminate = true
-        bar.startAnimation(nil)
-        label.stringValue = text
     }
 }

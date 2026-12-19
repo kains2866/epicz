@@ -4,7 +4,7 @@ import XCTest
 final class UpdateCheckerTests: XCTestCase {
     private let releases = "https://github.com/kains2866/epicz/releases"
 
-    private func result(tag: String = "epicz-v1.0.100", current: String = "1.0.99",
+    private func result(tag: String = "epicz-v1.0.100", current: String = "1.0.99", extras: [[String: Any]] = [],
                         fields: [String: Any] = [:], asset: [String: Any] = [:]) throws -> UpdateChecker.Result {
         let version = String(tag.dropFirst("epicz-v".count))
         let name = "epicz-\(version).dmg"
@@ -13,9 +13,37 @@ final class UpdateCheckerTests: XCTestCase {
         let release: [String: Any] = ["tag_name": tag, "draft": false, "prerelease": false,
                                       "html_url": "\(releases)/tag/\(tag)",
                                       "assets": [diskImage.merging(["name": "checksums.txt"]) { _, new in new },
-                                                 diskImage.merging(asset) { _, new in new }]]
+                                                  diskImage.merging(asset) { _, new in new }] + extras]
         let data = try JSONSerialization.data(withJSONObject: release.merging(fields) { _, new in new })
         return UpdateChecker.result(for: data, currentVersion: current)
+    }
+
+    func testInAppUpdateRequiresExactPublishedAssetsAndANewerBuild() throws {
+        let directory = "\(releases)/download/epicz-v1.0.100/"
+        func asset(_ name: String) -> [String: Any] {
+            ["name": name, "state": "uploaded", "size": 4096, "browser_download_url": directory + name]
+        }
+        let zip = asset("epicz-1.0.100.zip"), feed = asset("appcast.xml")
+        for extras in [[], [zip], [feed], [zip, zip, feed], [zip, feed, feed],
+                       [zip, feed.merging(["state": "starter"]) { _, new in new }],
+                       [zip.merging(["size": 0]) { _, new in new }, feed],
+                       [zip.merging(["browser_download_url": directory + "other.zip"]) { _, new in new }, feed],
+                       [zip, feed.merging(["browser_download_url": "https://example.org/appcast.xml"]) { _, new in new }]] {
+            guard case .newer(let release) = try result(extras: extras) else { return XCTFail("Keep manual DMG") }
+            XCTAssertNil(release.installation)
+        }
+        guard case .newer(let release) = try result(extras: [feed, zip]) else { return XCTFail("Missing release") }
+        let update = try XCTUnwrap(release.installation)
+        XCTAssertEqual(update.feed.absoluteString, directory + "appcast.xml")
+        XCTAssertEqual(update.archive.absoluteString, directory + "epicz-1.0.100.zip")
+        func accepts(_ version: String = "1.0.100", _ build: String = "120", size: UInt64 = 4096, url: URL? = nil) -> Bool {
+            update.accepts(version: version, build: build, currentBuild: "119", url: url ?? update.archive, size: size)
+        }
+        XCTAssertTrue(accepts())
+        XCTAssertFalse(accepts("1.0.101"))
+        for build in ["119", "118", "0120", "120b", ""] { XCTAssertFalse(accepts("1.0.100", build)) }
+        XCTAssertFalse(accepts(size: 4097))
+        XCTAssertFalse(accepts(url: release.download))
     }
 
     func testSelectsVersionedDMGAndReleaseNotesByNumericVersion() throws {

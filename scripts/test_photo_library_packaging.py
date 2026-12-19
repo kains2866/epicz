@@ -25,7 +25,9 @@ VIEWER_KEYS = tuple("photoLibrary." + key for key in (
     "delete.unsupported", "delete.failed",
 ))
 # Library search and the read-only quality review share the viewer's tables.
-REVIEW_KEYS = ("menu.reviewQuality", "photoSearch.library", "photoSearch.libraryIndex",
+REVIEW_KEYS = ("update.restart", "update.ready", "set.updateInApp", "update.availableInfoAuto",
+               "update.verifying", "update.errSignature",
+               "menu.reviewQuality", "photoSearch.library", "photoSearch.libraryIndex",
                "menu.zoomEye", "msg.noFace",
                "delivery.add", "delivery.remove", "delivery.confirm", "delivery.note", "delivery.unavailable",
                "nameSelect.apply", "nameSelect.hint", "nameSelect.duplicates", "nameSelect.ambiguous", "nameSelect.changed",
@@ -45,6 +47,11 @@ def read_strings(path):
 
 @unittest.skipUnless(__name__ == "__main__", "run with a signing profile and a signed app")
 class PackagingTests(unittest.TestCase):
+    def test_sparkle_license(self):
+        if (app / "Contents/Frameworks/Sparkle.framework").is_dir():
+            notice = app / "Contents/Resources/Sparkle-LICENSE"
+            self.assertEqual(notice.read_text().split(), (ROOT / "Sparkle-LICENSE").read_text().split())
+
     def test_usage_description(self):
         with (app / "Contents/Info.plist").open("rb") as stream:
             description = plistlib.load(stream).get(USAGE, "")

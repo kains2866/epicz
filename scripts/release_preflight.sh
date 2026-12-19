@@ -1,6 +1,6 @@
 #!/bin/bash
 # Developer ID 签名前的检查：通用 Release 构建 + 组包 + strip + 应用标识与打包检查
-# 只做 ad-hoc 签名，不需要证书和公证凭据。build_devid.sh 和回归脚本共用这一步。
+# 默认临时签名。分发时用同一身份签署 Sparkle 和应用，保留加固运行时的库验证。
 # 用法: bash scripts/release_preflight.sh [输出目录]
 #   省略输出目录时使用临时目录；检查通过后仅替换 <输出目录>/epicz.app
 set -euo pipefail
@@ -40,6 +40,8 @@ trap cleanup EXIT
 APP="$WORK/$APP_NAME.app"
 
 release_args=(-c release --arch arm64 --arch x86_64)
+export EPICZ_SPARKLE=0
+if [[ -n ${EPICZ_SIGN_IDENTITY:-} ]]; then export EPICZ_SPARKLE=1; fi
 swift build "${release_args[@]}"
 bin_dir=$(swift build "${release_args[@]}" --show-bin-path)
 
@@ -51,7 +53,13 @@ cmp Resources/epicz.icns "$APP/Contents/Resources/epicz.icns"
 strip -x "$APP/Contents/MacOS/Flipic"
 bash scripts/test_app_identity.sh "$APP"
 bash scripts/test_content_labels.sh "$APP"
-codesign --force --options runtime --entitlements Flipic-standalone.entitlements --sign - "$APP"
+sign=(--force --options runtime --entitlements Flipic-standalone.entitlements --sign "${EPICZ_SIGN_IDENTITY:--}")
+if [[ $EPICZ_SPARKLE == 1 ]]; then
+    bash scripts/sign_sparkle.sh "$APP"
+    if [[ ${EPICZ_TIMESTAMP:-0} == 1 ]]; then sign+=(--timestamp); fi
+fi
+codesign "${sign[@]}" "$APP"
+codesign --verify --strict --deep --all-architectures "$APP"
 python3 scripts/test_photo_library_packaging.py manual "$APP"
 
 # 在同一文件系统内移动。若恢复失败，保留备份供手动恢复。

@@ -1,0 +1,110 @@
+import AppKit
+
+// Compiled only into the disposable test host. Production has no local URL or signing key override.
+@main @MainActor
+final class UpdateFixture: NSObject, NSApplicationDelegate {
+    private let root = Bundle.main.bundleURL.deletingLastPathComponent()
+    private var pressed = false
+    private var declined = false
+    private var retried = false
+    private var observedError = false
+    private var readySince: Date?
+    private var mode = ""
+
+    static func main() {
+        let delegate = UpdateFixture()
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("org.epicz.UpdateFixture.") == true else { exit(2) }
+        if UpdateChecker.currentVersion == "2.0.0" {
+            precondition(UserDefaults.standard.string(forKey: "preserved") == "fixture")
+            UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
+            try! Data("reopened".utf8).write(to: root.appendingPathComponent("reopened"))
+            NSApp.terminate(nil)
+            return
+        }
+        let args = CommandLine.arguments
+        mode = args[1]
+        UserDefaults.standard.set("fixture", forKey: "preserved")
+        NSApp.appearance = NSAppearance(named: mode == "cancel" ? .darkAqua : .aqua)
+        let base = URL(string: args[2])!
+        let archive = base.appendingPathComponent("epicz-2.0.0.zip")
+        let update = UpdateChecker.Installation(version: "2.0.0", feed: base.appendingPathComponent("appcast.xml"),
+                                                archive: archive, bytes: UInt64(args[3])!)
+        let release = UpdateChecker.Release(version: update.version, download: base, notes: base, installation: update)
+        precondition(AppUpdate.start(release))
+        precondition(AppUpdate.focusCurrent())
+        let timer = Timer(timeInterval: 0.1, target: self, selector: #selector(inspect), userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if AppUpdate.deferQuitForConfirmation() { return .terminateCancel }
+        if mode == "retry", !declined {
+            declined = true
+            return .terminateCancel
+        }
+        if mode == "retry" { precondition(retried) }
+        return .terminateNow
+    }
+
+    @objc private func inspect() {
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        if let modal = NSApp.modalWindow, let content = modal.contentView {
+            let views = descendants(content)
+            let text = views.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ")
+            NSLog("Fixture dialog: %@", text)
+            guard ["tamper", "wrong-feed", "downgrade", "wrong-app", "broken-app"].contains(mode) else { exit(3) }
+            observedError = true
+            NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            return
+        }
+        if !AppUpdate.inProgress {
+            guard (pressed && ["cancel", "interrupt"].contains(mode)) || observedError else { exit(4) }
+            exit(0)
+        }
+        let windows = NSApp.windows.compactMap { $0 as? UpdateProgressWindow }.filter(\.isVisible)
+        guard let window = windows.first, let content = window.contentView else { return }
+        precondition(windows.count == 1)
+        let views = descendants(content)
+        let buttons = views.compactMap { $0 as? NSButton }.filter { !$0.isHidden && $0.isEnabled }
+        let cancel = buttons.first(where: { $0.identifier?.rawValue == "update.cancel" })
+        let indicators = views.compactMap { $0 as? NSProgressIndicator }.filter { !$0.isHidden }
+        if mode == "interrupt", !pressed, let bar = indicators.first,
+           !bar.isIndeterminate, bar.doubleValue > 0, bar.doubleValue < 1 {
+            pressed = true
+            cancel!.performClick(nil)
+            return
+        }
+        guard let restart = buttons.first(where: { $0.identifier?.rawValue == "update.restart" }) else { return }
+        if pressed {
+            if declined && !retried { retried = true; restart.performClick(nil) }
+            return
+        }
+        guard mode == "cancel" || mode == "retry" else { exit(5) }
+        guard let readySince else { readySince = Date(); return }
+        guard Date().timeIntervalSince(readySince) > 0.35 else { return }
+        precondition(indicators.count == 1)
+        let bar = indicators[0]
+        precondition(!bar.isIndeterminate && bar.doubleValue == bar.maxValue)
+        pressed = true
+        precondition(applicationShouldTerminate(NSApp) == .terminateCancel && !declined)
+        precondition(!content.hasAmbiguousLayout && restart.frame.width >= restart.fittingSize.width - 1)
+        if let output = ProcessInfo.processInfo.environment["EPICZ_FIXTURE_SCREENSHOTS"],
+           let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let url = URL(fileURLWithPath: output).appendingPathComponent("\(mode).png")
+            try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
+        }
+        NSLog("Verified, ready for user choice: %@", mode)
+        if mode == "cancel" {
+            cancel!.performClick(nil)
+        } else { restart.performClick(nil) }
+    }
+}

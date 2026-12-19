@@ -48,6 +48,20 @@
 	<string>118</string>
 	<key>EpiczUpdateFeedURL</key>
 	<string>https://api.github.com/repos/kains2866/epicz/releases/latest</string>
+	<key>SUPublicEDKey</key>
+	<string>edCU1Wa4Nm/OXt7U3/jDyz/FeYC0Drqw5dX+xzfuAcE=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.photography</string>
 	<key>LSMinimumSystemVersion</key>

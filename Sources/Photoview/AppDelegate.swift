@@ -1772,6 +1772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !AppUpdate.deferQuitForConfirmation() else { return .terminateCancel }
         guard !CleanupMutation.busy else { return .terminateCancel }
         // Include time spent queued before rendering and delivering results to the UI.
         let writes = [ViewerViewController.folderWrites, SystemPhotoLibraryEditing.writes,
@@ -1788,7 +1789,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Straighten.whenSavesDone { pending.leave() }
         pending.notify(queue: .main) {
             let idle = !CleanupMutation.busy && !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
-            sender.reply(toApplicationShouldTerminate: idle && self.resolveDraftBeforeQuit(sender))
+            // The update may have finished downloading while a file was being saved.
+            sender.reply(toApplicationShouldTerminate: idle && !AppUpdate.deferQuitForConfirmation() && self.resolveDraftBeforeQuit(sender))
         }
         return .terminateLater
     }
@@ -1900,27 +1902,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard self?.checkingManually == false else { return }
             UpdateChecker.checkIfDue { release in
-                guard self?.checkingManually == false else { return }
+                guard self?.checkingManually == false, !AppUpdate.inProgress else { return }
                 self?.activeViewer?.showUpdateBanner(release)
             }
         }
     }
 
-    @objc func checkForUpdates(_ sender: Any?) {
-        guard !checkingManually else { return }
+    @MainActor @objc func checkForUpdates(_ sender: Any?) {
+        guard !checkingManually, !AppUpdate.focusCurrent() else { return }
         checkingManually = true
         UpdateChecker.check { [weak self] result in
             defer { self?.checkingManually = false }
+            guard !AppUpdate.focusCurrent() else { return }
             let alert = NSAlert()
             switch result {
             case .newer(let r):
                 alert.messageText = L10n.f("update.available", "Flipic %@ 可以更新了", r.version)
-                alert.informativeText = L10n.f("update.availableInfo", "你现在用的是 %@。下载后把新版拖进「应用程序」替换即可，设置都会保留。", UpdateChecker.currentVersion)
-                alert.addButton(withTitle: L10n.t("update.download", "下载新版"))
+                alert.informativeText = AppUpdate.enabled && r.installation != nil
+                    ? L10n.f("update.availableInfoAuto", "当前版本为 %@。下载并验证完成后，你可以选择退出并更新。", UpdateChecker.currentVersion)
+                    : L10n.f("update.availableInfo", "你现在用的是 %@。下载后把新版拖进「应用程序」替换即可，设置都会保留。", UpdateChecker.currentVersion)
+                alert.addButton(withTitle: AppUpdate.title(for: r))
                 alert.addButton(withTitle: L10n.t("update.releaseNotes", "查看版本说明"))
                 alert.addButton(withTitle: L10n.t("update.later", "以后再说")).keyEquivalent = "\u{1b}"
                 switch alert.runModal() {
-                case .alertFirstButtonReturn: NSWorkspace.shared.open(r.download)
+                case .alertFirstButtonReturn:
+                    if AppUpdate.start(r) { self?.activeViewer?.dismissUpdateBanner() }
                 case .alertSecondButtonReturn: NSWorkspace.shared.open(r.notes)
                 default: break
                 }

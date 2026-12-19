@@ -462,11 +462,14 @@ Return  현재 이미지 이름 변경
 "exif.location" = "촬영 위치";
 "exif.openMaps" = "지도에서 열기";
 "update.now" = "지금 업데이트";
-"update.availableInfoAuto" = "현재 버전은 %@입니다. '지금 업데이트'를 누르면 내려받기, 검증, 교체를 마친 뒤 다시 엽니다. 설정은 그대로 유지됩니다.";
+"update.availableInfoAuto" = "현재 버전은 %@입니다. 다운로드와 검증이 끝나면 앱을 종료하고 업데이트할 수 있습니다.";
+"set.updateInApp" = "앱을 시작할 때 GitHub에서 업데이트를 확인합니다. 다운로드 및 재시작 시점을 선택할 수 있습니다.";
+"update.restart" = "종료 및 업데이트";
+"update.ready" = "업데이트를 검증했습니다. 앱을 종료하면 업데이트를 설치한 후 다시 엽니다.";
 "update.title" = "Flipic %@(으)로 업데이트 중";
 "update.starting" = "연결 중…";
 "update.downloading" = "내려받는 중 %@ / %@";
-"update.verifying" = "서명과 공증 확인 중…";
+"update.verifying" = "업데이트 검증 중…";
 "update.installing" = "설치 중…";
 "update.relaunching" = "설치 완료. 다시 여는 중…";
 "update.cancel" = "취소";
@@ -477,7 +480,7 @@ Return  현재 이미지 이름 변경
 "update.errWrite" = "'%@'에 쓸 권한이 없습니다.";
 "update.errDownload" = "다운로드가 끝나지 않았습니다: %@";
 "update.errMount" = "내려받은 디스크 이미지를 열 수 없습니다.";
-"update.errSignature" = "내려받은 파일이 서명 또는 공증 검사를 통과하지 못해 설치를 중단했습니다.";
+"update.errSignature" = "업데이트를 검증할 수 없어 설치를 중단했습니다.";
 "update.errNotNewer" = "내려받은 버전이 현재 버전보다 새롭지 않습니다.";
 "update.errInstall" = "이전 버전을 교체하지 못했습니다: %@";
 "update.errRollback" = "이전 버전을 복원할 수 없습니다. 다음 위치에서 복구할 수 있습니다: %@";
