@@ -1520,7 +1520,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         fileNameBar.label.stringValue = url.lastPathComponent
         updateLivePhoto(for: url)
         video.show(mainViewerActive && cleanup == nil ? url : nil)
-        if currentIsVideo { refreshInspectOverlays() }
+        if currentIsVideo { suspendCanvasTools() }
         decodeQueue.cancelAllOperations()
         draftQueue.cancelAllOperations()
         updateHUD(); updateExifPanel()
@@ -2079,15 +2079,37 @@ final class ViewerViewController: NSViewController, GalleryHost {
         updateHUD()
     }
 
+    var canInspectCanvas: Bool {
+        mainViewerActive && !gallery.active && cleanup == nil && folder.current != nil && !currentIsVideo &&
+        border == nil && !imageView.isHiddenOrHasHiddenAncestor
+    }
+
+    var canAddBorder: Bool { canEnter(.crop) }
+
     private var canUseLUTPanel: Bool {
-        mainViewerActive && cleanup == nil && folder.current != nil && !currentIsVideo && !imageView.isAnimated
+        canInspectCanvas && !imageView.isAnimated
+    }
+
+    func suspendCanvasTools() {
+        _ = viewerLUT.closeIfVisible()
+        clearLUTPreview()
+        refreshInspectOverlays()
+    }
+
+    func resumeCanvasTools() {
+        guard canInspectCanvas else { return }
+        refreshInspectOverlays()
+        refreshLUTPreview()
     }
 
     @objc func toggleLUTPanel(_ sender: Any?) {
         if viewerLUT.closeIfVisible() { return }
         guard canUseLUTPanel, let parent = view.window, parent.attachedSheet == nil else { return }
         viewerLUT.show(in: parent, sender: sender) { panel in
-            panel.onChange = { [weak self] selection in self?.setViewerLUT(selection) }
+            panel.onChange = { [weak self] selection in
+                guard let self, self.canUseLUTPanel else { return }
+                self.setViewerLUT(selection)
+            }
             panel.onSelectionFailure = { [weak self] in self?.clearLUTPreview() }
         }
     }
@@ -2104,7 +2126,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private var activeExportLUT: EpiczLUTReference? {
-        mainViewerActive ? viewerLUT.selection?.exportReference : nil
+        canUseLUTPanel ? viewerLUT.selection?.exportReference : nil
     }
 
     private func clearLUTPreview() {
@@ -3293,6 +3315,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 self.showImage(resetToFit: true, filmstripAlreadySelected: true)
                 self.filmstrip.scrollTo(index: target)
             } else if same {
+                self.resumeCanvasTools()
                 if wasPlaying && !self.video.isPlaying { self.video.toggle() }
                 if let url = original?.url, animated || self.loader.cachedInfo(for: url)?.isAnimated == true {
                     self.imageView.startAnimatedPlayback(url: url)
@@ -3300,6 +3323,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             }
             self.updateControlsPresence(exportableCount: prepared?.photoCount)
         }
+        if gallery.active { suspendCanvasTools() }
     }
 
     private func refreshGallery() {
@@ -3584,8 +3608,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         session = controller
         cleanup = controller
-        clearLUTPreview()
-        refreshInspectOverlays()
+        suspendCanvasTools()
         refreshDefaultPrompt()
         controller.present()
     }
@@ -5327,6 +5350,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
         controller.onNavigate = { [weak self] delta in self?.navigate(delta) }
         controller.onFirst = { [weak self] in self?.goFirst(nil) }
         controller.onLast = { [weak self] in self?.goLast(nil) }
+        controller.onClose = { [weak self] in
+            // Cleanup and grid comparison can take over in this same call stack.
+            DispatchQueue.main.async { [weak self] in self?.resumeCanvasTools() }
+        }
         return controller
     }()
 
@@ -5359,6 +5386,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         imageView.endPeek()
         beforeAfterComparison.open(in: view, sourceImageView: imageView, current: current,
                                    candidates: delivery == nil ? folder.allItems.map(\.url) : [], delivery: delivery)
+        if beforeAfterComparison.isActive { suspendCanvasTools() }
     }
     #endif
     private var compareActive = 0
@@ -5432,6 +5460,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             compareView = cv
             compareState = nil
             imageView.isHidden = true
+            suspendCanvasTools()
             setControlsVisible(false)
         }
         // 已有的格子保持原样，新加的格子接着往后放还没出现过的照片
@@ -7231,19 +7260,19 @@ extension ViewerViewController: NSMenuItemValidation {
             return slideshowActive || canEnter(.slideshow)
         } else if menuItem.action == #selector(addBorder(_:)) {
             menuItem.state = border != nil ? .on : .off
-            return folder.current != nil && cleanup == nil && !currentIsVideo && imageView.canStraighten && !isStraightening
+            return border != nil || canAddBorder
         } else if menuItem.action == #selector(toggleHistogram(_:)) {
             menuItem.state = inspect.showHistogram ? .on : .off
-            return folder.current != nil && cleanup == nil && !currentIsVideo && compareView == nil
+            return canInspectCanvas
         } else if menuItem.action == #selector(toggleClipping(_:)) {
             menuItem.state = inspect.showClipping ? .on : .off
-            return folder.current != nil && cleanup == nil && !currentIsVideo && compareView == nil
+            return canInspectCanvas
         } else if menuItem.action == #selector(toggleFocusPeaking(_:)) {
             menuItem.state = inspect.showPeaking ? .on : .off
-            return folder.current != nil && cleanup == nil && !currentIsVideo && compareView == nil
+            return canInspectCanvas
         } else if menuItem.action == #selector(toggleAFPoint(_:)) {
             menuItem.state = inspect.showAF ? .on : .off
-            return folder.current != nil && cleanup == nil && !currentIsVideo && compareView == nil
+            return canInspectCanvas
         } else if menuItem.action == #selector(copyAllText(_:)) {
             return folder.current != nil && imageView.debugHasImage && mainViewerActive
         } else if menuItem.action == #selector(fixCurrentExtension(_:)) {

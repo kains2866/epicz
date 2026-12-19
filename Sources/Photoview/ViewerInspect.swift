@@ -73,11 +73,11 @@ extension ViewerViewController {
     }
 
     func updateInspectLayout() {
-        inspect.histogramView.isHidden = !inspect.showHistogram || folder.current == nil || cleanup != nil || currentIsVideo || border != nil || compareView != nil
+        inspect.histogramView.isHidden = !inspect.showHistogram || !canInspectCanvas
     }
 
     @objc func toggleHistogram(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showHistogram.toggle()
         updateInspectLayout()
         refreshInspectOverlays()
@@ -85,7 +85,7 @@ extension ViewerViewController {
     }
 
     @objc func toggleClipping(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showClipping.toggle()
         refreshInspectOverlays()
         flash(inspect.showClipping ? L10n.t("inspect.clipOn", "过曝与暗部警示已开启（红=过曝 · 蓝=死黑）")
@@ -93,14 +93,14 @@ extension ViewerViewController {
     }
 
     @objc func toggleFocusPeaking(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showPeaking.toggle()
         refreshInspectOverlays()
         flash(inspect.showPeaking ? L10n.t("inspect.peakOn", "焦点峰值已开启") : L10n.t("inspect.peakOff", "焦点峰值已关闭"), seconds: 1.2)
     }
 
     @objc func toggleAFPoint(_ sender: Any?) {
-        guard folder.current != nil, cleanup == nil else { return }
+        guard canInspectCanvas else { return }
         inspect.showAF.toggle()
         refreshInspectOverlays(notifyMissingAF: inspect.showAF)
         if !inspect.showAF { flash(L10n.t("inspect.afOff", "相机对焦框已关闭"), seconds: 1.2) }
@@ -109,7 +109,7 @@ extension ViewerViewController {
     /// 换图、清晰图到位、旋转或开关变化时刷新质检层（后台算，主线程贴图）
     func refreshInspectOverlays(notifyMissingAF: Bool = false) {
         updateInspectLayout()
-        guard let url = folder.current?.url, cleanup == nil, !currentIsVideo, border == nil, compareView == nil else {
+        guard canInspectCanvas, let url = folder.current?.url else {
             inspect.refresh(on: imageView, image: nil)
             return
         }

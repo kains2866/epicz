@@ -1937,6 +1937,7 @@ Esc  先关掉右上角的照片信息
 "guide.library" = "系统照片图库";
 "guide.folderStart" = "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。";
 "guide.finishFolderEdit" = "在文件夹中切换照片或模式前，请先完成或取消裁剪、加边框操作。";
+"guide.pauseLUT" = "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。";
 "guide.libraryStart" = "允许访问照片后，打开相簿，点选照片。";
 "cleanup.confirmAll" = "将勾选的 %d 张照片移到废纸篓？";
 "cleanup.scope" = "包括所有分类的勾选项。出现在多个分类的照片在总数中只计一次。";

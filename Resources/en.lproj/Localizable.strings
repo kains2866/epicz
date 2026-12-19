@@ -1932,6 +1932,7 @@ Drop a folder or image to open";
 "guide.library" = "System Photo Library";
 "guide.folderStart" = "Drag in a folder and browse with the arrow keys. Hold ⌘ and click thumbnails to select multiple photos.";
 "guide.finishFolderEdit" = "In a folder, finish or cancel cropping or adding a border before changing photos or modes.";
+"guide.pauseLUT" = "The LUT preview pauses in Gallery, Compare and Cleanup. It resumes when you return to a still photo.";
 "guide.libraryStart" = "Allow access to Photos, open an album and select a photo.";
 "cleanup.confirmAll" = "Move %d checked photos to the Trash?";
 "cleanup.scope" = "This includes all categories. Photos in multiple categories count only once toward the total.";

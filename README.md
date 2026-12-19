@@ -58,6 +58,8 @@ In **Pending deletion**, select photos and press `⌫` to take them off the list
 
 ## Find, edit and deliver photos
 
+Gallery, Compare and Cleanup close the floating filter panel. The selected LUT preview resumes when you return to a still photo.
+
 | When you want to… | Try this |
 | --- | --- |
 | Find a shop sign you remember | Press `⌘F`, choose **Text** and enter the words on the sign. Choose **Content** to search by subject instead. |

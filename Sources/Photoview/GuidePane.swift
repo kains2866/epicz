@@ -89,6 +89,7 @@ final class GuidePane: NSViewController, SettingsPane, NSSearchFieldDelegate {
             [
                 t("guide.folderStart", "拖入文件夹，用方向键浏览。按住 ⌘ 点选多张缩略图。"),
                 t("guide.finishFolderEdit", "在文件夹中切换照片或模式前，请先完成或取消裁剪、加边框操作。"),
+                t("guide.pauseLUT", "进入画廊、对比或清理模式时暂停 LUT 预览，回到单张静态照片后恢复。"),
                 tools + t("menu.cleanup", "清理模式") + " → " + t("cleanup.closedEyes", "闭眼") + " / " + t("cleanup.blurry", "模糊 / 虚焦"),
                 find,
                 file + SinglePhotoExportPanel.copyTitle + " · " + t("wb.view.single", "单张"),

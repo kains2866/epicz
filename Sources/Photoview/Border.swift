@@ -590,13 +590,10 @@ extension ViewerViewController {
     /// 照片 › 加边框…（⇧B）：底部出现加边框的条，看图区换成加好边框的样子；回车另存一份，Esc 取消。再按一次收起
     @objc func addBorder(_ sender: Any?) {
         if border != nil { closeBorder(); return }
-        guard folder.current != nil, cleanup == nil, !isStraightening, !isProcessing else { return }
-        guard !currentIsVideo, imageView.canStraighten else {
-            flash(L10n.t("border.unavailable", "视频和动图不能加边框"))
-            return
-        }
+        guard canAddBorder else { return }
         let s = BorderSession(native: imageView.pixelSize)
         border = s
+        suspendCanvasTools()
         refreshModeControls()
         s.onChange = { [weak self] in self?.refreshBorder() }
         s.onCancel = { [weak self] in self?.closeBorder() }
@@ -631,7 +628,7 @@ extension ViewerViewController {
         imageView.onImageSet = nil
         rotationBar.showExtra(nil)
         updateRotationBar()
-        refreshInspectOverlays()
+        resumeCanvasTools()
     }
 
     /// 另存一份：屏幕上看到的样子（转过、裁过的照片 + 边框），拍摄信息保留，原图不动

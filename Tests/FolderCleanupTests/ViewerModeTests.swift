@@ -4,6 +4,32 @@ import XCTest
 
 @MainActor
 final class ViewerModeTests: XCTestCase {
+    func testInactiveCanvasesRejectInspectionAndBorderCommands() throws {
+        try withViewer { v, _ in
+            @MainActor func verify(_ border: Bool = false) {
+                for action in [#selector(v.toggleHistogram(_:)), #selector(v.toggleClipping(_:)),
+                               #selector(v.toggleFocusPeaking(_:)), #selector(v.toggleAFPoint(_:)), #selector(v.addBorder(_:))] {
+                    XCTAssertEqual(v.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")), border && action == #selector(v.addBorder(_:)))
+                }
+                v.toggleHistogram(nil); v.toggleClipping(nil); v.toggleFocusPeaking(nil); v.toggleAFPoint(nil)
+                XCTAssertFalse(v.inspect.showHistogram || v.inspect.showClipping || v.inspect.showPeaking || v.inspect.showAF)
+                v.addBorder(nil)
+                XCTAssertNil(v.border)
+            }
+            v.addBorder(nil)
+            XCTAssertNotNil(v.border)
+            verify(true)
+            v.toggleThumbnailGallery(nil)
+            verify()
+            v.gallery.panel?.onExit?(nil)
+            v.toggleCompare(nil)
+            verify()
+            v.exitCompare()
+            v.toggleHistogram(nil)
+            XCTAssertTrue(v.inspect.showHistogram)
+        }
+    }
+
     private func withViewer(_ body: (ViewerViewController, NSWindow) throws -> Void) throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
