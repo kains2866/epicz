@@ -92,7 +92,12 @@ epicz 调用 Apple Vision 在本机识别画面和文字，无需上传照片。
 
 如果你使用的是 1.0.75 或更早的版本，需要先从 [GitHub Releases](https://github.com/kains2866/epicz/releases/latest) 手动安装 1.0.76 或更新版本。之后，epicz 默认在启动时向 GitHub 查询最新正式版，每天最多自动检查一次。可以在「设置 → 通用」中关闭自动检查。请求不包含照片、文件路径、安装时长或激活状态。
 
-选择「epicz → 检查更新…」可以随时检查、查看版本说明，也能重新找到关闭横幅时跳过的版本。点击「下载新版」后，浏览器会下载 DMG。退出 epicz，打开 DMG，将新版拖进「应用程序」替换旧版。
+选择「epicz → 检查更新…」可以随时检查、查看版本说明，也能重新找到关闭横幅时跳过的版本。
+
+- **下载新版** 会用浏览器下载 DMG。退出 epicz，打开 DMG，将新版拖进「应用程序」替换旧版。使用 1.0.77 或更早版本的用户，需要这样手动安装一次带应用内更新功能的版本。后续如果某次发布只提供 DMG，也可以这样更新。
+- **立即更新** 会在 epicz 内下载并显示进度。验证完成后，点击「退出并更新」，应用会在安装后自动重新打开。有未保存的编辑时，先按编辑器提示处理。下载途中和确认退出前都能取消，验证失败会保留当前版本。
+
+应用内更新由 [Sparkle](https://sparkle-project.org/) 使用 epicz 内置的公钥验证版本清单和 ZIP 的签名。Apple 公证是独立的流程，首次安装时仍可能需要在系统设置中允许打开。
 
 ## 开发与验证
 
@@ -124,7 +129,14 @@ bash scripts/run_photos_regression.sh --fixtures /path/to/fixtures
 
 运行 `bash scripts/release_preflight.sh` 可构建通用 Release 包并检查内容。`bash scripts/run_photos_regression.sh packaging` 还会启动应用，确认窗口和测试图片正常显示，需要图形会话。正式签名和公证使用 [build_devid.sh](scripts/build_devid.sh)，凭据配置见[示例](scripts/devid.env.example)。
 
-发布时将正式版标记为 GitHub 最新版本，标签使用 `epicz-vX.Y.Z`，上传对应的 `epicz-X.Y.Z.dmg`。`X.Y.Z` 与应用的 `CFBundleShortVersionString` 保持一致。客户端直接读取 GitHub 最新版本接口。
+默认临时签名构建使用浏览器下载。要构建支持应用内更新的双架构 Apple Development 版本，在有签名证书的 Mac 上运行以下命令。有多张匹配的证书时请指定完整身份。测试使用临时密钥、独立的应用标识和本地服务。分发脚本从登录钥匙串中按应用标识读取配套的 EdDSA 密钥，验证两份签名后将产物写到 `build/` 下的新目录，不会自动发布。
+
+```bash
+EPICZ_SIGN_IDENTITY="Apple Development" python3 scripts/test_sparkle_update.py
+EPICZ_SIGN_IDENTITY="Apple Development" bash scripts/build_updates.sh
+```
+
+每次发布同时递增 `CFBundleShortVersionString` 和整数构建号 `CFBundleVersion`。标签 `epicz-vX.Y.Z` 应与短版本号一致。将 `epicz-X.Y.Z.dmg`、`epicz-X.Y.Z.zip` 和 `appcast.xml` 原样上传到同一条 GitHub 正式发布，再将其标记为最新版。客户端从 GitHub 最新版本接口发现更新，再按选定的标签获取清单和安装包。请在仓库外加密备份签名私钥。未经签名迁移直接更换公钥会中断已有用户的更新。
 
 图标「翡翠山谷」的 [1024 × 1024 母版](scripts/icon/epicz-jade.png) 随源码提供。安装 uv 后，在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
 
