@@ -228,6 +228,11 @@ final class InfoPanelView: NSVisualEffectView {
 
     private var librarySummary = ""
 
+    func endFolderSession() {
+        mapView.endSession()
+        clear(isVideo: false)
+    }
+
     func showLibraryInfo(_ info: PhotoInfo, isVideo: Bool, summary: String = "") {
         clear(isVideo: isVideo)
         self.info = info

@@ -1437,6 +1437,7 @@ Arrastra una carpeta o imagen para abrir";
 "set.infoMapNote" = "El mapa viene de Apple Mapas y, como la app Mapas, carga la zona por internet. Mientras esté desactivado, el panel de información solo muestra el botón Mostrar mapa y no carga nada hasta que lo pulses. Las fotos sin ubicación nunca cargan un mapa.";
 "info.map.show" = "Mostrar mapa";
 "info.map.note" = "Mapa de Apple Mapas. Necesita conexión a internet.";
+"info.map.session" = "Mostrar mapa permite consultas a Mapas de Apple para esta carpeta en esta ventana o solo para esta foto en Fotos. Mostrar siempre se aplica a todas las ventanas.";
 "info.map.always" = "Mostrar siempre";
 "info.map.failed" = "No se puede cargar el mapa";
 "info.map.label" = "Mapa del lugar donde se tomó la foto";

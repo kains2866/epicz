@@ -1437,6 +1437,7 @@ Déposez un dossier ou une image pour ouvrir";
 "set.infoMapNote" = "La carte vient de Plans d’Apple et, comme l’app Plans, charge la zone environnante via Internet. Tant que l’option est désactivée, le panneau d’infos affiche seulement un bouton Afficher la carte et ne charge rien avant votre clic. Les photos sans position ne chargent jamais de carte.";
 "info.map.show" = "Afficher la carte";
 "info.map.note" = "Carte fournie par Plans d’Apple. Connexion Internet requise.";
+"info.map.session" = "Afficher la carte autorise les requêtes à Plans pour ce dossier dans cette fenêtre, ou seulement pour cette photo dans Photos. Toujours afficher vaut pour toutes les fenêtres.";
 "info.map.always" = "Toujours afficher";
 "info.map.failed" = "Impossible de charger la carte";
 "info.map.label" = "Carte du lieu de prise de vue";

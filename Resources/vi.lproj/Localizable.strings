@@ -1437,6 +1437,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "set.infoMapNote" = "Bản đồ lấy từ Apple Bản đồ và, giống ứng dụng Bản đồ, tải khu vực xung quanh qua internet. Khi tắt, bảng thông tin chỉ có nút Hiện bản đồ và không tải gì cho đến khi bạn bấm. Ảnh không có vị trí sẽ không bao giờ tải bản đồ.";
 "info.map.show" = "Hiện bản đồ";
 "info.map.note" = "Bản đồ từ Apple Bản đồ, cần kết nối internet.";
+"info.map.session" = "Hiện bản đồ cho phép gửi yêu cầu đến Bản đồ Apple cho thư mục này trong cửa sổ này, hoặc chỉ cho ảnh này trong Ảnh. Luôn hiện áp dụng cho mọi cửa sổ.";
 "info.map.always" = "Luôn hiện tự động";
 "info.map.failed" = "Không tải được bản đồ";
 "info.map.label" = "Bản đồ nơi chụp ảnh";

@@ -1454,6 +1454,7 @@ Esc  先关掉右上角的照片信息
 "set.infoMapNote" = "地图来自 Apple 地图，和系统「地图」App 一样需要联网加载这一带的地图。关闭时，信息面板里只显示一个「显示地图」按钮，点了才加载。没有位置信息的照片不会加载地图。";
 "info.map.show" = "显示地图";
 "info.map.note" = "地图来自 Apple 地图，需要联网加载";
+"info.map.session" = "「显示地图」允许本窗口在当前文件夹内向 Apple 地图请求地图。在系统照片图库中仅限当前照片。「以后自动显示」适用于所有窗口。";
 "info.map.always" = "以后自动显示";
 "info.map.failed" = "地图加载不了";
 "info.map.label" = "拍摄地点地图";

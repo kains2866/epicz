@@ -1449,6 +1449,7 @@ Drop a folder or image to open";
 "set.infoMapNote" = "The map comes from Apple Maps and, like the Maps app, loads the surrounding area over the internet. While this is off, the info panel shows a Show Map button and loads nothing until you click it. Photos without a location never load a map.";
 "info.map.show" = "Show Map";
 "info.map.note" = "Map from Apple Maps. Needs an internet connection.";
+"info.map.session" = "Show Map allows Apple Maps requests for this folder in this window, or just this photo in Photos. Always Show applies to all windows.";
 "info.map.always" = "Always show";
 "info.map.failed" = "Can’t load the map";
 "info.map.label" = "Map of where the photo was taken";

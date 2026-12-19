@@ -6,6 +6,7 @@ import MapKit
 enum LocationMap {
     static let autoKey = "infoMapAuto"
     static let didChange = Notification.Name("FlipicInfoMapSettingDidChange")
+    fileprivate static let views = NSHashTable<LocationMapView>.weakObjects()
 
     /// 设置里的「在信息面板里显示位置地图」，存在偏好设置里
     static var autoShow: Bool {
@@ -13,14 +14,11 @@ enum LocationMap {
         set {
             guard newValue != autoShow else { return }
             UserDefaults.standard.set(newValue, forKey: autoKey)
+            // Revoke every local grant before any synchronous observer can start another request.
+            if !newValue { views.allObjects.forEach { $0.revokeAutomaticLoading() } }
             NotificationCenter.default.post(name: didChange, object: nil)
         }
     }
-
-    /// 点过一次「显示地图」之后，本次运行里每张照片都自动加载；不写进偏好设置，下次启动还是先问
-    static var sessionAuto = false
-
-    static var shouldLoad: Bool { autoShow || sessionAuto }
 
     /// 翻页后等这么久还停在这一张才发请求，快速翻过去的照片不会每张都请求
     static var debounce: TimeInterval = 0.25
@@ -79,10 +77,13 @@ final class LocationMapView: NSView {
 
     enum State { case idle, placeholder, loading, loaded, failed }
     private(set) var state = State.idle
-    var usesFolderSessionPreference = true
+    var usesFolderSessionPreference = true {
+        didSet { if !usesFolderSessionPreference { sessionAuto = false } }
+    }
+    private(set) var sessionAuto = false
     private var manuallyRequested = false
     private var shouldLoad: Bool {
-        manuallyRequested || (usesFolderSessionPreference ? LocationMap.shouldLoad : LocationMap.autoShow)
+        manuallyRequested || LocationMap.autoShow || sessionAuto
     }
 
     private let size: CGSize
@@ -135,6 +136,8 @@ final class LocationMapView: NSView {
         showButton.target = self
         showButton.action = #selector(showClicked)
         showButton.refusesFirstResponder = true
+        showButton.toolTip = L10n.t("info.map.session", "显示地图仅限当前文件夹和窗口，在系统照片图库中仅限当前照片。以后自动显示适用于所有窗口。")
+        showButton.setAccessibilityHelp(showButton.toolTip)
 
         noteLabel.font = .systemFont(ofSize: 10)
         noteLabel.textColor = .secondaryLabelColor
@@ -183,6 +186,7 @@ final class LocationMapView: NSView {
         setAccessibilityLabel(L10n.t("info.map.label", "拍摄地点地图"))
         applyState()
         applyColors()
+        LocationMap.views.add(self)
         NotificationCenter.default.addObserver(self, selector: #selector(settingChanged), name: LocationMap.didChange, object: nil)
     }
 
@@ -197,7 +201,6 @@ final class LocationMapView: NSView {
         let key = Self.coordinateKey(latitude, longitude)
         self.link = link
         guard key != targetKey || state == .idle else {
-            // 别的窗口里点过「显示地图」：这里还在占位的也跟着加载
             if state == .placeholder, shouldLoad { startLoading(after: 0) }
             return
         }
@@ -230,6 +233,20 @@ final class LocationMapView: NSView {
         imageView.image = nil
         state = .idle
         applyState()
+    }
+
+    func endSession() {
+        sessionAuto = false
+        reset()
+    }
+
+    fileprivate func revokeAutomaticLoading() {
+        sessionAuto = false
+        if state == .loading, !manuallyRequested {
+            cancelWork()
+            state = .placeholder
+            applyState()
+        }
     }
 
     private static func coordinateKey(_ lat: Double, _ lon: Double) -> String { String(format: "%.4f,%.4f", lat, lon) }
@@ -304,7 +321,7 @@ final class LocationMapView: NSView {
     @objc private func showClicked() {
         guard state == .placeholder else { return }
         manuallyRequested = true
-        if usesFolderSessionPreference { LocationMap.sessionAuto = true }
+        sessionAuto = usesFolderSessionPreference
         startLoading(after: 0)
     }
 

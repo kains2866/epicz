@@ -1442,6 +1442,7 @@ Return  重新命名目前圖片
 "set.infoMapNote" = "地圖來自 Apple 地圖，和系統「地圖」App 一樣需要連網載入這一帶的地圖。關閉時，資訊面板裡只顯示一個「顯示地圖」按鈕，點了才載入。沒有位置資訊的照片不會載入地圖。";
 "info.map.show" = "顯示地圖";
 "info.map.note" = "地圖來自 Apple 地圖，需要連網載入";
+"info.map.session" = "「顯示地圖」允許此視窗在目前的檔案夾向 Apple 地圖提出要求。在系統照片圖庫僅限目前照片。「自動顯示」適用於所有視窗。";
 "info.map.always" = "以後自動顯示";
 "info.map.failed" = "地圖載入不了";
 "info.map.label" = "拍攝地點地圖";

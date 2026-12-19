@@ -1437,6 +1437,7 @@ Trascina una cartella o un'immagine per aprire";
 "set.infoMapNote" = "La mappa proviene da Mappe di Apple e, come l’app Mappe, carica la zona circostante via internet. Finché l’opzione è disattivata, il pannello informazioni mostra solo il pulsante Mostra mappa e non carica nulla finché non lo premi. Le foto senza posizione non caricano mai una mappa.";
 "info.map.show" = "Mostra mappa";
 "info.map.note" = "Mappa fornita da Mappe di Apple. Richiede una connessione a internet.";
+"info.map.session" = "Mostra mappa consente richieste a Mappe per questa cartella in questa finestra o solo per questa foto in Foto. Mostra sempre vale per tutte le finestre.";
 "info.map.always" = "Mostra sempre";
 "info.map.failed" = "Impossibile caricare la mappa";
 "info.map.label" = "Mappa del luogo dello scatto";

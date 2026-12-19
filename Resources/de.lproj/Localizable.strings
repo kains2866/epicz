@@ -1437,6 +1437,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "set.infoMapNote" = "Die Karte stammt von Apple Karten und lädt wie die Karten-App die Umgebung über das Internet. Solange die Option aus ist, zeigt das Infofeld nur eine Taste „Karte anzeigen“ und lädt erst nach einem Klick. Fotos ohne Ortsangabe laden nie eine Karte.";
 "info.map.show" = "Karte anzeigen";
 "info.map.note" = "Karte von Apple Karten. Benötigt eine Internetverbindung.";
+"info.map.session" = "„Karte anzeigen“ erlaubt Anfragen an Apple Karten für diesen Ordner in diesem Fenster, in Fotos nur für dieses Bild. „Immer anzeigen“ gilt für alle Fenster.";
 "info.map.always" = "Künftig automatisch anzeigen";
 "info.map.failed" = "Karte kann nicht geladen werden";
 "info.map.label" = "Karte des Aufnahmeorts";

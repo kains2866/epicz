@@ -1419,6 +1419,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             replacement = Self.prepareFolder(url, preferring: explicit)
             guard replacement != nil else { NSSound.beep(); return }
         }
+        exifRequest.invalidate()
+        exifPanel.endFolderSession()
         gallery.invalidate()
         closeCleanupForTransition()
         closePhotoSearchForTransition()
@@ -4028,6 +4030,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         mismatchSheet?.closeDialog()
         gallery.invalidate()
         guard isViewLoaded else { return }
+        exifRequest.invalidate()
+        exifPanel.endFolderSession()
         NotificationCenter.default.removeObserver(self, name: Recents.didChange, object: nil)
         session.cancelRendering()
         filmstrip.tearDown()
@@ -5979,6 +5983,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         endRapidPaging()
         resetFolderCanvas()
         folder.clear()
+        exifPanel.endFolderSession()
         folderWatcher.stop()
         session.pendingRemovalCheck?.cancel()
         video.clear()

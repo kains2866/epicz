@@ -754,12 +754,9 @@ enum SystemPhotoLibraryToolsSelfTest {
         }
         let previousMapProvider = LocationMap.provider
         let previousMapAuto = LocationMap.autoShow
-        let previousMapSession = LocationMap.sessionAuto
         let previousAutoTranslate = CaptionTranslation.autoTranslate
         CaptionTranslation.autoTranslate = true
         LocationMap.autoShow = false
-        // Opening a map in a folder must not opt Photos assets into automatic network use.
-        LocationMap.sessionAuto = true
         var mapRequests: [(LocationMap.Request, (NSImage?) -> Void)] = []
         var mapCancellations = 0
         LocationMap.provider = { request, finish in
@@ -769,7 +766,6 @@ enum SystemPhotoLibraryToolsSelfTest {
         defer {
             CaptionTranslation.autoTranslate = previousAutoTranslate
             LocationMap.provider = previousMapProvider
-            LocationMap.sessionAuto = previousMapSession
             LocationMap.autoShow = previousMapAuto
         }
         func descendants(in view: NSView) -> [NSView] {
@@ -837,7 +833,7 @@ enum SystemPhotoLibraryToolsSelfTest {
         if let show = visibleButton(L10n.t("info.map.show", "显示地图")) {
             show.performClick(nil)
         }
-        check(mapRequests.count == 1 && mapRequests.first?.0.latitude == located.location?.latitude,
+        check(visibleMap()?.sessionAuto == false && mapRequests.count == 1 && mapRequests.first?.0.latitude == located.location?.latitude,
               "the Show Map button requests the selected photo’s coordinates")
         if CaptionTranslation.isAvailable {
             readiness.first?(.needsDownload)

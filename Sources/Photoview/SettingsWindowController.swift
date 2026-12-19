@@ -1444,10 +1444,7 @@ private final class ViewingSettingsPane: NSViewController, SettingsPane {
     }
 
     @objc private func infoMapChanged() {
-        let on = infoMapCheck.state == .on
-        LocationMap.autoShow = on
-        // 关掉就是不想再自动联网：本次运行里点过「显示地图」的自动加载也一并停掉
-        if !on { LocationMap.sessionAuto = false }
+        LocationMap.autoShow = infoMapCheck.state == .on
     }
 
     @objc private func autoTranslateChanged() { CaptionTranslation.autoTranslate = autoTranslate.state == .on }
