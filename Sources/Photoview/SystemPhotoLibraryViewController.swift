@@ -2092,12 +2092,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let size = CGSize(width: 1280, height: 1280)
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
-            if case let .image(image, final) = result, self.source.isCurrent(item) {
-                self.pendingSearchViewport = nil
-                self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
-                if !final { return }
+            let apply: (Bool) -> Void = { [weak self] valid in
+                guard let self, self.canvasRequest.isCurrent(generation), valid else { return }
+                if case let .image(image, final) = result {
+                    self.pendingSearchViewport = nil
+                    self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
+                    if !final { return }
+                }
+                self.canvasRequest.finish(generation)
             }
-            self.canvasRequest.finish(generation)
+            _ = self.source.validateGalleryItem(item, completion: apply)
         }
         if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
     }
