@@ -227,6 +227,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
+    private var fullResolutionOperation: Operation?
     private(set) var folderGeneration = 0 {
         didSet {
             if mismatchScan != nil { mismatchScan = nil; isProcessing = false }
@@ -236,6 +237,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             warmup = nil
             pendingSlowBackground?.cancel()
             pendingSlowBackground = nil
+            fullResolutionOperation?.cancel()
+            fullResolutionOperation = nil
         }
     }
     private var photoSearchController: EpiczPhotoSearchController?
@@ -2158,19 +2161,33 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let gen = generation
         fullRequested = true
         let loader = self.loader
-        decodeQueue.addOperation { [weak self] in
-            guard self?.generation == gen, let info = loader.info(for: url) else { return }
-            let full = info.isAnimated ? nil : loader.fullImage(for: url)
+        let op = BlockOperation()
+        fullResolutionOperation?.cancel()
+        fullResolutionOperation = op
+        op.addExecutionBlock { [weak self, weak op] in
+            guard self?.generation == gen, op?.isCancelled == false else { return }
+            let result: (info: ImageInfo, full: CGImage?)? = DiskIO.run(
+                for: url, priority: .interactive,
+                isCancelled: { [weak self, weak op] in self?.generation != gen || op?.isCancelled == true }) {
+                    guard let info = loader.info(for: url), op?.isCancelled == false else { return nil }
+                    return (info, info.isAnimated ? nil : loader.fullImage(for: url))
+            }
             DispatchQueue.main.async {
-                guard let self, self.generation == gen else { return }
+                guard let self, self.generation == gen, self.fullResolutionOperation === op else { return }
+                guard let result, let full = result.full else {
+                    self.fullResolutionOperation = nil
+                    self.showImage(resetToFit: false)
+                    return
+                }
                 // 动图走原来的播放流程
-                guard let full else { self.showImage(resetToFit: false); return }
                 self.shown = .sharp
-                self.adopt(full, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
+                self.adopt(full, logicalSize: result.info.pixelSize, resetToFit: false, isNew: false)
                 self.updateExifPanel()
                 self.loadRating(for: url)
+                self.fullResolutionOperation = nil
             }
         }
+        decodeQueue.addOperation(op)
     }
 
     /// 由视图在放大超过预览分辨率时触发：后台解码全分辨率并原位替换
@@ -2179,15 +2196,29 @@ final class ViewerViewController: NSViewController, GalleryHost {
         fullRequested = true
         let gen = generation
         let loader = self.loader
-        decodeQueue.addOperation { [weak self] in
-            guard self?.generation == gen, let info = loader.info(for: url) else { return }
-            let full = loader.fullImage(for: url)
+        let op = BlockOperation()
+        fullResolutionOperation?.cancel()
+        fullResolutionOperation = op
+        op.addExecutionBlock { [weak self, weak op] in
+            guard self?.generation == gen, op?.isCancelled == false else { return }
+            let result: (info: ImageInfo, full: CGImage?)? = DiskIO.run(
+                for: url, priority: .interactive,
+                isCancelled: { [weak self, weak op] in self?.generation != gen || op?.isCancelled == true }) {
+                    guard let info = loader.info(for: url), op?.isCancelled == false else { return nil }
+                    return (info, loader.fullImage(for: url))
+            }
             DispatchQueue.main.async {
-                guard let self, self.generation == gen, let full else { return }
+                guard let self, self.generation == gen, self.fullResolutionOperation === op else { return }
+                guard let result, let full = result.full else {
+                    self.fullResolutionOperation = nil
+                    return
+                }
                 self.shown = .sharp
-                self.adopt(full, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
+                self.adopt(full, logicalSize: result.info.pixelSize, resetToFit: false, isNew: false)
+                self.fullResolutionOperation = nil
             }
         }
+        decodeQueue.addOperation(op)
     }
 
     private func adopt(_ image: CGImage, logicalSize: CGSize, resetToFit: Bool, isNew: Bool, draft: Bool = false) {
