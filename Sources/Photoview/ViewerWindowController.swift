@@ -229,8 +229,9 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
         sourceRevision += 1
         guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return }
         if reveal, let viewerVC { viewerVC.show(photo: first); return }
+        let prepareAsync = libraryVC?.gallery.active == true
         var prepared: FolderModel?
-        if libraryVC?.gallery.active == true {
+        if prepareAsync, viewerVC == nil {
             let explicit = multiple ? Set(urls.map(\.standardizedFileURL)) : []
             prepared = ViewerViewController.prepareFolder(first, preferring: explicit)
             guard prepared != nil else { NSSound.beep(); return }
@@ -240,8 +241,8 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
             libraryVC?.stop()
             display(viewer)
         }
-        if multiple { viewer.open(urls: urls, prepared: prepared) }
-        else { viewer.open(url: first, prepared: prepared) }
+        if multiple { viewer.open(urls: urls, prepared: prepared, prepareAsync: prepareAsync && prepared == nil) }
+        else { viewer.open(url: first, prepared: prepared, prepareAsync: prepareAsync && prepared == nil) }
     }
 
     func open(_ url: URL) { openFolder([url]) }

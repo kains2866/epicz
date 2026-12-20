@@ -228,6 +228,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
     var lastNavDirection = 1
     private var fullRequested = false
     private var fullResolutionOperation: Operation?
+    private var pendingFolderOpen: DispatchWorkItem?
+    private var pendingFolderSelection: Set<URL>?
     private(set) var folderGeneration = 0 {
         didSet {
             if mismatchScan != nil { mismatchScan = nil; isProcessing = false }
@@ -1506,11 +1508,16 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     /// 从访达多选几张一起打开（同一个文件夹）：打开第一张，并在缩略图栏里选中这几张，← → 只在它们之间翻
-    func open(urls: [URL], prepared: FolderModel? = nil) {
+    func open(urls: [URL], prepared: FolderModel? = nil, prepareAsync: Bool = false) {
         guard mismatchSheet == nil else { return }
         guard let first = urls.first else { return }
         let want = Set(urls.map(\.standardizedFileURL))
-        open(url: first, preferring: want, prepared: prepared)
+        if prepareAsync, prepared == nil {
+            pendingFolderSelection = want
+            open(url: first, preferring: want, prepared: prepared, prepareAsync: prepareAsync)
+            return
+        }
+        open(url: first, preferring: want, prepared: prepared, prepareAsync: prepareAsync)
         guard !gallery.active else { return }
         let idx = Set(want.compactMap { folder.index(of: $0) }).sorted()
         guard idx.count > 1 else { return }
@@ -1539,12 +1546,40 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return candidate
     }
 
-    func open(url: URL, preferring explicit: Set<URL> = [], prepared: FolderModel? = nil) {
+    func open(url: URL, preferring explicit: Set<URL> = [], prepared: FolderModel? = nil,
+              prepareAsync: Bool = false) {
         guard mismatchSheet == nil else { return }
         if ViewerWindowController.isPhotosPackage(url) {
             (view.window?.windowController as? ViewerWindowController)?.explainLibraryPackage()
             return
         }
+        if prepareAsync, prepared == nil {
+            pendingFolderOpen?.cancel()
+            var work: DispatchWorkItem!
+            work = DispatchWorkItem { [weak self] in
+                let candidate = Self.prepareFolder(url, preferring: explicit)
+                DispatchQueue.main.async {
+                    guard let self, !work.isCancelled, self.pendingFolderOpen === work else {
+                        candidate?.closePhotoSearchIndexSource()
+                        return
+                    }
+                    self.pendingFolderOpen = nil
+                    guard let candidate else { NSSound.beep(); return }
+                    self.open(url: url, preferring: explicit, prepared: candidate)
+                    if let selection = self.pendingFolderSelection {
+                        self.pendingFolderSelection = nil
+                        let indices = selection.compactMap { candidate.index(of: $0) }
+                        if indices.count > 1 { self.selectFilmstripItems(indices) }
+                    }
+                }
+            }
+            pendingFolderOpen = work
+            DispatchQueue.global(qos: .userInitiated).async(execute: work)
+            return
+        }
+        pendingFolderOpen?.cancel()
+        pendingFolderOpen = nil
+        pendingFolderSelection = nil
         // Stage a replacement before touching the live projection or closing its search session.
         var replacement = prepared
         if gallery.active {
