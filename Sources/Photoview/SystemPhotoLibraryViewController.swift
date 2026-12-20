@@ -2625,9 +2625,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if let fadeFrom, paused == nil {
             pageFadeValidation = source.validateGalleryItem(fadeFrom.item) { [weak self] valid in
                 guard let self else { return }
-                self.pageFadeValidation = nil
                 guard self.canvasRequest.isCurrent(generation), valid,
-                      self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
+                       self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
+                self.pageFadeValidation = nil
                 self.pageFadeSource = fadeFrom
                 self.canvas.holdPage(fadeFrom.frame)
                 self.delayingPageNotice = true
