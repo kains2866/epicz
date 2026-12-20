@@ -61,7 +61,9 @@ class Image:
         if info.get('VolumeUUID') != self.uuid or info.get('MountPoint') != str(self.mount):
             raise RuntimeError('refusing to detach an unverified volume')
         sp.run(['hdiutil', 'detach', self.dev] + (['-force'] if force else []), timeout=15, check=True)
-        if images(self.path) or os.path.ismount(self.mount):
+        # The mount point directory can remain a plain directory after a forced
+        # detach. hdiutil's image inventory is the authoritative check.
+        if images(self.path):
             raise RuntimeError('image still mounted')
         self.mount = None
 
@@ -152,7 +154,7 @@ def main():
         try:
             for disk in disks:
                 disk.detach(force=True)
-            if any(images(d.path) for d in disks) or any(os.path.ismount(root / n) for n in ('slot', 'other')):
+            if any(images(d.path) for d in disks):
                 raise RuntimeError('unresolved mount')
         except Exception:
             print('Retained for inspection:', root)

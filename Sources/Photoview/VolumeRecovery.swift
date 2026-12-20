@@ -38,8 +38,10 @@ struct FolderMount {
     }
 
     func resolve(on mount: URL) -> URL? {
-        guard let uuid = directory.volumeUUID, !uuid.isEmpty,
-              RawFileSafety.FileIdentity.volumeID(at: mount) == uuid else { return nil }
+        let mountedUUID = RawFileSafety.FileIdentity.volumeID(at: mount)
+        guard let uuid = directory.volumeUUID, !uuid.isEmpty, mountedUUID == uuid else {
+            return nil
+        }
         let target = relative.reduce(mount) { $0.appendingPathComponent($1, isDirectory: true) }
         guard let current = RawFileSafety.FileIdentity(at: target, directory: true),
               directory.isSameFile(as: current) else { return nil }

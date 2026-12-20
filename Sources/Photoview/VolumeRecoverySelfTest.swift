@@ -51,7 +51,7 @@ import AppKit
                                                 object: alternate ? other : slot)
                 let expected = (alternate ? other : slot).appendingPathComponent("photos/2.jpg")
                 try await expect("new frame on original device", within: 5) {
-                    viewer.folder.current?.url.path == expected.path && frames > before
+                    viewer.folder.current?.url.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path && frames > before
                 }
             }
             viewer.stopFolderSession()
