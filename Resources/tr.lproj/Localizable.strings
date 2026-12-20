@@ -2066,3 +2066,4 @@ Açmak için klasör veya resim sürükleyin";
 "timeline.group" = "%@, %d öğe";
 "timeline.unknownDate" = "Bilinmeyen tarih";
 "photoLibrary.unknownDate" = "Bilinmeyen tarih";
+"folder.offline" = "Sürücü bağlantısı kesildi. Yeniden bağlayın veya başka bir klasör açın.";

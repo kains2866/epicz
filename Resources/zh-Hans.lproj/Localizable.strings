@@ -2083,3 +2083,4 @@ Esc  先关掉右上角的照片信息
 "timeline.group" = "%@，%d 项";
 "timeline.unknownDate" = "未知日期";
 "photoLibrary.unknownDate" = "未知日期";
+"folder.offline" = "存储设备已断开。请重新连接设备或打开其他文件夹。";

@@ -104,9 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func installVolumeNotifications() {
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: nil) { note in
-            if let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Volumes.forgetMount(at: url) }
-        }
+        VolumeRecovery.install()
     }
 
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {

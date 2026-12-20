@@ -89,11 +89,13 @@ enum Volumes {
         let key = "\(root)|\(fs.f_fsid.val.0)|\(fs.f_fsid.val.1)"
         slowLock.lock()
         if let hit = infoCache[key] { slowLock.unlock(); return hit }
+        let revision = mountRevision
         slowLock.unlock()
         guard let built = info(for: url) else { return nil }
         slowLock.lock()
         defer { slowLock.unlock() }
         if let hit = infoCache[key] { return hit }
+        guard revision == mountRevision else { return nil }
         infoCache[key] = built
         return built
     }
@@ -101,8 +103,23 @@ enum Volumes {
     static func forgetMount(at url: URL) {
         let root = url.standardizedFileURL.path
         slowLock.lock()
+        mountRevision &+= 1
+        let removed = infoCache.values.filter { $0.root.standardizedFileURL.path == root }
         infoCache = infoCache.filter { $0.value.root.standardizedFileURL.path != root }
         slowLock.unlock()
+        for volume in removed { SlowVolumeScheduler.shared.invalidate(volume.mountCacheID) }
+    }
+
+    static func current(_ id: UUID) -> Bool {
+        slowLock.withLock { infoCache.values.contains { $0.mountCacheID == id } }
+    }
+
+    static func lastKnown(for url: URL) -> VolumeInfo? {
+        let components = url.standardizedFileURL.pathComponents
+        return slowLock.withLock {
+            infoCache.values.filter { components.starts(with: $0.root.pathComponents) }
+                .max { $0.root.pathComponents.count < $1.root.pathComponents.count }
+        }
     }
 
     /// 慢存储：外接盘（USB 机械硬盘、读卡器）、可移除 / 可推出的盘、网络卷。
@@ -122,6 +139,7 @@ enum Volumes {
         }
     }()
     private static let slowLock = NSLock()
+    private static var mountRevision: UInt64 = 0
     private static var infoCache: [String: VolumeInfo] = [:]
 
     /// 只读，或者是可移除 / 可推出的盘：批量转换默认不往这里写
@@ -174,8 +192,8 @@ enum DiskIO {
     static func run<T>(for url: URL, priority: Priority, isCancelled: (() -> Bool)? = nil, _ work: () -> T?) -> T? {
         if isCancelled?() == true { return nil }
         guard Volumes.isSlowStorage(url) else { return work() }
-        let key = Volumes.cachedInfo(for: url)?.key ?? "slow-default"
-        return SlowVolumeScheduler.shared.perform(volumeKey: key, priority: priority, isCancelled: isCancelled, work)
+        guard let volume = Volumes.cachedInfo(for: url) else { return nil }
+        return SlowVolumeScheduler.shared.perform(volumeKey: volume.mountCacheID, priority: priority, isCancelled: isCancelled, work)
     }
 
     /// 开启内核顺序预读（F_RDAHEAD）并以大块（1 MB）一次性顺序读入内存，
@@ -260,7 +278,7 @@ private final class SlowVolumeScheduler {
     }
 
     private let lock = NSLock()
-    private var lanes: [String: Lane] = [:]
+    private var lanes: [UUID: Lane] = [:]
     private var nextSeq: UInt64 = 0
     private var activeCount = 0
     private(set) var debugMaxConcurrent = 0
@@ -273,10 +291,16 @@ private final class SlowVolumeScheduler {
         lock.unlock()
     }
 
-    func perform<T>(volumeKey: String, priority: DiskIO.Priority, isCancelled: (() -> Bool)?, _ work: () -> T?) -> T? {
+    func invalidate(_ volumeKey: UUID) {
+        let waiters = lock.withLock { lanes.removeValue(forKey: volumeKey)?.waiters ?? [] }
+        waiters.forEach { $0.sem.signal() }
+    }
+
+    func perform<T>(volumeKey: UUID, priority: DiskIO.Priority, isCancelled: (() -> Bool)?, _ work: () -> T?) -> T? {
         if isCancelled?() == true { return nil }
         let waiter: Waiter?
         lock.lock()
+        guard Volumes.current(volumeKey) else { lock.unlock(); return nil }
         let lane = lanes[volumeKey] ?? {
             let l = Lane()
             lanes[volumeKey] = l
@@ -293,10 +317,22 @@ private final class SlowVolumeScheduler {
         }
         lock.unlock()
 
-        if let waiter { waiter.sem.wait() }
+        if let waiter {
+            while waiter.sem.wait(timeout: .now() + 0.1) == .timedOut {
+                if isCancelled?() == true {
+                    // Once selected, the waiter owns the lane and must release it normally.
+                    let withdrawn = lock.withLock {
+                        guard let index = lane.waiters.firstIndex(where: { $0 === waiter }) else { return false }
+                        lane.waiters.remove(at: index)
+                        return true
+                    }
+                    if withdrawn { return nil }
+                }
+            }
+        }
         defer { release(volumeKey: volumeKey) }
 
-        if isCancelled?() == true { return nil }
+        if isCancelled?() == true || !Volumes.current(volumeKey) { return nil }
         lock.lock()
         activeCount += 1
         debugTotalScheduled += 1
@@ -307,10 +343,11 @@ private final class SlowVolumeScheduler {
             activeCount -= 1
             lock.unlock()
         }
-        return work()
+        let result = work()
+        return Volumes.current(volumeKey) ? result : nil
     }
 
-    private func release(volumeKey: String) {
+    private func release(volumeKey: UUID) {
         lock.lock()
         guard let lane = lanes[volumeKey] else { lock.unlock(); return }
         if lane.waiters.isEmpty {

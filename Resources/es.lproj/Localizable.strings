@@ -2066,3 +2066,4 @@ Arrastra una carpeta o imagen para abrir";
 "timeline.group" = "%@, %d elementos";
 "timeline.unknownDate" = "Fecha desconocida";
 "photoLibrary.unknownDate" = "Fecha desconocida";
+"folder.offline" = "Unidad desconectada. Vuelve a conectarla o abre otra carpeta.";

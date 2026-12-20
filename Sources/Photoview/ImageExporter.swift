@@ -306,7 +306,18 @@ enum ImageExporter {
             guard try destinationEntry(url, directory: directory, source: identity) == nil else {
                 throw posixError(at: url, code: EEXIST)
             }
-            let data = try Data(contentsOf: source, options: .mappedIfSafe)
+            let data: Data
+            do {
+                let input = try FileHandle(forReadingFrom: source)
+                defer { try? input.close() }
+                var bytes = Data()
+                while true {
+                    let chunk = try input.read(upToCount: 1 << 20) ?? Data()
+                    if chunk.isEmpty { break }
+                    bytes.append(chunk)
+                }
+                data = bytes
+            } catch { throw error }
             try publish(data, tags: [], to: url, directory: directory, directoryIdentity: directoryIdentity,
                         source: identity, expectedEntry: nil, validateBeforePublishing: validate, publication: nil, cancelled: cancelled)
         }
@@ -320,15 +331,17 @@ enum ImageExporter {
         let input = open(source.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard input >= 0 else { throw posixError(at: source) }
         defer { close(input) }
-        let output = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".epicz-promise-\(UUID().uuidString)")
+        let output = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard output >= 0 else { throw posixError(at: url) }
         defer { close(output) }
         do {
             guard fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA)) == 0, fsync(output) == 0 else { throw posixError(at: url) }
             try validate()
+            guard rename(temporary.path, url.path) == 0 else { throw posixError(at: url) }
         } catch {
             var written = stat(), entry = stat()
-            if fstat(output, &written) == 0, lstat(url.path, &entry) == 0, sameFile(written, entry) { unlink(url.path) }
+            if fstat(output, &written) == 0, lstat(temporary.path, &entry) == 0, sameFile(written, entry) { unlink(temporary.path) }
             throw error
         }
     }

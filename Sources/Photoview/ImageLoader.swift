@@ -771,6 +771,15 @@ final class ImageLoader {
         return (lossless ? .lossless : .reencoded, nil)
     }
 
+    func evictVolume(_ root: URL) {
+        publicationLock.withLock {
+            invalidation &+= 1
+            for cache in [previewCache, fullCache, draftCache, thumbCache] {
+                cache.removeVolume(root)
+            }
+        }
+    }
+
     func evict(url: URL) {
         ExtDiskCache.shared.invalidate(url: url)
         evictFromMemory(url: url)
@@ -828,6 +837,14 @@ final class CGBox: NSObject {
 /// NSCache 不能列出键：另记一份写进去过的 URL，内存吃紧时才能只清离当前远的。
 /// 被 NSCache 自己淘汰掉的键留在集合里无妨，清理时顺带去掉
 final class KeyedCache {
+    func removeVolume(_ root: URL) {
+        let prefix = root.standardizedFileURL.pathComponents
+        lock.withLock {
+            let drop = keys.filter { $0.pathComponents.starts(with: prefix) }
+            keys.subtract(drop)
+            for key in drop { cache.removeObject(forKey: key as NSURL) }
+        }
+    }
     #if DEBUG
     var liveBytes: Int {
         lock.withLock {

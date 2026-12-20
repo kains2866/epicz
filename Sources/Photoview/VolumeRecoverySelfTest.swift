@@ -42,11 +42,13 @@ import AppKit
                 let before = frames
                 viewer.zoomActual(nil)
                 try await barrier("unplug")
-                try await expect("preserved list") { viewer.folder.items.count == 5 }
+                try await expect("preserved list") { viewer.volumeOffline && viewer.folder.items.count == 5 }
                 try await barrier("wrong")
-                try await expect("wrong device rejected") { viewer.folder.current?.url.lastPathComponent == "2.jpg" }
+                try await expect("wrong device rejected") { viewer.volumeOffline && viewer.folder.current?.url.lastPathComponent == "2.jpg" }
                 let alternate = cycle.isMultiple(of: 2)
                 try await barrier(alternate ? "other" : "slot")
+                NotificationCenter.default.post(name: VolumeRecovery.found,
+                                                object: alternate ? other : slot)
                 let expected = (alternate ? other : slot).appendingPathComponent("photos/2.jpg")
                 try await expect("new frame on original device", within: 5) {
                     viewer.folder.current?.url.path == expected.path && frames > before
