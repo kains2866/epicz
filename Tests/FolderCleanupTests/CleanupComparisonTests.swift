@@ -43,6 +43,20 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertEqual(rows().map(\.ids), [["B", "C"]])
     }
 
+    @MainActor func testRecommendedPhotoIsPlacedInComparisonA() {
+        _ = NSApplication.shared
+        let view = CleanupComparisonView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        var items = group(2)
+        items[1].suggested = true
+
+        view.show(items, selected: ["1"]) { _, _ in nil }
+
+        XCTAssertEqual(view.photoID(side: 0), "1")
+        XCTAssertEqual(view.photoID(side: 1), "0")
+        XCTAssertEqual(view.activeID, "1")
+        view.clear()
+    }
+
     @MainActor func testKeptPairReappearsAfterItsKeepIsReplacedAndPhotoIsUnstaged() throws {
         let decisions = try CleanupDecisions(directory: nil)
         let keys = ["A", "B"].map { CleanupKey(id: $0, version: "1") }
@@ -524,7 +538,7 @@ final class CleanupComparisonTests: XCTestCase {
         try await waitUntil { pending.count >= 3 }
         XCTAssertLessThanOrEqual(pending.count, 4)
         XCTAssertLessThan(grid.visibleItems().count, 30)
-        let kept = try XCTUnwrap(grid.item(at: IndexPath(item: 1, section: 0))).view
+        let kept = try XCTUnwrap(grid.item(at: IndexPath(item: 0, section: 0))).view
         let keptLabel = "\(items[1].title), \(cleanupText("kept"))"
         XCTAssertEqual(kept.accessibilityLabel(), keptLabel)
         XCTAssertEqual(kept.toolTip, keptLabel)
@@ -537,8 +551,8 @@ final class CleanupComparisonTests: XCTestCase {
         click(2, .command)
         click(4, .shift)
         click(0, .command)
-        XCTAssertEqual(selections, [["1", "2"], ["2", "3", "4"], ["0", "2", "3", "4"]])
-        XCTAssertEqual(view.activeID, "0")
+        XCTAssertEqual(selections, [["1", "2"], ["2", "3", "4"], ["1", "2", "3", "4"]])
+        XCTAssertEqual(view.activeID, "1")
         XCTAssertEqual(view.photoID(side: 1), "4")
         XCTAssertTrue(staged.view.isAccessibilitySelected())
         view.moveCandidate(by: 1500)

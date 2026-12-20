@@ -118,20 +118,26 @@ final class CleanupComparisonView: NSView {
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
         guard !items.isEmpty else { clear(); return }
         resetPanels()
-        self.items = items
+        var orderedItems = items
+        // Keep the recommended photo in the left-hand A pane whenever a group
+        // provides one. Preserve the incoming order for groups without a suggestion.
+        if let suggested = orderedItems.firstIndex(where: \.suggested), suggested != 0 {
+            orderedItems.swapAt(0, suggested)
+        }
+        self.items = orderedItems
         loader = image
         let target = preferred ?? (selected.count == 1 ? selected.first : nil)
-        active = items.count == 1 || items[0].id == target ? 0 : 1
-        let alternatives = items.indices.dropFirst()
-        if let index = alternatives.first(where: { items[$0].id == target }) ?? alternatives.first(where: { selected.contains(items[$0].id) }) {
+        active = orderedItems.count == 1 || orderedItems[0].id == target ? 0 : 1
+        let alternatives = orderedItems.indices.dropFirst()
+        if let index = alternatives.first(where: { orderedItems[$0].id == target }) ?? alternatives.first(where: { selected.contains(orderedItems[$0].id) }) {
             candidate = index
         }
-        selectionAnchor = selected.contains(items[0].id) ? 0 : candidate
+        selectionAnchor = selected.contains(orderedItems[0].id) ? 0 : candidate
         let candidateTip = cleanupToolTip(names[1], shortcut: items.count > 2 ? "↑ / ↓" : nil)
         modes.setToolTip(candidateTip, forSegment: 2)
         if items.count > 2 {
             strip.view.toolTip = candidateTip
-            strip.show(items, image: image)
+            strip.show(orderedItems, image: image)
         }
         display(single || items.count == 1 ? active : nil, focus: false)
         preparePreviews()
