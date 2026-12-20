@@ -459,7 +459,10 @@ enum SystemPhotoLibrarySelfTest {
             let reader = folder.loadPanelInfo
             defer { folder.loadPanelInfo = reader }
             var reads: [ExifReader.PanelCompletion] = []
-            folder.loadPanelInfo = { _, finish in reads.append(finish) }
+            folder.loadPanelInfo = { _, finish in
+                reads.append(finish)
+                return {}
+            }
             if !folder.exifPanel.isHidden { folder.toggleInfoPanel(nil) }
             for order in [[0, 1], [1, 0]] {
                 reads.removeAll()

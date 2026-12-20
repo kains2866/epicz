@@ -95,18 +95,42 @@ enum ExifReader {
     typealias PanelCompletion = @MainActor (PhotoInfo, [(name: String, color: TagColor?)]) -> Void
 
     /// Keep synchronous ImageIO and Finder reads off the Swift cooperative pool.
-    static func loadPanelInfo(_ url: URL, completion: @escaping PanelCompletion) {
-        @Sendable func readFile(_ videoInfo: PhotoInfo?) {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let info = videoInfo ?? ExifReader.info(url: url)
-                let tags = FinderTags.listing(of: url)
-                DispatchQueue.main.async { completion(info, tags) }
-            }
-        }
+    @discardableResult
+    static func loadPanelInfo(_ url: URL, completion: @escaping PanelCompletion) -> () -> Void {
+        let cancelled = AtomicFlag()
+        var task: Task<Void, Never>?
+        var work: DispatchWorkItem?
         if Video.isVideo(url) {
-            Task.detached(priority: .userInitiated) { readFile(await mediaInfo(url: url)) }
+            task = Task.detached(priority: .userInitiated) {
+                guard !cancelled.isSet else { return }
+                let videoInfo = await mediaInfo(url: url)
+                guard !cancelled.isSet else { return }
+                let tags = FinderTags.listing(of: url)
+                guard !cancelled.isSet else { return }
+                DispatchQueue.main.async {
+                    guard !cancelled.isSet else { return }
+                    completion(videoInfo, tags)
+                }
+            }
         } else {
-            readFile(nil)
+            let item = DispatchWorkItem {
+                guard !cancelled.isSet else { return }
+                let info = ExifReader.info(url: url)
+                guard !cancelled.isSet else { return }
+                let tags = FinderTags.listing(of: url)
+                guard !cancelled.isSet else { return }
+                DispatchQueue.main.async {
+                    guard !cancelled.isSet else { return }
+                    completion(info, tags)
+                }
+            }
+            work = item
+            DispatchQueue.global(qos: .userInitiated).async(execute: item)
+        }
+        return {
+            cancelled.set()
+            task?.cancel()
+            work?.cancel()
         }
     }
 

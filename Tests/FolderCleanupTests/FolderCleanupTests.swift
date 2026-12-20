@@ -29,6 +29,19 @@ final class FolderCleanupTests: XCTestCase {
         .init(directory: root, generation: 1, visible: urls, known: urls, picked: picked)
     }
 
+    @MainActor func testInfoRequestSlotCancelsProviderAndRejectsLateResult() {
+        let slot = InfoRequestSlot()
+        let ticket = slot.begin()
+        var cancelled = false
+        slot.onCancel({ cancelled = true }, for: ticket)
+
+        slot.invalidate()
+
+        XCTAssertTrue(cancelled)
+        XCTAssertFalse(slot.finish(ticket))
+        XCTAssertFalse(slot.isPending)
+    }
+
     @MainActor func testCloseBeforeFirstBatchReusesCompletedPhotosAndChecksReplacements() async throws {
         let originals = try [photo("a"), photo("b"), photo("c")]
         let folder = FolderModel()

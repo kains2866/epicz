@@ -2890,7 +2890,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 }
             }
         }
-        loadPanelInfo(url) { [weak self] info, tags in
+        let cancel = loadPanelInfo(url) { [weak self] info, tags in
             guard let self, self.exifRequest.finish(request), !self.exifPanel.isHidden,
                   self.folder.current?.url == url, self.folder.current?.thumbnailStamp == item.thumbnailStamp else { return }
             self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo,
@@ -2899,6 +2899,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 return current.url == url && current.thumbnailStamp == item.thumbnailStamp
             }
         }
+        exifRequest.onCancel(cancel, for: request)
     }
 
     /// Hides the information panel and ends its pending read so a late result cannot refill it.
