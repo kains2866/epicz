@@ -9,6 +9,7 @@ enum FilmstripCenterSelfTest {
             checks += 1
             if !ok { failures += 1; NSLog("FILMSTRIPCENTER FAIL %@", message) }
         }
+        exerciseFolderDateGroups(check: check)
         func host(_ viewer: NSViewController) -> NSWindow {
             let window = NSWindow(contentViewController: viewer)
             window.setContentSize(NSSize(width: 720, height: 480))
@@ -208,6 +209,33 @@ enum FilmstripCenterSelfTest {
              FilmstripSelectionRules.next(in: [4], displayed: 4, delta: 1, wrap: true), nil)
         NSLog("FILMSTRIPCENTER summary %d checks, %d failures", checks, failures)
         return failures
+    }
+
+    private static func exerciseFolderDateGroups(check: (Bool, String) -> Void) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1 = calendar.date(from: DateComponents(year: 2026, month: 1, day: 2))!
+        let day2 = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1))!
+        let items = [
+            ImageItem(url: URL(fileURLWithPath: "/folder/a.jpg"), modified: day1, captureDate: day1),
+            ImageItem(url: URL(fileURLWithPath: "/folder/b.jpg"), modified: day1, captureDate: day1.addingTimeInterval(3600)),
+            ImageItem(url: URL(fileURLWithPath: "/folder/c.jpg"), modified: day2, captureDate: day2),
+            ImageItem(url: URL(fileURLWithPath: "/folder/d.jpg"), modified: nil, captureDate: nil),
+        ]
+        let capture = FolderModel.dateGroups(in: items, for: .captureDate, calendar: calendar)
+        check(capture.map { $0.indices } == [[0, 1], [2], [3]], "capture dates form local-day groups and keep item order")
+        check(capture.last?.isUnknownDate == true, "unknown capture dates stay in a dedicated trailing group")
+        let modified = FolderModel.dateGroups(in: items, for: .modified, calendar: calendar)
+        check(modified.map { $0.indices } == [[0, 1], [2], [3]], "modification dates form independent local-day groups")
+        let reversed = FolderModel.dateGroups(in: items.reversed(), for: .captureDate, calendar: calendar)
+        check(reversed.map { $0.indices } == [[1], [2, 3], [0]], "reversed folder order reverses dated groups and keeps unknown dates last")
+        let large = (0..<20_000).map {
+            ImageItem(url: URL(fileURLWithPath: "/folder/\($0).jpg"), modified: day1, captureDate: day1)
+        }
+        let start = CACurrentMediaTime()
+        let largeGroups = FolderModel.dateGroups(in: large, for: .captureDate, calendar: calendar)
+        check(largeGroups.count == 1 && largeGroups[0].indices.count == large.count &&
+              CACurrentMediaTime() - start < 0.25, "large synthetic folder groups in bounded time")
     }
 
     private static func exerciseStationaryPointer(_ folder: ViewerViewController, _ photos: SystemPhotoLibraryViewController,

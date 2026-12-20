@@ -2074,3 +2074,7 @@ Drop a folder or image to open";
 "exif.fileTitle" = "File title";
 "exif.fileCaption" = "File description";
 "exif.photosCaption" = "Photos description";
+"timeline.label" = "Timeline";
+"timeline.group" = "%@, %d items";
+"timeline.unknownDate" = "Unknown date";
+"photoLibrary.unknownDate" = "Unknown date";

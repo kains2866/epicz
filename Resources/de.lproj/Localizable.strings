@@ -2062,3 +2062,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "exif.fileTitle" = "Dateititel";
 "exif.fileCaption" = "Dateibeschreibung";
 "exif.photosCaption" = "Photos-Beschreibung";
+"timeline.label" = "Zeitleiste";
+"timeline.group" = "%@, %d Elemente";
+"timeline.unknownDate" = "Unbekanntes Datum";
+"photoLibrary.unknownDate" = "Unbekanntes Datum";

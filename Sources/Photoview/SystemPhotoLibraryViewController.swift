@@ -494,6 +494,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         browser.addSubview(pagingHint, positioned: .below, relativeTo: notice)
         browser.addSubview(writebackHint, positioned: .below, relativeTo: notice)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: FilmstripView.stripHeight)
+        thumbnails.onTimelineNavigate = { [weak self] index in
+            guard let self, !self.scopeLoadPending, self.editor == nil, !self.isPeeking else { return }
+            self.select(index, modifiers: [])
+        }
         browser.addLayoutGuide(overlayArea)
         // The saved-edit confirmation uses the first row of the overlay.
         lutPreviewHUD = canvas.installLUTPreviewHUD(showsSavedVersion: true) { [weak self] in
@@ -1589,6 +1593,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         albums.toolTip = source.hasLimitedAccess ? limitedAccessMessage : albums.titleOfSelectedItem
     }
 
+    private func updateDateTimeline(for snapshot: LibraryAssets?) {
+        guard let snapshot else {
+            thumbnails.updateDateGroups([])
+            return
+        }
+        let groups = snapshot.dateGroups(for: sort)
+        thumbnails.updateDateGroups(groups)
+    }
+
     private var notifiedLimitedAccess = false
     private var limitedAccessMessage: String {
         L10n.t("library.limited", "只能查看获准访问的照片")
@@ -1657,6 +1670,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         index = 0
         position.stringValue = ""
         thumbnails.replace(with: nil, preservingViewportAt: viewportIndex)
+        updateDateTimeline(for: nil)
         canvas.set(image: nil, resetToFit: true, isNew: false)
     }
 
@@ -1775,6 +1789,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if snapshot.count < 2 { self.stopSlideshow() }
         if snapshot.count == 0 {
             self.canvas.endPeek()
+            self.updateDateTimeline(for: nil)
             self.clearSnapshot(preservingSearch: preservingSearch)
             self.emptyReviewScope = snapshot
             if preservingSearch {
@@ -1800,6 +1815,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 && id == snapshot.item(at: next).id
             self.assets = snapshot
             let restoredViewport = self.thumbnails.replace(with: snapshot, preservingViewportAt: keepViewport ? next : nil)
+            self.updateDateTimeline(for: snapshot)
             let originalIsCurrent = self.originals.item.map { item in
                 snapshot.index(of: item.id).map(snapshot.item(at:)) == item
             } ?? false
@@ -2198,6 +2214,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         self.assets = filter
         filmstripMenuTarget = nil
         thumbnails.replace(with: filter)
+        updateDateTimeline(for: filter)
         selection.reconcile(in: filter)
         guard filter.count > 0 else {
             gallery.invalidate()

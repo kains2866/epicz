@@ -5,6 +5,8 @@ import AppKit
 final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
     var onNativeSelection: ((Set<IndexPath>, Int?) -> Void)?
     var onPermissionChanged: (() -> Void)?
+    var onTimelineNavigate: ((Int) -> Void)?
+    private(set) var dateGroups: [LibraryDateGroup] = []
     private let strip: FilmstripView
     private let source: SystemLibraryProviding
     private var assets: LibraryAssets?
@@ -24,6 +26,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         self.strip = strip
         self.source = source
         super.init()
+        strip.onTimelineNavigate = { [weak self] index in self?.onTimelineNavigate?(index) }
         let collection = strip.collectionView
         collection.register(FilmstripItem.self, forItemWithIdentifier: Self.identifier)
         collection.dataSource = self
@@ -68,6 +71,8 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         strip.collectionView.invalidatePendingDrag(keepingPlainClickAt: index)
         discardThumbnails()
         self.assets = assets
+        dateGroups = []
+        strip.setTimelineGroups([])
         strip.collectionView.selectionIndexPaths = []
         strip.collectionView.reloadData()
         if assets != nil, let index, let offset = viewportBeforeValidation {
@@ -76,6 +81,12 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             return true
         }
         return false
+    }
+
+    @MainActor
+    func updateDateGroups(_ groups: [LibraryDateGroup]) {
+        dateGroups = groups
+        strip.setTimelineGroups(groups.map { FolderDateGroup(date: $0.date, indices: $0.indices, title: $0.title) })
     }
 
     @MainActor

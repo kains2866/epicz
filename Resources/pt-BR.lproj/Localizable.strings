@@ -2062,3 +2062,7 @@ Arraste uma pasta ou imagem para abrir";
 "exif.fileTitle" = "Título do arquivo";
 "exif.fileCaption" = "Descrição do arquivo";
 "exif.photosCaption" = "Descrição do Photos";
+"timeline.label" = "Linha do tempo";
+"timeline.group" = "%@, %d itens";
+"timeline.unknownDate" = "Data desconhecida";
+"photoLibrary.unknownDate" = "Data desconhecida";

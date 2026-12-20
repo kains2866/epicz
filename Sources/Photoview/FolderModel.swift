@@ -72,6 +72,29 @@ enum SortKey: Int, CaseIterable {
     }
 }
 
+/// The date field used to position a folder on its timeline.
+enum FolderDateGroupKey: Equatable {
+    case captureDate
+    case modified
+}
+
+/// A day-sized section of the current folder projection. Indices remain in the
+/// folder's existing sort order so a timeline never changes navigation order.
+struct FolderDateGroup: Equatable {
+    let date: Date?
+    let indices: [Int]
+    let title: String?
+
+    init(date: Date?, indices: [Int], title: String? = nil) {
+        self.date = date
+        self.indices = indices
+        self.title = title
+    }
+
+    var firstIndex: Int { indices[0] }
+    var isUnknownDate: Bool { date == nil }
+}
+
 /// 文件夹里的图片列表与当前位置
 final class FolderModel {
     static var mergeRawJPEG: Bool {
@@ -177,6 +200,63 @@ final class FolderModel {
     var matchingCount: Int { filter.map { visibleItems(allItems, matching: $0).count } ?? baseItems.count }
     /// 还没读过星级的文件
     var urlsMissingRating: [URL] { allItems.filter { $0.rating == nil }.map(\.url) }
+
+    /// The date field used by the folder timeline. A timeline is shown only
+    /// for the two date-based folder sorts.
+    var timelineDateKey: FolderDateGroupKey? {
+        switch sortKey {
+        case .captureDate: return .captureDate
+        case .modified: return .modified
+        default: return nil
+        }
+    }
+
+    /// Groups the current visible projection by local calendar day. Unknown
+    /// dates are kept in one group at the position where they occur in the
+    /// current sort order.
+    func dateGroups(for key: FolderDateGroupKey) -> [FolderDateGroup] {
+        Self.dateGroups(in: items, for: key)
+    }
+
+    static func dateGroups(in items: [ImageItem], for key: FolderDateGroupKey,
+                           calendar: Calendar = .current) -> [FolderDateGroup] {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = .current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        var dates: [Date?] = []
+        var groupedIndices: [[Int]] = []
+        var positions: [DateComponents: Int] = [:]
+        var unknownIndices: [Int] = []
+        for (index, item) in items.enumerated() {
+            let value: Date?
+            switch key {
+            case .captureDate: value = item.captureDate
+            case .modified: value = item.modified
+            }
+            let day = value.map { calendar.dateComponents([.calendar, .era, .year, .month, .day], from: $0) }
+            guard let day else {
+                unknownIndices.append(index)
+                continue
+            }
+            if let existing = positions[day] {
+                groupedIndices[existing].append(index)
+            } else {
+                positions[day] = groupedIndices.count
+                dates.append(calendar.startOfDay(for: value!))
+                groupedIndices.append([index])
+            }
+        }
+        var result = zip(dates, groupedIndices).map {
+            FolderDateGroup(date: $0.0, indices: $0.1, title: $0.0.map(formatter.string(from:)))
+        }
+        if !unknownIndices.isEmpty {
+            result.append(FolderDateGroup(date: nil, indices: unknownIndices,
+                                          title: L10n.t("timeline.unknownDate", "Unknown date")))
+        }
+        return result
+    }
 
     /// 改列表里某个文件的信息，两份列表一起改
     private func update(_ url: URL, _ change: (inout ImageItem) -> Void) {

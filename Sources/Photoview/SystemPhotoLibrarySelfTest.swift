@@ -701,6 +701,38 @@ enum SystemPhotoLibrarySelfTest {
         check(panel.isHidden && !panel.docked && near(frame(viewer.canvas).width, 900), "hiding Info restores the full canvas")
     }
 
+    private static func checkDateGroups(record: (Bool, String) -> Void) {
+        var checks = 0
+        var failures = 0
+        func check(_ result: Bool, _ description: String) {
+            checks += 1
+            if !result { failures += 1 }
+            record(result, description)
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        let day0 = calendar.date(from: DateComponents(year: 2026, month: 1, day: 3))!
+        let day1 = calendar.date(byAdding: .day, value: -1, to: day0)!
+        let assets = FakeAssets(count: 5, captureDates: [day0, day0, day1, nil, nil],
+                                modificationDates: [day1, day1, day0, nil, day0])
+        let capture = LibraryDateGrouping.groups(in: assets, sort: LibrarySortOrder(key: .captureDate), calendar: calendar)
+        check(capture.map(\.indices) == [[0, 1], [2], [3, 4]],
+              "capture-date groups follow the current snapshot order and keep missing dates contiguous")
+        check(capture.last?.title == L10n.t("photoLibrary.unknownDate", "未知日期"),
+              "missing capture dates expose an accessible unknown-date group")
+        let modified = LibraryDateGrouping.groups(in: assets, sort: LibrarySortOrder(key: .modificationDate), calendar: calendar)
+        check(modified.map(\.indices) == [[0, 1], [2, 4], [3]],
+              "modification-date groups use modification metadata")
+        let reversed = LibraryDateGrouping.groups(in: assets, sort: LibrarySortOrder(key: .captureDate, reversed: true), calendar: calendar)
+        check(reversed.map(\.indices) == capture.map(\.indices),
+              "reverse sort keeps the PhotoKit snapshot's already-oriented group order")
+        let filtered = LibrarySearchFilter([assets.item(at: 2), assets.item(at: 0), assets.item(at: 3)])
+        let searchGroups = filtered.dateGroups(for: LibrarySortOrder(key: .captureDate))
+        check(searchGroups.map(\.indices) == [[0], [1], [2]] &&
+              LibraryDateGrouping.group(containing: 1, in: searchGroups) == 1,
+              "search results build groups in their filtered snapshot order")
+        check(checks == 5 && failures == 0, "date grouping regression suite completed")
+    }
+
     static func run(in fixtures: URL) -> Int32 {
         var failures: Int32 = 0
         func check(_ result: Bool, _ description: String) {
@@ -710,6 +742,7 @@ enum SystemPhotoLibrarySelfTest {
             }
         }
 
+        checkDateGroups(record: check)
         checkPagingControls(in: fixtures, record: check)
         checkInfoDocking(check: check)
         checkCanvasRequestSlot(check: check)
@@ -1334,24 +1367,41 @@ final class FakeAssets: LibraryAssets {
     private(set) var reads = 0
     let size: CGSize
     let modificationDate: Date?
+    let captureDates: [Date?]?
+    let modificationDates: [Date?]?
     let liveIDs: Set<String>
     init(count: Int, offset: Int = 0, size: CGSize = CGSize(width: 2400, height: 1600),
-         modificationDate: Date? = nil, liveIDs: Set<String> = []) {
+         modificationDate: Date? = nil, liveIDs: Set<String> = [], captureDates: [Date?]? = nil,
+         modificationDates: [Date?]? = nil) {
         self.count = count
         self.offset = offset
         self.size = size
         self.modificationDate = modificationDate
+        self.captureDates = captureDates
+        self.modificationDates = modificationDates
         self.liveIDs = liveIDs
     }
     func item(at index: Int) -> LibraryImageItem {
         precondition((0..<count).contains(index))
         reads += 1
         let id = String(index + offset)
-        return LibraryImageItem(id: id, pixelSize: size, modificationDate: modificationDate, isLivePhoto: liveIDs.contains(id))
+        let captureDate = captureDates.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+        let modifiedDate = modificationDates.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? modificationDate
+        return LibraryImageItem(id: id, pixelSize: size, modificationDate: modifiedDate,
+                                isLivePhoto: liveIDs.contains(id), captureDate: captureDate)
     }
     func index(of id: String) -> Int? {
         guard let n = Int(id), (0..<count).contains(n - offset) else { return nil }
         return n - offset
+    }
+
+    func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup] {
+        LibraryDateGrouping.groups(count: count, sort: sort) { index in
+            if sort.key == .modificationDate {
+                return modificationDates.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? modificationDate
+            }
+            return captureDates.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+        }
     }
 }
 

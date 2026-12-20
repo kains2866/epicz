@@ -2062,3 +2062,7 @@ Return  إعادة تسمية الصورة الحالية
 "exif.fileTitle" = "عنوان الملف";
 "exif.fileCaption" = "وصف الملف";
 "exif.photosCaption" = "وصف Photos";
+"timeline.label" = "الخط الزمني";
+"timeline.group" = "%@، %d عنصر";
+"timeline.unknownDate" = "تاريخ غير معروف";
+"photoLibrary.unknownDate" = "تاريخ غير معروف";

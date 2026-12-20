@@ -2062,3 +2062,7 @@ Return  表示中の画像を名称変更
 "exif.fileTitle" = "ファイルタイトル";
 "exif.fileCaption" = "ファイルの説明";
 "exif.photosCaption" = "Photos の説明";
+"timeline.label" = "タイムライン";
+"timeline.group" = "%@、%d項目";
+"timeline.unknownDate" = "不明な日付";
+"photoLibrary.unknownDate" = "不明な日付";

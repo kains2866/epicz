@@ -2062,3 +2062,7 @@ Return  Переименовать текущее изображение
 "exif.fileTitle" = "Название файла";
 "exif.fileCaption" = "Описание файла";
 "exif.photosCaption" = "Описание Photos";
+"timeline.label" = "Временная шкала";
+"timeline.group" = "%@, элементов: %d";
+"timeline.unknownDate" = "Дата неизвестна";
+"photoLibrary.unknownDate" = "Дата неизвестна";

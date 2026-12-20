@@ -2062,3 +2062,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "exif.fileTitle" = "Tiêu đề tệp";
 "exif.fileCaption" = "Mô tả tệp";
 "exif.photosCaption" = "Mô tả trong Photos";
+"timeline.label" = "Dòng thời gian";
+"timeline.group" = "%@, %d mục";
+"timeline.unknownDate" = "Ngày không xác định";
+"photoLibrary.unknownDate" = "Ngày không xác định";

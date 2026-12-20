@@ -506,6 +506,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             if delta > 0 { self.navigateForward(nil) } else { self.navigateBackward(nil) }
         }
         filmstrip.onScrollSettled = { [weak self] in self?.loadVisibleFilmstripThumbs() }
+        filmstrip.onTimelineNavigate = { [weak self] index in self?.goTo(index) }
         filmstrip.collectionView.onClick = { [weak self] i, mods in self?.filmstripClicked(i, mods) }
         filmstrip.collectionView.keyboardCanvas = imageView
         filmstrip.collectionView.keyboardPosition = { [weak self] in
@@ -1375,6 +1376,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         defer { refreshGallery() }
         prefetchedURLs.removeAll()
         filmstrip.collectionView.reloadData()
+        refreshFilmstripTimeline()
         if let current = folder.current?.url {
             emptyState.isHidden = true
             if current != previous { showImage(resetToFit: true) }
@@ -1520,6 +1522,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             emptyHint.stringValue = L10n.t("ui.noImages", "这里没有可识别的图片文件")
         }
         filmstrip.collectionView.reloadData()
+        refreshFilmstripTimeline()
         filmstrip.scrollTo(index: folder.index)
         recoveryScan?.cancel()
         recoveryScan = nil
@@ -2012,6 +2015,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         }
         for u in removed { evictScannedFile(u, volume: r.volume) }
         filmstrip.collectionView.reloadData()
+        refreshFilmstripTimeline()
         if folder.count == 0 {
             #if !FLIPIC_PRO
             beforeAfterComparison.close()
@@ -2621,11 +2625,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
             folder.resort(keeping: nil)
             refreshPhotoSearchScope(invalidate: true)
             filmstrip.collectionView.reloadData()
+            refreshFilmstripTimeline()
             showImage(resetToFit: true)
         } else {
             folder.resort(keeping: folder.current?.url)
             refreshPhotoSearchScope(invalidate: true)
             filmstrip.collectionView.reloadData()
+            refreshFilmstripTimeline()
             updateHUD()
             updateSmartCache()
             syncFilmstripSelection()
@@ -2659,6 +2665,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 guard let self, self.folderGeneration == gen else { return }
                 self.folder.setCaptureDates(map)
                 if self.folder.sortKey == .captureDate { self.applySort() }
+                else { self.refreshFilmstripTimeline() }
             }
         }
     }
@@ -2834,6 +2841,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if cv.selectionIndexPaths == [target] { return }
         cv.selectionIndexPaths = [target]
         filmstrip.scrollTo(index: folder.index)
+    }
+
+    private func refreshFilmstripTimeline() {
+        guard let key = folder.timelineDateKey else {
+            filmstrip.setTimelineGroups([])
+            return
+        }
+        filmstrip.setTimelineGroups(folder.dateGroups(for: key))
     }
 
     // MARK: - 缩略图栏多选
@@ -3142,6 +3157,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 self.refreshPhotoSearchScope()
             }
             self.filmstrip.collectionView.reloadData()
+            self.refreshFilmstripTimeline()
             if self.folder.count > 0, self.folder.current?.url != before {
                 self.showImage(resetToFit: false)
             } else if self.folder.count == 0, before != nil {
@@ -3612,6 +3628,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             folder.setRating(nil, url: url)
         }
         filmstrip.collectionView.reloadData()
+        refreshFilmstripTimeline()
         if folder.current != nil {
             emptyState.isHidden = true
             updateControlsPresence()
@@ -6210,6 +6227,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         emptyHint.stringValue = L10n.t("ui.emptyHint", "把文件夹或图片拖进这个窗口，或点击「打开…」")
         emptyState.isHidden = false
         filmstrip.collectionView.reloadData()
+        refreshFilmstripTimeline()
         updateControlsPresence()
         updateHUD()
         updateRatingLabel()

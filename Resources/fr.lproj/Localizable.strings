@@ -2062,3 +2062,7 @@ Déposez un dossier ou une image pour ouvrir";
 "exif.fileTitle" = "Titre du fichier";
 "exif.fileCaption" = "Description du fichier";
 "exif.photosCaption" = "Description Photos";
+"timeline.label" = "Chronologie";
+"timeline.group" = "%@, %d éléments";
+"timeline.unknownDate" = "Date inconnue";
+"photoLibrary.unknownDate" = "Date inconnue";

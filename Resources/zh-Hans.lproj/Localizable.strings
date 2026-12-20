@@ -2079,3 +2079,7 @@ Esc  先关掉右上角的照片信息
 "exif.fileTitle" = "文件标题";
 "exif.fileCaption" = "文件说明";
 "exif.photosCaption" = "Photos 说明";
+"timeline.label" = "时间线";
+"timeline.group" = "%@，%d 项";
+"timeline.unknownDate" = "未知日期";
+"photoLibrary.unknownDate" = "未知日期";

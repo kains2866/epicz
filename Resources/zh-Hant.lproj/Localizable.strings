@@ -2067,3 +2067,7 @@ Return  重新命名目前圖片
 "exif.fileTitle" = "檔案標題";
 "exif.fileCaption" = "檔案說明";
 "exif.photosCaption" = "Photos 說明";
+"timeline.label" = "時間線";
+"timeline.group" = "%@，%d 項";
+"timeline.unknownDate" = "未知日期";
+"photoLibrary.unknownDate" = "未知日期";

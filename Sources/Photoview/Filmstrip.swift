@@ -9,6 +9,9 @@ final class FilmstripView: NSScrollView {
     var onWheelNavigate: ((Int) -> Void)?
     /// 高速甩滚缩略图栏时暂缓未命中缓存的缩略图解码，慢下来或停住后触发，只解当前可见的格子（控内存、免排队）
     var onScrollSettled: (() -> Void)?
+    /// Called when a date marker on the filmstrip timeline is activated.
+    var onTimelineNavigate: ((Int) -> Void)?
+    private(set) var timelineGroups: [FolderDateGroup] = []
     private(set) var isFastScrolling = false
     private var lastScrollX: CGFloat = 0
     private var lastScrollTime: CFTimeInterval = 0
@@ -172,6 +175,12 @@ final class FilmstripView: NSScrollView {
         if let x = centerOffset(for: index) { scrollClip(to: x) }
         lastScrollX = contentView.bounds.origin.x
         lastScrollTime = CFAbsoluteTimeGetCurrent()
+    }
+
+    func setTimelineGroups(_ groups: [FolderDateGroup]) {
+        timelineGroups = groups
+        scrollBar.timelineGroups = groups
+        scrollBar.needsDisplay = true
     }
 
     func cancelCentering() {
@@ -666,6 +675,7 @@ final class FilmstripItem: NSCollectionViewItem {
 /// 缩略图栏底部的滚动条：一直显示，拖动滑块或点在空处都能滚；照片少、一屏放得下时不画
 final class FilmstripScrollBar: NSView {
     weak var scrollView: NSScrollView?
+    var timelineGroups: [FolderDateGroup] = []
     private var dragStart: (mouse: CGFloat, offset: CGFloat)?
     private var hovering = false
     private var expanded = false
@@ -697,6 +707,15 @@ final class FilmstripScrollBar: NSView {
         return min(max(scrollView.contentView.bounds.minX / m.maxOffset, 0), 1)
     }
 
+    override func accessibilityLabel() -> String? {
+        guard !timelineGroups.isEmpty else { return L10n.t("timeline.label", "Timeline") }
+        let groups = timelineGroups.map { group in
+            let title = group.title ?? (group.isUnknownDate ? L10n.t("timeline.unknownDate", "Unknown date") : "")
+            return L10n.f("timeline.group", "%@, %d items", title, group.indices.count)
+        }
+        return L10n.t("timeline.label", "Timeline") + ": " + groups.joined(separator: ", ")
+    }
+
     override func setAccessibilityValue(_ value: Any?) {
         guard let value = value as? NSNumber, value.doubleValue.isFinite, let m = metrics else { return }
         scroll(to: CGFloat(value.doubleValue) * m.maxOffset)
@@ -722,6 +741,13 @@ final class FilmstripScrollBar: NSView {
         let travel: CGFloat
     }
 
+    private func markerX(for index: Int, metrics: Metrics) -> CGFloat? {
+        guard let collection = (scrollView?.documentView as? FilmstripCollectionView),
+              collection.numberOfItems(inSection: 0) > 1 else { return nil }
+        let fraction = CGFloat(index) / CGFloat(collection.numberOfItems(inSection: 0) - 1)
+        return metrics.travel * fraction + metrics.knob.width / 2
+    }
+
     private var metrics: Metrics? {
         guard let sv = scrollView, let doc = sv.documentView, bounds.width > 0 else { return nil }
         let visible = sv.contentView.bounds.width
@@ -740,6 +766,12 @@ final class FilmstripScrollBar: NSView {
         NSColor.labelColor.withAlphaComponent(0.4 + 0.2 * emphasis).setFill()
         let radius = m.knob.height / 2
         NSBezierPath(roundedRect: m.knob, xRadius: radius, yRadius: radius).fill()
+        guard !timelineGroups.isEmpty else { return }
+        NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
+        for group in timelineGroups {
+            guard let x = markerX(for: group.firstIndex, metrics: m) else { continue }
+            NSBezierPath(rect: NSRect(x: x - 0.5, y: 0, width: 1, height: bounds.height)).fill()
+        }
     }
 
     private func scroll(to offset: CGFloat) {
@@ -754,6 +786,13 @@ final class FilmstripScrollBar: NSView {
         guard let sv = scrollView, let m = metrics else { return }
         (sv as? FilmstripView)?.cancelCentering()
         let p = convert(event.locationInWindow, from: nil)
+        if let filmstrip = sv as? FilmstripView, let group = timelineGroups.min(by: {
+            abs((markerX(for: $0.firstIndex, metrics: m) ?? -.greatestFiniteMagnitude) - p.x) <
+                abs((markerX(for: $1.firstIndex, metrics: m) ?? -.greatestFiniteMagnitude) - p.x)
+        }), let marker = markerX(for: group.firstIndex, metrics: m), abs(marker - p.x) <= 8 {
+            filmstrip.onTimelineNavigate?(group.firstIndex)
+            return
+        }
         // 点在空处：滑块中心移到点的位置，接着可以拖
         if !(m.knob.minX...m.knob.maxX).contains(p.x), m.travel > 0 {
             scroll(to: (p.x - m.knob.width / 2) / m.travel * m.maxOffset)

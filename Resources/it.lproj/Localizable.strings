@@ -2062,3 +2062,7 @@ Trascina una cartella o un'immagine per aprire";
 "exif.fileTitle" = "Titolo del file";
 "exif.fileCaption" = "Descrizione del file";
 "exif.photosCaption" = "Descrizione di Photos";
+"timeline.label" = "Sequenza temporale";
+"timeline.group" = "%@, %d elementi";
+"timeline.unknownDate" = "Data sconosciuta";
+"photoLibrary.unknownDate" = "Data sconosciuta";

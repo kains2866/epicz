@@ -43,6 +43,82 @@ struct LibrarySortOrder: Equatable {
     var key: LibrarySortKey = .libraryOrder
     var reversed = false
 }
+
+/// Date ranges in the order supplied by the active Photos snapshot. Unknown
+/// dates are grouped at the end. The grouping reads asset metadata only, so it
+/// never changes iCloud loading.
+struct LibraryDateGroup: Equatable {
+    let date: Date?
+    let indices: [Int]
+    let title: String
+
+    var firstIndex: Int { indices[0] }
+}
+
+enum LibraryDateGrouping {
+    static func groups(in assets: LibraryAssets, sort: LibrarySortOrder,
+                      calendar: Calendar = .current, locale: Locale = .current) -> [LibraryDateGroup] {
+        guard sort.key == .captureDate || sort.key == .modificationDate else { return [] }
+        return groups(count: assets.count, sort: sort, calendar: calendar, locale: locale) { index in
+            let item = assets.item(at: index)
+            return sort.key == .modificationDate ? item.modificationDate : item.captureDate
+        }
+    }
+
+    static func groups(count: Int, sort: LibrarySortOrder, calendar: Calendar = .current,
+                      locale: Locale = .current, dateAt: (Int) -> Date?) -> [LibraryDateGroup] {
+        guard count > 0, (sort.key == .captureDate || sort.key == .modificationDate) else { return [] }
+        func title(for date: Date?) -> String {
+            guard let date else { return L10n.t("photoLibrary.unknownDate", "未知日期") }
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.locale = locale
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            return formatter.string(from: date)
+        }
+        func day(_ date: Date?) -> Date? { date.map { calendar.startOfDay(for: $0) } }
+
+        var result: [LibraryDateGroup] = []
+        var positions: [DateComponents: Int] = [:]
+        var indices: [[Int]] = []
+        var dates: [Date?] = []
+        var unknown: [Int] = []
+        for index in 0..<count {
+            guard let raw = dateAt(index) else {
+                unknown.append(index)
+                continue
+            }
+            let normalized = day(raw)!
+            let components = calendar.dateComponents([.calendar, .era, .year, .month, .day], from: normalized)
+            if let existing = positions[components] {
+                indices[existing].append(index)
+            } else {
+                positions[components] = indices.count
+                dates.append(normalized)
+                indices.append([index])
+            }
+        }
+        for (date, range) in zip(dates, indices) {
+            result.append(LibraryDateGroup(date: date, indices: range, title: title(for: date)))
+        }
+        if !unknown.isEmpty {
+            result.append(LibraryDateGroup(date: nil, indices: unknown,
+                                           title: title(for: nil)))
+        }
+        return result
+    }
+
+    static func group(containing index: Int, in groups: [LibraryDateGroup]) -> Int? {
+        groups.firstIndex { $0.indices.contains(index) }
+    }
+}
+
+extension LibraryAssets {
+    func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup] {
+        LibraryDateGrouping.groups(in: self, sort: sort)
+    }
+}
 struct LibraryImageItem: Equatable, Codable {
     enum Media: Equatable, Codable { case photo, livePhoto, video(duration: TimeInterval) }
 
@@ -175,6 +251,7 @@ protocol LibraryAssets {
     func item(at index: Int) -> LibraryImageItem
     func index(of id: String) -> Int?
     func positions(of ids: [String]) -> [Int: String]
+    func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup]
 }
 
 extension LibraryAssets {
@@ -639,6 +716,14 @@ private struct PhotoSnapshot: LibraryAssets {
         guard let result, let asset = access.asset(id: id) else { return nil }
         let index = result.index(of: asset)
         return index == NSNotFound ? nil : oriented(index)
+    }
+
+    func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup] {
+        guard let result else { return [] }
+        return LibraryDateGrouping.groups(count: count, sort: sort) { [result, reversed] index in
+            let asset = result.object(at: reversed ? count - 1 - index : index)
+            return sort.key == .modificationDate ? asset.modificationDate : asset.creationDate
+        }
     }
 }
 

@@ -2062,3 +2062,7 @@ Açmak için klasör veya resim sürükleyin";
 "exif.fileTitle" = "Dosya başlığı";
 "exif.fileCaption" = "Dosya açıklaması";
 "exif.photosCaption" = "Photos açıklaması";
+"timeline.label" = "Zaman çizelgesi";
+"timeline.group" = "%@, %d öğe";
+"timeline.unknownDate" = "Bilinmeyen tarih";
+"photoLibrary.unknownDate" = "Bilinmeyen tarih";

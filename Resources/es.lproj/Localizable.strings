@@ -2062,3 +2062,7 @@ Arrastra una carpeta o imagen para abrir";
 "exif.fileTitle" = "Título del archivo";
 "exif.fileCaption" = "Descripción del archivo";
 "exif.photosCaption" = "Descripción de Photos";
+"timeline.label" = "Cronología";
+"timeline.group" = "%@, %d elementos";
+"timeline.unknownDate" = "Fecha desconocida";
+"photoLibrary.unknownDate" = "Fecha desconocida";
