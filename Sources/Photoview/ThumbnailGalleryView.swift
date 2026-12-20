@@ -216,7 +216,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         compactMode.imagePosition = .imageOnly
         compactMode.target = self
         compactMode.action = #selector(changeCompactMode)
-        compactMode.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        let compactWidth = compactMode.widthAnchor.constraint(equalToConstant: 48)
+        compactWidth.priority = .defaultHigh
+        compactWidth.isActive = true
         syncMode()
         bar.addArrangedSubview(compactMode)
         button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller), control: minus)

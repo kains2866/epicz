@@ -114,6 +114,8 @@ final class ComparePane: NSView {
         removeButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(removeButton)
 
+        let footerTrailing = footer.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8)
+        footerTrailing.priority = .defaultHigh
         NSLayoutConstraint.activate([
             imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -125,7 +127,7 @@ final class ComparePane: NSView {
             stack.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -3),
             footer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             footer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            footer.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            footerTrailing,
             removeButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             removeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             removeButton.widthAnchor.constraint(equalToConstant: 22),
