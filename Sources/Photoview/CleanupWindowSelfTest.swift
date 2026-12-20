@@ -609,6 +609,51 @@ import PhotoKitProtocolCore
             let end = Date().addingTimeInterval(4)
             while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
         }
+        let backgroundLibrary = SearchFakeLibrary()
+        backgroundLibrary.cleanupNamespace = "fixture"
+        let backgroundIndex = CleanupIndex(root: fixtures.appendingPathComponent("background-index"), retention: .forever)
+        let background = CleanupBackgroundScanner(provider: backgroundLibrary, index: backgroundIndex, enabled: { true },
+                                                  retention: { .forever }, sort: { LibrarySortOrder() }, debounce: .zero)
+        background.start(after: .zero)
+        await waitForChange { !backgroundLibrary.loads.isEmpty }
+        let backgroundAssets = liveAssets(3, 1, [])
+        backgroundLibrary.loads.last?.finish([], backgroundAssets)
+        await waitForChange { !backgroundLibrary.requests.isEmpty }
+        let backgroundRun = background.run
+        let backgroundReview = CleanupLibraryReview(source: .photos(backgroundLibrary, backgroundAssets, "All", nil, false),
+                                                    index: backgroundIndex)
+        let managed = CleanupWindowController(parent: parent, library: backgroundReview) { _ in }
+        managed.backgroundScanner = background
+        managed.present()
+        await waitForChange { managed.run != nil }
+        check(backgroundRun != nil && managed.run === backgroundRun && background.run == nil, "matching window takes the active background run")
+        let duplicate = CleanupWindowController(parent: parent, library: backgroundReview) { _ in }
+        duplicate.backgroundScanner = background
+        duplicate.present()
+        await waitForChange { duplicate.stale || duplicate.run != nil }
+        check(duplicate.run == nil && duplicate.debugProgressText == cleanupText("backgroundWindowBusy"),
+              "a second All Photos window cannot start a concurrent run")
+        duplicate.finish(nil)
+        managed.run?.paused = true
+        managed.parentClosed()
+        check(background.run === backgroundRun && backgroundRun?.paused == false && !backgroundReview.canResume,
+              "parent close resumes the background run without suspending it in the viewer")
+        let independent = CleanupWindowController(parent: parent, source: .folder(folder)) { _ in }
+        independent.backgroundScanner = background
+        independent.present()
+        await waitForChange { independent.run != nil }
+        check(independent.run != nil && background.run == nil && backgroundRun?.isExecuting == false && backgroundRun?.stopped == true,
+              "folder window starts only after the background scan drains")
+        independent.finish(nil)
+        let closedWhileOpening = CleanupWindowController(parent: parent, library: backgroundReview) { _ in }
+        closedWhileOpening.backgroundScanner = background
+        closedWhileOpening.present()
+        closedWhileOpening.finish(nil)
+        await waitForChange { backgroundLibrary.loads.count > 1 }
+        check(closedWhileOpening.run == nil && backgroundLibrary.loads.count > 1,
+              "closing an opening window leaves no claim that prevents background scanning")
+        _ = background.finishBeforeTermination {}
+
         interrupted.present()
         await waitForChange { !changing.requests.isEmpty }
         changing.requests.first?.finish(image)

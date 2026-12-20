@@ -52,11 +52,13 @@ import PhotoKitProtocolCore
         return saved
     }
 
-    func discard() {
+    @discardableResult func discard() -> CleanupRun? {
         expiry?.cancel()
         expiry = nil
-        saved?.cancel()
+        let run = saved
         saved = nil
+        run?.cancel()
+        return run
     }
 }
 
@@ -86,6 +88,13 @@ import PhotoKitProtocolCore
         pauseWaiters.removeAll(keepingCapacity: true)
     }
     private var activity: NSObjectProtocol?
+    private var background = false
+    func setBackground(_ value: Bool) {
+        guard background != value else { return }
+        background = value
+        updateActivity()
+    }
+
     private var activeSince: TimeInterval?
     private var elapsed: TimeInterval = 0
     var elapsedSeconds: Int {
@@ -98,10 +107,15 @@ import PhotoKitProtocolCore
             activeSince = nil
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
             activity = nil
-        } else if activity == nil {
-            activeSince = ProcessInfo.processInfo.systemUptime
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
-                                                           reason: "Review local photos for cleanup")
+        } else {
+            if activeSince == nil { activeSince = ProcessInfo.processInfo.systemUptime }
+            if background, let activity {
+                ProcessInfo.processInfo.endActivity(activity)
+                self.activity = nil
+            } else if !background && activity == nil {
+                activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                reason: "Review local photos for cleanup")
+            }
         }
     }
     var update: ((Bool) -> Void)?
@@ -114,6 +128,10 @@ import PhotoKitProtocolCore
     private(set) var unavailable = 0
     private var saving: Task<Void, Never>?
     private let full: Bool
+    private let maintainSnapshot: Bool
+    var isFullVerification: Bool { full }
+    var isExecuting: Bool { task != nil }
+    private(set) var snapshotPersisted = false
     // A prefetch can outlive a settings change. Never put its payload into a
     // replacement index, or let an old failure invalidate a newer ticket.
     private final class Lease: Sendable {
@@ -151,7 +169,7 @@ import PhotoKitProtocolCore
     private let history: CleanupHistory?
     var historyCurrent: Bool {
         guard let history else { return true }
-        guard case let .photos(provider, assets, _, _, _) = source, !provider.hasLimitedAccess,
+        guard case let .photos(provider, assets, _, _, _) = source, provider.isAvailable, !provider.hasLimitedAccess,
               let live = assets.cleanupHistory, live.token == history.token, live.scope == history.scope,
               live.libraryIdentifier == history.libraryIdentifier, namespace == "photos:" + history.libraryIdentifier else { return false }
         return live.isCurrent()
@@ -164,11 +182,15 @@ import PhotoKitProtocolCore
     private(set) var analyzed = 0
     private(set) var reused = 0
     private var scope: String { history?.scope ?? (source.title + (source.album?.id ?? "") + ":\(total)") }
-    private var accessible: Bool { !stopped && (source.provider?.permission ?? .allowed) == .allowed }
+    private var accessible: Bool {
+        !stopped && (source.provider?.permission ?? .allowed) == .allowed &&
+            (source.provider?.isAvailable ?? true)
+    }
     var valid: Bool { accessible && source.namespace == namespace }
 
-    init(_ source: CleanupSource, full: Bool, index: CleanupIndex? = nil) {
+    init(_ source: CleanupSource, full: Bool, index: CleanupIndex? = nil, maintainSnapshot: Bool = true) {
         self.source = source
+        self.maintainSnapshot = maintainSnapshot
         self.index = index ?? CleanupStorage.index
         namespace = source.namespace
         if case let .photos(_, assets, _, nil, false) = source { history = assets.cleanupHistory }
@@ -189,9 +211,14 @@ import PhotoKitProtocolCore
         update = nil
     }
 
+    func waitForCompletion() async {
+        await task?.value
+        await saving?.value
+    }
+
     func start(rechecking: Bool = false) {
         rebuilding = rechecking
-        task = Task(priority: .utility) {
+        task = Task(priority: background ? .background : .utility) {
             defer { task = nil; updateActivity() }
             if persist {
                 switch source {
@@ -201,11 +228,12 @@ import PhotoKitProtocolCore
                 }
                 await refreshIndex()
             }
-            if historyCurrent { await scanLibraryOrEnumerate() }
+            if historyCurrent, !background || activeLease != nil { await scanLibraryOrEnumerate() }
             if await ready() { saveCompleted() }
             await saving?.value
             if await ready() { await refreshIndex() }
-            if await ready(), valid, historyCurrent {
+            if let lease { await index.end(lease.ticket) }
+            if await ready(), valid, historyCurrent, !background || snapshotPersisted {
                 restoring = false
                 finished = true
                 logProgress("finished")
@@ -214,7 +242,6 @@ import PhotoKitProtocolCore
                 stopped = true
                 update?(true)
             }
-            if let lease { await index.end(lease.ticket) }
         }
         updateActivity()
     }
@@ -249,7 +276,7 @@ import PhotoKitProtocolCore
         while paused && accessible && !Task.isCancelled {
             await withCheckedContinuation { pauseWaiters.append($0) }
         }
-        return accessible && !Task.isCancelled
+        return accessible && !Task.isCancelled && (!background || (!indexFailed && source.provider?.hasLimitedAccess == false))
     }
 
     private func enumerate() async {
@@ -303,7 +330,7 @@ import PhotoKitProtocolCore
                 guard await ready() else { return }
                 // Keep the opening Photos requests serial for immediate close /
                 // resume. Never request past a batch that may pause in update().
-                let width = source.provider != nil && next < 3 ? 1 : workers
+                let width = background || (source.provider != nil && next < 3) ? 1 : workers
                 let remaining = CleanupScanSession.batchSize - completed % CleanupScanSession.batchSize
                 let limit = min(count, next + min(remaining, width))
                 while scheduled < limit {
@@ -510,7 +537,7 @@ import PhotoKitProtocolCore
 
 extension CleanupRun {
     private func scanLibraryOrEnumerate() async {
-        guard !full, let history, let namespace,
+        guard maintainSnapshot, !full, let history, let namespace,
               case let .photos(_, assets, _, _, _) = source else { return await enumerate() }
         guard let lease = activeLease else {
             logProgress(indexFailed ? "index-unavailable" : "index-disabled")
@@ -528,7 +555,10 @@ extension CleanupRun {
            let updated = await synchronize(saved, changed: changed, assets: assets, prefix: prefix, lease: lease) {
             rebuilding = false
             // A warm read must not dirty SQLite or copy the original payload.
-            if !restoring && previous.token == history.token { return }
+            if !restoring && previous.token == history.token {
+                snapshotPersisted = true
+                return
+            }
             next = updated
         } else {
             guard await ready(), valid, historyCurrent else { return }
@@ -557,8 +587,8 @@ extension CleanupRun {
             let data = try await next.encoded()
             guard await ready(), activeLease === lease, valid, historyCurrent else { logProgress("snapshot-invalidated"); return }
             let snapshot = CleanupSnapshot(scope: scope, token: history.token, contents: data)
-            let published = try await index.publish(snapshot, replacing: previous, ticket: lease.ticket)
-            logProgress(published ? "snapshot-saved" : "newer-snapshot-present")
+            snapshotPersisted = try await index.publish(snapshot, replacing: previous, ticket: lease.ticket)
+            logProgress(snapshotPersisted ? "snapshot-saved" : "newer-snapshot-present")
         } catch { if !Task.isCancelled { logProgress("snapshot-write-failed"); handleIndexError(error, for: lease) } }
     }
 

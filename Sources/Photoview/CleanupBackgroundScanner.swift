@@ -1,0 +1,487 @@
+import AppKit
+import CleanupCore
+
+/// Keeps the unfiltered library current when no cleanup window owns the scanner.
+@MainActor final class CleanupBackgroundScanner {
+    static let didChange = Notification.Name("CleanupBackgroundScanner.didChange")
+
+    enum WindowAccess {
+        case independent
+        case managed(CleanupRun?, snapshot: Bool)
+        case busy
+    }
+
+    struct Progress {
+        let checked: Int
+        let total: Int
+        let analyzed: Int
+        let reused: Int
+        let changes: Int?
+    }
+
+    private final class WindowSession {
+        weak var owner: CleanupWindowController?
+        let library: String?
+        let sort: LibrarySortOrder
+        let managed: Bool
+        let revision: UUID
+        var run: CleanupRun?
+
+        init(_ owner: CleanupWindowController, library: String?, sort: LibrarySortOrder, managed: Bool, revision: UUID) {
+            self.owner = owner
+            self.library = library
+            self.sort = sort
+            self.managed = managed
+            self.revision = revision
+        }
+    }
+
+    private struct SuspendedReview {
+        weak var review: CleanupLibraryReview?
+    }
+
+    private let provider: SystemLibraryProviding
+    let index: CleanupIndex
+    private let enabled: @MainActor () -> Bool
+    private let retention: @MainActor () -> CleanupIndexRetention
+    private let sort: @MainActor () -> LibrarySortOrder
+    private let debounce: Duration
+    private var windows = [ObjectIdentifier: WindowSession]()
+    private var suspended = [SuspendedReview]()
+    private var observers = [NSObjectProtocol]()
+    private var observingLibrary = false
+    private var authorizing = false
+    private var availabilityRetry: Task<Void, Never>?
+    private var generation = UUID()
+    private var reload: Task<Void, Never>?
+    private var loading = false
+    private var draining: Task<Void, Never>?
+    private var drainGeneration = UUID()
+    private var runHistory: CleanupHistory?
+    private var runSort: LibrarySortOrder?
+    private var runRevision: UUID?
+    private var snapshot: (history: CleanupHistory, sort: LibrarySortOrder, revision: UUID)?
+    private var library: String?
+    private var observedSort: LibrarySortOrder?
+    private var consecutiveChanges = 0
+    private var lastActivation: TimeInterval?
+    private var changingIndex = false
+    private var terminating = false
+    private let availabilityRetryDelay: Duration
+    private(set) var isStarted = false
+    private(set) var run: CleanupRun?
+    private(set) var progress: Progress?
+    private(set) var statusText: String? {
+        didSet {
+            if statusText != oldValue { NotificationCenter.default.post(name: Self.didChange, object: self) }
+        }
+    }
+
+    init(provider: SystemLibraryProviding? = nil, index: CleanupIndex? = nil,
+         enabled: @escaping @MainActor () -> Bool = { CleanupStorage.backgroundScanEnabled },
+         retention: @escaping @MainActor () -> CleanupIndexRetention = { CleanupStorage.retention },
+         sort: @escaping @MainActor () -> LibrarySortOrder = { CleanupBackgroundScanner.defaultSort() },
+         debounce: Duration = .seconds(1),
+         availabilityRetryDelay: Duration = .seconds(1)) {
+        self.provider = provider ?? SystemPhotoLibrarySource.backgroundCleanup()
+        self.index = index ?? CleanupStorage.index
+        self.enabled = enabled
+        self.retention = retention
+        self.sort = sort
+        self.debounce = debounce
+        self.availabilityRetryDelay = availabilityRetryDelay
+    }
+
+    static func defaultSort(_ defaults: UserDefaults = .standard) -> LibrarySortOrder {
+        let followsFinder = defaults.object(forKey: "sortFollowsFinder") as? Bool ?? (defaults.object(forKey: "sortKey") == nil)
+        if followsFinder { return LibrarySortOrder() }
+        let key: LibrarySortKey
+        switch defaults.integer(forKey: "sortKey") {
+        case -1: key = .libraryOrder
+        case SortKey.captureDate.rawValue: key = .captureDate
+        case SortKey.modified.rawValue: key = .modificationDate
+        default: return LibrarySortOrder()
+        }
+        return LibrarySortOrder(key: key, reversed: defaults.bool(forKey: "sortReversed"))
+    }
+
+    var requiresExclusiveIndex: Bool { isStarted && enabled() && retention() != .disabled }
+    func canMaintainSnapshot(for sort: LibrarySortOrder) -> Bool { !requiresExclusiveIndex || self.sort() == sort }
+
+    func start(after delay: Duration = .seconds(2)) {
+        guard !isStarted else { return }
+        isStarted = true
+        observedSort = sort()
+        let center = NotificationCenter.default
+        observers = [CleanupStorage.backgroundScanDidChange, CleanupStorage.didChangeIndex, SettingsWindowController.didChange].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                MainActor.assumeIsolated { self?.settingsChanged(notification) }
+            }
+        }
+        provider.observeAvailability { [weak self] in
+            Task { @MainActor in self?.availabilityChanged() }
+        }
+        schedule(after: delay)
+    }
+
+    func activated() {
+        guard isStarted, !terminating, enabled() else { return }
+        // Permission changes must be applied even during the activation cooldown.
+        guard eligibility() != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastActivation, now - lastActivation < 60 { return }
+        lastActivation = now
+        consecutiveChanges = 0
+        if run == nil, !loading, reload == nil { schedule(after: debounce) }
+    }
+
+    func requestAuthorization() {
+        guard isStarted, enabled(), retention() != .disabled, provider.permission == .unknown, !authorizing else { return }
+        authorizing = true
+        provider.authorize { [weak self] _ in
+            guard let self else { return }
+            self.authorizing = false
+            self.schedule(after: .zero)
+        }
+    }
+
+    func stopForIndexChange() async {
+        changingIndex = true
+        stopBackground()
+        discardSuspended()
+        let activeWindows = Array(windows.values)
+        for session in activeWindows {
+            guard let scan = session.run else { continue }
+            session.owner?.cleanupIndexWillChange()
+            session.run = nil
+            queueDrain(scan, cancel: true)
+        }
+        await draining?.value
+    }
+
+    private func availabilityChanged() {
+        guard isStarted, !terminating else { return }
+        stopBackground()
+        statusText = cleanupText("backgroundLibraryChanged")
+        scheduleAvailabilityRecovery()
+    }
+
+    private func settingsChanged(_ notification: Notification) {
+        if notification.name == SettingsWindowController.didChange {
+            guard notification.userInfo?["what"] as? String == ViewerSettingsChange.sort.rawValue,
+                  observedSort != sort() else { return }
+            observedSort = sort()
+        }
+        if notification.name == CleanupStorage.didChangeIndex { changingIndex = false }
+        snapshot = nil
+        consecutiveChanges = 0
+        stopBackground()
+        schedule(after: .zero)
+    }
+
+    private func eligibility() -> String? {
+        guard isStarted, !terminating, !changingIndex else { return nil }
+        guard enabled(), retention() != .disabled else {
+            stopBackground()
+            snapshot = nil
+            statusText = nil
+            if observingLibrary, windows.isEmpty { provider.stop(); observingLibrary = false }
+            return nil
+        }
+        guard provider.isAvailable else {
+            stopBackground()
+            snapshot = nil
+            statusText = cleanupText("backgroundLibraryChanged")
+            scheduleAvailabilityRecovery()
+            return nil
+        }
+        guard provider.permission == .allowed, !provider.hasLimitedAccess else {
+            stopBackground()
+            snapshot = nil
+            statusText = cleanupText(provider.hasLimitedAccess ? "backgroundLimited" : "backgroundPermission")
+            return nil
+        }
+        guard let identifier = provider.cleanupNamespace, !identifier.isEmpty else {
+            stopBackground()
+            snapshot = nil
+            statusText = cleanupText("backgroundLibraryChanged")
+            return nil
+        }
+        if let library, library != identifier {
+            stopBackground()
+            snapshot = nil
+            statusText = cleanupText("backgroundLibraryChanged")
+            self.library = identifier
+            return identifier
+        }
+        library = identifier
+        return identifier
+    }
+
+    private func schedule(after delay: Duration) {
+        reload?.cancel()
+        guard isStarted, !terminating, !changingIndex else { return }
+        reload = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.reload = nil
+            await self.startIfEligible()
+        }
+    }
+
+    private func scheduleAvailabilityRecovery() {
+        availabilityRetry?.cancel()
+        guard isStarted, !terminating, enabled(), retention() != .disabled else { return }
+        availabilityRetry = Task { [weak self] in
+            do { try await Task.sleep(for: self?.availabilityRetryDelay ?? .seconds(1)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.availabilityRetry = nil
+            guard self.isStarted, !self.terminating else { return }
+            guard self.provider.isAvailable else {
+                self.scheduleAvailabilityRecovery()
+                return
+            }
+            self.schedule(after: .zero)
+        }
+    }
+
+    private func startIfEligible() async {
+        guard let library = eligibility(), windows.isEmpty, !loading, run == nil else { return }
+        let order = sort()
+        if let snapshot, snapshot.sort == order, snapshot.revision == CleanupStorage.indexRevision,
+           snapshot.history.isCurrent() {
+            statusText = cleanupText("backgroundReady")
+            return
+        }
+        if !observingLibrary {
+            observingLibrary = true
+            provider.observe { [weak self] _ in self?.libraryChanged() }
+        }
+        provider.observeAvailability { [weak self] in
+            Task { @MainActor in self?.availabilityChanged() }
+        }
+        discardSuspended()
+        let token = generation
+        await draining?.value
+        guard token == generation, !Task.isCancelled, windows.isEmpty, !loading, run == nil,
+              eligibility() == library, sort() == order else { return }
+        loading = true
+        statusText = cleanupText("backgroundSyncing")
+        provider.load(albumID: nil, sort: order) { [weak self] _, assets in
+            guard let self, token == self.generation else { return }
+            self.loading = false
+            guard self.eligibility() == library, self.windows.isEmpty else { return }
+            guard let history = assets.cleanupHistory, history.libraryIdentifier == library,
+                  !history.token.isEmpty, history.isCurrent() else {
+                self.retryChange()
+                return
+            }
+            let title = L10n.t("photoLibrary.allPhotos", "所有照片")
+            let scan = CleanupRun(.photos(self.provider, assets, title, nil, false), full: false, index: self.index)
+            self.follow(scan, history: history, sort: order)
+            scan.start()
+        }
+    }
+
+    private func libraryChanged() {
+        guard eligibility() != nil, windows.isEmpty, !loading,
+              runHistory?.isCurrent() != true, snapshot?.history.isCurrent() != true else { return }
+        if run != nil { retryChange() }
+        else if consecutiveChanges < 3 { schedule(after: debounce) }
+    }
+
+    private func retryChange() {
+        stopBackground()
+        if consecutiveChanges < 3 { consecutiveChanges += 1 }
+        guard consecutiveChanges < 3 else {
+            statusText = cleanupText("backgroundHistoryUnavailable")
+            return
+        }
+        statusText = cleanupText("backgroundSyncing")
+        schedule(after: debounce)
+    }
+
+    private func follow(_ scan: CleanupRun, history: CleanupHistory, sort: LibrarySortOrder) {
+        run = scan
+        runHistory = history
+        runSort = sort
+        runRevision = CleanupStorage.indexRevision
+        scan.pendingReview.cancel()
+        scan.setBackground(true)
+        scan.update = { [weak self, weak scan] _ in
+            guard let self, let scan, self.run === scan else { return }
+            self.recordProgress(scan)
+        }
+        scan.paused = false
+        recordProgress(scan)
+    }
+
+    private func recordProgress(_ scan: CleanupRun) {
+        progress = Progress(checked: scan.completed, total: scan.total, analyzed: scan.analyzed,
+                            reused: scan.reused, changes: scan.refreshedCount)
+        if scan.finished, scan.snapshotPersisted, let history = runHistory, let order = runSort, let revision = runRevision {
+            snapshot = (history, order, revision)
+            consecutiveChanges = 0
+            statusText = cleanupText("backgroundReady")
+            releaseBackground(cancel: false)
+        } else if scan.stopped || scan.finished {
+            if eligibility() == nil { return }
+            if !scan.historyCurrent {
+                retryChange()
+            } else {
+                statusText = cleanupText("backgroundIndexUnavailable")
+                releaseBackground(cancel: false)
+            }
+        } else if let count = scan.refreshedCount {
+            statusText = L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", count)
+        } else {
+            statusText = cleanupText(scan.enumerating ? "backgroundBuilding" : "backgroundSyncing")
+        }
+    }
+
+    func openWindow(_ owner: CleanupWindowController, source: CleanupSource, sort: LibrarySortOrder, full: Bool) async -> WindowAccess {
+        let id = ObjectIdentifier(owner)
+        let allPhotos = source.cleanupHistory
+        let identifier = allPhotos?.libraryIdentifier
+        if requiresExclusiveIndex,
+           windows.contains(where: { $0.key != id && $0.value.owner != nil }) {
+            return .busy
+        }
+        let managed = requiresExclusiveIndex && !full && sort == self.sort() &&
+            allPhotos?.isCurrent() == true && eligibility() == identifier
+        // Keep an All Photos claim until the window closes, even if it later
+        // changes to a narrower scope.
+        let claimedLibrary = windows[id]?.library ?? identifier
+        let session = WindowSession(owner, library: claimedLibrary, sort: sort, managed: managed,
+                                    revision: CleanupStorage.indexRevision)
+        windows[id] = session
+        if managed, let scan = run, runSort == sort, runRevision == CleanupStorage.indexRevision,
+           scan.valid, scan.historyCurrent, scan.namespace == source.namespace, !scan.indexFailed {
+            run = nil
+            runHistory = nil
+            runSort = nil
+            runRevision = nil
+            scan.update = nil
+            scan.setBackground(false)
+            session.run = scan
+            return .managed(scan, snapshot: false)
+        }
+        stopBackground()
+        if requiresExclusiveIndex { discardSuspended() }
+        await draining?.value
+        guard windows[id] === session, !terminating, !Task.isCancelled else { return .busy }
+        let saved = snapshot?.sort == sort && snapshot?.revision == CleanupStorage.indexRevision &&
+            snapshot?.history.libraryIdentifier == identifier
+        return managed && requiresExclusiveIndex ? .managed(nil, snapshot: saved) : .independent
+    }
+
+    func attachWindowRun(_ scan: CleanupRun, owner: CleanupWindowController) {
+        windows[ObjectIdentifier(owner)]?.run = scan
+    }
+
+    func drainWindowRun(_ owner: CleanupWindowController) async {
+        if let session = windows[ObjectIdentifier(owner)], let scan = session.run {
+            session.run = nil
+            queueDrain(scan, cancel: true)
+        }
+        await draining?.value
+    }
+
+    func closeWindow(_ owner: CleanupWindowController, returning scan: CleanupRun?, suspended review: CleanupLibraryReview? = nil) {
+        guard let session = windows.removeValue(forKey: ObjectIdentifier(owner)) else { return }
+        if let review, !requiresExclusiveIndex {
+            suspended.removeAll { $0.review == nil || $0.review === review }
+            suspended.append(SuspendedReview(review: review))
+        } else if windows.isEmpty, session.managed, let scan, session.run === scan,
+                  let history = scan.source.cleanupHistory, eligibility() == history.libraryIdentifier,
+                  session.sort == sort(), session.revision == CleanupStorage.indexRevision,
+                  scan.valid, scan.historyCurrent, !scan.stopped, !scan.isFullVerification, !scan.indexFailed {
+            follow(scan, history: history, sort: session.sort)
+            return
+        } else if let scan = session.run {
+            queueDrain(scan, cancel: true)
+        }
+        if windows.isEmpty {
+            consecutiveChanges = 0
+            schedule(after: debounce)
+        }
+    }
+
+    private func discardSuspended() {
+        for holder in suspended {
+            if let scan = holder.review?.discard() { queueDrain(scan, cancel: false) }
+        }
+        suspended.removeAll()
+    }
+
+    private func stopBackground() {
+        generation = UUID()
+        reload?.cancel()
+        reload = nil
+        availabilityRetry?.cancel()
+        availabilityRetry = nil
+        loading = false
+        releaseBackground(cancel: true)
+    }
+
+    private func releaseBackground(cancel: Bool) {
+        if let run { queueDrain(run, cancel: cancel) }
+        run = nil
+        runHistory = nil
+        runSort = nil
+        runRevision = nil
+    }
+
+    private func queueDrain(_ scan: CleanupRun, cancel: Bool) {
+        scan.update = nil
+        if cancel { scan.cancel() }
+        let previous = draining, token = UUID()
+        drainGeneration = token
+        draining = Task { [weak self] in
+            await previous?.value
+            await scan.waitForCompletion()
+            if self?.drainGeneration == token { self?.draining = nil }
+        }
+    }
+
+    /// Call only after write and draft guards have agreed to quit.
+    func finishBeforeTermination(timeout: Duration = .seconds(2.5), reply: @escaping () -> Void) -> Bool {
+        guard isStarted else { return false }
+        terminating = true
+        stopBackground()
+        discardSuspended()
+        for session in windows.values {
+            if let scan = session.run { queueDrain(scan, cancel: true) }
+        }
+        windows.removeAll()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        provider.stop()
+        guard let draining else { return false }
+        var answered = false
+        func finish() {
+            guard !answered else { return }
+            answered = true
+            reply()
+        }
+        let deadline = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            finish()
+        }
+        Task {
+            await draining.value
+            deadline.cancel()
+            finish()
+        }
+        return true
+    }
+}
+
+extension CleanupSource {
+    fileprivate var cleanupHistory: CleanupHistory? {
+        guard case let .photos(provider, assets, _, nil, false) = self,
+              provider.permission == .allowed, !provider.hasLimitedAccess,
+              let history = assets.cleanupHistory, history.scope == "all" || history.scope.hasPrefix("all:") else { return nil }
+        return history
+    }
+}

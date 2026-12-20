@@ -191,7 +191,10 @@ protocol SystemLibraryProviding: AnyObject {
     var canCreateStill: Bool { get }
     var permission: LibraryPermission { get }
     var hasLimitedAccess: Bool { get }
+    var isAvailable: Bool { get }
     var cleanupNamespace: String? { get }
+    func observeAvailability(_ changed: @escaping () -> Void)
+    func stopAvailabilityObservation()
     /// Namespace for Flipic-local picks, colors and fallback ratings (issue #39).
     var libraryIdentifier: String { get }
     /// True when this runtime exposes the native per-asset rating (macOS 27).
@@ -256,7 +259,10 @@ extension SystemLibraryProviding {
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
     var hasLimitedAccess: Bool { false }
+    var isAvailable: Bool { true }
     var cleanupNamespace: String? { nil }
+    func observeAvailability(_ changed: @escaping () -> Void) {}
+    func stopAvailabilityObservation() {}
     var canEditAlbumMembership: Bool { false }
     var deletionProvider: LibraryDeletionProviding? { nil }
     var liveEditingAccess: LiveEditingAccess? { nil }
@@ -274,6 +280,7 @@ extension SystemLibraryProviding {
 // The system boundary can be replaced without creating a PhotoKit manager or opening a library.
 protocol PhotoKitAccess: AnyObject, Sendable {
     var status: PHAuthorizationStatus { get }
+    var isAvailable: Bool { get }
     var searchLibraryIdentifier: String? { get }
     func cleanupHistory(sort: LibrarySortOrder) -> CleanupHistory?
     func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges?
@@ -293,11 +300,16 @@ protocol PhotoKitAccess: AnyObject, Sendable {
     func cancel(_ id: Int32)
     func register(_ observer: PHPhotoLibraryChangeObserver)
     func unregister(_ observer: PHPhotoLibraryChangeObserver)
+    func registerAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver)
+    func unregisterAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver)
     func transact(_ changes: @escaping () throws -> Void) throws
 }
 
 extension PhotoKitAccess {
+    var isAvailable: Bool { true }
     var searchLibraryIdentifier: String? { nil }
+    func registerAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver) {}
+    func unregisterAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver) {}
     func cleanupHistory(sort: LibrarySortOrder) -> CleanupHistory? { nil }
     func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges? { nil }
 }
@@ -407,7 +419,7 @@ enum LibraryPhotoFilename {
     }
 }
 
-private final class SystemPhotos: PhotoKitAccess {
+private final class SystemPhotos: NSObject, PhotoKitAccess {
     private let manager = PHCachingImageManager()
 
     func transact(_ changes: @escaping () throws -> Void) throws {
@@ -418,6 +430,15 @@ private final class SystemPhotos: PhotoKitAccess {
     }
 
     var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+    var isAvailable: Bool { PHPhotoLibrary.shared().unavailabilityReason == nil }
+
+    func registerAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver) {
+        PHPhotoLibrary.shared().register(observer)
+    }
+
+    func unregisterAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver) {
+        PHPhotoLibrary.shared().unregisterAvailabilityObserver(observer)
+    }
 
     var searchLibraryIdentifier: String? {
         // PhotoKit's public API exposes this persistent collection ID for the current system library.
@@ -648,6 +669,15 @@ private final class LibraryChangeObserver: NSObject, PHPhotoLibraryChangeObserve
     }
 }
 
+private final class PhotoLibraryAvailabilityRelay: NSObject, PHPhotoLibraryAvailabilityObserver {
+    let changed: () -> Void
+    init(_ changed: @escaping () -> Void) { self.changed = changed }
+
+    func photoLibraryDidBecomeUnavailable(_ photoLibrary: PHPhotoLibrary) {
+        DispatchQueue.main.async { [weak self] in self?.changed() }
+    }
+}
+
 private final class PendingPhotoKitRequest {
     let operation = BlockOperation()
     // Main-thread state outlives the lookup operation until PhotoKit returns its ID.
@@ -660,6 +690,7 @@ private final class PendingPhotoKitRequest {
 final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoProviding, LibraryVideoProviding {
     var canCreateStill: Bool { permission == .allowed }
     private let access: PhotoKitAccess
+    private let cleanupOnly: Bool
     let membershipProvider: SystemPhotoLibraryMembership?
 
     var canEditAlbumMembership: Bool { SystemPhotoLibraryMembership.canEditMembership(access.status) }
@@ -692,6 +723,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var nextID: Int32 = 0
     private var generation: UInt = 0
     private var observer: LibraryChangeObserver?
+    private var availabilityObserver: PhotoLibraryAvailabilityRelay?
     private var changed: ((Set<String>?) -> Void)?
     private var observedSnapshot: PhotoSnapshot?
     private let photoSearchIndex: PhotoSearchIndex?
@@ -708,8 +740,10 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     }
 
     init(access: PhotoKitAccess, membershipProvider: SystemPhotoLibraryMembership? = nil,
-         deletionProvider: LibraryDeletionProviding? = nil, photoSearchIndex: PhotoSearchIndex? = nil) {
+         deletionProvider: LibraryDeletionProviding? = nil, photoSearchIndex: PhotoSearchIndex? = nil,
+         cleanupOnly: Bool = false) {
         self.access = access
+        self.cleanupOnly = cleanupOnly
         self.membershipProvider = membershipProvider
         self.deletionProvider = deletionProvider
         self.photoSearchIndex = photoSearchIndex
@@ -718,8 +752,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     var permission: LibraryPermission { LibraryPermission(access.status) }
     var hasLimitedAccess: Bool { access.status == .limited }
+    var isAvailable: Bool { access.isAvailable }
 
     var cleanupNamespace: String? { access.status == .authorized ? access.searchLibraryIdentifier : nil }
+
+    static func backgroundCleanup() -> SystemPhotoLibrarySource {
+        SystemPhotoLibrarySource(access: SystemPhotos(),
+                                 deletionProvider: SystemPhotoLibraryDeletion(access: PhotoKitLibraryDeletionAccess()),
+                                 cleanupOnly: true)
+    }
 
     // A new loader has its own generation, observation and sort queue. Loading
     // All Photos must never replace the album snapshot used by the parent.
@@ -749,7 +790,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let operation = BlockOperation()
         loadOperation = operation
         let previousNames = sort.key == .name ? cachedNames : [:]
-        operation.addExecutionBlock { [weak self, weak operation, access, nameCacheGeneration] in
+        if cleanupOnly { operation.qualityOfService = .background }
+        operation.addExecutionBlock { [weak self, weak operation, access, nameCacheGeneration, cleanupOnly] in
             guard let operation, !operation.isCancelled else { return }
             var albums: [LibraryAlbum] = []
             var selected: PHAssetCollection?
@@ -778,7 +820,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             var history: CleanupHistory?
             let hasAccess = LibraryPermission(access.status) == .allowed
             if hasAccess {
-                visit(nil, prefix: "", parentIDs: [])
+                if !cleanupOnly { visit(nil, prefix: "", parentIDs: []) }
                 guard !operation.isCancelled else { return }
                 if albumID == nil || selected != nil {
                     let descriptors: [NSSortDescriptor]
@@ -817,7 +859,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
-                self.observedSnapshot = snapshot
+                if !cleanupOnly { self.observedSnapshot = snapshot }
                 if !hasAccess {
                     self.invalidateCachedNames()
                 } else if sort.key == .name, self.nameCacheGeneration == nameCacheGeneration {
@@ -1189,6 +1231,18 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         registerObserverIfNeeded(permission)
     }
 
+    func observeAvailability(_ changed: @escaping () -> Void) {
+        stopAvailabilityObservation()
+        let observer = PhotoLibraryAvailabilityRelay(changed)
+        availabilityObserver = observer
+        access.registerAvailabilityObserver(observer)
+    }
+
+    func stopAvailabilityObservation() {
+        if let availabilityObserver { access.unregisterAvailabilityObserver(availabilityObserver) }
+        availabilityObserver = nil
+    }
+
     private func registerObserverIfNeeded(_ permission: LibraryPermission) {
         guard changed != nil, observer == nil, permission == .allowed else { return }
         let observer = LibraryChangeObserver { [weak self, generation] change in
@@ -1247,6 +1301,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     }
 
     func stop() {
+        stopAvailabilityObservation()
         photoSearchIndexSource?.close()
         photoSearchIndexSource = nil
         invalidateCachedNames()
