@@ -691,6 +691,15 @@ final class FilmstripScrollBar: NSView {
     private var hovering = false
     private var expanded = false
     @objc dynamic private var emphasis: CGFloat = 0 { didSet { needsDisplay = true } }
+    private struct MarkerCacheKey: Equatable {
+        let width: CGFloat
+        let travel: CGFloat
+        let knobWidth: CGFloat
+        let itemCount: Int
+        let groupStarts: [Int]
+    }
+    private var markerCacheKey: MarkerCacheKey?
+    private var markerCache: [CGFloat] = []
 
     override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
         key == #keyPath(emphasis) ? CABasicAnimation() : super.defaultAnimation(forKey: key)
@@ -779,8 +788,15 @@ final class FilmstripScrollBar: NSView {
         NSBezierPath(roundedRect: m.knob, xRadius: radius, yRadius: radius).fill()
         guard !timelineGroups.isEmpty else { return }
         NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
-        for group in timelineGroups {
-            guard let x = markerX(for: group.firstIndex, metrics: m) else { continue }
+        guard let collection = scrollView?.documentView as? FilmstripCollectionView else { return }
+        let key = MarkerCacheKey(width: bounds.width, travel: m.travel, knobWidth: m.knob.width,
+                                 itemCount: collection.numberOfItems(inSection: 0),
+                                 groupStarts: timelineGroups.map(\.firstIndex))
+        if markerCacheKey != key {
+            markerCacheKey = key
+            markerCache = timelineGroups.compactMap { markerX(for: $0.firstIndex, metrics: m) }
+        }
+        for x in markerCache {
             NSBezierPath(rect: NSRect(x: x - 0.5, y: 0, width: 1, height: bounds.height)).fill()
         }
     }
