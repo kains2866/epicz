@@ -379,6 +379,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
+    private var pageFadeValidation: DispatchWorkItem?
     private var delayingPageNotice = false
     var request: Int32? { canvasRequest.token }
     private(set) var stopped = false
@@ -1175,6 +1176,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
+        source.invalidateLoadCache()
         if checkLiveEditor() { return }
         if searchController.isMounted || gallery.active {
             if let pause, let selected, selected.id == pause.id {
@@ -2544,6 +2546,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func endPageFade() {
+        pageFadeValidation?.cancel()
+        pageFadeValidation = nil
         pageFadeSource = nil
         delayingPageNotice = false
         canvas.endFade()
@@ -2564,14 +2568,20 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         // cancelImage() already started this generation.
         let generation = canvasRequest.generation
-        if let fadeFrom, paused == nil, source.isCurrent(fadeFrom.item) {
-            pageFadeSource = fadeFrom
-            canvas.holdPage(fadeFrom.frame)
-            delayingPageNotice = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard let self, self.canvasRequest.isCurrent(generation), self.pageFadeSource != nil else { return }
-                self.delayingPageNotice = false
-                if self.status == .loading && self.canvas.pixelSize == .zero { self.renderNotice() }
+        if let fadeFrom, paused == nil {
+            pageFadeValidation = source.validateGalleryItem(fadeFrom.item) { [weak self] valid in
+                guard let self else { return }
+                self.pageFadeValidation = nil
+                guard self.canvasRequest.isCurrent(generation), valid,
+                      self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
+                self.pageFadeSource = fadeFrom
+                self.canvas.holdPage(fadeFrom.frame)
+                self.delayingPageNotice = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, self.canvasRequest.isCurrent(generation), self.pageFadeSource != nil else { return }
+                    self.delayingPageNotice = false
+                    if self.status == .loading && self.canvas.pixelSize == .zero { self.renderNotice() }
+                }
             }
         }
         show(paused ?? (network ? .downloading(0) : .loading))
@@ -2585,38 +2595,45 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
             switch result {
             case let .image(image, final):
-                if final {
-                    self.canvasRequest.finish(generation)
-                    self.show(.ready)
-                }
                 let first = self.canvas.pixelSize == .zero
                 let outgoing = self.pageFadeSource
-                self.pageFadeSource = nil
-                // PhotoKit can stop returning the outgoing asset before its change reaches this window.
-                var fadeFrom: ZoomableImageView.FadeFrame?
-                if first, ZoomableImageView.fadeTransition, let outgoing, self.source.isCurrent(outgoing.item) {
-                    fadeFrom = outgoing.frame
+                let install: (Bool) -> Void = { [weak self] valid in
+                    guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
+                    self.pageFadeValidation = nil
+                    if final {
+                        self.canvasRequest.finish(generation)
+                        self.show(.ready)
+                    }
+                    self.pageFadeSource = nil
+                    if !valid { self.canvas.endFade(); self.delayingPageNotice = false }
+                    // PhotoKit can stop returning the outgoing asset before its change reaches this window.
+                    let fadeFrom = first && valid && ZoomableImageView.fadeTransition ? outgoing?.frame : nil
+                    if valid && outgoing != nil && !final {
+                        self.delayingPageNotice = true
+                        self.renderNotice()
+                    }
+                    self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
+                                    isNew: first, draft: !final, fadeFrom: fadeFrom)
+                    if first {
+                        if self.isPeeking { self.fitPeekWindow() }
+                        else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
+                        self.pendingZoom = nil
+                    }
+                    if let returning = self.returningViewport {
+                        self.returningViewport = nil
+                        if returning.item == item { self.canvas.applyViewState(returning.state.viewState) }
+                    }
+                    if let viewport = self.pendingSearchViewport, viewport.item == item {
+                        self.pendingSearchViewport = nil
+                        if viewport.member == member { self.canvas.applyImageViewport(viewport.state) }
+                    }
+                    if final { self.clipboard.scheduleAnalysis() }
                 }
-                if outgoing != nil && !final {
-                    self.delayingPageNotice = true
-                    self.renderNotice()
+                if let outgoing {
+                    self.pageFadeValidation = self.source.validateGalleryItem(outgoing.item, completion: install)
+                } else {
+                    install(true)
                 }
-                self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
-                                isNew: first, draft: !final, fadeFrom: fadeFrom)
-                if first {
-                    if self.isPeeking { self.fitPeekWindow() }
-                    else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
-                    self.pendingZoom = nil
-                }
-                if let returning = self.returningViewport {
-                    self.returningViewport = nil
-                    if returning.item == item { self.canvas.applyViewState(returning.state.viewState) }
-                }
-                if let viewport = self.pendingSearchViewport, viewport.item == item {
-                    self.pendingSearchViewport = nil
-                    if viewport.member == member { self.canvas.applyImageViewport(viewport.state) }
-                }
-                if final { self.clipboard.scheduleAnalysis() }
             case .cloud:
                 self.canvasRequest.finish(generation)
                 self.endPageFade()

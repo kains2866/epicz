@@ -299,6 +299,7 @@ protocol SystemLibraryProviding: AnyObject {
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
+    func invalidateLoadCache()
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32
@@ -324,6 +325,8 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func invalidateLoadCache() {}
+
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
         completion(isCurrent(item))
         return nil
@@ -838,6 +841,14 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var availabilityObserver: PhotoLibraryAvailabilityRelay?
     private var changed: ((Set<String>?) -> Void)?
     private var observedSnapshot: PhotoSnapshot?
+    private struct CachedLoad {
+        let albumID: String?
+        let sort: LibrarySortOrder
+        let status: PHAuthorizationStatus
+        let albums: [LibraryAlbum]
+        let snapshot: PhotoSnapshot
+    }
+    private var cachedLoad: CachedLoad?
     private let photoSearchIndex: PhotoSearchIndex?
     private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
@@ -909,6 +920,13 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     }
 
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        let status = access.status
+        if let cachedLoad, cachedLoad.albumID == albumID, cachedLoad.sort == sort,
+           cachedLoad.status == status, cachedLoad.snapshot.cleanupHistory?.isCurrent() != false {
+            observedSnapshot = cachedLoad.snapshot
+            completion(cachedLoad.albums, cachedLoad.snapshot)
+            return
+        }
         loadOperation?.cancel()
         let operation = BlockOperation()
         loadOperation = operation
@@ -1000,6 +1018,10 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
                 if !cleanupOnly { self.observedSnapshot = snapshot }
+                if !cleanupOnly {
+                    self.cachedLoad = CachedLoad(albumID: albumID, sort: sort, status: access.status,
+                                                 albums: albums, snapshot: snapshot)
+                }
                 if !hasAccess {
                     self.invalidateCachedNames()
                 } else if sort.key == .name, self.nameCacheGeneration == nameCacheGeneration {
@@ -1371,6 +1393,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         registerObserverIfNeeded(permission)
     }
 
+    func invalidateLoadCache() { cachedLoad = nil }
+
     func observeAvailability(_ changed: @escaping () -> Void) {
         stopAvailabilityObservation()
         let observer = PhotoLibraryAvailabilityRelay(changed)
@@ -1402,6 +1426,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                     changedIDs = []
                 }
             }
+            self.cachedLoad = nil
             self.invalidateCachedNames()
             self.changed?(changedIDs)
         }
@@ -1451,6 +1476,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         for id in requests.keys { cancel(id) }
         changed = nil
         observedSnapshot = nil
+        cachedLoad = nil
         if let observer { access.unregister(observer) }
         observer = nil
     }

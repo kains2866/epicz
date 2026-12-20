@@ -17,6 +17,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
 
     private final class Thumbnail {
         var request: Int32?
+        var validation: DispatchWorkItem?
         var receivedImage = false
     }
     private var pending: [ObjectIdentifier: Thumbnail] = [:]
@@ -189,7 +190,10 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
                     thumbnail.receivedImage = true
                 }
             } else if asset.isVideo {
-                _ = self.source.validateGalleryItem(asset, completion: apply)
+                thumbnail.validation = self.source.validateGalleryItem(asset, completion: { valid in
+                    thumbnail.validation = nil
+                    apply(valid)
+                })
             } else {
                 apply(true)
             }
@@ -211,6 +215,10 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
     }
 
     private func cancelThumbnail(_ key: ObjectIdentifier) {
-        if let request = pending.removeValue(forKey: key)?.request { source.cancel(request) }
+        if let thumbnail = pending.removeValue(forKey: key) {
+            if let request = thumbnail.request { source.cancel(request) }
+            thumbnail.validation?.cancel()
+            thumbnail.validation = nil
+        }
     }
 }
