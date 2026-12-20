@@ -75,6 +75,10 @@ final class LibrarySelectionBatch {
 
     func run(_ operation: Operation, items: [LibraryImageItem], albumID: String? = nil,
              provider: LibraryDetailsProviding, progress: (Int) -> Void) async -> Result {
+        defer {
+            copyingNames = false
+            validatingHandoff = false
+        }
         if case .names = operation { copyingNames = true }
         var result = Result()
         for (index, item) in items.enumerated() {

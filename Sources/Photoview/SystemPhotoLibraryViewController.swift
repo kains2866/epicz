@@ -1,6 +1,60 @@
 import AppKit
 import Photos
 
+private final class BatchValidationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private var work: DispatchWorkItem?
+    private var outcome: Bool?
+
+    func install(_ continuation: CheckedContinuation<Bool, Never>) {
+        lock.lock()
+        if let outcome {
+            lock.unlock()
+            continuation.resume(returning: outcome)
+        } else {
+            self.continuation = continuation
+            lock.unlock()
+        }
+    }
+
+    func install(_ work: DispatchWorkItem?) {
+        guard let work else { return }
+        lock.lock()
+        if outcome != nil {
+            lock.unlock()
+            work.cancel()
+        } else {
+            self.work = work
+            lock.unlock()
+        }
+    }
+
+    func finish(_ value: Bool) {
+        complete(value, cancelWork: false)
+    }
+
+    func cancel() {
+        complete(false, cancelWork: true)
+    }
+
+    private func complete(_ value: Bool, cancelWork: Bool) {
+        lock.lock()
+        guard outcome == nil else {
+            lock.unlock()
+            return
+        }
+        outcome = value
+        let continuation = self.continuation
+        self.continuation = nil
+        let work = self.work
+        self.work = nil
+        lock.unlock()
+        if cancelWork { work?.cancel() }
+        continuation?.resume(returning: value)
+    }
+}
+
 final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValidation, GalleryHost {
     let gallery = ThumbnailGalleryCoordinator()
     var onOpen: (() -> Void)?
@@ -3719,8 +3773,15 @@ extension SystemPhotoLibraryViewController {
     private func validateBatchItems(_ items: [LibraryImageItem]) async -> Bool {
         for item in items {
             guard !Task.isCancelled, hasAccess() else { return false }
-            let valid = await withCheckedContinuation { continuation in
-                _ = source.validateGalleryItem(item) { continuation.resume(returning: $0) }
+            let gate = BatchValidationGate()
+            let valid = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    gate.install(continuation)
+                    let work = source.validateGalleryItem(item) { gate.finish($0) }
+                    gate.install(work)
+                }
+            } onCancel: {
+                gate.cancel()
             }
             guard valid else { return false }
         }
