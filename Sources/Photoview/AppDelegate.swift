@@ -103,6 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ImageLoader.refreshHDRSupport()
     }
 
+    private func installVolumeNotifications() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: nil) { note in
+            if let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Volumes.forgetMount(at: url) }
+        }
+    }
+
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         AppUpdate.preflight = { Self.updateBlocker(in: NSApp) }
         ImageLoader.refreshHDRSupport()
@@ -129,9 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Finder URLs stay queued until crash recovery and the first window are ready.
         CrashReporter.checkOnLaunch()
         let initialWindow = newViewerWindow()
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: nil) { note in
-            if let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { Volumes.forgetMount(at: url) }
-        }
+        installVolumeNotifications()
         ExtDiskCache.shared.scheduleStartupTrim()
         NSApp.activate(ignoringOtherApps: true)
         #if DEBUG
@@ -167,6 +171,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if DEBUG
     @MainActor
     private func dispatchSelfTests() -> Bool {
+        if CommandLine.arguments.contains("--volumerecoverytest") {
+            guard StabilitySandbox.valid else { exit(2) }
+            installVolumeNotifications()
+            Task { @MainActor in await VolumeRecoverySelfTest.run() }
+            return true
+        }
+        if CommandLine.arguments.contains("--memorysoaktest") {
+            guard StabilitySandbox.valid else { exit(2) }
+            Task { @MainActor in await MemorySoakSelfTest.run() }
+            return true
+        }
         #if !FLIPIC_PRO
         if CommandLine.arguments.contains("--project-desk-test") {
             buildMenu()
