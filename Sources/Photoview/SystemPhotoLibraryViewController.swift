@@ -1754,36 +1754,51 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             self.populateMenu(available)
             self.baseAssets = snapshot
-            let visible = self.visible(from: snapshot)
-            let searchSnapshot: LibraryAssets?
-            if preservingSearch {
-                self.searchScopeGeneration &+= 1
-                let results = self.searchController.refreshScope(visible, scopeID: self.albumID ?? "",
-                                                                generation: self.searchScopeGeneration)
-                searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
-            } else {
-                searchSnapshot = nil
+            self.visibleAsync(from: snapshot) { [weak self] visible in
+                guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
+                let searchSnapshot: LibraryAssets?
+                if preservingSearch {
+                    self.searchScopeGeneration &+= 1
+                    let results = self.searchController.refreshScope(visible, scopeID: self.albumID ?? "",
+                                                                    generation: self.searchScopeGeneration)
+                    searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
+                } else {
+                    searchSnapshot = nil
+                }
+                if preservingCleanup, self.cleanupSnapshot?.source.count != (searchSnapshot ?? visible).count {
+                    self.closeReview()
+                }
+                if searchSnapshot != nil { self.rememberSearchScope(visible) }
+                self.searchRemembered?.assets = visible
+                if self.searchRestorePending {
+                    self.searchRestorePending = false
+                    self.restoreSearchScope(beforeIntegration: true)
+                }
+                self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
+                if self.source.hasLimitedAccess && !self.notifiedLimitedAccess && visible.count > 0 {
+                    self.flashBrowseHint(self.limitedAccessMessage, duration: 4)
+                }
+                self.notifiedLimitedAccess = self.source.hasLimitedAccess
+                if self.pendingScopeReload {
+                    self.pendingScopeReload = false
+                    self.reload(preservingSearch: preservingSearch)
+                } else if preservingSearch {
+                    self.searchController.submitDeferredQuery()
+                }
             }
-            if preservingCleanup, self.cleanupSnapshot?.source.count != (searchSnapshot ?? visible).count {
-                self.closeReview()
-            }
-            if searchSnapshot != nil { self.rememberSearchScope(visible) }
-            self.searchRemembered?.assets = visible
-            if self.searchRestorePending {
-                self.searchRestorePending = false
-                self.restoreSearchScope(beforeIntegration: true)
-            }
-            self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
-            if self.source.hasLimitedAccess && !self.notifiedLimitedAccess && visible.count > 0 {
-                self.flashBrowseHint(self.limitedAccessMessage, duration: 4)
-            }
-            self.notifiedLimitedAccess = self.source.hasLimitedAccess
-            if pendingScopeReload {
-                pendingScopeReload = false
-                self.reload(preservingSearch: preservingSearch)
-            } else if preservingSearch {
-                self.searchController.submitDeferredQuery()
-            }
+        }
+    }
+
+    private func visibleAsync(from base: LibraryAssets, completion: @escaping (LibraryAssets) -> Void) {
+        let filter = filterSelection.filter
+        guard filter.isActive else {
+            completion(base)
+            return
+        }
+        let state = picksStore.state()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let visible = LibraryFilteredAssets(base: base, filter: filter, state: state) ?? base
+            DispatchQueue.main.async { completion(visible) }
         }
     }
 
