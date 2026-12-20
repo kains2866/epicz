@@ -321,6 +321,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 当前照片屏幕上已经是什么：还没换过来 / 胶片条缩略图 / 草图 / 清晰图（预览或原图），只升不降
     private enum Shown: Int { case none, thumb, draft, sharp }
     private var shown = Shown.none
+    #if DEBUG
+    var soakAdopted: (() -> Void)?
+    var soakQueues: [OperationQueue] { [decodeQueue, prefetchQueue, draftQueue, thumbQueue] }
+    #endif
     /// 测试用：屏幕上已经是清晰图
     var debugShownSharp: Bool { shown == .sharp }
     private var shownResetToFit = false
@@ -2123,6 +2127,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         refreshModeControls()
         if isNew {
             BenchProbe.adopted()
+            #if DEBUG
+            soakAdopted?()
+            #endif
             resumePhotoSearchProjection()
         } else if !draft { BenchProbe.fullWidth = image.width }
         if !draft { BenchProbe.sharpShown() }

@@ -15,6 +15,15 @@ final class ImageLoader {
     static let shared = ImageLoader()
 
     private let previewCache = KeyedCache()
+    #if DEBUG
+    private let probeLock = NSLock()
+    private var decoding = 0
+    private func countDecode(_ delta: Int) { probeLock.withLock { decoding += delta } }
+    var soakMetrics: [String: Int] {
+        ["decoding": probeLock.withLock { decoding }, "previewBytes": previewCache.liveBytes,
+         "fullBytes": fullCache.liveBytes, "thumbBytes": thumbCache.liveBytes, "draftBytes": draftCache.liveBytes]
+    }
+    #endif
     private let fullCache = KeyedCache()
     private let thumbCache = KeyedCache()
     // 仅文件失效时废弃在途写入，不受预取窗口的常规淘汰影响。
@@ -239,6 +248,9 @@ final class ImageLoader {
 
     /// 适配窗口用的快速预览图；慢速外接盘优先命中本机 SSD 持久缓存（0 外接盘 I/O），未命中时单次顺序读同时复用 info + 缩略图并异步回写本机 SSD
     func preview(for url: URL, maxPixel: CGFloat, thumbnailStamp: FolderWatcher.Stamp? = nil) -> CGImage? {
+        #if DEBUG
+        countDecode(1); defer { countDecode(-1) }
+        #endif
         if let hit = cachedPreview(for: url, maxPixel: maxPixel, stamp: thumbnailStamp) { return hit }
         let generation = cacheGeneration
         let version = ExtDiskCache.shared.sourceVersion(for: url, stamp: thumbnailStamp)
@@ -296,6 +308,9 @@ final class ImageLoader {
     /// 快速草图：JPEG 等按整数比例降采样，RAW 用相机内嵌的预览。动图不出草图（直接走正常加载）。
     /// 原图本身不比屏幕大多少时直接解清晰预览，返回 sharp = true
     func draft(for url: URL, previewPixel: CGFloat, thumbnailStamp: FolderWatcher.Stamp? = nil) -> (image: CGImage, sharp: Bool)? {
+        #if DEBUG
+        countDecode(1); defer { countDecode(-1) }
+        #endif
         if let hit = cachedPreview(for: url, maxPixel: previewPixel, stamp: thumbnailStamp) { return (hit, true) }
         if let hit = cachedDraft(for: url, stamp: thumbnailStamp) { return (hit, false) }
         // 视频只取一帧，没有更快的草图
@@ -430,6 +445,9 @@ final class ImageLoader {
     }
 
     func fullImage(for url: URL, decode: () -> CGImage?) -> CGImage? {
+        #if DEBUG
+        countDecode(1); defer { countDecode(-1) }
+        #endif
         if let hit = fullCache.object(url) { return hit.image }
         let generation = cacheGeneration
         guard let decoded = decode() else { return nil }
@@ -598,6 +616,9 @@ final class ImageLoader {
     }
 
     func thumb(for url: URL, targetPixel: CGFloat? = nil, stamp: FolderWatcher.Stamp? = nil) -> CGImage? {
+        #if DEBUG
+        countDecode(1); defer { countDecode(-1) }
+        #endif
         let px = targetPixel ?? FilmstripView.thumbPixel
         if let hit = cachedThumb(for: url, stamp: stamp, minimum: px) { return hit }
         let generation = cacheGeneration
@@ -807,6 +828,16 @@ final class CGBox: NSObject {
 /// NSCache 不能列出键：另记一份写进去过的 URL，内存吃紧时才能只清离当前远的。
 /// 被 NSCache 自己淘汰掉的键留在集合里无妨，清理时顺带去掉
 final class KeyedCache {
+    #if DEBUG
+    var liveBytes: Int {
+        lock.withLock {
+            keys.reduce(0) { sum, key in
+                guard let image = cache.object(forKey: key as NSURL)?.image else { return sum }
+                return sum + image.bytesPerRow * image.height
+            }
+        }
+    }
+    #endif
     private let cache = NSCache<NSURL, CGBox>()
     private var keys = Set<URL>()
     private let lock = NSLock()
