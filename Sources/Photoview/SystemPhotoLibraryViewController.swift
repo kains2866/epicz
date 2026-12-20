@@ -353,7 +353,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var membershipAlbums: [LibraryAlbum] = []
     private var membershipSnapshotReady = false
     lazy var membershipCommands = LibraryMembershipCommands(provider: source.membershipProvider)
-    private var selection = LibraryFilmstripSelection()
+    private var selection = LibraryFilmstripSelection() {
+        didSet { selectionContainsOnlyPhotos = nil }
+    }
     private var scopeGeneration = 0
     private var selectionContainsOnlyPhotos: Bool?
     private(set) var filmstripMenuTarget: LibraryMenuTarget? {
