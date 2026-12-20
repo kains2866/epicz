@@ -118,6 +118,28 @@ import XCTest
         XCTAssertEqual(scanner.statusText, cleanupText("backgroundLibraryChanged"))
     }
 
+    func testUnavailableLibraryAutomaticallyResumesAfterPhotoKitRecovers() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library, availabilityRetryDelay: .milliseconds(10))
+        scanner.start(after: .zero)
+        try await supplyAssets(assets(for: library), to: library)
+        try await waitUntil("background scan starts") { scanner.run != nil }
+
+        library.isAvailable = false
+        library.availabilityHandler?()
+        try await waitUntil("library becomes unavailable") {
+            scanner.statusText == cleanupText("backgroundLibraryChanged") && scanner.run == nil
+        }
+
+        let loadsBeforeRecovery = library.loads.count
+        library.identifier = "background-cleanup-recovered-\(UUID())"
+        library.isAvailable = true
+        try await waitUntil("background scan resumes after recovery") {
+            library.loads.count > loadsBeforeRecovery
+        }
+    }
+
     func testIndependentForegroundWaitsForCancelledBackgroundScanToDrain() async throws {
         let library = Library()
         library.holdFilename = true
@@ -146,13 +168,15 @@ import XCTest
         try await waitUntil("independent foreground scan completes") { window.run?.finished == true }
     }
 
-    private func makeScanner(_ library: Library) throws -> CleanupBackgroundScanner {
+    private func makeScanner(_ library: Library,
+                             availabilityRetryDelay: Duration = .seconds(1)) throws -> CleanupBackgroundScanner {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let index = CleanupIndex(root: root.appendingPathComponent("index"), retention: .sevenDays,
                                  trash: { try FileManager.default.removeItem(at: $0) })
         let scanner = CleanupBackgroundScanner(provider: library, index: index, enabled: { true },
-                                               retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1))
+                                               retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1),
+                                               availabilityRetryDelay: availabilityRetryDelay)
         addTeardownBlock {
             await Self.stop(scanner)
             try FileManager.default.removeItem(at: root)
@@ -216,13 +240,14 @@ import XCTest
     }
 
     private final class Library: SystemLibraryProviding {
-        let identifier = "background-cleanup-\(UUID())"
+        var identifier = "background-cleanup-\(UUID())"
         var cleanupNamespace: String? { identifier }
         var permission = LibraryPermission.allowed
         var hasLimitedAccess = false
         var isAvailable = true
         var authorizations = 0
         var authorization: ((LibraryPermission) -> Void)?
+        var availabilityHandler: (() -> Void)?
         var isObserving = false
         var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
         var analysisRequests = [String]()
@@ -234,6 +259,8 @@ import XCTest
             authorizations += 1
             authorization = completion
         }
+        func observeAvailability(_ changed: @escaping () -> Void) { availabilityHandler = changed }
+        func stopAvailabilityObservation() { availabilityHandler = nil }
         func observe(_ changed: @escaping (Set<String>?) -> Void) { isObserving = true }
         func stop() { isObserving = false }
         func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }

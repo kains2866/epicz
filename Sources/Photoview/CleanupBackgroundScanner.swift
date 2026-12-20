@@ -51,6 +51,7 @@ import CleanupCore
     private var observers = [NSObjectProtocol]()
     private var observingLibrary = false
     private var authorizing = false
+    private var availabilityRetry: Task<Void, Never>?
     private var generation = UUID()
     private var reload: Task<Void, Never>?
     private var loading = false
@@ -66,6 +67,7 @@ import CleanupCore
     private var lastActivation: TimeInterval?
     private var changingIndex = false
     private var terminating = false
+    private let availabilityRetryDelay: Duration
     private(set) var isStarted = false
     private(set) var run: CleanupRun?
     private(set) var progress: Progress?
@@ -79,13 +81,15 @@ import CleanupCore
          enabled: @escaping @MainActor () -> Bool = { CleanupStorage.backgroundScanEnabled },
          retention: @escaping @MainActor () -> CleanupIndexRetention = { CleanupStorage.retention },
          sort: @escaping @MainActor () -> LibrarySortOrder = { CleanupBackgroundScanner.defaultSort() },
-         debounce: Duration = .seconds(1)) {
+         debounce: Duration = .seconds(1),
+         availabilityRetryDelay: Duration = .seconds(1)) {
         self.provider = provider ?? SystemPhotoLibrarySource.backgroundCleanup()
         self.index = index ?? CleanupStorage.index
         self.enabled = enabled
         self.retention = retention
         self.sort = sort
         self.debounce = debounce
+        self.availabilityRetryDelay = availabilityRetryDelay
     }
 
     static func defaultSort(_ defaults: UserDefaults = .standard) -> LibrarySortOrder {
@@ -159,6 +163,7 @@ import CleanupCore
         guard isStarted, !terminating else { return }
         stopBackground()
         statusText = cleanupText("backgroundLibraryChanged")
+        scheduleAvailabilityRecovery()
     }
 
     private func settingsChanged(_ notification: Notification) {
@@ -187,6 +192,7 @@ import CleanupCore
             stopBackground()
             snapshot = nil
             statusText = cleanupText("backgroundLibraryChanged")
+            scheduleAvailabilityRecovery()
             return nil
         }
         guard provider.permission == .allowed, !provider.hasLimitedAccess else {
@@ -206,7 +212,7 @@ import CleanupCore
             snapshot = nil
             statusText = cleanupText("backgroundLibraryChanged")
             self.library = identifier
-            return nil
+            return identifier
         }
         library = identifier
         return identifier
@@ -220,6 +226,22 @@ import CleanupCore
             guard let self, !Task.isCancelled else { return }
             self.reload = nil
             await self.startIfEligible()
+        }
+    }
+
+    private func scheduleAvailabilityRecovery() {
+        availabilityRetry?.cancel()
+        guard isStarted, !terminating, enabled(), retention() != .disabled else { return }
+        availabilityRetry = Task { [weak self] in
+            do { try await Task.sleep(for: self?.availabilityRetryDelay ?? .seconds(1)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.availabilityRetry = nil
+            guard self.isStarted, !self.terminating else { return }
+            guard self.provider.isAvailable else {
+                self.scheduleAvailabilityRecovery()
+                return
+            }
+            self.schedule(after: .zero)
         }
     }
 
@@ -396,6 +418,8 @@ import CleanupCore
         generation = UUID()
         reload?.cancel()
         reload = nil
+        availabilityRetry?.cancel()
+        availabilityRetry = nil
         loading = false
         releaseBackground(cancel: true)
     }
