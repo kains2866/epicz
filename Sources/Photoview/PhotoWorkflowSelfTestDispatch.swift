@@ -21,9 +21,21 @@ extension AppDelegate {
             }
             return true
         }
+        if CommandLine.arguments.contains("--system-photo-library-scope-load-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                Task { @MainActor in exit(await SystemPhotoLibraryScopeLoadSelfTest.run()) }
+            }
+            return true
+        }
         if CommandLine.arguments.contains("--cleanup-comparison-queue-test") {
             Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
                 Task { @MainActor in exit(await CleanupComparisonQueueSelfTest.run()) }
+            }
+            return true
+        }
+        if CommandLine.arguments.contains("--cleanup-comparison-panel-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                Task { @MainActor in exit(await CleanupComparisonPanelSelfTest.run()) }
             }
             return true
         }
