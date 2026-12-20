@@ -3377,7 +3377,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
                         toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) },
                         canMark: { [weak self] in self?.canToggleGalleryMark == true },
                         markTitle: { [weak self] panel in self?.galleryMarkTitle(panel) ?? L10n.t("menu.mark", "标记这张") },
-                        toggleMark: { [weak self] panel in self?.toggleGalleryMark(panel) }) { [weak self] panel, target in
+                        toggleMark: { [weak self] panel in self?.toggleGalleryMark(panel) },
+                        exportSelection: { [weak self] urls in self?.exportGallerySelection(urls) }) { [weak self] panel, target in
             guard let self else { return }
             var anchor = panel.selection.anchor
             let prepared = panel.folderSelection
@@ -5092,11 +5093,23 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 把当前显示的照片（筛选中就是筛出来的那些）复制或移动到一个文件夹
     @objc func exportToFolder(_ sender: Any?) {
+        if let panel = gallery.panel {
+            panel.exportSelected(sender)
+            return
+        }
+        beginFolderExport(explicitURLs: nil)
+    }
+
+    private func exportGallerySelection(_ urls: [URL]) {
+        beginFolderExport(explicitURLs: urls)
+    }
+
+    private func beginFolderExport(explicitURLs: [URL]?) {
         guard folder.count > 0, !isProcessing, let source = folder.current?.url.deletingLastPathComponent() else { return }
         guard !needsReselection else { flash(RawFileSafety.unverifiedMessage); return }
-        let picked = stripPicked
+        let picked = explicitURLs ?? stripPicked
         exitCompare()
-        let shown = picked.isEmpty ? folder.items.map(\.url) : picked
+        let shown = explicitURLs ?? (picked.isEmpty ? folder.items.map(\.url) : picked)
         let urls = folder.withHiddenPartners(shown)
         let visible = folder.items, generation = folderGeneration, revision = selectionRevision
         let reviewTransfer = transferReview(urls)
@@ -5104,7 +5117,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             : L10n.f("exp.f.summaryPicked", "导出选中的 %d 张照片", picked.count)
         let stillCurrent = { [weak self] in
             guard let self, self.folderGeneration == generation, self.selectionRevision == revision,
-                  self.stripPicked == picked, self.folder.withHiddenPartners(shown) == urls else { return false }
+                  (explicitURLs != nil || self.stripPicked == picked),
+                  self.folder.withHiddenPartners(shown) == urls else { return false }
             let current = self.folder.items
             return visible.count == current.count && zip(visible, current).allSatisfy {
                 $0.url == $1.url && $0.thumbnailStamp == $1.thumbnailStamp
@@ -7672,6 +7686,7 @@ extension ViewerViewController: NSMenuItemValidation {
             menuItem.state = menuItem.tag == current ? .on : .off
             return folder.totalCount > 0
         } else if menuItem.action == #selector(exportToFolder(_:)) {
+            if let panel = gallery.panel { return panel.canExportSelection && !isProcessing }
             return folder.count > 0 && !needsReselection && !isProcessing
         } else if menuItem.action == #selector(toggleCompareSync(_:)) {
             menuItem.state = compareSynced ? .on : .off

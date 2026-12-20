@@ -21,6 +21,7 @@ final class ThumbnailGalleryCoordinator {
                  toggleStrip: @escaping () -> Void, canMark: @escaping () -> Bool = { false },
                  markTitle: @escaping (ThumbnailGalleryView) -> String = { _ in L10n.t("menu.mark", "标记这张") },
                  toggleMark: @escaping (ThumbnailGalleryView) -> Void = { _ in },
+                 exportSelection: (([URL]) -> Void)? = nil,
                  finish: @escaping (ThumbnailGalleryView, Int?) -> Void) {
         guard !active, let id = snapshot.id(selection.focus), let window = host.window else { return }
         self.canMark = canMark
@@ -44,6 +45,7 @@ final class ThumbnailGalleryCoordinator {
             guard let gallery, gallery.canMark, canMark() else { return }
             toggleMark(gallery)
         }
+        gallery.onExport = exportSelection
         gallery.frame = host.bounds
         gallery.autoresizingMask = [.width, .height]
         host.addSubview(gallery, positioned: .above, relativeTo: nil)
@@ -98,6 +100,8 @@ final class ThumbnailGalleryCoordinator {
         case #selector(Viewer.toggleMark(_:)):
             if let panel { item.title = markTitle?(panel) ?? item.title }
             return panel?.canMark == true && canMark?() == true
+        case #selector(Viewer.exportToFolder(_:)):
+            return panel?.canExportSelection == true
         case #selector(Viewer.toggleFilmstrip(_:)),
              #selector(NSText.selectAll(_:)), #selector(NSWindow.toggleFullScreen(_:)), #selector(Viewer.closePhotosOrWindow(_:)),
              #selector(Viewer.showSettings(_:)), #selector(Viewer.showShortcuts(_:)), #selector(Viewer.openFolderPanel(_:)):

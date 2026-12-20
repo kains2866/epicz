@@ -711,6 +711,32 @@ enum ThumbnailGallerySelfTest {
             markGrid.cancelOperation(nil)
         } else { check(false, "enter gallery for direct mark test") }
 
+        folder.open(url: markDir)
+        folder.goTo(1)
+        folder.toggleThumbnailGallery(nil)
+        if let exportGrid = folder.gallery.panel {
+            await waitForCells(exportGrid)
+            let exportDir = fixtures.appendingPathComponent("gallery-direct-export")
+            try? FileManager.default.removeItem(at: exportDir)
+            try? FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            folder.debugExportTarget = exportDir
+            let exportCommand = NSMenuItem(title: "", action: #selector(ViewerViewController.exportToFolder(_:)), keyEquivalent: "")
+            exportGrid.click(1, flags: [], double: false)
+            exportGrid.click(2, flags: .command, double: false)
+            check(exportGrid.canExportSelection, "gallery export enables for a selected set")
+            folder.exportToFolder(exportCommand)
+            for _ in 0..<40 where folder.isProcessing {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
+            let exported = (try? FileManager.default.contentsOfDirectory(at: exportDir, includingPropertiesForKeys: nil)) ?? []
+            let exportedNames = exported.map(\.lastPathComponent).sorted()
+            check(exportedNames == ["Mark-1.jpg", "Mark-2.jpg"],
+                  "gallery exports the selected files in display order")
+            folder.debugExportTarget = nil
+            try? FileManager.default.removeItem(at: exportDir)
+            exportGrid.cancelOperation(nil)
+        } else { check(false, "enter gallery for direct export test") }
+
         let staleURL = markDir.appendingPathComponent("Mark-0.jpg")
         folder.goTo(0)
         let markGate = DispatchSemaphore(value: 0)

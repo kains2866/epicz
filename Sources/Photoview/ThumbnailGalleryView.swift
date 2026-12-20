@@ -18,6 +18,7 @@ enum GalleryPreferences {
     static var fillTitle: String { L10n.t("gallery.fill", "铺满格子") }
     static var sizeTitle: String { L10n.t("gallery.size", "图库缩略图大小") }
     static var openTitle: String { L10n.t("gallery.open", "打开单图") }
+    static var exportTitle: String { L10n.t("menu.exportFolder", "导出到文件夹…") }
 }
 
 private final class GalleryGrid: NSCollectionView {
@@ -96,6 +97,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let plus = NSButton()
     private let minus = NSButton()
     private let open = NSButton()
+    private let export = NSButton()
     private let mode = NSSegmentedControl()
     private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
     private var settle: DispatchWorkItem?
@@ -132,10 +134,17 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     var onExit: ((Int?) -> Void)?
     var onStrip: (() -> Void)?
     var onMark: (() -> Void)?
+    var onExport: (([URL]) -> Void)? {
+        didSet {
+            export.isHidden = onExport == nil
+            refresh()
+        }
+    }
     var offset: CGFloat { scroll.contentView.bounds.minY }
     var visibleIndices: [Int] { grid.indexPathsForVisibleItems().map(\.item) }
     var columns: Int { flow.metrics?.columns ?? 1 }
     var canMark: Bool { !suspended && committing == nil && !trackingZoom }
+    var canExportSelection: Bool { onExport != nil && canMark && !selection.selected.isEmpty }
     override var isFlipped: Bool { true }
 
     init(snapshot: GallerySnapshot, selection: GallerySelection, offset: CGFloat?) {
@@ -181,6 +190,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             bar.addArrangedSubview(control)
         }
         button("rectangle", GalleryPreferences.openTitle, #selector(openFocused), control: open)
+        export.isHidden = true
+        button("square.and.arrow.up", GalleryPreferences.exportTitle, #selector(exportSelected), control: export)
         updateHint()
         counter.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         counter.setAccessibilityElement(true)
@@ -409,6 +420,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private func refresh() {
         plus.isEnabled = canEnlarge
         minus.isEnabled = canShrink
+        export.isEnabled = canExportSelection
         let opening = trackingZoom && slider.doubleValue >= endpoint
         let index = zoomAnchor?.index ?? selection.focus
         let summary = L10n.f("mm.selectedCount", "已选 %1$d / %2$d 张", selection.selected.count, snapshot.count)
@@ -589,6 +601,16 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         refresh()
     }
     @objc func openFocused() { commit(selection.focus) }
+    @objc func exportSelected(_ sender: Any?) {
+        guard !suspended, committing == nil, !trackingZoom,
+              case .folder(let files, _) = snapshot, !selection.selected.isEmpty else { return }
+        let urls = selection.selected.sorted().compactMap { index -> URL? in
+            guard files.indices.contains(index) else { return nil }
+            return files[index].url
+        }
+        guard !urls.isEmpty else { return }
+        onExport?(urls)
+    }
     private func commit(_ index: Int) {
         guard !suspended, !trackingZoom, pendingFolder == nil, committing == nil, (0..<snapshot.count).contains(index) else { return }
         let indices = selection.committed(to: index)
