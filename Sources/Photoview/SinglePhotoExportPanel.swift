@@ -21,6 +21,7 @@ final class SinglePhotoExportPanel {
     let panel = NSSavePanel()
     private(set) var accessory: ExportAccessory!
     private var estimateCancellation: AtomicFlag?
+    private let estimateQueue = DispatchQueue(label: "epicz.single-export-estimate", qos: .userInitiated)
     private let source: URL
     private let turns: Int
     private let degrees: Double
@@ -149,7 +150,7 @@ final class SinglePhotoExportPanel {
         let provider = accessory.lutStoreProvider
         if !usesLUT, let cached = estimates[key] { accessory.estimateLabel.stringValue = cached; return }
         accessory.estimateLabel.stringValue = L10n.t("exp.estimating", "预计大小：计算中…")
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.3) { [source, turns, degrees, crop, useViewerCache, weak self] in
+        estimateQueue.asyncAfter(deadline: .now() + 0.3) { [source, turns, degrees, crop, useViewerCache, weak self] in
             guard !flag.isSet else { return }
             let decoded: CGImage?
             if useViewerCache && options.maxBytes == nil && options.maxLongEdge == nil { decoded = ImageLoader.shared.fullImage(for: source) }
