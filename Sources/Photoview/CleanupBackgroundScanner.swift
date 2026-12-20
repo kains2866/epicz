@@ -70,6 +70,7 @@ import CleanupCore
     private var changingIndex = false
     private var terminating = false
     private let availabilityRetryDelay: Duration
+    private var pressureSource: DispatchSourceMemoryPressure?
     private(set) var isStarted = false
     private(set) var run: CleanupRun?
 #if DEBUG
@@ -120,6 +121,14 @@ import CleanupCore
     func start(after delay: Duration = .seconds(2)) {
         guard !isStarted else { return }
         isStarted = true
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self, weak pressure] in
+            guard let self, let pressure else { return }
+            let state: BackgroundBudget.Pressure = pressure.data.contains(.critical) ? .critical : pressure.data.contains(.warning) ? .warning : .normal
+            self.run?.receiveMemoryPressure(state)
+        }
+        pressure.resume()
+        pressureSource = pressure
         observedSort = sort()
         let center = NotificationCenter.default
         observers = [CleanupStorage.backgroundScanDidChange, CleanupStorage.didChangeIndex, SettingsWindowController.didChange].map { name in
@@ -499,6 +508,8 @@ import CleanupCore
         }
         return true
     }
+
+    deinit { pressureSource?.cancel() }
 }
 
 extension CleanupSource {

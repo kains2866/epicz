@@ -26,7 +26,8 @@ public struct BackgroundBudget {
     public func delay(at time: Double, background: Bool = true, paused: Bool = false) -> Delay {
         if paused { return .hold }
         guard background else { return .run }
-        if critical && (pressure != .normal || time - normalSince < 10) { return .hold }
+        let recovered = pressure == .normal && time - normalSince >= 10
+        if critical && !recovered { return .hold }
         if pressure == .warning || time - normalSince < (critical ? 20 : 10) { return .slow(200) }
         return time - lastInteraction < 2 ? .slow(50) : .run
     }

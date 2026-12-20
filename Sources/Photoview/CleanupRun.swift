@@ -99,10 +99,31 @@ import PhotoKitProtocolCore
     }
     private var activity: NSObjectProtocol?
     private var background = false
+    private var backgroundBudget = BackgroundBudget()
     func setBackground(_ value: Bool) {
         guard background != value else { return }
         background = value
         updateActivity()
+    }
+
+    func receiveMemoryPressure(_ pressure: BackgroundBudget.Pressure) {
+        backgroundBudget.receive(pressure, at: ProcessInfo.processInfo.systemUptime)
+        wake()
+    }
+
+    private func waitForBackgroundBudget() async -> Bool {
+        guard background else { return true }
+        while !Task.isCancelled {
+            let now = ProcessInfo.processInfo.systemUptime
+            switch backgroundBudget.delay(at: now, background: true, paused: paused) {
+            case .run: return true
+            case .slow(let milliseconds):
+                do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return false }
+            case .hold:
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in pauseWaiters.append(continuation) }
+            }
+        }
+        return false
     }
 
     private var activeSince: TimeInterval?
@@ -344,6 +365,7 @@ import PhotoKitProtocolCore
                 let remaining = CleanupScanSession.batchSize - completed % CleanupScanSession.batchSize
                 let limit = min(count, next + min(remaining, width))
                 while scheduled < limit {
+                    guard await waitForBackgroundBudget() else { return }
                     let offset = scheduled, item = input(offset), lease = activeLease
                     group.addTask { [self] in (offset, await prepare(item, lease: lease)) }
                     scheduled += 1
