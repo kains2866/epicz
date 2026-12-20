@@ -45,22 +45,30 @@ struct LibraryFilteredAssets: LibraryAssets {
     private let base: LibraryAssets
     private let positionsByID: [String: Int]
     private let baseIndices: [Int]
+    private let captureDates: [Date?]
+    private let modificationDates: [Date?]
     let count: Int
 
     init?(base: LibraryAssets, filter: LibraryFilter, state: LibraryPicksState) {
         guard filter.isActive else { return nil }
         var kept: [String] = []
         var indices: [Int] = []
+        var captures: [Date?] = []
+        var modifications: [Date?] = []
         for index in 0..<base.count {
             let item = base.item(at: index)
             if filter.matches(id: item.id, state: state, nativeRating: item.nativeRating) {
                 kept.append(item.id)
                 indices.append(index)
+                captures.append(item.captureDate)
+                modifications.append(item.modificationDate)
             }
         }
         self.base = base
         positionsByID = Dictionary(kept.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
         self.baseIndices = indices
+        self.captureDates = captures
+        self.modificationDates = modifications
         self.count = kept.count
     }
 
@@ -70,4 +78,12 @@ struct LibraryFilteredAssets: LibraryAssets {
     }
 
     func index(of id: String) -> Int? { positionsByID[id] }
+
+    func dateValues(for sort: LibrarySortOrder) -> [Date?] {
+        switch sort.key {
+        case .captureDate: return captureDates
+        case .modificationDate: return modificationDates
+        default: return []
+        }
+    }
 }

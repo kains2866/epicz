@@ -109,6 +109,12 @@ enum LibraryDateGrouping {
         return result
     }
 
+    static func groups(dates: [Date?], sort: LibrarySortOrder, calendar: Calendar = .current,
+                       locale: Locale = .current) -> [LibraryDateGroup] {
+        guard !dates.isEmpty else { return [] }
+        return groups(count: dates.count, sort: sort, calendar: calendar, locale: locale) { dates[$0] }
+    }
+
     static func group(containing index: Int, in groups: [LibraryDateGroup]) -> Int? {
         groups.firstIndex { $0.indices.contains(index) }
     }
@@ -252,10 +258,19 @@ protocol LibraryAssets {
     func index(of id: String) -> Int?
     func positions(of ids: [String]) -> [Int: String]
     func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup]
+    func dateValues(for sort: LibrarySortOrder) -> [Date?]
 }
 
 extension LibraryAssets {
     var cleanupHistory: CleanupHistory? { nil }
+
+    func dateValues(for sort: LibrarySortOrder) -> [Date?] {
+        guard sort.key == .captureDate || sort.key == .modificationDate else { return [] }
+        return (0..<count).map { index in
+            let item = item(at: index)
+            return sort.key == .modificationDate ? item.modificationDate : item.captureDate
+        }
+    }
 
     func positions(of ids: [String]) -> [Int: String] {
         var positions: [Int: String] = [:]
@@ -688,6 +703,8 @@ private struct PhotoSnapshot: LibraryAssets {
     let sortIndex: PhotoSortIndex?
     let reversed: Bool
     let cleanupHistory: CleanupHistory?
+    let captureDates: [Date?]?
+    let modificationDates: [Date?]?
     // PhotoKit tracks changes to outstanding fetches. Retain folder membership fetches
     // too, so an album-only change can invalidate the visible album menu.
     let collections: [PHFetchResult<PHCollection>]
@@ -725,10 +742,14 @@ private struct PhotoSnapshot: LibraryAssets {
     }
 
     func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup] {
-        guard let result else { return [] }
-        return LibraryDateGrouping.groups(count: count, sort: sort) { [result, reversed] index in
-            let asset = result.object(at: reversed ? count - 1 - index : index)
-            return sort.key == .modificationDate ? asset.modificationDate : asset.creationDate
+        LibraryDateGrouping.groups(dates: dateValues(for: sort), sort: sort)
+    }
+
+    func dateValues(for sort: LibrarySortOrder) -> [Date?] {
+        switch sort.key {
+        case .captureDate: return captureDates ?? []
+        case .modificationDate: return modificationDates ?? []
+        default: return []
         }
     }
 }
@@ -937,6 +958,22 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             }
             var sortIndex: PhotoSortIndex?
             var nextNames: [String: CachedFilename] = [:]
+            var captureDates: [Date?]?
+            var modificationDates: [Date?]?
+            if (sort.key == .captureDate || sort.key == .modificationDate), let result {
+                var captures: [Date?] = []
+                var modifications: [Date?] = []
+                captures.reserveCapacity(result.count)
+                modifications.reserveCapacity(result.count)
+                for index in 0..<result.count {
+                    guard !operation.isCancelled else { return }
+                    let asset = result.object(at: index)
+                    captures.append(asset.creationDate)
+                    modifications.append(asset.modificationDate)
+                }
+                captureDates = captures
+                modificationDates = modifications
+            }
             if sort.key == .name, let result {
                 nextNames.reserveCapacity(min(result.count, Self.nameCacheLimit))
                 sortIndex = PhotoSortIndex(result: result, operation: operation, reversed: sort.reversed) { asset in
@@ -957,6 +994,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             let snapshot = PhotoSnapshot(result: result, access: access, count: result?.count ?? 0,
                                          sortIndex: sortIndex, reversed: sort.key == .libraryOrder && sort.reversed,
                                          cleanupHistory: history?.isCurrent() == true ? history : nil,
+                                         captureDates: captureDates, modificationDates: modificationDates,
                                          collections: collectionResults)
             DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }

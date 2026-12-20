@@ -55,6 +55,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private(set) var browsingPicks = LibraryPicksState()
     private var filterSelection = LibraryPickFilterSelection()
     private var baseAssets: LibraryAssets?
+    private var dateTimelineGeneration = 0
+    private var dateTimelineWork: DispatchWorkItem?
     private var picksObserver: NSObjectProtocol?
     private(set) var lastWriteFailure: String?
     /// Production presents a sheet alert; tests inject a recorder instead of UI.
@@ -1594,12 +1596,31 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func updateDateTimeline(for snapshot: LibraryAssets?) {
+        dateTimelineGeneration &+= 1
+        let generation = dateTimelineGeneration
+        dateTimelineWork?.cancel()
+        dateTimelineWork = nil
         guard let snapshot else {
             thumbnails.updateDateGroups([])
             return
         }
-        let groups = snapshot.dateGroups(for: sort)
-        thumbnails.updateDateGroups(groups)
+        let dates = snapshot.dateValues(for: sort)
+        guard !dates.isEmpty else {
+            thumbnails.updateDateGroups([])
+            return
+        }
+        let sort = self.sort
+        let work = DispatchWorkItem { [weak self] in
+            guard self != nil else { return }
+            let groups = LibraryDateGrouping.groups(dates: dates, sort: sort)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.dateTimelineGeneration == generation else { return }
+                self.dateTimelineWork = nil
+                self.thumbnails.updateDateGroups(groups)
+            }
+        }
+        dateTimelineWork = work
+        DispatchQueue.global(qos: .userInitiated).async(execute: work)
     }
 
     private var notifiedLimitedAccess = false
