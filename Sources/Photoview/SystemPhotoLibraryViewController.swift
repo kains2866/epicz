@@ -2549,8 +2549,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let member = preview.member
         let progress: (Double) -> Void = { [weak self] value in
             guard let self, self.canvasRequest.isCurrent(generation), network, self.hasAccess(),
-                  let next = self.status.advancingDownload(to: value) else { return }
-            self.show(next)
+                   let next = self.status.advancingDownload(to: value) else { return }
+            self.showDownloadProgress(next)
         }
         let finish: (LibraryImageResult) -> Void = { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
@@ -2655,6 +2655,20 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         status = next
         updateSlideshow()
         renderNotice()
+    }
+
+    /// Download progress does not change command availability. Avoid rebuilding
+    /// the browse bar and repeating PhotoKit capability checks for every percent.
+    private func showDownloadProgress(_ next: Status) {
+        guard case let .downloading(percent) = next else {
+            show(next)
+            return
+        }
+        status = next
+        message.stringValue = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
+        button.title = L10n.t("alert.cancel", "取消")
+        button.isHidden = false
+        notice.isHidden = false
     }
 
     private func renderNotice() {
