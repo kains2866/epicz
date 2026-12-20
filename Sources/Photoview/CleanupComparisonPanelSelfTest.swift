@@ -52,8 +52,7 @@ enum CleanupComparisonPanelSelfTest {
         await drain()
         // Each grid generation owns exactly two panel tasks. A deliberately
         // cancellation-ignoring decoder may keep the previous generation in
-        // flight briefly, but it must never receive a second replacement for
-        // the same generation and all stale work must eventually drain.
+        // flight briefly, but identity checks must reject its late result.
         let passed = starts == 12 && maxInFlight <= 4 && inFlight == 0
         NSLog("LIBRARYCOMPAREPANEL summary grids=2,4,9 starts=%d maxInFlight=%d inFlight=%d failures=%d",
               starts, maxInFlight, inFlight, passed ? 0 : 1)
