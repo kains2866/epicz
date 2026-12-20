@@ -351,6 +351,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         view.needsLayout = true
     }
     private var membershipAlbums: [LibraryAlbum] = []
+    private var membershipMenuSignature: [String]?
+    private var membershipMenuLimited = false
     private var membershipSnapshotReady = false
     lazy var membershipCommands = LibraryMembershipCommands(provider: source.membershipProvider)
     private var selection = LibraryFilmstripSelection() {
@@ -1577,7 +1579,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func populateMenu(_ available: [LibraryAlbum]) {
-        membershipAlbums = LibraryAlbum.disambiguate(available)
+        let nextAlbums = LibraryAlbum.disambiguate(available)
+        let signature = nextAlbums.map { album in
+            [album.id, album.title, album.displayTitle, album.parentIDs.joined(separator: "/"), String(album.membership.rawValue)]
+                .joined(separator: "\u{1f}")
+        }
+        let limited = source.hasLimitedAccess
+        if !nextAlbums.isEmpty, membershipMenuSignature == signature, membershipMenuLimited == limited {
+            membershipAlbums = nextAlbums
+            let selectedIndex = albumID.flatMap { id in nextAlbums.firstIndex { $0.id == id } }
+            albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
+            albums.toolTip = limited ? limitedAccessMessage : albums.titleOfSelectedItem
+            return
+        }
+        membershipMenuSignature = nextAlbums.isEmpty ? nil : signature
+        membershipMenuLimited = limited
+        membershipAlbums = nextAlbums
         let menu = NSMenu()
         menu.addItem(withTitle: L10n.t("photoLibrary.allPhotos", "所有照片"), action: nil, keyEquivalent: "")
         for album in membershipAlbums {
@@ -1592,9 +1609,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             settings.identifier = NSUserInterfaceItemIdentifier("library.settings")
         }
         albums.menu = menu
-        let selectedIndex = albumID.flatMap { id in available.firstIndex { $0.id == id } }
+        let selectedIndex = albumID.flatMap { id in nextAlbums.firstIndex { $0.id == id } }
         albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
-        albums.toolTip = source.hasLimitedAccess ? limitedAccessMessage : albums.titleOfSelectedItem
+        albums.toolTip = limited ? limitedAccessMessage : albums.titleOfSelectedItem
     }
 
     private func updateDateTimeline(for snapshot: LibraryAssets?) {
