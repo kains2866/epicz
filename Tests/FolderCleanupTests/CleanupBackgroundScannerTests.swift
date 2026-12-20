@@ -37,6 +37,22 @@ import XCTest
         XCTAssertEqual(library.authorizations, 1)
     }
 
+    func testDisabledStartupDoesNotCreateOrObserveThePhotoLibraryProvider() async throws {
+        let library = Library()
+        var creations = 0
+        let scanner = try makeScanner(library, enabled: { false }, providerFactory: {
+            creations += 1
+            return library
+        })
+
+        scanner.start(after: .zero)
+        try await Task.sleep(for: .milliseconds(20))
+
+        XCTAssertEqual(creations, 0)
+        XCTAssertNil(library.availabilityHandler)
+        XCTAssertFalse(library.isObserving)
+    }
+
     func testCompletedBackgroundScanReleasesRunAndWindowRestoresSnapshotWithoutAnalysis() async throws {
         let library = Library()
         library.analysisImage = try makeImage()
@@ -169,12 +185,15 @@ import XCTest
     }
 
     private func makeScanner(_ library: Library,
+                             enabled: @escaping @MainActor () -> Bool = { true },
+                             providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,
                              availabilityRetryDelay: Duration = .seconds(1)) throws -> CleanupBackgroundScanner {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let index = CleanupIndex(root: root.appendingPathComponent("index"), retention: .sevenDays,
                                  trash: { try FileManager.default.removeItem(at: $0) })
-        let scanner = CleanupBackgroundScanner(provider: library, index: index, enabled: { true },
+        let scanner = CleanupBackgroundScanner(provider: providerFactory == nil ? library : nil,
+                                               providerFactory: providerFactory, index: index, enabled: enabled,
                                                retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1),
                                                availabilityRetryDelay: availabilityRetryDelay)
         addTeardownBlock {

@@ -223,7 +223,16 @@ PY
 run_xctest() {
     local suite=$1 filter=$2 report="$3/xunit.xml"
     # Parallel SwiftPM reports can omit XCTSkip. Verbose output retains the macOS XCTest verdicts.
-    swift test --filter "$filter" --parallel --verbose --xunit-output "$report" || return
+    local test_args=(--filter "$filter" --verbose --xunit-output "$report")
+    # FolderCleanupTests creates AppKit windows and coordinates main-actor cleanup runs. SwiftPM's
+    # per-test parallel processes share enough AppKit state to make this target flaky. A single
+    # worker keeps the XCTest xUnit report while preventing those tests from overlapping.
+    if [[ "$suite" == folder-cleanup ]]; then
+        test_args+=(--parallel --num-workers 1)
+    else
+        test_args+=(--parallel)
+    fi
+    swift test "${test_args[@]}" || return
     python3 - "$suite" "$report" "$3/run.log" <<'PY'
 import re
 import sys

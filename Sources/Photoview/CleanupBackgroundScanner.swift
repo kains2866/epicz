@@ -40,7 +40,8 @@ import CleanupCore
         weak var review: CleanupLibraryReview?
     }
 
-    private let provider: SystemLibraryProviding
+    private let providerFactory: () -> SystemLibraryProviding
+    private lazy var provider: SystemLibraryProviding = providerFactory()
     let index: CleanupIndex
     private let enabled: @MainActor () -> Bool
     private let retention: @MainActor () -> CleanupIndexRetention
@@ -50,6 +51,7 @@ import CleanupCore
     private var suspended = [SuspendedReview]()
     private var observers = [NSObjectProtocol]()
     private var observingLibrary = false
+    private var observingAvailability = false
     private var authorizing = false
     private var availabilityRetry: Task<Void, Never>?
     private var generation = UUID()
@@ -77,13 +79,15 @@ import CleanupCore
         }
     }
 
-    init(provider: SystemLibraryProviding? = nil, index: CleanupIndex? = nil,
+    init(provider: SystemLibraryProviding? = nil, providerFactory: (() -> SystemLibraryProviding)? = nil,
+         index: CleanupIndex? = nil,
          enabled: @escaping @MainActor () -> Bool = { CleanupStorage.backgroundScanEnabled },
          retention: @escaping @MainActor () -> CleanupIndexRetention = { CleanupStorage.retention },
          sort: @escaping @MainActor () -> LibrarySortOrder = { CleanupBackgroundScanner.defaultSort() },
          debounce: Duration = .seconds(1),
          availabilityRetryDelay: Duration = .seconds(1)) {
-        self.provider = provider ?? SystemPhotoLibrarySource.backgroundCleanup()
+        let injectedProvider = provider
+        self.providerFactory = providerFactory ?? { injectedProvider ?? SystemPhotoLibrarySource.backgroundCleanup() }
         self.index = index ?? CleanupStorage.index
         self.enabled = enabled
         self.retention = retention
@@ -118,9 +122,7 @@ import CleanupCore
                 MainActor.assumeIsolated { self?.settingsChanged(notification) }
             }
         }
-        provider.observeAvailability { [weak self] in
-            Task { @MainActor in self?.availabilityChanged() }
-        }
+        if enabled(), retention() != .disabled { observeAvailabilityIfNeeded() }
         schedule(after: delay)
     }
 
@@ -183,6 +185,7 @@ import CleanupCore
         guard isStarted, !terminating, !changingIndex else { return nil }
         guard enabled(), retention() != .disabled else {
             stopBackground()
+            stopAvailabilityObservation()
             snapshot = nil
             statusText = nil
             if observingLibrary, windows.isEmpty { provider.stop(); observingLibrary = false }
@@ -247,6 +250,7 @@ import CleanupCore
 
     private func startIfEligible() async {
         guard let library = eligibility(), windows.isEmpty, !loading, run == nil else { return }
+        observeAvailabilityIfNeeded()
         let order = sort()
         if let snapshot, snapshot.sort == order, snapshot.revision == CleanupStorage.indexRevision,
            snapshot.history.isCurrent() {
@@ -256,9 +260,6 @@ import CleanupCore
         if !observingLibrary {
             observingLibrary = true
             provider.observe { [weak self] _ in self?.libraryChanged() }
-        }
-        provider.observeAvailability { [weak self] in
-            Task { @MainActor in self?.availabilityChanged() }
         }
         discardSuspended()
         let token = generation
@@ -424,6 +425,20 @@ import CleanupCore
         releaseBackground(cancel: true)
     }
 
+    private func observeAvailabilityIfNeeded() {
+        guard !observingAvailability else { return }
+        observingAvailability = true
+        provider.observeAvailability { [weak self] in
+            Task { @MainActor in self?.availabilityChanged() }
+        }
+    }
+
+    private func stopAvailabilityObservation() {
+        guard observingAvailability else { return }
+        provider.stopAvailabilityObservation()
+        observingAvailability = false
+    }
+
     private func releaseBackground(cancel: Bool) {
         if let run { queueDrain(run, cancel: cancel) }
         run = nil
@@ -456,7 +471,8 @@ import CleanupCore
         windows.removeAll()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
-        provider.stop()
+        stopAvailabilityObservation()
+        if observingLibrary { provider.stop() }
         guard let draining else { return false }
         var answered = false
         func finish() {
