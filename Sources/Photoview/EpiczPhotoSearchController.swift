@@ -30,8 +30,11 @@ final class EpiczPhotoSearchController {
     private var submitted: (String, EpiczPhotoSearch.Mode)?
     private var publishAtFinish = false
     private var requestURLs: [URL] = []
+    private var requestPositions: [URL: Int] = [:]
     private var progress: (processed: Int, total: Int)?
     private var matches = Set<URL>()
+    private var pendingMatchPositions: [Int] = []
+    private var publishedMatchPositions: [Int] = []
     private var published: (uniqueCount: Int, resultCount: Int)?
     private var pendingUpdate: Task<Void, Never>?
 
@@ -140,6 +143,11 @@ final class EpiczPhotoSearchController {
         }
         let urls = candidates.urls
         requestURLs = urls
+        requestPositions = [:]
+        requestPositions.reserveCapacity(urls.count)
+        for (position, url) in urls.enumerated() where requestPositions[url] == nil {
+            requestPositions[url] = position
+        }
         progress = (0, urls.count)
         bar.updateStatus(.searching(processed: 0, total: urls.count, matches: 0))
         if shouldRestore { onClear() }
@@ -184,7 +192,9 @@ final class EpiczPhotoSearchController {
         guard id == requestID, progress != nil else { return }
         switch event {
         case .progress(let url, let isMatch, let processed, let total):
-            if isMatch { matches.insert(url) }
+            if isMatch, matches.insert(url).inserted, let position = requestPositions[url] {
+                pendingMatchPositions.append(position)
+            }
             progress = (processed, total)
             if !publishAtFinish { scheduleUpdate(for: id) }
         case .finished:
@@ -209,7 +219,7 @@ final class EpiczPhotoSearchController {
         status: (Int) -> EpiczPhotoSearchBar.Status
     ) {
         let shouldPublish = published?.uniqueCount != matches.count && (includeEmpty || !matches.isEmpty)
-        let results = shouldPublish ? requestURLs.filter(matches.contains) : nil
+        let results = shouldPublish ? mergePublishedMatches() : nil
         if let results { published = (matches.count, results.count) }
         bar.updateStatus(status(published?.resultCount ?? 0))
         if let results { onResults(results) }
@@ -224,10 +234,39 @@ final class EpiczPhotoSearchController {
     private func invalidateRequest() {
         requestID = nil
         requestURLs = []
+        requestPositions = [:]
         if progress != nil { engine.cancel() }
         endProgress()
         matches = []
+        pendingMatchPositions = []
+        publishedMatchPositions = []
         published = nil
+    }
+
+    /// Progress callbacks may arrive out of order. Merge only newly matched
+    /// positions into the already published sorted projection instead of
+    /// rescanning every candidate URL on each coalesced update.
+    private func mergePublishedMatches() -> [URL] {
+        guard !pendingMatchPositions.isEmpty else {
+            return publishedMatchPositions.map { requestURLs[$0] }
+        }
+        let incoming = pendingMatchPositions.sorted()
+        pendingMatchPositions.removeAll(keepingCapacity: true)
+        var merged: [Int] = []
+        merged.reserveCapacity(publishedMatchPositions.count + incoming.count)
+        var old = 0
+        var new = 0
+        while old < publishedMatchPositions.count || new < incoming.count {
+            if new == incoming.count || (old < publishedMatchPositions.count && publishedMatchPositions[old] < incoming[new]) {
+                merged.append(publishedMatchPositions[old])
+                old += 1
+            } else {
+                merged.append(incoming[new])
+                new += 1
+            }
+        }
+        publishedMatchPositions = merged
+        return merged.map { requestURLs[$0] }
     }
 
     private func discardSearch() -> Bool {
