@@ -65,7 +65,13 @@ import PhotoKitProtocolCore
 @MainActor final class CleanupRun {
     let source: CleanupSource
     let namespace: String?
-    private let engine = CleanupVisualEngine()
+    private var engine: CleanupVisualEngine?
+    private var visualEngine: CleanupVisualEngine {
+        if let engine { return engine }
+        let engine = CleanupVisualEngine()
+        self.engine = engine
+        return engine
+    }
 #if DEBUG
     var debugEvent: ((String) -> Void)?
     var debugScaleFeatures: CleanupFeatures?
@@ -73,7 +79,7 @@ import PhotoKitProtocolCore
     private var committing = 0
     var debugPending: Int { pending.count + committing }
     var debugVisual: (features: Int, archiveBytes: Int64) {
-        (incrementalEngine ?? engine).diagnostics.withLock { $0 }
+        (incrementalEngine ?? engine)?.diagnostics.withLock { $0 } ?? (features: 0, archiveBytes: Int64(0))
     }
 #endif
     private(set) var session: CleanupScanSession
@@ -272,6 +278,7 @@ import PhotoKitProtocolCore
                 restoring = false
                 finished = true
                 logProgress("finished")
+                engine = nil
                 update?(true)
             } else if !stopped {
                 stopped = true
@@ -518,11 +525,11 @@ import PhotoKitProtocolCore
             session.verify(id: target, digest: digest)
             photos[target]?.digest = digest
             capture?.entries[target]?.digest = digest
-            if let digest { await engine.markVerified(id: target, digest: digest) }
+            if let digest { await visualEngine.markVerified(id: target, digest: digest) }
             else { missing.insert(target) }
         }
         if let features {
-            let result = await engine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
+            let result = await visualEngine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
                                             digest: photos[id]?.digest, favorite: photo.asset?.isFavorite ?? false,
                                             rating: photo.asset?.nativeRating ?? 0) { [weak self] id, size in
                 guard let self, await self.ready() else { return nil }
