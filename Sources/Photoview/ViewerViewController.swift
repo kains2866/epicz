@@ -7608,7 +7608,7 @@ extension ViewerViewController: NSCollectionViewDataSource, NSCollectionViewDele
         op.addExecutionBlock { [weak op] in
             guard op?.isCancelled == false else { return }
             let t = DiskIO.run(for: url, priority: .visible, isCancelled: { [weak op] in op?.isCancelled == true }) {
-                loader.thumb(for: url, stamp: stamp)
+                loader.thumb(for: url, stamp: stamp, isCancelled: { [weak op] in op?.isCancelled == true })
             }
             // 视频出缩略图时顺带读过文件头，时长已经在缓存里
             let d = isVideo ? Video.cachedMeta(url)?.duration : nil

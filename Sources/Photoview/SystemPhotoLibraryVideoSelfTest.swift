@@ -113,6 +113,8 @@ enum SystemPhotoLibraryVideoSelfTest {
         }
         do {
             let url = fixtures.appendingPathComponent("slow.mov")
+            check(Video.poster(url, maxPixel: 192, isCancelled: { true }) == nil,
+                  "a cancelled poster request exits before starting frame generation")
             let result = Video.blockingMeta(url, timeout: 0.01) { _ in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 return Video.Meta(size: CGSize(width: 640, height: 480), duration: 1, playable: true)
