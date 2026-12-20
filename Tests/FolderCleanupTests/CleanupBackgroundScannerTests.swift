@@ -1,0 +1,267 @@
+#if DEBUG
+import AppKit
+import CleanupCore
+import Photos
+import XCTest
+@testable import Flipic
+
+@MainActor final class CleanupBackgroundScannerTests: XCTestCase {
+    private let sort = LibrarySortOrder(key: .captureDate, reversed: true)
+
+    func testStartupNeverRequestsAuthorizationAndLimitedAccessDropsPendingLoad() async throws {
+        let library = Library()
+        library.permission = .unknown
+        let scanner = try makeScanner(library)
+
+        scanner.start(after: .zero)
+        try await waitUntil("initial authorization check") { scanner.statusText == cleanupText("backgroundPermission") }
+        XCTAssertEqual(library.authorizations, 0)
+        XCTAssertTrue(library.loads.isEmpty)
+        XCTAssertFalse(library.isObserving)
+        XCTAssertNil(scanner.run)
+
+        scanner.requestAuthorization()
+        XCTAssertEqual(library.authorizations, 1)
+        let authorize = try XCTUnwrap(library.authorization)
+        library.permission = .allowed
+        authorize(.allowed)
+        try await waitUntil("authorized library load") { library.loads.count == 1 }
+
+        library.hasLimitedAccess = true
+        scanner.activated()
+        XCTAssertEqual(scanner.statusText, cleanupText("backgroundLimited"))
+        let load = try XCTUnwrap(library.loads.first)
+        load.finish([], assets(for: library))
+        XCTAssertNil(scanner.run)
+        XCTAssertTrue(library.analysisRequests.isEmpty)
+        XCTAssertEqual(library.authorizations, 1)
+    }
+
+    func testCompletedBackgroundScanReleasesRunAndWindowRestoresSnapshotWithoutAnalysis() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let assets = assets(for: library)
+        scanner.start(after: .zero)
+        try await supplyAssets(assets, to: library)
+        XCTAssertNotNil(scanner.run)
+        weak var completedRun = scanner.run
+        try await waitUntil("persisted snapshot and released run") {
+            scanner.statusText == cleanupText("backgroundReady") && scanner.run == nil && completedRun == nil
+        }
+        XCTAssertEqual(scanner.progress?.checked, 1)
+        XCTAssertEqual(scanner.progress?.analyzed, 1)
+        XCTAssertEqual(library.analysisRequests, ["0"])
+
+        let ticket = await scanner.index.begin(namespace: "photos:\(library.identifier)")
+        let saved = try await scanner.index.snapshot(ticket: ticket)
+        await scanner.index.end(ticket)
+        XCTAssertEqual(try XCTUnwrap(saved).token, try XCTUnwrap(assets.cleanupHistory).token)
+
+        let reads = assets.reads
+        let (parent, window) = makeWindow(.photos(library, assets, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        window.present()
+        try await waitUntil("foreground snapshot restore") { window.run?.finished == true }
+        let restored = try XCTUnwrap(window.run)
+        XCTAssertEqual(restored.restored, 1)
+        XCTAssertEqual(restored.analyzed, 0)
+        XCTAssertEqual(restored.reused, 0)
+        XCTAssertEqual(library.analysisRequests, ["0"])
+        XCTAssertEqual(assets.reads, reads)
+        XCTAssertTrue(window.debugProgressText.contains(cleanupText("backgroundSnapshot")))
+    }
+
+    func testClosingParentReturnsTheSamePausedRunToBackground() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        library.holdFilename = true
+        let scanner = try makeScanner(library)
+        defer { library.releaseFilename() }
+        let assets = assets(for: library)
+        scanner.start(after: .zero)
+        try await supplyAssets(assets, to: library)
+        try await waitUntil("background scan waiting for its asset") { library.pendingFilename != nil }
+        let background = try XCTUnwrap(scanner.run)
+
+        let (parent, window) = makeWindow(.photos(library, assets, "All Photos", nil, false), scanner: scanner)
+        defer { window.window?.close() }
+        window.present()
+        try await waitUntil("foreground takes ownership") { window.run != nil }
+        XCTAssertTrue(window.run === background)
+        XCTAssertNil(scanner.run)
+        background.paused = true
+
+        parent.close()
+        XCTAssertTrue(scanner.run === background)
+        XCTAssertFalse(background.paused)
+        XCTAssertFalse(background.stopped)
+        library.releaseFilename()
+        try await waitUntil("returned run completes in the background") { background.finished && scanner.run == nil }
+        XCTAssertTrue(background.snapshotPersisted)
+        XCTAssertEqual(library.loads.count, 1)
+    }
+
+    func testUnavailableLibraryStopsTheActiveScan() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        scanner.start(after: .zero)
+        let assets = assets(for: library)
+        try await supplyAssets(assets, to: library)
+        try await waitUntil("background scan starts") { scanner.run != nil }
+
+        library.isAvailable = false
+        scanner.activated()
+
+        XCTAssertNil(scanner.run)
+        XCTAssertEqual(scanner.statusText, cleanupText("backgroundLibraryChanged"))
+    }
+
+    func testIndependentForegroundWaitsForCancelledBackgroundScanToDrain() async throws {
+        let library = Library()
+        library.holdFilename = true
+        let scanner = try makeScanner(library)
+        defer { library.releaseFilename() }
+        scanner.start(after: .zero)
+        try await supplyAssets(assets(for: library), to: library)
+        try await waitUntil("background scan waiting for its asset") { library.pendingFilename != nil }
+        let background = try XCTUnwrap(scanner.run)
+
+        let filtered = CleanupSource.photos(library, FakeAssets(count: 0), "Search results", nil, true)
+        let (parent, window) = makeWindow(filtered, scanner: scanner)
+        defer { parent.close() }
+        window.present()
+        try await waitUntil("foreground requests background cancellation") { background.stopped || window.run != nil }
+        XCTAssertTrue(background.stopped)
+        // The provider still owes a filename. Cancellation alone cannot release this ticket.
+        XCTAssertTrue(background.isExecuting)
+        XCTAssertNil(window.run)
+
+        library.releaseFilename()
+        try await waitUntil("independent foreground run begins") { window.run != nil }
+        XCTAssertFalse(background.isExecuting)
+        XCTAssertNil(scanner.run)
+        XCTAssertFalse(window.run === background)
+        try await waitUntil("independent foreground scan completes") { window.run?.finished == true }
+    }
+
+    private func makeScanner(_ library: Library) throws -> CleanupBackgroundScanner {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let index = CleanupIndex(root: root.appendingPathComponent("index"), retention: .sevenDays,
+                                 trash: { try FileManager.default.removeItem(at: $0) })
+        let scanner = CleanupBackgroundScanner(provider: library, index: index, enabled: { true },
+                                               retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1))
+        addTeardownBlock {
+            await Self.stop(scanner)
+            try FileManager.default.removeItem(at: root)
+        }
+        return scanner
+    }
+
+    private static func stop(_ scanner: CleanupBackgroundScanner) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if !scanner.finishBeforeTermination(reply: { continuation.resume() }) { continuation.resume() }
+        }
+    }
+
+    private func assets(for library: Library) -> FakeAssets {
+        let assets = FakeAssets(count: 1, modificationDate: Date(timeIntervalSince1970: 42))
+        let token = Data([1])
+        assets.cleanupHistory = CleanupHistory(scope: "all:\(sort.key.rawValue):reverse", libraryIdentifier: library.identifier,
+            token: token, changes: { $0 == token ? [] : nil }, isCurrent: { true })
+        return assets
+    }
+
+    private func supplyAssets(_ assets: FakeAssets, to library: Library) async throws {
+        try await waitUntil("all photos load") { !library.loads.isEmpty }
+        let load = try XCTUnwrap(library.loads.first)
+        XCTAssertNil(load.album)
+        XCTAssertEqual(load.sort, sort)
+        load.finish([], assets)
+    }
+
+    private func makeWindow(_ source: CleanupSource, scanner: CleanupBackgroundScanner) -> (NSWindow, CleanupWindowController) {
+        _ = NSApplication.shared
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let review = CleanupLibraryReview(source: source, index: scanner.index)
+        let window = CleanupWindowController(parent: parent, library: review) { _ in }
+        window.backgroundScanner = scanner
+        window.librarySort = sort
+        return (parent, window)
+    }
+
+    private func waitUntil(_ description: String, file: StaticString = #filePath, line: UInt = #line,
+                           _ ready: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(10))
+        while !ready() {
+            guard clock.now < deadline else {
+                XCTFail("Timed out waiting for \(description)", file: file, line: line)
+                throw CocoaError(.userCancelled)
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private func makeImage() throws -> CGImage {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        for i in 0..<bitmap.bytesPerPlane { bitmap.bitmapData?[i] = UInt8(truncatingIfNeeded: i * 17) }
+        return try XCTUnwrap(bitmap.cgImage)
+    }
+
+    private final class Library: SystemLibraryProviding {
+        let identifier = "background-cleanup-\(UUID())"
+        var cleanupNamespace: String? { identifier }
+        var permission = LibraryPermission.allowed
+        var hasLimitedAccess = false
+        var isAvailable = true
+        var authorizations = 0
+        var authorization: ((LibraryPermission) -> Void)?
+        var isObserving = false
+        var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
+        var analysisRequests = [String]()
+        var analysisImage: CGImage?
+        var holdFilename = false
+        var pendingFilename: ((String?) -> Void)?
+
+        func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
+            authorizations += 1
+            authorization = completion
+        }
+        func observe(_ changed: @escaping (Set<String>?) -> Void) { isObserving = true }
+        func stop() { isObserving = false }
+        func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
+        func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+            load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)
+        }
+        func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+            loads.append((albumID, sort, completion))
+        }
+        func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+            if holdFilename { pendingFilename = completion }
+            else { completion("fixture.jpg") }
+        }
+        func releaseFilename() {
+            holdFilename = false
+            let completion = pendingFilename
+            pendingFilename = nil
+            completion?("fixture.jpg")
+        }
+        func reviewCandidate(for item: LibraryImageItem) async -> String? { "fixture" }
+        func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
+                     resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
+                     completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
+            analysisRequests.append(item.id)
+            completion(analysisImage.map { .image($0, final: true) } ?? .failure, nil)
+            return Int32(analysisRequests.count)
+        }
+        func cancel(_ request: Int32) {}
+    }
+}
+#endif

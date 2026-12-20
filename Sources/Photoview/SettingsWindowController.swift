@@ -88,7 +88,10 @@ final class SettingsWindowController: NSWindowController {
         }
         guard let content = window?.contentView,
               let popup = find(content, id: "search-index-retention") as? NSPopUpButton,
-              let label = find(content, id: "search-index-retention-label") as? NSTextField else { return false }
+              let label = find(content, id: "search-index-retention-label") as? NSTextField,
+              let backgroundScan = find(content, id: "cleanup-background-scan") as? NSButton,
+              let backgroundNote = find(content, id: "cleanup-background-scan-note") as? NSTextField,
+              let needsIndex = L10n.optional("set.cleanupIndex.backgroundScanNeedsIndex") else { return false }
         popup.scrollToVisible(popup.bounds)
         let frame = popup.convert(popup.bounds, to: content)
         let labelFits = label.intrinsicContentSize.width <= label.bounds.width + 1
@@ -103,6 +106,8 @@ final class SettingsWindowController: NSWindowController {
         root.select(0)
         window?.layoutIfNeeded()
         return passed && PhotoSearchIndexIntegrationSelfTest.checkCleanupRetention(in: content, search: popup)
+            && backgroundScan.state == .off && !backgroundScan.isEnabled
+            && backgroundNote.stringValue.contains(needsIndex)
     }
 
     /// --settingspanes <输出文件夹>：依次打开每一页并截图，看分页后每页的内容和长度
@@ -808,6 +813,12 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
     private let cleanupPopup = NSPopUpButton()
     private let cleanupDescription = L10n.t("set.cleanupIndex.note", "从上次扫描起计时。关闭存储或清除索引会将索引移到废纸篓，保留审核决定。")
     private lazy var cleanupNote = note(cleanupDescription)
+    // 给俄语等较长的左栏标签留足空间。
+    private let backgroundCleanup = WrapCheckbox(
+        title: L10n.t("set.cleanupIndex.backgroundScan", "软件运行时，允许后台清理模式扫描图库"), maxWidth: 312)
+    private let backgroundCleanupDescription = L10n.t("set.cleanupIndex.backgroundScanNote", "epicz 运行时维护未筛选的「所有照片」清理快照，关闭清理窗口后仍会继续。需要开启清理索引保留并允许完整访问照片图库。")
+    private let backgroundCleanupNote = note("")
+    private var backgroundScanner: CleanupBackgroundScanner? { (NSApp.delegate as? AppDelegate)?.cleanupBackgroundScanner }
     private lazy var retryCleanup = pillButton(L10n.t("photoLibrary.retry", "重试"), self, #selector(retryCleanupChange))
     private lazy var clearCleanup = pillButton(L10n.t("set.cleanupIndex.clear", "清除清理索引"), self, #selector(clearCleanupIndex))
     private lazy var resetCleanup = pillButton(L10n.t("set.cleanupIndex.reset", "重置审核决定…"), self, #selector(resetCleanupDecisions))
@@ -942,14 +953,48 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         retryCleanup.isHidden = true
         let options = NSStackView(views: [cleanupPopup, retryCleanup])
         options.spacing = 8
+        backgroundCleanup.identifier = NSUserInterfaceItemIdentifier("cleanup-background-scan")
+        backgroundCleanup.target = self
+        backgroundCleanup.action = #selector(backgroundCleanupChanged)
+        backgroundCleanupNote.identifier = NSUserInterfaceItemIdentifier("cleanup-background-scan-note")
         g.insertRow(at: 4, with: [cleanupLabel, options])
         g.insertRow(at: 5, with: spacerRow(cleanupNote)).topPadding = -4
-        g.insertRow(at: 6, with: spacerRow(clearCleanup))
-        g.insertRow(at: 7, with: spacerRow(resetCleanup))
+        g.insertRow(at: 6, with: spacerRow(backgroundCleanup))
+        g.insertRow(at: 7, with: spacerRow(backgroundCleanupNote)).topPadding = -4
+        g.insertRow(at: 8, with: spacerRow(clearCleanup))
+        g.insertRow(at: 9, with: spacerRow(resetCleanup))
         view = host(g)
         reload()
-        NotificationCenter.default.addObserver(self, selector: #selector(defaultViewerChanged),
-                                               name: DefaultViewer.didChange, object: nil)
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(defaultViewerChanged), name: DefaultViewer.didChange, object: nil)
+        for name in [CleanupStorage.backgroundScanDidChange, CleanupStorage.didChangeIndex, CleanupBackgroundScanner.didChange] {
+            notifications.addObserver(self, selector: #selector(reloadBackgroundCleanup), name: name, object: nil)
+        }
+    }
+
+    @objc private func backgroundCleanupChanged() {
+        guard backgroundCleanup.isEnabled else { return }
+        let enabled = backgroundCleanup.state == .on
+        guard enabled != CleanupStorage.backgroundScanEnabled else { return }
+        CleanupStorage.setBackgroundScanEnabled(enabled)
+        if enabled { backgroundScanner?.requestAuthorization() }
+    }
+
+    @objc private func reloadBackgroundCleanup() {
+        let enabled = CleanupStorage.backgroundScanEnabled
+        let retainsIndex = CleanupStorage.retention != .disabled
+        backgroundCleanup.state = enabled ? .on : .off
+        backgroundCleanup.isEnabled = retainsIndex && cleanupPopup.isEnabled
+        let status: String?
+        if !retainsIndex {
+            status = L10n.t("set.cleanupIndex.backgroundScanNeedsIndex", "请先开启清理索引保留，再使用后台扫描。")
+        } else {
+            status = enabled ? backgroundScanner?.statusText : nil
+        }
+        let text = [backgroundCleanupDescription, status].compactMap { $0 }.joined(separator: "\n")
+        guard backgroundCleanupNote.stringValue != text else { return }
+        backgroundCleanupNote.stringValue = text
+        backgroundCleanupNote.invalidateIntrinsicContentSize()
     }
 
     @objc private func cleanupRetentionChanged() {
@@ -967,7 +1012,10 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         cleanupPopup.isEnabled = false
         clearCleanup.isEnabled = false
         retryCleanup.isHidden = true
+        if case .clear = action { CleanupStorage.setBackgroundScanEnabled(false) }
+        reloadBackgroundCleanup()
         Task { @MainActor in
+            await backgroundScanner?.stopForIndexChange()
             do {
                 switch action {
                 case .clear: try await CleanupStorage.index.clear()
@@ -985,11 +1033,11 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
                     cleanupNote.stringValue = L10n.t("set.cleanupIndex.failed", "无法更新清理索引。")
                 }
             }
-            CleanupStorage.indexRevision = UUID()
             cleanupNote.invalidateIntrinsicContentSize()
             cleanupPopup.selectItem(withTag: CleanupStorage.retention.rawValue)
             cleanupPopup.isEnabled = true
             clearCleanup.isEnabled = true
+            CleanupStorage.notifyIndexChanged()
         }
     }
 
@@ -1084,6 +1132,7 @@ private final class GeneralSettingsPane: NSViewController, SettingsPane {
         let language = AppLanguage.selection
         languagePopup.select(languagePopup.itemArray.first { $0.representedObject as? String == language })
         if cleanupPopup.isEnabled { cleanupPopup.selectItem(withTag: CleanupStorage.retention.rawValue) }
+        reloadBackgroundCleanup()
         resetCleanup.isEnabled = CleanupStorage.resetDecisions != nil
         if !applyingIndexRetention { indexRetentionPopup.selectItem(withTag: PhotoSearchIndexRetention.selected.rawValue) }
         let follows = FolderModel.followsFinder

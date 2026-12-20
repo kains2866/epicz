@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 启动完成前从访达打开的文件（选中几张一起打开时有好几个），启动完一起打开
     private var pendingURLs: [URL] = []
     private var launched = false
+    @MainActor private(set) var cleanupBackgroundScanner: CleanupBackgroundScanner?
     private var searchIndexMaintenance: Timer?
     private var lastSearchIndexMaintenance: TimeInterval?
     private var maintainingSearchIndex = false
@@ -147,6 +148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             initialWindow.open(URL(fileURLWithPath: path))
         }
         startSearchIndexMaintenance()
+        if !QuietTest.on && !CommandLine.arguments.contains("--selftest") {
+            let scanner = CleanupBackgroundScanner()
+            cleanupBackgroundScanner = scanner
+            scanner.start()
+        }
         #if DEBUG
         if CommandLine.arguments.contains("--selftest") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -1571,7 +1577,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     #endif
 
-    func applicationDidBecomeActive(_ notification: Notification) {
+    @MainActor func applicationDidBecomeActive(_ notification: Notification) {
+        cleanupBackgroundScanner?.activated()
         guard searchIndexMaintenance != nil else { return }
         if let lastSearchIndexMaintenance,
            ProcessInfo.processInfo.systemUptime - lastSearchIndexMaintenance < 60 { return }
@@ -1845,7 +1852,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Include time spent queued before rendering and delivering results to the UI.
         let writes = Self.pendingWrites.map(\.0)
         guard Straighten.hasActiveSave || writes.contains(where: { $0.wait(timeout: .now()) == .timedOut }) else {
-            if resolveDraftBeforeQuit(sender) { return .terminateNow }
+            if resolveDraftBeforeQuit(sender) {
+                if waitForCleanupBeforeQuit(reply) {
+                    AppUpdate.quitDeferred()
+                    return .terminateLater
+                }
+                return .terminateNow
+            }
             AppUpdate.quitDeclined()
             return .terminateCancel
         }
@@ -1861,10 +1874,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let idle = !CleanupMutation.busy && !Straighten.hasActiveSave && writes.allSatisfy { $0.wait(timeout: .now()) == .success }
             // The update may have finished downloading while a file was being saved.
             let allow = idle && !AppUpdate.deferQuitForConfirmation() && self.resolveDraftBeforeQuit(sender)
-            if !allow { AppUpdate.quitDeclined() }
-            reply(allow)
+            if !allow { AppUpdate.quitDeclined(); reply(false) }
+            else if !self.waitForCleanupBeforeQuit(reply) { reply(true) }
         }
         return .terminateLater
+    }
+
+    @MainActor private func waitForCleanupBeforeQuit(_ reply: @escaping (Bool) -> Void) -> Bool {
+        cleanupBackgroundScanner?.finishBeforeTermination { reply(true) } == true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -32,6 +32,13 @@ private final class CleanupPanel: NSWindow {
     private var loader: SystemLibraryProviding?
     var librarySort = LibrarySortOrder()
     var filterLibrary: ((LibraryAssets) -> LibraryAssets)?
+    var backgroundScanner: CleanupBackgroundScanner?
+    private var registeredScanner: CleanupBackgroundScanner?
+    private var openingTask: Task<Void, Never>?
+    private var openingGeneration: UUID?
+    private var waitingForWindowAccess: Bool { openingGeneration == generation }
+    private var managedScope = false
+    private var backgroundSnapshot = false
     private var generation = UUID()
     private var resumedCounts = (completed: 0, reused: 0, analyzed: 0, restored: 0)
     private var reloadTask: Task<Void, Never>?
@@ -161,6 +168,9 @@ private final class CleanupPanel: NSWindow {
         notifications.addObserver(self, selector: #selector(trashRestored(_:)), name: Trash.didRestore, object: nil)
         notifications.addObserver(self, selector: #selector(parentClosed), name: NSWindow.willCloseNotification, object: parent)
         notifications.addObserver(self, selector: #selector(decisionsChanged), name: CleanupDecisions.didChange, object: nil)
+        for name in [CleanupStorage.backgroundScanDidChange, CleanupStorage.didChangeIndex, SettingsWindowController.didChange] {
+            notifications.addObserver(self, selector: #selector(backgroundSettingsChanged), name: name, object: nil)
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -609,6 +619,7 @@ private final class CleanupPanel: NSWindow {
     func windowDidMiniaturize(_ notification: Notification) { minimizedAt = ProcessInfo.processInfo.systemUptime }
 
     func present() {
+        guard !detached, onClose != nil else { return }
         UtilityWindowFrame.cleanup.restore(window, on: parent?.screen)
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
@@ -639,7 +650,7 @@ private final class CleanupPanel: NSWindow {
             }
             return true
         }
-        begin(initial)
+        begin(initial, opening: true)
         window?.makeFirstResponder(grid)
     }
 
@@ -723,6 +734,7 @@ private final class CleanupPanel: NSWindow {
         refreshingLibrary = true
         clearFeedback()
         notice.stringValue = libraryNotice(cleanupText("syncing"))
+        if showsBackgroundProgress { status.stringValue = cleanupText("backgroundSyncing") }
         controls()
         let token = generation
         reloadTask = Task { [weak self] in
@@ -749,9 +761,11 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc func restart() {
-        guard !mutation.isBusy, !checking else { return }
+        guard !detached, onClose != nil, !mutation.isBusy, !checking else { return }
         libraryReview?.discard()
         generation = UUID()
+        managedScope = false
+        backgroundSnapshot = false
         let token = generation
         run?.cancel(); run = nil
         stopLoader()
@@ -806,7 +820,89 @@ private final class CleanupPanel: NSWindow {
         }
     }
 
-    private func begin(_ source: CleanupSource) {
+    private var applicationBackgroundScanner: CleanupBackgroundScanner? {
+        guard !QuietTest.on, let scanner = (NSApp?.delegate as? AppDelegate)?.cleanupBackgroundScanner,
+              scanner.isStarted else { return nil }
+        return scanner
+    }
+
+    private var showsBackgroundProgress: Bool {
+        managedScope && !full && registeredScanner?.requiresExclusiveIndex == true &&
+            registeredScanner?.canMaintainSnapshot(for: librarySort) == true
+    }
+
+    private var backgroundFailure: String? {
+        guard showsBackgroundProgress, let status = registeredScanner?.statusText,
+              ["backgroundIndexUnavailable", "backgroundLibraryChanged", "backgroundHistoryUnavailable"].contains(where: {
+                  cleanupText($0) == status
+              }) else { return nil }
+        return status
+    }
+
+    @objc private func backgroundSettingsChanged(_ notification: Notification) {
+        guard managedScope, !detached, onClose != nil else { return }
+        if let run { updateProgress(run) }
+        else if stale && !showsBackgroundProgress { status.stringValue = ""; controls() }
+    }
+
+    private func begin(_ source: CleanupSource, opening: Bool = false) {
+        guard !detached, onClose != nil else { return }
+        guard let scanner = registeredScanner ?? backgroundScanner ?? applicationBackgroundScanner else {
+            begin(source, access: .independent, opening: opening)
+            return
+        }
+        let token = generation
+        let previous = openingTask
+        openingGeneration = token
+        if !refreshingLibrary { status.stringValue = L10n.t("cleanup.waiting", "正在检查…") }
+        controls()
+        // Serialize reservations for this window even if a scope change supersedes one while it drains.
+        openingTask = Task { [weak self] in
+            await previous?.value
+            guard let self, self.generation == token, !self.detached, self.onClose != nil else { return }
+            self.registeredScanner = scanner
+            await scanner.drainWindowRun(self)
+            guard self.generation == token else { return }
+            let locallyResumedFull = !scanner.requiresExclusiveIndex && self.libraryReview?.full == true &&
+                self.libraryReview?.canResume == true
+            let access = await scanner.openWindow(self, source: source, sort: self.librarySort,
+                                                  full: self.full || locallyResumedFull)
+            guard self.onClose != nil else {
+                scanner.closeWindow(self, returning: nil)
+                return
+            }
+            guard self.generation == token else {
+                await scanner.drainWindowRun(self)
+                scanner.closeWindow(self, returning: nil)
+                return
+            }
+            self.openingTask = nil
+            self.openingGeneration = nil
+            self.begin(source, access: access, opening: opening)
+        }
+    }
+
+    private func begin(_ source: CleanupSource, access: CleanupBackgroundScanner.WindowAccess, opening: Bool) {
+        let sharedRun: CleanupRun?
+        switch access {
+        case .independent:
+            managedScope = false
+            backgroundSnapshot = false
+            sharedRun = nil
+        case .managed(let run, let snapshot):
+            managedScope = true
+            backgroundSnapshot = snapshot
+            sharedRun = run
+            if opening, run == nil, let backgroundFailure {
+                loadFailed(backgroundFailure)
+                return
+            }
+        case .busy:
+            managedScope = false
+            backgroundSnapshot = false
+            loadFailed(cleanupText("backgroundWindowBusy"))
+            return
+        }
         if case .folder(let folder) = source {
             reviewDirectory = folder.folderURL.flatMap { RawFileSafety.FileIdentity(at: $0, directory: true) }
         }
@@ -818,16 +914,31 @@ private final class CleanupPanel: NSWindow {
             }
         } catch { loadFailed(error.localizedDescription); return }
         if namespace == nil { notice.stringValue = cleanupText("readOnly") }
-        let resumed = refreshingLibrary ? nil : libraryReview?.take()
+        let canResumeLocally = !refreshingLibrary && !managedScope && registeredScanner?.requiresExclusiveIndex != true
+        let resumed = canResumeLocally ? libraryReview?.take() : nil
         if resumed != nil, let libraryReview {
             full = libraryReview.full
             if libraryReview.entire && initial.canExpand { scope.selectItem(at: 1) }
         }
-        let scan = resumed ?? CleanupRun(source, full: full, index: libraryReview?.index)
-        resumedCounts = (scan.completed, scan.reused, scan.analyzed, scan.restored)
+        let maintainSnapshot = registeredScanner?.canMaintainSnapshot(for: librarySort) ?? true
+        let index = libraryReview?.index ?? registeredScanner?.index
+        let scanSource: CleanupSource
+        if managedScope, sharedRun == nil, case let .photos(provider, assets, title, nil, false) = source,
+           provider is SystemPhotoLibrarySource {
+            // A managed run may outlive the viewer that supplied its snapshot.
+            scanSource = .photos(SystemPhotoLibrarySource.backgroundCleanup(), assets, title, nil, false)
+        } else {
+            scanSource = source
+        }
+        let scan = sharedRun ?? resumed ?? CleanupRun(scanSource, full: full, index: index,
+                                                      maintainSnapshot: maintainSnapshot)
+        if let resumed { resumedCounts = (resumed.completed, resumed.reused, resumed.analyzed, resumed.restored) }
+        else { resumedCounts = (0, 0, 0, 0) }
         run = scan
+        scan.setBackground(false)
+        registeredScanner?.attachWindowRun(scan, owner: self)
         scan.update = { [weak self, weak scan] batch in
-            guard let self, let scan, self.run === scan else { return }
+            guard let self, let scan, self.run === scan, !self.detached, self.onClose != nil else { return }
             if scan.pendingReview.requiresRescan {
                 self.invalidate(message: cleanupText("queueChanged"))
                 return
@@ -872,14 +983,14 @@ private final class CleanupPanel: NSWindow {
                 self.refresh(published: true)
             }
         }
-        if resumed != nil {
+        if sharedRun != nil || resumed != nil {
             scan.update?(true)
         } else {
-            status.stringValue = L10n.t("cleanup.waiting", "正在检查…")
+            status.stringValue = showsBackgroundProgress ? cleanupText("backgroundSyncing") : L10n.t("cleanup.waiting", "正在检查…")
             if !refreshingLibrary { refresh() }
             scan.start(rechecking: refreshingLibrary)
         }
-        if let decisions { scan.pendingReview.resolve(run: scan, decisions: decisions) }
+        if let decisions, !scan.stopped { scan.pendingReview.resolve(run: scan, decisions: decisions) }
     }
 
     func updateProgress(_ scan: CleanupRun) {
@@ -909,17 +1020,26 @@ private final class CleanupPanel: NSWindow {
         }
         let hasQueueStatus = !parts.isEmpty
         if scan.stopped && refreshingLibrary {
-            parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
+            parts.append(showsBackgroundProgress ? cleanupText("backgroundSyncing") :
+                L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
         } else if scan.stopped || (scan.paused && !scan.finished) {
             parts.append(cleanupText(scan.stopped ? "stopped" : "paused") + " \(count) / \(scan.total)")
+        } else if showsBackgroundProgress, scan.finished, scan.refreshedCount == 0,
+                  backgroundSnapshot || scan.snapshotPersisted {
+            parts.append(cleanupText("backgroundSnapshot"))
         } else if let changes = scan.refreshedCount {
             if scan.finished {
                 parts.append(L10n.f("cleanup.ui.synced", "已同步 %d 项变更", changes))
+            } else if showsBackgroundProgress {
+                parts.append(L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", changes))
             } else { parts.append(cleanupText("syncing")) }
+        } else if showsBackgroundProgress, !scan.finished, !scan.enumerating {
+            parts.append(cleanupText("backgroundSyncing"))
         } else if scan.finished {
             parts.append(L10n.f("cleanup.scanned", "已检查 %d 张，用时 %d 秒", count, scan.elapsedSeconds))
         } else {
-            if scan.rebuilding { parts.append(cleanupText("checkAgain")) }
+            if showsBackgroundProgress { parts.append(cleanupText("backgroundBuilding")) }
+            else if scan.rebuilding { parts.append(cleanupText("checkAgain")) }
             parts.append(L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
         }
         // A rejected preview publishes zero progress before the fallback walk.
@@ -1363,7 +1483,7 @@ private final class CleanupPanel: NSWindow {
     func controls() {
         updateReviewSummary()
         layoutNavigation()
-        let idle = !checking && !mutation.isBusy && !refreshingLibrary
+        let idle = !checking && !mutation.isBusy && !refreshingLibrary && !waitingForWindowAccess
         back.isEnabled = idle
         let keys = actionKeys
         pendingButton.isEnabled = idle
@@ -1447,6 +1567,11 @@ private final class CleanupPanel: NSWindow {
         if let feedbackUndoTime, feedbackUndoTime != decisions?.lastUndoTime { clearFeedback() }
         undoButton.isEnabled = idle && run?.restoring != true && decisions?.canUndo == true
     }
+    func cleanupIndexWillChange() {
+        guard onClose != nil else { return }
+        invalidate(message: cleanupText("backgroundIndexUnavailable"))
+    }
+
     func invalidate(message: String? = nil) {
         comparison.invalidatePreviews()
         usesPairActions = false
@@ -1482,11 +1607,22 @@ private final class CleanupPanel: NSWindow {
         controls()
     }
     private var detached = false
+    private var retainUntilClose: CleanupWindowController?
+    private var returningBackgroundRun: CleanupRun? {
+        guard showsBackgroundProgress, !stale, !changed, let run, !run.isFullVerification,
+              !run.stopped, run.valid, run.historyCurrent else { return nil }
+        return run
+    }
+
     @objc func parentClosed() {
+        guard !detached, onClose != nil else { return }
         detached = true
         generation = UUID()
         parent = nil
-        invalidate()
+        // The viewer can release this controller before an in-flight review write finishes.
+        if checking || mutation.isBusy { retainUntilClose = self }
+        if returningBackgroundRun == nil { invalidate() }
+        else { stopLoader() }
         window?.orderOut(nil)
         closeIfDetached()
     }
@@ -1496,22 +1632,35 @@ private final class CleanupPanel: NSWindow {
     func finish(_ sender: Any?) { window?.performClose(sender) }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !checking && !mutation.isBusy }
     func windowWillClose(_ notification: Notification) {
+        guard let callback = onClose else { return }
+        onClose = nil
+        defer { retainUntilClose = nil }
         if let window, window.frameAutosaveName == UtilityWindowFrame.cleanup.name {
             window.saveFrame(usingName: UtilityWindowFrame.cleanup.name)
             _ = window.setFrameAutosaveName("")
         }
         clearFeedback()
         generation = UUID()
-        if let libraryReview, let run, !stale, !detached, !changed {
-            libraryReview.suspend(run, entire: scope.indexOfSelectedItem == 1, full: full)
-        }
-        else { run?.cancel() }
         stopLoader()
+        let returning = returningBackgroundRun
+        var suspended: CleanupLibraryReview?
+        if let returning {
+            returning.update = nil
+            returning.pendingReview.cancel()
+        } else if let libraryReview, let run, !managedScope, !stale, !detached, !changed,
+                  registeredScanner?.requiresExclusiveIndex != true {
+            libraryReview.suspend(run, entire: scope.indexOfSelectedItem == 1, full: full)
+            if libraryReview.canResume { suspended = libraryReview }
+        } else {
+            run?.cancel()
+        }
+        registeredScanner?.closeWindow(self, returning: returning, suspended: suspended)
+        registeredScanner = nil
         NotificationCenter.default.removeObserver(self)
         (window as? CleanupPanel)?.handleKey = nil
         comparison.clear(); gallery.clear()
         parent?.makeKeyAndOrderFront(nil)
-        let callback = onClose; onClose = nil; callback?(changed)
+        callback(changed)
     }
     func debugSelect(_ category: CleanupCategory) {
         let value: CleanupSection = category == .similar ? .similar : category == .duplicate ? .duplicate : .quality

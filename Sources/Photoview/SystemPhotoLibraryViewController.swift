@@ -2317,12 +2317,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func closeReview() {
         reviewRefreshPending = false
+        if let controller = reviewView {
+            // Release the outgoing window's scanner claim before stopping the viewer's source.
+            reviewView = nil
+            controller.parentClosed()
+        }
         cleanupSnapshot?.discard()
         cleanupSnapshot = nil
-        guard let controller = reviewView else { return }
-        // A scope transition must not let the outgoing session refresh the incoming album.
-        reviewView = nil
-        controller.parentClosed()
     }
 
     @objc func navigateBackward(_ sender: Any?) { navigateFromSender(sender, delta: -1) }

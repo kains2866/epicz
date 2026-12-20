@@ -4,8 +4,27 @@ import CleanupCore
 #endif
 
 enum CleanupStorage {
+    static let backgroundScanDidChange = Notification.Name("FlipicCleanupBackgroundScanDidChange")
+    static let didChangeIndex = Notification.Name("FlipicCleanupIndexDidChange")
     @MainActor static var indexRevision = UUID()
+    private static let backgroundScanKey = "cleanupBackgroundScanEnabled"
     private static let key = "cleanupIndexRetention"
+
+    @MainActor static var backgroundScanEnabled: Bool {
+        !QuietTest.on && UserDefaults.standard.bool(forKey: backgroundScanKey)
+    }
+
+    @MainActor static func setBackgroundScanEnabled(_ enabled: Bool) {
+        guard !QuietTest.on, enabled != backgroundScanEnabled else { return }
+        UserDefaults.standard.set(enabled, forKey: backgroundScanKey)
+        NotificationCenter.default.post(name: backgroundScanDidChange, object: nil)
+    }
+
+    @MainActor static func notifyIndexChanged() {
+        indexRevision = UUID()
+        NotificationCenter.default.post(name: didChangeIndex, object: nil)
+    }
+
     static var retention: CleanupIndexRetention {
         guard !QuietTest.on else { return .disabled }
         return CleanupIndexRetention(rawValue: UserDefaults.standard.integer(forKey: key)) ?? .disabled
