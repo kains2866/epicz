@@ -146,7 +146,14 @@ final class ImageLoader {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         if !CleanupUnit.isRaw(url) {
             if Volumes.isSlowStorage(url) {
-                if let data = DiskIO.readFileData(url, maxBytes: 64 << 20), data.count < (64 << 20) {
+                // Avoid reading a 64 MiB prefix when the complete file cannot
+                // use the in-memory ImageIO path anyway. The size check uses
+                // metadata only, so large RAW/video files fall through before
+                // allocating the prefix buffer.
+                let limit = 64 << 20
+                let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                if size.map({ $0 < limit }) == true,
+                   let data = DiskIO.readFileData(url, maxBytes: limit) {
                     return CGImageSourceCreateWithData(data as CFData, options)
                 }
             } else if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 64 << 20,

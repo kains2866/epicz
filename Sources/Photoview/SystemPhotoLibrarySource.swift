@@ -66,15 +66,15 @@ enum LibraryDateGrouping {
     }
 
     static func groups(count: Int, sort: LibrarySortOrder, calendar: Calendar = .current,
-                      locale: Locale = .current, dateAt: (Int) -> Date?) -> [LibraryDateGroup] {
+                       locale: Locale = .current, dateAt: (Int) -> Date?) -> [LibraryDateGroup] {
         guard count > 0, (sort.key == .captureDate || sort.key == .modificationDate) else { return [] }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
         func title(for date: Date?) -> String {
             guard let date else { return L10n.t("photoLibrary.unknownDate", "未知日期") }
-            let formatter = DateFormatter()
-            formatter.calendar = calendar
-            formatter.locale = locale
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
             return formatter.string(from: date)
         }
         func day(_ date: Date?) -> Date? { date.map { calendar.startOfDay(for: $0) } }

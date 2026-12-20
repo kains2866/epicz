@@ -128,6 +128,36 @@ final class FolderCleanupTests: XCTestCase {
         }
     }
 
+    func testFolderCountsAndBatchRatingMetadataKeepProjectionResults() throws {
+        let marked = try photo("marked")
+        let plain = try photo("plain")
+        XCTAssertTrue(Marks.writeTags(["epicz"], to: marked))
+
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        XCTAssertEqual(folder.markedCount, 1)
+        XCTAssertEqual(folder.matchingCount, folder.allItems.count)
+
+        _ = folder.setMarkedOnly(true)
+        XCTAssertEqual(folder.items.map(\.url), [marked])
+        XCTAssertEqual(folder.matchingCount, 1)
+
+        let changed = folder.applyRatingMetadata([
+            (url: marked, rating: 4, label: .red),
+            (url: plain, rating: 2, label: .blue)
+        ])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(folder.markedCount, 1)
+        XCTAssertEqual(folder.matchingCount, 1)
+        XCTAssertEqual(folder.current?.rating, 4)
+        XCTAssertTrue(folder.current?.tagColors.contains(.red) == true)
+
+        _ = folder.setMarkedOnly(false)
+        XCTAssertEqual(folder.matchingCount, 2)
+        XCTAssertEqual(folder.allItems.first(where: { $0.url == plain })?.rating, 2)
+        XCTAssertTrue(folder.allItems.first(where: { $0.url == plain })?.tagColors.contains(.blue) == true)
+    }
+
     func testIndependentRulesAndSelection() throws {
         let plain = try photo("plain"), rated = try photo("rated", stars: 4), marked = try photo("marked")
         XCTAssertTrue(Marks.writeTags(["epicz\n2"], to: marked))

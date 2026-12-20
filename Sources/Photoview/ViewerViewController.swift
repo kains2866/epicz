@@ -2766,14 +2766,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let loader = self.loader
         let n = folder.count
 
-        func distance(_ j: Int) -> Int {
-            let d = abs(j - i)
-            return min(d, n - d)   // 翻页是循环的，首尾相邻
+        func around(_ radius: Int) -> Set<URL> {
+            guard radius > 0 else { return [folder.items[i].url] }
+            return Set((-radius...radius).map { folder.items[((i + $0) % n + n) % n].url })
         }
         var keep = Set<URL>()
-        for j in folder.items.indices where distance(j) <= CachePolicy.evictPreviewOutside {
-            keep.insert(folder.items[j].url)
-        }
+        keep = around(min(CachePolicy.evictPreviewOutside, n / 2))
         for stale in prefetchedURLs.subtracting(keep) {
             loader.evictPreview(url: stale)
         }
@@ -2782,7 +2780,6 @@ final class ViewerViewController: NSViewController, GalleryHost {
         // 告诉 ImageLoader 当前看哪张：内存吃紧时留前后 2 张预览、胶片条预热范围内的缩略图
         let items = folder.items
         let dir = lastNavDirection >= 0 ? 1 : -1
-        let around = { (r: Int) in Set((-r...r).map { items[((i + $0) % n + n) % n].url }) }
         let near = around(min(CachePolicy.pressureNear, n / 2))
         let draftKeep = Set((1...CachePolicy.draftKeepAhead).map { items[((i + dir * $0) % n + n) % n].url })
         loader.setFocus(owner: self, current: folder.items[i].url, near: near, ahead: draftKeep,
@@ -5075,19 +5072,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == gen else { return }
                 guard self.ratingRevision == revision else { self.loadMissingRatings(then); return }
-                var tagChanged = false
+                var updates = [(url: URL, rating: Int?, label: TagColor?)]()
+                updates.reserveCapacity(missing.count)
                 for (u, (r, label)) in zip(missing, values) {
                     let rating = self.ratingCache[u] ?? r
-                    self.folder.setRating(rating, url: u)
                     self.ratingCache[u] = rating
-                    if let label {
-                        let cur = self.folder.tagColors(for: [u])[u] ?? TagColorSet()
-                        if !cur.contains(label) {
-                            self.folder.setTagColors(cur.with(label, on: true), url: u)
-                            tagChanged = true
-                        }
-                    }
+                    updates.append((u, rating, label))
                 }
+                let tagChanged = self.folder.applyRatingMetadata(updates)
                 if tagChanged { self.refreshTags() }
                 then()
             }

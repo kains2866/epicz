@@ -133,6 +133,9 @@ final class FolderModel {
     private var ambiguousXMPStems: Set<String> = []
     private var listedSidecars: [URL] = []
     private var literalStems: [String: Set<String>] = [:]
+    private var countRevision = 0
+    private var markedCountCache: (revision: Int, value: Int)?
+    private var matchingCountCache: (revision: Int, filter: PhotoFilter?, value: Int)?
 
     var knownPhotoFiles: [URL] { allItems.map(\.url) + listedSidecars }
 
@@ -196,9 +199,19 @@ final class FolderModel {
     var allItems: [ImageItem] { unfiltered ?? baseItems }
     /// 整个文件夹的张数，不受筛选影响；合并显示的一对算一张
     var totalCount: Int { (unfiltered?.count ?? baseItems.count) - hidden.count }
-    var markedCount: Int { visibleItems(allItems, matching: .marked).count }
+    var markedCount: Int {
+        if let cache = markedCountCache, cache.revision == countRevision { return cache.value }
+        let value = visibleItems(allItems, matching: .marked).count
+        markedCountCache = (countRevision, value)
+        return value
+    }
     /// 整个文件夹里符合当前筛选条件的张数
-    var matchingCount: Int { filter.map { visibleItems(allItems, matching: $0).count } ?? baseItems.count }
+    var matchingCount: Int {
+        if let cache = matchingCountCache, cache.revision == countRevision, cache.filter == filter { return cache.value }
+        let value = filter.map { visibleItems(allItems, matching: $0).count } ?? baseItems.count
+        matchingCountCache = (countRevision, filter, value)
+        return value
+    }
     /// 还没读过星级的文件
     var urlsMissingRating: [URL] { allItems.filter { $0.rating == nil }.map(\.url) }
 
@@ -277,11 +290,48 @@ final class FolderModel {
             apply(to: &all)
             unfiltered = all
         }
+        invalidateCountCache()
+    }
+
+    private func invalidateCountCache() {
+        countRevision &+= 1
+        markedCountCache = nil
+        matchingCountCache = nil
     }
 
     func setMarked(_ on: Bool, url: URL) { update(url) { $0.marked = on } }
     func setRating(_ rating: Int?, url: URL) { update(url) { $0.rating = rating } }
     func setTagColors(_ colors: TagColorSet, url: URL) { update(url) { $0.tagColors = colors } }
+
+    /// Apply one completed metadata batch with one pass per projection. A
+    /// single-file update remains available for interactive edits above.
+    @discardableResult
+    func applyRatingMetadata(_ values: [(url: URL, rating: Int?, label: TagColor?)]) -> Bool {
+        guard !values.isEmpty else { return false }
+        let updates = Dictionary(uniqueKeysWithValues: values.map { ($0.url, ($0.rating, $0.label)) })
+        var tagChanged = false
+        func apply(to list: inout [ImageItem]) {
+            for index in list.indices {
+                guard let (rating, label) = updates[list[index].url] else { continue }
+                list[index].rating = rating
+                if let label, !list[index].tagColors.contains(label) {
+                    list[index].tagColors = list[index].tagColors.with(label, on: true)
+                    tagChanged = true
+                }
+            }
+        }
+        apply(to: &baseItems)
+        if var searchItems = photoSearchItems {
+            apply(to: &searchItems)
+            photoSearchItems = searchItems
+        }
+        if var all = unfiltered {
+            apply(to: &all)
+            unfiltered = all
+        }
+        invalidateCountCache()
+        return tagChanged
+    }
     /// 这些文件现在各有哪几种颜色标签（一次扫整个列表）
     func tagColors(for urls: [URL]) -> [URL: TagColorSet] {
         let want = Set(urls)
@@ -306,6 +356,7 @@ final class FolderModel {
         photoSearchItems?.removeAll { urls.contains($0.url) }
         unfiltered?.removeAll { urls.contains($0.url) }
         hidden.subtract(urls)
+        invalidateCountCache()
         if let cur, !urls.contains(cur) {
             index = items.firstIndex { $0.url == cur } ?? 0
         } else {
@@ -326,6 +377,7 @@ final class FolderModel {
         frozenSearch = nil
         photoSearchMatches = urls.map(Set.init)
         projectPhotoSearchMatches()
+        invalidateCountCache()
         index = currentURL.flatMap { index(of: $0) } ?? 0
     }
 
@@ -355,6 +407,7 @@ final class FolderModel {
         let cur = current?.url
         filter = f
         rebuild(all, keeping: cur)
+        invalidateCountCache()
         return true
     }
 
@@ -364,6 +417,7 @@ final class FolderModel {
         let cur = keeping ?? current?.url
         hidden = h
         rebuild(all, keeping: cur)
+        invalidateCountCache()
     }
 
     func pairPartner(of url: URL) -> URL? {
@@ -402,6 +456,7 @@ final class FolderModel {
             projectPhotoSearchMatches()
             index = index(of: partner) ?? min(index, max(items.count - 1, 0))
         }
+        invalidateCountCache()
         return true
     }
 
@@ -528,6 +583,7 @@ final class FolderModel {
     }
 
     private func rebuild(_ all: [ImageItem], keeping cur: URL?) {
+        invalidateCountCache()
         if filter == nil && hidden.isEmpty {
             baseItems = all
             unfiltered = nil
