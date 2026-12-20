@@ -29,7 +29,8 @@ public final class CleanupBurst {
                 outer: for bucket in keys.reversed() {
                     for prior in (buckets[bucket] ?? []).reversed() {
                         if candidates.count >= limit { break outer }
-                        if let time = dates[prior], abs(date.timeIntervalSince(time)) <= window {
+                        if let time = dates[prior], abs(date.timeIntervalSince(time)) <= window,
+                           !isDuplicate(prior) {
                             candidates.append(prior)
                         }
                     }

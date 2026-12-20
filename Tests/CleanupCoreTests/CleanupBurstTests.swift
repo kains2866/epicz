@@ -16,6 +16,22 @@ final class CleanupBurstTests: XCTestCase {
         }
     }
 
+    func testBoundedReplaySkipsDuplicatesBeforeFillingTheWindow() {
+        let full = CleanupBurst(), bounded = CleanupBurst()
+        let date = Date(timeIntervalSince1970: 100)
+        for i in 0..<40 {
+            _ = full.insert(id: String(i), capturedAt: date, isSimilar: { _ in true })
+            _ = bounded.insert(id: String(i), capturedAt: date, nearbyLimit: 32,
+                               isDuplicate: { $0 == "39" }, isSimilar: { _ in true })
+        }
+        let actual = bounded.insert(id: "new", capturedAt: date, nearbyLimit: 32,
+                                    isDuplicate: { $0 == "39" }, isSimilar: { _ in true })
+        XCTAssertEqual(actual, (7..<39).map(String.init))
+        XCTAssertEqual(actual.count, 32)
+        XCTAssertFalse(actual.contains("39"))
+        XCTAssertEqual(actual.first, "7")
+    }
+
     func testUnorderedWindowAndFallback() {
         let index = CleanupBurst()
         func add(_ id: String, _ second: Double?, _ candidates: [String] = []) -> Set<String> {

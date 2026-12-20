@@ -92,6 +92,7 @@ actor CleanupVisualEngine {
         let hits = (features.signature.map { search.insert($0, id: id) } ?? []).filter(isRepresentative)
         register(id: id, features: features, pixels: pixels, favorite: favorite, rating: rating)
         let nearby = bursts.insert(id: id, capturedAt: date, visualCandidates: hits,
+                                   nearbyLimit: 32,
                                    isDuplicate: { !self.isRepresentative($0) }, isSimilar: { _ in true })
         prints.append(features.metrics, id: id)
 #if DEBUG

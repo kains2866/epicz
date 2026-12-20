@@ -35,4 +35,14 @@ final class BackgroundBudgetTests: XCTestCase {
         XCTAssertEqual(budget.delay(at: 19, background: false, paused: true), .hold)
         XCTAssertEqual(budget.delay(at: 20), .slow(200))
     }
+
+    func testCriticalRecoveryHasAFiniteWakeInterval() {
+        var budget = BackgroundBudget()
+        budget.receive(.critical, at: 0)
+        budget.receive(.normal, at: 1)
+        XCTAssertEqual(budget.delay(at: 1), .hold)
+        XCTAssertEqual(budget.delay(at: 10), .hold)
+        XCTAssertEqual(budget.delay(at: 11), .slow(200))
+        XCTAssertEqual(budget.delay(at: 21), .run)
+    }
 }

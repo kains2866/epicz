@@ -120,7 +120,11 @@ import PhotoKitProtocolCore
             case .slow(let milliseconds):
                 do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return false }
             case .hold:
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in pauseWaiters.append(continuation) }
+                // Pressure notifications are edge-triggered. A continuation alone can
+                // remain suspended forever after the normal state has recovered.
+                // Recheck at a bounded interval so recovery and foreground handoff
+                // progress even when the OS sends no further notification.
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return false }
             }
         }
         return false
