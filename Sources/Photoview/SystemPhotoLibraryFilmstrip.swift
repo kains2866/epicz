@@ -166,6 +166,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
                 self.onPermissionChanged?()
                 return
             }
+            let isFinal = if case let .image(_, final) = result { final } else { true }
             let apply: (Bool) -> Void = { [weak self, weak cell] valid in
                 guard let self, let cell, self.pending[key] === thumbnail, cell.itemIndex == index else { return }
                 guard valid else {
@@ -182,8 +183,16 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
                 }
                 self.pending.removeValue(forKey: key)
             }
-            if asset.isVideo { _ = self.source.validateGalleryItem(asset, completion: apply) }
-            else { apply(true) }
+            if asset.isVideo, !isFinal {
+                if case let .image(image, _) = result {
+                    cell.setThumbnail(image)
+                    thumbnail.receivedImage = true
+                }
+            } else if asset.isVideo {
+                _ = self.source.validateGalleryItem(asset, completion: apply)
+            } else {
+                apply(true)
+            }
         }
     }
 

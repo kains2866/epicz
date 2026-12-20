@@ -2094,6 +2094,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let size = CGSize(width: 1280, height: 1280)
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
+            guard Self.isFinalLibraryImageResult(result) else { return }
             let apply: (Bool) -> Void = { [weak self] valid in
                 guard let self, self.canvasRequest.isCurrent(generation), valid else { return }
                 if case let .image(image, final) = result {
@@ -2106,6 +2107,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             _ = self.source.validateGalleryItem(item, completion: apply)
         }
         if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
+    }
+
+    private static func isFinalLibraryImageResult(_ result: LibraryImageResult) -> Bool {
+        guard case let .image(_, final) = result else { return true }
+        return final
     }
 
     func navigate(_ delta: Int, bounce: Bool) {
