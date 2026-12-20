@@ -244,6 +244,78 @@ final class ViewerViewController: NSViewController, GalleryHost {
     private var deferredPhotoSearchResults: [URL]?
     private static let photosOverwritten = Notification.Name("FlipicPhotosOverwritten")
     private var watchedDirectory: RawFileSafety.FileIdentity?
+    private var watchedMount: FolderMount?
+    private(set) var volumeOffline = false
+    private var recoveryGeneration = 0
+    private var offlineOverlay: NSView?
+
+    @objc private func volumeLost(_ note: Notification) {
+        guard let root = note.object as? URL, let mount = watchedMount else { return }
+        let uuid = note.userInfo?["volumeUUID"] as? String
+        guard root.standardizedFileURL.path == mount.root.path || (uuid != nil && uuid == mount.directory.volumeUUID) else { return }
+        recoveryGeneration &+= 1
+        guard !volumeOffline else { return }
+        volumeOffline = true
+        folderGeneration &+= 1
+        generation &+= 1
+        session.cancelRendering()
+        session.resetScans()
+        folderWatcher.stop()
+        pendingSlowBackground?.cancel()
+        rotationAutoSave?.cancel()
+        recoveryScan?.cancel()
+        warmup?.cancel()
+        liveTextWork?.cancel()
+        exifRequest.invalidate()
+        gallery.invalidate()
+        closeCleanupForTransition()
+        stopSlideshow()
+        video.clear(notify: false)
+        let shield = OfflineFolderView(frame: view.bounds)
+        shield.autoresizingMask = [.width, .height]
+        view.addSubview(shield)
+        view.window?.makeFirstResponder(shield)
+        offlineOverlay = shield
+    }
+
+    @objc private func volumeFound(_ note: Notification) {
+        guard volumeOffline, let root = note.object as? URL, let mount = watchedMount else { return }
+        let revision = recoveryGeneration
+        let current = folder.current?.url.lastPathComponent
+        let selected = Set(stripPicked.map(\.lastPathComponent))
+        let index = folder.index
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let directory = mount.resolve(on: root) else { return }
+            let candidate = FolderModel(photoSearchIndex: .shared)
+            let picks = Set(selected.map { directory.appendingPathComponent($0) })
+            guard candidate.open(url: directory, preferring: picks), !candidate.listingFailed,
+                  let info = Volumes.cachedInfo(for: directory), mount.resolve(on: root) != nil else {
+                candidate.closePhotoSearchIndexSource()
+                return
+            }
+            let target = current.flatMap { candidate.index(of: directory.appendingPathComponent($0)) }
+            candidate.jump(to: target ?? min(index, candidate.items.count - 1))
+            DispatchQueue.main.async {
+                guard let self, self.volumeOffline, self.recoveryGeneration == revision,
+                      Volumes.current(info.mountCacheID), !self.repairWriting else {
+                    candidate.closePhotoSearchIndexSource()
+                    return
+                }
+                guard let url = candidate.current?.url else { return }
+                self.open(url: url, preferring: picks, prepared: candidate)
+                let selection = picks.compactMap { candidate.index(of: $0) }
+                if selection.count > 1 { self.selectFilmstripItems(selection) }
+            }
+        }
+    }
+
+    private func resetMount() {
+        recoveryGeneration &+= 1
+        watchedMount = nil
+        volumeOffline = false
+        offlineOverlay?.removeFromSuperview()
+        offlineOverlay = nil
+    }
     private var recoveryScan: DispatchWorkItem?
     private var lastRecovery: UUID?
 
@@ -321,6 +393,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 当前照片屏幕上已经是什么：还没换过来 / 胶片条缩略图 / 草图 / 清晰图（预览或原图），只升不降
     private enum Shown: Int { case none, thumb, draft, sharp }
     private var shown = Shown.none
+    #if DEBUG
+    var soakAdopted: (() -> Void)?
+    var soakQueues: [OperationQueue] { [decodeQueue, prefetchQueue, draftQueue, thumbQueue] }
+    #endif
     /// 测试用：屏幕上已经是清晰图
     var debugShownSharp: Bool { shown == .sharp }
     private var shownResetToFit = false
@@ -493,6 +569,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         NotificationCenter.default.addObserver(self, selector: #selector(photosDidOverwrite(_:)),
                                                name: Self.photosOverwritten, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(trashRestored(_:)), name: Trash.didRestore, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(volumeLost(_:)), name: VolumeRecovery.lost, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(volumeFound(_:)), name: VolumeRecovery.found, object: nil)
         // 从 Photoshop 切回来时再对一遍，监听漏掉的（网络盘、外接盘）也能换上
         NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive(_:)),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -1512,6 +1590,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let ok: Bool
         if let replacement { session.install(replacement); ok = true }
         else { ok = folder.open(url: url, preferring: explicit) }
+        if !ok && folder.listingFailed { return }
+        resetMount()
         if ok { ExtDiskCache.shared.register(items: folder.allItems) }
         updateSortButtonTip()
         emptyState.isHidden = ok
@@ -1527,6 +1607,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         recoveryScan?.cancel()
         recoveryScan = nil
         watchedDirectory = folder.folderURL.flatMap { RawFileSafety.FileIdentity(at: $0, directory: true) }
+        watchedMount = folder.folderURL.flatMap { FolderMount(folder: $0, identity: watchedDirectory) }
         folderWatcher.watch(folder.folderURL)
         if ok, let dir = folder.folderURL { Recents.note(dir) }
         if ok {
@@ -1569,6 +1650,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 快速连翻（翻页比清晰预览解得快）时只解草图，停下来才解清晰图。
     /// 主线程只做缓存查询，文件 I/O 与解码全部在限流队列里
     func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil, filmstripAlreadySelected: Bool = false) {
+        guard !volumeOffline else { return }
         invalidateLUTSource()
         #if !FLIPIC_PRO
         eyeZoom.reset()
@@ -1876,6 +1958,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     // A burst during a scan requires just one more full enumeration, even if paths were dropped.
     func requestFolderScan(eventPaths: [String]? = nil, retry: Bool = true) {
+        guard !volumeOffline else { return }
         guard let url = folder.folderURL else { return }
         guard let (number, confirmed) = session.beginScan() else { return }
         let generation = folderGeneration, revision = folder.membershipRevision
@@ -2123,6 +2206,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         refreshModeControls()
         if isNew {
             BenchProbe.adopted()
+            #if DEBUG
+            soakAdopted?()
+            #endif
             resumePhotoSearchProjection()
         } else if !draft { BenchProbe.fullWidth = image.width }
         if !draft { BenchProbe.sharpShown() }
@@ -2398,6 +2484,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func navigate(_ delta: Int, bounceAtBoundary: Bool = true) {
+        guard !volumeOffline else { return }
         guard delta != 0, folder.count > 0 else { return }
         if eligibility(.page) == .resolveRotation {
             let selected = filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) }
@@ -3103,6 +3190,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func trashCurrent(_ sender: Any?) {
+        guard !volumeOffline else { return }
         guard !isProcessing, cleanup == nil else { return }
         guard !needsReselection else { flash(RawFileSafety.unverifiedMessage); return }
         let picked = stripPicked
@@ -4120,6 +4208,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     func stopFolderSession() {
         guard !repairWriting else { return }
+        resetMount()
         mismatchSheet?.closeDialog()
         gallery.invalidate()
         guard isViewLoaded else { return }
@@ -4496,6 +4585,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func setRating(_ stars: Int, for selection: [URL]? = nil) {
+        guard !volumeOffline else { return }
         guard cleanup == nil, !isProcessing, folder.current != nil else { return }
         let selection = selection ?? actionURLs
         var seen = Set<URL>()
@@ -4810,6 +4900,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     /// 标记 / 取消标记当前照片；多选时选中的几张有没标的就全标上，都标过就全取消；同名的 RAW 和 JPG 一起标
     @objc func toggleMark(_ sender: Any?) {
+        guard !volumeOffline else { return }
         let currentOnly = (sender as? NSMenuItem).map { $0.menu === cornerBar.rating.menu } ?? false
         if !currentOnly, let panel = gallery.panel {
             guard canToggleGalleryMark, panel.canMark else { return }
@@ -6346,6 +6437,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func batchConvert(_ sender: Any?) {
+        guard !volumeOffline else { return }
         guard !folder.items.isEmpty, !isProcessing, !isConfirmingBatchExport, let window = view.window else { return }
         let (urls, picked) = batchTargets()
         guard !urls.isEmpty else { return }
@@ -6886,6 +6978,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     func saveRotation(source expected: Straighten.SaveSource? = nil, then: (() -> Void)?) {
+        guard !volumeOffline else { return }
         if isStraightening { finishStraighten(apply: true) }
         guard let item = folder.current, !isProcessing else { return }
         guard !imageView.isAnimated else {
@@ -7082,6 +7175,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     @objc func batchRename(_ sender: Any?) {
+        guard !volumeOffline else { return }
         guard canBatchRename, let directory = folder.folderURL else { return }
         let items = batchRenameItems
         guard !items.isEmpty else { return }
@@ -7586,6 +7680,7 @@ private final class DropView: NSView {
 
 extension ViewerViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if volumeOffline { return menuItem.action == #selector(openFolderPanel(_:)) }
         if let target = menuItem.representedObject as? OpenWithSelection { return acceptsOpenWith(target) }
         if menuItem.menu?.supermenu != nil, ViewerCommandContext().folder !== self { return false }
         if let valid = gallery.validate(menuItem, canEnter: canEnterGallery) { return valid }

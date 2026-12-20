@@ -2066,3 +2066,4 @@ Déposez un dossier ou une image pour ouvrir";
 "timeline.group" = "%@, %d éléments";
 "timeline.unknownDate" = "Date inconnue";
 "photoLibrary.unknownDate" = "Date inconnue";
+"folder.offline" = "Disque déconnecté. Reconnectez-le ou ouvrez un autre dossier.";

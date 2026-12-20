@@ -112,6 +112,12 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private(set) var librarySelection: LibraryFilmstripSelection?
     private static let selectionBatchSize = 256
     private var requests: ThumbnailGalleryRequests
+    #if DEBUG
+    var soakPool: ThumbnailGalleryRequests { requests }
+    func soakScroll(_ index: Int) {
+        grid.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .centeredVertically)
+    }
+    #endif
     private(set) var snapshot: GallerySnapshot
     private(set) var selection: GallerySelection
     private var current: Int

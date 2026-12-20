@@ -123,6 +123,7 @@ final class FolderModel {
     private var rawCounts: [String: Int] = [:]
     /// 打开的文件夹；照片全被删光了也还记着，别处再放进来能接着显示
     private(set) var folderURL: URL?
+    private(set) var listingFailed = false
     private(set) var membershipRevision = 0
     private let photoSearchIndex: PhotoSearchIndex?
     private(set) var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
@@ -575,6 +576,19 @@ final class FolderModel {
         let std = url.standardizedFileURL
         let folderURL = isDir.boolValue ? std : std.deletingLastPathComponent()
         let target: URL? = isDir.boolValue ? nil : std
+        let (keys, skipTags) = Self.enumerationKeys(for: folderURL)
+        let allEntries: [URL]
+        do {
+            allEntries = try FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: keys,
+                                                                     options: [.skipsHiddenFiles])
+            listingFailed = false
+        } catch {
+            listingFailed = true
+            VolumeRecovery.verifyFailure(error, folder: folderURL)
+            // An individual file grant may not allow listing its parent.
+            guard let target, FileManager.default.isReadableFile(atPath: target.path) else { return false }
+            allEntries = []
+        }
         // 同一个文件夹重新列（批量改名后）时，跟随访达下手动点的倒序留着
         let previous = self.folderURL == folderURL ? finderSort : nil
         self.folderURL = folderURL
@@ -586,10 +600,7 @@ final class FolderModel {
         if let previous, finderSort?.key == previous.key { finderSort = previous }
 
         // 列目录时一并取回时间、大小，并顺带收集现有 .xmp 旁车名（零额外磁盘探测）
-        let (keys, skipTags) = Self.enumerationKeys(for: folderURL)
         let keySet = Set(keys)
-        let allEntries = (try? FileManager.default.contentsOfDirectory(
-            at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
         var sidecars: [URL] = []
         var rawEntries: [URL] = []
         rawEntries.reserveCapacity(allEntries.count)
@@ -671,13 +682,19 @@ final class FolderModel {
         }
         let (keys, skipTags) = enumerationKeys(for: folderURL)
         let keySet = Set(keys)
-        let listed = try? FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: keys,
-                                                                  options: [.skipsHiddenFiles])
+        let listed: [URL]?
+        do {
+            listed = try FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: keys,
+                                                                 options: [.skipsHiddenFiles])
+        } catch {
+            result.listingFailed = true
+            VolumeRecovery.verifyFailure(error, folder: folderURL)
+            listed = nil
+        }
         var prefetched: [URL: URLResourceValues] = [:]
         var mapped: [URL] = [], present = Set<URL>()
         var sidecars: [URL] = []
         let showVideos = Video.enabled
-        result.listingFailed = listed == nil
         for raw in listed ?? [] {
             let name = raw.lastPathComponent
             let url = folderURL.appendingPathComponent(name, isDirectory: raw.hasDirectoryPath)

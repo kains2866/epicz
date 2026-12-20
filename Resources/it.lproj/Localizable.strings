@@ -2066,3 +2066,4 @@ Trascina una cartella o un'immagine per aprire";
 "timeline.group" = "%@, %d elementi";
 "timeline.unknownDate" = "Data sconosciuta";
 "photoLibrary.unknownDate" = "Data sconosciuta";
+"folder.offline" = "Unità scollegata. Ricollegala o apri un’altra cartella.";

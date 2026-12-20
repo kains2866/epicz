@@ -2066,3 +2066,4 @@ Kéo thư mục hoặc ảnh vào để mở";
 "timeline.group" = "%@, %d mục";
 "timeline.unknownDate" = "Ngày không xác định";
 "photoLibrary.unknownDate" = "Ngày không xác định";
+"folder.offline" = "Ổ đĩa đã ngắt kết nối. Hãy kết nối lại hoặc mở thư mục khác.";

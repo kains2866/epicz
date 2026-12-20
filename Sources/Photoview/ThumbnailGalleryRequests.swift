@@ -25,6 +25,12 @@ final class ThumbnailGalleryRequests {
     private let limit = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
     private var pumping = false
     var inFlight: Int { active.count }
+    #if DEBUG
+    var soakCounts: [String: Int] {
+        ["queued": pending.count, "running": active.count, "cancelling": cancelledOutstanding.count]
+    }
+    private var cancelledOutstanding = Set<UUID>()
+    #endif
 
     init(_ snapshot: GallerySnapshot, timeoutInterval: TimeInterval = URLSessionConfiguration.default.timeoutIntervalForRequest) {
         self.snapshot = snapshot
@@ -115,6 +121,9 @@ final class ThumbnailGalleryRequests {
                 }
                 queue.addOperation(op)
             case .photos(let assets, let source, _):
+                #if DEBUG
+                let probe = UUID()
+                #endif
                 guard source.permission == .allowed else { deliver(.invalidated); continue }
                 let asset = assets.item(at: key.index)
                 let timeout = DispatchWorkItem { [weak self, weak ticket, weak source] in
@@ -128,6 +137,9 @@ final class ThumbnailGalleryRequests {
                 DispatchQueue.main.asyncAfter(deadline: .now() + timeoutInterval, execute: timeout)
                 let size = CGSize(width: key.pixels, height: key.pixels)
                 let request = source.request(item: asset, size: size, network: false, progress: { _ in }) { [weak self, weak source, weak ticket] result in
+                    #if DEBUG
+                    if case .image(_, final: false) = result {} else { self?.cancelledOutstanding.remove(probe) }
+                    #endif
                     guard let self, let ticket, self.tickets[key] === ticket else { return }
                     guard let source, source.permission == .allowed, source.isCurrent(asset) else {
                         if case .image(_, final: false) = result {
@@ -145,8 +157,16 @@ final class ThumbnailGalleryRequests {
                 }
                 // PhotoKit may deliver a degraded image before returning the request ID.
                 if ticket.cancellationRequested { source.cancel(request) }
-                else { ticket.cancel = { [weak source] in source?.cancel(request) } }
+                else { ticket.cancel = { [weak source, weak self] in
+                    #if DEBUG
+                    if self?.trackCancellations == true { self?.cancelledOutstanding.insert(probe) }
+                    #endif
+                    source?.cancel(request)
+                } }
             }
         }
     }
+    #if DEBUG
+    var trackCancellations = false
+    #endif
 }

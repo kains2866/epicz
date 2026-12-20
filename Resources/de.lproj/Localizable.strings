@@ -2066,3 +2066,4 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "timeline.group" = "%@, %d Elemente";
 "timeline.unknownDate" = "Unbekanntes Datum";
 "photoLibrary.unknownDate" = "Unbekanntes Datum";
+"folder.offline" = "Laufwerk getrennt. Verbinde es erneut oder öffne einen anderen Ordner.";

@@ -2066,3 +2066,4 @@ Return  表示中の画像を名称変更
 "timeline.group" = "%@、%d項目";
 "timeline.unknownDate" = "不明な日付";
 "photoLibrary.unknownDate" = "不明な日付";
+"folder.offline" = "ドライブが切断されました。再接続するか、別のフォルダを開いてください。";

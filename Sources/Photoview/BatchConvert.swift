@@ -148,6 +148,12 @@ enum BatchConvert {
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? file.close() }
         try file.write(contentsOf: data)
+        do { try file.synchronize() }
+        catch {
+            if (error as NSError).domain == NSPOSIXErrorDomain && (error as NSError).code == ENOTSUP {
+                guard fsync(descriptor) == 0 else { throw error }
+            } else { throw error }
+        }
 
         for number in 1..<10_000 {
             try checkBeforePublish()

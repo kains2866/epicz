@@ -2066,3 +2066,4 @@ Arraste uma pasta ou imagem para abrir";
 "timeline.group" = "%@, %d itens";
 "timeline.unknownDate" = "Data desconhecida";
 "photoLibrary.unknownDate" = "Data desconhecida";
+"folder.offline" = "Unidade desconectada. Reconecte-a ou abra outra pasta.";

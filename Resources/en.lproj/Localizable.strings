@@ -2078,3 +2078,4 @@ Drop a folder or image to open";
 "timeline.group" = "%@, %d items";
 "timeline.unknownDate" = "Unknown date";
 "photoLibrary.unknownDate" = "Unknown date";
+"folder.offline" = "Drive disconnected. Reconnect it or open another folder.";

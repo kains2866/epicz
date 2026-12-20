@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 import SQLite3
+#if DEBUG
+import os
+#endif
 
 public enum CleanupIndexRetention: Int, CaseIterable, Sendable {
     case disabled = 0, sevenDays = 7, thirtyDays = 30, oneYear = 365, forever = -1
@@ -22,6 +25,14 @@ public struct CleanupSnapshot: Equatable, Sendable {
 
 /// Only derived data lives here. Review decisions have a separate lifetime and directory.
 public actor CleanupIndex {
+#if DEBUG
+    public struct Diagnostics: Sendable {
+        public fileprivate(set) var tickets = 0, peakTickets = 0, publications = 0
+        public fileprivate(set) var databaseOpen = false
+    }
+    private nonisolated let diagnostics = OSAllocatedUnfairLock(initialState: Diagnostics())
+    public nonisolated func debugDiagnostics() -> Diagnostics { diagnostics.withLock { $0 } }
+#endif
     public enum Failure: Error { case invalidated, unavailable, corrupt, invalidBatch }
 
     public struct Ticket: Sendable {
@@ -65,8 +76,23 @@ public actor CleanupIndex {
     private let current: (@Sendable () -> CleanupIndexRetention)?
     private let trash: @Sendable (URL) throws -> Void
     private let now: @Sendable () -> Date
+#if DEBUG
+    private var sessions: [UUID: Session] = [:] {
+        didSet {
+            let count = sessions.count
+            diagnostics.withLock { $0.tickets = count; $0.peakTickets = max($0.peakTickets, count) }
+        }
+    }
+    private var database: CleanupIndexDatabase? {
+        didSet {
+            let open = database != nil
+            diagnostics.withLock { $0.databaseOpen = open }
+        }
+    }
+#else
     private var sessions: [UUID: Session] = [:]
     private var database: CleanupIndexDatabase?
+#endif
     private var needsRebuild = false
     private var processLock: CleanupIndexLock?
 
@@ -247,6 +273,9 @@ public actor CleanupIndex {
                 try Task.checkCancellation()
                 published = true
             }
+#if DEBUG
+            if published { diagnostics.withLock { $0.publications += 1 } }
+#endif
             return published
         }
     }
