@@ -4,6 +4,11 @@ import CleanupCore
 /// Per comparison window. Only screen previews survive navigation, never a row's
 /// full set of high-resolution images or a failed read.
 @MainActor final class CleanupPreviewBuffer {
+    struct DebugStats {
+        fileprivate(set) var started = 0
+        fileprivate(set) var droppedBeforeStart = 0
+        fileprivate(set) var maxRunning = 0
+    }
     typealias Loader = @MainActor (CleanupKey, Int) async -> CGImage?
     private static let edge = 1536
     private let byteLimit: Int
@@ -11,6 +16,7 @@ import CleanupCore
     private var waiting = [CleanupKey]()
     private var running = [CleanupKey: Task<CGImage?, Never>]()
     private var load: Loader?
+    private(set) var debugStats = DebugStats()
 
     init(byteLimit: Int = 128 * 1024 * 1024) { self.byteLimit = byteLimit }
 
@@ -21,6 +27,7 @@ import CleanupCore
         waiting.removeAll()
         load = nil
         running.values.forEach { $0.cancel() }
+        debugStats = DebugStats()
     }
 
     func cached(_ key: CleanupKey) -> CGImage? {
@@ -37,10 +44,12 @@ import CleanupCore
 
     func prepare(_ keys: [CleanupKey], visible: Set<CleanupKey>, load: @escaping Loader) {
         self.load = load
+        let previousWaiting = waiting
         var wanted = visible
         waiting = keys.filter { key in
             wanted.insert(key).inserted && pending(key) == nil && !images.contains { $0.key == key }
         }
+        debugStats.droppedBeforeStart += previousWaiting.filter { !waiting.contains($0) }.count
         for (key, task) in running where !wanted.contains(key) { task.cancel() }
         pump()
     }
@@ -50,6 +59,8 @@ import CleanupCore
         // An ImageIO decode can outlive cancellation. Keep its slot until it returns.
         while running.count < 2, let index = waiting.firstIndex(where: { running[$0] == nil }) {
             let key = waiting.remove(at: index)
+            debugStats.started += 1
+            debugStats.maxRunning = max(debugStats.maxRunning, running.count + 1)
             running[key] = Task(priority: .utility) { [weak self] in
                 defer {
                     self?.running[key] = nil

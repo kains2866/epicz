@@ -15,6 +15,18 @@ extension AppDelegate {
     }
 
     func dispatchPhotoWorkflowSelfTest(buildMenu: () -> Void) -> Bool {
+        if CommandLine.arguments.contains("--system-photo-library-scope-benchmark") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                exit(MainActor.assumeIsolated { LibraryScopeBenchmarkSelfTest.run() })
+            }
+            return true
+        }
+        if CommandLine.arguments.contains("--cleanup-comparison-queue-test") {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
+                Task { @MainActor in exit(await CleanupComparisonQueueSelfTest.run()) }
+            }
+            return true
+        }
         if let fixtures = photoWorkflowFixtures(for: "--thumbnail-gallery-test") {
             Theme.apply()
             buildMenu()
