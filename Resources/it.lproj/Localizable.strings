@@ -2059,3 +2059,6 @@ Trascina una cartella o un'immagine per aprire";
 "guide.galleryKeys" = "Le frecce selezionano una miniatura. Tieni premuto Maiuscole per estendere la selezione. Invio apre la foto attiva mantenendo la selezione visibile.";
 "guide.galleryOpen" = "Premi ↩ o rilascia il cursore della galleria a fine corsa per aprire la foto attiva mantenendo la selezione.";
 "guide.galleryLimits" = "I pulsanti + e − e le scorciatoie di zoom si fermano alle dimensioni minima e massima della griglia.";
+"exif.fileTitle" = "Titolo del file";
+"exif.fileCaption" = "Descrizione del file";
+"exif.photosCaption" = "Descrizione di Photos";

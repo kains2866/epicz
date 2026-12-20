@@ -18,6 +18,7 @@ struct LibraryPhotoDetails {
     var title: String?
     var keywords: [String]?
     var caption: String?
+    var captionIsFromPhotos = false
     var captionIsBoilerplate = false
 }
 
@@ -204,6 +205,7 @@ extension LibraryDetailsAccess {
             details.location = (location.latitude, location.longitude)
         }
         details.caption = caption
+        details.captionIsFromPhotos = caption != nil
         if !item.isVideo, let rendition = try? await CurrentPhotoDownload(self).image(for: fresh, network: false) {
             let parsed = LocalImageMetadata.read(rendition.data)
             details.camera = parsed.camera

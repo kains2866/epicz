@@ -3318,7 +3318,13 @@ extension SystemPhotoLibraryViewController {
     private static func photoInfo(for details: LibraryPhotoDetails, duration: TimeInterval?, isVideo: Bool) -> PhotoInfo {
         var info = PhotoInfo()
         info.title = details.title
+        if details.title != nil { info.titleLabel = L10n.t("exif.fileTitle", "文件标题") }
         info.caption = details.caption
+        if details.caption != nil {
+            info.captionLabel = details.captionIsFromPhotos
+                ? L10n.t("exif.photosCaption", "Photos 说明")
+                : L10n.t("exif.fileCaption", "文件说明")
+        }
         info.captionIsBoilerplate = details.captionIsBoilerplate
         info.isFlat = isVideo
         info.common = LibraryDetailsText.rows(for: details).map { ExifEntry(label: $0.label, value: $0.value) }

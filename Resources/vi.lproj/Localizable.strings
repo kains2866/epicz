@@ -2059,3 +2059,6 @@ Kéo thư mục hoặc ảnh vào để mở";
 "guide.galleryKeys" = "Phím mũi tên chọn một hình thu nhỏ. Giữ Shift để mở rộng vùng chọn. Return mở ảnh đang được trỏ tới và giữ vùng chọn hiển thị.";
 "guide.galleryOpen" = "Nhấn ↩ hoặc kéo thanh trượt trong thư viện đến cuối rồi thả để mở ảnh đang được đặt tiêu điểm và giữ nguyên vùng chọn.";
 "guide.galleryLimits" = "Các nút + và − cùng phím tắt thu phóng dừng ở kích thước lưới nhỏ nhất và lớn nhất.";
+"exif.fileTitle" = "Tiêu đề tệp";
+"exif.fileCaption" = "Mô tả tệp";
+"exif.photosCaption" = "Mô tả trong Photos";

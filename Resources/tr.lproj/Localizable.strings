@@ -2059,3 +2059,6 @@ Açmak için klasör veya resim sürükleyin";
 "guide.galleryKeys" = "Ok tuşları tek bir küçük resim seçer. Aralığı genişletmek için Shift’i basılı tutun. Return, görünen seçimi koruyarak odaktaki fotoğrafı açar.";
 "guide.galleryOpen" = "Seçimi koruyarak odaktaki fotoğrafı açmak için ↩ tuşuna basın veya galeri sürgüsünü sonuna kadar sürükleyip bırakın.";
 "guide.galleryLimits" = "+ ve − düğmeleri ve yakınlaştırma kestirmeleri en küçük ve en büyük ızgara boyutlarında durur.";
+"exif.fileTitle" = "Dosya başlığı";
+"exif.fileCaption" = "Dosya açıklaması";
+"exif.photosCaption" = "Photos açıklaması";

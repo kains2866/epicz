@@ -2059,3 +2059,6 @@ Déposez un dossier ou une image pour ouvrir";
 "guide.galleryKeys" = "Les flèches sélectionnent une vignette. Maintenez Maj pour étendre la sélection. Retour ouvre la photo active en conservant la sélection visible.";
 "guide.galleryOpen" = "Appuyez sur ↩ ou relâchez le curseur de la galerie en fin de course pour ouvrir la photo active en conservant la sélection.";
 "guide.galleryLimits" = "Les boutons + et − et les raccourcis de zoom s’arrêtent aux tailles minimale et maximale de la grille.";
+"exif.fileTitle" = "Titre du fichier";
+"exif.fileCaption" = "Description du fichier";
+"exif.photosCaption" = "Description Photos";

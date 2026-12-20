@@ -535,14 +535,14 @@ final class InfoPanelView: NSVisualEffectView {
         captionIsLong = false
         if let t = info.title {
             let title = InfoTextView(text: t, font: .boldSystemFont(ofSize: 13), width: Self.contentWidth, linkify: false)
-            title.setAccessibilityLabel(L10n.t("exif.title", "标题"))
+            title.setAccessibilityLabel(info.titleLabel ?? L10n.t("exif.title", "标题"))
             wire(title)
             block.text.addArrangedSubview(title)
         }
         if let c = caption {
             let font = NSFont.systemFont(ofSize: 12)
             let body = InfoTextView(text: c, font: font, width: Self.contentWidth, linkify: true)
-            body.setAccessibilityLabel(L10n.t("exif.sec.caption", "说明"))
+            body.setAccessibilityLabel(info.captionLabel ?? L10n.t("exif.sec.caption", "说明"))
             wire(body)
             // 只多出一两行就不折叠了：点一下「展开」才多看到一行，不值得
             let long = body.lineCount(limit: 0) > Self.collapsedLines + 2

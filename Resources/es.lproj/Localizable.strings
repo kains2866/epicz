@@ -2059,3 +2059,6 @@ Arrastra una carpeta o imagen para abrir";
 "guide.galleryKeys" = "Las flechas seleccionan una miniatura. Mantén Mayúsculas para ampliar la selección. Retorno abre la foto enfocada y conserva la selección visible.";
 "guide.galleryOpen" = "Pulsa ↩ o suelta el regulador de la galería en el extremo final para abrir la foto activa y conservar la selección.";
 "guide.galleryLimits" = "Los botones + y − y los atajos de zoom se detienen en los tamaños mínimo y máximo de la cuadrícula.";
+"exif.fileTitle" = "Título del archivo";
+"exif.fileCaption" = "Descripción del archivo";
+"exif.photosCaption" = "Descripción de Photos";

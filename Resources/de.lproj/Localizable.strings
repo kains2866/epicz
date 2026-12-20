@@ -2059,3 +2059,6 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "guide.galleryKeys" = "Pfeiltasten wählen ein Miniaturbild aus. Mit Umschalt erweitern Sie die Auswahl. Die Eingabetaste öffnet das fokussierte Foto mit der gezeigten Auswahl.";
 "guide.galleryOpen" = "Drücke ↩ oder lasse den Galerieregler am Anschlag los, um das fokussierte Foto zu öffnen und die Auswahl zu behalten.";
 "guide.galleryLimits" = "Die Tasten + und − sowie die Zoomkurzbefehle halten bei der kleinsten und größten Rastergröße an.";
+"exif.fileTitle" = "Dateititel";
+"exif.fileCaption" = "Dateibeschreibung";
+"exif.photosCaption" = "Photos-Beschreibung";

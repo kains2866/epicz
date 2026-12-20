@@ -2059,3 +2059,6 @@ Arraste uma pasta ou imagem para abrir";
 "guide.galleryKeys" = "As setas selecionam uma miniatura. Mantenha Shift para ampliar a seleção. Return abre a foto em foco e mantém a seleção exibida.";
 "guide.galleryOpen" = "Pressione ↩ ou solte o controle deslizante da galeria no fim do percurso para abrir a foto em foco e manter a seleção.";
 "guide.galleryLimits" = "Os botões + e − e os atalhos de zoom param nos tamanhos mínimo e máximo da grade.";
+"exif.fileTitle" = "Título do arquivo";
+"exif.fileCaption" = "Descrição do arquivo";
+"exif.photosCaption" = "Descrição do Photos";

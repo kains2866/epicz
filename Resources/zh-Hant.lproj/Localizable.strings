@@ -2064,3 +2064,6 @@ Return  重新命名目前圖片
 "guide.galleryKeys" = "方向鍵選取一張縮圖，按住 ⇧ 擴大選取範圍。按 Return 打開焦點照片並保留目前選取範圍。";
 "guide.galleryOpen" = "按 ↩ 或將圖庫內的滑桿拖到最末端再放開，即可開啟焦點照片並保留選取範圍。";
 "guide.galleryLimits" = "加減按鈕和縮放快速鍵只在最小與最大格狀尺寸之間調整。";
+"exif.fileTitle" = "檔案標題";
+"exif.fileCaption" = "檔案說明";
+"exif.photosCaption" = "Photos 說明";

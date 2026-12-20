@@ -25,8 +25,11 @@ struct InfoSection {
 struct PhotoInfo {
     /// IPTC 标题（Headline，没有就用 ObjectName）
     var title: String?
+    /// 来源标签，用于区分文件元数据和 Photos 图库元数据。
+    var titleLabel: String?
     /// 图片说明：IPTC Caption，没有就用 XMP dc:description，再没有用 TIFF ImageDescription
     var caption: String?
+    var captionLabel: String?
     /// 说明只是相机自己写的占位文字（OLYMPUS DIGITAL CAMERA 这类）：「常用」里不显示，「全部」里照原样显示
     var captionIsBoilerplate = false
     var common: [ExifEntry] = []
@@ -135,6 +138,7 @@ enum ExifReader {
         let headline = iptcText(kCGImagePropertyIPTCHeadline) ?? xmpText("photoshop:Headline")
         let objectName = iptcText(kCGImagePropertyIPTCObjectName) ?? xmpText("dc:title")
         info.title = headline ?? objectName
+        if info.title != nil { info.titleLabel = L10n.t("exif.fileTitle", "文件标题") }
         // 相机自己写进去的占位说明（OLYMPUS DIGITAL CAMERA 这类）排到最后：有别的真说明就用真的
         var captions = [iptcText(kCGImagePropertyIPTCCaptionAbstract), xmpText("dc:description"),
                         clean(tiff?[kCGImagePropertyTIFFImageDescription as String])].compactMap { $0 }

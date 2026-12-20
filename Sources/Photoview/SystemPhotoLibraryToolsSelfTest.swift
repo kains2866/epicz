@@ -903,6 +903,20 @@ enum SystemPhotoLibraryToolsSelfTest {
         located.caption = String(repeating: captionSentence, count: 18)
         current.finish(located)
         obsolete?.finish(info("Obsolete-fixture.png"))
+        let sourcePanel = InfoPanelView(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        var sourced = PhotoInfo()
+        sourced.title = "Embedded headline"
+        sourced.titleLabel = L10n.t("exif.fileTitle", "文件标题")
+        sourced.caption = "Photos library caption"
+        sourced.captionLabel = L10n.t("exif.photosCaption", "Photos 说明")
+        sourcePanel.showLibraryInfo(sourced, isVideo: false, item: current.item)
+        let sourceLabels = descendants(in: sourcePanel).compactMap { $0.accessibilityLabel() }
+        check(sourceLabels.contains(L10n.t("exif.fileTitle", "文件标题")) &&
+              sourceLabels.contains(L10n.t("exif.photosCaption", "Photos 说明")),
+                  "Photos and embedded title sources have distinct Info labels")
+        check(sourcePanel.debugText.contains("Embedded headline") &&
+              sourcePanel.debugText.contains("Photos library caption"),
+              "Info keeps distinct embedded and Photos values")
         check(visibleMap()?.state == .placeholder && mapRequests.isEmpty,
               "a located photo shows the folder map placeholder without starting a request")
         source.mainRequest?.finish(.cloud)

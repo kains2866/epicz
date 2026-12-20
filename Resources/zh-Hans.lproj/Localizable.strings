@@ -2076,3 +2076,6 @@ Esc  先关掉右上角的照片信息
 "guide.galleryKeys" = "方向键选中一张缩略图，按住 ⇧ 扩选。按回车打开焦点照片并保留当前选区。";
 "guide.galleryOpen" = "按 ↩ 或将图库内的滑杆拖到最末端再松开，打开焦点照片并保留选区。";
 "guide.galleryLimits" = "加减按钮和缩放快捷键只在最小与最大网格尺寸之间调整。";
+"exif.fileTitle" = "文件标题";
+"exif.fileCaption" = "文件说明";
+"exif.photosCaption" = "Photos 说明";
