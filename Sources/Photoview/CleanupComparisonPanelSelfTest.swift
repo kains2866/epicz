@@ -35,16 +35,21 @@ enum CleanupComparisonPanelSelfTest {
             continuations.removeAll()
             pending.values.forEach { $0.resume(returning: nil) }
         }
+        func drain() async {
+            for _ in 0..<4 {
+                finishAll()
+                await yield()
+            }
+        }
 
         for (count, prefix) in [(2, "two"), (4, "four"), (9, "nine")] {
             view.show(items(count, prefix: prefix), selected: [], image: loader)
             await yield()
             view.show(items(count, prefix: "replacement-\(prefix)"), selected: [], image: loader)
             await yield()
-            finishAll()
-            await yield()
+            await drain()
         }
-        finishAll()
+        await drain()
         // Each grid generation owns exactly two panel tasks. A deliberately
         // cancellation-ignoring decoder may keep the previous generation in
         // flight briefly, but it must never receive a second replacement for

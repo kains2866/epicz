@@ -418,6 +418,8 @@ final class CleanupComparisonView: NSView {
     private func load(side: Int, retry: Bool = false) {
         guard let loader, let id = photoID(side: side) else { return }
         let panel = panels[side]
+        let previous = panel.retiredTask ?? panel.task
+        panel.retiredTask = nil
         let key = previewKey?(id)
         if !retry {
             panel.reset()
@@ -441,6 +443,9 @@ final class CleanupComparisonView: NSView {
             defer {
                 if !Task.isCancelled, self?.panels[side].request == request { self?.panels[side].task = nil }
             }
+            // ImageIO may finish after cancellation. Serialize replacement work
+            // per panel so a slow decoder cannot overlap the next generation.
+            if let previous { await previous.value }
             @MainActor func current() -> Bool {
                 guard !Task.isCancelled, let self, self.panels[side].request == request else { return false }
                 return self.photoID(side: side) == id && self.previewKey?(id) == key
@@ -547,6 +552,7 @@ final class CleanupComparisonView: NSView {
         var detailHeight: CGFloat = 0
         var makeMenu: (() -> NSMenu?)?
         var task: Task<Void, Never>?
+        var retiredTask: Task<Void, Never>?
         var request: UUID?
         var loadedID: String?
         var loadedKey: CleanupKey?
@@ -583,7 +589,7 @@ final class CleanupComparisonView: NSView {
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        deinit { task?.cancel() }
+        deinit { task?.cancel(); retiredTask?.cancel() }
 
         func configureButtons(side: Int, target: AnyObject, action: Selector) {
             for (key, symbol) in [("keep", "checkmark"), ("stage", "trash"), ("unstage", "arrow.uturn.backward")] {
@@ -639,7 +645,7 @@ final class CleanupComparisonView: NSView {
         }
 
         func reset() {
-            task?.cancel()
+            if let task { task.cancel(); retiredTask = task }
             task = nil
             request = nil
             retry.isHidden = true
