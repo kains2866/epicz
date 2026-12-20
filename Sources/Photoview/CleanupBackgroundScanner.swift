@@ -72,6 +72,11 @@ import CleanupCore
     private let availabilityRetryDelay: Duration
     private(set) var isStarted = false
     private(set) var run: CleanupRun?
+#if DEBUG
+    var debugStarted: ((CleanupRun) -> Void)?
+    var debugRunCount: Int { (run == nil ? 0 : 1) + windows.values.filter { $0.run != nil }.count }
+    var debugSnapshot: Bool { snapshot?.history.isCurrent() == true }
+#endif
     private(set) var progress: Progress?
     private(set) var statusText: String? {
         didSet {
@@ -280,6 +285,9 @@ import CleanupCore
             let title = L10n.t("photoLibrary.allPhotos", "所有照片")
             let scan = CleanupRun(.photos(self.provider, assets, title, nil, false), full: false, index: self.index)
             self.follow(scan, history: history, sort: order)
+#if DEBUG
+            self.debugStarted?(scan)
+#endif
             scan.start()
         }
     }

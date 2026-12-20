@@ -609,6 +609,23 @@ import PhotoKitProtocolCore
             let end = Date().addingTimeInterval(4)
             while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
         }
+        for enabled in [false, true] {
+            let probe = SoakScanner(root: fixtures.appendingPathComponent("soak-\(enabled)"), items: 3, enabled: enabled)
+            var sawWork = false
+            probe.event = { [weak probe] event in
+                guard event == "firstItem", let metrics = probe?.metrics else { return }
+                sawWork = metrics["runs"] as? Int == 1 && metrics["tickets"] as? Int == 1 &&
+                    metrics["completed"] as? Int == 1 && metrics["analyzed"] as? Int == 1
+            }
+            probe.start()
+            if enabled { await waitForChange { probe.metrics["snapshot"] as? Bool == true } }
+            else { try? await Task.sleep(for: .milliseconds(100)) }
+            let metrics = probe.metrics
+            check(enabled ? sawWork && metrics["analyzed"] as? Int == 3 && metrics["snapshot"] as? Bool == true :
+                    !sawWork && metrics["starts"] as? Int == 0 && metrics["tickets"] as? Int == 0,
+                  "isolated pixel scanner follows the background setting (enabled=\(enabled))")
+            await probe.stop()
+        }
         let backgroundLibrary = SearchFakeLibrary()
         backgroundLibrary.cleanupNamespace = "fixture"
         let backgroundIndex = CleanupIndex(root: fixtures.appendingPathComponent("background-index"), retention: .forever)

@@ -1,6 +1,9 @@
 import CleanupCore
 import Foundation
 import Vision
+#if DEBUG
+import os
+#endif
 
 struct CleanupFeatures: Codable, Sendable {
     var metrics: CleanupMetrics
@@ -50,6 +53,13 @@ struct CleanupMatch: Codable, Sendable {
 }
 
 actor CleanupVisualEngine {
+#if DEBUG
+    nonisolated let diagnostics = OSAllocatedUnfairLock(initialState: (features: 0, archiveBytes: Int64(0)))
+    private func recordDiagnostics() {
+        let values = (versions.count, prints.bytes)
+        diagnostics.withLock { $0 = values }
+    }
+#endif
     private lazy var search = CleanupVisualSearch()
     private let bursts = CleanupBurst()
     private var frames: [String: CleanupBurst.Frame] = [:]
@@ -84,6 +94,9 @@ actor CleanupVisualEngine {
         let nearby = bursts.insert(id: id, capturedAt: date, visualCandidates: hits,
                                    isDuplicate: { !self.isRepresentative($0) }, isSimilar: { _ in true })
         prints.append(features.metrics, id: id)
+#if DEBUG
+        recordDiagnostics()
+#endif
         result = await compare(id: id, features: features, hits: hits, nearby: nearby, image: image)
         guard !Task.isCancelled, isRepresentative(id) else { return Result() }
         result.matches.removeAll { !isRepresentative($0.a) }
@@ -98,6 +111,9 @@ actor CleanupVisualEngine {
         register(id: photo.id, features: features, pixels: photo.pixels,
                  favorite: photo.asset?.isFavorite ?? false, rating: photo.asset?.nativeRating ?? 0)
         prints.append(features.metrics, id: photo.id)
+#if DEBUG
+        recordDiagnostics()
+#endif
     }
 
     func compare(id: String, features: CleanupFeatures, hits: [String], nearby: [String],
@@ -194,6 +210,9 @@ actor CleanupVisualEngine {
 /// Owned exclusively by one scan actor. tmpfile unlinks the archive immediately,
 /// so even an interrupted scan leaves no named feature prints behind.
 private final class CleanupPrintArchive {
+#if DEBUG
+    private(set) var bytes: Int64 = 0
+#endif
     private let file = tmpfile()
     private var entries: [String: (offset: off_t, length: Int, revision: Int)] = [:]
 
@@ -207,6 +226,9 @@ private final class CleanupPrintArchive {
         let offset = ftello(file)
         guard offset >= 0, data.withUnsafeBytes({ fwrite($0.baseAddress, 1, $0.count, file) }) == data.count else { return }
         entries[id] = (offset, data.count, metrics.printRevision)
+#if DEBUG
+        bytes = offset + Int64(data.count)
+#endif
     }
 
     func distances(from metrics: CleanupMetrics, to candidates: Set<String>) -> [String: Float] {

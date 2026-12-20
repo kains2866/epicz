@@ -66,6 +66,16 @@ import PhotoKitProtocolCore
     let source: CleanupSource
     let namespace: String?
     private let engine = CleanupVisualEngine()
+#if DEBUG
+    var debugEvent: ((String) -> Void)?
+    var debugScaleFeatures: CleanupFeatures?
+    private weak var incrementalEngine: CleanupVisualEngine?
+    private var committing = 0
+    var debugPending: Int { pending.count + committing }
+    var debugVisual: (features: Int, archiveBytes: Int64) {
+        (incrementalEngine ?? engine).diagnostics.withLock { $0 }
+    }
+#endif
     private(set) var session: CleanupScanSession
     private(set) var total = 0
     private(set) var order = [String]()
@@ -416,7 +426,10 @@ import PhotoKitProtocolCore
             features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data)
         }
         let cacheHit = features != nil
-        if !cacheHit, let image = await analysisImage(photo) {
+#if DEBUG
+        if !cacheHit { features = await debugScaleFeatures }
+#endif
+        if features == nil, let image = await analysisImage(photo) {
             guard await ready() else { return nil }
             features = await CleanupFeatures.analyze(image)
         }
@@ -508,6 +521,10 @@ import PhotoKitProtocolCore
         completed = session.checked
         verified = session.verified
         unavailable = missing.count
+#if DEBUG
+        if completed == 1 { debugEvent?("firstItem") }
+        if session.batchComplete || completed == total { debugEvent?("batchEnd") }
+#endif
         if session.batchComplete || pending.count >= 64 {
             saveCompleted()
             await saving?.value
@@ -527,7 +544,13 @@ import PhotoKitProtocolCore
         let entries = pending, checkpoint = completed, scope = self.scope
         pending.removeAll(keepingCapacity: true)
         let previous = saving
+#if DEBUG
+        committing += entries.count
+#endif
         saving = Task { [weak self, index] in
+#if DEBUG
+            defer { self?.committing -= entries.count }
+#endif
             await previous?.value
             do { try await index.commit(entries, scope: scope, checkpoint: checkpoint, ticket: lease.ticket) }
             catch { self?.handleIndexError(error, for: lease) }
@@ -545,8 +568,14 @@ extension CleanupRun {
         }
         let scope = "cleanup-1/\(CleanupScanner.metricsVersion)/\(CleanupScanner.printRevision)/\(history.scope)"
         let previous: CleanupSnapshot?
+#if DEBUG
+        debugEvent?("snapshotReadStart")
+#endif
         do { previous = try await index.snapshot(ticket: lease.ticket) }
         catch { handleIndexError(error, for: lease); rebuilding = true; logProgress("snapshot-read-failed"); return await enumerate() }
+#if DEBUG
+        debugEvent?("snapshotReadEnd")
+#endif
         let prefix = namespace + ":"
         let next: CleanupSavedLibrary
         if let previous, previous.scope == scope,
@@ -584,10 +613,19 @@ extension CleanupRun {
         await saving?.value
         guard activeLease === lease, await ready(), valid, historyCurrent else { logProgress("snapshot-invalidated"); return }
         do {
+#if DEBUG
+            debugEvent?("snapshotWriteStart")
+#endif
             let data = try await next.encoded()
+#if DEBUG
+            debugEvent?("snapshotEncoded")
+#endif
             guard await ready(), activeLease === lease, valid, historyCurrent else { logProgress("snapshot-invalidated"); return }
             let snapshot = CleanupSnapshot(scope: scope, token: history.token, contents: data)
             snapshotPersisted = try await index.publish(snapshot, replacing: previous, ticket: lease.ticket)
+#if DEBUG
+            debugEvent?("snapshotWriteEnd")
+#endif
             logProgress(snapshotPersisted ? "snapshot-saved" : "newer-snapshot-present")
         } catch { if !Task.isCancelled { logProgress("snapshot-write-failed"); handleIndexError(error, for: lease) } }
     }
@@ -633,6 +671,9 @@ extension CleanupRun {
         guard await ready(), valid, historyCurrent, activeLease === lease else { return nil }
         restoring = true
         adopt(preview, matches: saved.matches.filter { !dirty.contains($0.a) && !dirty.contains($0.b) })
+#if DEBUG
+        debugEvent?("snapshotPreview")
+#endif
         update?(true)
 
         var next = saved
@@ -686,6 +727,9 @@ extension CleanupRun {
         guard await ready(), activeLease === lease,
               let queries = await next.queries(previous: saved, before: before, after: after, changed: dirty) else { return nil }
         let visual = CleanupVisualEngine()
+#if DEBUG
+        incrementalEngine = visual
+#endif
         var restored = Set<String>()
         var pairs = Dictionary(grouping: saved.matches, by: \.b)
         for query in queries {
@@ -721,6 +765,9 @@ extension CleanupRun {
         let representatives = Set(after.representatives)
         next.matches = after.representatives.flatMap { pairs[$0] ?? [] }.filter { representatives.contains($0.a) }
         adopt(after, matches: next.matches)
+#if DEBUG
+        debugEvent?("batchEnd")
+#endif
         return next
     }
 }
