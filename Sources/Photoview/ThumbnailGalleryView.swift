@@ -100,7 +100,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let export = NSButton()
     private let mode = NSSegmentedControl()
     private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
-    private var settle: DispatchWorkItem?
+    private var viewportWork: DispatchWorkItem?
+    private var lastOffset: CGFloat = 0
+    private var scrollingDown = true
     private var reconciliation: Task<Void, Never>?
     #if DEBUG
     var debugBeforeInstall: (() async -> Void)?
@@ -290,7 +292,8 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         suspended = true
         zoomAnchor = nil
         firstClick = nil
-        settle?.cancel()
+        viewportWork?.cancel()
+        viewportWork = nil
         requests.cancelAll()
         for case let item as ThumbnailGalleryItem in grid.visibleItems() { item.clear() }
         grid.isHidden = true
@@ -376,7 +379,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath) {
         guard !suspended, let cell = item as? ThumbnailGalleryItem else { return }
         cell.bind(snapshot, at: path.item, current: current) { [weak self] in self?.commit(path.item) }
-        cell.setMarked(marked(path.item))
+        if !markOverrides.isEmpty { cell.setMarked(marked(path.item)) }
         update(cell)
         scrolled()
     }
@@ -448,17 +451,38 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         for case let cell as ThumbnailGalleryItem in grid.visibleItems() { update(cell) }
     }
     @objc private func scrolled() {
-        settle?.cancel()
-        guard !suspended else { return }
+        guard !suspended, viewportWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.suspended, let edge = self.flow.metrics?.edge else { return }
-            let pixels = edge * (self.window?.backingScaleFactor ?? 1)
-            for case let item as ThumbnailGalleryItem in self.grid.visibleItems() {
-                item.load(using: self.requests, edge: pixels, fill: self.fill)
-            }
+            self?.viewportWork = nil
+            self?.loadViewport()
         }
-        settle = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+        viewportWork = work
+        // Sample the latest bounds even when scroll events never pause.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: work)
+    }
+
+    private func loadViewport() {
+        guard !suspended, !trackingZoom, let metrics = flow.metrics else { return }
+        let rect = scroll.contentView.bounds
+        if offset != lastOffset { scrollingDown = offset > lastOffset }
+        lastOffset = offset
+        let edge = metrics.edge * (window?.backingScaleFactor ?? 1)
+        let cells = grid.visibleItems().compactMap { $0 as? ThumbnailGalleryItem }.filter {
+            $0.position >= 0 && metrics.frame($0.position).intersects(rect)
+        }
+        guard !cells.isEmpty else { return }
+        let focus = selection.focus
+        let ordered = cells.sorted {
+            let a = $0.position, b = $1.position
+            if a == focus || b == focus { return a == focus && b != focus }
+            return abs(metrics.frame(a).midY - rect.midY) < abs(metrics.frame(b).midY - rect.midY)
+        }
+        for item in ordered { item.load(using: requests, edge: edge, fill: fill) }
+        let range = metrics.indices(in: rect)
+        let span = min(24, metrics.columns * 2)
+        let ahead = range.upperBound..<min(snapshot.count, range.upperBound + span)
+        let behind = max(0, range.lowerBound - span)..<range.lowerBound
+        requests.preload(scrollingDown ? Array(ahead) : Array(behind.reversed()), edge: edge, fill: fill, focus: focus)
     }
 
     private func scrollTo(_ y: CGFloat) {
@@ -506,8 +530,14 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     @objc private func updateHint() { open.toolTip = Shortcuts.tooltip(GalleryPreferences.openTitle, .thumbnailGallery) }
     @objc private func preferencesChanged(_ note: Notification) {
         guard ViewerSettingsChange.read(note) == .gallery, !trackingZoom else { return }
+        let modeChanged = fill != GalleryPreferences.fill
         fill = GalleryPreferences.fill
         syncMode()
+        if modeChanged && slider.doubleValue == GalleryPreferences.size {
+            for case let cell as ThumbnailGalleryItem in grid.visibleItems() { cell.setFill(fill) }
+            scrolled()
+            return
+        }
         slider.doubleValue = GalleryPreferences.size
         applySize(visibleAnchor(at: nil))
     }
@@ -589,7 +619,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         SettingsWindowController.notify(.gallery)
         zoomAnchor = nil
         if let pendingFolder { replaceNow(pendingFolder.0, current: pendingFolder.1, anchor: anchor, open: open); return }
-        if open { commit(anchor.index) } else { refresh() }
+        if open { commit(anchor.index) } else { refresh(); scrolled() }
     }
 
     func click(_ index: Int, flags: NSEvent.ModifierFlags, double: Bool) {
@@ -601,6 +631,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             firstClick = (index, selection)
             selection.pick(index, modifiers: flags)
             refresh()
+            scrolled()
         }
     }
     override func selectAll(_ sender: Any?) {
@@ -709,5 +740,6 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         selection.move(to: index, extending: extending)
         reveal(index)
         refresh()
+        scrolled()
     }
 }

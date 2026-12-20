@@ -280,6 +280,7 @@ protocol SystemLibraryProviding: AnyObject {
     var deletionProvider: LibraryDeletionProviding? { get }
     var liveEditingAccess: LiveEditingAccess? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -308,6 +309,11 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        completion(isCurrent(item))
+        return nil
+    }
+
     func requestDisplay(_ item: LibraryImageItem, hdr: Bool, network: Bool, progress: @escaping (Double) -> Void,
                         completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         request(item: item, size: PHImageManagerMaximumSize, network: network, progress: progress, completion: completion)
@@ -852,6 +858,17 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     func cleanupLoader() -> SystemPhotoLibrarySource { SystemPhotoLibrarySource(access: access) }
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
+
+    // A local-identifier fetch can block. Preserve draft/final order off the UI thread.
+    private let galleryValidation = DispatchQueue(label: "epicz.gallery.validation", qos: .userInitiated)
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        let work = DispatchWorkItem { [access] in
+            let valid = currentAsset(for: item, using: access) != nil
+            DispatchQueue.main.async { completion(valid) }
+        }
+        galleryValidation.async(execute: work)
+        return work
+    }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
         let deliver: (PHAuthorizationStatus) -> Void = { [weak self, generation] status in
