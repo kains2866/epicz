@@ -9,10 +9,21 @@ final class ComparePane: NSView {
     var url: URL?
     var loadID = UUID()
     var loadError: String?
+    var previewOperation: Operation?
+    var detailOperation: Operation?
     /// 按住 ⌥ 单独调过：相对大家共用的缩放和位置差多少，之后一起动时保持这个差
     var zoomRatio: CGFloat = 1
     var centerDelta: CGPoint = .zero
     var isAdjusted: Bool { abs(zoomRatio - 1) > 0.001 || abs(centerDelta.x) > 0.0005 || abs(centerDelta.y) > 0.0005 }
+
+    func cancelPendingLoads() {
+        previewOperation?.cancel()
+        previewOperation = nil
+        detailOperation?.cancel()
+        detailOperation = nil
+    }
+
+    deinit { cancelPendingLoads() }
 
     func resetAdjustment() {
         zoomRatio = 1

@@ -5903,6 +5903,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         beforeAfterComparison.close()
         #endif
         guard let cv = compareView else { return }
+        for pane in cv.panes { pane.cancelPendingLoads() }
         cv.removeFromSuperview()
         compareView = nil
         compareState = nil
@@ -5955,18 +5956,23 @@ final class ViewerViewController: NSViewController, GalleryHost {
             let id = pane.loadID
             let size = pane.imageView.pixelSizeOfDisplayedImage
             if largeGrid && max(size.width, size.height) >= 2048 { return }
+            pane.detailOperation?.cancel()
             let loader = self.loader
-            self.decodeQueue.addOperation { [weak pane, weak self] in
-                guard pane != nil, let info = loader.info(for: url),
+            let operation = BlockOperation()
+            pane.detailOperation = operation
+            operation.addExecutionBlock { [weak pane, weak self, weak operation] in
+                guard let operation, !operation.isCancelled, pane != nil, let info = loader.info(for: url),
                       let detail = largeGrid ? loader.preview(for: url, maxPixel: 2048).flatMap({ ImageExporter.scaled($0, longEdge: 2048) }) : loader.fullImage(for: url) else { return }
                 DispatchQueue.main.async { [weak pane, weak self] in
                     guard let self, let pane, pane.loadID == id, pane.url == url, let panes = self.compareView?.panes,
-                          panes.contains(pane), (panes.count > 4) == largeGrid else { return }
+                          panes.contains(pane), (panes.count > 4) == largeGrid, pane.detailOperation === operation else { return }
+                    pane.detailOperation = nil
                     self.compareLoading = true
                     pane.imageView.set(image: detail, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
                     self.compareLoading = false
                 }
             }
+            self.decodeQueue.addOperation(operation)
         }
     }
 
@@ -5975,6 +5981,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard folder.items.indices.contains(index) else { return }
         let url = folder.items[index].url
         let stamp = folder.items[index].thumbnailStamp
+        pane.cancelPendingLoads()
         pane.photoIndex = index
         pane.url = url
         let id = UUID()
@@ -6006,18 +6013,27 @@ final class ViewerViewController: NSViewController, GalleryHost {
         pane.imageView.set(image: nil, resetToFit: true, isNew: true)
         compareLoading = false
         let loader = self.loader
-        decodeQueue.addOperation { [weak self, weak pane] in
-            guard let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px, thumbnailStamp: stamp),
+        let operation = BlockOperation()
+        pane.previewOperation = operation
+        operation.addExecutionBlock { [weak self, weak pane, weak operation] in
+            guard let operation, !operation.isCancelled,
+                  let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px, thumbnailStamp: stamp),
                   let pv = largeGrid ? ImageExporter.scaled(raw, longEdge: 2048) : raw else {
                 DispatchQueue.main.async { [weak self, weak pane] in
-                    guard let pane, pane.loadID == id else { return }
+                    guard let pane, pane.loadID == id, pane.previewOperation === operation else { return }
+                    pane.previewOperation = nil
                     pane.loadError = L10n.f("beforeAfter.unreadableImage", "无法打开「%@」。", url.lastPathComponent)
                     self?.refreshCompareInfo()
                 }
                 return
             }
-            DispatchQueue.main.async { place(pv, info.pixelSize) }
+            DispatchQueue.main.async {
+                guard pane?.previewOperation === operation else { return }
+                pane?.previewOperation = nil
+                place(pv, info.pixelSize)
+            }
         }
+        decodeQueue.addOperation(operation)
     }
 
     private func validPane(at index: Int) -> ComparePane? {
