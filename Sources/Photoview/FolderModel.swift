@@ -623,9 +623,13 @@ final class FolderModel {
         return (resourceKeys, false)
     }
 
+    static func openEnumerationKeys(for folderURL: URL) -> [URLResourceKey] {
+        enumerationKeys(for: folderURL).keys
+    }
+
     /// 传文件夹则列出其中全部图片；传文件则打开其所在文件夹并定位到该文件
     @discardableResult
-    func open(url: URL, preferring explicit: Set<URL> = []) -> Bool {
+    func open(url: URL, preferring explicit: Set<URL> = [], listedEntries: [URL]? = nil) -> Bool {
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         // 文件夹与目标文件统一用规整后的路径，否则 /private/tmp 与 /tmp 会被当成两个文件
@@ -634,16 +638,21 @@ final class FolderModel {
         let target: URL? = isDir.boolValue ? nil : std
         let (keys, skipTags) = Self.enumerationKeys(for: folderURL)
         let allEntries: [URL]
-        do {
-            allEntries = try FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: keys,
-                                                                     options: [.skipsHiddenFiles])
+        if let listedEntries {
+            allEntries = listedEntries
             listingFailed = false
-        } catch {
-            listingFailed = true
-            VolumeRecovery.verifyFailure(error, folder: folderURL)
-            // An individual file grant may not allow listing its parent.
-            guard let target, FileManager.default.isReadableFile(atPath: target.path) else { return false }
-            allEntries = []
+        } else {
+            do {
+                allEntries = try FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: keys,
+                                                                         options: [.skipsHiddenFiles])
+                listingFailed = false
+            } catch {
+                listingFailed = true
+                VolumeRecovery.verifyFailure(error, folder: folderURL)
+                // An individual file grant may not allow listing its parent.
+                guard let target, FileManager.default.isReadableFile(atPath: target.path) else { return false }
+                allEntries = []
+            }
         }
         // 同一个文件夹重新列（批量改名后）时，跟随访达下手动点的倒序留着
         let previous = self.folderURL == folderURL ? finderSort : nil
