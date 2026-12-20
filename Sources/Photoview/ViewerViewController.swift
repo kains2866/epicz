@@ -1948,6 +1948,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             ratingRevision &+= 1
             for url in changes.replacements.keys { ratingCache[url] = nil }
         }
+        invalidatePendingMarks(for: Set(changes.changed))
         folder.applyStamps(changes.stamps, replacements: changes.replacements)
         if !changes.stamps.isEmpty { discardChangedSelection(Set(changes.stamps.keys)) }
         if !changes.stamps.isEmpty {
@@ -3373,7 +3374,10 @@ final class ViewerViewController: NSViewController, GalleryHost {
         filmstrip.cancelCentering()
         setControlsVisible(false)
         gallery.present(in: view, canvas: imageView, snapshot: .folder(folder.items, thumbQueue), selection: selection,
-                        toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) }) { [weak self] panel, target in
+                        toggleStrip: { [weak self] in self?.toggleFilmstrip(nil) },
+                        canMark: { [weak self] in self?.canToggleGalleryMark == true },
+                        markTitle: { [weak self] panel in self?.galleryMarkTitle(panel) ?? L10n.t("menu.mark", "标记这张") },
+                        toggleMark: { [weak self] panel in self?.toggleGalleryMark(panel) }) { [weak self] panel, target in
             guard let self else { return }
             var anchor = panel.selection.anchor
             let prepared = panel.folderSelection
@@ -4737,32 +4741,93 @@ final class ViewerViewController: NSViewController, GalleryHost {
             : L10n.f("menu.markPicked", "标记选中的 %d 张", picked.count)
     }
 
-    private var pendingMarks: [URL: (confirmed: Bool, count: Int)] = [:]
+    private struct PendingMark {
+        var confirmed: Bool
+        var count: Int
+        let stamp: FolderWatcher.Stamp?
+    }
+
+    private var pendingMarks: [URL: PendingMark] = [:]
     private var markGeneration = 0
+
+    private static func markStampMatches(_ current: FolderWatcher.Stamp?, _ expected: FolderWatcher.Stamp?) -> Bool {
+        guard let current, let expected, current.modified == expected.modified, current.size == expected.size else { return false }
+        if current.fileID != nil || expected.fileID != nil { return current.fileID == expected.fileID }
+        return true
+    }
+
+    private static func markRequestMatches(_ current: FolderWatcher.Stamp?, _ expected: FolderWatcher.Stamp?) -> Bool {
+        if current == nil && expected == nil { return true }
+        return markStampMatches(current, expected)
+    }
+
+    private func invalidatePendingMarks(for urls: Set<URL>) {
+        for url in urls { pendingMarks[url] = nil }
+    }
 
     private func pickedAllMarked(_ picked: [URL]) -> Bool {
         let set = Set(picked)
         return folder.items.filter { set.contains($0.url) }.allSatisfy(\.marked)
     }
 
+    private var canToggleGalleryMark: Bool { cleanup == nil && folder.current != nil }
+
+    private func galleryMarkURLs(_ panel: ThumbnailGalleryView) -> [URL] {
+        panel.selectedIDs().compactMap { id in
+            guard case .file(let url) = id else { return nil }
+            return url
+        }
+    }
+
+    private func galleryMarkTitle(_ panel: ThumbnailGalleryView) -> String {
+        let urls = galleryMarkURLs(panel)
+        guard !urls.isEmpty else { return Self.markMenuTitle(folder.current?.marked ?? false) }
+        return pickedAllMarked(urls) ? L10n.f("menu.unmarkPicked", "取消标记选中的 %d 张", urls.count)
+            : L10n.f("menu.markPicked", "标记选中的 %d 张", urls.count)
+    }
+
+    private func toggleGalleryMark(_ panel: ThumbnailGalleryView) {
+        toggleMark(urls: galleryMarkURLs(panel))
+    }
+
     /// 标记 / 取消标记当前照片；多选时选中的几张有没标的就全标上，都标过就全取消；同名的 RAW 和 JPG 一起标
     @objc func toggleMark(_ sender: Any?) {
-        guard cleanup == nil, let item = folder.current else { return }
         let currentOnly = (sender as? NSMenuItem).map { $0.menu === cornerBar.rating.menu } ?? false
+        if !currentOnly, let panel = gallery.panel {
+            guard canToggleGalleryMark, panel.canMark else { return }
+            toggleGalleryMark(panel)
+            return
+        }
+        guard cleanup == nil, let item = folder.current else { return }
         let picked = currentOnly ? [] : stripPicked
-        let on = picked.isEmpty ? !item.marked : !pickedAllMarked(picked)
-        let selection = picked.isEmpty ? [item.url] : picked
+        toggleMark(urls: picked.isEmpty ? [item.url] : picked)
+    }
+
+    private func toggleMark(urls selection: [URL]) {
+        guard !selection.isEmpty else { return }
+        let on = !pickedAllMarked(selection)
         var targets: [URL] = []
         for u in selection { for t in ratingTargets(for: u) where !targets.contains(t) { targets.append(t) } }
         let targetURLs = Set(targets)
         let previouslyMarked = Set(folder.allItems.lazy.filter { $0.marked && targetURLs.contains($0.url) }.map(\.url))
+        var knownStamps = [URL: FolderWatcher.Stamp]()
+        knownStamps.reserveCapacity(folder.allItems.count)
+        for item in folder.allItems {
+            if let stamp = item.thumbnailStamp { knownStamps[item.url] = stamp }
+        }
         let generation = folderGeneration
         if markGeneration != generation {
             pendingMarks.removeAll()
             markGeneration = generation
         }
         for t in targets {
-            pendingMarks[t, default: (previouslyMarked.contains(t), 0)].count += 1
+            let stamp = knownStamps[t]
+            if var state = pendingMarks[t], Self.markRequestMatches(state.stamp, stamp) {
+                state.count += 1
+                pendingMarks[t] = state
+            } else {
+                pendingMarks[t] = PendingMark(confirmed: previouslyMarked.contains(t), count: 1, stamp: stamp)
+            }
             folder.setMarked(on, url: t)
         }
         refreshMarks()
@@ -4777,14 +4842,31 @@ final class ViewerViewController: NSViewController, GalleryHost {
                   seconds: 1.2)
         }
         ratingQueue.async { [weak self] in
-            let results = targets.map { ($0, Marks.setResult(on, for: $0)) }
+            let results = targets.map { url -> (url: URL, expected: FolderWatcher.Stamp?, result: Marks.Result?, valid: Bool) in
+                let expected = knownStamps[url]
+                guard let current = FolderWatcher.stamp(of: url), Self.markStampMatches(current, expected) else {
+                    return (url, expected, nil, false)
+                }
+                let result = Marks.setResult(on, for: url)
+                if result == .ok { FolderWatcher.noteOwnWrite(url) }
+                let after = FolderWatcher.stamp(of: url)
+                return (url, expected, result, Self.markStampMatches(after, expected))
+            }
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == generation else { return }
                 // ratingQueue delivers results in order. Only the last request owns the visible mark.
                 var failed: [URL] = []
+                var stale: Set<URL> = []
                 var readOnly = false
-                for (url, result) in results {
-                    guard var state = self.pendingMarks[url] else { continue }
+                for entry in results {
+                    let url = entry.url
+                    guard var state = self.pendingMarks[url],
+                          Self.markRequestMatches(state.stamp, entry.expected) else { continue }
+                    guard entry.valid, let result = entry.result else {
+                        self.pendingMarks[url] = nil
+                        stale.insert(url)
+                        continue
+                    }
                     if result == .ok { state.confirmed = on }
                     state.count -= 1
                     if state.count > 0 {
@@ -4797,6 +4879,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                     failed.append(url)
                     if result == .readOnly { readOnly = true }
                 }
+                if !stale.isEmpty { self.folderDidChange() }
                 guard !failed.isEmpty else { return }
                 self.refreshMarks()
                 self.flash(readOnly ? L10n.t("msg.markReadOnly", "这张卡是只读的，原来打的标记没法取消")
@@ -4908,6 +4991,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
         for case let cell as FilmstripItem in filmstrip.collectionView.visibleItems()
         where folder.items.indices.contains(cell.itemIndex) {
             cell.setMarked(folder.items[cell.itemIndex].marked)
+        }
+        if let panel = gallery.panel {
+            panel.updateMarks(Dictionary(uniqueKeysWithValues: folder.items.map { (.file($0.url), $0.marked) }))
         }
         updateMarkedOnlyPill()
     }

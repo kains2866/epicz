@@ -13,11 +13,18 @@ final class ThumbnailGalleryCoordinator {
     private weak var responder: NSResponder?
     private var original: (GalleryID, ZoomableImageView.ImageViewport)?
     private var closing = false
+    private var canMark: (() -> Bool)?
+    private var markTitle: ((ThumbnailGalleryView) -> String)?
     var active: Bool { panel != nil }
 
     func present(in host: NSView, canvas: ZoomableImageView, snapshot: GallerySnapshot, selection: GallerySelection,
-                 toggleStrip: @escaping () -> Void, finish: @escaping (ThumbnailGalleryView, Int?) -> Void) {
+                 toggleStrip: @escaping () -> Void, canMark: @escaping () -> Bool = { false },
+                 markTitle: @escaping (ThumbnailGalleryView) -> String = { _ in L10n.t("menu.mark", "标记这张") },
+                 toggleMark: @escaping (ThumbnailGalleryView) -> Void = { _ in },
+                 finish: @escaping (ThumbnailGalleryView, Int?) -> Void) {
         guard !active, let id = snapshot.id(selection.focus), let window = host.window else { return }
+        self.canMark = canMark
+        self.markTitle = markTitle
         responder = window.firstResponder
         original = canvas.currentImage == nil ? nil : (id, canvas.imageViewport)
         let gallery = ThumbnailGalleryView(snapshot: snapshot, selection: selection,
@@ -32,6 +39,10 @@ final class ThumbnailGalleryCoordinator {
         gallery.onStrip = { [weak self] in
             self?.panel?.onExit?(nil)
             if self?.active == false { toggleStrip() }
+        }
+        gallery.onMark = { [weak gallery] in
+            guard let gallery, gallery.canMark, canMark() else { return }
+            toggleMark(gallery)
         }
         gallery.frame = host.bounds
         gallery.autoresizingMask = [.width, .height]
@@ -63,12 +74,15 @@ final class ThumbnailGalleryCoordinator {
     private func detach() {
         panel?.onExit = nil
         panel?.onStrip = nil
+        panel?.onMark = nil
         panel?.suspend()
         panel?.superview?.setAccessibilityChildren(nil)
         panel?.removeFromSuperview()
         panel = nil
         responder = nil
         original = nil
+        canMark = nil
+        markTitle = nil
     }
 
     func validate(_ item: NSMenuItem, canEnter: Bool) -> Bool? {
@@ -81,6 +95,9 @@ final class ThumbnailGalleryCoordinator {
         switch item.action {
         case #selector(Viewer.zoomIn(_:)): return panel?.canEnlarge == true
         case #selector(Viewer.zoomOut(_:)): return panel?.canShrink == true
+        case #selector(Viewer.toggleMark(_:)):
+            if let panel { item.title = markTitle?(panel) ?? item.title }
+            return panel?.canMark == true && canMark?() == true
         case #selector(Viewer.toggleFilmstrip(_:)),
              #selector(NSText.selectAll(_:)), #selector(NSWindow.toggleFullScreen(_:)), #selector(Viewer.closePhotosOrWindow(_:)),
              #selector(Viewer.showSettings(_:)), #selector(Viewer.showShortcuts(_:)), #selector(Viewer.openFolderPanel(_:)):

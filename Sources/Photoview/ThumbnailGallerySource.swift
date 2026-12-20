@@ -5,6 +5,13 @@ enum GalleryID: Hashable {
     case asset(String)
 }
 
+private func galleryFileMatches(_ old: ImageItem, _ new: ImageItem) -> Bool {
+    guard old.url == new.url, let oldStamp = old.thumbnailStamp, let newStamp = new.thumbnailStamp else { return false }
+    if oldStamp == newStamp { return true }
+    return oldStamp.modified == newStamp.modified && oldStamp.size == newStamp.size &&
+        oldStamp.fileID == newStamp.fileID && FolderWatcher.isOwnWrite(new.url, newStamp)
+}
+
 // Capture the ordered projection, including search and RAW grouping, for one revision.
 enum GallerySnapshot {
     case folder([ImageItem], OperationQueue)
@@ -25,6 +32,14 @@ enum GallerySnapshot {
         }
     }
 
+    func marked(_ index: Int) -> Bool {
+        guard (0..<count).contains(index) else { return false }
+        switch self {
+        case .folder(let files, _): return files[index].marked
+        case .photos(let assets, _, let picks): return picks.isPicked(assets.item(at: index).id)
+        }
+    }
+
     func positions(_ ids: Set<GalleryID>) -> [GalleryID: Int] {
         var result = [GalleryID: Int]()
         switch self {
@@ -41,8 +56,7 @@ enum GallerySnapshot {
         guard (0..<count).contains(index), (0..<other.count).contains(target) else { return false }
         switch (self, other) {
         case let (.folder(a, _), .folder(b, _)):
-            guard let stamp = a[index].thumbnailStamp else { return false }
-            return a[index].url == b[target].url && stamp == b[target].thumbnailStamp
+            return galleryFileMatches(a[index], b[target])
         case let (.photos(a, _, _), .photos(b, _, _)): return a.item(at: index) == b.item(at: target)
         default: return false
         }
@@ -107,7 +121,7 @@ struct GallerySelection {
         var surviving = selected
         var nextFocus: Int?, nextAnchor: Int?
         func accept(_ i: Int, at j: Int) {
-            guard let stamp = old[i].thumbnailStamp, stamp == new[j].thumbnailStamp else {
+            guard galleryFileMatches(old[i], new[j]) else {
                 if i == j { surviving.remove(i) }
                 return
             }

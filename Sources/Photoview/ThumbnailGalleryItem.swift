@@ -46,6 +46,11 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     private var image: CGImage?
     private var retryPreview: (() -> Bool)?
     private var isVideo = false
+    private var captionTitle = ""
+    private var captionCurrent = false
+    private var captionMarked = false
+    private var captionDuration: Double?
+    private var statusMessage: String?
     private(set) var position = -1
 
     override func loadView() {
@@ -107,9 +112,23 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
             dimensions = asset.pixelSize
             tile.dots.colors = picks.color(of: asset.id).map { [$0] } ?? []
         }
-        let label = (current == index ? "●  " : "") + (marked ? "✓  " : "") + title + (duration.map { "  " + Video.timeText($0) } ?? "")
-        tile.caption.stringValue = label
+        captionTitle = title
+        captionCurrent = current == index
+        captionMarked = marked
+        captionDuration = duration
+        updateCaption()
         showLoading()
+    }
+
+    func setMarked(_ marked: Bool) {
+        captionMarked = marked
+        updateCaption()
+        updateStatusDescription()
+    }
+
+    private func updateCaption() {
+        tile.caption.stringValue = (captionCurrent ? "●  " : "") + (captionMarked ? "✓  " : "") + captionTitle
+            + (captionDuration.map { "  " + Video.timeText($0) } ?? "")
     }
 
     func highlight(focused: Bool, selected: Bool, fill: Bool) {
@@ -189,9 +208,8 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
 
     private func status(_ symbol: String?, _ message: String?, retry: (() -> Bool)? = nil) {
         retryPreview = retry
-        let label = tile.caption.stringValue + (message.map { " · " + $0 } ?? "")
-        tile.toolTip = label
-        tile.setAccessibilityLabel(label)
+        statusMessage = message
+        updateStatusDescription()
         tile.status.isHidden = symbol == nil
         tile.status.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         tile.status.contentTintColor = image == nil ? .secondaryLabelColor : .white
@@ -202,6 +220,12 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         tile.retry.appearance = image != nil && retry != nil ? NSAppearance(named: .aqua) : nil
         tile.setAccessibilityCustomActions(retry.map { [NSAccessibilityCustomAction(name: tile.retry.title, handler: $0)] })
         tile.needsLayout = true
+    }
+
+    private func updateStatusDescription() {
+        let label = tile.caption.stringValue + (statusMessage.map { " · " + $0 } ?? "")
+        tile.toolTip = label
+        tile.setAccessibilityLabel(label)
     }
 
     private func show(_ preview: CGImage) {
@@ -217,6 +241,11 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         position = -1
         requested = 0
         image = nil
+        captionTitle = ""
+        captionCurrent = false
+        captionMarked = false
+        captionDuration = nil
+        statusMessage = nil
         tile.photo.contents = nil
         tile.caption.stringValue = ""
         retryPreview = nil

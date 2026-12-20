@@ -394,6 +394,7 @@ enum ThumbnailGallerySelfTest {
         window.appearance = NSAppearance(named: .aqua)
         defer { folder.stopFolderSession(); window.orderOut(nil) }
         let dir = fixtures.appendingPathComponent("gallery")
+        let markDir = fixtures.appendingPathComponent("gallery-mark")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for i in 0..<40 {
@@ -410,6 +411,11 @@ enum ThumbnailGallerySelfTest {
                 guard let image = ctx.makeImage(), let bytes = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [:])
                 else { check(false, "encode fixture"); return }
                 try bytes.write(to: dir.appendingPathComponent("Frame-\(i).jpg"))
+            }
+            try FileManager.default.createDirectory(at: markDir, withIntermediateDirectories: true)
+            for i in 0..<3 {
+                try FileManager.default.copyItem(at: dir.appendingPathComponent("Frame-\(i).jpg"),
+                                                 to: markDir.appendingPathComponent("Mark-\(i).jpg"))
             }
             try FileManager.default.copyItem(at: fixtures.appendingPathComponent("LIVE_0001.jpg"), to: fixtures.appendingPathComponent("pair.jpg"))
         } catch { check(false, "prepare fixture: \(error)"); return }
@@ -431,8 +437,8 @@ enum ThumbnailGallerySelfTest {
         check(grid.visibleIndices.contains(18), "current frame visible on entry")
         check(hasCount(grid, 1, 40), "initial folder count is independent of position")
         if let extend = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
-                                        windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
-                                        charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124) {
+                                         windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
+                                          charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124) {
             window.firstResponder?.keyDown(with: extend)
         }
         check(hasCount(grid, 2, 40), "Shift-Right updates the accessible range count")
@@ -648,6 +654,85 @@ enum ThumbnailGallerySelfTest {
             check(pending != nil && !folder.gallery.active && folder.actionURLs == [destination],
                   "switching directories cancels a pending commit without transferring selection")
         } else { check(false, "enter 50k gallery in viewer window") }
+
+        folder.open(url: markDir)
+        folder.goTo(1)
+        folder.toggleThumbnailGallery(nil)
+        if let markGrid = folder.gallery.panel {
+            await waitForCells(markGrid)
+            let markCommand = NSMenuItem(title: "", action: #selector(ViewerViewController.toggleMark(_:)), keyEquivalent: "")
+            check(folder.validateMenuItem(markCommand), "gallery enables direct mark command")
+            func settleMarks() async {
+                folder.ratingQueue.sync {}
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            func pressMark() {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: window.windowNumber, context: nil, characters: "p",
+                                                   charactersIgnoringModifiers: "p", isARepeat: false, keyCode: 35) else { return }
+                window.firstResponder?.keyDown(with: event)
+            }
+            markGrid.click(2, flags: .command, double: false)
+            folder.toggleMark(markCommand)
+            check(folder.folder.items[1].marked && folder.folder.items[2].marked &&
+                  markGrid.snapshot.marked(1) && markGrid.snapshot.marked(2),
+                  "the mark menu uses the grid multi-selection")
+            await settleMarks()
+            check(Marks.isMarked(markDir.appendingPathComponent("Mark-1.jpg")) &&
+                  Marks.isMarked(markDir.appendingPathComponent("Mark-2.jpg")),
+                  "the grid mark menu persists both selected Finder marks")
+            folder.toggleMark(markCommand)
+            check(!folder.folder.items[1].marked && !folder.folder.items[2].marked &&
+                  !markGrid.snapshot.marked(1) && !markGrid.snapshot.marked(2),
+                  "the mark menu toggles the same grid selection off")
+            await settleMarks()
+            check(!Marks.isMarked(markDir.appendingPathComponent("Mark-1.jpg")) &&
+                  !Marks.isMarked(markDir.appendingPathComponent("Mark-2.jpg")),
+                  "the grid mark menu persists removing both Finder marks")
+            markGrid.click(1, flags: [], double: false)
+            pressMark()
+            check(folder.folder.items[1].marked && markGrid.snapshot.marked(1),
+                  "P marks the focused grid photo and refreshes its tile")
+            await settleMarks()
+            check(Marks.isMarked(markDir.appendingPathComponent("Mark-1.jpg")), "P persists the focused Finder mark")
+            markGrid.click(2, flags: .command, double: false)
+            pressMark()
+            check(folder.folder.items[1].marked && folder.folder.items[2].marked &&
+                  markGrid.snapshot.marked(1) && markGrid.snapshot.marked(2), "P marks every selected grid photo")
+            await settleMarks()
+            pressMark()
+            check(!folder.folder.items[1].marked && !folder.folder.items[2].marked &&
+                  !markGrid.snapshot.marked(1) && !markGrid.snapshot.marked(2),
+                  "P removes marks from an all-marked grid selection")
+            await settleMarks()
+            check(!Marks.isMarked(markDir.appendingPathComponent("Mark-1.jpg")) &&
+                  !Marks.isMarked(markDir.appendingPathComponent("Mark-2.jpg")),
+                  "P persists removing all selected Finder marks")
+            markGrid.cancelOperation(nil)
+        } else { check(false, "enter gallery for direct mark test") }
+
+        let staleURL = markDir.appendingPathComponent("Mark-0.jpg")
+        folder.goTo(0)
+        let markGate = DispatchSemaphore(value: 0)
+        let markStarted = DispatchSemaphore(value: 0)
+        folder.ratingQueue.async {
+            markStarted.signal()
+            markGate.wait()
+        }
+        markStarted.wait()
+        folder.toggleMark(nil)
+        do {
+            try FileManager.default.removeItem(at: staleURL)
+            try FileManager.default.copyItem(at: dir.appendingPathComponent("Frame-0.jpg"), to: staleURL)
+            folder.folderDidChange()
+        } catch {
+            check(false, "replace queued mark fixture: \(error)")
+        }
+        markGate.signal()
+        folder.ratingQueue.sync {}
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(!Marks.isMarked(staleURL) && folder.folder.items.first(where: { $0.url == staleURL })?.marked == false,
+              "a queued mark does not affect a replacement at the same path")
 
         GalleryPreferences.size = 0.25
         GalleryPreferences.fill = false

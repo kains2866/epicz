@@ -123,6 +123,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private var viewportSize = CGSize.zero
     private var suspended = false
     private var fill = GalleryPreferences.fill
+    private var markOverrides = [GalleryID: Bool]()
     private let step = 0.1
     private var endpoint: Double { 1 + step }
     var trackingZoom: Bool { zoomAnchor != nil }
@@ -130,9 +131,11 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     var canShrink: Bool { !trackingZoom && !suspended && committing == nil && slider.doubleValue > 0 }
     var onExit: ((Int?) -> Void)?
     var onStrip: (() -> Void)?
+    var onMark: (() -> Void)?
     var offset: CGFloat { scroll.contentView.bounds.minY }
     var visibleIndices: [Int] { grid.indexPathsForVisibleItems().map(\.item) }
     var columns: Int { flow.metrics?.columns ?? 1 }
+    var canMark: Bool { !suspended && committing == nil && !trackingZoom }
     override var isFlipped: Bool { true }
 
     init(snapshot: GallerySnapshot, selection: GallerySelection, offset: CGFloat?) {
@@ -262,6 +265,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         committing = nil
         folderSelection = nil
         librarySelection = nil
+        markOverrides.removeAll()
         reconciliation?.cancel()
         reconciliation = nil
         suspended = true
@@ -353,6 +357,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath) {
         guard !suspended, let cell = item as? ThumbnailGalleryItem else { return }
         cell.bind(snapshot, at: path.item, current: current) { [weak self] in self?.commit(path.item) }
+        cell.setMarked(marked(path.item))
         update(cell)
         scrolled()
     }
@@ -364,6 +369,42 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         let i = cell.position
         guard i >= 0 else { return }
         cell.highlight(focused: i == (zoomAnchor?.index ?? selection.focus), selected: selection.selected.contains(i), fill: fill)
+    }
+
+    private func marked(_ index: Int) -> Bool {
+        guard let id = snapshot.id(index) else { return false }
+        return markOverrides[id] ?? snapshot.marked(index)
+    }
+
+    func selectedIDs() -> [GalleryID] {
+        let selected = selection.selected.isEmpty ? IndexSet(integer: selection.focus) : selection.selected
+        return selected.compactMap(snapshot.id)
+    }
+
+    func selectedMarkStates() -> [GalleryID: Bool] {
+        let selected = selection.selected.isEmpty ? IndexSet(integer: selection.focus) : selection.selected
+        var states = [GalleryID: Bool]()
+        states.reserveCapacity(selected.count)
+        for index in selected {
+            guard let id = snapshot.id(index) else { continue }
+            states[id] = marked(index)
+        }
+        return states
+    }
+
+    func updateMarks(_ states: [GalleryID: Bool]) {
+        guard !states.isEmpty else { return }
+        markOverrides.merge(states) { _, next in next }
+        if case let .folder(files, queue) = snapshot {
+            var updated = files
+            for index in updated.indices {
+                if let marked = states[.file(updated[index].url)] { updated[index].marked = marked }
+            }
+            snapshot = .folder(updated, queue)
+        }
+        for case let cell as ThumbnailGalleryItem in grid.visibleItems() {
+            cell.setMarked(marked(cell.position))
+        }
     }
     private func refresh() {
         plus.isEnabled = canEnlarge
@@ -610,6 +651,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             switch action {
             case .thumbnailGallery: openFocused()
             case .filmstrip: onStrip?()
+            case .mark: onMark?()
             case .zoomIn: larger()
             case .zoomOut: smaller()
             case .fullscreen: window?.toggleFullScreen(nil)
