@@ -3620,6 +3620,16 @@ extension SystemPhotoLibraryViewController {
             if case .export = choice { SystemPhotoLibraryEditing.writes.enter() }
             Task { @MainActor [self] in
                 defer { if case .export = choice { SystemPhotoLibraryEditing.writes.leave() } }
+                self.batchMessage = L10n.t("photoLibrary.batch.validating", "正在验证照片…")
+                self.show(self.status)
+                guard await self.validateBatchItems(items), self.batch === operation,
+                      !operation.flag.isSet, self.hasAccess(), self.selectionAvailable,
+                      self.albumID == currentAlbum else {
+                    self.cancelBatch()
+                    self.updateToolButtons()
+                    self.show(self.status)
+                    return
+                }
                 let result = await operation.run(choice, items: items, albumID: currentAlbum, provider: self.details) { index in
                     self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
                     self.show(self.status)
@@ -3662,6 +3672,17 @@ extension SystemPhotoLibraryViewController {
                 case .export: break
                 }
             }
+        }
+        return true
+    }
+
+    private func validateBatchItems(_ items: [LibraryImageItem]) async -> Bool {
+        for item in items {
+            guard !Task.isCancelled, hasAccess() else { return false }
+            let valid = await withCheckedContinuation { continuation in
+                _ = source.validateGalleryItem(item) { continuation.resume(returning: $0) }
+            }
+            guard valid else { return false }
         }
         return true
     }
