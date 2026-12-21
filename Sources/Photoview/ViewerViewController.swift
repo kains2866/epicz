@@ -5957,6 +5957,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         refreshInspectOverlays()
     }
 
+#if DEBUG
+    func debugLoadComparisonPane(_ side: Int, index: Int) {
+        guard let pane = compareView?.panes[side] else { return }
+        configurePane(pane, at: side)
+        loadPane(pane, index: index)
+    }
+#endif
+
     private func configurePane(_ pane: ComparePane, at i: Int) {
         let iv = pane.imageView
         iv.onMouseDown = { [weak self, weak pane] in

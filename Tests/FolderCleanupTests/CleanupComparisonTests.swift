@@ -4,6 +4,43 @@ import XCTest
 @testable import Flipic
 
 final class CleanupComparisonTests: XCTestCase {
+#if DEBUG
+    @MainActor func testFolderGridCancelsQueuedPreviewsAndDetails() throws {
+        _ = NSApplication.shared
+        let viewer = ViewerViewController()
+        _ = viewer.view
+        let grid = CompareView()
+        viewer.compareView = grid
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        viewer.folder.seedSearchBenchmark((0..<100).map { root.appendingPathComponent("\($0).jpg", isDirectory: false) })
+        viewer.decodeQueue.isSuspended = true
+        defer { viewer.decodeQueue.cancelAllOperations(); viewer.decodeQueue.isSuspended = false }
+        var operations = [Operation]()
+        for count in [2, 4, 9] {
+            grid.setPaneCount(count)
+            for i in 0..<100 {
+                let side = i % count
+                let pane = grid.panes[side]
+                let previous = [pane.previewOperation, pane.detailOperation].compactMap { $0 }
+                viewer.debugLoadComparisonPane(side, index: i)
+                pane.imageView.onNeedsDetail?()
+                operations.append(try XCTUnwrap(pane.previewOperation))
+                operations.append(try XCTUnwrap(pane.detailOperation))
+                XCTAssertTrue(previous.allSatisfy(\.isCancelled))
+            }
+            XCTAssertEqual(operations.filter { !$0.isCancelled }.count, 2 * count)
+        }
+        let retained = grid.panes
+        grid.setPaneCount(2)
+        XCTAssertTrue(retained.dropFirst(2).allSatisfy { $0.previewOperation == nil && $0.detailOperation == nil })
+        grid.removePane(at: 1)
+        XCTAssertEqual(operations.filter { !$0.isCancelled }.count, 2)
+        viewer.exitCompare()
+        let stale = operations.filter { !$0.isCancelled }.count
+        print("C4 grids=2,4,9 queued=\(operations.count) staleRunnable=\(stale)")
+        XCTAssertEqual(stale, 0)
+    }
+#endif
     @MainActor func testOverlappingPairRemainsVisibleWhenBothPhotosWereKeptElsewhere() throws {
         let photos = Dictionary(uniqueKeysWithValues: ["A", "B", "C", "D"].map { id in
             (id, CleanupPhoto(key: .init(id: id, version: "1"), file: nil, unit: nil, asset: nil,

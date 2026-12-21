@@ -209,7 +209,11 @@ final class CompareView: NSView {
     }
 
     func setPaneCount(_ n: Int) {
-        while panes.count > n { panes.removeLast().removeFromSuperview() }
+        while panes.count > n {
+            let pane = panes.removeLast()
+            pane.cancelPendingLoads()
+            pane.removeFromSuperview()
+        }
         while panes.count < n {
             let p = ComparePane()
             addSubview(p)
@@ -221,7 +225,9 @@ final class CompareView: NSView {
     /// 移出指定那一格，其余格子保留已解码图像和各自缩放偏差
     func removePane(at index: Int) {
         guard panes.indices.contains(index) else { return }
-        panes.remove(at: index).removeFromSuperview()
+        let pane = panes.remove(at: index)
+        pane.cancelPendingLoads()
+        pane.removeFromSuperview()
         needsLayout = true
     }
 
