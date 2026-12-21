@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · 翡翠山谷">
+  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · 暗房光学镜">
 </p>
 
 # epicz
@@ -221,7 +221,7 @@ EPICZ_SIGN_IDENTITY="Apple Development" bash scripts/build_updates.sh
 
 每次发布同时递增 `CFBundleShortVersionString` 和整数构建号 `CFBundleVersion`。标签 `epicz-vX.Y.Z` 应与短版本号一致。将 `epicz-X.Y.Z.dmg`、`epicz-X.Y.Z.zip` 和 `appcast.xml` 原样上传到同一条 GitHub 正式发布，再将其标记为最新版。客户端从 GitHub 最新版本接口发现更新，再按选定的标签获取清单和安装包。请在仓库外加密备份签名私钥。未经签名迁移直接更换公钥会中断已有用户的更新。
 
-图标「翡翠山谷」的 [1024 × 1024 母版](scripts/icon/epicz-jade.png) 随源码提供。安装 uv 后，在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
+图标「暗房光学镜」的 [1024 × 1024 母版](scripts/icon/epicz-obsidian.png) 与 [矢量源文件](scripts/icon/epicz-obsidian.svg) 随源码提供。安装 uv 后，在 macOS 上运行 `uv run scripts/icon/make_icon.py` 可重新生成应用和文档图标。
 
 </details>
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · Jade Valley">
+  <img src="docs/icon-256.png" width="128" height="128" alt="epicz · Obsidian Aperture">
 </p>
 
 # epicz
@@ -221,7 +221,7 @@ EPICZ_SIGN_IDENTITY="Apple Development" bash scripts/build_updates.sh
 
 Increase both `CFBundleShortVersionString` and the integer `CFBundleVersion` for every release. Use the stable tag `epicz-vX.Y.Z` matching the short version. Attach `epicz-X.Y.Z.dmg`, `epicz-X.Y.Z.zip` and `appcast.xml` together before making it the latest GitHub release. Keep the generated files unchanged. The client checks GitHub’s latest release API and pins the feed and archive to the selected tag. Keep an encrypted backup of the signing key outside the repository. Replacing the public key without a signed migration breaks updates for existing installations.
 
-To regenerate the app and documentation icons from the [1024 × 1024 Jade Valley artwork](scripts/icon/epicz-jade.png), install uv and run `uv run scripts/icon/make_icon.py` on macOS.
+To regenerate the app and documentation icons from the [1024 × 1024 Obsidian Aperture artwork](scripts/icon/epicz-obsidian.png) (vector source: [epicz-obsidian.svg](scripts/icon/epicz-obsidian.svg)), install uv and run `uv run scripts/icon/make_icon.py` on macOS.
 
 </details>
 

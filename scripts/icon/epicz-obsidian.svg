@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>epicz · A 暗房光学镜</title>
+  <defs>
+    <filter id="a-tile-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="20"/>
+      <feOffset dy="24"/>
+    </filter>
+    <filter id="a-lens-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="22"/>
+      <feOffset dy="20"/>
+    </filter>
+    <filter id="a-lens-contact" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6"/>
+      <feOffset dy="6"/>
+    </filter>
+    <filter id="a-soft-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+
+    <!-- Lifted satin anodized graphite so silhouette separates cleanly on Dark Docks -->
+    <linearGradient id="a-bg" gradientUnits="userSpaceOnUse" x1="220" y1="104" x2="804" y2="920">
+      <stop offset="0" stop-color="#343D4D"/>
+      <stop offset="0.46" stop-color="#1E2430"/>
+      <stop offset="1" stop-color="#11151D"/>
+    </linearGradient>
+    <radialGradient id="a-studio" gradientUnits="userSpaceOnUse" cx="296" cy="216" r="640">
+      <stop offset="0" stop-color="#7689A8" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#354257" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="a-rim" gradientUnits="userSpaceOnUse" x1="512" y1="104" x2="512" y2="920">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.54"/>
+      <stop offset="0.32" stop-color="#B0C4DE" stop-opacity="0.20"/>
+      <stop offset="0.78" stop-color="#394659" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.58"/>
+    </linearGradient>
+
+    <!-- Outer machined lens barrel -->
+    <linearGradient id="a-barrel" gradientUnits="userSpaceOnUse" x1="270" y1="240" x2="754" y2="784">
+      <stop offset="0" stop-color="#536075"/>
+      <stop offset="0.28" stop-color="#27303E"/>
+      <stop offset="0.65" stop-color="#141922"/>
+      <stop offset="1" stop-color="#313C4E"/>
+    </linearGradient>
+    <linearGradient id="a-chamfer" gradientUnits="userSpaceOnUse" x1="280" y1="250" x2="740" y2="770">
+      <stop offset="0" stop-color="#E6F0FC" stop-opacity="0.88"/>
+      <stop offset="0.32" stop-color="#8FA4C2" stop-opacity="0.30"/>
+      <stop offset="0.70" stop-color="#151A22" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7F95B5" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="a-step-ring" gradientUnits="userSpaceOnUse" x1="330" y1="310" x2="690" y2="710">
+      <stop offset="0" stop-color="#0D1118"/>
+      <stop offset="0.5" stop-color="#212938"/>
+      <stop offset="1" stop-color="#0A0E14"/>
+    </linearGradient>
+    <linearGradient id="a-accent-ring" gradientUnits="userSpaceOnUse" x1="290" y1="290" x2="734" y2="734">
+      <stop offset="0" stop-color="#86F7E4" stop-opacity="0.84"/>
+      <stop offset="0.35" stop-color="#3DB3D4" stop-opacity="0.30"/>
+      <stop offset="0.7" stop-color="#FFC775" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#58E3CE" stop-opacity="0.74"/>
+    </linearGradient>
+
+    <linearGradient id="a-blade-0" gradientUnits="userSpaceOnUse" x1="470" y1="265" x2="640" y2="415"><stop offset="0" stop-color="#323D4E"/><stop offset="1" stop-color="#161D28"/></linearGradient><linearGradient id="a-blade-1" gradientUnits="userSpaceOnUse" x1="470" y1="265" x2="640" y2="415"><stop offset="0" stop-color="#252E3C"/><stop offset="1" stop-color="#0F141C"/></linearGradient><linearGradient id="a-blade-2" gradientUnits="userSpaceOnUse" x1="470" y1="265" x2="640" y2="415"><stop offset="0" stop-color="#2E3848"/><stop offset="1" stop-color="#131A24"/></linearGradient><linearGradient id="a-blade-3" gradientUnits="userSpaceOnUse" x1="470" y1="265" x2="640" y2="415"><stop offset="0" stop-color="#323D4E"/><stop offset="1" stop-color="#161D28"/></linearGradient><linearGradient id="a-blade-4" gradientUnits="userSpaceOnUse" x1="470" y1="265" x2="640" y2="415"><stop offset="0" stop-color="#252E3C"/><stop offset="1" stop-color="#0F141C"/></linearGradient><linearGradient id="a-blade-5" gradientUnits="userSpaceOnUse" x1="470" y1="265" x2="640" y2="415"><stop offset="0" stop-color="#2E3848"/><stop offset="1" stop-color="#131A24"/></linearGradient>
+
+    <!-- Multi-coated optical glass -->
+    <radialGradient id="a-glass-base" gradientUnits="userSpaceOnUse" cx="484" cy="462" r="214">
+      <stop offset="0" stop-color="#174C70"/>
+      <stop offset="0.46" stop-color="#0B2945"/>
+      <stop offset="0.82" stop-color="#051526"/>
+      <stop offset="1" stop-color="#020912"/>
+    </radialGradient>
+    <radialGradient id="a-ar-cyan" gradientUnits="userSpaceOnUse" cx="604" cy="606" r="152">
+      <stop offset="0" stop-color="#36F5D6" stop-opacity="0.52"/>
+      <stop offset="0.55" stop-color="#1496AD" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#062236" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="a-ar-violet" gradientUnits="userSpaceOnUse" cx="406" cy="402" r="148">
+      <stop offset="0" stop-color="#7584FF" stop-opacity="0.38"/>
+      <stop offset="0.6" stop-color="#3D46B8" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#0A1428" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Warm amber focal light inside the lens -->
+    <radialGradient id="a-sun-halo" gradientUnits="userSpaceOnUse" cx="512" cy="500" r="168">
+      <stop offset="0" stop-color="#FFE99E" stop-opacity="0.94"/>
+      <stop offset="0.44" stop-color="#FFA640" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#FF7A1A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="a-sun-orb" gradientUnits="userSpaceOnUse" x1="512" y1="418" x2="512" y2="578">
+      <stop offset="0" stop-color="#FFFFF4"/>
+      <stop offset="0.36" stop-color="#FFEC9E"/>
+      <stop offset="0.76" stop-color="#FFB24C"/>
+      <stop offset="1" stop-color="#F27224"/>
+    </linearGradient>
+    <linearGradient id="a-horizon-mount" gradientUnits="userSpaceOnUse" x1="512" y1="548" x2="512" y2="695">
+      <stop offset="0" stop-color="#0B354A" stop-opacity="0.94"/>
+      <stop offset="0.48" stop-color="#051B2E" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="#020B16" stop-opacity="1"/>
+    </linearGradient>
+
+    <!-- Curved glass specular reflection -->
+    <linearGradient id="a-crescent" gradientUnits="userSpaceOnUse" x1="380" y1="360" x2="530" y2="510">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="0.55" stop-color="#DDF6FF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="a-glass-rim" gradientUnits="userSpaceOnUse" x1="380" y1="365" x2="644" y2="660">
+      <stop offset="0" stop-color="#ECFAFF" stop-opacity="0.74"/>
+      <stop offset="0.48" stop-color="#487EA0" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#6AFFE6" stop-opacity="0.62"/>
+    </linearGradient>
+
+    <clipPath id="a-tile-clip"><path d="M512 104C632 104 724 100 792 136C880 180 920 248 920 444V580C920 776 880 844 792 888C724 924 632 920 512 920C392 920 300 924 232 888C144 844 104 776 104 580V444C104 248 144 180 232 136C300 100 392 104 512 104Z"/></clipPath>
+    <clipPath id="a-iris-clip"><circle cx="512" cy="512" r="244"/></clipPath>
+    <clipPath id="a-pupil-clip"><circle cx="512" cy="512" r="180"/></clipPath>
+  </defs>
+
+  <!-- Outer Squircle Drop Shadow -->
+  <path d="M512 104C632 104 724 100 792 136C880 180 920 248 920 444V580C920 776 880 844 792 888C724 924 632 920 512 920C392 920 300 924 232 888C144 844 104 776 104 580V444C104 248 144 180 232 136C300 100 392 104 512 104Z" fill="#04070C" opacity="0.34" filter="url(#a-tile-shadow)"/>
+
+  <!-- Anodized Darkroom Tile -->
+  <g clip-path="url(#a-tile-clip)">
+    <path d="M512 104C632 104 724 100 792 136C880 180 920 248 920 444V580C920 776 880 844 792 888C724 924 632 920 512 920C392 920 300 924 232 888C144 844 104 776 104 580V444C104 248 144 180 232 136C300 100 392 104 512 104Z" fill="url(#a-bg)"/>
+    <path d="M512 104C632 104 724 100 792 136C880 180 920 248 920 444V580C920 776 880 844 792 888C724 924 632 920 512 920C392 920 300 924 232 888C144 844 104 776 104 580V444C104 248 144 180 232 136C300 100 392 104 512 104Z" fill="url(#a-studio)"/>
+
+    <!-- Subtle precision viewfinder corner framing ticks -->
+    <g stroke="#C6D6EC" stroke-opacity="0.20" stroke-width="4" stroke-linecap="round" fill="none">
+      <path d="M188 232 V194 Q188 188 194 188 H232"/>
+      <path d="M792 188 H830 Q836 188 836 194 V232"/>
+      <path d="M188 792 V830 Q188 836 194 836 H232"/>
+      <path d="M792 836 H830 Q836 836 836 830 V792"/>
+    </g>
+  </g>
+  <path d="M512 107C631 107 722 103 789.5 138.5C876.5 182 917 249.5 917 444V580C917 774.5 876.5 842 789.5 885.5C722 921 631 917 512 917C393 917 302 921 234.5 885.5C147.5 842 107 774.5 107 580V444C107 249.5 147.5 182 234.5 138.5C302 103 393 107 512 107Z" fill="none" stroke="url(#a-rim)" stroke-width="3.8"/>
+
+  <!-- Lens Grounded Shadow -->
+  <circle cx="512" cy="512" r="312" fill="#000000" opacity="0.56" filter="url(#a-lens-shadow)"/>
+  <circle cx="512" cy="512" r="312" fill="#000000" opacity="0.44" filter="url(#a-lens-contact)"/>
+
+  <!-- Machined Outer Lens Barrel -->
+  <circle cx="512" cy="512" r="312" fill="url(#a-barrel)"/>
+  <circle cx="512" cy="512" r="310" fill="none" stroke="url(#a-chamfer)" stroke-width="4.2"/>
+
+  <!-- Precision Knurling Ring -->
+  <g><line x1="798.0" y1="512.0" x2="810.0" y2="512.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="796.9" y1="536.9" x2="808.9" y2="538.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="793.7" y1="561.7" x2="805.5" y2="563.7" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="788.3" y1="586.0" x2="799.8" y2="589.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="780.8" y1="609.8" x2="792.0" y2="613.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="771.2" y1="632.9" x2="782.1" y2="637.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="759.7" y1="655.0" x2="770.1" y2="661.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="746.3" y1="676.0" x2="756.1" y2="682.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="731.1" y1="695.8" x2="740.3" y2="703.6" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="714.2" y1="714.2" x2="722.7" y2="722.7" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="695.8" y1="731.1" x2="703.6" y2="740.3" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="676.0" y1="746.3" x2="682.9" y2="756.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="655.0" y1="759.7" x2="661.0" y2="770.1" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="632.9" y1="771.2" x2="637.9" y2="782.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="609.8" y1="780.8" x2="613.9" y2="792.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="586.0" y1="788.3" x2="589.1" y2="799.8" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="561.7" y1="793.7" x2="563.7" y2="805.5" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="536.9" y1="796.9" x2="538.0" y2="808.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="512.0" y1="798.0" x2="512.0" y2="810.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="487.1" y1="796.9" x2="486.0" y2="808.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="462.3" y1="793.7" x2="460.3" y2="805.5" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="438.0" y1="788.3" x2="434.9" y2="799.8" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="414.2" y1="780.8" x2="410.1" y2="792.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="391.1" y1="771.2" x2="386.1" y2="782.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="369.0" y1="759.7" x2="363.0" y2="770.1" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="348.0" y1="746.3" x2="341.1" y2="756.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="328.2" y1="731.1" x2="320.4" y2="740.3" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="309.8" y1="714.2" x2="301.3" y2="722.7" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="292.9" y1="695.8" x2="283.7" y2="703.6" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="277.7" y1="676.0" x2="267.9" y2="682.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="264.3" y1="655.0" x2="253.9" y2="661.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="252.8" y1="632.9" x2="241.9" y2="637.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="243.2" y1="609.8" x2="232.0" y2="613.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="235.7" y1="586.0" x2="224.2" y2="589.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="230.3" y1="561.7" x2="218.5" y2="563.7" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="227.1" y1="536.9" x2="215.1" y2="538.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="226.0" y1="512.0" x2="214.0" y2="512.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="227.1" y1="487.1" x2="215.1" y2="486.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="230.3" y1="462.3" x2="218.5" y2="460.3" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="235.7" y1="438.0" x2="224.2" y2="434.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="243.2" y1="414.2" x2="232.0" y2="410.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="252.8" y1="391.1" x2="241.9" y2="386.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="264.3" y1="369.0" x2="253.9" y2="363.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="277.7" y1="348.0" x2="267.9" y2="341.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="292.9" y1="328.2" x2="283.7" y2="320.4" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="309.8" y1="309.8" x2="301.3" y2="301.3" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="328.2" y1="292.9" x2="320.4" y2="283.7" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="348.0" y1="277.7" x2="341.1" y2="267.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="369.0" y1="264.3" x2="363.0" y2="253.9" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="391.1" y1="252.8" x2="386.1" y2="241.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="414.2" y1="243.2" x2="410.1" y2="232.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="438.0" y1="235.7" x2="434.9" y2="224.2" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="462.3" y1="230.3" x2="460.3" y2="218.5" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="487.1" y1="227.1" x2="486.0" y2="215.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="512.0" y1="226.0" x2="512.0" y2="214.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="536.9" y1="227.1" x2="538.0" y2="215.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="561.7" y1="230.3" x2="563.7" y2="218.5" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="586.0" y1="235.7" x2="589.1" y2="224.2" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="609.8" y1="243.2" x2="613.9" y2="232.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="632.9" y1="252.8" x2="637.9" y2="241.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="655.0" y1="264.3" x2="661.0" y2="253.9" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="676.0" y1="277.7" x2="682.9" y2="267.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="695.8" y1="292.9" x2="703.6" y2="283.7" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="714.2" y1="309.8" x2="722.7" y2="301.3" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="731.1" y1="328.2" x2="740.3" y2="320.4" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="746.3" y1="348.0" x2="756.1" y2="341.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="759.7" y1="369.0" x2="770.1" y2="363.0" stroke="#D2E0F5" stroke-opacity="0.28" stroke-width="2.3" stroke-linecap="round"/><line x1="771.2" y1="391.1" x2="782.1" y2="386.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="780.8" y1="414.2" x2="792.0" y2="410.1" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="788.3" y1="438.0" x2="799.8" y2="434.9" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="793.7" y1="462.3" x2="805.5" y2="460.3" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/><line x1="796.9" y1="487.1" x2="808.9" y2="486.0" stroke="#D2E0F5" stroke-opacity="0.13" stroke-width="1.3" stroke-linecap="round"/></g>
+
+  <!-- Stepped Inner Housing -->
+  <circle cx="512" cy="512" r="272" fill="url(#a-step-ring)"/>
+  <circle cx="512" cy="512" r="271" fill="none" stroke="url(#a-accent-ring)" stroke-width="3.2"/>
+  <circle cx="512" cy="512" r="248" fill="#070A0F"/>
+
+  <!-- Sculpted 6-Blade Iris -->
+  <g clip-path="url(#a-iris-clip)">
+    <g transform="rotate(0 512 512)"><path d="M512 268 A244 244 0 0 1 723 390 Q592 316 410 412 Q445 318 512 268 Z" fill="url(#a-blade-0)"/><path d="M412 410 Q545 335 712 385" fill="none" stroke="#9AB4D6" stroke-opacity="0.26" stroke-width="2.2"/></g><g transform="rotate(60 512 512)"><path d="M512 268 A244 244 0 0 1 723 390 Q592 316 410 412 Q445 318 512 268 Z" fill="url(#a-blade-1)"/><path d="M412 410 Q545 335 712 385" fill="none" stroke="#9AB4D6" stroke-opacity="0.26" stroke-width="2.2"/></g><g transform="rotate(120 512 512)"><path d="M512 268 A244 244 0 0 1 723 390 Q592 316 410 412 Q445 318 512 268 Z" fill="url(#a-blade-2)"/><path d="M412 410 Q545 335 712 385" fill="none" stroke="#9AB4D6" stroke-opacity="0.26" stroke-width="2.2"/></g><g transform="rotate(180 512 512)"><path d="M512 268 A244 244 0 0 1 723 390 Q592 316 410 412 Q445 318 512 268 Z" fill="url(#a-blade-3)"/><path d="M412 410 Q545 335 712 385" fill="none" stroke="#9AB4D6" stroke-opacity="0.26" stroke-width="2.2"/></g><g transform="rotate(240 512 512)"><path d="M512 268 A244 244 0 0 1 723 390 Q592 316 410 412 Q445 318 512 268 Z" fill="url(#a-blade-4)"/><path d="M412 410 Q545 335 712 385" fill="none" stroke="#9AB4D6" stroke-opacity="0.26" stroke-width="2.2"/></g><g transform="rotate(300 512 512)"><path d="M512 268 A244 244 0 0 1 723 390 Q592 316 410 412 Q445 318 512 268 Z" fill="url(#a-blade-5)"/><path d="M412 410 Q545 335 712 385" fill="none" stroke="#9AB4D6" stroke-opacity="0.26" stroke-width="2.2"/></g>
+  </g>
+  <circle cx="512" cy="512" r="244" fill="none" stroke="#000000" stroke-opacity="0.55" stroke-width="5"/>
+
+  <!-- Optical Glass Bezel & Multi-Coated Dome -->
+  <circle cx="512" cy="512" r="190" fill="#05080D"/>
+  <circle cx="512" cy="512" r="188" fill="none" stroke="#97B2D4" stroke-opacity="0.34" stroke-width="2.5"/>
+
+  <g clip-path="url(#a-pupil-clip)">
+    <circle cx="512" cy="512" r="180" fill="url(#a-glass-base)"/>
+    <circle cx="512" cy="512" r="180" fill="url(#a-ar-violet)"/>
+    <circle cx="512" cy="512" r="180" fill="url(#a-ar-cyan)"/>
+
+    <!-- Glowing Focal Sun / Light Core (unobstructed circular sun above calm horizon) -->
+    <circle cx="512" cy="500" r="168" fill="url(#a-sun-halo)"/>
+    <circle cx="512" cy="496" r="80" fill="url(#a-sun-orb)"/>
+
+    <!-- Smooth Sculpted Horizon Valley Silhouettes inside Lens Pupil -->
+    <path d="M320 578 C395 544 452 558 512 574 C572 558 629 544 704 578 V706 H320 Z" fill="url(#a-horizon-mount)"/>
+    <path d="M442 579 Q512 567 582 579 Q512 590 442 579 Z" fill="#FFE8A8" opacity="0.58" filter="url(#a-soft-glow)"/>
+    <path d="M456 579 Q512 574 568 579 Q512 584 456 579 Z" fill="#FFF9DE" opacity="0.82"/>
+
+    <!-- Curved Glass Specular Crescent & Optical Catchlights -->
+    <path d="M356 476 A166 166 0 0 1 614 374 Q498 378 356 476 Z" fill="url(#a-crescent)"/>
+    <circle cx="422" cy="412" r="17" fill="#FFFFFF" opacity="0.82"/>
+    <circle cx="454" cy="442" r="7" fill="#D8F8FF" opacity="0.58"/>
+    <path d="M448 660 Q568 692 650 594" fill="none" stroke="#68FFE5" stroke-opacity="0.62" stroke-width="5.2" stroke-linecap="round"/>
+  </g>
+  <circle cx="512" cy="512" r="180" fill="none" stroke="url(#a-glass-rim)" stroke-width="3.6"/>
+</svg>
